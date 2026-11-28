@@ -1065,6 +1065,7 @@ How an agent's message input reads on its screen. A reading never means input ma
 | `started_by` | `AgentCreator` | no |  |
 | `attachments` | `AttachmentInfo[]` | no |  |
 | `launch_command` | `string` | no |  |
+| `launch_notes` | `string[]` | no | Facade's launch changes and configuration notices for this run, one item per line. |
 | `session_name` | `string` | no |  |
 
 ### InternalAgentRecordsArgs

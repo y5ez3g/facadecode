@@ -1441,7 +1441,49 @@ fn devin_prefers_the_run_relay_to_a_command_only_cursor_entry() {
     assert_eq!(std::fs::read_to_string(cursor).unwrap(), old);
 }
 
-/// Devin can use an imported Facade relay where the provider also supplies other resources.
+#[test]
+fn devin_skips_a_conflicting_import_with_other_servers_and_reports_the_source() {
+    for (source, key, label) in [
+        (".cursor/mcp.json", "cursor", "Cursor"),
+        (".mcp.json", "claude", "Claude"),
+        (".claude/settings.local.json", "claude", "Claude"),
+    ] {
+        let root = scratch("devin-mixed-import");
+        let cwd = root.join("project");
+        let config = cwd.join(source);
+        let original = r#"{ "mcpServers": {
+            "facade": { "command": "/legacy/core/bin/facade-mcp" },
+            "other": { "command": "/other/echo" }
+        } }"#;
+        write(config.clone(), original);
+        write(cwd.join(".cursor/rules/example.mdc"), "A project rule");
+        let result = launch_in(&cwd, "devin", &[], &[("HOME", cwd.to_str().unwrap())]);
+        let (_, settings) = result
+            .files
+            .iter()
+            .find(|(path, _)| path == "devin-config/devin/config.json")
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(settings).unwrap()["read_config_from"],
+            json!({key: false})
+        );
+        assert_eq!(result.tools, Tools::Injected);
+        assert_eq!(result.tools_config, None);
+        let [note] = result.launch_notes.as_slice() else {
+            panic!("missing launch note")
+        };
+        assert!(note.contains(&format!("Devin skipped {label} imports")));
+        assert!(note.contains(&format!("{config:?}")));
+        assert!(note.contains("/legacy/core/bin/facade-mcp"));
+        assert!(note.contains(&format!(
+            "Other {label} MCP servers and rules are unavailable"
+        )));
+        assert!(note.contains("Update or remove that facade entry"));
+        assert_eq!(std::fs::read_to_string(config).unwrap(), original);
+    }
+}
+
+/// Devin can use an imported relay from the current Facade installation.
 /// A different server using the same name still prevents Facade from giving the run its tools.
 #[test]
 fn devin_can_use_an_imported_facade_relay() {
@@ -1450,7 +1492,7 @@ fn devin_can_use_an_imported_facade_relay() {
         let (home, cwd) = (root.join("home"), root.join("project"));
         let path = cwd.join(name);
         let imported = r#"{ "mcpServers": {
-            "facade": { "command": "/elsewhere/facade-mcp" },
+            "facade": { "command": "/opt/facade-mcp" },
             "other": { "command": "/elsewhere/other-mcp" }
         } }"#;
         let launch = || launch_in(&cwd, "devin", &[], &[("HOME", home.to_str().unwrap())]);
@@ -1458,6 +1500,7 @@ fn devin_can_use_an_imported_facade_relay() {
         let available = launch();
         assert_eq!(available.tools, Tools::Injected);
         assert_eq!(available.tools_config, Some(path.clone()));
+        assert!(available.launch_notes.is_empty());
         assert!(available.captures);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), imported);
 

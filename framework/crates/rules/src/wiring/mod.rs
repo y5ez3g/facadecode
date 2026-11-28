@@ -105,6 +105,8 @@ pub(crate) struct Wiring {
     pub(crate) args: Vec<String>,
     pub(crate) env: Vec<(String, String)>,
     pub(crate) tools_config: Option<PathBuf>,
+    /// A note about a change to the CLI configuration for this run.
+    pub(crate) launch_notes: Vec<String>,
     /// Files in the run's folder: each name and its text.
     pub(crate) files: Vec<(String, String)>,
     /// A relative alias and the existing user configuration entry it points to.

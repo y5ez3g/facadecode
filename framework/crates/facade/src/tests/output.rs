@@ -316,6 +316,20 @@ fn inspect_shows_the_agents_process_and_launch_facts() {
 }
 
 #[test]
+fn inspect_lists_launch_notes_separately_from_the_agent_state() {
+    let mut view = inspection(&agent(json!({"state":"idle"})), Some("devin"), &[], None);
+    view.launch_notes = vec![
+        "Set one launch option.".into(),
+        "Skipped an imported configuration.".into(),
+    ];
+    let text = inspect_text(&view, &HashMap::new());
+    assert_eq!(field(&text, "State").as_deref(), Some("Idle"));
+    assert!(text.ends_with(
+        "\n\nFacade added\n  Set one launch option.\n  Skipped an imported configuration."
+    ));
+}
+
+#[test]
 fn inspect_describes_custom_programs_guests_and_ended_agents() {
     let shown = |changes: Value, rule: Option<&str>, started_by: Option<Value>| {
         inspect_text(

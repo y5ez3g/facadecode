@@ -1341,6 +1341,7 @@ impl Daemon {
                 viewers: Vec::new(),
                 attachments: Vec::new(),
                 launch_command: None,
+                launch_notes: Vec::new(),
                 session_name: None,
             };
             return Ok(CallResult::Inspected(
@@ -1377,6 +1378,7 @@ impl Daemon {
             viewers: facts.viewers,
             attachments: facts.attachments,
             launch_command: facts.launch_command,
+            launch_notes: self.runs.launch_notes(agent.id()).await,
             session_name,
         };
         let colors = crate::presence::launch_color_sample(facts.colors);

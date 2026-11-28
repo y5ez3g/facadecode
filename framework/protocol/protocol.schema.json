@@ -2326,6 +2326,13 @@
         "launch_command": {
           "type": "string"
         },
+        "launch_notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Facade's launch changes and configuration notices for this run, one item per line."
+        },
         "session_name": {
           "type": "string"
         }

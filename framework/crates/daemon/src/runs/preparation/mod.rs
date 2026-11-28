@@ -192,11 +192,12 @@ impl Preparation {
             env: added,
             launch_env,
             captures,
-            files: contents,
+            files: mut contents,
             config_links,
             workspace_file,
             tools,
             tools_config,
+            launch_notes,
             ..
         } = command_line;
         environment::apply(&mut env, added, launch_env);
@@ -209,6 +210,12 @@ impl Preparation {
             Some(session) => Some(Some(session)),
             None => captures.then_some(None),
         };
+        if !launch_notes.is_empty() {
+            contents.push((
+                folder::LAUNCH_NOTES.into(),
+                serde_json::to_string(&launch_notes).expect("launch notes are strings"),
+            ));
+        }
         let create = captures
             || !contents.is_empty()
             || !config_links.is_empty()
@@ -227,6 +234,9 @@ impl Preparation {
         }
         let launch = started_directly(Some(rule), launch, &env).await;
         let launch_command = shown_command(&launch, &env, Some(credential));
+        for note in &launch_notes {
+            facade_base::log::write("daemon", "warn", &format!("#{}: {note}", request.id));
+        }
         let tools = match tools {
             facade_rules::Tools::Injected => ToolsGiven::Injected,
             facade_rules::Tools::NotInjected => ToolsGiven::NotInjected,
@@ -371,6 +381,20 @@ impl Preparation {
         })
         .await
         .unwrap_or(false)
+    }
+
+    /// Configuration notes recorded in the current run's private folder.
+    pub(crate) async fn launch_notes(&self, id: &str) -> Vec<String> {
+        let (runs, id) = (self.folders.clone(), id.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let path = folder::find(&runs, &id)?.join(folder::LAUNCH_NOTES);
+            let data = std::fs::read(path).ok()?;
+            serde_json::from_slice(&data).ok()
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
     }
 
     /// Whether exactly one run folder holds a session report file. Blocking; takes no lock.

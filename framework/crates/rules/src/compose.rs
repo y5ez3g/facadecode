@@ -61,6 +61,8 @@ pub struct CommandLine {
     pub tools: Tools,
     /// A configuration file that names a Facade server, for connection diagnostics.
     pub tools_config: Option<PathBuf>,
+    /// Notes about the private configuration for this run.
+    pub launch_notes: Vec<String>,
     /// The run's credential is present in the relay configuration this command will load.
     pub uses_run_credential: bool,
 }
@@ -140,6 +142,7 @@ pub fn start_managed_launch_command(
         workspace_file: wiring.workspace_file,
         tools,
         tools_config: wiring.tools_config,
+        launch_notes: wiring.launch_notes,
         uses_run_credential,
     }
 }
@@ -198,6 +201,7 @@ pub fn resume_managed_launch_command(
         workspace_file: wiring.workspace_file,
         tools,
         tools_config: wiring.tools_config,
+        launch_notes: wiring.launch_notes,
         uses_run_credential,
     })
 }

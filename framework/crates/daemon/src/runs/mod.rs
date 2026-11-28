@@ -445,6 +445,11 @@ impl Runs {
     }
 
     /// Reads agent `id`'s session file once: the session it reports, or None where it reports
+    /// Notes recorded in the current run's private folder.
+    pub(crate) async fn launch_notes(&self, id: &str) -> Vec<String> {
+        self.preparation.launch_notes(id).await
+    }
+
     /// none.
     pub(crate) async fn read_session(&self, id: &str) -> Option<Option<String>> {
         self.preparation.read_session(id).await

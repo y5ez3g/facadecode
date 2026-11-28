@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use super::projection::{self, Projection};
 
 const PLUGIN_NOTE: &str = "plugin-folder";
+pub(super) const LAUNCH_NOTES: &str = "launch-notes.json";
 
 /// The private file plan carried by a prepared run. Only preparation interprets it.
 #[derive(Clone, Default)]
