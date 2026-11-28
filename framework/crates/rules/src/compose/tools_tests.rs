@@ -89,7 +89,15 @@ fn launch(cli: &str, given: &[&str], environment: &[(&str, &str)]) -> CommandLin
 fn launch_in(cwd: &Path, cli: &str, given: &[&str], environment: &[(&str, &str)]) -> CommandLine {
     let env = run_variables();
     let folder = PathBuf::from("/home/.facade/framework/runs/a3/1f");
-    let server = test_server(cwd, &folder, &env);
+    launch_with_server(cli, given, test_server(cwd, &folder, &env), environment)
+}
+
+fn launch_with_server(
+    cli: &str,
+    given: &[&str],
+    server: Server<'_>,
+    environment: &[(&str, &str)],
+) -> CommandLine {
     let mut environment: BTreeMap<String, String> = environment
         .iter()
         .map(|(name, value)| (name.to_string(), value.to_string()))
@@ -1492,12 +1500,26 @@ fn devin_can_use_an_imported_facade_relay() {
         let root = scratch(&format!("devinproject{}", name.len()));
         let (home, cwd) = (root.join("home"), root.join("project"));
         let path = cwd.join(name);
-        let imported = r#"{ "mcpServers": {
-            "facade": { "command": "/opt/facade-mcp" },
-            "other": { "command": "/elsewhere/other-mcp" }
-        } }"#;
-        let launch = || launch_in(&cwd, "devin", &[], &[("HOME", home.to_str().unwrap())]);
-        write(path.clone(), imported);
+        // The installed relay has a drive and an executable suffix on Windows.
+        let relay = home
+            .join(".facade/framework/bin")
+            .join(facade_base::programs::PROGRAMS[1]);
+        write(relay.clone(), "");
+        let imported = json!({"mcpServers": {
+            "facade": {"command": relay},
+            "other": {"command": "/elsewhere/other-mcp"}
+        }})
+        .to_string();
+        let env = run_variables();
+        let folder = root.join("run");
+        let launch = || {
+            let server = Server {
+                program: relay.to_str().unwrap(),
+                ..test_server(&cwd, &folder, &env)
+            };
+            launch_with_server("devin", &[], server, &[("HOME", home.to_str().unwrap())])
+        };
+        write(path.clone(), &imported);
         let available = launch();
         assert_eq!(available.tools, Tools::Injected);
         assert_eq!(available.tools_config, Some(path.clone()));
