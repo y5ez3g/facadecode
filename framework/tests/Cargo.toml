@@ -11,7 +11,7 @@ description = "Scenario tests that run built Facade programs in isolated Facade 
 path = "src/lib.rs"
 
 [dependencies]
-facade-base.workspace = true
+facade-base = { workspace = true, features = ["test-support"] }
 facade-screen.workspace = true
 facade-rules.workspace = true
 anyhow.workspace = true

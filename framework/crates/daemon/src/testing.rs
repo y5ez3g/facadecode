@@ -12,6 +12,7 @@ pub(crate) mod test_folder {
 
     impl TestFolder {
         pub(crate) fn new(name: &str) -> TestFolder {
+            facade_base::test_support::require_isolated_home();
             let path = std::env::temp_dir().join(format!("facade-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
             std::fs::create_dir_all(&path).unwrap();

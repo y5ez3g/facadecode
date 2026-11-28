@@ -217,6 +217,7 @@ impl TestHome {
     }
 
     fn with_home_name(test: &str, home_name: &str) -> TestHome {
+        facade_base::test_support::reject_live_home();
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.subsec_nanos())

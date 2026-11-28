@@ -48,6 +48,9 @@ fn two_random_numbers_differ() {
 }
 
 /// A temporary folder that one test owns.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+
 #[cfg(test)]
 pub(crate) mod test_folder {
     use std::ffi::OsStr;
@@ -59,6 +62,7 @@ pub(crate) mod test_folder {
 
     impl TestFolder {
         pub(crate) fn new(name: &str) -> TestFolder {
+            crate::test_support::require_isolated_home();
             let folder = std::env::temp_dir().join(format!("facade-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&folder);
             std::fs::create_dir_all(&folder).unwrap();
