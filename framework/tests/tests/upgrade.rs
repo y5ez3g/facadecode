@@ -2735,7 +2735,8 @@ fn a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened() {
         repeated["message"],
         json!({
             "message_id": "m7",
-            "from": "command_line", "to": "a1", "text": TEXT, "at": at,
+            "from": "command_line", "from_name": "command line",
+            "to": "a1", "text": TEXT, "at": at,
             "delivery": {
                 "status": "success", "text_written": "full", "enter_written": true,
                 "delivered_via": "terminal", "delivered_at": at,
