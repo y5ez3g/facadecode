@@ -403,8 +403,10 @@ What a model reads at Facade API v1's MCP entry point in `framework/crates/base/
 - **Keeps** one table for `tools/list` and `tools/call`. `for_connection` tells a Guest how to read
   incoming replies and notices after sending. `for_managed` explains how to answer a `📨 Message`
   using `send_message` with the sender's address and the message number. It also explains the
-  unnumbered `🔔` notices. Some clients expose only the first line to the model, so it tells a Guest
-  how to await replies and a managed agent how to answer a message and end its turn while waiting.
+  unnumbered `🔔` notices. The first line gives each role its whole message flow. A Guest sends
+  first and repeats 30-second reads while awaiting replies. A managed agent copies the address
+  and message number from an addressed message and answers an unaddressed one in its terminal.
+  It omits `reply_to` for a new message and ends its turn while waiting for replies to arrive as input.
   The managed instructions end with the run's reach under its saved YOLO setting, address,
   creator, folder and machine.
 - **Never keeps** a text used only by tests.

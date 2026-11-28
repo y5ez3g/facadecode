@@ -2,14 +2,14 @@
 
 use crate::model::terminal::display_name;
 
-const MANAGED: &str = r##"Facade Code runs you as a managed agent. Reply to addressed 📨 messages with send_message(to=address, reply_to=message number, text=answer). Printed text stays here. End your turn for replies. Do not call read_messages or read_screen to wait.
+const MANAGED: &str = r##"Facade managed agent. Reply to 📨 with send_message(to=parenthesized address, reply_to=message number, text=answer). With no address, answer in the terminal. Omit reply_to on new sends. Replies arrive as input. End your turn to wait without reading.
 "📨 Message m42 from Ada (a2@devbox) · in reply to m17" is Ada's m42, answering your m17. A waiting Shell request shows "from command line (c44@devbox)". Copy that address into to exactly as shown. Plain "from command line" has no reply address. Use the message number or its full address for reply_to.
 A 🔔 Facade notice cannot be replied to. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies. Judge its result from its work. A notice that could not be typed in can still be read with read_messages.
 send_message returns once the message is queued. start_agent returns at launch. If your next step depends on replies, end this turn. The incoming replies resume the same task. Keep track of replies across turns and finish when they have all arrived. Use read_messages to recover messages Facade could not type into your input. If your client has tool search, load the Facade tools you need in one search."##;
 
 /// The instructions for a connection that receives the Guest text at initialization.
 pub fn for_connection() -> String {
-    r#"Facade Code connects agents. You are a Guest. Send all your messages first, then call read_messages with {"timeout_seconds":30} until all replies arrive.
+    r#"You are a Facade Guest. send_message returns once queued. Send all your messages first. Receive replies only with read_messages({"timeout_seconds":30}). If replies are still pending, call it again.
 Your first tool call gives this connection its own address and inbox. Follow the managed instructions for calls through a managed agent's server. send_message returns the inbox receipt. read_messages returns replies and notices. An unread message is withdrawn after about 30 seconds; notices stay.
 If a reply is slow, read_screen shows what that agent is doing. If your client has tool search, load the Facade tools you need in one search."#
         .to_owned()
@@ -62,6 +62,31 @@ pub fn for_managed(address: &str, run: &ManagedRun<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_line_gives_each_role_the_complete_message_flow() {
+        let managed = MANAGED.lines().next().unwrap();
+        for text in [
+            "send_message(to=parenthesized address, reply_to=message number",
+            "answer in the terminal",
+            "Omit reply_to on new sends",
+            "Replies arrive as input",
+            "End your turn to wait without reading",
+        ] {
+            assert!(managed.contains(text), "{text}");
+        }
+
+        let guest = for_connection();
+        let guest = guest.lines().next().unwrap();
+        for text in [
+            "send_message returns once queued",
+            "Send all your messages first",
+            r#"only with read_messages({"timeout_seconds":30})"#,
+            "still pending, call it again",
+        ] {
+            assert!(guest.contains(text), "{text}");
+        }
+    }
 
     /// The last line gives the agent's address, creator, folder and machine.
     #[test]
