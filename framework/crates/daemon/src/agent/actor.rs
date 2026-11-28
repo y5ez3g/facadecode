@@ -4368,6 +4368,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn devin_confirms_an_enter_while_the_working_hint_is_visible() {
+        let home = crate::test_folder::TestFolder::new("actor-devin-working-enter");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "devin").await;
+        actor.links.shared.record.lock().unwrap().info.state = ManagedAgentState::Working;
+        let settled = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(15),
+        );
+        let border = "─".repeat(80);
+        let frame = |input: &str, cursor: usize| {
+            synchronized(&format!(
+                "\x1b[?25h\x1b[?2004h\x1b[2J\x1b[20;1H  Thinking (esc twice to interrupt)\x1b[21;1H{border}\x1b[22;1H❭ {input}\x1b[23;1H{border}\x1b[22;{cursor}H",
+            ))
+        };
+        read_output(&mut actor, &mut cli, frame("", 3).as_bytes()).await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        actor.type_next();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+
+        read_output(&mut actor, &mut cli, frame("a message ", 13).as_bytes()).await;
+        write_automatic_submission(&mut actor, &mut cli).await;
+        assert!(settled.borrow().is_none());
+        let hint = frame("\x1b[38;2;107;107;107mGuide Devin while it works\x1b[0m", 3);
+        read_output(&mut actor, &mut cli, hint.as_bytes()).await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Unknown);
+        actor.type_next();
+        assert!(was_delivered(&settled));
+        assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b"");
+    }
+
+    #[tokio::test]
     async fn copilot_restores_the_composer_cursor_after_closing_its_first_frame() {
         let home = crate::test_folder::TestFolder::new("actor-copilot-restored-cursor");
         let (messages, _) = messages();

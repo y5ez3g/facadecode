@@ -14,6 +14,7 @@
 		"alternate_prompt": ">",
 		"gap": " ",
 		"probe_unstyled_hint": true,
+		"submission_hint": "^Guide Devin while it works$",
 		"upper": "^[─-]+(?: +\\S.*?)? *$",
 		"lower": "^[─-]+ *$",
 		"scrolled": { "position": "rows", "above": "^\\^ (\\d+) more above$", "below": "^v (\\d+) more below$" },

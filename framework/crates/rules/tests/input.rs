@@ -760,6 +760,29 @@ fn kiro_can_probe_its_working_composer() {
 }
 
 #[test]
+fn devin_only_accepts_the_colored_working_hint_for_submission() {
+    let rule = find("devin").unwrap().unwrap();
+    let border = "─".repeat(60);
+    for (input, confirms) in [
+        (
+            "\x1b[38;2;107;107;107mGuide Devin while it works\x1b[0m",
+            true,
+        ),
+        ("Guide Devin while it works", false),
+        (
+            "\x1b[38;2;107;107;107mAsk Devin to build features\x1b[0m",
+            false,
+        ),
+    ] {
+        let mut screen = Screen::new(60, 10, 0);
+        screen.feed(format!("{border}\r\n❭ {input}\r\n{border}\x1b[2;3H").as_bytes());
+        let reading = read_box_for_typing(&rule.input, &screen.view(), true);
+        assert_eq!(reading.info.state, InputState::Unknown, "{reading:?}");
+        assert_eq!(rule.input.shows_submission_hint(&reading), confirms);
+    }
+}
+
+#[test]
 fn kiro_waits_for_the_composer_before_probing_its_hint() {
     let rule = find("kiro-cli").unwrap().unwrap();
     let reading = read_box_for_typing(&rule.input, &kiro_screen("initializing"), true);

@@ -440,6 +440,8 @@ pub struct Frame {
     /// The CLI can draw a hint in the same style as a draft in a fresh input.
     #[serde(default)]
     pub probe_unstyled_hint: bool,
+    /// A colored hint that the CLI restores when its composer clears after submission.
+    pub(crate) submission_hint: Option<Pattern>,
     /// The CLI also scrolls a draft taller than its frame without a mark, its prompt row with the
     /// draft's first rows.
     #[serde(default)]
@@ -1032,17 +1034,31 @@ impl InputRule {
     /// A native composer hint can confirm that an issued submission cleared its draft.
     /// Reads for a new paste still need to prove that the input is empty.
     pub fn shows_submission_hint(&self, reading: &BoxReading) -> bool {
-        let Self::PromptRow {
-            submission_hint: Some(pattern),
-            ..
-        } = self
-        else {
-            return false;
+        let pattern = match self {
+            Self::Frame(Frame {
+                submission_hint, ..
+            })
+            | Self::PromptRow {
+                submission_hint, ..
+            } => submission_hint,
+            _ => return false,
         };
+        let Some(pattern) = pattern else { return false };
         reading.unsure
             && reading.line.as_ref().is_some_and(|line| {
-                let text: String = line.cells.iter().map(|cell| cell.text.as_str()).collect();
-                pattern.is_match(text.trim())
+                let mut written = line
+                    .cells
+                    .iter()
+                    .filter(|cell| !cell.text.trim().is_empty());
+                written.clone().any(|cell| cell.colored && !cell.dim)
+                    && written.all(|cell| cell.colored || cell.dim)
+                    && pattern.is_match(
+                        line.cells
+                            .iter()
+                            .map(|cell| cell.text.as_str())
+                            .collect::<String>()
+                            .trim(),
+                    )
             })
     }
 
