@@ -570,18 +570,14 @@ the caller can choose from.
 **An automatic resend recovers the original delivery outcome.**
 
 Facade resends with the original caller, target and internal request identity. It reuses the outcome even when the
-original attempt was withdrawn. Each new `send_message` call creates a message. By default, its receipt confirms
-inbox acceptance, and `read_messages` takes an immediate snapshot.
+original attempt was withdrawn. Each new `send_message` call creates a message and returns its inbox receipt.
+A failed background delivery produces a Facade notice. A repeat keeps the original delivery and its notice decision.
 
-Managed agents with terminal message delivery receive replies in their input. Facade refuses their
-`wait_for: "result"` before saving the message. A Guest or managed run without terminal message delivery can
-wait for a linked reply with `wait_for: "result"` and a positive `timeout_seconds`. A failed background
-delivery earns a Facade notice. A repeat keeps the original delivery and its notice decision.
-
-Set `timeout_seconds` from 1 to 30 to wait. For a send, also set `wait_for` to `delivery` for receipt by the target or
-`result` for its first linked reply. The duration covers the whole call. After `reply_timeout`, an agent can use the
-original full `data.id` as `read_messages.reply_to` with a fresh timeout. A reply filter includes retained messages
-already delivered or read.
+Managed agents with terminal message delivery receive replies in their input. Guests and managed runs without
+terminal message delivery can use `read_messages` with `timeout_seconds` from 1 to 30 to wait for incoming messages.
+A Guest can read replies and notices together by passing only `timeout_seconds`. A `reply_to` filter takes the
+original full `data.id` and includes retained replies already delivered or read. After `reply_timeout`, a new read
+can use the same filter. Without a timeout, `read_messages` takes an immediate snapshot.
 
 To reply to a Shell request, pass its `#cN@machine` sender address as `to` and its inbox number as `reply_to`.
 Only the original recipient can answer. The first linked reply reaches the waiting invocation and gets a

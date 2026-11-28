@@ -1335,25 +1335,6 @@ impl MessageTable {
         owner: &str,
         page: &InboxPage<'_>,
     ) -> anyhow::Result<Vec<Message>> {
-        self.readable_page(owner, page, None)
-    }
-
-    /// Selects readable replies from the exact agent on its machine before applying the limit.
-    pub(crate) fn readable_replies(
-        &self,
-        owner: &str,
-        page: &InboxPage<'_>,
-        sender: &AgentRef,
-    ) -> anyhow::Result<Vec<Message>> {
-        self.readable_page(owner, page, Some(sender))
-    }
-
-    fn readable_page(
-        &self,
-        owner: &str,
-        page: &InboxPage<'_>,
-        sender: Option<&AgentRef>,
-    ) -> anyhow::Result<Vec<Message>> {
         let history = page.after.is_some() || page.last.is_some() || page.reply_to.is_some();
         let (reply_machine, reply_number) = page.reply_to.unzip();
         let values = params![
@@ -1364,16 +1345,13 @@ impl MessageTable {
             reply_number.map(|number| number as i64),
             page.machine_id,
             reply_machine,
-            sender.map(|sender| &sender.agent_id),
-            sender.map(|sender| &sender.machine_id),
         ];
         let eligible = format!(
             "\"to\" = ?1 AND number > ?2 \
             AND ((status = 'pending' AND paste IS NULL AND (deadline IS NULL OR deadline > ?3)) \
                  OR ({UNSUBMITTED_NOTICE}) \
                  OR (?4 AND (status = 'success' OR (\"from\" = 'facade' AND status = 'failure')))) \
-            AND (?5 IS NULL OR (reply_to = ?5 AND COALESCE(reply_to_machine_id, ?6) = ?7)) \
-            AND (?8 IS NULL OR (\"from\" = ?8 AND from_machine_id IS NULLIF(?9, (SELECT machine_id FROM machine))))"
+            AND (?5 IS NULL OR (reply_to = ?5 AND COALESCE(reply_to_machine_id, ?6) = ?7))"
         );
         match page.last {
             Some(last) => self.select_messages(
@@ -2354,24 +2332,14 @@ mod tests {
             now: "2026-11-10T00:00:01.000Z",
         };
         assert_eq!(numbers(&table.readable_inbox("a2", &page).unwrap()), ["m1"]);
-        let sender = AgentRef {
-            machine_id: machine_id.clone(),
-            agent_id: "a1".into(),
-        };
-        assert_eq!(
-            numbers(&table.readable_replies("a2", &page, &sender).unwrap()),
-            ["m3"],
-            "the first local reply stays readable after delivery"
-        );
         let page = InboxPage {
-            after: Some(3),
+            after: Some(1),
             ..page
         };
-        assert!(
-            table
-                .readable_replies("a2", &page, &sender)
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            numbers(&table.readable_inbox("a2", &page).unwrap()),
+            ["m3"],
+            "a delivered reply remains readable by its original message"
         );
     }
 

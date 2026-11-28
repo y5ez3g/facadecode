@@ -200,21 +200,16 @@ a private identity, and a user-configured entry can also be identified by its se
 started by an agent, such as a `claude -p` process with its own session, joins as a Guest. The first tool call
 fixes the identity for the connection. A Guest can be listed and receive messages from that point.
 
-A Guest that needs an answer can ask `send_message` to wait for the first linked reply.
+A Guest sends a message with `send_message`, then reads replies and notices with `read_messages`.
 
 ```json
-{
-  "to": "a3@laptop",
-  "text": "Run the checks and reply to this message.",
-  "wait_for": "result",
-  "timeout_seconds": 30
-}
+{"to":"a3@laptop","text":"Run the checks and reply to this message."}
 ```
 
-After `reply_timeout`, use the original full `data.id` as `read_messages.reply_to` with a positive `timeout_seconds`.
-Each wait has its own budget of at most 30 seconds. The Guest keeps its connection open and takes incoming messages
-within their delivery deadline. Managed agents normally receive replies in their terminals. A Guest leaves the roster
-on disconnect and has no session to resume.
+Call `read_messages` with `{"timeout_seconds":30}` and repeat it while replies are outstanding. To read a specific
+linked reply, pass the original full `data.id` as `reply_to`. The Guest keeps its connection open and takes incoming
+messages within their delivery deadline. Managed agents normally receive replies in their terminals. A Guest leaves
+the roster on disconnect and has no session to resume.
 
 ## Running agents
 
@@ -461,7 +456,7 @@ Agents and external applications use these eight tools through `facade-mcp`.
 | `list_agents` | Lists running managed agents, connected Guests and available CLI names on reachable machines. |
 | `start_agent` | Starts a managed agent. Use `machine` to choose a machine and `folder` to choose the working folder. |
 | `stop_agent` | Stops one managed agent. Its helpers keep running. |
-| `send_message` | Saves a message and returns its full address. Set `wait_for` and a positive `timeout_seconds` to wait for delivery. Guests and managed runs without terminal message delivery can also wait for a linked reply. |
+| `send_message` | Saves a message and returns its full address. The recipient's reply is a separate message. |
 | `read_messages` | Reads the caller's inbox. Set a positive `timeout_seconds` to wait up to 30 seconds, optionally for one `reply_to`. |
 | `read_screen` | Reads screen text from a managed agent. |
 | `type_text` | Types text in a running managed agent's terminal. |
@@ -511,7 +506,7 @@ The [VS Code product guide](extension/PRODUCT.md) explains the editor entry in m
 3. **Have agents work together.** Ada can use MCP to start two helpers. Their cards appear in the workspace
    that remembers Ada. The helpers reply using `reply_to`, and Ada can read their screens.
 4. **Join from an external app.** Register `facade-mcp` in Cursor. With YOLO on, the Guest can send Ada a
-   message with `wait_for: "result"` and a positive `timeout_seconds`. If the reply wait ends first, it can
-   read again using the original full message address. With YOLO off, it works within its own creation tree.
+   message and then call `read_messages` with `{"timeout_seconds":30}` to collect replies. With YOLO off, it
+   works within its own creation tree.
 5. **Resume work.** Use `facade resume` to find Ada after it has stopped. `facade resume ada` continues
    the original session with the same reference and model. Reopen a VS Code workspace to resume its Pins.

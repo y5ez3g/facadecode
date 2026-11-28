@@ -25,10 +25,9 @@ fn model_texts_fit_client_limits() {
         guest.len() <= 1000,
         "the Guest instructions exceed 1,000 UTF-8 bytes"
     );
-    assert!(
-        guest.lines().next().unwrap().chars().count() <= 250,
-        "the Guest instructions' first line exceeds 250 code points"
-    );
+    let first = guest.lines().next().unwrap();
+    assert!(first.chars().count() <= 250);
+    assert!(first.contains("read_messages") && first.contains("timeout_seconds"));
 
     let machine = "m🧭".repeat(3000);
     let address = format!("a3@{machine}");
@@ -36,11 +35,11 @@ fn model_texts_fit_client_limits() {
     for (yolo, reach) in [
         (
             true,
-            "YOLO is on: your tools reach agents on all reachable machines.",
+            "YOLO is on: you can reach agents on all reachable machines.",
         ),
         (
             false,
-            "YOLO is off: your tools reach only your creation tree, its first agent and every agent started under it.",
+            "YOLO is off: you can reach only your start chain: its first agent and every agent started under it.",
         ),
     ] {
         let short = instructions::for_managed(
@@ -53,10 +52,10 @@ fn model_texts_fit_client_limits() {
             },
         );
         let (fixed, _) = short.rsplit_once('\n').unwrap();
-        assert!(
-            fixed.lines().next().unwrap().chars().count() <= 250,
-            "the managed instructions' first line exceeds 250 code points"
-        );
+        // Some clients send only the first line to the model.
+        let first = fixed.lines().next().unwrap();
+        assert!(first.chars().count() <= 250);
+        assert!(first.contains("send_message") && first.contains("End your turn"));
 
         let long = instructions::for_managed(
             &address,

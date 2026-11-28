@@ -24,9 +24,9 @@ use crate::lifecycle::RelayLink;
 use crate::machine_service::agent_caller;
 use crate::mcp::{
     self, AcquirePresence, ActorIdentity, ActorServices, CatalogEvent, DiscoverClis, InboxAnswer,
-    InboxOutput, Initialization, ReadReply, Relay, RelayHelloParams,
+    InboxOutput, Initialization, Relay, RelayHelloParams,
 };
-use crate::messages::{InboxRead, InboxSelection, ReplyRead};
+use crate::messages::{InboxRead, InboxSelection};
 use crate::runs::RunIdentity;
 use crate::server::{Outbox, RelayHandshake, RelayLines, RelayResponse, WhenFull};
 use crate::{Cancel, Daemon, api, blocking_in_place, log};
@@ -131,11 +131,6 @@ struct RelayConnection {
     relay: Arc<Relay>,
     process: RelayProcess,
     link: Arc<RelayLink>,
-}
-
-enum RelayInbox {
-    Page(InboxRead),
-    Reply(ReplyRead),
 }
 
 impl Daemon {
@@ -332,29 +327,11 @@ impl Daemon {
                     Box::pin(async move {
                         let actor = attached_actor(&evidence.actor, reference)?;
                         daemon
-                            .read_relay_inbox(
-                                actor,
-                                &evidence,
-                                RelayInbox::Page(read),
-                                cancel,
-                                output,
-                            )
+                            .read_relay_inbox(actor, &evidence, read, cancel, output)
                             .await
                     })
                 },
             )
-        };
-        let read_reply: ReadReply = {
-            let (daemon, evidence) = (self.clone(), evidence.clone());
-            Box::new(move |reference, read, cancel, output| {
-                let (daemon, evidence) = (daemon.clone(), evidence.clone());
-                Box::pin(async move {
-                    let actor = attached_actor(&evidence.actor, reference)?;
-                    daemon
-                        .read_relay_inbox(actor, &evidence, RelayInbox::Reply(read), cancel, output)
-                        .await
-                })
-            })
         };
         let discover_clis: DiscoverClis = {
             let (daemon, evidence) = (self.clone(), evidence.clone());
@@ -456,15 +433,14 @@ impl Daemon {
             managed_instructions,
             ready,
         };
-        Relay::of_verified(hello, pid, birth, services)
-            .with_actor_queries(read_reply, discover_clis)
+        Relay::of_verified(hello, pid, birth, services).with_cli_discovery(discover_clis)
     }
 
     async fn read_relay_inbox(
         &self,
         actor: &BoundActor,
         evidence: &RelayEvidence,
-        selection: RelayInbox,
+        read: InboxRead,
         cancel: Cancel,
         output: Option<InboxOutput>,
     ) -> Result<InboxAnswer, ErrorBody> {
@@ -496,20 +472,9 @@ impl Daemon {
             }
         };
         let owner = &actor.reference.agent_id;
-        let read = async {
-            match selection {
-                RelayInbox::Page(read) => {
-                    self.messages
-                        .read_inbox(owner, guest, read, cancel, project)
-                        .await
-                }
-                RelayInbox::Reply(read) => {
-                    self.messages
-                        .read_first_reply(owner, guest, read, cancel, project)
-                        .await
-                }
-            }
-        };
+        let read = self
+            .messages
+            .read_inbox(owner, guest, read, cancel, project);
         if let Some((run, _)) = actor.run {
             let mut exit = handle.exit();
             tokio::select! {

@@ -5,7 +5,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use facade_base::model::agent::AgentRef;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::MessageRef;
 #[cfg(test)]
@@ -38,13 +37,6 @@ pub(crate) struct InboxRead {
     pub(crate) wait_until: Option<Instant>,
     /// A snapshot also has a budget for acquiring room for its reply.
     pub(crate) admit_by: Option<Instant>,
-}
-
-/// Selection for the first reply from the recipient of a specific send.
-pub(crate) struct ReplyRead {
-    pub(crate) original: MessageRef,
-    pub(crate) sender: AgentRef,
-    pub(crate) wait_until: Instant,
 }
 
 /// An inbox page may become delivered only once the client has room for its complete answer.
@@ -83,44 +75,11 @@ impl Messages {
         owner: &str,
         is_guest: bool,
         mut read: InboxRead,
-        cancel: Cancel,
-        project: impl Fn(&MessagesSnapshot, Option<Room>) -> Result<InboxSelection<T, Room>, ErrorBody>
-        + Send,
-    ) -> Result<T, ErrorBody> {
-        read.wait_until = read.wait_until.map(Due::inbox_wait);
-        self.read_selected(owner, is_guest, read, None, cancel, project)
-            .await
-    }
-
-    /// Takes one complete matching reply within the send's remaining time.
-    pub(crate) async fn read_first_reply<T, Room: Send>(
-        &self,
-        owner: &str,
-        is_guest: bool,
-        read: ReplyRead,
-        cancel: Cancel,
-        project: impl Fn(&MessagesSnapshot, Option<Room>) -> Result<InboxSelection<T, Room>, ErrorBody>
-        + Send,
-    ) -> Result<T, ErrorBody> {
-        let inbox = InboxRead {
-            reply_to: Some(read.original),
-            wait_until: Some(read.wait_until),
-            ..InboxRead::default()
-        };
-        self.read_selected(owner, is_guest, inbox, Some(&read.sender), cancel, project)
-            .await
-    }
-
-    async fn read_selected<T, Room: Send>(
-        &self,
-        owner: &str,
-        is_guest: bool,
-        read: InboxRead,
-        sender: Option<&AgentRef>,
         mut cancel: Cancel,
         project: impl Fn(&MessagesSnapshot, Option<Room>) -> Result<InboxSelection<T, Room>, ErrorBody>
         + Send,
     ) -> Result<T, ErrorBody> {
+        read.wait_until = read.wait_until.map(Due::inbox_wait);
         if read.after.is_some() && read.last.is_some() {
             return Err(ErrorBody::invalid_argument("give after or last, not both"));
         }
@@ -161,15 +120,13 @@ impl Messages {
                     machine_id: &deliveries.machine_id,
                     after,
                     last,
-                    limit: if sender.is_some() { 1 } else { limit + 1 },
+                    limit: limit + 1,
                     reply_to,
                     now: &at,
                 };
-                let mut messages = blocking_in_place(|| match sender {
-                    Some(sender) => deliveries.table.readable_replies(owner, &page, sender),
-                    None => deliveries.table.readable_inbox(owner, &page),
-                })
-                .map_err(ErrorBody::internal)?;
+                let mut messages =
+                    blocking_in_place(|| deliveries.table.readable_inbox(owner, &page))
+                        .map_err(ErrorBody::internal)?;
                 if !messages.is_empty() || wait.is_none() {
                     drop(reply_wait.take());
                     let next_cursor = page_cursor(&mut messages, last.unwrap_or(limit));

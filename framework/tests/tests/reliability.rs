@@ -151,7 +151,6 @@ fn a_send_repeated_by_its_request_id_answers_its_message_and_types_it_once() {
                 "send_message",
                 json!({
                     "to": "worker", "text": format!("from {agent}"),
-                    "wait_for": "delivery", "timeout_seconds": 30,
                 }),
             )
         })
@@ -348,25 +347,23 @@ fn a_send_cut_off_by_a_restart_is_repeated_by_its_request_id_and_typed_once() {
     let worker = home.start_named_fake("worker", &[]);
     let boss = home.start_named_fake("boss", &[]);
     type_draft(&home, "worker", "my draft");
-    let mut boss = McpTestClient::open_configured(&home, &boss.id);
-    let own = boss.send(
-        "tools/call",
-        json!({
-            "name": "send_message",
-            "arguments": {
-                "to": "worker", "text": "survive", "wait_for": "delivery", "timeout_seconds": 30,
-            },
-        }),
-    );
-    let made = boss.send(
-        "tools/call",
-        json!({
-            "name": "send_message",
-            "arguments": {
-                "to": "worker", "text": "also", "wait_for": "delivery", "timeout_seconds": 30,
-            },
-        }),
-    );
+    let mut relay = McpTestClient::relay_configured(&home, &boss.id);
+    let at = facade_base::unix_process::monotonic_now();
+    let send = |relay: &mut McpTestClient, id, text, replay| {
+        relay.write(
+            &json!({
+                "relay_request": { "first_line_ns": at, "replay": replay, "cancelled": false },
+                "request": { "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+                    "name": "send_message", "arguments": { "to": "worker", "text": text },
+                } },
+            })
+            .to_string(),
+        );
+    };
+    let sends = [(81, "survive"), (82, "also")];
+    for (id, text) in sends {
+        send(&mut relay, id, text, "first");
+    }
     assert!(
         wait_until(secs(10), || kept(&home, 1).is_some()
             && kept(&home, 2).is_some()),
@@ -382,12 +379,15 @@ fn a_send_cut_off_by_a_restart_is_repeated_by_its_request_id_and_typed_once() {
         request_ids[0], request_ids[1],
         "each new send gets its own ID"
     );
+    drop(relay);
     let old = home.kill_daemon();
     home.wait_for_daemon_after(old, secs(30))
         .expect("the keeper starts the next daemon");
+    let mut relay = McpTestClient::relay_configured(&home, &boss.id);
     clear_draft(&home, "worker");
-    for (call, text) in [(own, "survive"), (made, "also")] {
-        let receipt = boss.tool_answer(call);
+    for (id, text) in sends {
+        send(&mut relay, id, text, "planned");
+        let receipt = relay.tool_answer(id);
         assert_eq!(receipt["status"], "success", "{receipt}");
         let address = receipt["data"]["id"].as_str().expect("the send receipt");
         let (id, machine) = address

@@ -214,8 +214,8 @@ sleep 60
 }
 
 #[test]
-fn mcp_zero_wait_sends_are_kept_and_invalid_waits_send_nothing() {
-    let home = TestHome::new("mcpwait");
+fn mcp_sends_acknowledge_the_inbox_and_reject_removed_arguments() {
+    let home = TestHome::new("mcp-admission");
     let sender = home.start_named_fake("sender", &[]);
     let recipient = home.start_named_fake("recipient", &[]);
     type_draft(&home, &recipient.id, "hold delivery");
@@ -223,8 +223,9 @@ fn mcp_zero_wait_sends_are_kept_and_invalid_waits_send_nothing() {
     let mut recipient_mcp = McpTestClient::open_configured(&home, &recipient.id);
 
     for arguments in [
-        json!({ "timeout_seconds": 1 }),
-        json!({ "wait_for": "none" }),
+        json!({ "timeout_seconds": 0 }),
+        json!({ "wait_for": "delivery" }),
+        json!({ "wait_for": "result" }),
     ] {
         let mut send = json!({ "to": recipient.address, "text": "refuse this send" });
         send.as_object_mut()
@@ -236,29 +237,13 @@ fn mcp_zero_wait_sends_are_kept_and_invalid_waits_send_nothing() {
         assert!(refused["data"].get("id").is_none(), "{refused}");
         assert!(refused["data"].get("next").is_none(), "{refused}");
     }
-    for options in [
-        json!({}),
-        json!({ "timeout_seconds": 0 }),
-        json!({ "timeout_seconds": 1 }),
-    ] {
-        let mut send = json!({
-            "to": recipient.address, "text": "refuse this result wait", "wait_for": "result",
-        });
-        send.as_object_mut()
-            .unwrap()
-            .extend(options.as_object().unwrap().clone());
-        let refused = sender_mcp.call("send_message", send);
-        assert_eq!(refused["status"], "failure", "{refused}");
-        assert_eq!(refused["reason"], "unsupported", "{refused}");
-        assert!(
-            refused["message"]
-                .as_str()
-                .unwrap()
-                .contains("receive the reply in your terminal"),
-            "{refused}"
-        );
-        assert!(refused["data"].get("id").is_none(), "{refused}");
-    }
+    let db = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM send_routes", [], |row| row
+            .get::<_, u32>(0))
+            .unwrap(),
+        0
+    );
     assert!(home.submitted_messages().is_empty());
     let removed = recipient_mcp.call("read_messages", json!({ "wait": true }));
     assert_eq!(removed["status"], "failure", "{removed}");
@@ -276,26 +261,18 @@ fn mcp_zero_wait_sends_are_kept_and_invalid_waits_send_nothing() {
     assert_eq!(refused["reason"], "unsupported", "{refused}");
     assert!(refused["data"].get("next").is_none(), "{refused}");
 
-    let expected: Vec<_> = [
-        ("omitted", json!({})),
-        ("zero", json!({ "timeout_seconds": 0 })),
-        ("delivery alone", json!({ "wait_for": "delivery" })),
-    ]
-    .into_iter()
-    .map(|(text, options)| {
-        let mut send = json!({ "to": recipient.address, "text": text });
-        send.as_object_mut()
-            .unwrap()
-            .extend(options.as_object().unwrap().clone());
-        let receipt = sender_mcp.call("send_message", send);
+    let expected = ["first", "second", "third"].map(|text| {
+        let receipt = sender_mcp.call(
+            "send_message",
+            json!({ "to": recipient.address, "text": text }),
+        );
         assert_eq!(receipt["status"], "success", "{receipt}");
         assert_eq!(receipt["data"]["delivery"], "waiting_in_inbox", "{receipt}");
         assert!(receipt["data"].get("next").is_none(), "{receipt}");
         let id = receipt["data"]["id"].as_str().unwrap();
         let (inbox_number, _) = id.split_once('@').expect("full send ID");
         (inbox_number.to_owned(), text)
-    })
-    .collect();
+    });
     let read = recipient_mcp.call("read_messages", json!({ "timeout_seconds": 0 }));
     assert_eq!(read["status"], "success", "{read}");
     assert!(read["data"].get("next").is_none(), "{read}");
@@ -318,32 +295,6 @@ fn a_matching_read_finds_a_reply_already_typed_into_a_managed_terminal() {
     let mut ada_mcp = McpTestClient::open_configured(&home, &ada.id);
     let mut bob_mcp = McpTestClient::open_configured(&home, &bob.id);
     let request = "Please answer in a linked reply";
-    let refused = ada_mcp.call(
-        "send_message",
-        json!({
-            "to": bob.address, "text": request, "wait_for": "result", "timeout_seconds": 30,
-        }),
-    );
-    assert_eq!(refused["status"], "failure", "{refused}");
-    assert_eq!(refused["reason"], "unsupported", "{refused}");
-    let db = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
-    assert_eq!(
-        db.query_row("SELECT COUNT(*) FROM send_routes", [], |row| row
-            .get::<_, u32>(0))
-            .unwrap(),
-        0
-    );
-    assert_eq!(
-        db.query_row(
-            "SELECT COUNT(*) FROM messages WHERE text = ?1",
-            [request],
-            |row| { row.get::<_, u32>(0) }
-        )
-        .unwrap(),
-        0
-    );
-    assert!(home.submitted_messages().is_empty());
-
     let sent = ada_mcp.call(
         "send_message",
         json!({ "to": bob.address, "text": request }),
@@ -367,11 +318,10 @@ fn a_matching_read_finds_a_reply_already_typed_into_a_managed_terminal() {
         "send_message",
         json!({
             "to": ada.address, "text": text, "reply_to": inbox_id,
-            "wait_for": "delivery", "timeout_seconds": 30,
         }),
     );
     assert_eq!(replied["status"], "success", "{replied}");
-    assert_eq!(replied["data"]["delivery"], "typed_into_input", "{replied}");
+    assert_eq!(replied["data"]["delivery"], "waiting_in_inbox", "{replied}");
     let pasted = format!("{text} ");
     assert!(
         wait_until(secs(10), || home
@@ -651,15 +601,9 @@ fn a_managed_read_delivers_only_whole_inline_messages() {
     let mut receiver = McpTestClient::open_configured(&home, &ada.id);
     let mut sender = McpTestClient::open_configured(&home, &bob.id);
     let long = ["x".repeat(5000), "y".repeat(5000)];
-    let sends = long.each_ref().map(|text| {
-        sender.send(
-            "tools/call",
-            json!({
-                "name": "send_message",
-                "arguments": { "to": "ada", "text": text, "wait_for": "delivery", "timeout_seconds": 30 },
-            }),
-        )
-    });
+    let sends = long
+        .each_ref()
+        .map(|text| sender.call("send_message", json!({ "to": "ada", "text": text })));
     let store = rusqlite::Connection::open_with_flags(
         home.path.join("framework/facade.db"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -716,13 +660,9 @@ fn a_managed_read_delivers_only_whole_inline_messages() {
             !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
         }));
     }
-    for id in sends {
-        let receipt = sender.tool_answer(id);
+    for receipt in sends {
         assert_eq!(receipt["status"], "success", "{receipt}");
-        assert_eq!(
-            receipt["data"]["delivery"], "read_by_recipient",
-            "{receipt}"
-        );
+        assert_eq!(receipt["data"]["delivery"], "waiting_in_inbox", "{receipt}");
         let address = receipt["data"]["id"].as_str().expect("the send receipt");
         let (number, _) = address.split_once('@').expect("a complete receipt address");
         assert!(messages.iter().any(|message| message["id"] == number));
@@ -2135,7 +2075,7 @@ fn the_instructions_hook_says_where_the_run_s_agent_works() {
         assert_eq!(
             told.lines().last().unwrap(),
             format!(
-                "YOLO is on: your tools reach agents on all reachable machines. Your address is \
+                "YOLO is on: you can reach agents on all reachable machines. Your address is \
                  {address}. You were started from the command line in {} on {machine}.",
                 record["cwd"].as_str().unwrap(),
             ),
@@ -2674,64 +2614,6 @@ impl Golden {
     }
 }
 
-/// A local MCP send delayed after computing its budget still settles a blocked draft by its
-/// original deadline. Clearing the draft after the receipt only writes the requested control key.
-#[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
-fn a_delayed_mcp_send_withdraws_its_message_by_the_original_deadline() {
-    let home = TestHome::new("relay-send-deadline");
-    home.start_facade_with(&[("FACADE_TEST_GATES", "mcp-before-send")]);
-    let keys = home.project.join("worker-keys");
-    let worker = home.start_named_fake("worker", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
-    let boss = home.start_named_fake("boss", &[]);
-    type_draft(&home, &worker.id, "my draft");
-    let before = std::fs::read(&keys).unwrap();
-    let mut sender = McpTestClient::relay_configured(&home, &boss.id);
-    let request = sender.send(
-        "tools/call",
-        json!({
-            "name": "send_message",
-            "arguments": {
-                "to": worker.address, "text": "never paste this delayed message",
-                "wait_for": "delivery", "timeout_seconds": 6,
-            }
-        }),
-    );
-    home.wait_for_gate("mcp-before-send");
-    // This exceeds the time reserved for settlement and the reply, so restarting the relative
-    // budget at admission would let this send stay pending beyond the original tool deadline.
-    std::thread::sleep(secs(2));
-    home.release_gate("mcp-before-send");
-
-    let receipt = sender.tool_answer(request);
-    assert_eq!(receipt["status"], "failure", "{receipt}");
-    assert!(
-        matches!(receipt["reason"].as_str(), Some("input_draft" | "timeout")),
-        "{receipt}"
-    );
-    assert!(receipt["data"]["id"].is_string(), "{receipt}");
-    assert!(
-        receipt["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("nothing was typed; it was withdrawn from")),
-        "{receipt}"
-    );
-    assert_eq!(std::fs::read(&keys).unwrap(), before);
-    assert!(home.screen(&worker.id).contains("❯ my draft"));
-
-    home.run_facade_ok(&["type", &worker.address, "--key", "Ctrl+C"]);
-    assert!(wait_until(secs(10), || !home
-        .screen(&worker.id)
-        .contains("❯ my draft")));
-    std::thread::sleep(secs(2));
-    let inbox = McpTestClient::open_configured(&home, &worker.id)
-        .call("read_messages", json!({ "last": 10 }));
-    assert_eq!(inbox["data"]["messages"], json!([]), "{inbox}");
-    let mut expected = before;
-    expected.push(0x03);
-    assert_eq!(std::fs::read(&keys).unwrap(), expected);
-}
-
 #[test]
 fn a_relay_replay_past_its_first_deadline_answers_only_an_existing_receipt() {
     let home = TestHome::new("relay-original-deadline");
@@ -2952,8 +2834,10 @@ fn check_replayed_batch_cancellation(split: bool) {
 /// withdrawn, and answered all the same, so that every request has one answer: MCP has the client
 /// ignore it.
 #[test]
-fn a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered() {
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
+fn a_send_cancelled_over_a_relay_connection_leaves_no_message() {
     let home = TestHome::new("relaycancel");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "mcp-before-send")]);
     let keys = home.project.join("worker-keys");
     let worker = home.start_named_fake("worker", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
     let boss = home.start_named_fake("boss", &[]);
@@ -2965,7 +2849,7 @@ fn a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered() {
         "tools/call",
         json!({
             "name": "send_message",
-            "arguments": { "to": worker.address, "text": text, "wait_for": "delivery", "timeout_seconds": 30 },
+            "arguments": { "to": worker.address, "text": text },
         }),
     );
     let store = rusqlite::Connection::open_with_flags(
@@ -2974,21 +2858,14 @@ fn a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered() {
     )
     .unwrap();
     store.busy_timeout(secs(5)).unwrap();
-    assert!(
-        wait_until(secs(10), || store
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM messages WHERE status = 'pending' AND text = ?1)",
-                [text],
-                |row| row.get::<_, bool>(0)
-            )
-            .unwrap()),
-        "the send is pending behind the draft"
-    );
+    home.wait_for_gate("mcp-before-send");
     let cancel = json!({
         "jsonrpc": "2.0", "method": "notifications/cancelled",
         "params": { "requestId": held, "reason": "changed my mind" },
     });
     boss.write(&cancel.to_string());
+    assert!(boss.request("ping", json!({})).get("result").is_some());
+    home.release_gate("mcp-before-send");
     let answered = boss
         .answer(held, secs(10))
         .expect("the cancelled call's answer");
@@ -2996,13 +2873,6 @@ fn a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered() {
         answered["error"],
         json!({ "code": -32800, "message": "the client cancelled this call; nothing was sent" }),
         "{answered}"
-    );
-    assert!(
-        wait_until(secs(10), || home
-            .daemon_log()
-            .contains("withdrawn by its send's cancel")),
-        "{}",
-        home.daemon_log()
     );
     let inbox = McpTestClient::open_configured(&home, &worker.id)
         .call("read_messages", json!({ "last": 10 }));
@@ -3014,7 +2884,7 @@ fn a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered() {
     let after = "delivery after the relay cancellation";
     let sent = boss.call(
         "send_message",
-        json!({ "to": worker.address, "text": after, "wait_for": "delivery", "timeout_seconds": 30 }),
+        json!({ "to": worker.address, "text": after }),
     );
     assert_eq!(sent["status"], "success", "{sent}");
     assert!(
@@ -3204,12 +3074,16 @@ fn each_tool_responds_as_recorded(through: Through) {
         &mut ada,
         "send_message",
         "send_message",
-        json!({ "to": "a2@golden-host", "text": "hello bob", "wait_for": "delivery", "timeout_seconds": 30 }),
+        json!({ "to": "a2@golden-host", "text": "hello bob" }),
     );
     assert_eq!(sent["status"], "success", "{sent}");
     assert_eq!(sent["data"]["id"], "m1@golden-host", "{sent}");
-    assert_eq!(sent["data"]["delivery"], "typed_into_input", "{sent}");
+    assert_eq!(sent["data"]["delivery"], "waiting_in_inbox", "{sent}");
     assert!(sent["data"].get("next").is_none(), "{sent}");
+    assert!(wait_until(secs(10), || home
+        .submitted_messages()
+        .iter()
+        .any(|message| message.contains("hello bob"))));
     golden.call(
         &mut ada,
         "send_message without a recipient",
@@ -3234,7 +3108,7 @@ fn each_tool_responds_as_recorded(through: Through) {
         "read_messages",
         json!({}),
     );
-    // Bob waits for delivery while a draft holds Ada's terminal. Ada takes the pending reply.
+    // A draft holds Ada's terminal, so Ada takes Bob's reply from the inbox.
     type_draft(&home, "ada", "my draft");
     let waiting = json!({
         "name": "read_messages",
@@ -3244,13 +3118,13 @@ fn each_tool_responds_as_recorded(through: Through) {
         "name": "send_message",
         "arguments": {
             "to": "ada", "text": "hi ada", "reply_to": "m1",
-            "wait_for": "delivery", "timeout_seconds": 30,
         },
     });
-    let replying = bob.send("tools/call", reply.clone());
-    assert!(wait_until(secs(10), || home
-        .daemon_log()
-        .contains("#a2 sent m2 to #a1")));
+    let replied = bob.request("tools/call", reply.clone());
+    assert_eq!(
+        replied["result"]["structuredContent"]["status"], "success",
+        "{replied}"
+    );
     let awaiting = ada.send("tools/call", waiting.clone());
     let read = ada
         .answer(awaiting, secs(40))
@@ -3264,11 +3138,8 @@ fn each_tool_responds_as_recorded(through: Through) {
         json!({ "method": "tools/call", "params": waiting }),
         &read,
     );
-    let replied = bob
-        .answer(replying, secs(40))
-        .expect("bob's send is answered");
     assert_eq!(
-        replied["result"]["structuredContent"]["data"]["delivery"], "read_by_recipient",
+        replied["result"]["structuredContent"]["data"]["delivery"], "waiting_in_inbox",
         "{replied}"
     );
     golden.record(
@@ -3562,12 +3433,10 @@ fn record_guest_exchange(
     meta: &Value,
 ) {
     let message = json!({
-        "to": "a2@golden-host", "text": "hello guest", "wait_for": "delivery", "timeout_seconds": 30,
+        "to": "a2@golden-host", "text": "hello guest",
     });
-    let sent = host.send(
-        "tools/call",
-        json!({ "name": "send_message", "arguments": message }),
-    );
+    let receipt = host.call("send_message", message.clone());
+    assert_eq!(receipt["status"], "success", "{receipt}");
     let read = golden.call_in(
         guest,
         "read_messages waiting as a guest",
@@ -3576,11 +3445,7 @@ fn record_guest_exchange(
         meta.clone(),
     );
     assert_eq!(read["data"]["messages"][0]["text"], "hello guest", "{read}");
-    let receipt = host.tool_answer(sent);
-    assert_eq!(
-        receipt["data"]["delivery"], "read_by_recipient",
-        "{receipt}"
-    );
+    assert_eq!(receipt["data"]["delivery"], "waiting_in_inbox", "{receipt}");
     golden.record(
         "send_message to a guest",
         json!({ "tool": "send_message", "arguments": message }),
@@ -3594,13 +3459,11 @@ fn record_guest_exchange(
             "to": "a1@golden-host",
             "text": "hello host",
             "reply_to": read["data"]["messages"][0]["id"],
-            "wait_for": "delivery",
-            "timeout_seconds": 30,
         }),
         meta.clone(),
     );
     assert_eq!(reply["status"], "success", "{reply}");
-    assert_eq!(reply["data"]["delivery"], "typed_into_input", "{reply}");
+    assert_eq!(reply["data"]["delivery"], "waiting_in_inbox", "{reply}");
     assert!(reply["data"].get("next").is_none(), "{reply}");
 }
 

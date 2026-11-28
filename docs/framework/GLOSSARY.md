@@ -355,8 +355,7 @@ code that mirrors them keeps it too.
 | `advertise` | A machine table sync. The first one, which has an ID, is part of the machine introduction |
 | `attach.shell` | A dedicated Shell Attach watch. On the target run's exit, the daemon gives the client time to read the final output and exit result before closing the connection |
 | `clis` and `cli_error` in MCP | The available CLI names in a machine's discovery context, or the reason the lookup failed |
-| `timeout_seconds` in MCP | The total budget when a send or inbox read waits. A value of zero skips the wait |
-| `wait_for: "result"` in MCP | Wait for the first linked reply from the original recipient |
+| `timeout_seconds` in MCP | How long an inbox read can wait. Zero takes an immediate snapshot |
 | `reply_timeout` | The wait expired before it returned a linked reply |
 | `returned_to_request` | Facade handed the reply to the waiting Shell command |
 | `daemon.upgrade`, reason `upgrading` | A newer build taking over: take over |

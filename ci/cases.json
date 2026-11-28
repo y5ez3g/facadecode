@@ -2590,7 +2590,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "mcp",
-        "name": "a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered"
+        "name": "a_send_cancelled_over_a_relay_connection_leaves_no_message"
       }
     },
     {
@@ -2924,19 +2924,6 @@
       }
     },
     {
-      "id": "framework/p0/guest-reply/result-wait",
-      "assertion": "A Guest receives the first linked reply under a result wait. On reply timeout, a filtered read with the same original message ID gets the eventual reply without sending the request again.",
-      "stage": "pr",
-      "existing_tests": [
-        "framework/tests/tests/guests.rs:284"
-      ],
-      "test": {
-        "runner": "framework-scenario",
-        "target": "guests",
-        "name": "a_guest_result_wait_returns_the_linked_reply_or_continues_by_the_same_id"
-      }
-    },
-    {
       "id": "framework/p0/guest-reply/wrong-caller",
       "assertion": "A second caller cannot fetch the original Guest’s reply.",
       "stage": "pr",
@@ -3086,7 +3073,7 @@
     },
     {
       "id": "framework/p0/message-receipt/mcp-zero-wait",
-      "assertion": "Zero-budget MCP sends return accepted inbox IDs while a draft blocks delivery, and a read returns exactly those messages. Invalid waits allocate no message.",
+      "assertion": "MCP sends return accepted inbox IDs while a draft blocks delivery, and an inbox read returns exactly those messages. Removed arguments allocate no message.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:23"
@@ -3094,7 +3081,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "mcp",
-        "name": "mcp_zero_wait_sends_are_kept_and_invalid_waits_send_nothing"
+        "name": "mcp_sends_acknowledge_the_inbox_and_reject_removed_arguments"
       }
     },
     {

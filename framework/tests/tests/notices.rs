@@ -124,7 +124,7 @@ fn a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice() {
 }
 
 #[test]
-fn only_an_unwaited_delivery_failure_reaches_the_managed_senders_inbox() {
+fn an_inbox_send_failure_reaches_the_managed_senders_inbox() {
     let home = TestHome::new("notice-sends");
     let boss = home.start_named_fake("boss", &[]);
     let worker = home.start_named_fake("worker", &[]);
@@ -135,12 +135,10 @@ fn only_an_unwaited_delivery_failure_reaches_the_managed_senders_inbox() {
         &worker.address,
         "draft already in the input"
     ));
-    // Naming a wait with zero timeout still resolves to inbox admission in MCP.
     let admitted = tools.call(
         "send_message",
         json!({
-            "to": worker.address, "text": "unwaited request",
-            "wait_for": "delivery", "timeout_seconds": 0,
+            "to": worker.address, "text": "queued request",
         }),
     );
     assert_eq!(admitted["status"], "success", "{admitted}");
@@ -149,24 +147,7 @@ fn only_an_unwaited_delivery_failure_reaches_the_managed_senders_inbox() {
         "{admitted}"
     );
     let message = admitted["data"]["id"].as_str().unwrap();
-    let waiting = tools.send(
-        "tools/call",
-        json!({ "name": "send_message", "arguments": {
-            "to": worker.address, "text": "waited request",
-            "wait_for": "delivery", "timeout_seconds": 30,
-        } }),
-    );
-    // Reading the recipient's inbox would complete delivery. The daemon log confirms that the
-    // second send was admitted, so ending the run exercises settlement of both messages.
-    assert!(wait_until(secs(10), || home
-        .daemon_log()
-        .contains("#a1 sent m2 to #a2")));
-    assert!(tools.answer(waiting, secs(0)).is_none());
     home.run_facade_ok(&["stop", &worker.address]);
-    let failed = tools.tool_answer(waiting);
-    assert_eq!(failed["status"], "failure", "{failed}");
-    assert_eq!(failed["reason"], "ended", "{failed}");
-    assert_ne!(failed["data"]["id"], message, "{failed}");
     assert!(
         wait_until(secs(8), || !notices(&home).is_empty()),
         "the admitted send {message} never reported its failure: {}",

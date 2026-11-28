@@ -16,12 +16,7 @@ use tokio::sync::Mutex;
 use super::{
     AcquirePresence, CatalogEvent, InboxAnswer, InboxOutput, Initialization, PresenceStage, Relay,
 };
-use crate::{
-    Cancel,
-    delivery::SendControl,
-    messages::{InboxRead, ReplyRead},
-    service::CallResult,
-};
+use crate::{Cancel, delivery::SendControl, messages::InboxRead, service::CallResult};
 
 #[derive(Clone)]
 pub(crate) struct ActorIdentity {
@@ -70,17 +65,6 @@ pub(crate) type ReadInbox = Box<
         + Sync,
 >;
 
-pub(crate) type ReadReply = Box<
-    dyn for<'a> Fn(
-            &'a AgentRef,
-            ReplyRead,
-            Cancel,
-            Option<InboxOutput>,
-        ) -> ActorFuture<'a, Result<InboxAnswer, ErrorBody>>
-        + Send
-        + Sync,
->;
-
 pub(crate) type DiscoverClis = Box<
     dyn for<'a> Fn(
             &'a AgentRef,
@@ -122,7 +106,6 @@ pub(crate) struct ActorServices {
 
 pub(super) struct Verified {
     pub(super) services: ActorServices,
-    pub(super) read_reply: Option<ReadReply>,
     pub(super) discover_clis: Option<DiscoverClis>,
     connection: Mutex<Connection>,
 }
@@ -137,7 +120,6 @@ impl Verified {
     pub(super) fn new(services: ActorServices) -> Self {
         Self {
             services,
-            read_reply: None,
             discover_clis: None,
             connection: Mutex::default(),
         }

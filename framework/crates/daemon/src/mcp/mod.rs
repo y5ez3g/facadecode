@@ -36,7 +36,7 @@ use serde_json::{Map, Value};
 pub(crate) use inbox_page::project_inbox;
 pub(crate) use replies::{InboxAnswer, InboxOutput};
 pub(crate) use result_files::{clean_results, results_folder};
-pub(crate) use verified::{ActorIdentity, ActorServices, DiscoverClis, ReadReply};
+pub(crate) use verified::{ActorIdentity, ActorServices, DiscoverClis};
 
 pub(crate) type PresenceLease = Box<dyn Send + Sync>;
 
@@ -157,12 +157,7 @@ impl Relay {
         }
     }
 
-    pub(crate) fn with_actor_queries(
-        mut self,
-        read_reply: ReadReply,
-        discover_clis: DiscoverClis,
-    ) -> Self {
-        self.verified.read_reply = Some(read_reply);
+    pub(crate) fn with_cli_discovery(mut self, discover_clis: DiscoverClis) -> Self {
         self.verified.discover_clis = Some(discover_clis);
         self
     }

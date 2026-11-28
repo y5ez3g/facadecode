@@ -399,9 +399,11 @@ What a model reads at Facade API v1's MCP entry point in `framework/crates/base/
 - **Owns** the Guest and managed instructions (`instructions.rs`) and the
   definitions of the eight tools (`tools.json`).
 - **Keeps** one table for `tools/list` and `tools/call`. `for_connection` tells a Guest how to read
-  its inbox and wait for delivery or one reply. `for_managed` explains how to answer a `📨 Message`
+  incoming replies and notices after sending. `for_managed` explains how to answer a `📨 Message`
   using `send_message` with the sender's address and the message number. It also explains the
-  unnumbered `🔔` notices. Its last line gives the run's reach under its saved YOLO setting, address,
+  unnumbered `🔔` notices. Some clients expose only the first line to the model, so it tells a Guest
+  how to await replies and a managed agent how to answer a message and end its turn while waiting.
+  The managed instructions end with the run's reach under its saved YOLO setting, address,
   creator, folder and machine.
 - **Never keeps** a text used only by tests.
 - **Input:** the daemon supplies `ManagedRun` from the agent's run. MCP `initialize` and run hooks

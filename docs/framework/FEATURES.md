@@ -185,7 +185,7 @@ Facade withdraws undelivered messages at their deadline and retains message hist
 | `list_agents` | Lists running agents, connected Guests and available CLI names for machines within reach |
 | `start_agent` | Starts a CLI with machine, folder, worktree, model, effort and first prompt options |
 | `stop_agent` | Stops one managed agent while its helpers keep running |
-| `send_message` | Saves one message, with optional waiting for delivery or a linked reply |
+| `send_message` | Saves one message and returns its full address |
 | `read_messages` | Reads the caller's inbox. Guests and agents without terminal message delivery can wait for new messages or a linked reply |
 | `read_screen` | Reads the text on a managed agent's terminal |
 | `type_text` | Types text into a running managed agent's terminal |
@@ -200,14 +200,10 @@ this is the configuration when using `facade-mcp` on PATH.
 ```
 
 The launcher selects its installation's home. Pass `FACADE_HOME` in the server's environment to override it.
-For both message tools, `timeout_seconds`
-defaults to 0 and accepts up to 30 seconds. A send with a positive timeout requires `wait_for` set to `delivery`
-or `result`. After `reply_timeout`, use the original full message address in `read_messages`' `reply_to` filter.
-A managed agent with terminal message delivery can read immediately or end its turn to receive messages in its input.
-A positive read timeout for that agent is refused before touching its inbox. Read pages with `after` or `last`.
-For that agent, `send_message` refuses `wait_for: "result"` before saving the request. It can send without waiting
-and receive the reply in its terminal. Guests and managed runs without terminal message delivery can wait for a
-linked reply inline. Tool results carry complete message text.
+Guests send their messages and then call `read_messages` with `{"timeout_seconds":30}` until the replies arrive.
+Use the original full message address in `reply_to` to read a particular reply. A filtered read that times out can be
+repeated with the same address. Tool results carry complete message text. The `after` and `last` arguments read
+inbox history. For a managed agent receiving replies in its terminal, an inbox read can only take an immediate snapshot.
 Managed agents receive replies and background failures in their terminals. A terminal notice begins with `🔔`.
 Its record number is available in the inbox. `start_agent` returns the agent's address, name, folder and machine ID.
 A first prompt's failure and its startup problem share one notice in the live caller's inbox.

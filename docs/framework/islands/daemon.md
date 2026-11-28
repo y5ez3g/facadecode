@@ -1115,11 +1115,10 @@ start receipt.
 includes retained, delivered replies. Guests and agents without terminal message delivery can wait for matches
 under the call's deadline. A positive `timeout_seconds` for a managed agent with terminal message delivery is
 refused before its inbox is read.
-`send_message` saves by default. A result wait uses confirmed delivery and the first matching reply in the
-sender's own inbox, under the same budget. On timeout the reply can still be read through `read_messages`
-with the original send ID. An unconfirmed managed submission names the recipient's full address
-from the receipt and points to its screen for any text left in its input. A withdrawn send says it
-can be sent again. A `#c` answer returns `returned_to_request` after the active command accepts it.
+`send_message` returns the inbox receipt. An unsuccessful background delivery produces a notice for the sender.
+`read_messages` can filter replies by the original send ID. An unconfirmed managed submission names the recipient's
+full address and points to its screen for any text left in its input. A withdrawn send says it can be sent again.
+A `#c` answer returns `returned_to_request` after the active command accepts it.
 
 ## Reading the code
 

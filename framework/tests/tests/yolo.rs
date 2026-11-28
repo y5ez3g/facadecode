@@ -181,7 +181,7 @@ fn a_child_joins_its_creator_s_tree_and_the_person_s_start_heads_its_own() {
             .last()
             .unwrap(),
         format!(
-            "YOLO is on: your tools reach agents on all reachable machines. Your address is a2@{host}. You were started by ada (a1@{host}) in {cwd} on {host}."
+            "YOLO is on: you can reach agents on all reachable machines. Your address is a2@{host}. You were started by ada (a1@{host}) in {cwd} on {host}."
         )
     );
     let cy = child(&mut bea_server, "cy");
@@ -221,7 +221,7 @@ fn a_child_joins_its_creator_s_tree_and_the_person_s_start_heads_its_own() {
             .last()
             .unwrap(),
         format!(
-            "YOLO is on: your tools reach agents on all reachable machines. Your address is a1@{host}. You were started from the command line in {cwd} on {host}."
+            "YOLO is on: you can reach agents on all reachable machines. Your address is a1@{host}. You were started from the command line in {cwd} on {host}."
         )
     );
 }

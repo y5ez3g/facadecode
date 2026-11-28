@@ -430,10 +430,7 @@ async fn read(
         }
         Err(error) => return envelope::refusal(&error).into(),
     };
-    let output = call
-        .output
-        .clone()
-        .map(|target| InboxOutput { target, sent: None });
+    let output = call.output.clone().map(|target| InboxOutput { target });
     let result =
         (relay.verified.services.read_inbox)(&actor.reference, read, cancel.clone(), output).await;
     match result {
