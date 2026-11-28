@@ -72,6 +72,9 @@ and `facade start copilot` for GitHub Copilot CLI. Kiro uses its V3 terminal.
 A Kiro session saved with a native profile retains that profile's tools when resumed. Facade's
 managed relay and session-start hook use a Facade profile.
 
+A managed Devin run uses its own relay when the only Cursor configuration it would import is a
+conflicting Facade MCP entry, including when Facade installations run side by side.
+
 In a Facade-managed OMP run, MCP servers run inside the OMP process and are managed through `/mcp`, outside the shared worker's `omp ps --all` view.
 
 - `facade start [OPTIONS] <CLI> [CLI_ARGS]...` starts a built-in or configured CLI. Put `--name`, `--machine`,

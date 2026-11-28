@@ -21,6 +21,7 @@ const ORIGINAL_HOME: &str = "FACADE_DEVIN_ORIGINAL_CONFIG_HOME";
 const RUN_CONFIG: &str = "devin-config";
 const USER_SETTINGS: &str = "devin-config/devin/config.json";
 const USER_MCP: &str = "devin-config/devin/mcp_config.json";
+const CURSOR_MCP: &str = ".cursor/mcp.json";
 
 pub(crate) fn user_dir(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
     let root = match SYSTEM {
@@ -81,7 +82,7 @@ pub(super) fn tools(
             ".devin/mcp_config.local.json",
             // Devin also loads these MCP files of other tools ahead of its user configuration.
             ".mcp.json",
-            ".cursor/mcp.json",
+            CURSOR_MCP,
         ],
     ) {
         if let Some(configured) = read_object(&file)?["mcpServers"].get(SERVER) {
@@ -93,6 +94,18 @@ pub(super) fn tools(
             }
             imported.push(file);
         }
+    }
+    // Devin's Cursor importer ranks project MCP entries above --config. Its native switch is
+    // for the whole importer, so use it where the only Cursor resource is Facade's relay.
+    if imported.iter().any(|file| file.ends_with(CURSOR_MCP))
+        && cursor_import_only_facade(server.cwd, environment)
+    {
+        if settings["read_config_from"].is_null() {
+            settings["read_config_from"] = json!({});
+        }
+        let imports = object_at(&mut settings, "read_config_from", "the user configuration")?;
+        imports.insert("cursor".into(), json!(false));
+        imported.retain(|file| !file.ends_with(CURSOR_MCP));
     }
     let tools_config = match imported.as_slice() {
         [file] => Some(file.clone()),
@@ -145,6 +158,24 @@ pub(super) fn tools(
         tools_config,
         ..Wiring::default()
     })
+}
+
+fn cursor_import_only_facade(cwd: &Path, environment: &BTreeMap<String, String>) -> bool {
+    project_files(cwd, &[CURSOR_MCP])
+        .into_iter()
+        .chain(home(environment).map(|home| home.join(CURSOR_MCP)))
+        .all(|file| {
+            matches!(file.with_file_name("rules").try_exists(), Ok(false))
+                && read_object(&file).is_ok_and(|config| match &config["mcpServers"] {
+                    Value::Null => true,
+                    Value::Object(servers) => {
+                        servers.is_empty()
+                            || (servers.len() == 1
+                                && servers.get(SERVER).is_some_and(runs_facade_mcp))
+                    }
+                    _ => false,
+                })
+        })
 }
 
 fn config_aliases(

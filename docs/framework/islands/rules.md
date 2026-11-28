@@ -629,9 +629,11 @@ Qoder can fire `SessionStart` before a person trusts a new folder. The first pro
 session in that case. A single `facade-mcp` entry named `facade` in the project's `.mcp.json`
 provides the path for a startup diagnostic if the managed relay is never verified. Devin uses a private
 configuration root with the native `devin/mcp_config.json` path and an in-process local agent. Its
-other existing config entries are linked into that root. Devin loads a project's `.devin/` files,
-`.mcp.json` and `.cursor/mcp.json` ahead of that root. An imported Facade relay can serve the run
-through Devin's child MCP host. A different server using the same name still prevents Facade
+other existing config entries are linked into that root. Devin loads a project's `.devin/` files
+and imported MCP entries ahead of that root. When a conflicting Cursor import supplies only the
+Facade relay, the private configuration turns off that import so Devin uses the run's own relay.
+An imported Facade relay can otherwise serve the run through Devin's child MCP host.
+A different server using the same name still prevents Facade
 from giving the run its tools, and the daemon's log names the file. Devin 3000 keeps its sessions in
 `devin/cli/sessions.db` under its data folder; the catalog reads it there, else `devin/sessions.db`. A child Facade agent inherits the original
 configuration root. Oh My Pi takes a local plugin, a settings overlay for the managed tools' approvals,
