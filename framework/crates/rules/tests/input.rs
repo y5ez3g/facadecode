@@ -735,18 +735,28 @@ fn kiro_reads_workspace_trust_without_its_heading() {
 }
 
 #[test]
-fn kiro_waits_for_the_ready_prompt_after_working() {
+fn kiro_can_probe_its_working_composer() {
     let rule = find("kiro-cli").unwrap().unwrap();
     let working = kiro_screen("work-hint");
     let ready = kiro_screen("ready-after-work");
     for untouched in [false, true] {
         let waiting = read_box_for_typing(&rule.input, &working, untouched);
         assert_eq!(waiting.info.state, InputState::Unknown);
-        assert!(!waiting.unsure && waiting.line.is_none(), "{waiting:?}");
+        assert!(waiting.unsure && waiting.line.is_some(), "{waiting:?}");
+        assert!(rule.input.shows_submission_hint(&waiting));
 
         let ready = read_box_for_typing(&rule.input, &ready, untouched);
         assert!(ready.unsure && ready.line.is_some(), "{ready:?}");
+        assert!(!rule.input.shows_submission_hint(&ready));
     }
+
+    let mut draft = working;
+    for cell in &mut draft.rows[draft.cursor.1] {
+        cell.colored = false;
+    }
+    let draft = read_box(&rule.input, &draft);
+    assert_eq!(draft.info.state, InputState::Draft);
+    assert!(!rule.input.shows_submission_hint(&draft));
 }
 
 #[test]

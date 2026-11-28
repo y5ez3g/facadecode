@@ -273,8 +273,10 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     is, where it ends in the cursor's row, behind the text, and no menu shows.
   - Frames can specify an indent and a second prompt glyph. Cursor and Kiro anchor their prompt
     rows at the cursor and read wrapped rows using that prompt's margin.
-  - Kiro's colored initialization and working hints at the composer cursor read `unknown` without
-    a Space probe. Its ready hint and drafts use ordinary input reading.
+  - Kiro's initialization hint keeps automatic input unavailable. Its colored Working and ready
+    hints use the reversible space probe to distinguish a usable composer from a draft. A fresh
+    drawing of the native Working hint after Enter can confirm that the CLI cleared the submitted
+    draft, even as the elapsed time in the hint changes.
   - Devin uses `❭` inside its two-rule frame. Qoder sets `hidden_cursor_in_frame` and can use
     the hidden terminal cursor without an inverse cell when its position is inside the complete
     input frame, at or after the input column. Both colored hints still need the reversible
@@ -312,8 +314,7 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     Oh My Pi draws what it predicts the person types next from the cursor on, in another color than
     the text before it. The reading leaves that out of the draft.
   - Copilot draws a colored rail or two plain full-width rules around its input. Both layouts
-    require a visible hardware caret and the `Interactive` footer below the editor for automatic
-    input. With a recognized working footer, the complete editor can supply submission evidence.
+    require a visible hardware caret and a recognized Interactive or Working footer below the editor.
     An empty row with the caret at its start shows the composer is clear. Visible text can
     indicate that the draft returned.
     The plain frame additionally has a `❯ ` prompt. A full viewport uses the shared editor
@@ -453,7 +454,6 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     - `draft_backspace_count(&PasteRule, &BoxReading)` gives the observed size of a complete
       plain draft with the cursor at the end, including trailing cells. The caller establishes ownership.
     - `shows_whole(draft, text, hidden) -> bool`: a draft shows all of a message, alone or among other text. A placeholder or a scrolled draft does not.
-    - `PasteRule::submission_key(working) -> Key` selects Tab for Codex while Working and Enter otherwise.
   - For the typist's probe, each from the row before its key and the reading after:
     - `space_taken(&InputLine, &BoxReading) -> bool`: whether its space went in: the cursor one column on, the row its space ahead of the text it held, or its space alone.
     - `verdict_of(&InputLine, &BoxReading) -> ProbeVerdict`: the row gone, a `Hint`; moved on by the space, a `Draft`; else `Other`.

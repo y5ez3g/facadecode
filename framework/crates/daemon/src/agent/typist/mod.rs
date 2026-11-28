@@ -35,14 +35,12 @@ const KNOWN_KEYS: &str = "keys are Enter (or Return), Escape (or Esc), Tab, Shif
                           and Ctrl+A to Ctrl+Z, in any letter case, or any one \
                           character other than a control character";
 
-/// Terminal modes and working state sampled by the actor.
+/// Terminal modes and compose controls sampled by the actor.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Modes {
     pub(crate) bracketed_paste: bool,
     pub(crate) application_cursor_keys: bool,
-    /// Work used to choose the submission key, even with an unseen completion.
-    pub(crate) working_for_submission: bool,
-    /// The CLI drew after earlier writes and is outside Working, with no queued person input
+    /// The CLI drew after earlier writes, with no queued person input
     /// and room for Tab. An earlier submission can still be awaiting confirmation.
     pub(crate) reveal_eligible: bool,
     /// The composer can reveal now, after earlier submissions settled.
@@ -1619,15 +1617,18 @@ impl Typist {
             })
     }
 
-    /// A working composer supplies evidence only for a submission the typist already issued.
+    /// A redrawn native hint can confirm the Enter already sent for this batch.
     pub(super) fn delivery_frame_state(&self, reading: &BoxReading) -> InputState {
-        if let Some(state) = reading.working_editor
+        if reading.unsure
             && self
                 .batch
                 .as_ref()
                 .is_some_and(|batch| matches!(batch.phase, DeliveryPhase::Submitting))
+            && self
+                .rule
+                .is_some_and(|rule| rule.input.shows_submission_hint(reading))
         {
-            state
+            InputState::Usable
         } else {
             reading.info.state
         }
@@ -2075,14 +2076,9 @@ impl Typist {
                 DeliveryPhase::Draft => {
                     self.check_draft(batch, rule, now, modes, may_write, paused, seen)
                 }
-                DeliveryPhase::Submitting => self.check_submitted(
-                    batch,
-                    rule,
-                    now,
-                    modes.working_for_submission,
-                    may_write,
-                    seen,
-                ),
+                DeliveryPhase::Submitting => {
+                    self.check_submitted(batch, rule, now, may_write, seen)
+                }
                 DeliveryPhase::Clearing(cleanup) => {
                     self.check_cleanup(batch, cleanup, rule, seen, now, may_write)
                 }
@@ -2458,7 +2454,7 @@ impl Typist {
                 return Step::wait(Some((now + READ_INTERVAL).min(deadline)));
             }
             crate::pause_for_test("before-message-enter");
-            return self.send_submission(batch, rule, modes.working_for_submission);
+            return self.send_submission(batch);
         }
         self.batch = Some(batch);
         // Where someone else's keys go first, the next output or their end looks again.
@@ -2479,14 +2475,9 @@ impl Typist {
         }
     }
 
-    fn send_submission(&mut self, batch: Batch, rule: &PasteRule, working: bool) -> Step {
-        // Recovered drafts can be first prompts, so retain Enter for them.
-        let working_message = working
-            && !batch.draft.recovered
-            && !batch.messages.iter().any(|message| message.prompt);
+    fn send_submission(&mut self, batch: Batch) -> Step {
         let mut write = Vec::new();
-        rule.submission_key(working_message)
-            .write(false, &mut write);
+        Key::Enter.write(false, &mut write);
         self.batch = Some(batch);
         crate::gate_for_test("message-enter");
         Step::delivery(write, DeliveryWrite::Submit, None)
@@ -2494,13 +2485,11 @@ impl Typist {
 
     /// One step after the submission key reached the terminal. A fresh empty frame confirms that
     /// the CLI took the paste, unless external input could have cleared it.
-    #[allow(clippy::too_many_arguments)]
     fn check_submitted(
         &mut self,
         mut batch: Batch,
         rule: &PasteRule,
         now: Instant,
-        working: bool,
         may_write: bool,
         seen: InputObservation<'_>,
     ) -> Step {
@@ -2553,7 +2542,7 @@ impl Typist {
                 if retry.is_some_and(|retry| now >= retry)
                     && (!self.checks_paste_end(rule) || batch.draft.sees_paste_end(rule, reading))
                 {
-                    return self.send_submission(batch, rule, working);
+                    return self.send_submission(batch);
                 }
             } else if !batch.replaced {
                 let until = now + RESPONSE_GRACE;
@@ -3073,7 +3062,6 @@ mod tests {
     const ANY: Modes = Modes {
         bracketed_paste: true,
         application_cursor_keys: false,
-        working_for_submission: false,
         reveal_eligible: true,
         reveal_ready: true,
     };

@@ -168,13 +168,12 @@ An answer appends ` · in reply to m17` to its own header and includes a machine
 To answer a message, use the sender address in `to` and the message number in `reply_to`. A waiting Shell request
 shows `from command line (#c17@devbox)`. The original recipient can send one linked reply while the command waits.
 
-For a managed agent, the Orchestrator waits for an empty input box and checks the pasted draft before submitting it.
-An active turn shows Working while any unseen completion is retained. Just done can show again when work ends.
-Codex queues an ordinary message with Tab while Working. Idle delivery, startup prompts and recovered in-flight
-drafts use Enter. A Guest takes messages with `read_messages`. Background delivery has a 30-second deadline.
-When Shell explicitly waits,
-delivery uses the remaining command budget. Facade withdraws undelivered messages at their deadline and retains
-message history for 30 days.
+For a managed agent, the Orchestrator waits for a usable, empty input box and checks the pasted draft before pressing Enter.
+This applies during Working as well as when the agent is idle. A person's draft, a native question and a selection menu
+hold automatic delivery until the composer is available. An active turn shows Working while any unseen completion is
+retained. Just done can show again when work ends. A Guest takes messages with `read_messages`.
+Background delivery has a 30-second deadline. When Shell explicitly waits, delivery uses the remaining command budget.
+Facade withdraws undelivered messages at their deadline and retains message history for 30 days.
 
 | MCP tool | What it does |
 | --- | --- |

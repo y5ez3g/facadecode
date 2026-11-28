@@ -508,9 +508,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     A person's Enter can still prove that they submitted the whole message. Unread frames keep
     settle time running. A partial redraw ending inside the same live paste marker also keeps
     that time. Submission still requires the whole marker. A readable change restarts the wait.
-    Codex queues an ordinary message with Tab while Working. While a new turn's work evidence
-    awaits publication, it can already select Tab over the previous `Just done` reading. The
-    start prompt and recovered pastes use Enter.
+    Enter submits a checked draft during Working, at rest, at startup and after recovery.
   - For Kiro's collapsed paste, the typist can press Tab once after writing its fresh bracketed
     paste, with the same person-input generation and the native disclosure visible. The CLI must
     draw after each write and earlier person input must be settled. A pending confirmation for an
@@ -530,9 +528,8 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     is considered. A disconnected peer is read through EOF, with write boundaries retained until
     the receipt has been settled. A read error stops input and the pending receipt fails. The actor
     waits through an unfinished update. A redraw of this draft or its same-numbered paste marker
-    invalidates the pending empty frame. When a CLI shows its working footer, Rules can recognize
-    its empty editor for an already issued submission. That editor stays unavailable for automatic
-    input. A person's Enter applies the same finite-prefix check to the whole-message evidence
+    invalidates the pending empty frame. A person's Enter applies the same finite-prefix check
+    to the whole-message evidence
     described under the actor. Evidence established before an edit remains available.
   - Repeating the submission key requires the current draft to have been drawn after that key's
     write boundary and still belong to the typist. The CLI rule can allow up to three submission keys

@@ -152,11 +152,9 @@ The public receipt identifies the assigning machine in a message address such as
 `m42@devbox`. Replies can carry an address or a full message reference. Each reply target
 is verified at entry. Terminal delivery is confirmed by a complete empty frame drawn
 after the submission write is issued and before a key that could edit the input.
-The receipt field
-`delivery.enter_written` reports whether the submission key reached the terminal.
-Codex uses Tab to queue ordinary messages while Working. Initial prompts and recovered
-drafts use Enter, as does ordinary delivery outside that Codex path. A Guest can read
-complete messages inline.
+The receipt field `delivery.enter_written` reports whether Enter reached the terminal.
+Managed delivery uses Enter for a checked draft during Working and at rest, including
+initial prompts and recovered drafts. A Guest can read complete messages inline.
 
 Omitting `wait_for` keeps the released delivery wait, 30-second cap and receipt replay.
 Explicit `wait_for:"inbox"` returns once the message is saved in the recipient's inbox.

@@ -352,7 +352,7 @@ from the receipt into `read_messages`.
 
 | Recipient | Delivery |
 | --- | --- |
-| Managed agent | Facade waits for an empty input box, pastes the text and submits it. Codex queues the message with Tab while Working. The receipt confirms delivery after the submit key reaches the terminal. |
+| Managed agent | Facade waits for an available, empty input box, checks its pasted draft, and submits it with Enter, including during Working. The receipt confirms delivery after a fresh frame shows that the CLI has taken the message. |
 | Guest | The Guest takes the message from its inbox with `read_messages`. The read confirms delivery. |
 | Ended agent | Facade reports that the agent has stopped. |
 | Agent outside the caller's reach | Facade reports a permissions error and withholds the target's identity. |

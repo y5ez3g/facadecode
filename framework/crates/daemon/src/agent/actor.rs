@@ -2377,12 +2377,10 @@ impl Actor {
             .expect("the screen exists while the actor runs");
         let written = self.terminal.input_through();
         let queued = written + self.terminal.queued() as u64;
-        let published_state = self.links.shared.record.lock().unwrap().info.state;
-        let reveal_eligible = published_state != ManagedAgentState::Working
-            && self
-                .typist
-                .paste_rule()
-                .is_some_and(|rule| rule.tab_to_expand.is_some())
+        let reveal_eligible = self
+            .typist
+            .paste_rule()
+            .is_some_and(|rule| rule.tab_to_expand.is_some())
             && self.held_enter.is_none()
             && self.held.is_empty()
             && self.drawn_since(queued).is_some()
@@ -2390,8 +2388,6 @@ impl Actor {
         let modes = Modes {
             bracketed_paste: screen.screen().bracketed_paste(),
             application_cursor_keys: screen.screen().application_cursor_keys(),
-            working_for_submission: published_state == ManagedAgentState::Working
-                || (published_state == ManagedAgentState::JustDone && self.state.works()),
             reveal_eligible,
             reveal_ready: reveal_eligible && self.submitting.is_empty(),
         };
@@ -4298,6 +4294,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn copilot_submits_from_an_empty_editor_while_working() {
+        let home = crate::test_folder::TestFolder::new("actor-copilot-working-enter");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "copilot").await;
+        actor.links.shared.record.lock().unwrap().info.state = ManagedAgentState::Working;
+        let settled = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(15),
+        );
+        let border = "─".repeat(80);
+        let frame = |draft: &str| {
+            synchronized(&format!(
+                "\x1b[?25h\x1b[2J\x1b[21;1H{border}\x1b[22;1H❯ {draft}\x1b[23;1H{border}\x1b[24;1H ○ Working · 161 B ctrl+c interrupt\x1b[22;{}H",
+                3 + draft.len(),
+            ))
+        };
+        let person = frame("my draft");
+        read_output(&mut actor, &mut cli, person.as_bytes()).await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
+        actor.type_next();
+        assert!(actor.pending_delivery.is_none());
+        assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b"");
+
+        let menu = synchronized(
+            "\x1b[2J\x1b[?25l\x1b[20;1H│ Do you trust the files in this folder? │\r\n│ ❯ 1. Yes │",
+        );
+        read_output(&mut actor, &mut cli, menu.as_bytes()).await;
+        assert_eq!(
+            actor.read_screen_input().info.state,
+            InputState::Interaction
+        );
+        actor.type_next();
+        assert!(actor.pending_delivery.is_none());
+        assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b"");
+
+        let empty = frame("");
+        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        actor.type_next();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+        read_output(&mut actor, &mut cli, frame("a message ").as_bytes()).await;
+        write_automatic_submission(&mut actor, &mut cli).await;
+        assert!(
+            settled.borrow().is_none(),
+            "a terminal write is not a receipt"
+        );
+
+        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+        actor.type_next();
+        assert!(was_delivered(&settled));
+        assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b"");
+    }
+
+    #[tokio::test]
     async fn copilot_restores_the_composer_cursor_after_closing_its_first_frame() {
         let home = crate::test_folder::TestFolder::new("actor-copilot-restored-cursor");
         let (messages, _) = messages();
@@ -4399,6 +4451,58 @@ mod tests {
             settled.borrow().as_ref(),
             Some(Settled::Kept(message)) if message.delivery.status == DeliveryStatus::Success
         )
+    }
+
+    #[tokio::test]
+    async fn codex_submits_once_while_working() {
+        let home = crate::test_folder::TestFolder::new("actor-codex-working-enter");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "codex").await;
+        let frame = |draft: &str| {
+            synchronized(&format!(
+                "\x1b[2J\x1b[18;1H• Working (esc to interrupt)\x1b[21;1H› {draft}\x1b[23;1H  GPT-6 · /work\x1b[21;{}H",
+                3 + draft.len(),
+            ))
+        };
+        read_output(&mut actor, &mut cli, frame("").as_bytes()).await;
+        actor.links.shared.record.lock().unwrap().info.state = ManagedAgentState::Working;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        let settled = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(15),
+        );
+
+        actor.type_next();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+        read_output(&mut actor, &mut cli, frame("a message ").as_bytes()).await;
+        write_automatic_submission(&mut actor, &mut cli).await;
+        assert!(
+            settled.borrow().is_none(),
+            "a terminal write is not a receipt"
+        );
+
+        let unread = synchronized("\x1b[2J\x1b[18;1H• Working (esc to interrupt)");
+        read_output(&mut actor, &mut cli, unread.as_bytes()).await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(3)).await;
+        actor.type_next();
+        tokio::time::resume();
+        assert!(
+            settled.borrow().is_none(),
+            "unread output cannot confirm delivery"
+        );
+        assert!(
+            actor.pending_delivery.is_none(),
+            "unread output cannot authorize a retry"
+        );
+        assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b"");
+
+        read_output(&mut actor, &mut cli, frame("").as_bytes()).await;
+        actor.type_next();
+        assert!(was_delivered(&settled));
+        assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b"");
     }
 
     #[tokio::test]
@@ -7795,6 +7899,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn kiro_can_reveal_its_paste_while_working() {
+        let home = crate::test_folder::TestFolder::new("actor-kiro-working-reveal");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "kiro-cli").await;
+        let frame =
+            |input| synchronized(&format!("\x1b[?25l\x1b[?2004h\x1b[2J\x1b[18;1H› {input}",));
+        read_output(&mut actor, &mut cli, frame("\x1b[7m \x1b[0m").as_bytes()).await;
+        actor.links.shared.record.lock().unwrap().info.state = ManagedAgentState::Working;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        let settled = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(15),
+        );
+        actor.type_next();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+
+        let collapsed = frame(
+            "\x1b[38;5;245m 3 lines ▸ \x1b[0m\x1b[7m \x1b[0m\x1b[38;5;245m Press Tab to expand\x1b[0m",
+        );
+        read_output(&mut actor, &mut cli, collapsed.as_bytes()).await;
+        actor.type_next();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\t");
+        actor.type_next();
+        assert!(actor.pending_delivery.is_none());
+
+        let revealed = synchronized("\x1b[18;1H\x1b[2K› a message \x1b[7m \x1b[0m");
+        read_output(&mut actor, &mut cli, revealed.as_bytes()).await;
+        write_automatic_submission(&mut actor, &mut cli).await;
+        assert!(
+            settled.borrow().is_none(),
+            "a terminal write is not a receipt"
+        );
+        let working = frame(
+            "\x1b[7m \x1b[27;38;5;245mKiro is working · 4s · Type to steer · Ctrl+S to queue\x1b[0m",
+        );
+        read_output(&mut actor, &mut cli, working.as_bytes()).await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Unknown);
+        actor.type_next();
+        assert!(was_delivered(&settled));
+        assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b"");
+    }
+
+    #[tokio::test]
     async fn kiro_can_probe_the_first_redrawn_composer_after_startup_consent() {
         let home = crate::test_folder::TestFolder::new("actor-kiro-startup-probe");
         let (messages, _) = messages();
@@ -7817,8 +7967,8 @@ mod tests {
         assert_eq!(actor.terminal.queued(), 0);
 
         let composer = "\x1b[2J\x1b[4;1H› \x1b[7m \x1b[27;38;5;245m";
-        let working = format!("{composer}Kiro is working · Type to steer · Ctrl+S to queue\x1b[0m");
-        read_output(&mut actor, &mut cli, synchronized(&working).as_bytes()).await;
+        let initializing = format!("{composer}Initializing · type to queue a message\x1b[0m");
+        read_output(&mut actor, &mut cli, synchronized(&initializing).as_bytes()).await;
         actor.type_next();
         assert_eq!(actor.terminal.queued(), 0);
 

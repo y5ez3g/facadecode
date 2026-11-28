@@ -1289,7 +1289,7 @@ fn a_continuous_error_reports_again_only_after_recovery_and_30_more_seconds() {
 }
 
 #[test]
-fn codex_uses_tab_only_for_an_ordinary_delivery_while_working() {
+fn codex_uses_enter_for_delivery_while_working() {
     let home = TestHome::new("notice-codex-input");
     let bin = home.folder().join("programs");
     install_program(&bin, "codex", &test_binaries().fakecli);
@@ -1338,26 +1338,26 @@ fn codex_uses_tab_only_for_an_ordinary_delivery_while_working() {
     assert!(submitted("\nfirst instruction"), "{}", home.daemon_log());
     assert_eq!(submission_keys(), b"\r", "the first prompt uses Enter");
 
-    let delivered = home.run_facade_ok(&["send", "codex", "queue while working", "-w"]);
+    let delivered = home.run_facade_ok(&["send", "codex", "send while working", "-w"]);
     assert!(delivered.contains("Delivered"), "{delivered}");
-    assert!(submitted("\nqueue while working "));
+    assert!(submitted("\nsend while working "));
     assert_eq!(
         submission_keys(),
-        b"\r\t",
-        "an ordinary Working send uses Tab"
+        b"\r\r",
+        "an ordinary Working send uses Enter"
     );
 
     reaches(&home, "codex", "working");
     submit(&home, "codex", "/fake status idle");
     assert!(submitted("/fake status idle"));
-    assert_eq!(submission_keys(), b"\r\t\r", "manual Enter while Working");
+    assert_eq!(submission_keys(), b"\r\r\r", "manual Enter while Working");
     reaches(&home, "codex", "just_done");
     let delivered = home.run_facade_ok(&["send", "codex", "send at rest", "-w"]);
     assert!(delivered.contains("Delivered"), "{delivered}");
     assert!(submitted("\nsend at rest "));
     assert_eq!(
         submission_keys(),
-        b"\r\t\r\r",
+        b"\r\r\r\r",
         "an ordinary resting send uses Enter"
     );
 
@@ -1381,15 +1381,32 @@ fn codex_uses_tab_only_for_an_ordinary_delivery_while_working() {
         "working",
         "{roster}"
     );
-    let delivered = home.run_facade_ok(&["send", "codex", "queue during second turn", "-w"]);
+    let delivered = home.run_facade_ok(&["send", "codex", "send during second turn", "-w"]);
     assert!(delivered.contains("Delivered"), "{delivered}");
-    assert!(submitted("\nqueue during second turn "));
+    assert!(submitted("\nsend during second turn "));
     assert_eq!(
         submission_keys(),
-        b"\r\t\r\r\t",
-        "an ordinary send while the CLI works still uses Tab with an unseen completion"
+        b"\r\r\r\r\r",
+        "an ordinary send while the CLI works uses Enter with an unseen completion"
     );
     reaches(&home, "codex", "working");
     submit(&home, "codex", "/fake status idle");
     reaches(&home, "codex", "just_done");
+    assert_eq!(submission_keys(), b"\r\r\r\r\r\r");
+    let submissions = home.submitted_messages();
+    for text in [
+        "first instruction",
+        "send while working ",
+        "send at rest ",
+        "send during second turn ",
+    ] {
+        assert_eq!(
+            submissions
+                .iter()
+                .filter(|line| line.ends_with(text))
+                .count(),
+            1,
+            "{submissions:?}",
+        );
+    }
 }
