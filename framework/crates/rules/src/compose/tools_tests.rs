@@ -1670,6 +1670,21 @@ fn every_builtin_describes_the_launch_it_composes() {
             if cli == "agy" {
                 assert!(notes.contains("Configured the CLI to allow Facade's own tools"));
             }
+            if cli == "copilot" {
+                assert!(
+                    notes.contains(
+                        "Copilot omits Facade's MCP server instructions from its default system prompt."
+                    ),
+                    "{notes}"
+                );
+                assert!(
+                    !launch
+                        .command
+                        .iter()
+                        .any(|arg| arg == "--allow-all-mcp-server-instructions"),
+                    "{notes}"
+                );
+            }
             if !file.is_empty() {
                 assert!(
                     launch.files.iter().any(|(name, _)| name == file),

@@ -30,7 +30,8 @@ files in `framework/rules/`. It is a library; it starts no program.
   run time: each CLI's hook form, `${folder_toml}`, console typing and the wrappers. On Unix,
   every command line, hook command, file and path is as it was before Windows.
 - Copilot gets Facade's server through `--additional-mcp-config`, its highest-priority MCP source,
-  so Facade reads none of Copilot's other MCP sources.
+  so Facade reads none of Copilot's other MCP sources. The launch notes describe Copilot's default
+  filtering of MCP server instructions.
 - Every read of a variable of a CLI's environment goes through `facade_base::system::env_var`
   (names without case on Windows), and the home folder the CLIs use is
   `facade_base::system::home_folder_in` (Unix `HOME`, Windows `USERPROFILE`).

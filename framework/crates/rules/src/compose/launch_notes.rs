@@ -52,6 +52,11 @@ impl<'a> Notes<'a> {
         self.environment_changes(&command);
         if let Some(server) = mcp_server {
             self.push(format!("Configured the {server} MCP server to start and stop agents, send and read messages, and read or type into their terminals."));
+            if self.rule.cli == "copilot" {
+                self.push(
+                    "Copilot omits Facade's MCP server instructions from its default system prompt.",
+                );
+            }
         } else if command.tools == Tools::Injected {
             self.push("Used the existing Facade MCP server from the CLI configuration.");
         }

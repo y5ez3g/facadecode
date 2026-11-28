@@ -208,6 +208,19 @@ this is the configuration when using `facade-mcp` on PATH.
 ```
 
 The launcher selects its installation's home. Pass `FACADE_HOME` in the server's environment to override it.
+
+For a standalone Copilot CLI Guest, keep the default instruction filtering and give Copilot only
+the Facade guidance for the current conversation. Paste this prompt before asking Copilot to send a message.
+
+```text
+Use Facade as a Guest. Send all requests with send_message before waiting.
+When you expect replies, call read_messages with {"timeout_seconds":30} and repeat until they arrive.
+When replying to a Facade message, put the sender's address in to and the message number in reply_to.
+```
+
+To load server instructions at startup in Copilot CLI 1.0.117, you can run
+`copilot --allow-all-mcp-server-instructions`. This opt-in includes instructions from every MCP server
+connected to that run. [Copilot CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference)
 Guests send their messages and then call `read_messages` with `{"timeout_seconds":30}` until the replies arrive.
 Use the original message number or full address in `reply_to` to read a particular reply. An unqualified number
 uses your machine. A filtered read that times out can be repeated with the same address. Tool results carry complete
