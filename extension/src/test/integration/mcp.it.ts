@@ -17,8 +17,6 @@ import type { Card, PanelState } from '../../webview/protocol';
 import { observeAcceptanceImplementation } from './acceptanceImplementation';
 
 const RECORD = process.env.FACADE_IT_RECORD!;
-/** Whether the windows run on the Framework: Facade's tools are framework's, with framework's arguments and results. */
-const DELIVERY_WAIT = { wait_for: 'delivery', timeout_seconds: 30 };
 const CLI = process.env.FACADE_IT_CLI ?? 'claude';
 /** The label of the other editor window of a cross-window run, and its folder: none in a run of one window. */
 const PEER = process.env.FACADE_IT_PEER;
@@ -56,8 +54,7 @@ interface Line {
 	readonly step: string;
 	readonly phase?: number;
 	readonly answer?: Answer;
-	readonly elapsedMs?: number;
-	readonly cancellation?: { readonly requestId: number; readonly messageNumber: number; readonly relay: string };
+	readonly cancellation?: { readonly requestId: number; readonly relay: string };
 }
 
 /** The fake CLI's record of its tool calls: every answer, as a JSON line. */
@@ -88,15 +85,13 @@ interface Step {
 	readonly until?: string;
 	readonly untilAbsent?: string;
 	readonly wait?: number;
-	readonly timed?: boolean;
-	readonly cancelWhenPending?: true;
+	readonly cancelAfterReply?: true;
 }
 
 /** Has the agent `alias` run `steps` through its Facade tools, and answers what each step got, by the step's tool and its order. */
 async function script(alias: string, steps: readonly Step[], ms = 90_000): Promise<{
 	readonly answer: (tool: string, nth?: number) => Answer['result'];
 	readonly content: (tool: string, nth?: number) => any;
-	readonly elapsedMs: (tool: string, nth?: number) => number | undefined;
 	readonly recorded: (tool: string, nth?: number) => Line | undefined;
 }> {
 	const phase = phases.get(alias) ?? 0;
@@ -114,7 +109,7 @@ async function script(alias: string, steps: readonly Step[], ms = 90_000): Promi
 	}
 	const step = (tool: string, nth = 0) => lines.filter(line => line.step === tool)[nth];
 	const answer = (tool: string, nth?: number) => step(tool, nth)?.answer?.result;
-	return { answer, content: (tool, nth) => answer(tool, nth)?.structuredContent, elapsedMs: (tool, nth) => step(tool, nth)?.elapsedMs, recorded: step };
+	return { answer, content: (tool, nth) => answer(tool, nth)?.structuredContent, recorded: step };
 }
 
 function fakeAlias(address: string): string {
@@ -243,10 +238,28 @@ function received(alias: string): string[] {
 	return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as string) : [];
 }
 
-async function closePublicAgent(alias: string): Promise<void> {
-	const card = (await state()).cards.find(each => each.alias === alias);
-	assert.ok(card, `No card for ${alias}`);
-	await vscode.commands.executeCommand(card.menu.dismiss ? 'facade.dismissAgent' : 'facade.stopAgent', { run_id: card.runId });
+interface InboxMessage {
+	readonly id: string;
+	readonly from: string;
+	readonly text: string;
+}
+
+async function expectSubmitted(alias: string, text: string): Promise<void> {
+	const submissions = await until(`${alias} to submit ${text}`, () => {
+		const matches = received(alias).filter(message => message.includes(text));
+		return matches.length ? matches : undefined;
+	});
+	assert.strictEqual(submissions.length, 1, JSON.stringify(submissions));
+}
+
+async function failedDelivery(alias: string, target: string, id: string): Promise<string> {
+	const heading = `Message ${id} to ${target} failed.`;
+	const read = await script(alias, [{ tool: 'read_messages', arguments: { last: 10 }, until: heading, wait: 35_000 }]);
+	const inbox = read.content('read_messages');
+	assert.strictEqual(inbox?.status, 'success', JSON.stringify(inbox));
+	const notices = (inbox.data.messages as InboxMessage[]).filter(each => each.from === 'facade' && each.text.startsWith(heading));
+	assert.strictEqual(notices.length, 1, JSON.stringify(inbox));
+	return notices[0].text;
 }
 
 function argsOf(alias: string): { readonly cwd: string; readonly args: string[]; readonly env: { readonly [name: string]: string } } {
@@ -281,16 +294,6 @@ function assertTools(alias: string): void {
 
 /** How a creation prompt goes in for this CLI (COLLABORATION-2.2): natively, the option before it, or after startup for Antigravity. */
 /** The reader of each built-in's input (CLIS-2.1), as the diagnostics report names it. */
-
-/**
- * A message block as a CLI is given it (COLLABORATION-2.1): its header and the whole text. The window's label is escaped
- * text there, its delimiters after a backslash - as in an SSH window's `app [SSH: host]`.
- */
-function block(id: string, from: string, window: string, text: string): RegExp {
-	const escaped = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-	const label = window.replace(/[\\|[\]#]/g, '\\$&');
-	return new RegExp(String.raw`📨 Message from [^\n]*\(${escaped(from)}\) · ${escaped(id)}(?: · From ${escaped(label)})?\n${escaped(text)}$`);
-}
 
 /** The Framework address goes back into tool calls. */
 const discover = (): Step => ({ tool: 'list_agents', arguments: {} });
@@ -404,8 +407,8 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		await vscode.commands.executeCommand('facade.stopAgent', { run_id: card.runId }).then(undefined, () => undefined);
 	});
 
-	// MCP-7.1, RULES-6.7
-	test('cancels the original pending Framework MCP send on its relay without a paste or inbox entry', async function () {
+	// MCP-7.1, MCP-7.5, RULES-6.7
+	test('keeps an accepted Framework MCP send through late relay cancellation and reads it once', async function () {
 		if (CLI !== 'claude') { this.skip(); }
 		this.timeout(120_000);
 		const sender = await personAgent();
@@ -427,27 +430,29 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 			const before = rawBytes();
 			assert.ok(before.includes(draft), 'the recipient CLI received the controlled draft');
 			assert.deepStrictEqual(received(recipient.alias), [], 'the draft has never been submitted');
-			const send = (text: string) => ({ to: recipient.address, text, ...DELIVERY_WAIT });
-			const cancelledText = 'This pending message must never be pasted';
+
+			const text = 'Take this message from the inbox before clearing the draft';
 			const call = (await script(sender.alias, [
-				{ tool: 'send_message', arguments: send(cancelledText), cancelWhenPending: true },
-			], 40_000)).recorded('send_message');
-			assert.ok(call?.cancellation, 'the fake client observed the pending send and wrote its cancellation');
-			const { requestId, messageNumber, relay } = call.cancellation;
+				{ tool: 'send_message', arguments: { to: recipient.address, text }, cancelAfterReply: true },
+			])).recorded('send_message');
+			assert.ok(call?.cancellation, 'the relay answered a ping after cancellation of the completed call');
+			const { requestId, relay } = call.cancellation;
 			assert.match(relay, /^facade-mcp(?:\.exe)?$/u);
-			assert.ok(Number.isSafeInteger(messageNumber) && messageNumber > 0, 'a persisted send was pending');
-			assert.deepStrictEqual(call.answer, {
-				jsonrpc: '2.0', id: requestId,
-				error: { code: -32800, message: 'the client cancelled this call; nothing was sent' },
-			});
-			const inbox = async () => {
-				const result = (await script(recipient.alias, [{ tool: 'read_messages', arguments: { last: 10 } }])).content('read_messages');
+			assert.ok(Number.isSafeInteger(requestId) && requestId > 0);
+			const receipt = call.answer?.result?.structuredContent;
+			await expectSent(receipt, recipient.alias, recipient.address);
+			assert.strictEqual(receipt.data.delivery, 'waiting_in_inbox', JSON.stringify(receipt));
+			assert.match(receipt.data.id, /^m\d+@\S+$/u);
+			const id = receipt.data.id.split('@')[0];
+			const inbox = async (args = {}): Promise<InboxMessage[]> => {
+				const result = (await script(recipient.alias, [{ tool: 'read_messages', arguments: args }])).content('read_messages');
 				assert.strictEqual(result?.status, 'success', JSON.stringify(result));
-				return result.data.messages as { text: string }[];
+				return result.data.messages;
 			};
-			assert.deepStrictEqual(await inbox(), [], 'the recipient inbox has no cancelled message');
-			assert.deepStrictEqual(rawBytes(), before, 'no bytes reached the recipient during cancellation');
-			assert.deepStrictEqual(received(recipient.alias), [], 'nothing was submitted during cancellation');
+			assert.deepStrictEqual((await inbox()).map(message => [message.id, message.from, message.text]), [[id, sender.address, text]]);
+			assert.deepStrictEqual(await inbox(), [], 'the accepted message was read once');
+			assert.deepStrictEqual(rawBytes(), before, 'no bytes reached the recipient during cancellation or the read');
+			assert.deepStrictEqual(received(recipient.alias), [], 'nothing was submitted over the held draft');
 			assert.strictEqual((await inspect()).state, 'draft');
 
 			const cleared = await script(sender.alias, [
@@ -460,18 +465,16 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 			assert.ok(!screen.data.text.includes(draft), 'the draft cleared');
 			assert.deepStrictEqual(rawBytes(), Buffer.concat([before, Buffer.from([0x15])]), 'only the clear key reached the recipient');
 			const followUp = 'One delivery after relay cancellation';
-			const delivered = (await script(sender.alias, [{ tool: 'send_message', arguments: send(followUp) }])).content('send_message');
+			const delivered = (await script(sender.alias, [
+				{ tool: 'send_message', arguments: { to: recipient.address, text: followUp } },
+			])).content('send_message');
 			await expectSent(delivered, recipient.alias, recipient.address);
-			const submissions = await until('the follow-up submission', () => {
-				const texts = received(recipient.alias);
-				return texts.length ? texts : undefined;
-			});
-			assert.strictEqual(submissions.length, 1);
-			assert.ok(submissions[0].includes(followUp));
-			assert.ok(!rawBytes().includes(cancelledText), 'clearing the draft did not deliver the cancelled paste');
-			assert.deepStrictEqual((await inbox()).map(message => message.text), [followUp]);
-			console.log('Framework MCP cancellation ' + JSON.stringify({ relay, requestId, messageNumber, error: -32800,
-				recipient: recipient.address, pastedBytes: 0, inboxEntries: 0, followUpSubmissions: 1 }));
+			await expectSubmitted(recipient.alias, followUp);
+			assert.strictEqual(received(recipient.alias).length, 1);
+			assert.ok(!rawBytes().includes(text), 'clearing the draft did not paste the message already read');
+			assert.deepStrictEqual((await inbox({ last: 10 })).map(message => message.text), [text, followUp]);
+			console.log('Framework MCP late cancellation ' + JSON.stringify({ relay, requestId, id,
+				recipient: recipient.address, firstMessagePastes: 0, inboxReads: 1, followUpSubmissions: 1 }));
 		} finally {
 			for (const { card } of agents.reverse()) {
 				await vscode.commands.executeCommand('facade.stopAgent', { run_id: card.runId });
@@ -479,176 +482,93 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		}
 	});
 
-	test('messages: one paste and Enter into the input box; a draft there is waited for, never typed over, and the send fails within its thirty seconds, nothing coming after; an input it cannot read fails the same; reading delivers it once', async function () {
+	test('messages: submits an accepted send once and reports background failures for drafts and unknown input', async function () {
 		this.timeout(180_000);
 		const { card, alias } = await personAgent();
 		observeAcceptanceImplementation(this, card);
-		const window = vscode.workspace.name!;
 		const first = await script(alias, [
 			discover(),
 			startChild('Listener', 'Wait for my messages.'),
-			// Its box is drawn, its first task shown - taken, or still going in
 			{ tool: 'read_screen', arguments: { agent: '$child' }, until: 'Wait for my messages.', wait: 30_000 }
 		]);
 		const started = first.content('start_agent');
 		assert.strictEqual(started?.status, 'success', JSON.stringify(started));
 		const childAlias = childOf(started);
-		// A first task that goes in after startup holds the agent's other messages until it went in (RULES-1.10): the start's one later
-		// result, its outcome, says when an ordinary message can go in (RULES-1.4)
+		const target = started.data.id as string;
 
 		const greeting = 'Hello from your creator.\nTwo lines, one message.';
 		const forbidden = 'Second message.';
-		const drafting: Step[] = [
-			{ tool: 'send_message', arguments: { to: '$child', text: greeting, ...DELIVERY_WAIT } },
+		const sent = (await script(alias, [
+			{ tool: 'send_message', arguments: { to: '$child', text: greeting } },
+		])).content('send_message');
+		await expectSent(sent, childAlias, target);
+		await expectSubmitted(childAlias, greeting);
+		const drafted = await script(alias, [
 			{ tool: 'read_screen', arguments: { agent: '$child' }, until: 'Two lines, one message.' },
-			// A draft left in its box: the next message never goes over it, waiting for it within its thirty seconds (RULES-1.4, 1.5)
 			{ tool: 'type_text', arguments: { agent: '$child', text: 'half-written' } },
-			{ tool: 'read_screen', arguments: { agent: '$child' }, until: 'half-written' }
-		];
-		const askHuman: Step = { tool: 'send_message', arguments: { to: '#human', text: 'Please look at this.' } };
+			{ tool: 'read_screen', arguments: { agent: '$child' }, until: 'half-written' },
+		]);
+		assert.ok(drafted.content('read_screen')?.data.text.includes('Two lines, one message.'));
+		assert.strictEqual(drafted.content('type_text')?.status, 'success');
+		const inspectInput = async () => (await frameworkCall(process.env.FACADE_HOME!, 'agent.inspect', { target })).input;
+		await until('Framework to recognize the listener’s draft', async () => (await inspectInput()).state === 'draft' || undefined, 10_000);
+		const rawBytes = () => fs.readFileSync(`${RECORD}.bytes.${childAlias}`);
+		const before = rawBytes();
+		assert.ok(before.includes('half-written'), 'the listener received the controlled draft');
+		const submitted = received(childAlias);
+		assert.ok(submitted.every(text => !text.includes('half-written')), 'the held draft has never been submitted');
 
-		{
-			const drafted = await script(alias, drafting);
-			const delivered = drafted.content('send_message');
-			await expectSent(delivered, childAlias, started.data.id);
-			assert.strictEqual(delivered.data.delivery, 'typed_into_input', JSON.stringify(delivered));
-			assert.ok(received(childAlias).some(each => each.includes(greeting)), `its box took the whole message: ${JSON.stringify(received(childAlias))}`);
-			assert.ok(JSON.stringify(drafted.content('read_screen')).includes('Two lines, one message.'), 'its screen shows the message');
-			const inspectInput = async () => (await frameworkCall(process.env.FACADE_HOME!, 'agent.inspect', { target: started.data.id })).input;
-			const draft = await until('Framework to recognize the listener’s draft', async () => {
-				const input = await inspectInput();
-				return input.state === 'draft' ? input : undefined;
-			}, 10_000);
-			const rawBytes = () => fs.readFileSync(`${RECORD}.bytes.${childAlias}`);
-			const before = rawBytes();
-			assert.ok(before.includes('half-written'), 'the listener received the controlled draft');
-			const submitted = received(childAlias);
-			assert.ok(submitted.every(text => !text.includes('half-written')), 'the held draft has never been submitted');
-			const sending = await script(alias, [
-				{ tool: 'send_message', arguments: { to: '$child', text: forbidden, ...DELIVERY_WAIT }, timed: true },
-				askHuman
-			]);
-			const held = sending.content('send_message');
-			if (held?.status === 'failure' && held.reason === 'unavailable' && held.data?.unavailable?.execution === 'outcome_unknown') {
-				console.error(`Framework MCP blocked send ${JSON.stringify({ elapsed_ms: sending.elapsedMs('send_message'), envelope: held })}`);
-				try {
-					const after = rawBytes();
-					console.error(`Framework MCP blocked input ${JSON.stringify({
-						before: { bytes_base64: before.toString('base64'), submissions: submitted },
-						after: { bytes_base64: after.toString('base64'), submissions: received(childAlias) },
-						bytes_equal: before.equals(after)
-					})}`);
-				} catch (error) { console.error(`Framework MCP blocked input diagnostics unavailable: ${error}`); }
-				await frameworkAgentRecord(childAlias, started.data.id).catch(error => console.error(`Framework MCP blocked send diagnostics unavailable: ${error}`));
-			}
-			const human = sending.content('send_message', 1);
-			assert.strictEqual(held?.status, 'failure', JSON.stringify(held));
-			if (held.reason === 'timeout') {
-				// The deadline can win before the typist reports the blocking state (RULES-1.5).
-				const recipient = childAlias.slice(1);
-				assert.strictEqual(held.message, `the deadline passed before ${recipient} took the message; nothing was typed; it was withdrawn from ${recipient}'s inbox, so it is safe to send it again later`);
-			} else {
-				assert.strictEqual(held.reason, 'input_draft', JSON.stringify(held));
-			}
-			assert.strictEqual(human?.status, 'failure', JSON.stringify(human));
-			assert.strictEqual(human?.data?.window_delivery, undefined);
-			assert.deepStrictEqual(rawBytes(), before, 'no terminal bytes reached the listener during the blocked send');
-			assert.strictEqual((await inspectInput()).state, 'draft', 'Framework still sees the original draft');
-			const cleared = await script(alias, [
-				{ tool: 'press_keys', arguments: { agent: '$child', keys: ['Ctrl+U'] } },
-				{ tool: 'read_screen', arguments: { agent: '$child' }, untilAbsent: 'half-written' }
-			]);
-			assert.strictEqual(cleared.content('press_keys')?.status, 'success');
-			const screenAfterClear = cleared.content('read_screen');
-			assert.strictEqual(screenAfterClear?.status, 'success', JSON.stringify(screenAfterClear));
-			assert.ok(!screenAfterClear.data.text.includes('half-written'), 'the draft cleared');
-			await new Promise(resolve => setTimeout(resolve, 8_000));
-			assert.deepStrictEqual(rawBytes(), Buffer.concat([before, Buffer.from([0x15])]), 'only Ctrl+U reached the listener after the failed send');
-			assert.deepStrictEqual(received(childAlias), submitted, 'clearing the draft did not submit any input');
-			const inbox = (await script(childAlias, [{ tool: 'read_messages', arguments: { last: 10 } }])).content('read_messages');
-			assert.strictEqual(inbox?.status, 'success', JSON.stringify(inbox));
-			const texts = (inbox.data.messages as { text: string }[]).map(message => message.text);
-			assert.ok(texts.includes(greeting), 'the listener’s history contains the delivered message');
-			assert.ok(!texts.includes(forbidden), 'the withdrawn message is absent from the listener’s history');
-			console.log(`      Framework ${CLI} draft: ${draft.state}, ${held.reason}, zero bytes while blocked, only Ctrl+U afterward, no submission or inbox entry`);
-			// An input its reader cannot recognize: the send fails within its thirty seconds
-			fs.writeFileSync(`${RECORD}.quirks.${childAlias}`, JSON.stringify({ garble: true }));
+		const sending = await script(alias, [
+			{ tool: 'send_message', arguments: { to: '$child', text: forbidden } },
+			{ tool: 'send_message', arguments: { to: '#human', text: 'Please look at this.' } },
+		]);
+		const held = sending.content('send_message');
+		await expectSent(held, childAlias, target);
+		assert.strictEqual(held.data.delivery, 'waiting_in_inbox', JSON.stringify(held));
+		const human = sending.content('send_message', 1);
+		assert.strictEqual(human?.status, 'failure', JSON.stringify(human));
+		assert.strictEqual(human?.data?.window_delivery, undefined);
+		const notice = await failedDelivery(alias, target, held.data.id);
+		// The deadline can win before the typist reports the blocking state (RULES-1.5).
+		assert.match(notice, /Facade never types over a draft|the deadline passed before/);
+		assert.ok(notice.includes('Facade withdrew the message.'), notice);
+		assert.deepStrictEqual(rawBytes(), before, 'no terminal bytes reached the listener during the blocked send');
+		assert.strictEqual((await inspectInput()).state, 'draft', 'Framework still sees the original draft');
+
+		const cleared = await script(alias, [
+			{ tool: 'press_keys', arguments: { agent: '$child', keys: ['Ctrl+U'] } },
+			{ tool: 'read_screen', arguments: { agent: '$child' }, untilAbsent: 'half-written' },
+		]);
+		assert.strictEqual(cleared.content('press_keys')?.status, 'success');
+		const screenAfterClear = cleared.content('read_screen');
+		assert.strictEqual(screenAfterClear?.status, 'success', JSON.stringify(screenAfterClear));
+		assert.ok(!screenAfterClear.data.text.includes('half-written'), 'the draft cleared');
+
+		const afterClear = Buffer.concat([before, Buffer.from([0x15])]);
+		const quirks = `${RECORD}.quirks.${childAlias}`;
+		fs.writeFileSync(quirks, JSON.stringify({ garble: true }));
+		try {
 			const third = (await script(alias, [
 				{ tool: 'read_screen', arguments: { agent: '$child' }, until: 'Still loading the workspace', wait: 10_000 },
-				{ tool: 'send_message', arguments: { to: '$child', text: 'Third message.', ...DELIVERY_WAIT } }
+				{ tool: 'send_message', arguments: { to: '$child', text: 'Third message.' } },
 			])).content('send_message');
-			assert.deepStrictEqual([third?.status, third?.reason], ['failure', 'input_unknown'], JSON.stringify(third));
-			fs.rmSync(`${RECORD}.quirks.${childAlias}`);
-			const stopped = await script(alias, [{ tool: 'stop_agent', arguments: { agent: '$child' } }]);
-			assert.strictEqual(stopped.content('stop_agent')?.status, 'success');
-			await vscode.commands.executeCommand('facade.stopAgent', { run_id: card.runId });
-			return;
+			await expectSent(third, childAlias, target);
+			const unknown = await failedDelivery(alias, target, third.data.id);
+			assert.match(unknown, /input was not recognized as empty until the deadline/);
+			assert.ok(unknown.includes('Facade withdrew the message.'), unknown);
+		} finally {
+			fs.rmSync(quirks, { force: true });
 		}
-		const sending = await script(alias, [
-			...drafting,
-			{ tool: 'send_message', arguments: { to: '$child', text: forbidden }, save: { second: 'data.message_id' } },
-			askHuman
-		]);
-		const sent = sending.content('send_message');
-		assert.strictEqual(sent?.status, 'success', JSON.stringify(sent));
-		assert.deepStrictEqual([sent.effects.outcome, sent.effects.text_written, sent.effects.enter_written, sent.data.disposition], ['confirmed', 'full', true, 'submitted_to_cli']);
-		const message = sent.data.message_id as string;
-		assert.strictEqual(received(childAlias).filter(each => block(message, alias, window, 'Hello from your creator.\nTwo lines, one message.').test(each)).length, 1,
-			`its box took the whole message once: ${JSON.stringify(received(childAlias))}`);
-		assert.ok(JSON.stringify(sending.content('read_screen')).includes(message), 'its screen shows the message block');
-
-		// Held by the draft through its thirty seconds: it fails with nothing typed, its outcome in its answer (RULES-1.2, 1.4, 1.5)
-		const waiting = sending.content('send_message', 1);
-		assert.strictEqual(waiting?.status, 'failure', JSON.stringify(waiting));
-		assert.deepStrictEqual([waiting.error.reason, waiting.effects.outcome, waiting.effects.text_written], ['input_draft', 'none', 'none'], JSON.stringify(waiting));
-		const second = waiting.data.message_id as string;
-
-		const human = sending.content('send_message', 2);
-		assert.strictEqual(human?.status, 'success', JSON.stringify(human));
-		assert.deepStrictEqual([human.data.target, human.data.disposition], ['#human', 'notified']);
-
-		assert.ok(!received(childAlias).some(each => each.includes('Second message.')), 'nothing went over the draft');
-		// The draft goes: the failed message is never typed later, and nothing about it reaches its sender (RULES-1.2, 1.7)
-		await script(alias, [{ tool: 'press_keys', arguments: { agent: '$child', keys: ['Ctrl+U'] } }]);
-		await new Promise(resolve => setTimeout(resolve, 8_000));
-		assert.ok(!received(childAlias).some(each => each.includes('Second message.')), 'a failed message is never typed later');
-		assert.ok(received(childAlias).every(each => !each.includes('half-written')), 'the person\'s draft was never submitted');
-		assert.ok(!received(alias).some(each => each.includes(`message ${second}`)), 'no receipt follows a send');
-
-		// An input its reader cannot recognize: the send fails within its thirty seconds, and no receipt follows (RULES-1.5, 1.7)
-		fs.writeFileSync(`${RECORD}.quirks.${childAlias}`, JSON.stringify({ garble: true }));
-		const third = (await script(alias, [
-			{ tool: 'read_screen', arguments: { agent: '$child' }, until: 'Still loading the workspace', wait: 10_000 },
-			{ tool: 'send_message', arguments: { to: '$child', text: 'Third message.' } }
-		])).content('send_message');
-		assert.deepStrictEqual([third?.status, third?.error?.reason], ['failure', 'input_unknown'], JSON.stringify(third));
-		await new Promise(resolve => setTimeout(resolve, 3_000));
-		assert.ok(!received(alias).some(each => each.includes(`message ${third.data.message_id}`)), 'no receipt follows a send');
-		fs.rmSync(`${RECORD}.quirks.${childAlias}`);
-
-		// A native first prompt is also unconfirmed until this explicit handoff; it is never pasted again (MCP-2.3).
-		const unconfirmedPrompt = started.data.prompt.status === 'unknown' ? started.data.prompt.message_id as string : undefined;
-		const initialPastes = received(childAlias).filter(each => each.includes('Wait for my messages.')).length;
-		// The second, held by the draft until its thirty seconds ended, failed as the third did: both are the recipient's to read
-		const readIds = [...unconfirmedPrompt ? [unconfirmedPrompt] : [], second, third.data.message_id];
-		// The recipient reads what is failed or unconfirmed: delivered by that read, and only once (COLLABORATION-3.1).
-		const read = await script(childAlias, [
-			{ tool: 'read_messages', arguments: {} },
-			{ tool: 'read_messages', arguments: {}, until: '"messages":[]', wait: 5_000 },
-			{ tool: 'read_messages', arguments: { ids: readIds } }
-		]);
-		const unread = read.content('read_messages')?.data.messages as { message_id: string; text: string; delivery: { status: string; reason?: string } }[];
-		assert.deepStrictEqual(unread.map(each => [each.message_id, each.text, each.delivery.status, each.delivery.reason]), [
-			...unconfirmedPrompt ? [[unconfirmedPrompt, 'Wait for my messages.', 'unknown', 'submission_unconfirmed']] : [],
-			[second, 'Second message.', 'failure', 'input_draft'],
-			[third.data.message_id, 'Third message.', 'failure', 'input_unknown']
-		], JSON.stringify(unread));
-		assert.deepStrictEqual(read.content('read_messages', 1)?.data.messages, [], JSON.stringify(read.content('read_messages', 1)));
-		const again = read.content('read_messages', 2)?.data.messages as { message_id: string; delivery: { status: string; delivered_via?: string } }[];
-		assert.deepStrictEqual(again.map(each => [each.message_id, each.delivery.status, each.delivery.delivered_via]), readIds.map(id => [id, 'success', 'read']));
-		assert.strictEqual(received(childAlias).filter(each => each.includes('Wait for my messages.')).length, initialPastes, 'the inbox handoff starts no second prompt paste');
-
-		await closePublicAgent(childOf(started));
+		assert.deepStrictEqual(rawBytes(), afterClear, 'only Ctrl+U reached the listener after the failed sends');
+		assert.deepStrictEqual(received(childAlias), submitted, 'the withdrawn messages and the draft were never submitted');
+		const inbox = (await script(childAlias, [{ tool: 'read_messages', arguments: { last: 10 } }])).content('read_messages');
+		assert.strictEqual(inbox?.status, 'success', JSON.stringify(inbox));
+		const texts = (inbox.data.messages as InboxMessage[]).map(message => message.text);
+		assert.ok(texts.includes(greeting), 'the listener’s history contains the delivered message');
+		assert.ok(!texts.includes(forbidden) && !texts.includes('Third message.'), 'withdrawn messages are absent from the listener’s history');
+		console.log(`      Framework ${CLI} draft and unknown input: linked failure notices, zero bytes while blocked, only Ctrl+U afterward, no submission or inbox entry`);
+		const stopped = await script(alias, [{ tool: 'stop_agent', arguments: { agent: '$child' } }]);
+		assert.strictEqual(stopped.content('stop_agent')?.status, 'success');
 		await vscode.commands.executeCommand('facade.stopAgent', { run_id: card.runId });
 	});
 
@@ -664,27 +584,28 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		const started = first.content('start_agent');
 		const childAlias = childOf(started);
 		const quirks = `${RECORD}.quirks.${childAlias}`;
-		const once = (text: string) => received(childAlias).filter(each => each.includes(text)).length;
-		const transcript = `${RECORD}.stdin.${childAlias}`;
-		const input = () => (fs.existsSync(transcript) ? fs.readFileSync(transcript, 'utf8') : '').trim().split('\n').filter(Boolean)
-			.map(line => (JSON.parse(line) as { data: string }).data).join('');
-		for (const [quirk, text] of [[{ slowMs: 4_500 }, 'Taken slowly.'], [{ swallow: 1 }, 'Enter missed once.']] as const) {
+		const input = () => terminalInputOf(childAlias);
+		const deliveries = [[{ slowMs: 4_500 }, 'Taken slowly.'], [{ swallow: 1 }, 'Enter missed once.']] as const;
+		for (const [quirk, text] of deliveries) {
 			const before = input().length;
 			fs.writeFileSync(quirks, JSON.stringify(quirk));
-			const sent = (await script(alias, [{ tool: 'send_message', arguments: { to: '$child', text, ...DELIVERY_WAIT } }])).content('send_message');
-			await expectSent(sent, childAlias, started.data.id);
-			await new Promise(resolve => setTimeout(resolve, 5_000));
-			const missed = 'swallow' in quirk;
-			const writes = input().slice(before);
-			assert.strictEqual(writes.split(text).length - 1, 1, 'the message was pasted once');
-			assert.strictEqual(once(text), 1, JSON.stringify(received(childAlias)));
-			if (missed) {
-				const afterText = writes.slice(writes.indexOf(text) + text.length);
-				assert.strictEqual((afterText.match(/[\r\n]/gu) ?? []).length, 2, 'the same paste got the first Enter and one retry');
-				assert.strictEqual(sent.data.delivery, 'typed_into_input', JSON.stringify(sent));
-				assert.strictEqual(JSON.parse(fs.readFileSync(quirks, 'utf8')).swallow, 0, 'the CLI saw and ignored the written Enter');
+			try {
+				const sent = (await script(alias, [{ tool: 'send_message', arguments: { to: '$child', text } }])).content('send_message');
+				await expectSent(sent, childAlias, started.data.id);
+				await expectSubmitted(childAlias, text);
+				const writes = input().slice(before);
+				assert.strictEqual(writes.split(text).length - 1, 1, 'the message was pasted once');
+				if ('swallow' in quirk) {
+					const afterText = writes.slice(writes.indexOf(text) + text.length);
+					assert.strictEqual((afterText.match(/[\r\n]/gu) ?? []).length, 2, 'the same paste got the first Enter and one retry');
+					assert.strictEqual(JSON.parse(fs.readFileSync(quirks, 'utf8')).swallow, 0, 'the CLI saw and ignored the written Enter');
+				}
+			} finally {
+				fs.rmSync(quirks, { force: true });
 			}
-			fs.rmSync(quirks, { force: true });
+		}
+		for (const [, text] of deliveries) {
+			assert.strictEqual(received(childAlias).filter(each => each.includes(text)).length, 1, 'each message was submitted once');
 		}
 		{
 			const stopped = await script(alias, [{ tool: 'stop_agent', arguments: { agent: '$child' } }]);
@@ -714,7 +635,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		const ran = await script(alias, [
 			{ tool: 'start_agent', arguments: { name: 'Other folder helper', folder, cli: 'claude', prompt: 'Help from afar.' }, save: { child: 'data.id' } },
 			{ tool: 'read_screen', arguments: { agent: '$child' }, until: 'Try a task' },
-			{ tool: 'send_message', arguments: { to: '$child', text: 'Hello across windows.', ...DELIVERY_WAIT } },
+			{ tool: 'send_message', arguments: { to: '$child', text: 'Hello across windows.' } },
 			{ tool: 'read_screen', arguments: { agent: '$child' }, until: 'Hello across windows.' },
 			{ tool: 'list_agents', arguments: {} }
 		], 90_000);
@@ -722,7 +643,8 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		assert.strictEqual(started?.status, 'success', JSON.stringify(started));
 		assert.strictEqual(normalizeDriveLetter(started.data.folder), normalizeDriveLetter(folder));
 		const child = started.data.id as string;
-		assert.deepStrictEqual([ran.content('send_message')?.status, ran.content('send_message')?.data.delivery], ['success', 'typed_into_input'], JSON.stringify(ran.content('send_message')));
+		await expectSent(ran.content('send_message'), fakeAlias(child), child);
+		await expectSubmitted(fakeAlias(child), 'Hello across windows.');
 		assert.ok(JSON.stringify(ran.content('read_screen', 1)).includes('Hello across windows.'), 'its screen shows the message');
 		const listed = ran.content('list_agents')?.data.agents as { id: string; name: string; folder: string }[];
 		assert.deepStrictEqual(listed.filter(each => each.id === child).map(each => [each.name, normalizeDriveLetter(each.folder)]),

@@ -440,17 +440,17 @@
     },
     {
       "id": "extension/mcp-framework/notification/notifications.cancelled",
-      "assertion": "Cancel a pending send over the same relay with the original request ID. Verify the send returns the cancellation outcome and leaves no pasted message or inbox entry.",
+      "assertion": "Send over the relay, cancel the request after its inbox receipt, and verify the recipient can read the accepted message once without typing over its draft. Confirm one later terminal submission. Framework MCP tests still cover cancellation before admission.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1846",
-        "extension/src/test/integration/mcp.it.ts:478"
+        "framework/tests/tests/mcp.rs:2846",
+        "extension/src/test/integration/mcp.it.ts:411"
       ],
       "test": {
         "runner": "extension-editor",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: claude uses its Facade tools in this window (J10, M02, M03, M07, M15, M17) cancels the original pending Framework MCP send on its relay without a paste or inbox entry",
+        "name": "Journey: claude uses its Facade tools in this window (J10, M02, M03, M07, M15, M17) keeps an accepted Framework MCP send through late relay cancellation and reads it once",
         "implementation": "framework"
       }
     },
@@ -657,17 +657,17 @@
     },
     {
       "id": "extension/p0/message-delivery/draft-protection-framework",
-      "assertion": "In the editor running Framework, wait explicitly for delivery while a draft is present. Verify no input or submission reaches the recipient, clearing the draft cannot deliver the withdrawn message, and unrecognized input is refused.",
+      "assertion": "Accept an MCP send into the inbox while the recipient holds a draft. Verify a linked background failure notice, zero input and submissions, and withdrawal before the draft is cleared. Verify the same protection for unrecognized input.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/mcp.it.ts:648"
+        "extension/src/test/integration/mcp.it.ts:485"
       ],
       "test": {
         "runner": "extension-editor",
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: claude uses its Facade tools in this window (J10, M02, M03, M07, M15, M17) messages: one paste and Enter into the input box; a draft there is waited for, never typed over, and the send fails within its thirty seconds, nothing coming after; an input it cannot read fails the same; reading delivers it once"
+        "name": "Journey: claude uses its Facade tools in this window (J10, M02, M03, M07, M15, M17) messages: submits an accepted send once and reports background failures for drafts and unknown input"
       }
     },
     {
