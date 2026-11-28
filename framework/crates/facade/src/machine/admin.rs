@@ -440,6 +440,7 @@ fn prepare_return(
             machine_id,
             target: SshTarget {
                 home: Some(home),
+                login_system: None,
                 ssh_args: vec![destination.clone()],
             },
             destination,
@@ -481,7 +482,12 @@ impl ReturnAttempt {
         let daemon = connect()?;
         let return_args = std::mem::take(&mut self.target.ssh_args);
         self.target.ssh_args = ssh::trusted_login_args(&return_args, None)?;
-        let words = ssh::ssh_login_args(&self.target.ssh_args, ssh::SshMode::Saved, None)?;
+        let words = ssh::ssh_login_args(
+            &self.target.ssh_args,
+            ssh::SshMode::Saved,
+            None,
+            self.target.remote_system(),
+        )?;
         let dial = || bootstrap_ssh(&self.target, &words, Bootstrap::InstalledServe, false);
         let mut session = dial();
         if matches!(
@@ -524,6 +530,7 @@ impl ReturnAttempt {
                 .context("a dedicated return key was not prepared")?;
             let target = SshTarget {
                 home: self.target.home,
+                login_system: None,
                 ssh_args: ssh::dedicated_login_args(
                     std::slice::from_ref(&self.destination),
                     &identity.key_path,
@@ -630,12 +637,14 @@ struct Forward {
 }
 
 pub(super) fn link(
-    target: SshTarget,
+    mut target: SshTarget,
     bidirectional: bool,
     connect: &Connect<'_>,
 ) -> anyhow::Result<i32> {
+    target.identify_login();
     let destination = ssh_destination(&target)?;
-    let forward = save_forward(&target, connect)?;
+    let forward =
+        save_forward(&target, connect).map_err(|error| target.explain_unidentified_login(error))?;
     let remote_name = display_name(&forward.connected.machine.name);
     let returned = bidirectional.then(|| {
         if forward.authorization_failure.is_some() {
@@ -691,6 +700,7 @@ fn save_forward(target: &SshTarget, connect: &Connect<'_>) -> anyhow::Result<For
     let identity = ssh::dedicated_identity(&home)?;
     let verified_target = SshTarget {
         home: target.home.clone(),
+        login_system: target.login_system,
         ssh_args: ssh::dedicated_login_args(&target.ssh_args, &identity.key_path, None)?,
     };
     let (inserted, scope) = match admin.call(Operation::InstallKey {
@@ -1066,12 +1076,15 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
     let remote = (|| {
         let saved = saved_ssh(&local.connections, &local_id, &target.machine_id)
             .context("there is no saved direct SSH connection")?;
-        let ssh_target = SshTarget {
+        let mut ssh_target = SshTarget {
             home: saved.remote_home.clone(),
+            login_system: None,
             ssh_args: ssh_args(saved).to_vec(),
         };
+        ssh_target.identify_login();
         let mut admin =
-            AdminClient::open(&ssh_target, ssh::SshMode::Saved, ssh::SshAdminMode::Remove)?;
+            AdminClient::open(&ssh_target, ssh::SshMode::Saved, ssh::SshAdminMode::Remove)
+                .map_err(|error| ssh_target.explain_unidentified_login(error))?;
         admin.confirm(&target.machine_id)?;
         match admin.call(Operation::Remove {
             machine_id: local_id.clone(),

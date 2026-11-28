@@ -15,6 +15,7 @@ use super::install;
 mod authorization;
 mod files;
 mod keys;
+mod login_probe;
 #[cfg(unix)]
 #[path = "ssh/unix.rs"]
 mod os;
@@ -27,6 +28,7 @@ pub use keys::{
     DedicatedIdentity, HostTrust, HostTrustCleanupUnconfirmed, SshKeyProof, dedicated_identity,
     host_public_keys, trust_host_keys,
 };
+pub use login_probe::probe_login_system;
 pub use os::ssh_account_name;
 
 /// The source IP reported by the authenticated OpenSSH server for this login.
@@ -275,32 +277,27 @@ pub fn ssh_command_args(
     ssh_args(args, mode, control_dir, Some(remote_command))
 }
 
-// Start a shell that reads commands while stdin is still open. Fish buffers the SSH
-// shell request through EOF, so the SSH exec request must select the reader first.
-// Unix shells treat the backtick as literal and comment out the Windows branches.
-// C shells accept -l only by itself and already read the login stream incrementally.
-// PowerShell escapes the opening quote, skips its block comment, and uses the
-// same executable to read commands from stdin without a prompt. CMD skips the
-// quoted PowerShell branch and runs its non-echoing reader as the last command
-// so its exit status comes back over SSH.
+// Fish buffers a shell request through EOF. An exec request on Unix can load the
+// login profile and select a reader before the client sends the platform probe.
+// C shells require -l by itself and already read the login stream incrementally.
 #[doc(hidden)]
-pub const REMOTE_LOGIN_COMMAND: &str = concat!(
-    r#"echo \`" <#"; exec /bin/sh -c '"#,
+pub const REMOTE_UNIX_LOGIN_COMMAND: &str = concat!(
+    "exec /bin/sh -c '",
     r#"shell=${SHELL##*/}; if [ "$shell" = csh ]; then exec "$SHELL" -l; "#,
-    r#"elif [ "$shell" = tcsh ]; then exec "$SHELL" -l; fi; exec "$SHELL" -l -c "exec /bin/sh"' #"#,
-    r##" & echo "#> ; "##,
-    "& (Get-Process -Id $PID).Path -NoLogo -NoProfile -Command -; exit $LASTEXITCODE",
-    r#" #" >nul & "%ComSpec%" /d /q"#,
+    r#"elif [ "$shell" = tcsh ]; then exec "$SHELL" -l; fi; exec "$SHELL" -l -c "exec /bin/sh"'"#,
 );
 
-/// Starts a command reader over one authenticated SSH session for platform selection.
+/// Opens the native Windows shell or the Unix command reader for the authenticated probe.
 pub fn ssh_login_args(
     args: &[String],
     mode: SshMode,
     control_dir: Option<&Path>,
+    system: RemoteSystem,
 ) -> Result<Vec<OsString>, SshArgumentError> {
     let mut words = ssh_args(args, mode, control_dir, None)?;
-    words.push(OsString::from(REMOTE_LOGIN_COMMAND));
+    if system == RemoteSystem::Unix {
+        words.push(OsString::from(REMOTE_UNIX_LOGIN_COMMAND));
+    }
     Ok(words)
 }
 
@@ -322,10 +319,14 @@ fn ssh_args(
 }
 
 /// Opens a fresh administration login. Interactive enrollment uses native host checking.
-pub fn admin_login_args(args: &[String], mode: SshMode) -> Result<Vec<OsString>, SshArgumentError> {
+pub fn admin_login_args(
+    args: &[String],
+    mode: SshMode,
+    system: RemoteSystem,
+) -> Result<Vec<OsString>, SshArgumentError> {
     let mut verified = private_login_options(mode != SshMode::Add);
     verified.extend(protected_login_options(args, "AMS")?);
-    ssh_login_args(&verified, mode, None)
+    ssh_login_args(&verified, mode, None, system)
 }
 
 /// Builds a strict return login using the account's existing credentials and trust policy.
@@ -456,6 +457,15 @@ pub enum RemoteSystem {
     Windows,
 }
 
+/// The remote home is written in the syntax of the server's platform.
+pub fn system_for_home(home: &str) -> RemoteSystem {
+    if is_windows_absolute_path(home.as_bytes()) {
+        RemoteSystem::Windows
+    } else {
+        RemoteSystem::Unix
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemoteLoginShell {
     Unix,
@@ -473,6 +483,15 @@ impl RemoteLoginShell {
 }
 
 pub const REMOTE_PLATFORM_PROBE: &[u8] = b"echo \"facade-platform-%OS%-$PSHOME\"\n";
+
+/// Probes the authenticated stream. On Unix, switch from the login shell to a
+/// POSIX reader before sending the multiline bootstrap.
+pub const fn remote_platform_probe(system: RemoteSystem) -> &'static [u8] {
+    match system {
+        RemoteSystem::Unix => b"exec /bin/sh -c 'echo facade-platform-%OS%-; exec /bin/sh'\n",
+        RemoteSystem::Windows => REMOTE_PLATFORM_PROBE,
+    }
+}
 
 const LOGIN_BEGIN: &str = "facade-bootstrap-begin";
 pub const REMOTE_BOOTSTRAP_BEGIN: &[u8] = LOGIN_BEGIN.as_bytes();

@@ -89,19 +89,36 @@ fn windows_login_keeps_a_long_bootstrap_inside_cmds_line_limit() {
     assert_eq!(encoded, direct);
 }
 
+#[test]
+fn ssh_opens_a_native_windows_shell_and_only_unix_gets_an_exec_reader() {
+    use facade_base::ssh::{REMOTE_UNIX_LOGIN_COMMAND, SshMode, ssh_login_args, system_for_home};
+
+    let input = ["-p".to_owned(), "22043".to_owned(), "qa@host".to_owned()];
+    let windows = ssh_login_args(&input, SshMode::Saved, None, RemoteSystem::Windows).unwrap();
+    assert_eq!(windows.last().unwrap(), "qa@host");
+    let unix = ssh_login_args(&input, SshMode::Saved, None, RemoteSystem::Unix).unwrap();
+    assert_eq!(
+        unix.strip_suffix(&[REMOTE_UNIX_LOGIN_COMMAND.into()]),
+        Some(windows.as_slice())
+    );
+    assert_eq!(system_for_home("C:\\Facades\\one"), RemoteSystem::Windows);
+    assert_eq!(
+        system_for_home("\\\\host\\share\\one"),
+        RemoteSystem::Windows
+    );
+    assert_eq!(system_for_home("/home/qa/.facade"), RemoteSystem::Unix);
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_login_keeps_its_native_shell_on_the_open_stream() {
-    use facade_base::ssh::REMOTE_LOGIN_COMMAND;
-    use std::os::windows::process::CommandExt;
     use std::process::Command;
 
     let mut cmd = Command::new("cmd.exe");
-    cmd.args(["/d", "/c"])
-        .raw_arg(format!("\"{REMOTE_LOGIN_COMMAND}\""));
+    cmd.arg("/d");
     let mut powershell = Command::new("powershell.exe");
     powershell
-        .args(["-NoLogo", "-NoProfile", "-Command", REMOTE_LOGIN_COMMAND])
+        .args(["-NoLogo", "-NoProfile"])
         .env_remove("ComSpec");
 
     // Windows PowerShell can cache startup data even when profiles are skipped.
@@ -119,30 +136,34 @@ fn windows_login_keeps_its_native_shell_on_the_open_stream() {
             .current_dir(&home.0);
     }
 
-    check_open_login_stream(&mut cmd, RemoteLoginShell::Cmd);
-    check_open_login_stream(&mut powershell, RemoteLoginShell::PowerShell);
+    let command = b"echo facade-ssh-open-stream\n";
+    check_open_login_stream(&mut cmd, RemoteLoginShell::Cmd, command);
+    check_open_login_stream(&mut powershell, RemoteLoginShell::PowerShell, command);
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn c_shell_login_keeps_its_profile_on_the_open_stream() {
-    use facade_base::ssh::REMOTE_LOGIN_COMMAND;
+    use facade_base::ssh::REMOTE_UNIX_LOGIN_COMMAND;
     use std::process::Command;
 
     let home = LoginHome::new();
-    // A Unix probe requires an empty PSHOME. Only a login shell reads this file.
-    std::fs::write(home.0.join(".login"), "setenv PSHOME \"\"\n").unwrap();
+    std::fs::write(
+        home.0.join(".login"),
+        "setenv FACADE_QA_SSH_PROFILE facade-ssh-open-stream\n",
+    )
+    .unwrap();
     for shell in ["/bin/csh", "/bin/tcsh"] {
         let mut command = Command::new(shell);
         command
-            .args(["-c", REMOTE_LOGIN_COMMAND])
+            .args(["-c", REMOTE_UNIX_LOGIN_COMMAND])
             .env_clear()
             .env("HOME", &home.0)
             .env("SHELL", shell)
             .env("PATH", "/usr/bin:/bin")
-            .env("PSHOME", "login-profile-not-loaded")
             .current_dir(&home.0);
-        check_open_login_stream(&mut command, RemoteLoginShell::Unix);
+        let multiline = b"sh -c 'echo \"$FACADE_QA_SSH_PROFILE\"\n:'\n";
+        check_open_login_stream(&mut command, RemoteLoginShell::Unix, multiline);
     }
 }
 
@@ -167,8 +188,12 @@ impl Drop for LoginHome {
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-fn check_open_login_stream(command: &mut std::process::Command, expected: RemoteLoginShell) {
-    use facade_base::ssh::{REMOTE_PLATFORM_PROBE, parse_remote_platform};
+fn check_open_login_stream(
+    command: &mut std::process::Command,
+    expected: RemoteLoginShell,
+    late_command: &[u8],
+) {
+    use facade_base::ssh::{parse_remote_platform, remote_platform_probe};
     use std::io::{BufRead, BufReader, Write};
     use std::process::Stdio;
     use std::sync::mpsc;
@@ -182,25 +207,34 @@ fn check_open_login_stream(command: &mut std::process::Command, expected: Remote
     let mut input = child.stdin.take().unwrap();
     let output = child.stdout.take().unwrap();
     let (send, receive) = mpsc::channel();
+    let (send_late, receive_late) = mpsc::channel();
     let reader = std::thread::spawn(move || {
-        let report = BufReader::new(output)
-            .split(b'\n')
-            .map_while(Result::ok)
-            .find_map(|line| parse_remote_platform(&line));
+        let mut lines = BufReader::new(output).split(b'\n').map_while(Result::ok);
+        let report = lines.find_map(|line| parse_remote_platform(&line));
         let _ = send.send(report);
+        let seen = lines
+            .any(|line| line.strip_suffix(b"\r").unwrap_or(&line) == b"facade-ssh-open-stream");
+        let _ = send_late.send(seen);
     });
 
-    let written = input.write_all(REMOTE_PLATFORM_PROBE);
+    let written = input.write_all(remote_platform_probe(expected.system()));
     let report = receive.recv_timeout(Duration::from_secs(10)).ok().flatten();
+    let late_arrived = report == Some(expected)
+        && input.write_all(late_command).is_ok()
+        && receive_late.recv_timeout(Duration::from_secs(10)) == Ok(true);
     let exit = input.write_all(b"exit 3\n");
     drop(input);
-    if report != Some(expected) {
+    if !late_arrived {
         let _ = child.kill();
     }
     let status = child.wait().unwrap();
     reader.join().unwrap();
     written.unwrap();
     assert_eq!(report, Some(expected), "{command:?}");
+    assert!(
+        late_arrived,
+        "the second command must run before EOF: {command:?}"
+    );
     exit.unwrap();
     assert_eq!(status.code(), Some(3), "{command:?}");
 }

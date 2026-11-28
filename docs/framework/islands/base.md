@@ -176,11 +176,16 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   `format_command_reply_address` uses the assigned message ID and its machine selector.
   `address::mcp` handles the MCP address spelling.
   `ssh` extracts the destination from the supplied OpenSSH login arguments and keeps the original
-  arguments in their order. Route and Travel use a fixed native SSH command to start a reader
-  before probing the platform over the authenticated stream. Unix loads the login environment
-  and uses `/bin/sh` for the stream. C shells keep their native login reader. Windows starts a
-  reader in the configured CMD or PowerShell shell. The bootstrap probes the selected remote
-  home's launcher and reads the client's install or serve decision.
+  arguments in their order. A supplied or saved home gives the platform directly. When no home is
+  available, native OpenSSH reads the server identification before the login. The probe leaves
+  host trust read-only and ends before destination authentication. A native ProxyJump hop uses
+  existing host trust and noninteractive credentials. OpenSSH runs the user's `ProxyCommand`
+  and `Match exec` as configured, including their own effects. Windows
+  uses a shell request and detects CMD or PowerShell on the authenticated stream. The Unix exec
+  request loads the login environment. C shells use their native `-l` startup. The first Unix
+  probe then switches to `/bin/sh` before any multiline bootstrap commands. The bootstrap probes
+  the selected remote home's launcher and reads the
+  client's install or serve decision.
   A permitted installation of a missing or lower-ranked build pins the complete local BUILD
   and verifies the selected launcher.
   A higher remote build requires a local upgrade. The bootstrap writes `ready` before running

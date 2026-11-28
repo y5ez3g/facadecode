@@ -247,6 +247,8 @@ pub(crate) enum MachineAction {
 pub(crate) struct SshTarget {
     #[arg(long, value_name = "PATH")]
     pub(crate) home: Option<String>,
+    #[arg(skip)]
+    pub(crate) login_system: Option<facade_base::ssh::RemoteSystem>,
     #[arg(value_name = "SSH_ARGS", required = true, trailing_var_arg = true, allow_hyphen_values = true, num_args = 1..)]
     pub(crate) ssh_args: Vec<String>,
 }

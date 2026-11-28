@@ -22,7 +22,7 @@ use facade_base::api_v1::{
 };
 use facade_base::model::terminal::display_name;
 use facade_base::paths::{ClientSocket, shutdown_write_if_supported};
-use facade_base::ssh::{self, BootstrapAction, RemoteLoginShell, SshMode};
+use facade_base::ssh::{self, BootstrapAction, RemoteLoginShell, RemoteSystem, SshMode};
 
 use crate::errors::{self, Problem, ServeFailure, about_connection, repair_command};
 use crate::{MachineAction, ServeArgs, SshTarget};
@@ -411,7 +411,7 @@ fn bootstrap_ssh(
     let probe_login = |input: &mut ChildStdin,
                        output: &mut BufReader<ChildStdout>|
      -> anyhow::Result<_> {
-        if !send_ssh(input, ssh::REMOTE_PLATFORM_PROBE)? {
+        if !send_ssh(input, ssh::remote_platform_probe(target.remote_system()))? {
             return Ok(None);
         }
         let Some(shell) = read_login_marker(output, ssh::parse_remote_platform)? else {
@@ -613,8 +613,32 @@ fn ssh_destination(target: &SshTarget) -> anyhow::Result<&str> {
         .map_err(|error| ErrorBody::invalid_argument(error.to_string()).into())
 }
 
+impl SshTarget {
+    fn identify_login(&mut self) {
+        if self.home.is_none() && self.login_system.is_none() {
+            self.login_system = ssh::probe_login_system(&self.ssh_args);
+        }
+    }
+
+    fn remote_system(&self) -> RemoteSystem {
+        self.home
+            .as_deref()
+            .map(ssh::system_for_home)
+            .or(self.login_system)
+            .unwrap_or(RemoteSystem::Unix)
+    }
+
+    fn explain_unidentified_login(&self, error: anyhow::Error) -> anyhow::Error {
+        if self.home.is_none() && self.login_system.is_none() {
+            error.context("OpenSSH could not identify the remote server before starting its login")
+        } else {
+            error
+        }
+    }
+}
+
 fn protected_login(target: &SshTarget, mode: SshMode) -> anyhow::Result<Vec<OsString>> {
-    ssh::admin_login_args(&target.ssh_args, mode)
+    ssh::admin_login_args(&target.ssh_args, mode, target.remote_system())
         .map_err(|error| ErrorBody::invalid_argument(error.to_string()).into())
 }
 
@@ -639,7 +663,7 @@ fn proved_serve(
     let proof = ssh::SshKeyProof::new(home, identity)?;
     let session = bootstrap_ssh(
         target,
-        &proof.login_args(&target.ssh_args)?,
+        &proof.login_args(&target.ssh_args, target.remote_system())?,
         Bootstrap::InstalledServe,
         false,
     )?;
@@ -768,13 +792,20 @@ fn add(target: SshTarget, bidirectional: bool) -> anyhow::Result<i32> {
 }
 
 fn foreground(
-    target: SshTarget,
+    mut target: SshTarget,
     connect: &dyn Fn() -> anyhow::Result<DaemonClient>,
 ) -> anyhow::Result<i32> {
-    let words = ssh::ssh_login_args(&target.ssh_args, SshMode::Connect, None)
-        .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
+    target.identify_login();
+    let words = ssh::ssh_login_args(
+        &target.ssh_args,
+        SshMode::Connect,
+        None,
+        target.remote_system(),
+    )
+    .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
     let daemon = connect()?;
-    let session = bootstrap_ssh(&target, &words, Bootstrap::Serve, true)?;
+    let session = bootstrap_ssh(&target, &words, Bootstrap::Serve, true)
+        .map_err(|error| target.explain_unidentified_login(error))?;
     let mut machine = String::new();
     relay_machine(
         &target,
@@ -806,6 +837,7 @@ fn save_ssh(
 ) -> anyhow::Result<(ConnectedParams, std::thread::JoinHandle<()>)> {
     let target = SshTarget {
         home: target.home.clone(),
+        login_system: target.login_system,
         ssh_args: target.ssh_args.clone(),
     };
     let (report, result) = mpsc::sync_channel(1);
