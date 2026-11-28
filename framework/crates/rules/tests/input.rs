@@ -388,6 +388,119 @@ fn pi_screens_read_as_recorded() {
     reads_as_recorded("pi");
 }
 
+fn pi_provisioning_view(cols: u16, notices: &[&str]) -> ScreenView {
+    let mut screen = Screen::new(cols, 24, 0);
+    for notice in notices {
+        screen.feed(format!(" \x1b[2m{notice}\x1b[0m\r\n").as_bytes());
+    }
+    let border = "─".repeat(usize::from(cols));
+    screen.feed(
+        format!("\x1b[?25l\x1b[20;1H{border}\r\n\x1b[7m \x1b[0m\r\n{border}\x1b[21;1H").as_bytes(),
+    );
+    screen.view()
+}
+
+#[test]
+fn pi_reads_tool_installation_notices_at_every_wrap_position() {
+    let rule = find("pi").unwrap().unwrap();
+    let downloading = "fd not found. Downloading...";
+    let installed = "fd installed to /private/tmp/pi-native-tools/bin/fd";
+    for split in 1..installed.len() {
+        let (first, rest) = installed.split_at(split);
+        let notices = [downloading, first.trim_end(), rest.trim_start()];
+        let view = pi_provisioning_view(60, &notices);
+        let read = read_input(&rule.input, &view);
+        assert_eq!(read.state, InputState::Usable, "{notices:?}: {read:?}");
+    }
+
+    let view = pi_provisioning_view(12, &[downloading, installed]);
+    assert!(view.continues.iter().any(|&continues| continues));
+    assert_eq!(read_input(&rule.input, &view).state, InputState::Usable);
+}
+
+#[test]
+fn pi_keeps_each_tool_pending_until_its_latest_wrapped_notice_finishes() {
+    let rule = find("pi").unwrap().unwrap();
+    let mut notices = vec![
+        "fd not found. Downloading...",
+        "ripgrep not found. Down",
+        "loading...",
+        "fd installed to",
+        "/private/tmp/pi-native-tools/bin/fd",
+    ];
+    let pending = read_input(&rule.input, &pi_provisioning_view(80, &notices));
+    assert_eq!(pending.state, InputState::Unknown);
+    assert!(pending.evidence.contains("still provisioning tools"));
+
+    notices.extend([
+        "\x1b[22mWarning: Failed to down",
+        "\x1b[22mload ripgrep: unavailable",
+    ]);
+    let ready = read_input(&rule.input, &pi_provisioning_view(80, &notices));
+    assert_eq!(ready.state, InputState::Usable, "{ready:?}");
+
+    notices.extend(["fd not found. Downloading...", "fd installed to"]);
+    let pending = read_input(&rule.input, &pi_provisioning_view(120, &notices));
+    assert_eq!(pending.state, InputState::Unknown);
+    assert!(pending.evidence.contains("still provisioning tools"));
+}
+
+#[test]
+fn pi_requires_a_matching_continuation_for_a_wrapped_installation_path() {
+    let rule = find("pi").unwrap().unwrap();
+    let downloading = "fd not found. Downloading...";
+    for (continuation, expected) in [
+        ("/private/tmp/qa/bin/fd", InputState::Usable),
+        ("C:\\private\\qa\\bin\\fd.exe", InputState::Usable),
+        ("private/bin/fd", InputState::Usable),
+        ("relative project/bin/fd", InputState::Usable),
+        (
+            "ripgrep installed to /private/tmp/qa/bin/rg",
+            InputState::Unknown,
+        ),
+        ("/private/tmp/qa/bin/rg", InputState::Unknown),
+        ("Unrelated setup is complete", InputState::Unknown),
+        ("I/O state was reported", InputState::Unknown),
+        ("https://example.invalid/path/bin/fd", InputState::Unknown),
+        ("C: a note about the drive", InputState::Unknown),
+        (" /private/tmp/qa/bin/fd", InputState::Unknown),
+        ("\x1b[34m/private/tmp/qa/bin/fd", InputState::Unknown),
+    ] {
+        let notices = [downloading, "fd installed to", continuation];
+        let read = read_input(&rule.input, &pi_provisioning_view(60, &notices));
+        assert_eq!(read.state, expected, "{continuation:?}: {read:?}");
+    }
+
+    for [first, second, third, fourth] in [
+        ["fd instal", "led to /private/tmp/b", "in/f", "d"],
+        ["fd installed", "to C:\\private\\b", "in\\fd.e", "xe"],
+        ["fd installed", "to relative project/", "bi", "n/fd"],
+    ] {
+        let notices = [downloading, first, second, third, fourth];
+        let read = read_input(&rule.input, &pi_provisioning_view(60, &notices));
+        assert_eq!(read.state, InputState::Usable, "{notices:?}: {read:?}");
+    }
+
+    for complete in [
+        "\x1b[22mfd installed to /private/tmp/qa/bin/fd",
+        "\x1b[22mWarning: Failed to download fd: unavailable",
+    ] {
+        let read = read_input(
+            &rule.input,
+            &pi_provisioning_view(80, &[downloading, complete]),
+        );
+        assert_eq!(read.state, InputState::Usable, "{read:?}");
+    }
+
+    for (cols, notices) in [
+        (12, vec!["fd not foun\x1b[22md. Downloading..."]),
+        (60, vec!["\x1b[31mfd not found. Down", "\x1b[34mloading..."]),
+    ] {
+        let read = read_input(&rule.input, &pi_provisioning_view(cols, &notices));
+        assert_eq!(read.state, InputState::Usable, "{read:?}");
+    }
+}
+
 /// The screen `label` recorded from `cli`.
 fn screen_of(cli: &str, label: &str) -> serde_json::Value {
     recorded(cli)

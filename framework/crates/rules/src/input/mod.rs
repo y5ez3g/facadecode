@@ -792,6 +792,16 @@ fn joined(cells: &Cells) -> String {
     cells.iter().map(VisibleCell::text).collect()
 }
 
+// Pi installs its downloaded programs in the agent directory's bin folder.
+fn provisioning_path(path: &str, executable: &str) -> bool {
+    let mut parts = path.rsplitn(3, ['/', '\\']);
+    parts
+        .next()
+        .is_some_and(|file| file == executable || file.strip_suffix(".exe") == Some(executable))
+        && parts.next() == Some("bin")
+        && !path.contains("://")
+}
+
 /// A cell that draws something other than space.
 fn draws(cell: &VisibleCell) -> bool {
     !cell.text().trim().is_empty()
@@ -1631,26 +1641,113 @@ impl<'a> Screen<'a> {
     }
 
     fn editor_is_provisioning(&self, rule: &Editor, upper: usize) -> bool {
+        if rule.provisioning.is_empty() {
+            return false;
+        }
+        let mut lines = self.logical_lines();
+        lines.truncate(lines.partition_point(|line| line.row < upper));
         // The CLI keeps the notices in its transcript. The newest notice for each tool
         // says whether it is still downloading.
         rule.provisioning.iter().any(|tool| {
-            (0..upper).rev().find_map(|row| {
-                let text = self.lines[row].trim_end_matches(' ');
-                if self.continues[row] || !text.starts_with(' ') {
-                    return None;
-                }
-                if tool.finished.is_match(text) {
+            (0..lines.len()).rev().find_map(|index| {
+                let notice = &lines[index..];
+                if self.provisioning_installed(notice, &tool.installed, &tool.executable)
+                    || self.provisioning_suffix(notice, &tool.failed).is_some()
+                {
                     return Some(false);
                 }
-                (tool.downloading.is_match(text)
+                (self
+                    .provisioning_suffix(notice, &tool.downloading)
+                    .is_some_and(|(_, suffix)| suffix.is_empty())
                     && self
-                        .row(row)
-                        .iter()
-                        .filter(|cell| draws(cell))
+                        .logical_text_cells(&lines[index])
                         .all(|cell| cell.dim || cell.colored))
                 .then_some(true)
             }) == Some(true)
         })
+    }
+
+    fn provisioning_installed(
+        &self,
+        lines: &[LogicalLine<'_>],
+        prefix: &str,
+        executable: &str,
+    ) -> bool {
+        let Some((last, suffix)) = self.provisioning_suffix(lines, prefix) else {
+            return false;
+        };
+        if last == 0 {
+            return !suffix.is_empty();
+        }
+        let Some(style) = self.provisioning_style(&lines[last]) else {
+            return false;
+        };
+        let mut path = suffix.to_owned();
+        for line in &lines[last + 1..] {
+            if provisioning_path(&path, executable) {
+                return true;
+            }
+            let Some(fragment) = self.provisioning_continuation(line, style) else {
+                return false;
+            };
+            path.push_str(fragment);
+        }
+        provisioning_path(&path, executable)
+    }
+
+    /// Pi also wraps notices itself, adding a margin to every row and dropping the space at a
+    /// word break. Match the prefix and return its suffix and final logical row.
+    fn provisioning_suffix<'line>(
+        &self,
+        lines: &'line [LogicalLine<'_>],
+        mut prefix: &str,
+    ) -> Option<(usize, &'line str)> {
+        let (first, rest) = lines.split_first()?;
+        let fragment = first.text.trim_end_matches(' ').strip_prefix(' ')?;
+        if let Some(suffix) = fragment.strip_prefix(prefix) {
+            return Some((0, suffix));
+        }
+        prefix = prefix.strip_prefix(fragment)?.trim_start_matches(' ');
+        let style = self.provisioning_style(first)?;
+        for (index, line) in rest.iter().enumerate() {
+            let fragment = self.provisioning_continuation(line, style)?;
+            if let Some(suffix) = fragment.strip_prefix(prefix) {
+                return Some((index + 1, suffix));
+            }
+            prefix = prefix.strip_prefix(fragment)?.trim_start_matches(' ');
+        }
+        None
+    }
+
+    fn provisioning_continuation<'line>(
+        &self,
+        line: &'line LogicalLine<'_>,
+        style: (u32, bool, bool, bool),
+    ) -> Option<&'line str> {
+        let fragment = line.text.trim_end_matches(' ').strip_prefix(' ')?;
+        (!fragment.starts_with(' ') && self.provisioning_style(line) == Some(style))
+            .then_some(fragment)
+    }
+
+    fn logical_text_cells(&self, line: &LogicalLine<'_>) -> impl Iterator<Item = &VisibleCell> {
+        let following = self
+            .continues
+            .iter()
+            .skip(line.row + 1)
+            .take_while(|&&continues| continues)
+            .count();
+        self.cells[line.row..=line.row + following]
+            .iter()
+            .flatten()
+            .filter(|cell| draws(cell))
+    }
+
+    fn provisioning_style(&self, line: &LogicalLine<'_>) -> Option<(u32, bool, bool, bool)> {
+        let mut styles = self
+            .logical_text_cells(line)
+            .map(|cell| (cell.foreground, cell.dim, cell.bold, cell.inverse));
+        let first = styles.next()?;
+        styles.all(|style| style == first).then_some(first)
     }
 
     fn in_editor_rail(&self, rule: &Editor, rail: &EditorRail, cursor_visible: bool) -> Reading {

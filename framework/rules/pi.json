@@ -10,8 +10,8 @@
 		"upper": "^(?:─+|─{2,} \\S.*? ─+)$",
 		"lower": "^─+(?: ↓ \\d+ more ─+)?$",
 		"provisioning": [
-			{ "downloading": "^ fd not found\\. Downloading\\.{3}$", "finished": "^ (?:fd installed to |Warning: Failed to download fd:)" },
-			{ "downloading": "^ ripgrep not found\\. Downloading\\.{3}$", "finished": "^ (?:ripgrep installed to |Warning: Failed to download ripgrep:)" }
+			{ "downloading": "fd not found. Downloading...", "installed": "fd installed to ", "failed": "Warning: Failed to download fd:", "executable": "fd" },
+			{ "downloading": "ripgrep not found. Downloading...", "installed": "ripgrep installed to ", "failed": "Warning: Failed to download ripgrep:", "executable": "rg" }
 		],
 		"scrolled": { "position": "rules", "above": "^─{2,} (?:(?:\\S.*? ─+ )?↑ (\\d+) more|\\S) ─+$", "below": "^─+ ↓ (\\d+) more ─+$" },
 		"most_rows": 5,

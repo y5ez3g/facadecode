@@ -520,8 +520,10 @@ pub(crate) struct Question {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EditorProvisioning {
-    pub(crate) downloading: Pattern,
-    pub(crate) finished: Pattern,
+    pub(crate) downloading: String,
+    pub(crate) installed: String,
+    pub(crate) failed: String,
+    pub(crate) executable: String,
 }
 
 #[derive(Debug, Deserialize)]
