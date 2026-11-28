@@ -40,8 +40,8 @@ fn the_keeper_refuses_every_process_but_its_own_daemon_at_hello() {
 fn keeper_v1_handshake_and_native_terminal_ownership() {
     let _ = test_binaries();
     let home = TestHome::new("keeper-v1-native");
-    let temp = home.folder().join("driver-temp");
-    std::fs::create_dir(&temp).unwrap();
+    // Use the case folder as the driver's temporary root so it contains the driver's Facade home.
+    let temp = home.folder();
     // The keeper can stop its proved daemon if the link stalls. Give that identity to a child
     // in the test's own home so the ordinary scenario runner can still report the result.
     let mut driver = home.command(std::env::current_exe().unwrap());
@@ -55,9 +55,9 @@ fn keeper_v1_handshake_and_native_terminal_ownership() {
         ])
         .env("FACADE_SCENARIO_NATIVE_KEEPER", "1")
         .env("FACADE_TEST_BINARIES_BUILT", "1")
-        .env("TEMP", &temp)
-        .env("TMP", &temp)
-        .env("TMPDIR", &temp)
+        .env("TEMP", temp)
+        .env("TMP", temp)
+        .env("TMPDIR", temp)
         .stdin(Stdio::null());
     if let Some(keep) = std::env::var_os("FACADE_SCENARIO_KEEP") {
         driver.env("FACADE_SCENARIO_KEEP", keep);
