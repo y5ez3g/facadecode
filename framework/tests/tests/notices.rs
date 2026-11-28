@@ -329,6 +329,15 @@ fn a_live_takeover_submits_the_notice_under_its_recorded_heading() {
 fn an_expired_notice_paste_does_not_block_concurrent_end_notices_after_a_crash() {
     let home = TestHome::new("expired-end-notice");
     home.start_facade_with(&[("FACADE_TEST_GATES", NOTICE_ENTER_WRITTEN)]);
+    // A hosted runner's long name makes the notice reach the edge of the terminal.
+    let hello = home.hello_result().expect("the local daemon");
+    let selector = hello["machine_id"].as_str().unwrap().replace('-', "");
+    home.run_facade_ok(&[
+        "machine",
+        "rename",
+        &selector,
+        "ci-runner-for-isolated-concurrent-end-notice-delivery-tests-1",
+    ]);
     let (boss, keys) = start_notice_recipient(&home, &[]);
     let mut creator = McpTestClient::open(&home, &boss.id);
     let first = start_child(&home, &mut creator, "first", None);

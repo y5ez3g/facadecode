@@ -494,6 +494,7 @@ dependencies = [
  "sha2",
  "tokio",
  "toml",
+ "unicode-width",
  "windows-sys 0.61.2",
 ]
 

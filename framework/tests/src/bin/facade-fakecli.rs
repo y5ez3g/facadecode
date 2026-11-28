@@ -121,6 +121,7 @@ use anyhow::Context;
 use facade_scenarios::{
     Native, Reporter, mcp_command, option_value, save_cursor_session, save_kiro_session,
 };
+use unicode_width::UnicodeWidthChar;
 
 const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
@@ -795,7 +796,8 @@ impl FakeCli {
             if self.wrap_transcript {
                 frame.push_str(line);
             } else {
-                frame.push_str(&truncate_chars(line, cols));
+                // The transcript's row budget assumes one terminal row per line.
+                frame.push_str(truncate_columns(line, cols));
             }
             frame.push_str("\r\n");
         }
@@ -1153,6 +1155,17 @@ fn wrapped(line: &str, width: usize) -> Vec<String> {
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
+}
+
+fn truncate_columns(text: &str, columns: usize) -> &str {
+    let mut used = 0;
+    for (index, ch) in text.char_indices() {
+        used += ch.width().unwrap_or(0);
+        if used > columns {
+            return &text[..index];
+        }
+    }
+    text
 }
 
 /// A submitted message with its Unix timestamp in milliseconds.
