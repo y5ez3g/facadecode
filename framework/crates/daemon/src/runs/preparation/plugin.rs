@@ -14,6 +14,7 @@ pub(crate) struct PluginHold {
     project: PathBuf,
     /// The project has the files requested by this launch.
     pub(super) installed: bool,
+    pub(super) launch_notes: Vec<String>,
 }
 
 #[derive(Default)]
@@ -116,14 +117,40 @@ impl Plugins {
             Plugin::Earlier | Plugin::Edited { .. } if !busy => Some(true),
             _ => None,
         };
+        let mut launch_notes = Vec::new();
         if let Some(replace) = replace {
-            put_files(&folder, files, replace)?;
+            let written = put_files(&folder, files, replace)?;
             crate::pause_for_test("after-plugin-placed");
+            let hook_action = if written.contains(&"hooks.json") {
+                "Added"
+            } else {
+                "Reused"
+            };
+            launch_notes.push(format!(
+                "{hook_action} a PreInvocation hook to give the model Facade's instructions."
+            ));
+            for (name, _) in files {
+                let action = if written.contains(&name.as_str()) {
+                    "Wrote"
+                } else {
+                    "Reused"
+                };
+                launch_notes.push(format!(
+                    "{action} {}/{name} in the workspace. Facade removes its own plugin files when the last run using them ends.",
+                    facade_rules::PLUGIN_FOLDER,
+                ));
+            }
+        } else {
+            launch_notes.push(format!(
+                "Kept the existing workspace plugin at {}.",
+                facade_rules::PLUGIN_FOLDER
+            ));
         }
         *usage.starts.entry(project.to_owned()).or_default() += 1;
         Ok(PluginHold {
             plugins: self.clone(),
             project: project.to_owned(),
+            launch_notes,
             installed: replace.is_some()
                 || matches!(
                     plugin,
@@ -282,7 +309,12 @@ fn prune(folder: &Path) {
     }
 }
 
-fn put_files(folder: &Path, files: &[(String, String)], replace: bool) -> Result<(), String> {
+fn put_files<'a>(
+    folder: &Path,
+    files: &'a [(String, String)],
+    replace: bool,
+) -> Result<Vec<&'a str>, String> {
+    let mut written = Vec::new();
     std::fs::create_dir_all(folder)
         .map_err(|error| format!("{} could not be made: {error}", folder.display()))?;
     for (name, text) in files {
@@ -295,6 +327,7 @@ fn put_files(folder: &Path, files: &[(String, String)], replace: bool) -> Result
             .map_err(|error| format!("{} could not be made: {error}", parent.display()))?;
         std::fs::write(&at, text)
             .map_err(|error| format!("{} could not be written: {error}", at.display()))?;
+        written.push(name.as_str());
     }
     for name in facade_rules::PLUGIN_MEMBERS {
         if !files.iter().any(|(given, _)| given == name) {
@@ -302,7 +335,7 @@ fn put_files(folder: &Path, files: &[(String, String)], replace: bool) -> Result
         }
     }
     prune(folder);
-    Ok(())
+    Ok(written)
 }
 
 #[cfg(test)]
@@ -340,8 +373,29 @@ mod tests {
         let first = preparation.plugins.hold(&cwd, &files).unwrap();
         for (name, text) in &files {
             assert_eq!(&std::fs::read_to_string(plugin.join(name)).unwrap(), text);
+            assert!(first.launch_notes.iter().any(|one| {
+                one.starts_with(&format!("Wrote {}/{name}", facade_rules::PLUGIN_FOLDER))
+            }));
         }
+        assert!(
+            first
+                .launch_notes
+                .iter()
+                .any(|one| one.starts_with("Added a PreInvocation hook"))
+        );
         let second = preparation.plugins.hold(&cwd, &files).unwrap();
+        assert!(
+            second
+                .launch_notes
+                .iter()
+                .any(|one| one.starts_with("Reused a PreInvocation hook"))
+        );
+        assert!(
+            second
+                .launch_notes
+                .iter()
+                .all(|one| one.starts_with("Reused "))
+        );
         drop(first);
         assert!(plugin.exists(), "a start still holds it");
         drop(second);

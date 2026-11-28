@@ -49,6 +49,8 @@ pub(crate) struct StartStep {
     pub(crate) tools_not_started: bool,
     /// Facade answered the CLI's trust question.
     pub(crate) answered: bool,
+    /// The CLI closed its trust question after taking Facade's answer.
+    pub(crate) trust_confirmed: bool,
 }
 
 /// What a run's start does first: readying its CLI's tools and answering its trust question when allowed.
@@ -118,6 +120,7 @@ impl Readiness {
             wake: None,
             tools_not_started: false,
             answered: false,
+            trust_confirmed: false,
         };
         if let Some(mut tools) = self.tools.take() {
             tools.advance(now, view, press, &mut result, &self.agent_id);
@@ -128,7 +131,7 @@ impl Readiness {
         }
         if let Some(mut trust) = self.trust.take() {
             let answering = matches!(trust.phase, TrustPhase::Answer { .. });
-            trust.advance(now, view, press, &self.agent_id);
+            result.trust_confirmed = trust.advance(now, view, press, &self.agent_id);
             result.answered = !answering && matches!(trust.phase, TrustPhase::Answer { .. });
             if !matches!(trust.phase, TrustPhase::Done) {
                 let next = trust.wake(now, view);
@@ -512,7 +515,7 @@ impl TrustStart {
         view: &StartView<'_>,
         press: &mut dyn FnMut(Press) -> Result<(), String>,
         agent_id: &str,
-    ) {
+    ) -> bool {
         let shown = shows(view.screen, &self.rule.shown);
         if let TrustPhase::Answer {
             ref mut absent_since,
@@ -534,9 +537,10 @@ impl TrustStart {
                             "#{agent_id}: its CLI's question about trusting the launch's folder was answered, as YOLO is on"
                         ),
                     );
+                    return true;
                 }
             }
-            return;
+            return false;
         }
         let asked = shown && shows(view.screen, &self.rule.answer);
         let selected = asked && shows(view.screen, &self.rule.selected);
@@ -548,7 +552,7 @@ impl TrustStart {
                 }
                 Err(why) => self.fail(agent_id, &why),
             }
-            return;
+            return false;
         }
         match self.phase {
             TrustPhase::Question => {
@@ -572,6 +576,7 @@ impl TrustStart {
                 "the selection did not show on the answer that trusts it while the screen was still"),
             _ => {}
         }
+        false
     }
 
     fn leave(&mut self, agent_id: &str, why: &str) {
@@ -642,15 +647,35 @@ mod tests {
             };
             let mut keys = Vec::new();
             for elapsed in [Duration::ZERO, SCREEN_STILL, SCREEN_STILL * 2] {
-                readiness.step(now + elapsed, &view, &mut |press| {
+                let step = readiness.step(now + elapsed, &view, &mut |press| {
                     let Press::Keys(chosen) = press else {
                         panic!("Copilot's trust question asks for a key");
                     };
                     keys.extend(chosen);
                     Ok(())
                 });
+                assert!(!step.trust_confirmed);
             }
             assert_eq!(keys, vec!["Enter"; expected]);
+            let settled = Screen::new(120, 30, 0);
+            let view = StartView {
+                screen: &settled,
+                input: InputState::Usable,
+                ..view
+            };
+            let mut no_more_keys = |_| panic!("Copilot's prompt has already closed");
+            assert!(
+                !readiness
+                    .step(now + SCREEN_STILL * 3, &view, &mut no_more_keys)
+                    .trust_confirmed
+            );
+            let step = readiness.step(now + SCREEN_STILL * 4, &view, &mut no_more_keys);
+            assert_eq!(step.trust_confirmed, expected == 1);
+            assert!(
+                !readiness
+                    .step(now + SCREEN_STILL * 5, &view, &mut no_more_keys)
+                    .trust_confirmed
+            );
         }
     }
 

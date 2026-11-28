@@ -265,6 +265,7 @@ pub(crate) enum AgentCommand {
         /// None leaves the screen's colors in use. Some replaces all of them, an omitted entry included.
         colors: Option<TerminalColors>,
         allow_auto_trust: bool,
+        trust_note: Option<PathBuf>,
         reply: oneshot::Sender<ManagedAgent>,
     },
     /// Tells viewers the agent is removed, waits for a checkpoint being written, replies and ends
@@ -330,6 +331,8 @@ pub(crate) struct ActorStart {
 
 /// What an agent's state starts from.
 pub(crate) struct StateStart {
+    /// The marker for a confirmed startup trust answer in this run's private folder.
+    pub(crate) trust_note: Option<PathBuf>,
     /// A configuration file that names a Facade server, for connection diagnostics.
     pub(crate) tools_config: Option<PathBuf>,
     /// The file beside the screen that keeps the state's facts.

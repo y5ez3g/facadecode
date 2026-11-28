@@ -56,6 +56,7 @@ pub(super) fn tools(server: &Server<'_>, entry: &Entry<'_>) -> Wiring {
         .map(|tool| (format!("{TOOL_PREFIX}{tool}"), json!("allow")))
         .collect();
     Wiring {
+        mcp_server: Some(format!("{PLUGIN_NAME}:{SERVER_NAME}")),
         args: vec![
             "--plugin-dir".into(),
             server.folder.join(PLUGIN).to_string_lossy().into_owned(),
@@ -108,6 +109,7 @@ pub(super) fn settings(
         args,
         files: vec![(SETTINGS.into(), format!("{settings:#}\n"))],
         rest,
+        ..MergedSettings::default()
     }
 }
 

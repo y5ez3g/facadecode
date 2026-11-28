@@ -195,6 +195,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         screen_start: Some(screen),
         state: tracker,
         tools_config: state.tools_config,
+        trust_note: state.trust_note,
         input_gate,
         glyph: Glyph::new(rule.and_then(|rule| rule.status_glyph.as_ref())),
         glyph_at: None,
@@ -329,6 +330,7 @@ struct Actor {
     state: StateTracker,
     /// The run's configured server file, kept until a connection deadline is reported.
     tools_config: Option<PathBuf>,
+    trust_note: Option<PathBuf>,
     input_gate: InputGate,
     glyph: Glyph,
     /// When the next working glyph frame is due.
@@ -976,6 +978,7 @@ impl Actor {
                 tools_config,
                 colors,
                 allow_auto_trust,
+                trust_note,
                 reply,
             } => {
                 let Some((_, Size { cols, rows })) =
@@ -1012,6 +1015,7 @@ impl Actor {
                 let _ = self.links.exit.send(None);
                 self.state.restarted(Instant::now(), tools);
                 self.tools_config = tools_config;
+                self.trust_note = trust_note;
                 self.input_gate = InputGate::default();
                 self.glyph.restart();
                 self.glyph_at = None;
@@ -2770,6 +2774,18 @@ impl Actor {
         if step.answered {
             self.drop_start_rows();
         }
+        if step.trust_confirmed
+            && let Some(path) = &self.trust_note
+            && let Err(error) = crate::blocking_in_place(|| crate::runs::note_automatic_trust(path))
+        {
+            log(
+                "warn",
+                &format!(
+                    "#{}: could not record the automatic trust answer: {error}",
+                    self.id
+                ),
+            );
+        }
         if step.tools_not_started {
             self.state.tools_not_started();
             self.state_changed = true;
@@ -3732,6 +3748,7 @@ mod tests {
             deliveries: messages.delivery_handle(),
             observed_loss: false,
             state: StateStart {
+                trust_note: None,
                 tools_config: None,
                 file: super::super::state::state_file(folder),
                 kept: Kept::default(),
@@ -3865,6 +3882,7 @@ mod tests {
             deliveries,
             observed_loss: false,
             state: StateStart {
+                trust_note: None,
                 tools_config: None,
                 file: super::super::state::state_file(folder),
                 kept: Kept::default(),

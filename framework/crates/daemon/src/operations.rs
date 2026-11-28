@@ -748,6 +748,7 @@ impl Daemon {
             deliveries: self.messages.delivery_handle(),
             observed_loss: false,
             state: StateStart {
+                trust_note: prepared.files.trust_note(),
                 tools_config: prepared.tools_config.take(),
                 file: agent::state_file(&screen),
                 kept: Kept::new_run(prepared.tools),
@@ -1376,6 +1377,7 @@ impl Daemon {
             tools_config: prepared.tools_config.take(),
             colors: args.colors,
             allow_auto_trust: args.unattended && yolo,
+            trust_note: prepared.files.trust_note(),
             reply,
         };
         if !agent.send(install).await {

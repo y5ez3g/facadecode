@@ -23,7 +23,7 @@ use super::{PreparedRun, RunEvent, RunKind, RunRequest, credential_digest};
 use crate::ToolsGiven;
 
 pub(crate) use environment::{clean_inherited, restore_launch_environment};
-pub(crate) use folder::RunFiles;
+pub(crate) use folder::{RunFiles, note_automatic_trust};
 pub(crate) use plugin::PluginHold;
 pub(crate) use session::FirstRead;
 
@@ -73,7 +73,8 @@ impl Preparation {
         managed_instructions: String,
     ) -> Result<PreparedRun, ErrorBody> {
         let home = facade_base::paths::facade_home().map_err(ErrorBody::internal)?;
-        let mut env = environment::build(request.inherited.clone(), request.cwd, &home, request.id);
+        let (mut env, mut notes) =
+            environment::build(request.inherited.clone(), request.cwd, &home, request.id);
         let Some(rule) = request.rule else {
             let launch = StartCommand {
                 program: request.program.unwrap_or(request.plain_program).to_owned(),
@@ -159,6 +160,7 @@ impl Preparation {
         if request.kind == RunKind::Start && !command_line.plugin.is_empty() {
             let (noted, cwd) = (files.clone(), PathBuf::from(request.cwd));
             file_work(move || noted.note_plugin(&cwd)).await?;
+            notes.push("Recorded the workspace plugin in plugin-folder so Facade can clean up its own files. Facade removes this record when the agent resumes or is removed.".into());
         }
         let plugin = if command_line.plugin.is_empty() {
             None
@@ -198,9 +200,22 @@ impl Preparation {
             tools,
             tools_config,
             launch_notes,
+            launch_warnings,
             ..
         } = command_line;
-        environment::apply(&mut env, added, launch_env);
+        notes.extend(launch_notes);
+        notes.extend(environment::apply(&mut env, added, launch_env));
+        if let facade_rules::Tools::NotGiven(why) = &tools {
+            let why = why
+                .replace(credential.as_str(), "<redacted>")
+                .replace(['\r', '\n'], " ");
+            notes.push(format!(
+                "Could not give this run Facade's tools because {why}."
+            ));
+        }
+        if let Some(hold) = &plugin {
+            notes.extend(hold.launch_notes.iter().cloned());
+        }
         let mut launch = StartCommand::from_words(command, request.cwd.to_owned());
         if let Some(program) = request.program {
             launch.program = program.to_owned();
@@ -210,16 +225,17 @@ impl Preparation {
             Some(session) => Some(Some(session)),
             None => captures.then_some(None),
         };
-        if !launch_notes.is_empty() {
-            contents.push((
-                folder::LAUNCH_NOTES.into(),
-                serde_json::to_string(&launch_notes).expect("launch notes are strings"),
-            ));
+        if session.is_some() {
+            notes.push(format!("Wrote {} in the run's private folder to track the native conversation. Facade removes it when the agent resumes or is removed.", facade_rules::SESSION_FILE));
         }
-        let create = captures
-            || !contents.is_empty()
-            || !config_links.is_empty()
-            || workspace_file.is_some();
+        if workspace_file.is_some() {
+            notes.push("Recorded the workspace projection in workspace-file.json so Facade can remove its own copy when the run ends.".into());
+        }
+        notes.push(format!("Wrote {} in the run's private folder for status. Facade removes it when the agent resumes or is removed.", folder::LAUNCH_NOTES));
+        contents.push((
+            folder::LAUNCH_NOTES.into(),
+            serde_json::to_string(&notes).expect("launch notes are strings"),
+        ));
         files.fill(session, contents, config_links);
         if let Some((relative, contents)) = workspace_file {
             files.project(projection::Projection {
@@ -228,13 +244,13 @@ impl Preparation {
                 contents,
             });
         }
-        if request.kind == RunKind::Start && create {
+        if request.kind == RunKind::Start {
             let created = files.clone();
             file_work(move || created.create()).await?;
         }
         let launch = started_directly(Some(rule), launch, &env).await;
         let launch_command = shown_command(&launch, &env, Some(credential));
-        for note in &launch_notes {
+        for note in &launch_warnings {
             facade_base::log::write("daemon", "warn", &format!("#{}: {note}", request.id));
         }
         let tools = match tools {
@@ -387,9 +403,8 @@ impl Preparation {
     pub(crate) async fn launch_notes(&self, id: &str) -> Vec<String> {
         let (runs, id) = (self.folders.clone(), id.to_owned());
         tokio::task::spawn_blocking(move || {
-            let path = folder::find(&runs, &id)?.join(folder::LAUNCH_NOTES);
-            let data = std::fs::read(path).ok()?;
-            serde_json::from_slice(&data).ok()
+            let run = folder::find(&runs, &id)?;
+            Some(folder::launch_notes(&run))
         })
         .await
         .ok()

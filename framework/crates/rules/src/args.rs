@@ -329,6 +329,60 @@ impl ArgsGrammar {
         end.map_or(args.len(), |piece| piece.index)
     }
 
+    /// Names the generated options without copying arbitrary values into the run's status.
+    pub(crate) fn describe_added(&self, args: &[String]) -> Vec<String> {
+        self.read(args)
+            .filter_map(|part| match part.kind {
+                Kind::Option { name, values, .. } => {
+                    let value = values.first().map(String::as_str).unwrap_or_default();
+                    if matches!(
+                        (name.as_str(), value),
+                        ("--process-model", "in-process")
+                            | ("--approval-mode", "always-ask" | "yolo")
+                            | ("--permission-mode", "dangerous" | "bypass_permissions")
+                            | ("--mode", "accept-edits")
+                            | ("--sandbox", "disabled")
+                            | ("--respect-workspace-trust", "false")
+                    ) {
+                        Some(format!("Set {name} to {value}."))
+                    } else if name
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                    {
+                        Some(format!("Added {name}."))
+                    } else {
+                        None
+                    }
+                }
+                Kind::Override { text } => {
+                    let names = self.config.as_ref()?;
+                    let flag = self.named_in(&args[part.index], &names.options)?;
+                    let key = key_of(text.as_deref()?).trim();
+                    let generated = matches!(key, "hooks" | "notice.model_migrations")
+                        || names.reserved.iter().any(|reserved| {
+                            key == reserved
+                                || key
+                                    .strip_prefix(reserved)
+                                    .is_some_and(|rest| rest.starts_with('.'))
+                        });
+                    if generated
+                        && key
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+                    {
+                        Some(format!("Set {key} with {flag}."))
+                    } else {
+                        Some(format!("Added {flag}."))
+                    }
+                }
+                Kind::Positional if matches!(args[part.index].as_str(), "chat" | "resume") => {
+                    Some(format!("Selected the {} subcommand.", args[part.index]))
+                }
+                Kind::Positional | Kind::End => None,
+            })
+            .collect()
+    }
+
     fn read<'a>(&'a self, args: &'a [String]) -> Reader<'a> {
         Reader {
             grammar: self,

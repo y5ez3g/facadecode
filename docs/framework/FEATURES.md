@@ -88,6 +88,8 @@ In a Facade-managed OMP run, MCP servers run inside the OMP process and are mana
   `--machine <MACHINE>` queries the named machine and wakes it if needed. The `SESSION` column shows the latest
   saved native session name, the session preview when unnamed, or `-` when neither is available.
   Use `facade status <AGENT>` for the full session ID, working directory and attached viewers.
+  For built-in CLIs, **Facade added** lists the options, environment settings, servers, hooks,
+  and files Facade added for the launch, along with skipped imports and prompts it answered.
 - A bare agent name or number searches the machines in the reachable list. Use the full address shown in the list
   to select an agent on a particular machine.
 - `facade stop <AGENT>...` ends one or more managed agents and keeps their records, screens and inboxes for 30 days.

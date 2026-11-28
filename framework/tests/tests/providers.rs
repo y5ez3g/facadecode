@@ -600,7 +600,38 @@ impl Stand {
             "{}'s run has a credential of its own",
             provider.cli
         );
-        assert!(given.server(provider)["env"]["FACADE_HOME"].is_string());
+        let server = given.server(provider);
+        assert!(server["env"]["FACADE_HOME"].is_string());
+        let inspection = self.home.inspect_agent(name);
+        let notes = inspection["launch_notes"].as_array().unwrap();
+        let describes = |fragment: &str| {
+            notes
+                .iter()
+                .any(|line| line.as_str().unwrap().contains(fragment))
+        };
+        assert!(describes("Set FACADE_HOME "), "{inspection}");
+        assert!(
+            describes("Configured the ") && describes(" MCP server to "),
+            "{inspection}"
+        );
+        for word in provider.launch.iter().chain(with) {
+            if word.starts_with("--") {
+                assert!(describes(word), "{word}: {inspection}");
+            }
+        }
+        if provider.native == Native::Kiro {
+            assert!(
+                describes("in the workspace. Facade removes its copy when the run ends."),
+                "{inspection}"
+            );
+        }
+        if let Some(credential) = server["args"]
+            .as_array()
+            .and_then(|args| args.windows(2).find(|pair| pair[0] == "--run-credential"))
+            .and_then(|pair| pair[1].as_str())
+        {
+            assert!(!describes(credential));
+        }
         let initialize = self.mcp_initialize_file();
         assert!(wait_until(secs(5), || initialize.is_file()));
         let reply: Value =

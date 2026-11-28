@@ -45,7 +45,8 @@ use preparation::Preparation;
 
 pub(crate) use keeper_link::{KeeperOnly, StartReservation};
 pub(crate) use preparation::{
-    FirstRead, PluginHold, RunFiles, clean_inherited, restore_launch_environment,
+    FirstRead, PluginHold, RunFiles, clean_inherited, note_automatic_trust,
+    restore_launch_environment,
 };
 
 /// Where a run's exit goes: set up by the daemon at launch, it hands the exit to the agent's actor.

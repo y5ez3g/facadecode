@@ -84,7 +84,8 @@ fn a_start_runs_the_program_the_rule_s_arguments_the_hook_then_the_person_s_word
         workspace_file: None,
         tools: Tools::NotInjected,
         tools_config: None,
-        launch_notes: Vec::new(),
+        launch_notes: vec!["Added --no-daemon.".into()],
+        launch_warnings: Vec::new(),
         uses_run_credential: false,
     };
     assert_eq!(launch, launched);
@@ -279,6 +280,7 @@ fn without_yolo(
         on.command[place + 1] = off.command[place + 1].clone();
         on.files = off.files.clone();
     }
+    on.launch_notes.clone_from(&off.launch_notes);
     on
 }
 

@@ -9,6 +9,7 @@ use super::projection::{self, Projection};
 
 const PLUGIN_NOTE: &str = "plugin-folder";
 pub(super) const LAUNCH_NOTES: &str = "launch-notes.json";
+const AUTOMATIC_TRUST: &str = "automatic-trust";
 
 /// The private file plan carried by a prepared run. Only preparation interprets it.
 #[derive(Clone, Default)]
@@ -27,6 +28,12 @@ impl RunFiles {
             folder: Some(runs.join(id).join(name)),
             ..Self::default()
         }
+    }
+
+    pub(crate) fn trust_note(&self) -> Option<PathBuf> {
+        self.folder
+            .as_ref()
+            .map(|folder| folder.join(AUTOMATIC_TRUST))
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -133,6 +140,33 @@ pub(super) fn session_file(folder: &Path) -> PathBuf {
 
 pub(super) fn find(runs: &Path, id: &str) -> Option<PathBuf> {
     facade_rules::run_folder(runs, id)
+}
+
+/// Records a prompt that the CLI acknowledged after Facade sent the answer.
+pub(crate) fn note_automatic_trust(path: &Path) -> io::Result<()> {
+    match facade_base::files::private_options()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn launch_notes(run: &Path) -> Vec<String> {
+    let mut notes: Vec<String> = std::fs::read(run.join(LAUNCH_NOTES))
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default();
+    if run.join(AUTOMATIC_TRUST).is_file() {
+        notes.push(
+            "Answered the workspace trust prompt because YOLO was on for this unattended launch."
+                .into(),
+        );
+    }
+    notes
 }
 
 pub(super) fn remove(runs: &Path, id: &str) -> io::Result<()> {

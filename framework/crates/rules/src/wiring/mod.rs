@@ -105,8 +105,10 @@ pub(crate) struct Wiring {
     pub(crate) args: Vec<String>,
     pub(crate) env: Vec<(String, String)>,
     pub(crate) tools_config: Option<PathBuf>,
-    /// A note about a change to the CLI configuration for this run.
+    /// A warning about a change to the CLI configuration for this run.
     pub(crate) launch_notes: Vec<String>,
+    /// The native name used to register the server for this run.
+    pub(crate) mcp_server: Option<String>,
     /// Files in the run's folder: each name and its text.
     pub(crate) files: Vec<(String, String)>,
     /// A relative alias and the existing user configuration entry it points to.
@@ -142,8 +144,11 @@ pub(crate) struct ManagedWiring {
 /// The arguments that carry the run's additions to the CLI's settings, merged with the person's
 /// own, the files in the run's folder they name, and the person's words without their own such
 /// arguments.
+#[derive(Default)]
 pub(crate) struct MergedSettings {
     pub(crate) args: Vec<String>,
+    /// Added to the end of the person's options, ahead of any `--`.
+    pub(crate) late_args: Vec<String>,
     /// Files in the run's folder: each name and its text.
     pub(crate) files: Vec<(String, String)>,
     pub(crate) rest: Vec<String>,
@@ -181,7 +186,7 @@ pub(crate) fn wire_managed(
         _ => None,
     };
     let uses_credential = credential.is_some();
-    let (wiring, uses_run_credential) = match cli {
+    let (mut wiring, uses_run_credential) = match cli {
         "claude" => (run_tools::claude_run(server, &entry), uses_credential),
         "codex" => (run_tools::codex_run(&entry)?, uses_credential),
         "opencode" => (
@@ -194,7 +199,9 @@ pub(crate) fn wire_managed(
             } else {
                 servers::SERVER
             };
-            (run_tools::pi_run(server, &entry, name), uses_credential)
+            let mut wiring = run_tools::pi_run(server, &entry, name);
+            wiring.mcp_server = Some(name.into());
+            (wiring, uses_credential)
         }
         "muse" => {
             let configured = conflicts::muse_config(server.cwd, environment)?;
@@ -220,6 +227,10 @@ pub(crate) fn wire_managed(
         "fake" => (run_tools::fake_run(server, &entry), uses_credential),
         _ => return Ok(None),
     };
+    let reuses_server = cli == "muse" && wiring.tools_config.is_some();
+    if wiring.mcp_server.is_none() && !reuses_server {
+        wiring.mcp_server = Some(servers::SERVER.into());
+    }
     Ok(Some(ManagedWiring {
         wiring,
         tools: Tools::Injected,
@@ -308,7 +319,7 @@ pub(crate) fn merged_settings(
     if rule.cli == "copilot"
         && let Some(folder) = folder
     {
-        return copilot::settings(rule, wiring, words, folder);
+        return copilot::settings(wiring, words, folder);
     }
     let merged = match rule.cli.as_str() {
         "agy" if wiring.settings.is_some() || wiring.title.is_some() => folder.and_then(|folder| {
@@ -324,9 +335,8 @@ pub(crate) fn merged_settings(
         _ => None,
     };
     merged.unwrap_or(MergedSettings {
-        args: Vec::new(),
-        files: Vec::new(),
         rest: words,
+        ..MergedSettings::default()
     })
 }
 

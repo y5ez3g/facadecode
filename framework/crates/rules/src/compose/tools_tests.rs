@@ -1469,9 +1469,10 @@ fn devin_skips_a_conflicting_import_with_other_servers_and_reports_the_source() 
         );
         assert_eq!(result.tools, Tools::Injected);
         assert_eq!(result.tools_config, None);
-        let [note] = result.launch_notes.as_slice() else {
-            panic!("missing launch note")
+        let [note] = result.launch_warnings.as_slice() else {
+            panic!("missing import warning")
         };
+        assert!(result.launch_notes.contains(note));
         assert!(note.contains(&format!("Devin skipped {label} imports")));
         assert!(note.contains(&format!("{config:?}")));
         assert!(note.contains("/legacy/core/bin/facade-mcp"));
@@ -1500,7 +1501,13 @@ fn devin_can_use_an_imported_facade_relay() {
         let available = launch();
         assert_eq!(available.tools, Tools::Injected);
         assert_eq!(available.tools_config, Some(path.clone()));
-        assert!(available.launch_notes.is_empty());
+        assert!(available.launch_warnings.is_empty());
+        assert!(
+            available
+                .launch_notes
+                .iter()
+                .all(|note| !note.contains("Devin skipped"))
+        );
         assert!(available.captures);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), imported);
 
@@ -1552,4 +1559,196 @@ fn qoder_keeps_the_project_mcp_path_for_an_unverified_connection() {
         None,
         "multiple settings name the server"
     );
+}
+
+#[test]
+fn every_builtin_describes_the_launch_it_composes() {
+    let cases = [
+        (
+            "agent",
+            "--plugin-dir",
+            "sessionStart",
+            "cursor-plugin/.mcp.json",
+        ),
+        ("agy", "--settings", "title command", "settings.json"),
+        ("claude", "--mcp-config", "SessionStart", "mcp.json"),
+        ("codex", "--no-daemon", "SessionStart", ""),
+        (
+            "copilot",
+            "--additional-mcp-config",
+            "SessionStart",
+            "copilot-mcp.json",
+        ),
+        (
+            "devin",
+            "--config",
+            "SessionStart",
+            "devin-config/devin/mcp_config.json",
+        ),
+        ("kiro-cli", "--agent", "SessionStart", ""),
+        ("muse", "-c", "PermissionRequest", INSTRUCTIONS_FILE),
+        ("omp", "--config", "session_switch", "omp-settings.yaml"),
+        ("opencode", "--standalone", "session plugin", ""),
+        ("pi", "-e", "session_start", "facade-pi.mjs"),
+        ("qoder", "--settings", "UserPromptSubmit", "settings.json"),
+    ];
+    let root = scratch("launch-notes");
+    let cwd = root.join("project");
+    let folder = root.join("runs/a3/run");
+    let home = root.join("home");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let home = home.to_string_lossy().into_owned();
+    let report = crate::SessionReport {
+        cwd: &cwd,
+        ..report()
+    };
+    let env = run_variables();
+    let entry = ManagedServer {
+        server: test_server(&cwd, &folder, &env),
+        args: &words(&[RUN_CREDENTIAL_ARG, RUN_TOKEN]),
+    };
+    let environment = BTreeMap::from([("HOME".into(), home.clone()), ("USERPROFILE".into(), home)]);
+    for (cli, flag, hook, file) in cases {
+        let rule = find(cli).unwrap().unwrap();
+        for policy in [
+            PERSON,
+            LaunchPolicy {
+                origin: LaunchOrigin::Agent,
+                unattended: true,
+                yolo: Some(&cwd),
+            },
+        ] {
+            let user_arg = "--person-option=person-secret";
+            let launch = start_managed_launch_command(
+                rule,
+                &[user_arg.into()],
+                Some(&report),
+                Some(&entry),
+                &environment,
+                policy,
+            );
+            let notes = launch.launch_notes.join("\n");
+            assert_eq!(launch.tools, Tools::Injected, "{cli}: {notes}");
+            assert!(launch.captures, "{cli}: {notes}");
+            assert!(launch.command.contains(&user_arg.into()));
+            assert!(
+                launch.command.iter().any(|arg| arg == flag
+                    || arg
+                        .strip_prefix(flag)
+                        .is_some_and(|tail| tail.starts_with('='))),
+                "{cli}: {flag}"
+            );
+            if cli == "muse" {
+                assert!(notes.contains("Set mcpServers.facade with -c."), "{notes}");
+            } else {
+                assert!(notes.contains(&format!("Added {flag}.")), "{cli}: {notes}");
+            }
+            assert!(notes.contains(hook), "{cli}: {notes}");
+            if cli == "agy" {
+                assert!(notes.contains("Configured the CLI to allow Facade's own tools"));
+            }
+            if !file.is_empty() {
+                assert!(
+                    launch.files.iter().any(|(name, _)| name == file),
+                    "{cli}: {file}"
+                );
+            }
+            for (name, _) in &launch.files {
+                assert!(notes.contains(&format!("Wrote {name} ")), "{cli}: {notes}");
+            }
+            for name in launch
+                .env
+                .iter()
+                .map(|(name, _)| name)
+                .chain(launch.launch_env.keys())
+            {
+                assert!(notes.contains(&format!("Set {name} ")), "{cli}: {notes}");
+            }
+            let mcp = match cli {
+                "kiro-cli" => {
+                    let (path, content) = launch.workspace_file.as_ref().unwrap();
+                    assert!(notes.contains(&format!("Wrote {} in the workspace", path.display())));
+                    let profile: Value = serde_json::from_str(content).unwrap();
+                    let name = profile["name"].as_str().unwrap();
+                    assert!(profile["mcpServers"][name].is_object());
+                    assert!(profile["hooks"].to_string().contains(hook));
+                    name.to_owned()
+                }
+                "omp" => {
+                    let manifest = launch
+                        .files
+                        .iter()
+                        .find(|(name, _)| name.ends_with("/.claude-plugin/plugin.json"))
+                        .unwrap();
+                    let manifest: Value = serde_json::from_str(&manifest.1).unwrap();
+                    format!("{}:facade", manifest["name"].as_str().unwrap())
+                }
+                _ => "facade".into(),
+            };
+            assert!(
+                notes.contains(&format!("Configured the {mcp} MCP server")),
+                "{cli}: {notes}"
+            );
+            assert!(!notes.contains(RUN_TOKEN), "{cli}: {notes}");
+            assert!(!notes.contains("person-secret"), "{cli}: {notes}");
+            assert!(!notes.contains("--person-option"), "{cli}: {notes}");
+        }
+    }
+}
+
+#[test]
+fn resume_describes_its_own_options_without_disclosing_the_session_or_returning_removed_settings() {
+    let launch = launch("omp", &["--config", "/tmp/person-private-overlay"], &[]);
+    let notes = launch.launch_notes.join("\n");
+    assert_eq!(notes.matches("Added --config.").count(), 1);
+    assert!(!notes.contains("person-private-overlay"));
+    assert!(
+        launch
+            .command
+            .contains(&"/tmp/person-private-overlay".to_owned())
+    );
+
+    let rule = find("omp").unwrap().unwrap();
+    let variables = run_variables();
+    let server = test_server(
+        Path::new("/nowhere/project"),
+        Path::new("/tmp/runs/a3/run"),
+        &variables,
+    );
+    let resumed = resume_managed_launch_command(
+        rule,
+        "private-native-session",
+        &[],
+        Some(&report()),
+        Some(&ManagedServer {
+            server,
+            args: &words(&[RUN_CREDENTIAL_ARG, RUN_TOKEN]),
+        }),
+        &BTreeMap::new(),
+        PERSON,
+    )
+    .unwrap();
+    assert!(
+        resumed
+            .command
+            .contains(&"private-native-session".to_owned())
+    );
+    let notes = resumed.launch_notes.join("\n");
+    assert!(notes.contains("Added --session."));
+    assert!(notes.contains("Added --extension."));
+    assert!(notes.contains("Added --config."));
+    assert!(!notes.contains("private-native-session"));
+    assert!(!notes.contains(RUN_TOKEN));
+}
+
+#[test]
+fn notes_do_not_claim_hooks_for_unreadable_settings() {
+    let launch = launch("agy", &["--settings", "missing-user-settings.json"], &[]);
+    let notes = launch.launch_notes.join("\n");
+    assert!(!launch.captures);
+    assert!(!notes.contains("Added --settings."));
+    assert!(!notes.contains("title command"));
+    assert!(!notes.contains("Configured the CLI to allow Facade's own tools"));
+    assert!(notes.contains("could not add native conversation reporting"));
 }

@@ -12,6 +12,9 @@ use crate::formats::merge_settings;
 use crate::wiring::{self, Hooked, MergedSettings, SessionReport, Tools, Wiring};
 use crate::{ManagedServer, Rule};
 
+mod launch_notes;
+use launch_notes::Notes;
+
 /// Who requested this launch, including a launch that reopens a native session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchOrigin {
@@ -61,8 +64,10 @@ pub struct CommandLine {
     pub tools: Tools,
     /// A configuration file that names a Facade server, for connection diagnostics.
     pub tools_config: Option<PathBuf>,
-    /// Notes about the private configuration for this run.
+    /// Visible descriptions of the changes the rule made for this launch.
     pub launch_notes: Vec<String>,
+    /// Configuration warnings also written to the daemon log.
+    pub launch_warnings: Vec<String>,
     /// The run's credential is present in the relay configuration this command will load.
     pub uses_run_credential: bool,
 }
@@ -98,14 +103,19 @@ pub fn start_managed_launch_command(
     environment: &BTreeMap<String, String>,
     policy: LaunchPolicy<'_>,
 ) -> CommandLine {
+    let mut notes = Notes::new(rule, environment, policy);
     let (mut wiring, launch_env, tools, uses_run_credential) =
         wire(rule, words, session, server, environment, policy, None);
     let reports = wiring::report_session(&rule.cli, &mut wiring, session, server);
     let hooked = hook(rule, words, session, &wiring, environment);
     let mut command = rule_args(rule, policy.yolo);
     let (hook_args, rest) = (hooked.args, hooked.rest);
+    notes.arguments(&command[1..]);
+    notes.arguments(&hook_args);
+    let hook_settings = !hook_args.is_empty();
     let MergedSettings {
         args: merged,
+        late_args,
         files: settings_files,
         mut rest,
     } = merge(
@@ -120,6 +130,15 @@ pub fn start_managed_launch_command(
     // A CLI that reports its session through its settings reports it only where they merged.
     let captures = wiring.captures || hooked.reported || (reports && !merged.is_empty());
     let after_words = wiring.takes_values_to_next_option && hook_args.is_empty();
+    notes.arguments(&wiring.args);
+    notes.settings_arguments(&merged);
+    notes.arguments(&late_args);
+    if !late_args.is_empty() {
+        let end = rule.arguments.end_of_options(&rest);
+        rest.splice(end..end, late_args);
+    }
+    let settings_applied =
+        !merged.is_empty() || (hook_settings && matches!(rule.cli.as_str(), "claude" | "qoder"));
     place_tool_args(
         rule,
         &mut command,
@@ -129,9 +148,9 @@ pub fn start_managed_launch_command(
     );
     command.extend(merged);
     command.extend(hook_args);
-    place_overrides(rule, &mut rest, policy);
+    notes.arguments(&place_overrides(rule, &mut rest, policy));
     command.extend(rest);
-    CommandLine {
+    let output = CommandLine {
         command,
         env: [hooked.env, wiring.env].concat(),
         launch_env,
@@ -142,9 +161,16 @@ pub fn start_managed_launch_command(
         workspace_file: wiring.workspace_file,
         tools,
         tools_config: wiring.tools_config,
-        launch_notes: wiring.launch_notes,
+        launch_notes: Vec::new(),
+        launch_warnings: wiring.launch_notes,
         uses_run_credential,
-    }
+    };
+    notes.finish(
+        output,
+        wiring.mcp_server,
+        settings_applied,
+        session.is_some(),
+    )
 }
 
 /// The command line that resumes session `id` of `rule`'s CLI, in order: the program, the resume
@@ -163,6 +189,7 @@ pub fn resume_managed_launch_command(
     policy: LaunchPolicy<'_>,
 ) -> Option<CommandLine> {
     let resume = rule.resume_args(id)?;
+    let mut notes = Notes::new(rule, environment, policy);
     let (mut wiring, launch_env, tools, uses_run_credential) =
         wire(rule, words, session, server, environment, policy, Some(id));
     let reports = wiring::report_session(&rule.cli, &mut wiring, session, server);
@@ -170,9 +197,13 @@ pub fn resume_managed_launch_command(
     command.extend(resume);
     command.extend(rule_args(rule, policy.yolo).into_iter().skip(1));
     let hooked = hook(rule, words, session, &wiring, environment);
+    notes.arguments(&command[1..]);
+    notes.arguments(&hooked.args);
+    let hook_settings = !hooked.args.is_empty();
     command.extend(hooked.args);
     let MergedSettings {
         args: merged,
+        late_args,
         files: settings_files,
         mut rest,
     } = merge(
@@ -186,11 +217,20 @@ pub fn resume_managed_launch_command(
     );
     let captures = wiring.captures || hooked.reported || (reports && !merged.is_empty());
     let after_words = wiring.takes_values_to_next_option && merged.is_empty();
+    notes.arguments(&wiring.args);
+    notes.settings_arguments(&merged);
+    notes.arguments(&late_args);
+    if !late_args.is_empty() {
+        let end = rule.arguments.end_of_options(&rest);
+        rest.splice(end..end, late_args);
+    }
+    let settings_applied =
+        !merged.is_empty() || (hook_settings && matches!(rule.cli.as_str(), "claude" | "qoder"));
     place_tool_args(rule, &mut command, &mut rest, &mut wiring, after_words);
     command.extend(merged);
-    place_overrides(rule, &mut rest, policy);
+    notes.arguments(&place_overrides(rule, &mut rest, policy));
     command.extend(rest);
-    Some(CommandLine {
+    let output = CommandLine {
         command,
         env: [hooked.env, wiring.env].concat(),
         launch_env,
@@ -201,9 +241,16 @@ pub fn resume_managed_launch_command(
         workspace_file: wiring.workspace_file,
         tools,
         tools_config: wiring.tools_config,
-        launch_notes: wiring.launch_notes,
+        launch_notes: Vec::new(),
+        launch_warnings: wiring.launch_notes,
         uses_run_credential,
-    })
+    };
+    Some(notes.finish(
+        output,
+        wiring.mcp_server,
+        settings_applied,
+        session.is_some(),
+    ))
 }
 
 /// Facade's tools for the run, as `server` gives them, with what YOLO adds to the run's settings
@@ -305,22 +352,26 @@ fn rule_args(rule: &Rule, yolo: Option<&Path>) -> Vec<String> {
 }
 
 /// The run's overrides and startup trust controls follow the person's options.
-fn place_overrides(rule: &Rule, rest: &mut Vec<String>, policy: LaunchPolicy<'_>) {
+fn place_overrides(rule: &Rule, rest: &mut Vec<String>, policy: LaunchPolicy<'_>) -> Vec<String> {
     if !policy.unattended {
-        return;
+        return Vec::new();
     }
     let startup = policy
         .startup_folder()
         .map(|folder| rule.yolo.startup.args(folder))
         .unwrap_or_default();
-    if rule.launch.unattended_args.is_empty() && startup.is_empty() {
-        return;
+    let added: Vec<_> = rule
+        .launch
+        .unattended_args
+        .iter()
+        .cloned()
+        .chain(startup)
+        .collect();
+    if !added.is_empty() {
+        let end = rule.arguments.end_of_options(rest);
+        rest.splice(end..end, added.iter().cloned());
     }
-    let end = rule.arguments.end_of_options(rest);
-    rest.splice(
-        end..end,
-        rule.launch.unattended_args.iter().cloned().chain(startup),
-    );
+    added
 }
 
 /// The arguments that carry the tools' and YOLO's settings merged with the person's, the files they
@@ -347,9 +398,8 @@ fn merge(
     match cwd {
         Some(cwd) => wiring::merged_settings(rule, wiring, words, cwd, folder, environment),
         None => MergedSettings {
-            args: Vec::new(),
-            files: Vec::new(),
             rest: words,
+            ..MergedSettings::default()
         },
     }
 }

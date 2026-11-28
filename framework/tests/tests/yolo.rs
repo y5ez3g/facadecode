@@ -917,8 +917,27 @@ fn a_detached_shell_start_answers_claude_trust_with_yolo_on() {
     assert_eq!(key(&keys, "lost"), Some(Vec::new()));
     assert_eq!(key(&keys, "down"), Some(b"\x1b[B".to_vec()));
     assert_eq!(key(&keys, "enter"), Some(b"\r".to_vec()));
+    let note =
+        "Answered the workspace trust prompt because YOLO was on for this unattended launch.";
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            home.inspect_agent("background")["launch_notes"]
+                .as_array()
+                .is_some_and(|notes| {
+                    notes
+                        .iter()
+                        .filter(|line| line.as_str() == Some(note))
+                        .count()
+                        == 1
+                })
+        }),
+        "{}",
+        home.inspect_agent("background")
+    );
     let status = home.run_facade_ok(&["status", "background"]);
     assert_eq!(status_field(&status, "Started by"), Some("Shell"));
+    assert_eq!(status.matches(note).count(), 1);
+    assert!(status.contains("Facade added"));
     assert!(record(&home, "background").get("creator").is_none());
 }
 
@@ -1005,6 +1024,16 @@ fn an_agent_start_answers_claude_s_trust_question_once_when_the_target_home_perm
     );
     assert_eq!(record(&home, "off")["state"], "waiting_for_you");
     assert_eq!(key(&off_keys, "enter"), None);
+    assert!(
+        home.inspect_agent("off")["launch_notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|line| !line
+                .as_str()
+                .unwrap()
+                .starts_with("Answered the workspace trust prompt"))
+    );
     let stays_keys = start("stays", Answered::Stays, true);
     assert!(
         wait_until(LOADED_TIMEOUT, || key(&stays_keys, "enter")

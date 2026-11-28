@@ -57,6 +57,9 @@ files in `framework/rules/`. It is a library; it starts no program.
   whether the CLI has Facade's tools or why they could not be given. `uses_run_credential` lets
   the daemon save the credential's digest when the resulting configuration carries it.
   Both use `wire_managed` to configure the CLI's connection to Facade API v1's MCP entry point.
+  Each composes `launch_notes` from the options, environment, and configuration it added.
+  The Daemon adds its file and environment changes and records confirmed startup answers.
+  These notes carry names and purposes so the Shell can display them without exposing credentials.
   `LaunchPolicy` carries the authenticated launch origin and the folder when YOLO is on.
 - The `entries` module reads `clis` in `facade.json`. `entries::select` checks the exact entry key.
   `Entry::resolve_program` uses its effective environment and working folder. `Entry::launch_options`

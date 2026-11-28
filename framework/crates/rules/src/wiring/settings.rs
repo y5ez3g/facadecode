@@ -142,6 +142,7 @@ pub(super) fn agy_settings(
             format!("{:#}\n", Value::Object(overlay)),
         )],
         rest: without(words, spans(&given)),
+        ..MergedSettings::default()
     })
 }
 
@@ -194,5 +195,6 @@ pub(super) fn muse_hooks(
         args: vec!["-c".into(), format!("hooks={hooks}")],
         files: Vec::new(),
         rest,
+        ..MergedSettings::default()
     })
 }

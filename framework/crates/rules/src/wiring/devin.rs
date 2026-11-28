@@ -387,6 +387,7 @@ pub(super) fn settings(
         args: vec!["--config".into(), file.to_string_lossy().into_owned()],
         files: vec![(name.into(), format!("{settings:#}\n"))],
         rest: words.to_vec(),
+        ..MergedSettings::default()
     })
 }
 
