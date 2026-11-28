@@ -2,7 +2,8 @@
 //! and shutdown.
 
 use std::collections::BTreeMap;
-use std::process::Stdio;
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use facade_base::paths::ClientSocket;
@@ -40,25 +41,9 @@ fn the_keeper_refuses_every_process_but_its_own_daemon_at_hello() {
 fn keeper_v1_handshake_and_native_terminal_ownership() {
     let _ = test_binaries();
     let home = TestHome::new("keeper-v1-native");
-    // Use the case folder as the driver's temporary root so it contains the driver's Facade home.
-    let temp = home.folder();
     // The keeper can stop its proved daemon if the link stalls. Give that identity to a child
-    // in the test's own home so the ordinary scenario runner can still report the result.
-    let mut driver = home.command(std::env::current_exe().unwrap());
-    driver
-        .args([
-            "--ignored",
-            "--exact",
-            "keeper_v1_native_fixture",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env("FACADE_SCENARIO_NATIVE_KEEPER", "1")
-        .env("FACADE_TEST_BINARIES_BUILT", "1")
-        .env("TEMP", temp)
-        .env("TMP", temp)
-        .env("TMPDIR", temp)
-        .stdin(Stdio::null());
+    // with the case's folder as its temporary root so it contains the child's Facade home.
+    let mut driver = native_keeper_driver(&home, home.folder());
     if let Some(keep) = std::env::var_os("FACADE_SCENARIO_KEEP") {
         driver.env("FACADE_SCENARIO_KEEP", keep);
     }
@@ -76,10 +61,52 @@ fn keeper_v1_handshake_and_native_terminal_ownership() {
     print!("{}", stdout(&output));
 }
 
+#[test]
+fn the_native_keeper_fixture_rejects_an_out_of_scope_home_before_cleanup() {
+    let home = TestHome::new("keeper-v1-rejected");
+    let temp = home.folder().join("driver-temp");
+    std::fs::create_dir(&temp).unwrap();
+    let sentinel = home.path.join("sentinel");
+    let contents = "the rejected home stays intact";
+    std::fs::write(&sentinel, contents).unwrap();
+
+    let output = native_keeper_driver(&home, &temp)
+        .env_remove("FACADE_SCENARIO_KEEP")
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", stdout(&output));
+    let error = stderr(&output);
+    assert!(
+        error.contains("FACADE_HOME is outside the test's temporary directory"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_to_string(sentinel).unwrap(), contents);
+}
+
+fn native_keeper_driver(home: &TestHome, temp: &Path) -> Command {
+    let mut driver = home.command(std::env::current_exe().unwrap());
+    driver
+        .args([
+            "--ignored",
+            "--exact",
+            "keeper_v1_native_fixture",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("FACADE_SCENARIO_NATIVE_KEEPER", "1")
+        .env("FACADE_TEST_BINARIES_BUILT", "1")
+        .env("TEMP", temp)
+        .env("TMP", temp)
+        .env("TMPDIR", temp)
+        .stdin(Stdio::null());
+    driver
+}
+
 /// Exercise the real keeper with this test process holding its isolated daemon lock.
 #[test]
 #[ignore = "spawned as the proved daemon by keeper_v1_handshake_and_native_terminal_ownership"]
 fn keeper_v1_native_fixture() {
+    facade_base::test_support::require_isolated_home();
     assert_eq!(
         std::env::var("FACADE_SCENARIO_NATIVE_KEEPER").as_deref(),
         Ok("1")
