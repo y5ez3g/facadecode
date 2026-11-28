@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 
 use crate::formats::merge_settings;
-use crate::wiring::{self, Hooked, MergedSettings, SessionReport, Tools, Wiring};
+use crate::wiring::{self, Hooked, MergedSettings, MuseEffort, SessionReport, Tools, Wiring};
 use crate::{ManagedServer, Rule};
 
 mod launch_notes;
@@ -68,6 +68,8 @@ pub struct CommandLine {
     pub launch_notes: Vec<String>,
     /// Configuration warnings also written to the daemon log.
     pub launch_warnings: Vec<String>,
+    /// Whether the requested Muse effort can be used before starting the CLI.
+    pub muse_effort: MuseEffort,
     /// The run's credential is present in the relay configuration this command will load.
     pub uses_run_credential: bool,
 }
@@ -120,7 +122,7 @@ pub fn start_managed_launch_command(
         mut rest,
     } = merge(
         rule,
-        &wiring,
+        &mut wiring,
         rest,
         server,
         session,
@@ -163,6 +165,7 @@ pub fn start_managed_launch_command(
         tools_config: wiring.tools_config,
         launch_notes: Vec::new(),
         launch_warnings: wiring.launch_notes,
+        muse_effort: wiring.muse_effort,
         uses_run_credential,
     };
     notes.finish(
@@ -208,7 +211,7 @@ pub fn resume_managed_launch_command(
         mut rest,
     } = merge(
         rule,
-        &wiring,
+        &mut wiring,
         hooked.rest,
         server,
         session,
@@ -243,6 +246,7 @@ pub fn resume_managed_launch_command(
         tools_config: wiring.tools_config,
         launch_notes: Vec::new(),
         launch_warnings: wiring.launch_notes,
+        muse_effort: wiring.muse_effort,
         uses_run_credential,
     };
     Some(notes.finish(
@@ -380,8 +384,8 @@ fn place_overrides(rule: &Rule, rest: &mut Vec<String>, policy: LaunchPolicy<'_>
 /// else the session's.
 fn merge(
     rule: &Rule,
-    wiring: &Wiring,
-    words: Vec<String>,
+    wiring: &mut Wiring,
+    mut words: Vec<String>,
     server: Option<&ManagedServer<'_>>,
     session: Option<&SessionReport>,
     yolo: Option<&Path>,
@@ -395,13 +399,16 @@ fn merge(
     let folder = server
         .map(|server| server.folder)
         .or(session.map(|session| session.folder()));
-    match cwd {
+    let effort = wiring::scope_effort(rule, wiring, &mut words, cwd, environment);
+    let mut merged = match cwd {
         Some(cwd) => wiring::merged_settings(rule, wiring, words, cwd, folder, environment),
         None => MergedSettings {
             rest: words,
             ..MergedSettings::default()
         },
-    }
+    };
+    merged.late_args.extend(effort);
+    merged
 }
 
 /// Puts the tools' arguments at the end of `command`, or, `after_words`, among the person's words

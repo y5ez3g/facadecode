@@ -673,6 +673,128 @@ fn muse_code_gets_an_optional_server_for_the_run_and_hooks_with_its_environment(
     std::fs::remove_dir_all(&home).unwrap();
 }
 
+#[test]
+fn muse_uses_a_temporary_effort_for_the_requested_or_saved_model() {
+    let home = scratch("muse-effort");
+    let xdg = home.join("settings");
+    let prefs = xdg.join("muse/settings.json");
+    let saved = json!({
+        "model": "native-default",
+        "reasoning_effort": "low",
+        "model_reasoning_efforts": {"native-default": "low", "other-model": "medium"}
+    })
+    .to_string();
+    write(prefs.clone(), &saved);
+    let env = [
+        ("HOME", home.to_str().unwrap()),
+        ("XDG_CONFIG_HOME", xdg.to_str().unwrap()),
+    ];
+
+    let explicit = launch("muse", &["--model", "explicit", "--effort", "high"], &env);
+    assert_eq!(config(&explicit, "reasoning_effort"), json!("high"));
+    assert_eq!(
+        config(&explicit, "model_reasoning_efforts"),
+        json!({"explicit": "high", "native-default": "low", "other-model": "medium"})
+    );
+    assert!(!explicit.command.iter().any(|word| word == "--effort"));
+
+    let default = launch("muse", &["--reasoning-effort=minimal"], &env);
+    assert_eq!(config(&default, "reasoning_effort"), json!("minimal"));
+    assert_eq!(
+        config(&default, "model_reasoning_efforts"),
+        json!({"native-default": "minimal", "other-model": "medium"})
+    );
+    assert!(
+        !default
+            .command
+            .iter()
+            .any(|word| word.starts_with("--model"))
+    );
+    assert!(default.env.is_empty() && default.config_links.is_empty());
+    assert_eq!(std::fs::read_to_string(&prefs).unwrap(), saved);
+
+    let legacy = launch(
+        "muse",
+        &[
+            "--model",
+            "explicit",
+            "-c",
+            r#"reasoning_effort="low""#,
+            "-c",
+            "model_reasoning_efforts={}",
+        ],
+        &env,
+    );
+    assert_eq!(
+        config(&legacy, "model_reasoning_efforts"),
+        json!({"explicit": "low"})
+    );
+    let per_model_only = r#"{"model":"native-default","model_reasoning_efforts":{"other":"low"}}"#;
+    write(prefs.clone(), per_model_only);
+    let model_effort = launch("muse", &["--effort", "minimal"], &env);
+    assert_eq!(model_effort.muse_effort, crate::MuseEffort::Applied);
+    assert_eq!(
+        config(&model_effort, "model_reasoning_efforts"),
+        json!({"native-default": "minimal", "other": "low"})
+    );
+    assert_eq!(std::fs::read_to_string(&prefs).unwrap(), per_model_only);
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn muse_refuses_effort_when_no_model_can_be_determined() {
+    let home = scratch("muse-effort-default");
+    let run = launch(
+        "muse",
+        &["--effort", "high"],
+        &[("HOME", home.to_str().unwrap())],
+    );
+    assert_eq!(run.muse_effort, crate::MuseEffort::MissingModel);
+    assert!(
+        !run.command
+            .iter()
+            .any(|word| word == "--effort" || word.starts_with("reasoning_effort="))
+    );
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn muse_does_not_treat_temporary_or_empty_effort_as_a_saved_choice() {
+    let home = scratch("muse-effort-cold");
+    let prefs = home.join(".config/muse/settings.json");
+    let env = [("HOME", home.to_str().unwrap())];
+    for saved in [
+        json!({}),
+        json!({"model_reasoning_efforts": {}, "reasoning_effort": null}),
+    ] {
+        let saved = saved.to_string();
+        write(prefs.clone(), &saved);
+        let requested = launch(
+            "muse",
+            &[
+                "--model",
+                "chosen",
+                "--effort",
+                "minimal",
+                "-c",
+                r#"model_reasoning_efforts={"chosen":"low"}"#,
+            ],
+            &env,
+        );
+        assert_eq!(requested.muse_effort, crate::MuseEffort::MissingSavedEffort);
+        assert!(
+            !requested
+                .command
+                .iter()
+                .any(|word| word == "--effort" || word.starts_with("reasoning_effort="))
+        );
+        let ordinary = launch("muse", &["--model", "chosen"], &env);
+        assert_eq!(ordinary.muse_effort, crate::MuseEffort::Unchanged);
+        assert_eq!(std::fs::read_to_string(&prefs).unwrap(), saved);
+    }
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
 /// Where the person's settings hold Facade's guest entry, beside which Muse Code would refuse a
 /// run's own server, that entry serves the run: the run adds no server, and carries none of
 /// Facade's guest hooks, which Muse Code would run with none of the run's variables.

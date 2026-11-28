@@ -15,6 +15,9 @@ mod cursor;
 mod devin;
 pub mod hook;
 pub mod integration;
+mod muse;
+
+pub use muse::MuseEffort;
 mod kiro;
 mod omp;
 mod plugin;
@@ -107,6 +110,7 @@ pub(crate) struct Wiring {
     pub(crate) tools_config: Option<PathBuf>,
     /// A warning about a change to the CLI configuration for this run.
     pub(crate) launch_notes: Vec<String>,
+    pub(crate) muse_effort: MuseEffort,
     /// The native name used to register the server for this run.
     pub(crate) mcp_server: Option<String>,
     /// Files in the run's folder: each name and its text.
@@ -298,6 +302,20 @@ pub(crate) fn report_session(
         _ => return false,
     }
     true
+}
+
+/// Applies Muse's known choice with temporary overrides that preserve its saved defaults.
+pub(crate) fn scope_effort(
+    rule: &Rule,
+    wiring: &mut Wiring,
+    words: &mut Vec<String>,
+    cwd: Option<&Path>,
+    environment: &BTreeMap<String, String>,
+) -> Vec<String> {
+    if rule.cli == "muse" {
+        return muse::scope_effort(rule, wiring, words, cwd, environment);
+    }
+    Vec::new()
 }
 
 /// The arguments that carry what `wiring` adds to the CLI's own settings, merged with the

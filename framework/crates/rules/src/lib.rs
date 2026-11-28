@@ -50,6 +50,7 @@ pub use sessions::{
     session_from_prompt, session_from_title, session_variable, write_session_file,
 };
 pub use state::{ScreenState, read_state};
+pub use wiring::MuseEffort;
 pub use wiring::{
     INSTRUCTIONS_FILE, PLUGIN_FOLDER, PLUGIN_MEMBERS, SKILL_FILE, Server, SessionReport, Tools,
     guest_entry_serves_run, hook, integration, managed_cli_for_project_guest, plugin_files,

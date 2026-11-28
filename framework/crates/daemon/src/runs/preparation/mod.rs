@@ -157,6 +157,15 @@ impl Preparation {
                 format!("{} sessions cannot be resumed", rule.cli),
             )
         })?;
+        let muse_effort = command_line.muse_effort;
+        if matches!(
+            muse_effort,
+            facade_rules::MuseEffort::MissingModel
+                | facade_rules::MuseEffort::MissingSavedEffort
+                | facade_rules::MuseEffort::Unavailable
+        ) {
+            return Err(muse_effort_error(muse_effort, request.policy.origin));
+        }
         if request.kind == RunKind::Start && !command_line.plugin.is_empty() {
             let (noted, cwd) = (files.clone(), PathBuf::from(request.cwd));
             file_work(move || noted.note_plugin(&cwd)).await?;
@@ -249,6 +258,21 @@ impl Preparation {
             file_work(move || created.create()).await?;
         }
         let launch = started_directly(Some(rule), launch, &env).await;
+        #[cfg(windows)]
+        if muse_effort == facade_rules::MuseEffort::Applied
+            && facade_base::programs::quoted_command(
+                &launch.program,
+                &launch.args,
+                &env,
+                Path::new(&launch.folder),
+            )
+            .is_err()
+        {
+            return Err(muse_effort_error(
+                facade_rules::MuseEffort::Unavailable,
+                request.policy.origin,
+            ));
+        }
         let launch_command = shown_command(&launch, &env, Some(credential));
         for note in &launch_warnings {
             facade_base::log::write("daemon", "warn", &format!("#{}: {note}", request.id));
@@ -466,6 +490,33 @@ async fn file_work<T: Send + 'static>(
         .await
         .map_err(ErrorBody::internal)?
         .map_err(ErrorBody::internal)
+}
+
+fn muse_effort_error(
+    why: facade_rules::MuseEffort,
+    origin: facade_rules::LaunchOrigin,
+) -> ErrorBody {
+    let (model, example, effort) = match origin {
+        facade_rules::LaunchOrigin::Agent => ("model", "muse-ember-1.0", "effort"),
+        facade_rules::LaunchOrigin::Person => ("--model", "--model muse-ember-1.0", "--effort"),
+    };
+    match why {
+        facade_rules::MuseEffort::MissingModel => ErrorBody::invalid_argument(format!(
+            "Muse sets effort per model, and Facade could not find which model this run uses. Pass {model} (for example {example}), or leave {effort} out to use Muse's own setting."
+        )),
+        facade_rules::MuseEffort::MissingSavedEffort => ErrorBody::new(
+            Reason::Unsupported,
+            format!(
+                "Muse needs a saved effort in its settings to keep a per-run override. Set one once in Muse (for example, muse --effort low), or leave {effort} out to use Muse's own setting."
+            ),
+        ),
+        _ => ErrorBody::new(
+            Reason::Unsupported,
+            format!(
+                "This launch cannot set Muse's effort for one run. Leave {effort} out to use Muse's own setting."
+            ),
+        ),
+    }
 }
 
 /// Starts a wrapper's program directly where possible, such as npm's shim of a Node script

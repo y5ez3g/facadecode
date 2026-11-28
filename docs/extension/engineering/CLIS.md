@@ -142,12 +142,17 @@ not accepted in built-in `args` (3.1), so a start does not remove a competing co
 | --- | --- | --- |
 | `claude`, `agy` | `--model` | `--effort` |
 | `codex` | `--model` | Per-run `-c model_reasoning_effort` |
-| `muse` | `--model` | Per-run `-c reasoning_effort`, with `model_reasoning_efforts` cleared for the run; unavailable through Windows cmd.exe, which cannot carry the JSON |
+| `muse` | `--model` | Per-run `-c reasoning_effort` and `-c model_reasoning_efforts` for the selected model |
 | `pi` | `--model`, including `provider/model` | `--thinking` |
 | `opencode`, `custom` | Unavailable | Unavailable |
 
-Muse's native effort-selection option is not used because it saves the choice in the person's settings. An added
-entry has its type's supported overrides. Unsupported explicit request fields are refused; unsupported entry fields
+Muse's temporary override uses the requested model or the model in its own settings. Muse needs a saved
+effort in its settings, either a default or a per-model setting, to keep the override after startup. Facade refuses an effort
+request before launching Muse when that setting is missing, when the model is unknown, or when the launch cannot
+carry the temporary override. The error explains what to set in Muse or what to omit. Muse's saved settings stay
+intact.
+
+An added entry has its type's supported overrides. Unsupported explicit request fields are refused; unsupported entry fields
 are configuration errors. For example, an entry's `effort: "high"` supplies a default, and a start's `effort: "low"`
 replaces it for that run alone.
 

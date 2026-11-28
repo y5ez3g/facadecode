@@ -86,6 +86,7 @@ fn a_start_runs_the_program_the_rule_s_arguments_the_hook_then_the_person_s_word
         tools_config: None,
         launch_notes: vec!["Added --no-daemon.".into()],
         launch_warnings: Vec::new(),
+        muse_effort: MuseEffort::Unchanged,
         uses_run_credential: false,
     };
     assert_eq!(launch, launched);
