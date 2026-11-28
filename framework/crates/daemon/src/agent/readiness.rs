@@ -87,7 +87,6 @@ impl Readiness {
                 rule,
                 phase: ToolPhase::Input,
                 deadline,
-                startup_deadline: deadline,
                 issued: false,
                 command_issued: false,
             });
@@ -123,7 +122,7 @@ impl Readiness {
         if let Some(mut tools) = self.tools.take() {
             tools.advance(now, view, press, &mut result, &self.agent_id);
             if !matches!(tools.phase, ToolPhase::Done) {
-                result.wake = tools.wake();
+                result.wake = tools.wake(view);
                 self.tools = Some(tools);
             }
         }
@@ -260,7 +259,6 @@ struct ToolStart {
     rule: &'static ReadyTools,
     phase: ToolPhase,
     deadline: Instant,
-    startup_deadline: Instant,
     /// Whether the system has already taken the most recent stroke.
     issued: bool,
     /// Whether any part of the tools command may remain in the composer.
@@ -283,8 +281,16 @@ impl ToolStart {
         self.issued = false;
     }
 
-    fn wake(&self) -> Option<Instant> {
-        (!(matches!(self.phase, ToolPhase::Drain) && self.issued)).then_some(self.deadline)
+    fn wake(&self, view: &StartView<'_>) -> Option<Instant> {
+        match self.phase {
+            ToolPhase::Input
+                if view.start_bound.is_none() || view.input == InputState::Interaction =>
+            {
+                None
+            }
+            ToolPhase::Drain if self.issued => None,
+            _ => Some(self.deadline),
+        }
     }
 
     fn advance(
@@ -348,22 +354,20 @@ impl ToolStart {
         } else {
             InputState::Unknown
         };
-        if input == InputState::Interaction
-            || (input == InputState::Unknown && view.start_bound.is_none_or(|end| now < end))
-        {
-            self.deadline = bounded(view, now + START_TIMEOUT);
+        let deadline = view.start_bound?;
+        if input == InputState::Interaction {
+            return None;
+        }
+        if input == InputState::Unknown && now < deadline {
+            self.deadline = deadline;
             return None;
         }
         // A draft read while the CLI still draws may be half of a redraw: judged once the screen is
         // still, or once the start's time is up.
-        if input == InputState::Draft
-            && now < still_at(now, view)
-            && view.start_bound.is_none_or(|end| now < end)
-        {
+        if input == InputState::Draft && now < still_at(now, view) && now < deadline {
             self.deadline = bounded(view, still_at(now, view));
             return None;
         }
-        let deadline = view.start_bound.unwrap_or(self.startup_deadline);
         let failure = match input {
             InputState::Unknown => {
                 format!(
@@ -647,6 +651,48 @@ mod tests {
                 });
             }
             assert_eq!(keys, vec!["Enter"; expected]);
+        }
+    }
+
+    #[test]
+    fn a_composer_after_a_question_uses_the_resumed_startup_bound() {
+        let started = Instant::now();
+        let rule = facade_rules::find("agy").unwrap();
+        let mut screen = Screen::new(80, 24, 0);
+        screen.feed(b"> ");
+        for delay in [Duration::from_secs(1), START_TIMEOUT * 2] {
+            let answered = started + delay;
+            let mut readiness = Readiness::new(rule, "a1");
+            readiness.begin(started, ToolsGiven::Injected, false);
+            let mut view = StartView {
+                screen: &screen,
+                input: InputState::Usable,
+                draft: None,
+                works: false,
+                start_bound: None,
+                drawn_at: Some(answered),
+                typing: false,
+            };
+            let paused = readiness.step(answered, &view, &mut |_| {
+                panic!("the composer can redraw before the actor settles the question")
+            });
+            assert!(!paused.tools_not_started);
+            assert_eq!(paused.wake, None);
+
+            let resumed = answered + START_TIMEOUT;
+            view.start_bound = Some(resumed);
+            let mut strokes = 0;
+            let step = readiness.step(answered, &view, &mut |press| {
+                let Press::ToolCommand { text, deadline } = press else {
+                    panic!("the tool command is the first startup stroke");
+                };
+                assert_eq!(text, "/mcp");
+                assert_eq!(deadline, resumed);
+                strokes += 1;
+                Ok(())
+            });
+            assert!(!step.tools_not_started);
+            assert_eq!(strokes, 1);
         }
     }
 

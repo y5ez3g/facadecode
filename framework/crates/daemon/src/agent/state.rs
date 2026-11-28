@@ -125,8 +125,8 @@ impl StateTracker {
         let starting = now < start_deadline && (!self.evidence.shown || tools_pending);
         reading.wake = [
             held_until,
-            starting.then_some(start_deadline),
-            (tools_pending && self.question.kind.is_none())
+            (starting && !self.question.pauses_start).then_some(start_deadline),
+            (tools_pending && !self.question.pauses_start)
                 .then(|| self.question.deadline(self.tools_since)),
         ]
         .into_iter()
@@ -323,20 +323,20 @@ impl StateTracker {
         self.saved.said.as_ref()
     }
 
-    /// Updates the wait from the input reader or a sign-in screen.
+    /// Updates the wait from the input reader or native evidence. Only a question
+    /// observed within startup can suspend its deadlines.
     pub(crate) fn asks(&mut self, input_wait: Option<WaitKind>, now: Instant) {
-        let kind = match (self.evidence.source, self.evidence.current()) {
-            (
-                Source::Screen,
-                Some(EvidenceState::Blocked {
-                    kind: Some(WaitKind::Auth),
-                    ..
-                }),
-            ) => Some(WaitKind::Auth),
+        let kind = match self.evidence.current() {
+            Some(EvidenceState::Blocked { kind, .. }) => Some(kind.unwrap_or(WaitKind::Unknown)),
             _ => input_wait,
         };
-        if self.question.kind.is_some() && kind.is_none() {
+        if kind.is_none() && std::mem::take(&mut self.question.pauses_start) {
             self.question.answered = Some(now);
+        }
+        if kind.is_some() && self.question.kind.is_none() {
+            self.question.pauses_start = self.end.is_none()
+                && (!self.evidence.shown || self.tool_reading(now).0 == ToolsState::Connecting)
+                && now < self.question.deadline(self.started.max(self.tools_since));
         }
         self.question.kind = kind;
     }
@@ -366,10 +366,7 @@ impl StateTracker {
 
     /// Startup deadline, suspended until the CLI's current question is answered.
     pub(crate) fn start_bound(&self) -> Option<Instant> {
-        self.question
-            .kind
-            .is_none()
-            .then(|| self.question.deadline(self.started))
+        (!self.question.pauses_start).then(|| self.question.deadline(self.started))
     }
 
     /// Whether the native startup allows the Typist to take the first prompt.
@@ -436,13 +433,14 @@ impl StateTracker {
                 Connection::Listed => return (ToolsState::Available, None),
                 Connection::Initialized => return (ToolsState::Connecting, None),
                 Connection::Lost { used: false }
-                    if now < self.question.deadline(self.started)
+                    if (self.question.pauses_start
+                        || now < self.question.deadline(self.started))
                         && self.rule.is_some_and(|rule| rule.mcp.reconnects_on_startup) =>
                 {
                     None
                 }
                 Connection::Lost { .. } => Some(ToolsReason::Disconnected),
-                Connection::Pending if self.question.kind.is_some() => None,
+                Connection::Pending if self.question.pauses_start => None,
                 Connection::Pending if self.saved.tools_not_started => {
                     Some(ToolsReason::NotStarted)
                 }
@@ -496,6 +494,7 @@ fn urgent(evidence: Option<&EvidenceState>) -> Option<(ManagedAgentState, Option
 #[derive(Default)]
 struct Question {
     kind: Option<WaitKind>,
+    pauses_start: bool,
     answered: Option<Instant>,
 }
 impl Question {
@@ -1573,6 +1572,44 @@ mod tests {
         let reading = agent.read(later + START_TIMEOUT, Viewing::Unwatched);
         assert_eq!(reading.state, ManagedAgentState::Error);
         assert_eq!(reading.tools_reason, Some(ToolsReason::NotConnected));
+    }
+
+    #[test]
+    fn a_startup_confirmation_restarts_the_bound_after_the_person_answers() {
+        let now = Instant::now();
+        let mut agent = StateTracker::new(
+            facade_rules::find("qoder").unwrap(),
+            now,
+            Kept::new_run(ToolsGiven::Injected),
+            None,
+            None,
+        );
+        let mut screen = Screen::new(80, 24, 0);
+        screen.feed(b" Waiting for user confirmation...");
+        agent.observe(&screen);
+        agent.asks(None, now);
+
+        let answered = now + START_TIMEOUT * 2;
+        let reading = agent.read(answered, Viewing::Unwatched);
+        assert_eq!(reading.state, ManagedAgentState::WaitingForYou);
+        assert_eq!(reading.tools, ToolsState::Connecting);
+        assert_eq!(reading.wake, None);
+        assert_eq!(agent.start_bound(), None);
+
+        screen.feed(b"\x1b[2J\x1b[H");
+        agent.observe(&screen);
+        agent.asks(None, answered);
+        assert_eq!(agent.start_bound(), Some(answered + START_TIMEOUT));
+        assert_eq!(
+            agent.read(answered, Viewing::Unwatched).tools,
+            ToolsState::Connecting
+        );
+        assert_eq!(
+            agent
+                .read(answered + START_TIMEOUT, Viewing::Unwatched)
+                .tools_reason,
+            Some(ToolsReason::NotConnected)
+        );
     }
 
     #[test]

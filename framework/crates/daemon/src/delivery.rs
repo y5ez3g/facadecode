@@ -1624,10 +1624,10 @@ impl Daemon {
     }
 
     /// Delivers `agent`'s start prompt once its start settled (`started`): its CLI's tools
-    /// connected or will not. It goes before every message held for it. A run that ends first
-    /// fails it as ended. Nobody waits on it; its result, where it owes one, and the log say how
-    /// it went. A prompt not delivered in time fails: withdrawn where nothing of it was typed, kept
-    /// as failed otherwise.
+    /// connected or will not. It goes before every message held for it until it starts or settles.
+    /// A run that ends first fails it as ended. Nobody waits on it; its result, where it owes one,
+    /// and the log say how it went. A prompt not delivered in time fails: withdrawn where nothing
+    /// of it was typed, kept as failed otherwise.
     pub(crate) async fn send_start_prompt(
         self: Arc<Self>,
         agent: AgentHandle,
@@ -1639,9 +1639,12 @@ impl Daemon {
         let (id, number) = (agent.id().to_string(), messages::number(&prompt));
         let mut exit = agent.exit();
         let started = tokio::select! {
-            started = started => started.is_ok(),
+            biased;
+            _ = settled.wait_for(Option::is_some) => false,
             _ = exit.wait_for(Option::is_some) => false,
+            started = started => started.is_ok(),
         };
+        let already_settled = settled.borrow().is_some();
         if started {
             gate_for_test("before-prompt-delivery");
             let due = Due::now();
@@ -1663,6 +1666,14 @@ impl Daemon {
                 self.messages
                     .settle(&[number], Outcome::untyped(DeliveryFailure::Ended));
             }
+        } else if already_settled {
+            // The prompt cannot take its reserved room after settlement.
+            agent
+                .send(AgentCommand::StartPrompt {
+                    run: agent::FIRST_RUN,
+                    prompt: None,
+                })
+                .await;
         } else {
             self.messages
                 .settle(&[number], Outcome::untyped(DeliveryFailure::Ended));

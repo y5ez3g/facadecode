@@ -346,8 +346,9 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     actor logs the configuration path supplied when the run was prepared.
   - At most `MAX_INPUT_BYTES` (1 MiB) of input waits, counted as the CLI's terminal takes it.
     The first prompt reserves room for its rendered text before the agent is listed. Later
-    messages use the remaining room. The actor gives back input that must wait for room and
-    refuses input that is too large to fit on its own.
+    messages use the remaining room. If the first prompt settles while startup still waits,
+    its run releases this reservation so following messages can reach the composer. The actor
+    gives back input that must wait for room and refuses input that is too large to fit on its own.
   - Quiet replies once issued input has drained and the last reads have gone through the screen
     log. At clean takeover, a first paste still awaiting issue releases its durable reservation.
     Recovery can offer that message again under its original deadline. `LetGoBeforeStop` releases
@@ -635,7 +636,9 @@ The tool startup has two parts, the same for every rule with `ReadyTools`.
   for classification. Up or Down from a terminal app's mouse wheel arrives as a key. The actor
   yields passive startup to the first complete key when no recognized question owns the input.
   Calls and messages wait while startup watches the composer. A recognized question takes keys
-  and calls, and startup can go on after it. The actor releases held input in its accepted order.
+  and calls. A question observed during startup suspends its deadlines until the native wait
+  clears, then starts a new window of the same duration. The actor releases held input in its
+  accepted order.
   The tools count as not started after the person takes over, and become available once the
   relay connects. The next run tries startup again.
 - **Once it owns the input** the actor holds keys and calls through the startup strokes. The

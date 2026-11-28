@@ -1101,7 +1101,10 @@ impl Actor {
                 }
             }
             AgentCommand::StartPrompt { run, prompt } => {
-                self.start_prompt_bytes = None;
+                if run == self.run {
+                    self.start_prompt_bytes = None;
+                    self.prompt_ready = None;
+                }
                 if let Some(prompt) = prompt {
                     if run != self.run || self.exit.is_some() || !self.terminal.is_open() {
                         self.typist.fail_prompt(prompt, DeliveryFailure::Ended);
@@ -3394,9 +3397,15 @@ impl Actor {
             .expect("the screen exists while the actor runs");
         self.state.observe(screen.screen());
         let input = self.read_screen_input();
-        let wait = (input.info.state == InputState::Interaction)
-            .then_some(input.wait_kind.unwrap_or(WaitKind::Unknown));
-        self.state.asks(wait, Instant::now());
+        let wait = (input.info.state == InputState::Interaction
+            && !self.readiness.in_tool_panel(screen.screen()))
+        .then_some(input.wait_kind.unwrap_or(WaitKind::Unknown));
+        let now = Instant::now();
+        let prior_bound = self.state.start_bound();
+        self.state.asks(wait, now);
+        if self.readiness.waiting_for_input() && self.state.start_bound() != prior_bound {
+            self.ready_at = Some(now);
+        }
         let input_shown = matches!(input.info.state, InputState::Usable | InputState::Draft);
         self.before_input_box &= !input_shown;
         self.state_changed = true;
@@ -8123,6 +8132,56 @@ mod tests {
             tokio::time::resume();
         }
         assert!(actor.pending_tool_write.is_some(), "Enter is pending");
+    }
+
+    #[tokio::test]
+    async fn a_slow_trust_answer_readies_tools_on_the_first_composer() {
+        use crate::agent::START_TIMEOUT;
+
+        let home = crate::test_folder::TestFolder::new("actor-slow-startup-trust");
+        let (messages, _) = messages();
+        let deliveries = messages.delivery_handle();
+        let (mut actor, _cli) = actor_with_cli(&home, deliveries.clone()).await;
+        let rule = facade_rules::find("agy").unwrap().unwrap();
+        let started = Instant::now();
+        actor.input_rule = Some(&rule.input);
+        actor.state = StateTracker::new(
+            Some(rule),
+            started,
+            Kept::new_run(crate::ToolsGiven::Injected),
+            None,
+            None,
+        );
+        actor.typist = Typist::new(&actor.id, Some(rule), None, deliveries);
+        actor.readiness = Readiness::new(Some(rule), &actor.id);
+        actor.ready_at = actor
+            .readiness
+            .begin(started, crate::ToolsGiven::Injected, false);
+        actor.feed_own(
+            "\x1b[2J\x1b[HDo you trust the contents of this project?\r\n\r\n\
+             > Yes, I trust this folder\r\n  No, exit\r\n\r\n  ↑/↓ Navigate · enter Confirm"
+                .as_bytes(),
+        );
+        actor.read_screen_status();
+        assert_eq!(actor.state.start_bound(), None);
+
+        tokio::time::pause();
+        tokio::time::advance(START_TIMEOUT * 2).await;
+        actor.feed_own(agy_composer("", 0).as_bytes());
+        // A complete composer can reach readiness before the status reader settles the wait.
+        actor.step_start();
+        assert!(actor.readiness.waiting_for_input());
+        assert!(actor.pending_tool_write.is_none());
+
+        actor.read_screen_status();
+        assert_eq!(actor.ready_at, Some(Instant::now()));
+        assert_eq!(
+            actor.state.start_bound(),
+            Some(Instant::now() + START_TIMEOUT)
+        );
+        actor.step_start();
+        actor.type_next();
+        assert!(actor.pending_tool_write.is_some());
     }
 
     #[tokio::test]
