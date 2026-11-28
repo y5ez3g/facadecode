@@ -107,7 +107,7 @@ fn prompt(host: &str) -> String {
 /// The delivery facts in the result of a prompt the child ended before receiving.
 fn ended_result_prefix(host: &str) -> String {
     format!(
-        "🔔 child (a2@{host}) has started.\nIts Facade tools are unavailable: its CLI \
+        "🔔 Facade (cannot reply) · child (a2@{host}) has started.\nIts Facade tools are unavailable: its CLI \
          ended.\nYour prompt m1@{host} could not be delivered. Nothing was entered in the \
          terminal.\na2@{host} ended before the message was delivered."
     )

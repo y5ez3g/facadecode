@@ -109,7 +109,7 @@
         "to": {
           "type": "string",
           "minLength": 1,
-          "description": "Copy the sender's address exactly when replying, including the complete command-line address if one is shown. A sender shown as command_line or facade has no reply address. To send a new message, give an agent's address, number or name."
+          "description": "Copy the sender's address exactly when replying. A waiting Shell request can show c44@devbox. Plain command line and Facade notices take no reply. To send a new message, use an agent ID such as a3, a full address such as a3@devbox, or the agent's name."
         },
         "text": {
           "type": "string",
@@ -119,7 +119,7 @@
         "reply_to": {
           "type": "string",
           "minLength": 1,
-          "description": "Number of the message you answer, such as m42; send to the address it came from. Notices and plain command-line messages take no reply."
+          "description": "The message you answer, such as m42 or m42@devbox. Use the address it came from as to."
         }
       },
       "required": [
@@ -137,7 +137,7 @@
       "idempotentHint": false,
       "openWorldHint": false
     },
-    "description": "Read your inbox. If a 📨 message arrived as input, end your turn to await replies.\nA Guest awaits replies and notices here. Returned unread messages are marked delivered. last, after and reply_to also return delivered ones. Messages read here are not typed into your input. For a Guest, an unread message is withdrawn after about 30 seconds. Each row's id is the number to answer; from is the sender's address, a command-line reply address, \"command_line\", or \"facade\" for a notice. Only an agent address or a command-line reply address can receive a reply.",
+    "description": "Read your inbox. If a 📨 message arrived as input, end your turn to await replies.\nA Guest awaits replies and notices here. Returned unread messages are marked delivered. last, after and reply_to also return delivered ones. Messages read here are not typed into your input. For a Guest, an unread message is withdrawn after about 30 seconds. Each row's id is its message number. Reply using a sender address in from. Plain command line and notices from Facade take no reply. Their from values are command_line and facade, and from_name gives the display name.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -155,7 +155,7 @@
         "reply_to": {
           "type": "string",
           "minLength": 1,
-          "description": "Full address of a message you sent, such as m42@devbox: only its linked replies, not notices."
+          "description": "A message you sent, such as m42 on your machine or m42@devbox. Use the full data.id when it names another machine. Returns only linked replies."
         },
         "timeout_seconds": {
           "type": "integer",

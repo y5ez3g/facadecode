@@ -171,7 +171,13 @@ Managed agents and Guests use `send_message` with their own identity. The recipi
 an address such as `m17@devbox`. A managed terminal shows `📨 Message m17 from Nova (a3@devbox)` above the body.
 An answer appends ` · in reply to m17` to its own header and includes a machine selector for a remote original.
 To answer a message, use the sender address in `to` and the message number in `reply_to`. A waiting Shell request
-shows `from command line (#c17@devbox)`. The original recipient can send one linked reply while the command waits.
+shows `from command line (c17@devbox)`. The original recipient can send one linked reply while the command waits.
+Replies can also use `c17` on the recipient's machine or copy an older address with its `#` prefix.
+If an agent has that name, send to the agent's reference, such as `a3@devbox`.
+Both MCP tools accept a local `m17` or a full `m17@devbox` in `reply_to`. Send uses the
+received message. Read filters replies to the message you sent, using your machine for a
+local number. Agent, command and message numbers also accept their legacy `#` prefix.
+Plain command line messages and Facade notices take no reply.
 
 For a managed agent, the Orchestrator waits for a usable, empty input box and checks the pasted draft before pressing Enter.
 This applies during Working as well as when the agent is idle. A person's draft, a native question and a selection menu
@@ -201,10 +207,12 @@ this is the configuration when using `facade-mcp` on PATH.
 
 The launcher selects its installation's home. Pass `FACADE_HOME` in the server's environment to override it.
 Guests send their messages and then call `read_messages` with `{"timeout_seconds":30}` until the replies arrive.
-Use the original full message address in `reply_to` to read a particular reply. A filtered read that times out can be
-repeated with the same address. Tool results carry complete message text. The `after` and `last` arguments read
-inbox history. For a managed agent receiving replies in its terminal, an inbox read can only take an immediate snapshot.
-Managed agents receive replies and background failures in their terminals. A terminal notice begins with `🔔`.
+Use the original message number or full address in `reply_to` to read a particular reply. An unqualified number
+uses your machine. A filtered read that times out can be repeated with the same address. Tool results carry complete
+message text. The `after` and `last` arguments read inbox history. For a managed agent receiving replies in its terminal,
+an inbox read can only take an immediate snapshot.
+Managed agents receive replies and background failures in their terminals. A terminal notice begins with
+`🔔 Facade (cannot reply)`.
 Its record number is available in the inbox. `start_agent` returns the agent's address, name, folder and machine ID.
 A first prompt's failure and its startup problem share one notice in the live caller's inbox.
 The live agent creator also receives one notice per incident when its agent waits

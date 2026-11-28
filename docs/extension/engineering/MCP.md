@@ -575,11 +575,13 @@ A failed background delivery produces a Facade notice. A repeat keeps the origin
 
 Managed agents with terminal message delivery receive replies in their input. Guests and managed runs without
 terminal message delivery can use `read_messages` with `timeout_seconds` from 1 to 30 to wait for incoming messages.
-A Guest can read replies and notices together by passing only `timeout_seconds`. A `reply_to` filter takes the
-original full `data.id` and includes retained replies already delivered or read. After `reply_timeout`, a new read
-can use the same filter. Without a timeout, `read_messages` takes an immediate snapshot.
+A Guest can read replies and notices together by passing only `timeout_seconds`. A `reply_to` filter takes a
+local `mN` or the full `data.id`, including retained replies already delivered or read. After `reply_timeout`,
+a new read can use the same filter. Without a timeout, `read_messages` takes an immediate snapshot.
 
-To reply to a Shell request, pass its `#cN@machine` sender address as `to` and its inbox number as `reply_to`.
+To reply to a Shell request, pass its `cN@machine` sender address as `to` and its local number
+or full message address as `reply_to`. Number fields also accept the legacy `#` prefix.
+Plain command line messages and notices from Facade take no reply.
 Only the original recipient can answer. The first linked reply reaches the waiting invocation and gets a
 `returned_to_request` receipt. A reply after that wait ends fails with `ended`.
 

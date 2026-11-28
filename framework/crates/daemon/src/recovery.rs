@@ -47,7 +47,7 @@ use crate::agent::{
 use crate::lifecycle::Work;
 use crate::messages::{self, Outcome, OwedResult, PromptWatch, Recipient, Settled, TakeUp};
 use crate::operations::exit_sink;
-use crate::store::{AgentRecord, DraftProof, KeptMessage, KeptPaste};
+use crate::store::{AgentRecord, DraftProof, KeptMessage, KeptPaste, PasteHeader};
 use crate::{Daemon, PASTE_SEPARATOR, Sender, blocking_in_place};
 
 /// How many agents recover at once: bounds the keeper's requests and the memory screen replays
@@ -651,7 +651,7 @@ impl Daemon {
         let deadline = deadline.max(Instant::now());
         let KeptPaste {
             messages,
-            current_header,
+            header_version,
             draft,
         } = self.messages.paste_messages(paste)?;
         if messages.is_empty()
@@ -659,10 +659,20 @@ impl Daemon {
         {
             return Ok(None);
         }
-        let previous_text = (!current_header).then(|| {
+        let Some(header) =
+            header_version.map_or(Some(PasteHeader::NumberFirst), PasteHeader::from_version)
+        else {
+            let numbers: Vec<_> = pending
+                .iter()
+                .map(|(message, _)| messages::number(message))
+                .collect();
+            self.messages.settle(&numbers, Outcome::UNCONFIRMED);
+            return Ok(None);
+        };
+        let previous_text = header_version.is_none().then(|| {
             messages
                 .iter()
-                .map(|message| self.previous_message_text(message))
+                .map(|message| self.render_message_text(message, PasteHeader::Legacy))
                 .collect::<Vec<_>>()
                 .join(PASTE_SEPARATOR)
         });
@@ -677,7 +687,7 @@ impl Daemon {
                     },
                 };
                 MessageTyping::new(
-                    self.message_text(message),
+                    self.render_message_text(message, header),
                     messages::number(message),
                     deadline,
                     said,

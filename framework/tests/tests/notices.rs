@@ -90,7 +90,7 @@ fn a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice() {
         "reported too soon: {terminal:?}"
     );
     assert_eq!(terminal.len(), 1, "{terminal:?}");
-    let heading = format!("🔔 child ({address}) has started.");
+    let heading = format!("🔔 Facade (cannot reply) · child ({address}) has started.");
     assert_eq!(terminal[0].lines().next(), Some(heading.as_str()));
     for fact in ["Your prompt", "permission", "read_screen"] {
         assert!(terminal[0].contains(fact), "missing {fact:?}: {terminal:?}");
@@ -241,6 +241,85 @@ fn wait_for_untaken_notice(home: &TestHome, keys: &Path) {
         notices(home).is_empty(),
         "the Enter left the notice in the input"
     );
+}
+
+#[test]
+#[ignore = "requires the compiled higher build and expected earlier paste format"]
+fn a_live_takeover_submits_the_notice_under_its_recorded_heading() {
+    let next = PathBuf::from(
+        std::env::var_os("FACADE_TEST_API_V1_NEXT").expect("the higher API v1 binary"),
+    );
+    assert!(next.is_absolute() && next.is_file());
+    let version: i64 = std::env::var("FACADE_TEST_PASTE_HEADER")
+        .expect("1 for the previous build or 2 for a build with sender labels")
+        .parse()
+        .expect("the previous build's paste format");
+    let title = match version {
+        1 => "🔔 child ",
+        2 => "🔔 Facade (cannot reply) · child ",
+        _ => panic!("use a source build with a recorded paste format"),
+    };
+    let home = TestHome::new("notice-heading-takeover");
+    home.start_facade_with(&[]);
+    let old = home.hello_result().unwrap()["build"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let output = home.command(&next).arg("--version").output().unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    let next_version = stdout(&output);
+    let next_build = next_version.trim().strip_prefix("facade ").unwrap();
+    assert!(facade_base::takes_over(next_build, &old));
+
+    home.fault("hold-message-enter", "");
+    let boss = home.start_named_fake("boss", &[]);
+    let mut creator = McpTestClient::open(&home, &boss.id);
+    let child = start_child(&home, &mut creator, "child", None);
+    home.run_facade_ok(&["stop", child["id"].as_str().unwrap()]);
+    assert!(wait_until(LOADED_TIMEOUT, || home
+        .screen(&boss.address)
+        .contains("[Pasted text #1 +1 lines]")));
+    assert!(wait_until(LOADED_TIMEOUT, || read_store(&home)
+        .query_row(
+            "SELECT paste_header = ?1 AND length(paste_draft) = 32 AND status = 'pending' \
+             FROM messages WHERE number = 1 AND \"from\" = 'facade'",
+            [version],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap()));
+    assert!(notices(&home).is_empty());
+
+    let daemon = home.lock_record("daemon").unwrap();
+    let keeper = home.lock_record("keeper").unwrap();
+    let mut wire = connect(&home);
+    let handed = wire.call_ok(
+        "daemon.upgrade",
+        json!({
+            "program": next, "build": next_build, "daemon_api_versions": [1], "keeper_api_versions": [1],
+        }),
+    );
+    assert_eq!(handed["from"], old);
+    assert!(wait_until(LOADED_TIMEOUT, || home
+        .hello_result()
+        .is_some_and(|hello| hello["build"] == next_build)));
+    assert_ne!(home.lock_record("daemon"), Some(daemon));
+    assert_eq!(home.lock_record("keeper"), Some(keeper));
+    assert_eq!(home.inspect_agent(&boss.address)["agent"]["pid"], boss.pid);
+    std::fs::remove_file(home.path.join("framework/hold-message-enter")).unwrap();
+
+    assert!(wait_until(LOADED_TIMEOUT, || notices(&home).len() == 1));
+    let submitted = notices(&home);
+    assert!(submitted[0].starts_with(title), "{submitted:?}");
+    assert!(wait_until(LOADED_TIMEOUT, || read_store(&home)
+        .query_row(
+            "SELECT paste_header = ?1 AND status = 'success' AND enter_written = 1 \
+             FROM messages WHERE number = 1",
+            [version],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap()));
+    assert_eq!(notices(&home), submitted);
+    println!("format {version} kept the notice under v1 from {old} to {next_build}");
 }
 
 /// A terminal caller can stop several children while the creator's CLI survives a crash.

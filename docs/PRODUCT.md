@@ -207,8 +207,8 @@ A Guest sends a message with `send_message`, then reads replies and notices with
 ```
 
 Call `read_messages` with `{"timeout_seconds":30}` and repeat it while replies are outstanding. To read a specific
-linked reply, pass the original full `data.id` as `reply_to`. The Guest keeps its connection open and takes incoming
-messages within their delivery deadline. Managed agents normally receive replies in their terminals. A Guest leaves
+linked reply, pass the original `data.id` or its number on your machine as `reply_to`. The Guest keeps its connection
+open and takes incoming messages within their delivery deadline. Managed agents normally receive replies in their terminals. A Guest leaves
 the roster on disconnect and has no session to resume.
 
 ## Running agents
@@ -359,14 +359,14 @@ Check the recipient's screen before retrying partial or unconfirmed input.
 ```text
 📨 Message m42 from ada (a3@laptop)
 📨 Message m43 from command line
-📨 Message m44 from command line (#c44@devbox)
+📨 Message m44 from command line (c44@devbox)
 📨 Message m45 from eve (a9@devbox) · in reply to m17
 📨 Message m46 from eve (a9@devbox) · in reply to m17@devbox
 ```
 
 Managed agents normally send without waiting. Replies arrive in their terminals and failed background deliveries
-show as 🔔. A startup problem and an undelivered first message share one notice. After startup, the watchdog
-reports a sustained wait, a sustained error or an unexpected end to the live agent creator. For a waiting agent,
+show as `🔔 Facade (cannot reply)`. A startup problem and an undelivered first message share one notice. After startup,
+the watchdog reports a sustained wait, a sustained error or an unexpected end to the live agent creator. For a waiting agent,
 read its screen and respond with keys or text. For an ended agent, the notice gives the exit facts and whether its
 saved session can be resumed. A Guest creator takes notices from its inbox.
 

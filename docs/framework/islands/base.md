@@ -171,10 +171,12 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   [Keeper reference](../../../framework/protocol/KEEPER.md)
 
 **The daemon**
-- `address::selector` parses CLI selectors and formats machine-qualified references.
-  `parse_command_reply_address` recognizes `#cN` with an optional machine selector for Send.
-  `format_command_reply_address` uses the assigned message ID and its machine selector.
-  `address::mcp` handles the MCP address spelling.
+- `address::selector` parses public CLI and MCP selectors and formats machine-qualified references.
+  Agent and message numbers accept the legacy `#` prefix. An explicit `id:` machine
+  selector matches a hexadecimal ID prefix independently of machine names.
+  `parse_command_reply_address` recognizes `cN` and the legacy `#cN`, with an optional machine selector for Send.
+  `format_command_reply_address` uses the assigned message ID and its machine selector to print `cN@machine`.
+  `address::mcp` retains the earlier address spelling for existing references.
   `ssh` extracts the destination from the supplied OpenSSH login arguments and keeps the original
   arguments in their order. A supplied or saved home gives the platform directly. When no home is
   available, native OpenSSH reads the server identification before the login. The probe leaves

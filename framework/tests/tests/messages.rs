@@ -751,7 +751,10 @@ fn a_read_delivers_a_waiting_message_so_it_is_never_typed() {
     let read = read_messages(&mut tools, json!({}));
     assert_eq!(
         read,
-        [json!({ "id": "m2", "from": "command_line", "at": read[0]["at"], "text": "read me" })]
+        [json!({
+            "id": "m2", "from": "command_line", "from_name": "command line",
+            "at": read[0]["at"], "text": "read me"
+        })]
     );
     let receipt = send.receipt();
     assert_eq!(
@@ -986,7 +989,7 @@ fn shell_send_saves_behind_a_draft_and_waits_for_delivery_when_requested() {
 fn shell_receives_only_the_first_linked_reply_from_the_managed_recipient() {
     let home = TestHome::new("shell-send-managed-reply");
     let worker = home.start_named_fake("worker", &[]);
-    let other = home.start_named_fake("other", &[]);
+    let other = home.start_named_fake("c1", &[]);
     let machine = home.hello_result().unwrap()["machine_id"]
         .as_str()
         .unwrap()
@@ -1013,12 +1016,12 @@ fn shell_receives_only_the_first_linked_reply_from_the_managed_recipient() {
     assert_eq!(inbox.len(), 1, "{inbox:?}");
     let original = &inbox[0];
     assert_eq!(original["id"], "m1", "{original}");
-    assert_eq!(original["from"], "#c1@desk", "{original}");
+    assert_eq!(original["from"], "c1@desk", "{original}");
     assert_eq!(original["text"], request, "{original}");
     assert_eq!(
         home.submitted_messages(),
         [format!(
-            "📨 Message m1 from command line (#c1@desk)\n{request} "
+            "📨 Message m1 from command line (c1@desk)\n{request} "
         )]
     );
 
@@ -1026,6 +1029,12 @@ fn shell_receives_only_the_first_linked_reply_from_the_managed_recipient() {
     let linked = json!({"to": original["from"], "reply_to": original["id"], "text": reply});
     let wrong_actor = other_tools.call("send_message", linked.clone());
     assert_eq!(wrong_actor["status"], "failure", "{wrong_actor}");
+    let without_link = worker_tools.call(
+        "send_message",
+        json!({"to": original["from"], "text": "must not reach the agent named c1"}),
+    );
+    assert_eq!(without_link["reason"], "invalid_argument", "{without_link}");
+    assert!(read_messages(&mut other_tools, json!({"last": 1})).is_empty());
     let mismatched = worker_tools.call(
         "send_message",
         json!({
@@ -1075,7 +1084,7 @@ fn a_guest_can_answer_shell_and_a_late_reply_exceeds_the_same_delivery_and_reply
     let inbox = read_messages(&mut guest, json!({"timeout_seconds": 10}));
     assert_eq!(inbox.len(), 1, "{inbox:?}");
     assert_eq!(inbox[0]["id"], "m1");
-    assert_eq!(inbox[0]["from"], "#c1@desk");
+    assert_eq!(inbox[0]["from"], "c1@desk");
     assert_eq!(inbox[0]["text"], "answer in UTF-8");
     assert!(
         shell.try_wait().unwrap().is_none(),
@@ -1085,7 +1094,7 @@ fn a_guest_can_answer_shell_and_a_late_reply_exceeds_the_same_delivery_and_reply
     let sent = guest.call(
         "send_message",
         json!({
-            "to": inbox[0]["from"], "reply_to": inbox[0]["id"], "text": reply,
+            "to": "#c1", "reply_to": inbox[0]["id"], "text": reply,
         }),
     );
     assert_eq!(sent["status"], "success", "{sent}");
@@ -1104,7 +1113,7 @@ fn a_guest_can_answer_shell_and_a_late_reply_exceeds_the_same_delivery_and_reply
     std::thread::sleep(secs(3));
     let inbox = read_messages(&mut guest, json!({"timeout_seconds": 2}));
     assert_eq!(inbox.len(), 1, "{inbox:?}");
-    assert_eq!(inbox[0]["from"], "#c3@desk");
+    assert_eq!(inbox[0]["from"], "c3@desk");
     assert_eq!(inbox[0]["id"], "m3");
     assert_eq!(inbox[0]["text"], "read late in the budget");
     let remaining = secs(8).saturating_sub(began.elapsed());
@@ -1123,7 +1132,7 @@ fn a_guest_can_answer_shell_and_a_late_reply_exceeds_the_same_delivery_and_reply
     let late = guest.call(
         "send_message",
         json!({
-            "to": inbox[0]["from"], "reply_to": inbox[0]["id"], "text": "too late",
+            "to": "c3", "reply_to": inbox[0]["id"], "text": "too late",
         }),
     );
     assert_eq!(late["status"], "failure", "{late}");

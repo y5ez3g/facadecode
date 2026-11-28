@@ -42,7 +42,7 @@ mod windows;
 pub(crate) use guests::{GuestRecord, GuestTable};
 pub(crate) use messages::{
     CleanupProgress, CommandRequest, DraftDigest, DraftProof, Gone, InboxPage, Kept, KeptMessage,
-    KeptPaste, MessageTable, RequestId, SendRoute, SendRouteBinding, Settlement,
+    KeptPaste, MessageTable, PasteHeader, RequestId, SendRoute, SendRouteBinding, Settlement,
 };
 #[cfg(test)]
 use windows::WindowTable;

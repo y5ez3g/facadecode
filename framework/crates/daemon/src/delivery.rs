@@ -16,8 +16,8 @@ use facade_base::api_v1::daemon as wire;
 use facade_base::api_v1::daemon::Caller;
 use facade_base::model::agent::AgentLabel;
 use facade_base::model::message::{
-    DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE, Message, SendOutcome,
-    StartOutcome, TextWritten, start_result_text_at,
+    COMMAND_LINE_LABEL, DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE,
+    FACADE_LABEL, Message, SendOutcome, StartOutcome, TextWritten, start_result_text_at,
 };
 use facade_base::{
     jsonrpc::decode_arguments,
@@ -42,7 +42,7 @@ use crate::messages::{self, Due, Earlier, Outcome, Posted, PostedResult, Settled
 use crate::operations::{check_request_id, request_words};
 use crate::records::{OperationTarget, Reach};
 use crate::service::{Forwarded, sender_from};
-use crate::store::{SendRoute, SendRouteBinding};
+use crate::store::{PasteHeader, SendRoute, SendRouteBinding};
 use crate::{
     Cancel, Daemon, MAX_TERMINAL_SEND, Sender, delivery_limit, gate_for_test, log,
     send_route_cutoff,
@@ -273,15 +273,12 @@ impl Daemon {
 
     /// Projects durable machine IDs into the references read on this machine's terminal.
     pub(crate) fn message_text(&self, message: &Message) -> String {
-        self.render_message_text(message, false)
+        self.render_message_text(message, PasteHeader::SenderLabels)
     }
 
-    /// The display text of a paste begun by a daemon before the message header changed.
-    pub(crate) fn previous_message_text(&self, message: &Message) -> String {
-        self.render_message_text(message, true)
-    }
-
-    fn render_message_text(&self, message: &Message, previous: bool) -> String {
+    /// Renders the heading used for this paste, including after daemon takeover.
+    pub(crate) fn render_message_text(&self, message: &Message, header: PasteHeader) -> String {
+        let legacy = header == PasteHeader::Legacy;
         if message.from == FACADE {
             let projected = message.result.as_ref().and_then(|result| {
                 self.machine_identities()
@@ -289,7 +286,7 @@ impl Daemon {
                     .ok()
             });
             let text = projected.as_deref().unwrap_or(&message.text);
-            if previous {
+            if legacy {
                 let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
                 let id = &message.message_id;
                 return if rest.is_empty() {
@@ -298,13 +295,16 @@ impl Daemon {
                     format!("🔔 {first} · {id}\n{rest}")
                 };
             }
+            if header == PasteHeader::SenderLabels {
+                return format!("🔔 {FACADE_LABEL} (cannot reply) · {text}");
+            }
             return format!("🔔 {text}");
         }
         let sender = if matches!(message.from.as_str(), "human" | "command_line") {
-            let command_line = if previous {
+            let command_line = if legacy {
                 "the command line"
             } else {
-                "command line"
+                COMMAND_LINE_LABEL
             };
             if message.command_line_reply && message.from == "command_line" {
                 let machine = self
@@ -312,7 +312,12 @@ impl Daemon {
                     .unwrap_or_else(|_| self.machine_id.clone());
                 let address =
                     addresses::format_command_reply_address(&message.message_id, &machine);
-                format!("{command_line} ({address})")
+                let marker = if header == PasteHeader::SenderLabels {
+                    ""
+                } else {
+                    "#"
+                };
+                format!("{command_line} ({marker}{address})")
             } else {
                 command_line.to_owned()
             }
@@ -325,7 +330,7 @@ impl Daemon {
                     .unwrap_or_else(|| self.machine_id.clone()),
             };
             let address = self.agent_address(&from).unwrap_or_else(|_| {
-                if previous {
+                if legacy {
                     from.exact_address()
                 } else {
                     addresses::format_agent_address(&from.agent_id, &from.machine_id)
@@ -359,11 +364,11 @@ impl Daemon {
                         format!("{}@{}", reference.message_id, reference.machine_id)
                     })
                 };
-                let label = if previous { "Reply to" } else { "in reply to" };
+                let label = if legacy { "Reply to" } else { "in reply to" };
                 format!(" · {label} {address}")
             })
             .unwrap_or_default();
-        if previous {
+        if legacy {
             return format!(
                 "📨 Message from {sender} · {}{reply}\n{}",
                 message.message_id, message.text
@@ -525,19 +530,6 @@ impl Daemon {
                 (Due::until(due), forward_until)
             }
         };
-        if !forwarded
-            && args.wait_for.is_some()
-            && let wire::AgentTarget::Selector(target) = &args.to
-            && let Ok(Some(address)) = addresses::parse_command_reply_address(target)
-        {
-            let _effect = send_effect(control.relay.as_deref(), due.instant, &mut cancel).await?;
-            if let Some(result) = self
-                .send_command_reply(caller, &args, address, due.instant, cancel.clone())
-                .await?
-            {
-                return Ok(Box::pin(async move { Ok(result) }));
-            }
-        }
         let command_request = args.wait_for == Some(wire::SendWait::Result) && terminal;
         if command_request && args.request_id.is_none() {
             return Err(ErrorBody::invalid_argument(
@@ -585,6 +577,16 @@ impl Daemon {
             let (route, replay) = match retained {
                 Some(route) => (route, true),
                 None => {
+                    if let Some(address) = addresses::parse_command_reply_address(target)
+                        .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?
+                    {
+                        let _effect =
+                            send_effect(control.relay.as_deref(), due.instant, &mut cancel).await?;
+                        let result = self
+                            .send_command_reply(caller, &args, address, due.instant, cancel)
+                            .await?;
+                        return Ok(Box::pin(async move { Ok(result) }));
+                    }
                     if control.deadline.is_some() {
                         if cancel.is_requested() {
                             return Err(send_cancelled_before_save());
@@ -855,20 +857,27 @@ impl Daemon {
         address: addresses::CommandReplyAddress<'_>,
         until: Instant,
         mut cancel: Cancel,
-    ) -> Result<Option<wire::SendResult>, ErrorBody> {
+    ) -> Result<wire::SendResult, ErrorBody> {
         let Caller::Agent { agent, .. } = caller else {
-            return Ok(None);
+            return Err(ErrorBody::refused(
+                "only the original agent can answer the command line",
+            ));
         };
-        let Some(reply_to) = args
+        let reply_to = args
             .reply_to
             .as_ref()
             .filter(|_| agent.machine_id == self.machine_id)
-        else {
-            return Ok(None);
-        };
+            .ok_or_else(|| {
+                ErrorBody::invalid_argument(
+                    "a command-line reply needs the original inbox message as reply_to",
+                )
+            })?;
         let original = self.reply_reference(reply_to)?;
         let Some(request) = self.messages.command_request(&agent.agent_id, &original)? else {
-            return Ok(None);
+            self.original_reply(caller, Some(reply_to))?;
+            return Err(ErrorBody::invalid_argument(
+                "reply_to must name a command-line request that awaits a reply",
+            ));
         };
         self.check_message_sender(caller)?;
         if args.wait_for == Some(wire::SendWait::Result) {
@@ -896,6 +905,7 @@ impl Daemon {
                 "the command-line address and reply_to must name the same inbox message",
             ));
         }
+        // Keep the stored receipt key that earlier daemons used for either spelling.
         let destination = format!("#c{}", address.number);
         if let Some(request_id) = request_id
             && let Some(Earlier::Settled(message)) = self.messages.find_request(
@@ -906,7 +916,7 @@ impl Daemon {
                 None,
             )?
         {
-            return self.command_reply_result(message, true).map(Some);
+            return self.command_reply_result(message, true);
         }
         send_time_left(until)?;
         if cancel.is_requested() {
@@ -975,7 +985,7 @@ impl Daemon {
                 message
             }
         };
-        self.command_reply_result(message, false).map(Some)
+        self.command_reply_result(message, false)
     }
 
     pub(crate) fn accept_command_reply(
@@ -1011,9 +1021,19 @@ impl Daemon {
             machine_id: self.machine_id.clone(),
             message_id: message.message_id.clone(),
         };
+        let mut message = self.public_message(message)?;
+        if let Some(original) = message.reply_to.as_deref() {
+            let machine = self.machine_address_part(
+                message
+                    .reply_to_machine_id
+                    .as_deref()
+                    .unwrap_or(&self.machine_id),
+            )?;
+            message.to = addresses::format_command_reply_address(original, &machine);
+        }
         Ok(wire::SendResult {
             id: self.message_address(&reference)?,
-            message: self.public_message(message)?,
+            message,
             recipient: None,
             repeated,
             withdrawn: false,

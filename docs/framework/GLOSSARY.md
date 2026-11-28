@@ -75,9 +75,9 @@ the identity of that run or matches the agent's own CLI session. Each other conn
 | settle | A delivery getting its outcome: delivered or failed | — |
 | withdraw | Remove a waiting message after a successful cancellation or when its delivery deadline passes. Clear a draft that still belongs to that message | retract |
 | reply | A message from the original recipient to the original sender, linked with `reply_to` | result (for this) |
-| result | A message the Orchestrator sends about first-prompt delivery or an agent waiting, shown with 🔔 | notice |
+| result | A message the Orchestrator sends about first-prompt delivery or an agent waiting. It is shown as a 🔔 notice from Facade and takes no reply | — |
 | person | Someone using Facade, addressed as "you" in help | user |
-| command line | The sender of a message from Shell, shown as "the command line". When the command waits for a reply, its message carries a command-line reply address | human, anonymous (for the sender) |
+| command line | The sender of a message from Shell, shown as "command line". A waiting command carries a command-line reply address. The structured sender is `command_line` | human, anonymous (for the sender) |
 | sender, recipient | Who sent a message and who it is for | from, to (outside the wire fields) |
 | first prompt | The task an agent is started with, delivered once its CLI is ready | — |
 
@@ -260,8 +260,8 @@ For a Guest, YOLO determines reach. Shell and VS Code have full reach for the ac
 | agent number | A number such as `a3`, issued once on the agent's machine | name, address (for this) |
 | message number | A local number such as `m17`, issued once. The recipient's machine assigns inbox message numbers | address (for this) |
 | structured identity | The full machine ID and agent or message number used in storage, protocol and forwarding. An `AgentRef` identifies the agent's machine. A `MessageRef` identifies the machine that assigned the message number | name, address (for this) |
-| address | A number qualified by a machine, such as `a3@devbox`, `a3@9a0d44b2` or `m17@devbox`. Facade gives a machine-qualified agent address, including for agents on the local machine. MCP lists an agent's address in `id` | `#a3`, `@name`, `id:` prefix |
-| command-line reply address | An address such as `#c42@devbox`, derived from the original message `m42@devbox`. The waiting Shell command receives the first linked reply from the original recipient | agent reference (for this) |
+| address | A number qualified by a machine, such as `a3@devbox`, `a3@9a0d44b2` or `m17@devbox`. Facade gives a machine-qualified agent address, including for agents on the local machine. MCP lists an agent's address in `id`. An explicit `id:` machine selector works when names or ID spellings collide | `@name` |
+| command-line reply address | An address such as `c42@devbox`, derived from the original message `m42@devbox`. The waiting Shell command receives the first linked reply from the original recipient | agent reference (for this) |
 | agent reference | The Shell term in prose for a copyable agent address such as `a3@devbox`. Tables use the heading `REFERENCE`, and output templates use `{ref}` | — |
 | session ID | The CLI's full identifier for a session, such as a lowercase UUID, OpenCode's `ses_…` or Devin's `pickled-fighter`. `facade status` shows an agent's on its `Session ID` line | saved session ID |
 | session selector | The text that selects one saved session for `facade resume` in a folder: the first eight characters of its session ID when they select no other saved session that `agent.resume` searches in that folder, including those of managed agents, which have no `Saved` row; otherwise the full session ID. `agent.resume_list` gives it as `session_selector`, and a `Saved` row's `REFERENCE` shows it | short ID, prefix (for this) |

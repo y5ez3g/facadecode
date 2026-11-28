@@ -660,13 +660,15 @@ Both use the same deadline.
 
 A managed terminal sees `📨 Message mN from <sender>` above the body. Replies append
 ` · in reply to mN`, with a machine selector when the original message is remote. A command-line
-sender has a `#c` address only while waiting for a reply. A notice begins with `🔔` followed by its
-text. Its record number is available in the inbox.
+request sent with a reply wait carries a `cN@machine` address. A notice starts with
+`🔔 Facade (cannot reply) ·` on its first line. Its record number is available in the inbox.
 
-At paste start, the daemon records the header version alongside the paste number. Version 1 puts the
-message number before the sender and omits the number on notices. Recovery uses the stored format
-to compare the rendered draft with the paste. Older or revoked observations provide no authority
-to press a key. A Claude draft from an older run can show a typed header prefix before its
+At paste start, the daemon records the header version alongside the paste number. Version 2 adds
+the sender label to the notice heading and writes command addresses as `cN@machine`. Recovery
+renders the recorded format, including versions 0 and 1, before matching the draft or calculating
+how many keys erase it. Pastes without a version use the two older spellings. Older or revoked
+observations provide no authority to press a key. A Claude draft
+from an older run can show a typed header prefix before its
 paste placeholder. The recovery reader recognizes the prefix and matching placeholder as one
 draft for comparison with the saved proof.
 
@@ -722,7 +724,7 @@ For a forwarded Shell delivery or result wait, the origin gives the holder a sho
 in the send arguments. Settlement and the receipt use the remaining peer exchange time.
 
 A command-line result wait belongs to the source daemon and closes with its request. The holder stores the
-reply marker with the original message. Only its verified recipient can answer the associated `#c`
+reply marker with the original message. Only its verified recipient can answer the associated `cN@machine`
 address. The holder assigns a reply number and the source accepts only the first reply that matches the live
 request. If the source is a peer, confirmation goes back along an authenticated route before the sender gets
 the private reply receipt. The persisted original remains identifiable after the waiter ends.
@@ -1118,7 +1120,7 @@ refused before its inbox is read.
 `send_message` returns the inbox receipt. An unsuccessful background delivery produces a notice for the sender.
 `read_messages` can filter replies by the original send ID. An unconfirmed managed submission names the recipient's
 full address and points to its screen for any text left in its input. A withdrawn send says it can be sent again.
-A `#c` answer returns `returned_to_request` after the active command accepts it.
+An answer to a command-line reply address returns `returned_to_request` after the active command accepts it.
 
 ## Reading the code
 

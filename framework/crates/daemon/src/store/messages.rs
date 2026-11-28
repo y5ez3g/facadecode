@@ -35,9 +35,6 @@ const UNDELIVERED: &str = "status != 'success'";
 /// A timeout after writing the full text records a paste confirmed cleared before consumption.
 const UNSUBMITTED_NOTICE: &str = "\"from\" = 'facade' AND status = 'failure' \
     AND (enter_written = 0 OR (reason = 'timeout' AND text_written = 'full'))";
-/// The paste headers with the message number before the sender and no number on notices.
-const PASTE_HEADER: i64 = 1;
-
 /// The columns a message is read from and written to, in order.
 const COLUMNS: &str = "number, \"from\", from_name, \"to\", text, reply_to, at, status, reason, \
                        text_written, enter_written, deadline, delivered_via, delivered_at, paste, \
@@ -174,9 +171,31 @@ impl DraftProof {
     }
 }
 
+/// The heading used for the whole paste. The version identifies its text even when a CLI
+/// shows only a placeholder with its line count.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(i64)]
+pub(crate) enum PasteHeader {
+    Legacy = 0,
+    NumberFirst = 1,
+    SenderLabels = 2,
+}
+
+impl PasteHeader {
+    pub(crate) fn from_version(version: i64) -> Option<Self> {
+        match version {
+            0 => Some(Self::Legacy),
+            1 => Some(Self::NumberFirst),
+            2 => Some(Self::SenderLabels),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) struct KeptPaste {
     pub(crate) messages: Vec<Message>,
-    pub(crate) current_header: bool,
+    /// Pastes written before the version was recorded have no value.
+    pub(crate) header_version: Option<i64>,
     pub(crate) draft: Option<DraftProof>,
 }
 
@@ -992,7 +1011,11 @@ impl MessageTable {
                     transaction.execute(
                         "UPDATE messages SET paste = ?1, paste_header = ?3 \
                          WHERE number = ?2 AND withdrawn = 0 AND private_receipt = 0",
-                        params![*first as i64, *number as i64, PASTE_HEADER],
+                        params![
+                            *first as i64,
+                            *number as i64,
+                            PasteHeader::SenderLabels as i64
+                        ],
                     )?;
                 }
                 Ok(())
@@ -1391,22 +1414,25 @@ impl MessageTable {
     /// The messages of a paste, by number, with the recorded format and observed draft.
     pub(crate) fn paste_messages(&self, paste: u64) -> anyhow::Result<KeptPaste> {
         let messages = self.select_messages("paste = ?1", None, [paste as i64])?;
-        let (current_header, draft) = self.0.with(
+        let (header_version, draft) = self.0.with(
             || format!("read the header of paste #m{paste}"),
             |connection| {
-                Ok(connection.query_row(
-                    "SELECT COALESCE(paste_header = ?2, 0), paste_draft FROM messages WHERE number = ?1",
-                    params![paste as i64, PASTE_HEADER],
-                    |row| {
-                        let draft: Option<Vec<u8>> = row.get(1)?;
-                        Ok((row.get(0)?, draft.as_deref().and_then(DraftProof::decode)))
-                    },
-                ).optional()?.unwrap_or_default())
+                Ok(connection
+                    .query_row(
+                        "SELECT paste_header, paste_draft FROM messages WHERE number = ?1",
+                        [paste as i64],
+                        |row| {
+                            let draft: Option<Vec<u8>> = row.get(1)?;
+                            Ok((row.get(0)?, draft.as_deref().and_then(DraftProof::decode)))
+                        },
+                    )
+                    .optional()?
+                    .unwrap_or_default())
             },
         )?;
         Ok(KeptPaste {
             messages,
-            current_header,
+            header_version,
             draft,
         })
     }

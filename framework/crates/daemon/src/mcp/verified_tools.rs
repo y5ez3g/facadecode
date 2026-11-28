@@ -477,14 +477,6 @@ fn parse_read(
     };
     let after = args.after.as_deref().map(parse).transpose()?;
     let reply_to = args.reply_to.as_deref().map(parse).transpose()?;
-    if reply_to
-        .as_ref()
-        .is_some_and(|address| address.machine.is_none())
-    {
-        return Err(ErrorBody::invalid_argument(
-            "reply_to takes the full address that send_message returned as data.id, such as m42@devbox",
-        ));
-    }
     Ok((after, reply_to))
 }
 

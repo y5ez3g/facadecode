@@ -297,7 +297,7 @@ fn a_matching_read_finds_a_reply_already_typed_into_a_managed_terminal() {
     let request = "Please answer in a linked reply";
     let sent = ada_mcp.call(
         "send_message",
-        json!({ "to": bob.address, "text": request }),
+        json!({ "to": format!("#{}", bob.address), "text": request }),
     );
     assert_eq!(sent["status"], "success", "{sent}");
     assert_eq!(sent["data"]["delivery"], "waiting_in_inbox", "{sent}");
@@ -317,7 +317,7 @@ fn a_matching_read_finds_a_reply_already_typed_into_a_managed_terminal() {
     let replied = bob_mcp.call(
         "send_message",
         json!({
-            "to": ada.address, "text": text, "reply_to": inbox_id,
+            "to": ada.address, "text": text, "reply_to": format!("#{original}"),
         }),
     );
     assert_eq!(replied["status"], "success", "{replied}");
@@ -349,6 +349,14 @@ fn a_matching_read_finds_a_reply_already_typed_into_a_managed_terminal() {
     assert_eq!(messages[0]["from"], bob.address, "{read}");
     assert_eq!(messages[0]["text"], text, "{read}");
     assert_eq!(messages[0]["reply_to"], inbox_id, "{read}");
+    for alias in [
+        inbox_id.to_string(),
+        format!("#{inbox_id}"),
+        format!("#{original}"),
+    ] {
+        let same = ada_mcp.call("read_messages", json!({ "reply_to": alias }));
+        assert_eq!(same["data"]["messages"], read["data"]["messages"], "{same}");
+    }
 }
 
 fn available_cli_names(list: &Value) -> Value {

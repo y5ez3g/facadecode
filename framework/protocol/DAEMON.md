@@ -53,7 +53,9 @@ added optional output and notification fields and skip unknown event kinds.
 ### Agent and machine addresses
 
 A target is a nonempty selector string or an exact `{machine_id,agent_id}` pair. A selector can
-be an agent name, number or address such as `a2@devbox`. A bare name or number searches the
+be an agent name, an agent number such as `a2`, or an address such as `a2@devbox`. The legacy
+`#a2` spelling is accepted. Agent numbers take precedence over names. Bare decimals have
+no agent number interpretation. A name or an unqualified agent number searches the
 machines in the reachable list, probing saved routes without waking their daemons. The lookup
 can find ended agents for operations that accept them. `Pixel@gpu` can select `Pixel` on `gpu`
 or a reachable agent named `Pixel@gpu`. Both readings follow the operation's eligibility and reach.
@@ -62,6 +64,8 @@ return an ambiguity error. Keep the full exact reference for a Pin, a terminal r
 forwarded requests against an already resolved agent. Display the
 returned address. Ambiguous references return candidates in the error details. The entry daemon
 derives caller identity and the holder checks permissions before acting.
+Machine selectors printed in results and errors can be copied back as input, including an
+explicit `id:` selector followed by 8 to 32 hex digits.
 
 ### Listing and inspecting
 
@@ -149,7 +153,8 @@ environment. Daemon status gives the home, settings path, build, PIDs and local 
 
 `agent.send` delivers to an eligible managed agent or Guest.
 The public receipt identifies the assigning machine in a message address such as
-`m42@devbox`. Replies can carry an address or a full message reference. Each reply target
+`m42@devbox`. Replies can use a local number such as `m42`, a qualified address, or a full
+message reference. The legacy `#m` prefix is accepted. Each reply target
 is verified at entry. Terminal delivery is confirmed by a complete empty frame drawn
 after the submission write is issued and before a key that could edit the input.
 The receipt field `delivery.enter_written` reports whether Enter reached the terminal.
@@ -172,11 +177,17 @@ wait mode and only the remaining budget. Older v1 decoders reject `wait_for` wit
 `invalid_argument` before admission. A forwarding hop that only relays preserves the
 field. The caller receives the refusal and the operation is never downgraded.
 
-For a Shell result wait, the recipient receives a command address such as `#c42@devbox`.
+For a Shell result wait, the recipient receives a command address such as `c42@devbox`.
 Reply through send with that address as `to` and the original `m42` as `reply_to`.
+Send also accepts a bare `c42` for the local inbox and the legacy `#c` prefix.
+For a new send, a numbered command address takes precedence over an agent name.
 The holder checks the original command request and the replying actor. An authenticated
 peer can hand off the reply to the origin with `internal.command_reply`. Once the origin
 accepts the first matching handoff, the reply sender can receive `returned_to_request`.
+The command reply receipt shows its canonical address in `message.to`.
+The `from` tokens `command_line` and `facade` keep their machine meanings. Where a
+display name is available, `from_name` uses `command line` or `Facade` for those senders.
+Plain command line messages and Facade notices have no reply address.
 The original Shell receives the optional `reply:{reference,text}` after confirmed delivery.
 An expired wait after confirmed delivery returns `reply_timeout`. Once the waiter closes,
 a new reply to that command returns `ended`. A verified MCP actor instead waits for its
@@ -184,7 +195,7 @@ result in its own inbox.
 
 ```jsonl daemon-local
 {"jsonrpc":"2.0","id":20,"method":"call","params":{"op":"agent.send","args":{"to":"a2","text":"Run the checks and reply.","wait_for":"result","request_id":"send-20","time_left_ms":29900}}}
-{"jsonrpc":"2.0","id":20,"result":{"id":"m42@devbox","message":{"message_id":"m42","message_ref":{"machine_id":"11111111-1111-4111-8111-111111111111","message_id":"m42"},"from":"command_line","to":"a2","text":"Run the checks and reply.","at":"2026-11-20T17:00:00.000Z","delivery":{"status":"success","text_written":"full","enter_written":true,"delivered_via":"terminal"}},"reply":{"reference":{"machine_id":"11111111-1111-4111-8111-111111111111","message_id":"m43"},"text":"Checks passed.\n"}}}
+{"jsonrpc":"2.0","id":20,"result":{"id":"m42@devbox","message":{"message_id":"m42","message_ref":{"machine_id":"11111111-1111-4111-8111-111111111111","message_id":"m42"},"from":"command_line","from_name":"command line","to":"a2","text":"Run the checks and reply.","at":"2026-11-20T17:00:00.000Z","delivery":{"status":"success","text_written":"full","enter_written":true,"delivered_via":"terminal"}},"reply":{"reference":{"machine_id":"11111111-1111-4111-8111-111111111111","message_id":"m43"},"text":"Checks passed.\n"}}}
 ```
 
 Automatic retries of `agent.start` and `agent.send` use the original business

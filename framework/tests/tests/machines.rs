@@ -3207,7 +3207,10 @@ fn an_unwaited_peer_failure_reports_one_qualified_notice_after_retry() {
     let row = &rows[0];
     assert_eq!(
         row,
-        &json!({ "id": "m1", "from": "facade", "at": row["at"], "text": row["text"] }),
+        &json!({
+            "id": "m1", "from": "facade", "from_name": "Facade",
+            "at": row["at"], "text": row["text"]
+        }),
         "{read}"
     );
     let text = row["text"].as_str().unwrap();
@@ -3807,7 +3810,7 @@ fn a_remote_childs_first_prompt_result_reaches_its_creator_once() {
     assert!(body.lines().any(|line| line == why), "{row}");
     assert_eq!(
         origin.submitted_messages(),
-        [format!("🔔 {title}\n{body} ")]
+        [format!("🔔 Facade (cannot reply) · {title}\n{body} ")]
     );
     assert!(holder.submitted_messages().is_empty());
     assert_eq!(
@@ -3938,7 +3941,9 @@ fn a_remote_childs_wait_notice_reaches_its_creator_once() {
     );
     assert_eq!(row["from"], "facade", "{row}");
     assert_eq!(row["text"], format!("{title}\n{detail_text}"), "{row}");
-    let submitted = [format!("🔔 {title}\n{detail_text} ")];
+    let submitted = [format!(
+        "🔔 Facade (cannot reply) · {title}\n{detail_text} "
+    )];
     assert!(
         wait_until(LOADED_TIMEOUT, || origin.submitted_messages() == submitted),
         "creator terminal submissions: {:?}",
@@ -4726,7 +4731,7 @@ fn shell_receives_a_linked_reply_from_a_managed_agent_across_machines() {
     assert_eq!(
         peer.submitted_messages(),
         [format!(
-            "📨 Message m1 from command line (#c1@peer)\n{request} "
+            "📨 Message m1 from command line (c1@peer)\n{request} "
         )]
     );
     // The fake CLI records the submission before the empty frame reaches the daemon.
@@ -4740,7 +4745,7 @@ fn shell_receives_a_linked_reply_from_a_managed_agent_across_machines() {
     );
     assert_eq!(inbox["status"], "success", "{inbox}");
     let original = &inbox["data"]["messages"][0];
-    assert_eq!(original["from"], "#c1@peer", "{inbox}");
+    assert_eq!(original["from"], "c1@peer", "{inbox}");
     assert_eq!(original["id"], "m1", "{inbox}");
     assert_eq!(original["text"], request, "{inbox}");
 
@@ -4794,6 +4799,81 @@ fn shell_receives_a_linked_reply_from_a_managed_agent_across_machines() {
     assert!(output.stderr.is_empty(), "{}", stderr(&output));
     assert_eq!(output.stdout, reply.as_bytes());
     assert!(origin.submitted_messages().is_empty());
+}
+
+#[test]
+#[ignore = "requires a pre-change Framework CLI and relay in FACADE_TEST_FRAMEWORK_PEER"]
+fn shell_command_reply_addresses_work_between_old_and_new_daemons() {
+    let earlier = std::path::PathBuf::from(
+        std::env::var_os("FACADE_TEST_FRAMEWORK_PEER").expect("the earlier Framework CLI"),
+    );
+    let current = &test_binaries().facade;
+    assert!(earlier.is_absolute() && earlier.is_file() && &earlier != current);
+
+    for (caller, holder, prefix) in [
+        (earlier.as_path(), current.as_path(), "c"),
+        (current.as_path(), earlier.as_path(), "#c"),
+    ] {
+        let origin = TestHome::new("old-new-command-origin");
+        let peer = TestHome::new("old-new-command-peer");
+        let start = |home: &TestHome, program: &Path, name: &str| {
+            run_using_ok(home, program, &["machine", "list"]);
+            let hello = home.hello_result().expect("the selected daemon");
+            assert_eq!(hello["api_version"], 1, "{hello}");
+            let id = hello["machine_id"].as_str().unwrap().to_owned();
+            run_using_ok(home, program, &["machine", "rename", &id, name]);
+            (id, hello["build"].clone())
+        };
+        let (origin_id, origin_build) = start(&origin, caller, "origin");
+        let (peer_id, peer_build) = start(&peer, holder, "peer");
+        assert_ne!(origin_build, peer_build);
+        let mut guest = McpTestClient::spawn(
+            &peer,
+            peer.command(
+                holder.with_file_name(format!("facade-mcp{}", std::env::consts::EXE_SUFFIX)),
+            ),
+        );
+        let listed = guest.call("list_agents", json!({}));
+        let id = listed["data"]["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["type"] == "guest")
+            .and_then(|agent| agent["id"].as_str())
+            .expect("the peer Guest");
+        let _bridge = ObservedMachineLink::open(&origin, &peer);
+        wait_for_route(&origin, &peer_id, &[&peer_id]);
+        wait_for_route(&peer, &origin_id, &[&origin_id]);
+
+        let mut shell = origin
+            .command(caller)
+            .args(["send", id, "Reply across builds.", "-r"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let inbox = guest.call("read_messages", json!({"timeout_seconds": 10}));
+        let original = &inbox["data"]["messages"][0];
+        assert_eq!(original["from"], format!("{prefix}1@peer"), "{inbox}");
+        let answer = guest.call(
+            "send_message",
+            json!({"to": original["from"], "reply_to": original["id"], "text": "Mixed-build reply."}),
+        );
+        assert_eq!(
+            answer["data"]["delivery"], "returned_to_request",
+            "{answer}"
+        );
+        if !wait_until(secs(10), || shell.try_wait().unwrap().is_some()) {
+            let _ = shell.kill();
+        }
+        let output = shell.wait_with_output().unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(stdout(&output), "Mixed-build reply.");
+        assert_eq!(origin.hello_result().unwrap()["build"], origin_build);
+        assert_eq!(peer.hello_result().unwrap()["build"], peer_build);
+        println!("v1 {origin_build} over {peer_build} via {prefix}1@peer");
+    }
 }
 
 /// The editor selects the remote run by its roster reference, even when both runs have one number.

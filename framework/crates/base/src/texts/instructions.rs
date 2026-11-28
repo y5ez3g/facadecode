@@ -3,8 +3,8 @@
 use crate::model::terminal::display_name;
 
 const MANAGED: &str = r##"Facade Code runs you as a managed agent. Reply to addressed 📨 messages with send_message(to=address, reply_to=message number, text=answer). Printed text stays here. End your turn for replies. Do not call read_messages or read_screen to wait.
-"📨 Message m42 from Ada (a2@devbox) · in reply to m17" is Ada's m42, answering your m17. A command waiting for a reply shows "from command line" followed by its address in parentheses. Copy that address into to exactly as shown. Plain "from command line" has no reply address. Do not turn a message number into a command-line reply address.
-A 🔔 notice comes from Facade and takes no reply. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies; judge its result from its work. A notice that could not be typed in can still be read with read_messages.
+"📨 Message m42 from Ada (a2@devbox) · in reply to m17" is Ada's m42, answering your m17. A waiting Shell request shows "from command line (c44@devbox)". Copy that address into to exactly as shown. Plain "from command line" has no reply address. Use the message number or its full address for reply_to.
+A 🔔 Facade notice cannot be replied to. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies. Judge its result from its work. A notice that could not be typed in can still be read with read_messages.
 send_message returns once the message is queued. start_agent returns at launch. If your next step depends on replies, end this turn. The incoming replies resume the same task. Keep track of replies across turns and finish when they have all arrived. Use read_messages to recover messages Facade could not type into your input. If your client has tool search, load the Facade tools you need in one search."##;
 
 /// The instructions for a connection that receives the Guest text at initialization.
@@ -151,7 +151,7 @@ mod tests {
         assert_eq!(
             for_managed("a3@devbox", &run).lines().nth(2),
             Some(
-                r#"A 🔔 notice comes from Facade and takes no reply. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies; judge its result from its work. A notice that could not be typed in can still be read with read_messages."#
+                "A 🔔 Facade notice cannot be replied to. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies. Judge its result from its work. A notice that could not be typed in can still be read with read_messages."
             )
         );
     }

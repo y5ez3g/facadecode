@@ -1,4 +1,4 @@
-//! Public MCP addresses use numbered references with '#' and machine IDs with 'id:'.
+//! Earlier address spellings retained for existing references and saved formats.
 
 use std::fmt;
 

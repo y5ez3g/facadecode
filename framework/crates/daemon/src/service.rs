@@ -14,8 +14,8 @@ use facade_base::model::agent::AgentState;
 use facade_base::model::agent::CreatorKind;
 use facade_base::model::agent::ManagedAgent;
 use facade_base::model::machine::location_id;
-use facade_base::model::message::Message;
 use facade_base::model::message::StartOutcome;
+use facade_base::model::message::{Message, sender_role_label};
 use facade_base::model::terminal::DEFAULT_SCREEN_LINES;
 use facade_base::model::terminal::MAX_SCREEN_LINES;
 use facade_base::model::terminal::TerminalColors;
@@ -1252,6 +1252,9 @@ impl Daemon {
     }
 
     pub(crate) fn public_message(&self, message: Message) -> Result<wire::Message, ErrorBody> {
+        let from_name = sender_role_label(&message.from)
+            .map(str::to_owned)
+            .or(message.from_name);
         let text = match &message.result {
             Some(result) => {
                 crate::delivery::render_start_result(result, &self.machine_identities()?)?
@@ -1276,7 +1279,7 @@ impl Daemon {
             } else {
                 message.from
             },
-            from_name: message.from_name,
+            from_name,
             from_machine_id: message.from_machine_id,
             to: message.to,
             text,
