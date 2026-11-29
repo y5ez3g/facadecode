@@ -29,6 +29,8 @@ pub(crate) enum Mark {
     BeginSync,
     /// The end of a synchronized frame, where a reader can inspect the applied screen.
     EndSync,
+    /// The CLI placed its cursor immediately after a synchronized update.
+    CursorPositioned,
     /// The CLI placed and showed its cursor immediately after a synchronized update.
     CursorRestored,
     /// Output after a synchronized update did not restore its cursor.
@@ -49,7 +51,7 @@ pub(crate) enum Mark {
     Status(StatusEvent),
 }
 
-/// Recognizes the cursor position and reveal that Copilot writes just after closing a frame.
+/// Recognizes a cursor position and optional reveal just after closing a frame.
 #[derive(Default)]
 pub(crate) struct CursorRestore {
     next: Option<(CursorRestoreStep, i64)>,
@@ -68,6 +70,7 @@ impl CursorRestore {
                     if end as i64 - sequence.len() as i64 == start
                         && absolute_cursor_position(sequence) =>
                 {
+                    marks.push((end, None, Mark::CursorPositioned));
                     self.next = Some((CursorRestoreStep::Reveal, end as i64));
                 }
                 (CursorRestoreStep::Reveal, Piece::Csi(sequence))

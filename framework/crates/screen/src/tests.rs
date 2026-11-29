@@ -304,6 +304,32 @@ fn a_cursor_restored_after_sync_retains_the_frames_writes_across_reads() {
 }
 
 #[test]
+fn focus_out_keeps_frame_writes_when_the_cursor_is_positioned_after_sync() {
+    // Unfocused Copilot closes the update and positions the caret without issuing DECTCEM.
+    let output = b"\x1b[?2026h\x1b[2;1Heditor\x1b[4;1Hfooter\x1b[?2026l\x1b[2;7H";
+    for split in 0..=output.len() {
+        let mut screen = Screen::new(20, 5, 0);
+        screen.feed(b"\x1b[?25l");
+        let mut positioned = 0;
+        for chunk in [&output[..split], &output[split..]] {
+            screen.feed_observing(
+                chunk,
+                Some(&mut |event| {
+                    if let InputEvent::Frame(screen, CursorRowWrites::Current) = event
+                        && screen.cursor() == (6, 1)
+                    {
+                        assert!(!screen.view().cursor_visible);
+                        assert!(screen.frame_printed_cell(1, 0));
+                        positioned += 1;
+                    }
+                }),
+            );
+        }
+        assert_eq!(positioned, 1, "output split at {split}");
+    }
+}
+
+#[test]
 fn a_cursor_reveal_does_not_reuse_writes_across_output_or_input_boundaries() {
     let frame = b"\x1b[?2026h\x1b[?25l\x1b[2;1Heditor\x1b[4;1H\x1b[?2026l";
     let restore = b"\x1b[2;7H\x1b[?25h";
@@ -315,7 +341,7 @@ fn a_cursor_reveal_does_not_reuse_writes_across_output_or_input_boundaries() {
         let mut screen = Screen::new(20, 5, 0);
         let mut observe = |event: InputEvent<'_>| {
             if let InputEvent::Frame(screen, _) = event
-                && screen.view().cursor_visible
+                && screen.cursor() == (6, 1)
             {
                 assert!(!screen.frame_printed_cell(1, 0));
             }

@@ -328,6 +328,13 @@ impl Screen {
                         }
                     }
                 }
+                Mark::CursorPositioned => {
+                    if self.awaiting_cursor_restore
+                        && let Some(observe) = &mut observe
+                    {
+                        new_frame |= self.observe_frame(observe, self.earlier_frame);
+                    }
+                }
                 Mark::CursorRestored => {
                     if self.awaiting_cursor_restore
                         && self.terminal.has(TermMode::SHOW_CURSOR)
