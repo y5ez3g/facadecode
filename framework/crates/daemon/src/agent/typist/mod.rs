@@ -40,10 +40,8 @@ const KNOWN_KEYS: &str = "keys are Enter (or Return), Escape (or Esc), Tab, Shif
 pub(crate) struct Modes {
     pub(crate) bracketed_paste: bool,
     pub(crate) application_cursor_keys: bool,
-    /// The CLI drew after earlier writes, with no queued person input
-    /// and room for Tab. An earlier submission can still be awaiting confirmation.
-    pub(crate) reveal_eligible: bool,
-    /// The composer can reveal now, after earlier submissions settled.
+    /// The CLI drew after earlier writes, with no person input waiting, earlier submissions
+    /// confirmed and room for Tab.
     pub(crate) reveal_ready: bool,
 }
 
@@ -2132,8 +2130,9 @@ impl Typist {
                     text.push(' ');
                 }
                 let hold_until = self.holds_keys_until(now, &text);
-                let can_reveal =
-                    modes.bracketed_paste && modes.reveal_eligible && rule.tab_to_expand.is_some();
+                // Look for the drawing after the paste. A focus report before it can move the
+                // cursor without redrawing the empty box.
+                let can_reveal = modes.bracketed_paste && rule.tab_to_expand.is_some();
                 let draft = DraftCheck::new(text, hold_until, can_reveal);
                 let batch = Batch {
                     messages: vec![next],
@@ -3062,7 +3061,6 @@ mod tests {
     const ANY: Modes = Modes {
         bracketed_paste: true,
         application_cursor_keys: false,
-        reveal_eligible: true,
         reveal_ready: true,
     };
     const ALIASES: [&str; 6] = [
