@@ -2208,6 +2208,27 @@ fn resume_describes_its_own_options_without_disclosing_the_session_or_returning_
     assert!(notes.contains("Added --config."));
     assert!(!notes.contains("private-native-session"));
     assert!(!notes.contains(RUN_TOKEN));
+
+    for run in [&launch, &resumed] {
+        let (_, overlay) = run
+            .files
+            .iter()
+            .find(|(name, _)| name == "omp-settings.yaml")
+            .unwrap();
+        let settings: Value = serde_json::from_str(overlay).unwrap();
+        assert_eq!(
+            settings["mcp"],
+            json!({"shared": false, "idleStopMinutes": 0})
+        );
+        let idle_note = run
+            .launch_notes
+            .iter()
+            .find(|note| note.starts_with("Set mcp.idleStopMinutes to 0"))
+            .unwrap();
+        assert!(idle_note.contains("disable MCP idle shutdown for this OMP run only"));
+        assert!(idle_note.contains("All MCP servers in this process stay running while idle"));
+        assert!(idle_note.contains("including servers you configured and servers OMP imported"));
+    }
 }
 
 #[test]

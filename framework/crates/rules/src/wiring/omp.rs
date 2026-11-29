@@ -85,10 +85,10 @@ pub(super) fn settings(
     words: &[String],
     folder: &Path,
 ) -> MergedSettings {
-    // Host MCP inside the run's OMP process so it owns its relays and their lifetime.
+    // Keep this run's MCP relays alive inside its OMP process, including when idle.
     // Retain the person's overlays in order and put the run's overlay last.
     let mut settings = json!({
-        "mcp": { "shared": false },
+        "mcp": { "shared": false, "idleStopMinutes": 0 },
         "paste": { "largeMenuThreshold": 0 }
     });
     if let Some(additions) = &wiring.settings {

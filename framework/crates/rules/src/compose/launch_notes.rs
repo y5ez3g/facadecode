@@ -197,6 +197,11 @@ impl<'a> Notes<'a> {
         }
         if settings_applied && cli == "omp" {
             self.push("Set mcp.shared to false so MCP servers run inside this OMP process.");
+            self.push(concat!(
+                "Set mcp.idleStopMinutes to 0 to disable MCP idle shutdown for this OMP run only. ",
+                "All MCP servers in this process stay running while idle, including servers ",
+                "you configured and servers OMP imported."
+            ));
             self.push("Set paste.largeMenuThreshold to 0 so long pastes go directly into the OMP editor as attachments.");
         }
         if settings_applied && self.policy.unattended {
