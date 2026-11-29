@@ -482,6 +482,9 @@ pub struct Editor {
     /// An optional one-row status band above the editor's prompt and its styled margin.
     #[serde(default)]
     pub(crate) band: Option<EditorBand>,
+    /// Alternate composer layouts with a status line in the frame or under the editor.
+    #[serde(default)]
+    pub(crate) composer: Option<EditorComposer>,
     /// An editor with a rail and a plain fallback, both identified by their interactive footer.
     #[serde(default)]
     pub(crate) rail: Option<EditorRail>,
@@ -533,6 +536,14 @@ pub(crate) struct EditorProvisioning {
 pub(crate) struct EditorBand {
     pub(crate) top: Pattern,
     pub(crate) prompt: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EditorComposer {
+    pub(crate) framed_status: Pattern,
+    pub(crate) footer: Pattern,
+    pub(crate) hint: String,
 }
 
 #[derive(Debug, Deserialize)]

@@ -5,6 +5,7 @@
 //! live notice next to its input box as `interaction`. Other unrecognized screens read `unknown`.
 //! A reading comes from the screen alone and never means that input may be typed.
 
+mod composer;
 mod paste;
 mod probe;
 
@@ -1572,10 +1573,21 @@ impl<'a> Screen<'a> {
             Scrolled::Unmarked(height) => Some(height.visible_rows(self.height(), rule.most_rows)),
             _ => None,
         };
-        if let (Some(band), Some(limit)) = (&rule.band, limit)
-            && let Some(reading) = self.in_editor_band(band, cursor_visible, limit + 1)
-        {
-            return reading;
+        if let Some(limit) = limit {
+            let hint = rule
+                .composer
+                .as_ref()
+                .map(|composer| composer.hint.as_str());
+            if let Some(band) = &rule.band
+                && let Some(reading) = self.in_editor_band(band, cursor_visible, limit + 1, hint)
+            {
+                return reading;
+            }
+            if let Some(composer) = &rule.composer
+                && let Some(reading) = self.in_composer(composer, cursor_visible, limit)
+            {
+                return reading;
+            }
         }
         let tallest = (self.height() as f64 * rule.most_share).floor() as usize;
         let tallest = limit.unwrap_or_else(|| tallest.max(rule.most_rows));
@@ -1970,6 +1982,7 @@ impl<'a> Screen<'a> {
         band: &EditorBand,
         cursor_visible: bool,
         limit: usize,
+        hint: Option<&str>,
     ) -> Option<Reading> {
         let (column, cursor_row) = self.cursor;
         let first = (1..=cursor_row).rev().find(|&row| {
@@ -2014,6 +2027,11 @@ impl<'a> Screen<'a> {
         let place = format!("the editor at {}", row_span(first + 1, end));
         let mut lines: Vec<&Cells> = (first..end).map(|row| split_row(row).1).collect();
         let typed = &mut lines[cursor_row - first];
+        if end == first + 1
+            && let Some(hint) = hint
+        {
+            *typed = composer::without_hint(typed, column, start, self.cols, hint);
+        }
         *typed = without_prediction(typed, column);
         if lines.len() == limit {
             let at = split_row(cursor_row)

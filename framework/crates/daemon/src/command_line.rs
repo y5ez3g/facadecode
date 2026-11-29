@@ -252,6 +252,8 @@ pub(crate) fn resume_entry(
             entry,
         ));
     }
+    rule.check_managed_options(&saved.args)
+        .map_err(ErrorBody::invalid_argument)?;
     let (has_model, has_effort) = rule.choices.chosen_in(&rule.arguments, &saved.args);
     let mut words = rule.choices.args(
         saved.model.as_deref().filter(|_| !has_model),

@@ -95,8 +95,8 @@ In a Facade-managed OMP run, MCP servers run inside the OMP process and are mana
   For built-in CLIs, **Facade added** lists the options, environment settings, servers, hooks,
   and files Facade added for the launch, along with skipped imports and prompts it answered.
   It describes when Cursor can save workspace trust for later sessions or Kiro can migrate
-  V2 agent profiles and create backups. It also explains which Pi extension and OMP marketplace
-  update checks can still run during an unattended launch.
+  V2 agent profiles and create backups. It also explains that Pi can still check extension
+  packages for updates and that OMP marketplace plugin updates are disabled during an unattended launch.
 - A bare agent name or number searches the machines in the reachable list. Use the full address shown in the list
   to select an agent on a particular machine.
 - `facade stop <AGENT>...` ends one or more managed agents and keeps their records, screens and inboxes for 30 days.

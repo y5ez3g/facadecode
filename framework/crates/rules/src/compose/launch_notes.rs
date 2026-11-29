@@ -194,10 +194,11 @@ impl<'a> Notes<'a> {
         }
         if settings_applied && cli == "omp" {
             self.push("Set mcp.shared to false so MCP servers run inside this OMP process.");
+            self.push("Set paste.largeMenuThreshold to 0 so long pastes go directly into the OMP editor as attachments.");
         }
         if settings_applied && self.policy.unattended {
             match cli {
-                "omp" => self.push("Disabled OMP's own update check and automatic updates in the run settings for this unattended launch. OMP can still check marketplace plugins for updates and apply them when marketplace.autoUpdate is auto."),
+                "omp" => self.push("Disabled OMP's update check, automatic updates, and marketplace plugin updates for this unattended launch."),
                 "devin" | "qoder" => self.push("Disabled the CLI's automatic updates in the run settings for this unattended launch."),
                 _ => (),
             }

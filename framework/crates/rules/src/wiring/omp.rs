@@ -20,13 +20,19 @@ const EXTENSION: &str = "facade-omp.mjs";
 
 /// The diagnostic for a linked reply through Oh My Pi's separate project server.
 pub fn project_guest_reply(cwd: &Path, home: &Path) -> Option<String> {
-    let (file, server) = [".cursor/mcp.json", "mcp.json", MCP_FILE]
-        .into_iter()
-        .find_map(|name| {
-            let file = cwd.join(name);
-            let config = read_config(&file)?;
-            Some((file, config["mcpServers"].get(SERVER_NAME)?.clone()))
-        })?;
+    let (file, server) = [
+        ".omp/mcp.json",
+        ".omp/.mcp.json",
+        ".cursor/mcp.json",
+        "mcp.json",
+        MCP_FILE,
+    ]
+    .into_iter()
+    .find_map(|name| {
+        let file = cwd.join(name);
+        let config = read_config(&file)?;
+        Some((file, config["mcpServers"].get(SERVER_NAME)?.clone()))
+    })?;
     (server["enabled"] != false
         && is_server_program(server["command"].as_str())
         && server["env"]["FACADE_HOME"]
@@ -68,9 +74,7 @@ pub(super) fn tools(server: &Server<'_>, entry: &Entry<'_>) -> Wiring {
             ),
             (format!("{PLUGIN}/.mcp.json"), mcp.to_string()),
         ],
-        // Without its notice about the server's tools, the conversation opens as it does without
-        // Facade Code Framework.
-        settings: Some(json!({ "tools": { "approval": approval, "commandNotices": false } })),
+        settings: Some(json!({ "tools": { "approval": approval } })),
         ..Wiring::default()
     }
 }
@@ -83,13 +87,17 @@ pub(super) fn settings(
 ) -> MergedSettings {
     // Host MCP inside the run's OMP process so it owns its relays and their lifetime.
     // Retain the person's overlays in order and put the run's overlay last.
-    let mut settings = json!({ "mcp": { "shared": false } });
+    let mut settings = json!({
+        "mcp": { "shared": false },
+        "paste": { "largeMenuThreshold": 0 }
+    });
     if let Some(additions) = &wiring.settings {
         merge_settings(&mut settings, additions);
     }
     if wiring.unattended {
         settings["startup"]["checkUpdate"] = json!(false);
         settings["update"]["auto"] = json!(false);
+        settings["marketplace"]["autoUpdate"] = json!("off");
     }
     let mut args = Vec::new();
     let mut rest = Vec::new();

@@ -419,10 +419,10 @@
 		//
 		// What Facade Code Framework always adds:
 		// - Facade Code Framework passes --plugin-dir with a run plugin that gives Oh My Pi Facade Code Framework's server.
-		// - Facade Code Framework passes --config with a settings overlay that approves Facade Code Framework's own tools and keeps
-		//   Facade Code Framework's notices out of the conversation.
+		// - Facade Code Framework passes --config with a settings overlay that approves its own tools and lets long
+		//   pastes go directly into the editor as attachments. For unattended launches it disables OMP and marketplace updates.
 		// - Facade Code Framework passes --extension with one that reports which conversation the agent is in and
-		//   when it works.
+		//   when it works, and quiets connection notices for its own server.
 		// - To resume an existing agent, Facade Code Framework passes --session <id>.
 		//
 		// Approvals and sandboxing:

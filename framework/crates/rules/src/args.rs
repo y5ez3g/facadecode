@@ -753,8 +753,21 @@ mod tests {
             ["0:--bare", "1:--safe-mode", "2:--restricted"]
         );
         assert_eq!(
-            refused("pi", &["--no-mcp", "--no-tools", "-nt", "--no-extensions"]),
-            ["0:--no-mcp", "1:--no-tools", "2:-nt"]
+            refused(
+                "pi",
+                &["--no-mcp", "--no-tools", "-nt", "--no-extensions", "-ne"]
+            ),
+            [
+                "0:--no-mcp",
+                "1:--no-tools",
+                "2:-nt",
+                "3:--no-extensions",
+                "4:-ne"
+            ]
+        );
+        assert_eq!(
+            refused("omp", &["--trusted-extension", "./mine.mjs"]),
+            ["0:--trusted-extension"]
         );
         assert_eq!(
             refused(

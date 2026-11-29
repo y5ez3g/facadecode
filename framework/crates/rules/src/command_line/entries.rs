@@ -457,7 +457,11 @@ impl Entry {
         words.extend_from_slice(&self.args);
         words.extend_from_slice(args);
         let [model, effort] = match self.kind.and_then(|kind| kind.rule()) {
-            Some(rule) => rule.choices.values_in(&rule.arguments, &words),
+            Some(rule) => {
+                rule.check_managed_options(&words)
+                    .map_err(ErrorBody::invalid_argument)?;
+                rule.choices.values_in(&rule.arguments, &words)
+            }
             None => [None, None],
         };
         Ok(LaunchOptions {

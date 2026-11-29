@@ -244,7 +244,10 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     Antigravity's Switch Model panel is an interaction when its heading and keyboard footer appear.
     Muse Code's Choose model panel is an interaction while its heading and confirmation footer show.
     Copilot's session model chooser and Oh My Pi's Models chooser match their headings and
-    keyboard footers. Devin's model chooser matches its search prompt and confirmation footer.
+    keyboard footers. Oh My Pi's footer can end with an ellipsis in a narrow terminal.
+    Pi recognizes an empty model chooser by its no-results message and cancel instructions.
+    Its legacy hooks migration waits for a key after the migration warning. Devin's model chooser
+    matches its search prompt and confirmation footer.
     Cursor keeps its composer visible above the Available models pane.
     Its menu sets `below_prompt` so a matching pane below a readable prompt takes input.
     Kiro's option menus read as interactions by the footer below their selected `❯` row, so its
@@ -314,7 +317,11 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     reports `Blocked(Permission)` while the composer is absent.
   - Oh My Pi's default Band has a colored status row above its `╰─ ` prompt. With a visible
     terminal cursor in that input, the colored three-column margin bounds the draft, including
-    blank continuation rows. Oh My Pi's Pi layout uses two horizontal rules. Band holds one
+    blank continuation rows. Box frames its input beneath a status row in the top border.
+    Borderless, Rule, Claude, Rail and Field show their status under the editor. Each layout
+    separates the editor's gutter and border from draft text. The right-aligned thinking shortcut
+    is part of the editor chrome when the cursor is at the start of an empty row.
+    Oh My Pi's Pi layout uses two horizontal rules. Band holds one
     more input row than Pi at the same terminal height. A full `unmarked` viewport reads
     `unknown` and can provide the visible end of a paste for verification. The daemon uses
     this evidence only when it started the paste in an empty input box in the same input generation.
@@ -585,7 +592,8 @@ session. It also defines the formats of Facade Code Framework's hooks.
     hand-configured Pi relay joins as a Guest.
   - Oh My Pi can expose a project's `facade` server alongside the run's `facade-managed:facade`
     server. The project reply diagnostic uses the path of a matching Facade entry in the current
-    project's `.cursor/mcp.json`, `mcp.json` or `.mcp.json` and names the managed command.
+    project's `.omp/mcp.json`, `.omp/.mcp.json`, `.cursor/mcp.json`, `mcp.json` or `.mcp.json`
+    and names the managed command.
   - OpenCode's `OPENCODE_CLI_CONFIG_CONTENT` for a managed run sets `tabs.enabled` to `false` so the
     terminal shows the run's own session. It also sets `tabs.mode` to `off` if the inline settings,
     `cli.json`, or the `tui.json` used in its absence has a `tabs.mode` key. The overlay keeps the
@@ -658,11 +666,12 @@ child MCP host.
 A different server using the same name still prevents Facade Code Framework
 from giving the run its tools, and the daemon's log names the file. Devin 3000 keeps its sessions in
 `devin/cli/sessions.db` under its data folder; the catalog reads it there, else `devin/sessions.db`. A child Facade Code Framework agent inherits the original
-configuration root. Oh My Pi takes a local plugin, a settings overlay for the managed tools' approvals,
-and an extension that reports session and turn changes. Oh My Pi announces the servers and tools it
-connects. The overlay and the extension leave Facade Code Framework's own out of those notices, so its conversation
-opens as it does without Facade Code Framework, and a failure to connect still shows. Oh My Pi selects its input layout
-from its settings. Kiro starts as `kiro-cli chat --v3` and reads a projected workspace profile. Its
+configuration root. Oh My Pi takes a local plugin, a settings overlay for the managed tool approvals,
+and an extension that reports session and turn changes. The extension quiets successful connection
+notices for the managed server. OMP keeps its own tool command notifications and shows connection
+failures. The overlay stages long pastes in the editor as attachments and turns off OMP and
+marketplace updates for unattended launches. Oh My Pi selects its input layout from its settings.
+Kiro starts as `kiro-cli chat --v3` and reads a projected workspace profile. Its
 private launcher holds the relay credential. A
 managed profile can be recreated under its saved name when another Facade Code Framework agent resumes that session.
 A native profile selected at launch, in the workspace or user settings, or in a saved session
