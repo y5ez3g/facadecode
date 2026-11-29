@@ -3,7 +3,8 @@
 //! and the rest indented, and is logged so tests can check what arrived.
 //!
 //! Environment: `FAKECLI_LOG` sets the JSON-lines log path; `FAKECLI_SYNC=0` disables synchronized
-//! drawing; `FAKECLI_NAME` sets the header name; `FAKECLI_FDS` names a file to which it writes, at
+//! drawing; `FAKECLI_DRAW_INTERVAL_MS` sets the minimum time between redraws; `FAKECLI_NAME` sets the
+//! header name; `FAKECLI_FDS` names a file to which it writes, at
 //! start, the descriptors above 2 it was given; `FAKECLI_ARGS` names a file to which it writes, at
 //! start, its arguments as a JSON list; `FAKECLI_ENV` names a JSON output file for the variables
 //! listed in `FAKECLI_ENV_KEYS` (comma-separated); `FAKECLI_IGNORE_INPUT=1` makes it read no input, so
@@ -120,6 +121,7 @@ use anyhow::Context;
 use facade_scenarios::{
     Native, Reporter, mcp_command, option_value, save_cursor_session, save_kiro_session,
 };
+use unicode_width::UnicodeWidthChar;
 
 const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
@@ -599,11 +601,21 @@ impl FakeCli {
         }
     }
 
-    /// The plugin in this folder that Antigravity reads.
+    /// Antigravity can receive Facade's private plugin from an additional workspace root.
     fn plugin_file(name: &str) -> Option<serde_json::Value> {
-        let text =
-            std::fs::read_to_string(std::path::Path::new(".agents/plugins/facade").join(name))
-                .ok()?;
+        let words: Vec<_> = std::env::args_os()
+            .skip(1)
+            .take_while(|word| word != "--")
+            .collect();
+        let relative = std::path::Path::new(facade_rules::PLUGIN_FOLDER);
+        let folder = words
+            .windows(2)
+            .rev()
+            .filter(|pair| pair[0] == "--add-dir")
+            .map(|pair| std::path::Path::new(&pair[1]).join(".agents/plugins/facaderun"))
+            .find(|root| root.join("plugin.json").is_file())
+            .unwrap_or_else(|| relative.into());
+        let text = std::fs::read_to_string(folder.join(name)).ok()?;
         serde_json::from_str(&text).ok()
     }
 
@@ -794,7 +806,8 @@ impl FakeCli {
             if self.wrap_transcript {
                 frame.push_str(line);
             } else {
-                frame.push_str(&truncate_chars(line, cols));
+                // The transcript's row budget assumes one terminal row per line.
+                frame.push_str(truncate_columns(line, cols));
             }
             frame.push_str("\r\n");
         }
@@ -1154,6 +1167,17 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
 }
 
+fn truncate_columns(text: &str, columns: usize) -> &str {
+    let mut used = 0;
+    for (index, ch) in text.char_indices() {
+        used += ch.width().unwrap_or(0);
+        if used > columns {
+            return &text[..index];
+        }
+    }
+    text
+}
+
 /// A submitted message with its Unix timestamp in milliseconds.
 fn encode_log_entry(at: u128, text: &str) -> String {
     serde_json::json!({ "at": at as u64, "text": text }).to_string()
@@ -1369,6 +1393,13 @@ fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     if let Some(code) = run_script_beside()? {
         std::process::exit(code);
+    }
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsStr::new("--version")])
+    {
+        println!("2.1.4");
+        return Ok(());
     }
     if std::env::args_os()
         .nth(1)
@@ -1998,6 +2029,8 @@ fn run() -> anyhow::Result<()> {
     } else {
         crossterm::terminal::size().unwrap_or((80, 24))
     };
+    let draw_interval = milliseconds("FAKECLI_DRAW_INTERVAL_MS");
+    let mut draw_at = Instant::now();
     loop {
         let mut dirty = false;
         // Nothing came for a while: an Escape that may begin a paste's start is the key alone, as a
@@ -2172,6 +2205,10 @@ fn run() -> anyhow::Result<()> {
                 .as_ref()
                 .is_some_and(|status| !status.reports.is_empty())
         {
+            if let Some(interval) = draw_interval {
+                std::thread::sleep(draw_at.saturating_duration_since(Instant::now()));
+                draw_at = Instant::now() + interval;
+            }
             app.draw(&mut out);
             if typed {
                 note_key_time("out", 0);
@@ -2329,7 +2366,8 @@ fn note_key_time(what: &str, bytes: usize) {
         .append(true)
         .open(path)
     {
-        let _ = writeln!(log, "{what} {at} {bytes}");
+        // The reader and renderer append independently. Keep each record in one write.
+        let _ = log.write_all(format!("{what} {at} {bytes}\n").as_bytes());
     }
 }
 

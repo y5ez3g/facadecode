@@ -94,11 +94,11 @@ fn refusal_with_addresses(error: &ErrorBody, addresses: &Addresses<'_>) -> Value
             details.remove(field);
         }
         if let Some(message) = &error.data.message_ref {
-            let id = format!("#{}", message.message_id);
+            let id = &message.message_id;
             details.remove("message_ref");
             details.insert(
                 "address".into(),
-                json!(addresses.qualified(&id, &message.machine_id)),
+                json!(addresses.qualified(id, &message.machine_id)),
             );
             details.insert("id".into(), json!(id));
         }
@@ -202,7 +202,7 @@ mod tests {
         assert_eq!(
             refusal["data"],
             json!({
-                "id": "#m7", "address": "#m7@id:00000000000040008000000000000001",
+                "id": "m7", "address": "m7@id:00000000000040008000000000000001",
                 "unavailable": {
                     "execution": "outcome_unknown", "window": "win-3@id:00000000000040008000000000000002",
                 },
@@ -211,6 +211,18 @@ mod tests {
                     {"window": "win-3@id:00000000000040008000000000000002", "state": "outcome_unknown"},
                 ],
             })
+        );
+        let displayed = refusal["data"]["address"].as_str().unwrap();
+        let parsed = facade_base::address::selector::parse_message_address(displayed).unwrap();
+        assert_eq!(parsed.message_id, "m7");
+        assert!(
+            parsed
+                .machine
+                .unwrap()
+                .matches(&facade_base::model::machine::MachineIdentity {
+                    machine_id: here.into(),
+                    name: "another-name".into(),
+                })
         );
 
         let mut error = ErrorBody::new(Reason::Unavailable, "no window took it");

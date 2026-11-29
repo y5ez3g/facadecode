@@ -83,6 +83,10 @@ fn a_start_runs_the_program_the_rule_s_arguments_the_hook_then_the_person_s_word
         plugin: Vec::new(),
         workspace_file: None,
         tools: Tools::NotInjected,
+        tools_config: None,
+        launch_notes: vec!["Added --no-daemon.".into()],
+        launch_warnings: Vec::new(),
+        muse_effort: MuseEffort::Unchanged,
         uses_run_credential: false,
     };
     assert_eq!(launch, launched);
@@ -277,6 +281,7 @@ fn without_yolo(
         on.command[place + 1] = off.command[place + 1].clone();
         on.files = off.files.clone();
     }
+    on.launch_notes.clone_from(&off.launch_notes);
     on
 }
 
@@ -340,6 +345,138 @@ fn person_yolo_adds_each_cli_s_work_arguments_and_settings() {
     }
 }
 
+#[test]
+fn cursor_and_qoder_resumes_use_their_run_update_settings() {
+    let session = "019a2b3c-4d5e-4f60-8172-839405a6b7c8";
+    let qoder_options = words(&[
+        "--settings",
+        r#"{"general":{"enableAutoUpdate":true,"preferredEditor":"vim"}}"#,
+    ]);
+    for unattended in [false, true] {
+        for yolo in [None, Some(Path::new(YOLO_FOLDER))] {
+            let policy = LaunchPolicy {
+                unattended,
+                yolo,
+                ..PERSON
+            };
+            let cursor = resume_managed_launch_command(
+                rule("agent"),
+                session,
+                &[],
+                Some(&report()),
+                None,
+                &BTreeMap::new(),
+                policy,
+            )
+            .unwrap();
+            assert!(
+                cursor
+                    .command
+                    .windows(2)
+                    .any(|pair| pair == ["--resume", session])
+            );
+            assert_eq!(
+                cursor
+                    .command
+                    .iter()
+                    .any(|arg| arg == "--disable-auto-update"),
+                unattended
+            );
+            let qoder = resume_managed_launch_command(
+                rule("qoder"),
+                session,
+                &qoder_options,
+                Some(&report()),
+                None,
+                &BTreeMap::new(),
+                policy,
+            )
+            .unwrap();
+            assert!(
+                qoder
+                    .command
+                    .windows(2)
+                    .any(|pair| pair == ["--resume", session])
+            );
+            let (_, settings) = qoder
+                .files
+                .iter()
+                .find(|(name, _)| name == "settings.json")
+                .unwrap();
+            let settings: Value = serde_json::from_str(settings).unwrap();
+            assert_eq!(settings["general"]["enableAutoUpdate"], !unattended);
+            assert_eq!(settings["general"]["preferredEditor"], "vim");
+        }
+    }
+}
+
+#[test]
+fn start_and_resume_describe_the_native_effects_of_launch_overrides() {
+    let home = crate::test_folder::TestFolder::new("launch-notes-native-effects");
+    let report = SessionReport {
+        cwd: &home,
+        ..report()
+    };
+    let environment = home_environment(&home, &[]);
+    for (origin, unattended, yolo) in [
+        (LaunchOrigin::Person, false, Some(&*home)),
+        (LaunchOrigin::Person, true, None),
+        (LaunchOrigin::Person, true, Some(&*home)),
+        (LaunchOrigin::Agent, true, Some(&*home)),
+    ] {
+        let policy = LaunchPolicy {
+            origin,
+            unattended,
+            yolo,
+        };
+        for (cli, fragment, expected) in [
+            (
+                "agent",
+                ".workspace-trusted marker in its data directory",
+                unattended && yolo.is_some(),
+            ),
+            (
+                "pi",
+                "Pi may still check configured extension packages for updates",
+                unattended,
+            ),
+            (
+                "omp",
+                "apply them when marketplace.autoUpdate is auto",
+                unattended,
+            ),
+            ("kiro-cli", "migrate existing V2 agent profiles", true),
+        ] {
+            let rule = rule(cli);
+            let started =
+                start_managed_launch_command(rule, &[], Some(&report), None, &environment, policy);
+            let resumed = resume_managed_launch_command(
+                rule,
+                "019a2b3c-4d5e-4f60-8172-839405a6b7c8",
+                &[],
+                Some(&report),
+                None,
+                &environment,
+                policy,
+            )
+            .unwrap();
+            for launch in [started, resumed] {
+                let count = launch
+                    .launch_notes
+                    .iter()
+                    .filter(|line| line.contains(fragment))
+                    .count();
+                assert_eq!(
+                    count,
+                    usize::from(expected),
+                    "{cli}: {:?}",
+                    launch.launch_notes
+                );
+            }
+        }
+    }
+}
+
 /// YOLO's run settings join the person's own: Claude Code's `--settings` of theirs keeps its
 /// sandbox's other settings, its own turned off, and Antigravity's trusted folders are theirs,
 /// from their settings file, and the launch's, with its terminal sandbox off where they turned
@@ -359,6 +496,7 @@ fn yolo_s_run_settings_join_the_person_s_own() {
         &BTreeMap::new(),
         LaunchPolicy {
             origin: LaunchOrigin::Agent,
+            unattended: true,
             yolo: Some(folder),
         },
     );
@@ -388,6 +526,7 @@ fn yolo_s_run_settings_join_the_person_s_own() {
         &home_environment(&home, &[]),
         LaunchPolicy {
             origin: LaunchOrigin::Agent,
+            unattended: true,
             yolo: Some(folder),
         },
     );

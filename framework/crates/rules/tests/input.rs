@@ -13,11 +13,11 @@ use facade_base::model::{
     terminal::{HiddenRows, InputState},
 };
 use facade_rules::{
-    PasteDrawing, Pattern, ProbeVerdict, find, is_own_draft, read_box, read_box_for_screen,
-    read_box_for_typing, read_draft, read_input, restored, shows_paste_end, space_taken,
-    verdict_of,
+    InputRule, PasteDisclosure, PasteDrawing, Pattern, ProbeVerdict, find, is_full_draft,
+    is_own_draft, read_box, read_box_for_screen, read_box_for_typing, read_draft, read_input,
+    restored, shows_paste_end, space_taken, verdict_of,
 };
-use facade_screen::{ScreenView, VisibleCell};
+use facade_screen::{Screen, ScreenView, VisibleCell};
 use recorded::view_of;
 
 fn recorded(cli: &str) -> Vec<serde_json::Value> {
@@ -81,13 +81,281 @@ fn claude_screens_read_as_recorded() {
 }
 
 #[test]
+fn native_login_menus_report_what_the_cli_is_waiting_for() {
+    for (cli, screen_text) in [
+        (
+            "codex",
+            concat!(
+                "  1. Sign in with ChatGPT\r\n> 2. Sign in with Device Code\r\n",
+                "  3. Sign in another way\r\n\r\n  Press enter to continue",
+            ),
+        ),
+        (
+            "codex",
+            "  Finish signing in via your browser\r\n\r\n  Press esc to cancel",
+        ),
+        (
+            "devin",
+            " How would you like to log in?\r\n\r\n ❭ 1 Log in with browser",
+        ),
+    ] {
+        let rule = find(cli).unwrap().unwrap();
+        let mut screen = Screen::new(80, 24, 0);
+        screen.feed(screen_text.as_bytes());
+        let login = read_box(&rule.input, &screen.view());
+        assert_eq!(login.info.state, InputState::Interaction, "{cli}");
+        assert_eq!(login.wait_kind, Some(WaitKind::Auth), "{cli}");
+
+        screen.feed(b"\x1b[2J\x1b[H");
+        screen.feed(screen_text.lines().next().unwrap().as_bytes());
+        let fragment = read_box(&rule.input, &screen.view());
+        assert_eq!(fragment.wait_kind, None, "{cli}");
+    }
+}
+
+#[test]
+fn codex_reads_browser_sign_in_when_its_url_wraps_through_the_screen() {
+    let rule = find("codex").unwrap().unwrap();
+    let mut screen = Screen::new(44, 24, 0);
+    screen.feed(
+        concat!(
+            "  Finish signing in via your browser\r\n\r\n",
+            "  If the link doesn't open automatically,\r\npress l to copy it:\r\n\r\n",
+        )
+        .as_bytes(),
+    );
+    // At this width the URL is drawn on separate rows above the cancellation footer.
+    for _ in 0..11 {
+        screen.feed(b"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n");
+    }
+    screen.feed(
+        concat!(
+            "\r\n  On a remote or headless machine? Press esc\r\n",
+            "and choose Sign in with Device Code.\r\n\r\n",
+        )
+        .as_bytes(),
+    );
+    let missing_footer = read_box(&rule.input, &screen.view());
+    assert_eq!(missing_footer.wait_kind, None);
+
+    screen.feed(b"  Press esc to cancel");
+    let login = read_box(&rule.input, &screen.view());
+    assert_eq!(login.info.state, InputState::Interaction);
+    assert_eq!(login.wait_kind, Some(WaitKind::Auth));
+
+    screen.feed(b"\x1b[2J\x1b[H  Press esc to cancel");
+    let missing_title = read_box(&rule.input, &screen.view());
+    assert_eq!(missing_title.wait_kind, None);
+}
+
+#[test]
+fn claude_reads_select_model_with_its_session_footer() {
+    let input = &find("claude").unwrap().unwrap().input;
+    let options = concat!(
+        "\x1b[?25l  Select model\r\n",
+        "  Your pick is the default for new sessions. For other models, use --model.\r\n\r\n",
+        "    1.  Default (recommended)\r\n    2.  Opus 5.5\r\n    3.  Fable 5.2\r\n",
+        "    4.  Sonnet 5.5\r\n  ❯ 5.  Haiku 5.5 ✔\r\n    ↓ 1 more\r\n\r\n",
+        "  ○ Low effort ←/→ to adjust\r\n\r\n  Use /fast to turn on fast mode (Opus 5.5).\r\n\r\n",
+    );
+    let mut screen = facade_screen::Screen::new(120, 30, 0);
+    screen.feed(options.as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+    screen.feed("  s to use this session only · Enter to save · Esc to cancel".as_bytes());
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
+
+    let border = "─".repeat(120);
+    screen.feed(
+        format!("\x1b[2J\x1b[H{border}\r\n❯\u{00a0}\r\n{border}\x1b[2;3H\x1b[?25h").as_bytes(),
+    );
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+}
+
+#[test]
 fn codex_screens_read_as_recorded() {
     reads_as_recorded("codex");
 }
 
 #[test]
+fn a_scrolled_prompt_reads_the_caret_on_a_blank_final_row() {
+    let rule = find("codex").unwrap().unwrap();
+    let mut screen = Screen::new(120, 30, 0);
+    screen.feed(
+        concat!(
+            "\x1b[1;1H• Working (esc to interrupt)",
+            "\x1b[3;1H• Queued follow-up inputs",
+            "\x1b[4;1H  ↳ an earlier message",
+            "\x1b[12;1H› visible draft",
+            "\x1b[12;120H\x1b[2m↑\x1b[0m",
+            "\x1b[28;1H  end of the pasted report"
+        )
+        .as_bytes(),
+    );
+    for row in [29, 30] {
+        screen.feed(format!("\x1b[{row};3H").as_bytes());
+        let read = read_box(&rule.input, &screen.view());
+        assert_eq!(read.info.state, InputState::Draft, "{}", read.info.evidence);
+        assert_eq!(read.draft_hidden(), Some(HiddenRows { above: 1, below: 0 }));
+        assert!(is_own_draft(
+            &rule.paste,
+            read.draft.as_deref().unwrap(),
+            "hidden beginning\nvisible draft\nend of the pasted report ",
+            read.draft_hidden(),
+        ));
+    }
+
+    screen.feed(b"\x1b[29;1H");
+    assert_eq!(
+        read_input(&rule.input, &screen.view()).state,
+        InputState::Unknown
+    );
+}
+
+#[test]
+fn copilot_model_selection_uses_the_session_heading_and_footer() {
+    let input = &find("copilot").unwrap().unwrap().input;
+    let mut screen = facade_screen::Screen::new(120, 30, 0);
+    screen.feed(b"\x1b[?25l\x1b[15;1H Session only. Copilot Fusion chooses a model;");
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+    screen.feed("\x1b[30;1H ctrl+x → m manage · enter to select · esc to cancel".as_bytes());
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
+}
+
+#[test]
+fn copilot_reads_working_editor_footers_with_scaled_sizes_or_executing() {
+    let input = &find("copilot").unwrap().unwrap().input;
+    let border = "─".repeat(120);
+    let read = |footer: &str, draft: &str| {
+        let mut screen = Screen::new(120, 24, 0);
+        screen.feed(format!("{border}\r\n❯ {draft}\r\n{border}\r\n{footer}\x1b[2;3H").as_bytes());
+        read_input(input, &screen.view()).state
+    };
+
+    for footer in [
+        " ● Working ctrl+c interrupt",
+        " ○ Working · 170 B ctrl+c interrupt",
+        " ◉ Working · 1.3 KiB ctrl+c interrupt                   Copilot Fusion",
+        " ● Working · 1.5 MiB ctrl+c interrupt",
+        " ○ Executing ctrl+c interrupt",
+        " ◉ Executing · 2 KiB ctrl+c interrupt",
+    ] {
+        assert_eq!(read(footer, ""), InputState::Usable, "{footer}");
+        assert_eq!(read(footer, "my draft"), InputState::Draft, "{footer}");
+    }
+    for footer in [
+        " ● Waiting ctrl+c interrupt",
+        " ● Cancelling",
+        " ● Working · 1.3 KiB",
+        " ● Working · 1.3 things ctrl+c interrupt",
+        " ● Working · 1.3 KiB ctrl+c interrupt · Shell",
+    ] {
+        assert_eq!(read(footer, ""), InputState::Unknown, "{footer}");
+    }
+}
+
+#[test]
+fn devin_model_selection_uses_the_search_prompt_and_confirmation_footer() {
+    let input = &find("devin").unwrap().unwrap().input;
+    let mut screen = facade_screen::Screen::new(120, 30, 0);
+    screen.feed(b"\x1b[10;1H/ Type to search\x1b[10;3H");
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+    screen.feed(
+        "\x1b[30;1H↑↓ select · opt+p pin · ↵ confirm · opt+↵ this session only · esc cancel\x1b[10;3H"
+            .as_bytes(),
+    );
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
+}
+
+#[test]
+fn cursor_model_selection_takes_input_below_its_visible_prompt() {
+    let input = &find("agent").unwrap().unwrap().input;
+    let mut screen = facade_screen::Screen::new(120, 30, 0);
+    let prompt = "  → \x1b[7m \x1b[27;2mPlan, search, build anything\x1b[0m";
+    let panel = concat!(
+        " Available models                     Max mode: OFF\r\n\r\n Filter:\r\n\r\n",
+        "    Grok 4.7\r\n    Grok 4.6\r\n →  Composer 2.5             (Tab to modify)\r\n",
+        "    Grok 4.5\r\n\r\n",
+        " Type to filter • Enter to select • Tab to edit",
+    );
+    screen.feed(format!("\x1b[?25l{prompt}").as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+    screen.feed(format!("\x1b[4;1H{panel}").as_bytes());
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
+
+    screen.feed(format!("\x1b[2J\x1b[H{panel}\x1b[15;1H{prompt}").as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+}
+
+#[test]
+fn cursor_reads_the_dim_working_placeholder_but_keeps_a_draft() {
+    let input = &find("agent").unwrap().unwrap().input;
+    let mut screen = Screen::new(120, 30, 0);
+    let hint = "    ctrl+c to stop";
+    screen.feed(format!("  → \x1b[7mA\x1b[27;2mdd a follow-up{hint}\x1b[0m\x1b[?25l").as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+
+    screen.feed(format!("\r\x1b[2K  → \x1b[7mA\x1b[27mdd a follow-up{hint}").as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Draft);
+}
+
+#[test]
+fn oh_my_pi_model_selection_uses_the_box_heading_and_keys() {
+    let input = &find("omp").unwrap().unwrap().input;
+    let mut screen = facade_screen::Screen::new(120, 30, 0);
+    screen.feed(
+        "\x1b[?25l╭─ Models ─────────┬───────────────────────────────────────────────────────╮"
+            .as_bytes(),
+    );
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+    screen.feed(
+        "\x1b[29;1H│ ⏎/→ models · ↑/↓ providers · type to search · ⌥←/⌥→ kind · ⎋ close  │"
+            .as_bytes(),
+    );
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
+}
+
+#[test]
 fn agy_screens_read_as_recorded() {
     reads_as_recorded("agy");
+}
+
+#[test]
+fn antigravity_reads_switch_model_with_its_keyboard_footer() {
+    let input = &find("agy").unwrap().unwrap().input;
+    let options = concat!(
+        "\x1b[?25lSwitch Model\r\n\r\n",
+        "  Search:  \r\n          ────────────────────\r\n\r\n",
+        "  Gemini 4 Neon\r\n  Gemini 4 Carbon\r\n  Gemini 4 Argon\r\n",
+        "> Gemini 4 Hydrogen     (current)\r\n  Orchestrator\r\n",
+        "  Gemini 3.8 Flash\r\n  Claude Opus 5.5\r\n",
+        "  Claude Sonnet 5.5\r\n  GPT-OSS 120B (Medium)\r\n\r\n",
+        "  Effort  ◂      ◉──────────○──────────○──────────○      ▸\r\n",
+        "                low      medium      high       xhigh\r\n",
+        "            Faster responses, lighter reasoning — great for simpler tasks\r\n\r\n",
+    );
+    let mut screen = facade_screen::Screen::new(120, 30, 0);
+    screen.feed(options.as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+    screen.feed("Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back".as_bytes());
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
 }
 
 /// Antigravity's command list under a draft that starts with `/` is no question of the CLI's, also
@@ -133,6 +401,28 @@ fn muse_screens_read_as_recorded() {
 }
 
 #[test]
+fn muse_reads_choose_model_until_the_composer_returns() {
+    let input = &find("muse").unwrap().unwrap().input;
+    let options = concat!(
+        "\x1b[?25l  Choose model\r\n\r\n",
+        "  muse-wonder-1.0\r\n⟩ muse-ember-1.0\r\n",
+        "  muse-spark-1.3\r\n  muse-spark-1.2\r\n\r\n",
+    );
+    let mut screen = facade_screen::Screen::new(80, 24, 0);
+    screen.feed(options.as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+    screen.feed("  ↑↓ move · enter confirm · esc go back".as_bytes());
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
+
+    let border = "─".repeat(80);
+    screen.feed(format!("\x1b[2J\x1b[H{border}\r\n❯ \r\n{border}\x1b[2;3H\x1b[?25h").as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+}
+
+#[test]
 fn opencode_screens_read_as_recorded() {
     reads_as_recorded("opencode");
 }
@@ -140,6 +430,119 @@ fn opencode_screens_read_as_recorded() {
 #[test]
 fn pi_screens_read_as_recorded() {
     reads_as_recorded("pi");
+}
+
+fn pi_provisioning_view(cols: u16, notices: &[&str]) -> ScreenView {
+    let mut screen = Screen::new(cols, 24, 0);
+    for notice in notices {
+        screen.feed(format!(" \x1b[2m{notice}\x1b[0m\r\n").as_bytes());
+    }
+    let border = "─".repeat(usize::from(cols));
+    screen.feed(
+        format!("\x1b[?25l\x1b[20;1H{border}\r\n\x1b[7m \x1b[0m\r\n{border}\x1b[21;1H").as_bytes(),
+    );
+    screen.view()
+}
+
+#[test]
+fn pi_reads_tool_installation_notices_at_every_wrap_position() {
+    let rule = find("pi").unwrap().unwrap();
+    let downloading = "fd not found. Downloading...";
+    let installed = "fd installed to /private/tmp/pi-native-tools/bin/fd";
+    for split in 1..installed.len() {
+        let (first, rest) = installed.split_at(split);
+        let notices = [downloading, first.trim_end(), rest.trim_start()];
+        let view = pi_provisioning_view(60, &notices);
+        let read = read_input(&rule.input, &view);
+        assert_eq!(read.state, InputState::Usable, "{notices:?}: {read:?}");
+    }
+
+    let view = pi_provisioning_view(12, &[downloading, installed]);
+    assert!(view.continues.iter().any(|&continues| continues));
+    assert_eq!(read_input(&rule.input, &view).state, InputState::Usable);
+}
+
+#[test]
+fn pi_keeps_each_tool_pending_until_its_latest_wrapped_notice_finishes() {
+    let rule = find("pi").unwrap().unwrap();
+    let mut notices = vec![
+        "fd not found. Downloading...",
+        "ripgrep not found. Down",
+        "loading...",
+        "fd installed to",
+        "/private/tmp/pi-native-tools/bin/fd",
+    ];
+    let pending = read_input(&rule.input, &pi_provisioning_view(80, &notices));
+    assert_eq!(pending.state, InputState::Unknown);
+    assert!(pending.evidence.contains("still provisioning tools"));
+
+    notices.extend([
+        "\x1b[22mWarning: Failed to down",
+        "\x1b[22mload ripgrep: unavailable",
+    ]);
+    let ready = read_input(&rule.input, &pi_provisioning_view(80, &notices));
+    assert_eq!(ready.state, InputState::Usable, "{ready:?}");
+
+    notices.extend(["fd not found. Downloading...", "fd installed to"]);
+    let pending = read_input(&rule.input, &pi_provisioning_view(120, &notices));
+    assert_eq!(pending.state, InputState::Unknown);
+    assert!(pending.evidence.contains("still provisioning tools"));
+}
+
+#[test]
+fn pi_requires_a_matching_continuation_for_a_wrapped_installation_path() {
+    let rule = find("pi").unwrap().unwrap();
+    let downloading = "fd not found. Downloading...";
+    for (continuation, expected) in [
+        ("/private/tmp/qa/bin/fd", InputState::Usable),
+        ("C:\\private\\qa\\bin\\fd.exe", InputState::Usable),
+        ("private/bin/fd", InputState::Usable),
+        ("relative project/bin/fd", InputState::Usable),
+        (
+            "ripgrep installed to /private/tmp/qa/bin/rg",
+            InputState::Unknown,
+        ),
+        ("/private/tmp/qa/bin/rg", InputState::Unknown),
+        ("Unrelated setup is complete", InputState::Unknown),
+        ("I/O state was reported", InputState::Unknown),
+        ("https://example.invalid/path/bin/fd", InputState::Unknown),
+        ("C: a note about the drive", InputState::Unknown),
+        (" /private/tmp/qa/bin/fd", InputState::Unknown),
+        ("\x1b[34m/private/tmp/qa/bin/fd", InputState::Unknown),
+    ] {
+        let notices = [downloading, "fd installed to", continuation];
+        let read = read_input(&rule.input, &pi_provisioning_view(60, &notices));
+        assert_eq!(read.state, expected, "{continuation:?}: {read:?}");
+    }
+
+    for [first, second, third, fourth] in [
+        ["fd instal", "led to /private/tmp/b", "in/f", "d"],
+        ["fd installed", "to C:\\private\\b", "in\\fd.e", "xe"],
+        ["fd installed", "to relative project/", "bi", "n/fd"],
+    ] {
+        let notices = [downloading, first, second, third, fourth];
+        let read = read_input(&rule.input, &pi_provisioning_view(60, &notices));
+        assert_eq!(read.state, InputState::Usable, "{notices:?}: {read:?}");
+    }
+
+    for complete in [
+        "\x1b[22mfd installed to /private/tmp/qa/bin/fd",
+        "\x1b[22mWarning: Failed to download fd: unavailable",
+    ] {
+        let read = read_input(
+            &rule.input,
+            &pi_provisioning_view(80, &[downloading, complete]),
+        );
+        assert_eq!(read.state, InputState::Usable, "{read:?}");
+    }
+
+    for (cols, notices) in [
+        (12, vec!["fd not foun\x1b[22md. Downloading..."]),
+        (60, vec!["\x1b[31mfd not found. Down", "\x1b[34mloading..."]),
+    ] {
+        let read = read_input(&rule.input, &pi_provisioning_view(cols, &notices));
+        assert_eq!(read.state, InputState::Usable, "{read:?}");
+    }
 }
 
 /// The screen `label` recorded from `cli`.
@@ -325,6 +728,26 @@ fn qoder_waits_for_its_resumed_composer() {
 }
 
 #[test]
+fn devin_reads_its_startup_theme_question_with_the_confirmation_footer() {
+    let input = &find("devin").unwrap().unwrap().input;
+    let question = concat!(
+        "\x1b[?25l Detected dark theme but configured for light. Switch?\r\n\r\n",
+        " ❭ 1 Yes, switch theme\r\n",
+        "   2 No, keep current\r\n",
+        "   3 Yes, always auto-detect\r\n",
+        "   4 No, don't ask again\r\n\r\n",
+    );
+    let mut screen = facade_screen::Screen::new(120, 24, 0);
+    screen.feed(question.as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+    screen.feed(" ↑↓ select · ↵ confirm".as_bytes());
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
+}
+
+#[test]
 fn qoder_reads_either_terminal_setup_choice_as_interaction() {
     let rule = find("qoder").unwrap().unwrap();
     let screens: [serde_json::Value; 2] = recorded("qoder-startup").try_into().unwrap();
@@ -406,6 +829,36 @@ fn kiro_offers_tab_only_on_the_captured_collapse_cue() {
 }
 
 #[test]
+fn kiro_reads_the_whole_revealed_draft_when_its_prompt_scrolls_off() {
+    let rule = find("kiro-cli").unwrap().unwrap();
+    let mut screen = Screen::new(60, 5, 100);
+    screen.feed(
+        "\x1b[?25lPrevious output\x1b[4;1H› \x1b[38;5;245m 6 lines ▸ \x1b[0m\x1b[7m \x1b[0m\x1b[38;5;245m Press Tab to expand\x1b[0m"
+            .as_bytes(),
+    );
+    let collapsed = read_box_for_screen(&rule.input, &screen, false);
+    assert!(rule.paste.shows_tab_to_expand(&collapsed), "{collapsed:?}");
+    let original = "first\nsecond\nthird\nfourth\nfifth\nlast 你好";
+    let disclosure = PasteDisclosure::at(&screen, &collapsed, original.len()).unwrap();
+    let draft = original.replace('\n', "\r\n  ");
+    screen.feed(format!("\r\x1b[2K› {draft}\x1b[7m \x1b[0m").as_bytes());
+    let visible = read_box_for_screen(&rule.input, &screen, false);
+    assert!(visible.is_unread(), "{visible:?}");
+    let (reading, row) = disclosure.read(&rule.input, &screen).unwrap();
+    assert_eq!(row, 4);
+    assert!(is_full_draft(
+        reading.draft.as_deref().unwrap(),
+        original,
+        reading.draft_hidden(),
+    ));
+    assert!(!is_full_draft(
+        reading.draft.as_deref().unwrap(),
+        &original.replacen("first", "different", 1),
+        reading.draft_hidden(),
+    ));
+}
+
+#[test]
 fn kiro_recognizes_the_trust_warning_when_its_heading_scrolls_out() {
     let rule = find("kiro-cli").unwrap().unwrap();
     let question = rule.yolo.question.as_ref().unwrap();
@@ -439,17 +892,50 @@ fn kiro_reads_workspace_trust_without_its_heading() {
 }
 
 #[test]
-fn kiro_waits_for_the_ready_prompt_after_working() {
+fn kiro_can_probe_its_working_composer() {
     let rule = find("kiro-cli").unwrap().unwrap();
     let working = kiro_screen("work-hint");
     let ready = kiro_screen("ready-after-work");
     for untouched in [false, true] {
         let waiting = read_box_for_typing(&rule.input, &working, untouched);
         assert_eq!(waiting.info.state, InputState::Unknown);
-        assert!(!waiting.unsure && waiting.line.is_none(), "{waiting:?}");
+        assert!(waiting.unsure && waiting.line.is_some(), "{waiting:?}");
+        assert!(rule.input.shows_submission_hint(&waiting));
 
         let ready = read_box_for_typing(&rule.input, &ready, untouched);
         assert!(ready.unsure && ready.line.is_some(), "{ready:?}");
+        assert!(!rule.input.shows_submission_hint(&ready));
+    }
+
+    let mut draft = working;
+    for cell in &mut draft.rows[draft.cursor.1] {
+        cell.colored = false;
+    }
+    let draft = read_box(&rule.input, &draft);
+    assert_eq!(draft.info.state, InputState::Draft);
+    assert!(!rule.input.shows_submission_hint(&draft));
+}
+
+#[test]
+fn devin_only_accepts_the_colored_working_hint_for_submission() {
+    let rule = find("devin").unwrap().unwrap();
+    let border = "─".repeat(60);
+    for (input, confirms) in [
+        (
+            "\x1b[38;2;107;107;107mGuide Devin while it works\x1b[0m",
+            true,
+        ),
+        ("Guide Devin while it works", false),
+        (
+            "\x1b[38;2;107;107;107mAsk Devin to build features\x1b[0m",
+            false,
+        ),
+    ] {
+        let mut screen = Screen::new(60, 10, 0);
+        screen.feed(format!("{border}\r\n❭ {input}\r\n{border}\x1b[2;3H").as_bytes());
+        let reading = read_box_for_typing(&rule.input, &screen.view(), true);
+        assert_eq!(reading.info.state, InputState::Unknown, "{reading:?}");
+        assert_eq!(rule.input.shows_submission_hint(&reading), confirms);
     }
 }
 
@@ -1096,10 +1582,9 @@ fn only_one_drawn_cursor_in_cursor_s_input_reads_it() {
     );
 }
 
-/// A visible terminal cursor in Cursor's input reads it as before, and another CLI's prompt row
-/// takes no drawn cursor.
+/// Only an opted-in rule with a hidden terminal cursor uses the drawn cursor.
 #[test]
-fn a_drawn_cursor_counts_only_for_cursor_behind_a_hidden_terminal_cursor() {
+fn a_drawn_cursor_requires_an_opted_in_rule_with_a_hidden_terminal_cursor() {
     let cursor = &find("agent").unwrap().unwrap().input;
     let mut visible = cursor_screen("empty");
     visible.cursor_visible = true;
@@ -1111,7 +1596,12 @@ fn a_drawn_cursor_counts_only_for_cursor_behind_a_hidden_terminal_cursor() {
     visible.cursor = (4, 9);
     assert_eq!(read_input(cursor, &visible).state, InputState::Usable);
 
-    let kiro = &find("kiro-cli").unwrap().unwrap().input;
+    let rule: InputRule = serde_json::from_value(serde_json::json!({
+        "mechanism": "prompt_row",
+        "prompt": "› ",
+        "placeholder": "^Type here$"
+    }))
+    .unwrap();
     let mut other = cursor_screen("typed");
     mark(&mut other, 9, 2..3, |cell| {
         *cell = VisibleCell::new(
@@ -1123,7 +1613,7 @@ fn a_drawn_cursor_counts_only_for_cursor_behind_a_hidden_terminal_cursor() {
             cell.colored,
         );
     });
-    assert_eq!(read_input(kiro, &other).state, InputState::Unknown);
+    assert_eq!(read_input(&rule, &other).state, InputState::Unknown);
 }
 
 #[test]

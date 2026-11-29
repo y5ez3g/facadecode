@@ -63,13 +63,13 @@ Facade Code
   30-second wait or Error state and tells the live creator. A replacement daemon starts a fresh interval.
   The creator also receives an immediate notice when the agent ends without that creator stopping it.
 - **YOLO controls native work prompts.** Facade handles the prompts it causes in either mode. YOLO bypasses
-  native work approvals where supported, and clears supported startup prompts for agent starts. Person starts
-  keep the CLI's native startup prompts.
-- **The initiating operation determines the start policy.** Only MCP `start_agent` is an agent start. Shell,
-  VS Code and resume use person policy, including Shell commands typed by agents. Agent starts disable native
-  automatic updates and person starts honor the CLI's update settings.
-- **A Facade home is one installation.** Its programs, data and services belong to that home. Select a home with
-  `FACADE_HOME` and manage its installation independently.
+  native work approvals where supported and clears supported startup trust prompts on unattended launches.
+- **The initiating operation determines the start policy.** MCP `start_agent` and Shell `start -d` and
+  `resume -d` run unattended. Facade disables updates for these launches where the CLI offers a per-run
+  control. Foreground Shell and VS Code leave startup trust prompts and updates to the CLI. MCP
+  `start_agent` has agent origin. Shell and VS Code have person origin, including Shell commands typed by agents.
+- **A Facade home is one installation.** Its programs, data and services belong to that home. Its installed
+  Shell and relay select that home by default. Set `FACADE_HOME` to select a different home.
 - **Newer builds replace older builds.** Compare the numeric version first, then the source commit time.
   Equal ranks keep the selected build. Install, upgrade, VS Code and SSH share this order. When the remote
   home ranks higher, SSH reports that the local installation needs an upgrade.
@@ -200,21 +200,16 @@ a private identity, and a user-configured entry can also be identified by its se
 started by an agent, such as a `claude -p` process with its own session, joins as a Guest. The first tool call
 fixes the identity for the connection. A Guest can be listed and receive messages from that point.
 
-A Guest that needs an answer can ask `send_message` to wait for the first linked reply.
+A Guest sends a message with `send_message`, then reads replies and notices with `read_messages`.
 
 ```json
-{
-  "to": "a3@laptop",
-  "text": "Run the checks and reply to this message.",
-  "wait_for": "result",
-  "timeout_seconds": 30
-}
+{"to":"a3@laptop","text":"Run the checks and reply to this message."}
 ```
 
-After `reply_timeout`, use the original full `data.id` as `read_messages.reply_to` with a positive `timeout_seconds`.
-Each wait has its own budget of at most 30 seconds. The Guest keeps its connection open and takes incoming messages
-within their delivery deadline. Managed agents normally receive replies in their terminals. A Guest leaves the roster
-on disconnect and has no session to resume.
+Call `read_messages` with `{"timeout_seconds":30}` and repeat it while replies are outstanding. To read a specific
+linked reply, pass the original `data.id` or its number on your machine as `reply_to`. The Guest keeps its connection
+open and takes incoming messages within their delivery deadline. Managed agents normally receive replies in their terminals. A Guest leaves
+the roster on disconnect and has no session to resume.
 
 ## Running agents
 
@@ -296,16 +291,16 @@ creator a 🔔. A startup blockage and its first prompt failure share that notic
   `<repo>.worktrees/<branch>`. A branch that already exists causes a refusal. Use `git worktree remove`
   to remove a worktree.
 - **CLIs.** The built-in entries are Claude Code (`claude`), Codex (`codex`), Antigravity (`agy`), Muse Code
-  (`muse`), OpenCode (`opencode`), Pi (`pi`), Devin (`devin`), Cursor (`agent`), Kiro (`kiro-cli`), Qoder
-  (`qoder`), Oh My Pi (`omp`) and GitHub Copilot CLI (`copilot`). The target machine's settings can add entries
+  (`muse`), OpenCode 2.x or later (`opencode`), Pi (`pi`), Devin (`devin`), Cursor (`agent`), Kiro (`kiro-cli`),
+  Qoder (`qoder`), Oh My Pi (`omp`) and GitHub Copilot CLI (`copilot`). The target machine's settings can add entries
   for these and custom programs. A missing CLI name or unavailable entry produces an error with the available
   entries when applicable. The selected machine must have the program installed.
 - **Environment.** A local run uses the initiating Shell, VS Code, agent or Guest relay environment. A remote
   run uses the target login environment.
 - **Models, effort and prompts.** Pass supported native options after the CLI name. The target machine's
   settings can supply defaults. A managed resume reuses the recorded launch choices.
-- **Folder trust and setup.** Person starts and resumes keep the CLI's initial trust and risk prompts.
-  An MCP start with YOLO on at the target home uses that CLI's supported startup trust and notice settings.
+- **Folder trust and setup.** Foreground Shell and VS Code keep the CLI's startup trust prompts.
+  Unattended launches use the CLI's supported startup trust controls when YOLO is on at the target home.
   Facade configures its MCP tools and hooks per run, including their own approvals. The CLI handles login.
 - **Ending and resuming.** A CLI exit, crash or machine reboot ends the run. Use `resume` to continue it.
   VS Code can resume pinned agents when their workspace reopens.
@@ -325,8 +320,8 @@ for the full rules.
 
 | CLI | Facade behavior |
 | --- | --- |
-| Claude Code | A person who starts the CLI answers its native folder trust question. For an agent-initiated start with YOLO on, Facade verifies the question and the selected trust option before confirming. |
-| Antigravity | Facade makes a project plugin available under `.agents/plugins/facade/` while needed. A second Antigravity process that reads the same run configuration can be identified as that run. On startup Facade checks that the `facade` MCP tools are ready before delivering a first prompt. |
+| Claude Code | Facade verifies the native folder trust question and the selected trust option before confirming on an unattended launch with YOLO on. In an attended launch, the person answers the question. |
+| Antigravity | Facade makes a project plugin available under `.agents/plugins/facade/` while needed. If another Facade installation already has its plugin there, this run loads its own plugin from an additional private workspace root and keeps the original project files. A second Antigravity process that reads the same run configuration can be identified as that run. On startup Facade checks that the `facade` MCP tools are ready before delivering a first prompt. |
 | Muse | When the CLI uses an existing `facade` MCP entry in place of the managed entry, Facade resolves identity from the CLI session. |
 | Pi | The managed entry carries the run identity because Pi does not pass a session ID to the MCP server. A manually configured Pi MCP entry joins as a Guest. |
 | OpenCode | Choose model and effort in OpenCode. Facade rejects its model and effort overrides for this entry. OpenCode subprocesses that inherit the per-run MCP environment can be identified as that run. |
@@ -352,7 +347,7 @@ from the receipt into `read_messages`.
 
 | Recipient | Delivery |
 | --- | --- |
-| Managed agent | Facade waits for an empty input box, pastes the text and submits it. Codex queues the message with Tab while Working. The receipt confirms delivery after the submit key reaches the terminal. |
+| Managed agent | Facade waits for an available, empty input box, checks its pasted draft, and submits it with Enter, including during Working. The receipt confirms delivery after a fresh frame shows that the CLI has taken the message. |
 | Guest | The Guest takes the message from its inbox with `read_messages`. The read confirms delivery. |
 | Ended agent | Facade reports that the agent has stopped. |
 | Agent outside the caller's reach | Facade reports a permissions error and withholds the target's identity. |
@@ -364,14 +359,14 @@ Check the recipient's screen before retrying partial or unconfirmed input.
 ```text
 📨 Message m42 from ada (a3@laptop)
 📨 Message m43 from command line
-📨 Message m44 from command line (#c44@devbox)
+📨 Message m44 from command line (c44@devbox)
 📨 Message m45 from eve (a9@devbox) · in reply to m17
 📨 Message m46 from eve (a9@devbox) · in reply to m17@devbox
 ```
 
 Managed agents normally send without waiting. Replies arrive in their terminals and failed background deliveries
-show as 🔔. A startup problem and an undelivered first message share one notice. After startup, the watchdog
-reports a sustained wait, a sustained error or an unexpected end to the live agent creator. For a waiting agent,
+show as `🔔 Facade (cannot reply)`. A startup problem and an undelivered first message share one notice. After startup,
+the watchdog reports a sustained wait, a sustained error or an unexpected end to the live agent creator. For a waiting agent,
 read its screen and respond with keys or text. For an ended agent, the notice gives the exit facts and whether its
 saved session can be resumed. A Guest creator takes notices from its inbox.
 
@@ -461,7 +456,7 @@ Agents and external applications use these eight tools through `facade-mcp`.
 | `list_agents` | Lists running managed agents, connected Guests and available CLI names on reachable machines. |
 | `start_agent` | Starts a managed agent. Use `machine` to choose a machine and `folder` to choose the working folder. |
 | `stop_agent` | Stops one managed agent. Its helpers keep running. |
-| `send_message` | Saves a message and returns its full address. Set `wait_for` and a positive `timeout_seconds` to wait for delivery or a linked reply. |
+| `send_message` | Saves a message and returns its full address. The recipient's reply is a separate message. |
 | `read_messages` | Reads the caller's inbox. Set a positive `timeout_seconds` to wait up to 30 seconds, optionally for one `reply_to`. |
 | `read_screen` | Reads screen text from a managed agent. |
 | `type_text` | Types text in a running managed agent's terminal. |
@@ -511,7 +506,7 @@ The [VS Code product guide](extension/PRODUCT.md) explains the editor entry in m
 3. **Have agents work together.** Ada can use MCP to start two helpers. Their cards appear in the workspace
    that remembers Ada. The helpers reply using `reply_to`, and Ada can read their screens.
 4. **Join from an external app.** Register `facade-mcp` in Cursor. With YOLO on, the Guest can send Ada a
-   message with `wait_for: "result"` and a positive `timeout_seconds`. If the reply wait ends first, it can
-   read again using the original full message address. With YOLO off, it works within its own creation tree.
+   message and then call `read_messages` with `{"timeout_seconds":30}` to collect replies. With YOLO off, it
+   works within its own creation tree.
 5. **Resume work.** Use `facade resume` to find Ada after it has stopped. `facade resume ada` continues
    the original session with the same reference and model. Reopen a VS Code workspace to resume its Pins.

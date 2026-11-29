@@ -21,7 +21,6 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use facade_base::key_input::Key;
 use facade_base::model::agent::WaitKind;
 use facade_base::model::terminal::InputMechanism;
 use facade_base::system::{SYSTEM, System};
@@ -37,7 +36,7 @@ pub use compose::{
 };
 pub use formats::shell_word;
 pub use input::{
-    BoxReading, InputLine, LineCell, PasteDrawing, ProbeVerdict, canonical_text,
+    BoxReading, InputLine, LineCell, PasteDisclosure, PasteDrawing, ProbeVerdict, canonical_text,
     could_be_paste_prefix, draft_backspace_count, is_full_draft, is_legacy_split_paste,
     is_own_draft, is_own_paste_tail, is_own_recovered_draft, is_paste_placeholder, is_same_draft,
     read_box, read_box_after_paint, read_box_for_screen, read_box_for_typing, read_box_with_redraw,
@@ -46,14 +45,16 @@ pub use input::{
 };
 pub use sessions::{
     Reported, SESSION_FILE, SESSION_VARIABLES, SavedSession, SessionFile, WriteFailure,
-    is_session_variable, list_sessions, parse_session_id, read_session_file, run_folder,
-    session_evidence, session_for_id, session_from_hook, session_from_prompt, session_from_title,
-    session_variable, write_session_file,
+    is_session_variable, list_sessions, live_mcp_session_matches, parse_session_id,
+    read_session_file, run_folder, session_evidence, session_for_id, session_from_hook,
+    session_from_prompt, session_from_title, session_variable, write_session_file,
 };
 pub use state::{ScreenState, read_state};
+pub use wiring::MuseEffort;
 pub use wiring::{
-    INSTRUCTIONS_FILE, PLUGIN_FOLDER, PLUGIN_MEMBERS, SKILL_FILE, Server, SessionReport, Tools,
-    guest_entry_serves_run, hook, integration, plugin_files, plugin_version,
+    AGY_PLUGIN_ROOT, INSTRUCTIONS_FILE, PLUGIN_FOLDER, PLUGIN_MEMBERS, SKILL_FILE, Server,
+    SessionReport, Tools, guest_entry_serves_run, hook, integration, isolate_agy_plugin,
+    managed_cli_for_project_guest, plugin_files, plugin_version, project_guest_reply,
     restore_config_environment, runs_start_guest_entry, session_ends_with_process,
     uses_folder_plugin,
 };
@@ -148,9 +149,16 @@ pub struct Rule {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpRule {
+    /// The children from the managed process to the relay's parent, in order. An empty
+    /// chain means the managed process starts the relay itself.
+    #[serde(default)]
+    pub native_relay_chain: Option<Vec<NativeRelayHost>>,
     /// The CLI initializes its managed relay at startup and lists tools on its first turn.
     #[serde(default)]
     pub deferred_tool_list: bool,
+    /// The CLI can replace its first MCP catalog connection while opening the native session.
+    #[serde(default)]
+    pub reconnects_on_startup: bool,
     /// The `_meta` key in which a tool call names its session, for a CLI whose one MCP server
     /// serves many sessions. A CLI that starts an MCP server for each session names it in the
     /// server's environment instead.
@@ -162,6 +170,15 @@ pub struct McpRule {
     /// The CLI gets a managed run's instructions from its hook or extension.
     #[serde(default)]
     pub managed_instructions_from_hook: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NativeRelayHost {
+    /// The helper runs the same executable as the managed process.
+    ManagedExecutable,
+    /// The helper runs this executable name, as read from its loaded image.
+    Executable(String),
 }
 
 /// What a run's start types to ready the CLI's tools: `text` once the input first reads empty,
@@ -252,9 +269,6 @@ pub struct PasteRule {
     /// How long a message shows as the input's own draft before submission, in milliseconds.
     #[serde(default)]
     pub enter_ms: u64,
-    /// Tab queues a message in this CLI while it is working.
-    #[serde(default)]
-    tab_while_working: bool,
     /// How much longer for each line of the message, in milliseconds.
     #[serde(default)]
     pub line_ms: u64,
@@ -338,7 +352,10 @@ pub struct CommandLineRule {
     /// Arguments right after the program.
     #[serde(default)]
     pub args: Vec<String>,
-    /// The nonpersistent updater switches for agent starts.
+    /// Literal overrides for an unattended run, after the other launch arguments.
+    #[serde(default)]
+    pub unattended_args: Vec<String>,
+    /// The nonpersistent updater switches for unattended starts and resumes.
     #[serde(default)]
     pub agent_env: BTreeMap<String, String>,
 }
@@ -390,6 +407,8 @@ pub enum InputRule {
         placeholder: Option<Pattern>,
         /// A colored hint the native CLI shows before its composer is ready.
         unready_hint: Option<Pattern>,
+        /// A colored hint that the CLI restores when its composer clears after submission.
+        submission_hint: Option<Pattern>,
         /// A paste marker that the CLI draws dim, like a hint.
         dim_draft: Option<Pattern>,
         /// The CLI hides the terminal cursor and draws its own, one inverse cell in its input box.
@@ -423,6 +442,8 @@ pub struct Frame {
     /// The CLI can draw a hint in the same style as a draft in a fresh input.
     #[serde(default)]
     pub probe_unstyled_hint: bool,
+    /// A colored hint that the CLI restores when its composer clears after submission.
+    pub(crate) submission_hint: Option<Pattern>,
     /// The CLI also scrolls a draft taller than its frame without a mark, its prompt row with the
     /// draft's first rows.
     #[serde(default)]
@@ -501,8 +522,10 @@ pub(crate) struct Question {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EditorProvisioning {
-    pub(crate) downloading: Pattern,
-    pub(crate) finished: Pattern,
+    pub(crate) downloading: String,
+    pub(crate) installed: String,
+    pub(crate) failed: String,
+    pub(crate) executable: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -517,6 +540,8 @@ pub(crate) struct EditorBand {
 pub(crate) struct EditorRail {
     pub(crate) fallback_prompt: String,
     pub(crate) footer: Pattern,
+    #[serde(default)]
+    pub(crate) working_footer: Option<Pattern>,
     #[serde(default)]
     pub(crate) live_notice: Option<EditorLiveNotice>,
 }
@@ -570,6 +595,9 @@ pub struct BoxInput {
     pub narrow_below: usize,
     /// The text of an empty box.
     pub placeholder: Pattern,
+    /// The last row inside a complete box when it takes input from the person.
+    #[serde(default)]
+    pub(crate) interaction_footer: Option<Pattern>,
     pub menus: Vec<Menu>,
 }
 
@@ -717,6 +745,12 @@ pub struct ModePlaceholder {
 #[serde(deny_unknown_fields)]
 pub struct Menu {
     pub selected: MenuLinePattern,
+    /// The reason this menu needs the person, when the rule recognizes it.
+    #[serde(default)]
+    pub(crate) wait_kind: Option<WaitKind>,
+    /// A pane below the prompt can still take input while that prompt shows its cursor.
+    #[serde(default)]
+    pub below_prompt: bool,
     /// The anchor's first logical line never matches this.
     #[serde(default)]
     pub not_selected: Option<Pattern>,
@@ -730,8 +764,9 @@ pub struct Menu {
 #[serde(deny_unknown_fields)]
 pub struct Hint {
     pub pattern: MenuLinePattern,
-    /// How many logical lines after the anchor may start the hint.
-    pub within: usize,
+    /// How many logical lines after the anchor may start the hint. None uses the visible screen.
+    #[serde(default)]
+    pub within: Option<usize>,
 }
 
 /// Match a terminal's logical line, or exact text a CLI lays out on successive lines itself.
@@ -825,7 +860,13 @@ impl Rule {
                 "program {program:?} must be an executable's file name"
             ));
         }
-        match self.launch.args.iter().find(|arg| !is_literal(arg)) {
+        match self
+            .launch
+            .args
+            .iter()
+            .chain(&self.launch.unattended_args)
+            .find(|arg| !is_literal(arg))
+        {
             Some(arg) => Err(format!(
                 "launch argument {arg:?} must be literal text without NUL"
             )),
@@ -927,15 +968,6 @@ impl PasteRule {
         cfg!(windows) && self.check_paste_end_on_windows
     }
 
-    /// Which key submits a checked message draft.
-    pub fn submission_key(&self, working: bool) -> Key {
-        if working && self.tab_while_working {
-            Key::Tab
-        } else {
-            Key::Enter
-        }
-    }
-
     fn check(&self) -> Result<(), String> {
         for (index, each) in self.placeholders.iter().enumerate() {
             let expected = usize::from(each.count != PasteCount::SingleLine);
@@ -995,11 +1027,46 @@ impl InputRule {
                 }
             }
         }
-        let hints = self.menus().iter().filter_map(|menu| menu.hint.as_ref());
-        if hints.into_iter().any(|hint| hint.within == 0) {
-            return Err("a menu hint's within must be positive".into());
+        for menu in self.menus() {
+            if menu.hint.as_ref().and_then(|hint| hint.within) == Some(0) {
+                return Err("a menu hint's within must be positive".into());
+            }
+            if menu.wait_kind == Some(WaitKind::Unrecognized) {
+                return Err("a menu needs a recognized wait kind".into());
+            }
         }
         Ok(())
+    }
+
+    /// A native composer hint can confirm that an issued submission cleared its draft.
+    /// Reads for a new paste still need to prove that the input is empty.
+    pub fn shows_submission_hint(&self, reading: &BoxReading) -> bool {
+        let pattern = match self {
+            Self::Frame(Frame {
+                submission_hint, ..
+            })
+            | Self::PromptRow {
+                submission_hint, ..
+            } => submission_hint,
+            _ => return false,
+        };
+        let Some(pattern) = pattern else { return false };
+        reading.unsure
+            && reading.line.as_ref().is_some_and(|line| {
+                let mut written = line
+                    .cells
+                    .iter()
+                    .filter(|cell| !cell.text.trim().is_empty());
+                written.clone().any(|cell| cell.colored && !cell.dim)
+                    && written.all(|cell| cell.colored || cell.dim)
+                    && pattern.is_match(
+                        line.cells
+                            .iter()
+                            .map(|cell| cell.text.as_str())
+                            .collect::<String>()
+                            .trim(),
+                    )
+            })
     }
 
     /// The menus and questions the CLI draws in place of its input.
@@ -1312,6 +1379,7 @@ pub(crate) mod test_folder {
 
     impl TestFolder {
         pub(crate) fn new(name: &str) -> TestFolder {
+            facade_base::test_support::require_isolated_home();
             let path = std::env::temp_dir().join(format!("facade-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
             std::fs::create_dir_all(&path).unwrap();
@@ -1803,6 +1871,11 @@ mod tests {
     /// session and which managed runs get their instructions through a hook or extension.
     #[test]
     fn each_cli_s_rule_says_what_its_mcp_client_does() {
+        let opencode = find("opencode").unwrap().unwrap();
+        assert!(matches!(
+            opencode.mcp.native_relay_chain.as_deref(),
+            Some([NativeRelayHost::ManagedExecutable])
+        ));
         assert_eq!(
             session_meta_keys().collect::<Vec<_>>(),
             [

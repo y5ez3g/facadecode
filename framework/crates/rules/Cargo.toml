@@ -19,3 +19,6 @@ toml.workspace = true
 unicode-normalization.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
+
+[dev-dependencies]
+facade-base = { workspace = true, features = ["test-support"] }

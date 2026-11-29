@@ -823,6 +823,9 @@ pub struct InspectResult {
     pub attachments: Vec<AttachmentInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launch_command: Option<String>,
+    /// Facade's launch changes and configuration notices for this run, one item per line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub launch_notes: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_name: Option<String>,
 }

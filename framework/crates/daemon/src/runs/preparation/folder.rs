@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use super::projection::{self, Projection};
 
-const PLUGIN_NOTE: &str = "plugin-folder";
+pub(super) const LAUNCH_NOTES: &str = "launch-notes.json";
+const AUTOMATIC_TRUST: &str = "automatic-trust";
 
 /// The private file plan carried by a prepared run. Only preparation interprets it.
 #[derive(Clone, Default)]
@@ -28,6 +29,12 @@ impl RunFiles {
         }
     }
 
+    pub(crate) fn trust_note(&self) -> Option<PathBuf> {
+        self.folder
+            .as_ref()
+            .map(|folder| folder.join(AUTOMATIC_TRUST))
+    }
+
     pub(super) fn path(&self) -> &Path {
         self.folder.as_deref().expect("a rule has a run folder")
     }
@@ -45,13 +52,6 @@ impl RunFiles {
 
     pub(super) fn project(&mut self, projection: Projection) {
         self.projection = Some(projection);
-    }
-
-    pub(super) fn note_plugin(&self, project: &Path) -> anyhow::Result<()> {
-        private_folder(self.path())?;
-        let mut note = facade_base::files::create_private_file(&self.path().join(PLUGIN_NOTE))?;
-        writeln!(note, "{}", project.display())?;
-        Ok(())
     }
 
     pub(super) fn create(&self) -> anyhow::Result<()> {
@@ -109,7 +109,7 @@ impl RunFiles {
     }
 }
 
-pub(super) fn retire_projection(run: &Path) {
+pub(super) fn retire_run_files(run: &Path) {
     if let Err(error) = projection::retire(run) {
         facade_base::log::write(
             "daemon",
@@ -117,6 +117,19 @@ pub(super) fn retire_projection(run: &Path) {
             &format!(
                 "could not retire the workspace file of {}: {error}",
                 run.display()
+            ),
+        );
+    }
+    let plugin = run.join(facade_rules::AGY_PLUGIN_ROOT);
+    if let Err(error) = std::fs::remove_dir_all(&plugin)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        facade_base::log::write(
+            "daemon",
+            "warn",
+            &format!(
+                "could not remove the private plugin at {}: {error}",
+                plugin.display()
             ),
         );
     }
@@ -134,6 +147,33 @@ pub(super) fn find(runs: &Path, id: &str) -> Option<PathBuf> {
     facade_rules::run_folder(runs, id)
 }
 
+/// Records a prompt that the CLI acknowledged after Facade sent the answer.
+pub(crate) fn note_automatic_trust(path: &Path) -> io::Result<()> {
+    match facade_base::files::private_options()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn launch_notes(run: &Path) -> Vec<String> {
+    let mut notes: Vec<String> = std::fs::read(run.join(LAUNCH_NOTES))
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default();
+    if run.join(AUTOMATIC_TRUST).is_file() {
+        notes.push(
+            "Answered the workspace trust prompt because YOLO was on for this unattended launch."
+                .into(),
+        );
+    }
+    notes
+}
+
 pub(super) fn remove(runs: &Path, id: &str) -> io::Result<()> {
     let folder = runs.join(id);
     if let Ok(children) = std::fs::read_dir(&folder) {
@@ -141,7 +181,7 @@ pub(super) fn remove(runs: &Path, id: &str) -> io::Result<()> {
             .flatten()
             .filter(|child| child.file_type().is_ok_and(|kind| kind.is_dir()))
         {
-            retire_projection(&child.path());
+            retire_run_files(&child.path());
         }
     }
     if let Err(error) = std::fs::remove_dir_all(folder)
@@ -152,13 +192,9 @@ pub(super) fn remove(runs: &Path, id: &str) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn discard_unrecorded(
-    runs: &Path,
-    kept: &HashSet<String>,
-) -> anyhow::Result<Vec<PathBuf>> {
-    let mut projects = Vec::new();
+pub(super) fn discard_unrecorded(runs: &Path, kept: &HashSet<String>) -> io::Result<()> {
     let entries = match std::fs::read_dir(runs) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(projects),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         entries => entries?,
     };
     for entry in entries {
@@ -172,50 +208,28 @@ pub(super) fn discard_unrecorded(
             "info",
             &format!("deleting the run folders of {id}: it has no agent record"),
         );
-        if let Ok(children) = std::fs::read_dir(entry.path()) {
-            for child in children.flatten() {
-                if let Ok(note) = std::fs::read_to_string(child.path().join(PLUGIN_NOTE)) {
-                    let project = PathBuf::from(note.trim_end_matches('\n'));
-                    if project.is_absolute() {
-                        projects.push(project);
-                    }
-                }
-            }
-        }
         remove(runs, &id)?;
     }
-    Ok(projects)
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The run folders of agents without records go, and give back the projects their starts noted
-    /// for Facade's plugin; those of agents with records stay.
+    /// The run folders of agents without records go. Those of agents with records stay.
     #[test]
-    fn a_run_without_a_record_gives_back_the_project_its_plugin_is_in() {
+    fn a_run_without_a_record_loses_its_private_folder() {
         let runs = crate::test_folder::TestFolder::new("runs-noted");
-        let (gone, kept, mut plain) = (
-            RunFiles::new(&runs, "a1"),
-            RunFiles::new(&runs, "a2"),
-            RunFiles::new(&runs, "a1"),
-        );
-        let (probe, kept_project) = (runs.join("probe"), runs.join("kept"));
-        gone.note_plugin(&probe).unwrap();
-        kept.note_plugin(&kept_project).unwrap();
-        plain.fill(None, vec![], vec![]);
-        plain.create().unwrap();
-        let projects = discard_unrecorded(&runs, &HashSet::from(["a2".to_string()])).unwrap();
-        assert_eq!(projects, [probe]);
+        let (gone, kept) = (RunFiles::new(&runs, "a1"), RunFiles::new(&runs, "a2"));
+        gone.create().unwrap();
+        kept.create().unwrap();
+        discard_unrecorded(&runs, &HashSet::from(["a2".to_string()])).unwrap();
         assert!(
             !runs.join("a1").exists(),
             "the folders of an agent without a record go"
         );
-        assert!(
-            kept.path().join(PLUGIN_NOTE).exists(),
-            "those of an agent with a record stay"
-        );
+        assert!(kept.path().exists(), "those of an agent with a record stay");
     }
 
     #[test]

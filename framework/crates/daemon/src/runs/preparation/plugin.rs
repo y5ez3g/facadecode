@@ -1,36 +1,36 @@
-//! Project plugins remain held by starts and listed runs. One lock serializes their changes;
-//! the programs handle is consulted before taking that lock.
+//! Places Antigravity's project plugin and retires it after its last use.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
-use facade_base::programs::Held;
+use facade_base::files::{create_private_folder_all, private_options, real_path, sync_folder};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
-/// Keeps a project's plugin until a start is registered or abandoned. Dropping it releases that
-/// start and removes an unused plugin, with the plugin lock held during file changes.
+/// Keeps a workspace plugin available until a start becomes a recorded run or is abandoned.
 pub(crate) struct PluginHold {
     plugins: Arc<Plugins>,
     project: PathBuf,
-    /// The project has the files requested by this launch.
-    pub(super) installed: bool,
+    pub(super) launch_notes: Vec<String>,
 }
 
 #[derive(Default)]
 struct Usage {
     starts: HashMap<PathBuf, usize>,
     runs: HashMap<String, PathBuf>,
-    unrecorded: Vec<PathBuf>,
 }
 
 pub(super) struct Plugins {
     usage: Mutex<Usage>,
-    held: Arc<Held>,
+    claims: PathBuf,
 }
 
 impl Drop for PluginHold {
     fn drop(&mut self) {
-        let files = self.plugins.files();
         let mut usage = self.plugins.usage.lock().unwrap();
         if let Some(count) = usage.starts.get_mut(&self.project) {
             *count -= 1;
@@ -38,487 +38,489 @@ impl Drop for PluginHold {
                 usage.starts.remove(&self.project);
             }
         }
-        self.plugins.clean(&usage, &self.project, &files);
+        self.plugins.clean(&usage, &self.project);
     }
 }
 
 impl Plugins {
-    pub(super) fn new(held: Arc<Held>) -> Arc<Self> {
+    pub(super) fn new(claims: PathBuf) -> Arc<Self> {
         Arc::new(Self {
             usage: Mutex::default(),
-            held,
+            claims,
         })
     }
 
-    fn files(&self) -> Vec<(String, String)> {
-        let program = self.held.facade_mcp();
-        let facade = self.held.facade_launcher();
-        let (program, facade) = (program.to_string_lossy(), facade.to_string_lossy());
-        facade_rules::plugin_files(&program, &facade)
-    }
-
-    pub(super) fn note_unrecorded(&self, projects: Vec<PathBuf>) {
-        self.usage.lock().unwrap().unrecorded.extend(projects);
-    }
-
-    pub(super) fn used(&self, id: &str, rule: Option<&str>, cwd: &Path) {
-        if rule.is_some_and(facade_rules::uses_folder_plugin) {
-            self.usage
-                .lock()
-                .unwrap()
-                .runs
-                .insert(id.to_owned(), cwd.to_owned());
+    pub(super) fn used(&self, id: &str, cwd: &Path) {
+        if let Ok(project) = real_path(cwd) {
+            self.usage.lock().unwrap().runs.insert(id.into(), project);
         }
     }
 
     pub(super) fn released(&self, id: &str) {
-        // Only a run that used the plugin lets go of it; the test gate stops just before that.
         if !self.usage.lock().unwrap().runs.contains_key(id) {
             return;
         }
         crate::gate_for_test("before-plugin-let-go");
-        let files = self.files();
         let mut usage = self.usage.lock().unwrap();
-        if let Some(cwd) = usage.runs.remove(id) {
-            self.clean(&usage, &cwd, &files);
+        if let Some(project) = usage.runs.remove(id) {
+            self.clean(&usage, &project);
         }
     }
 
-    pub(super) fn unused(&self, agents: Vec<(String, PathBuf)>) {
-        let files = self.files();
-        let mut usage = self.usage.lock().unwrap();
-        let mut projects: BTreeSet<_> = agents
-            .into_iter()
-            .filter(|(rule, _)| facade_rules::uses_folder_plugin(rule))
-            .map(|(_, cwd)| cwd)
-            .collect();
-        projects.extend(std::mem::take(&mut usage.unrecorded));
-        for cwd in projects {
-            self.clean(&usage, &cwd, &files);
+    pub(super) fn unused(&self) {
+        let usage = self.usage.lock().unwrap();
+        if let Ok(entries) = fs::read_dir(&self.claims) {
+            for entry in entries.flatten() {
+                if let Some(claim) = read_claim(&entry.path())
+                    && self.claim_path(&claim.project) == entry.path()
+                {
+                    self.clean_claim(&usage, claim);
+                }
+            }
         }
     }
 
+    /// Uses an existing compatible plugin as-is, or creates a missing one. A different
+    /// plugin stays in place and the caller gives this run its own Antigravity plugin.
     pub(super) fn hold(
         self: &Arc<Self>,
-        project: &Path,
+        cwd: &Path,
         files: &[(String, String)],
-    ) -> Result<PluginHold, String> {
-        let mut usage = self.usage.lock().unwrap();
+    ) -> Result<Option<PluginHold>, String> {
+        let project = real_path(cwd).map_err(|error| format!("{}: {error}", cwd.display()))?;
         let folder = project.join(facade_rules::PLUGIN_FOLDER);
-        let busy =
-            usage.starts.contains_key(project) || usage.runs.values().any(|cwd| cwd == project);
-        let plugin = inspect(&folder, files);
-        let replace = match plugin {
-            Plugin::Foreign(why) => {
-                return Err(format!("{why}; Facade leaves the plugin as it is"));
+        let mut usage = self.usage.lock().unwrap();
+        let owned = read_claim(&self.claim_path(&project))
+            .is_some_and(|claim| claim.project == project && claim.matches(&folder));
+
+        let created = match fs::symlink_metadata(&folder) {
+            Ok(_) if !is_plain_folder(&folder) => return Ok(None),
+            Ok(_) if !matches_template(&folder, files, owned) => {
+                let manifest = folder.join("plugin.json");
+                if fs::symlink_metadata(&manifest).is_ok_and(|metadata| metadata.is_file())
+                    && let Ok(bytes) = fs::read(manifest)
+                    && let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                    && manifest["name"]
+                        .as_str()
+                        .is_some_and(|name| name != "facade")
+                {
+                    return Err(format!("{} contains another plugin", folder.display()));
+                }
+                return Ok(None);
             }
-            Plugin::Matching => Some(false),
-            Plugin::Earlier | Plugin::Edited { .. } if !busy => Some(true),
-            _ => None,
+            Ok(_) => false,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                let Some(parents) = make_plugin_folder(&project, &folder)
+                    .map_err(|error| format!("{}: {error}", folder.display()))?
+                else {
+                    return Ok(None);
+                };
+                self.publish(&project, &folder, parents, files)
+                    .map_err(|error| format!("{}: {error}", folder.display()))?;
+                crate::pause_for_test("after-plugin-placed");
+                true
+            }
+            Err(error) => return Err(format!("{}: {error}", folder.display())),
         };
-        if let Some(replace) = replace {
-            put_files(&folder, files, replace)?;
-            crate::pause_for_test("after-plugin-placed");
+        let action = if created { "Wrote" } else { "Reused" };
+        let upkeep = if created || owned {
+            " Facade removes its own plugin files when the last run using them ends."
+        } else {
+            " The existing files stay in the workspace after this run."
+        };
+        let hook = if created { "Added" } else { "Reused" };
+        let mut launch_notes = vec![format!(
+            "{hook} a PreInvocation hook to give the model Facade's instructions."
+        )];
+        launch_notes.extend(files.iter().map(|(name, _)| {
+            format!(
+                "{action} {}/{name} in the workspace.{upkeep}",
+                facade_rules::PLUGIN_FOLDER
+            )
+        }));
+        if created {
+            launch_notes.push(format!(
+                "Wrote {} to track the workspace plugin files Facade placed. Facade removes this record after the last run using those files.",
+                self.claim_path(&project).display()
+            ));
         }
-        *usage.starts.entry(project.to_owned()).or_default() += 1;
-        Ok(PluginHold {
+        *usage.starts.entry(project.clone()).or_default() += 1;
+        Ok(Some(PluginHold {
             plugins: self.clone(),
-            project: project.to_owned(),
-            installed: replace.is_some()
-                || matches!(
-                    plugin,
-                    Plugin::Edited {
-                        compatible_legacy_skill: true
-                    }
+            project,
+            launch_notes,
+        }))
+    }
+
+    fn claim_path(&self, project: &Path) -> PathBuf {
+        let key = Sha256::digest(project.as_os_str().as_encoded_bytes());
+        self.claims.join(format!("{key:x}.json"))
+    }
+
+    fn publish(
+        &self,
+        project: &Path,
+        folder: &Path,
+        parents: usize,
+        files: &[(String, String)],
+    ) -> io::Result<()> {
+        let mut placed = Vec::new();
+        let result = (|| {
+            let mut members = Vec::new();
+            for (name, text) in files {
+                let at = folder.join(name);
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&at)?;
+                placed.push(at);
+                file.write_all(text.as_bytes())?;
+                file.sync_all()?;
+                members.push(Member {
+                    name: name.clone(),
+                    stamp: Stamp::of(&file.metadata()?)?,
+                    digest: Sha256::digest(text).into(),
+                });
+            }
+            sync_folder(folder)?;
+            let claim = Claim {
+                project: project.into(),
+                parents,
+                folder: Stamp::of(&fs::symlink_metadata(folder)?)?,
+                members,
+            };
+            create_private_folder_all(&self.claims)?;
+            let path = self.claim_path(project);
+            // A fresh workspace folder has replaced any directory this installation once owned.
+            let mut file = private_options()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .open(path)?;
+            serde_json::to_writer(&mut file, &claim)?;
+            file.sync_all()?;
+            sync_folder(&self.claims)
+        })();
+        if result.is_err() {
+            for file in placed {
+                let _ = fs::remove_file(file);
+            }
+            prune(folder, parents);
+        }
+        result
+    }
+
+    fn clean(&self, usage: &Usage, project: &Path) {
+        if let Some(claim) = read_claim(&self.claim_path(project))
+            && claim.project == project
+        {
+            self.clean_claim(usage, claim);
+        }
+    }
+
+    fn clean_claim(&self, usage: &Usage, claim: Claim) {
+        let project = &claim.project;
+        if usage.starts.contains_key(project) || usage.runs.values().any(|at| at == project) {
+            return;
+        }
+        let folder = project.join(facade_rules::PLUGIN_FOLDER);
+        if claim.matches(&folder) {
+            for member in &claim.members {
+                if let Err(error) = fs::remove_file(folder.join(&member.name)) {
+                    facade_base::log::write(
+                        "daemon",
+                        "warn",
+                        &format!(
+                            "could not remove Facade's plugin file {}: {error}",
+                            folder.join(&member.name).display()
+                        ),
+                    );
+                    return;
+                }
+            }
+            prune(&folder, claim.parents);
+        } else if folder.exists() {
+            facade_base::log::write(
+                "daemon",
+                "info",
+                &format!(
+                    "{} was changed since Facade wrote it. Facade kept the existing files.",
+                    folder.display()
                 ),
+            );
+        }
+        let _ = fs::remove_file(self.claim_path(project));
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct Claim {
+    project: PathBuf,
+    parents: usize,
+    folder: Stamp,
+    members: Vec<Member>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Member {
+    name: String,
+    stamp: Stamp,
+    digest: [u8; 32],
+}
+
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+struct Stamp {
+    modified: SystemTime,
+    created: Option<SystemTime>,
+    size: u64,
+}
+
+impl Stamp {
+    fn of(metadata: &fs::Metadata) -> io::Result<Self> {
+        Ok(Self {
+            modified: metadata.modified()?,
+            created: metadata.created().ok(),
+            size: metadata.len(),
         })
     }
+}
 
-    fn clean(&self, usage: &Usage, cwd: &Path, files: &[(String, String)]) {
-        if usage.starts.contains_key(cwd) || usage.runs.values().any(|at| at == cwd) {
-            return;
-        }
-        let folder = cwd.join(facade_rules::PLUGIN_FOLDER);
-        if !folder.exists() {
-            return;
-        }
-        let left = match inspect(&folder, files) {
-            Plugin::Matching | Plugin::Earlier => None,
-            Plugin::Edited { .. } => Some(format!(
-                "{} was changed since Facade wrote it; Facade leaves it as it is",
-                folder.display()
-            )),
-            Plugin::Later => Some(format!(
-                "{} is a later Facade's plugin, which Facade leaves to it",
-                folder.display()
-            )),
-            Plugin::Foreign(why) => Some(format!("{why}; Facade leaves the plugin as it is")),
-        };
-        if let Some(message) = left {
-            facade_base::log::write("daemon", "info", &message);
-            return;
-        }
-        for name in facade_rules::PLUGIN_MEMBERS {
-            if let Err(error) = std::fs::remove_file(folder.join(name))
-                && error.kind() != std::io::ErrorKind::NotFound
+impl Claim {
+    fn matches(&self, folder: &Path) -> bool {
+        let check = || -> io::Result<bool> {
+            if self.parents > 2
+                || self.members.len() != facade_rules::PLUGIN_MEMBERS.len()
+                || !is_plain_folder(folder)
+                || Stamp::of(&fs::symlink_metadata(folder)?)? != self.folder
+                || fs::read_dir(folder)?.count() != self.members.len()
             {
-                facade_base::log::write(
-                    "daemon",
-                    "warn",
-                    &format!(
-                        "could not remove Facade's plugin file {}: {error}",
-                        folder.join(name).display()
-                    ),
-                );
-                return;
+                return Ok(false);
             }
-        }
-        prune(&folder);
-        for at in folder.ancestors().take(3) {
-            if std::fs::remove_dir(at).is_err() {
-                break;
-            }
-        }
-    }
-}
-
-// An unknown file takes precedence over the manifest. Matching uses one template for the folder.
-enum Plugin {
-    Matching,
-    Earlier,
-    Edited { compatible_legacy_skill: bool },
-    Later,
-    Foreign(String),
-}
-
-fn inspect(folder: &Path, files: &[(String, String)]) -> Plugin {
-    let scan = || -> std::io::Result<Result<(bool, bool), String>> {
-        let mut pending = vec![(folder.to_path_buf(), String::new())];
-        let mut matching = true;
-        let mut matching_regular_files = 0;
-        let mut legacy_skill = false;
-        while let Some((at, prefix)) = pending.pop() {
-            for item in std::fs::read_dir(at)? {
-                let item = item?;
-                let name = format!("{prefix}{}", item.file_name().to_string_lossy());
-                let file_type = item.file_type()?;
-                let known = if file_type.is_dir() {
-                    let prefix = format!("{name}/");
-                    facade_rules::PLUGIN_MEMBERS
-                        .iter()
-                        .any(|member| member.starts_with(&prefix))
-                } else {
-                    facade_rules::PLUGIN_MEMBERS.contains(&name.as_str())
-                };
-                if !known {
-                    return Ok(Err(format!(
-                        "{} holds {name}, which Facade does not write there",
-                        folder.display()
-                    )));
+            for member in &self.members {
+                if !facade_rules::PLUGIN_MEMBERS.contains(&member.name.as_str()) {
+                    return Ok(false);
                 }
-                if file_type.is_dir() {
-                    pending.push((item.path(), format!("{name}/")));
-                } else {
-                    match files.iter().find(|(file, _)| file == &name) {
-                        Some((_, text))
-                            if std::fs::read(item.path())
-                                .is_ok_and(|bytes| bytes == text.as_bytes()) =>
-                        {
-                            matching_regular_files += usize::from(file_type.is_file());
-                        }
-                        None if name == facade_rules::SKILL_FILE && file_type.is_file() => {
-                            legacy_skill = true;
-                        }
-                        _ => matching = false,
-                    }
+                let path = folder.join(&member.name);
+                let metadata = fs::symlink_metadata(&path)?;
+                if !metadata.is_file() || Stamp::of(&metadata)? != member.stamp {
+                    return Ok(false);
+                }
+                let digest: [u8; 32] = Sha256::digest(fs::read(path)?).into();
+                if digest != member.digest {
+                    return Ok(false);
                 }
             }
-        }
-        // An ordinary match can be completed by put_files. A held legacy plugin must
-        // already have every current file because it cannot be changed during the hold.
-        Ok(Ok((
-            matching && !legacy_skill,
-            matching && legacy_skill && matching_regular_files == files.len(),
-        )))
-    };
-    let compatible_legacy_skill = match scan() {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Plugin::Matching,
-        Err(error) => {
-            return Plugin::Foreign(format!("{} could not be read: {error}", folder.display()));
-        }
-        Ok(Err(why)) => return Plugin::Foreign(why),
-        Ok(Ok((true, _))) => return Plugin::Matching,
-        Ok(Ok((false, compatible_legacy_skill))) => compatible_legacy_skill,
-    };
-    let manifest = std::fs::read_to_string(folder.join("plugin.json")).ok();
-    let version = manifest.as_deref().and_then(facade_rules::plugin_version);
-    let own = files
-        .iter()
-        .find(|(name, _)| name == "plugin.json")
-        .and_then(|(_, text)| facade_rules::plugin_version(text));
-    match version.zip(own).map(|(found, own)| found.cmp(&own)) {
-        Some(std::cmp::Ordering::Less) => Plugin::Earlier,
-        Some(std::cmp::Ordering::Greater) => Plugin::Later,
-        Some(std::cmp::Ordering::Equal) => Plugin::Edited {
-            compatible_legacy_skill,
-        },
-        None => Plugin::Foreign(format!(
-            "{} is not a Facade Code Framework plugin",
-            folder.display()
-        )),
+            Ok(true)
+        };
+        check().unwrap_or(false)
     }
 }
 
-fn prune(folder: &Path) {
-    let mut parents: Vec<_> = facade_rules::PLUGIN_MEMBERS
-        .iter()
-        .flat_map(|name| Path::new(name).ancestors().skip(1))
-        .filter(|path| !path.as_os_str().is_empty())
-        .collect();
-    parents.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
-    parents.dedup();
-    for parent in parents {
-        let _ = std::fs::remove_dir(folder.join(parent));
-    }
+fn read_claim(path: &Path) -> Option<Claim> {
+    let claim: Claim = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    claim.project.is_absolute().then_some(claim)
 }
 
-fn put_files(folder: &Path, files: &[(String, String)], replace: bool) -> Result<(), String> {
-    std::fs::create_dir_all(folder)
-        .map_err(|error| format!("{} could not be made: {error}", folder.display()))?;
-    for (name, text) in files {
+fn is_plain_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+        && real_path(path).is_ok_and(|resolved| resolved == path)
+}
+
+fn matches_template(folder: &Path, files: &[(String, String)], owned: bool) -> bool {
+    files.iter().all(|(name, text)| {
         let at = folder.join(name);
-        if !replace && at.exists() {
-            continue;
+        // The stable launchers are shared by builds of this installation. A
+        // version change in our own manifest's description need not split users.
+        let allow_old_description = owned && name == "plugin.json";
+        fs::symlink_metadata(&at).is_ok_and(|metadata| {
+            metadata.is_file() && (allow_old_description || metadata.len() == text.len() as u64)
+        }) && fs::read(at).is_ok_and(|data| {
+            data == text.as_bytes()
+                || (allow_old_description && same_manifest_without_description(&data, text))
+        })
+    })
+}
+
+fn same_manifest_without_description(before: &[u8], proposed: &str) -> bool {
+    type Manifest = serde_json::Map<String, serde_json::Value>;
+    let (Ok(mut before), Ok(mut proposed)) = (
+        serde_json::from_slice::<Manifest>(before),
+        serde_json::from_str::<Manifest>(proposed),
+    ) else {
+        return false;
+    };
+    before.remove("description").is_some()
+        && proposed.remove("description").is_some()
+        && before == proposed
+}
+
+fn make_plugin_folder(project: &Path, folder: &Path) -> io::Result<Option<usize>> {
+    let mut parents = 0;
+    for path in [project.join(".agents"), project.join(".agents/plugins")] {
+        match fs::create_dir(&path) {
+            Ok(()) => parents += 1,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                if !is_plain_folder(&path) {
+                    return Ok(None);
+                }
+            }
+            Err(error) => return Err(error),
         }
-        let parent = at.parent().unwrap_or(folder);
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("{} could not be made: {error}", parent.display()))?;
-        std::fs::write(&at, text)
-            .map_err(|error| format!("{} could not be written: {error}", at.display()))?;
     }
-    for name in facade_rules::PLUGIN_MEMBERS {
-        if !files.iter().any(|(given, _)| given == name) {
-            let _ = std::fs::remove_file(folder.join(name));
+    match fs::create_dir(folder) {
+        Ok(()) => Ok(Some(parents)),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn prune(folder: &Path, parents: usize) {
+    for path in folder.ancestors().take(parents + 1) {
+        if fs::remove_dir(path).is_err() {
+            break;
         }
     }
-    prune(folder);
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::Preparation;
     use super::*;
+    use crate::test_folder::TestFolder;
 
-    fn preparation(test: &str) -> (Preparation, crate::test_folder::TestFolder, PathBuf) {
-        let home = crate::test_folder::TestFolder::new(&format!("plugin-{test}"));
+    fn project(test: &str) -> (TestFolder, PathBuf, Arc<Plugins>) {
+        let home = TestFolder::new(test);
         let cwd = home.join("project");
-        std::fs::create_dir_all(&cwd).unwrap();
-        let source = home.join("source");
-        std::fs::create_dir_all(&source).unwrap();
-        std::fs::write(source.join("facade"), "facade").unwrap();
-        std::fs::write(source.join("facade-mcp"), "mcp").unwrap();
-        let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
-        (
-            Preparation::new(
-                home.join("runs"),
-                held,
-                tokio::sync::mpsc::unbounded_channel().0,
-            ),
-            home,
-            cwd,
-        )
+        fs::create_dir(&cwd).unwrap();
+        let plugins = Plugins::new(home.join("claims"));
+        (home, cwd, plugins)
     }
 
-    /// The plugin is written where it is missing, shared by the starts in a folder, and goes once
-    /// the last of them lets go of it, with each folder above it that it leaves empty.
-    #[tokio::test]
-    async fn the_plugin_is_placed_shared_and_taken_away_with_the_folders_it_leaves_empty() {
-        let (preparation, _home, cwd) = preparation("shared");
-        let files = preparation.plugins.files();
-        let plugin = cwd.join(facade_rules::PLUGIN_FOLDER);
-        let first = preparation.plugins.hold(&cwd, &files).unwrap();
-        for (name, text) in &files {
-            assert_eq!(&std::fs::read_to_string(plugin.join(name)).unwrap(), text);
+    fn template() -> Vec<(String, String)> {
+        facade_rules::plugin_files("current/bin/facade-mcp", "current/bin/facade")
+    }
+
+    fn existing(cwd: &Path, files: &[(String, String)]) -> Vec<Stamp> {
+        let folder = cwd.join(facade_rules::PLUGIN_FOLDER);
+        fs::create_dir_all(&folder).unwrap();
+        for (name, body) in files {
+            fs::write(folder.join(name), body).unwrap();
         }
-        let second = preparation.plugins.hold(&cwd, &files).unwrap();
+        stamps(cwd, files)
+    }
+
+    fn stamps(cwd: &Path, files: &[(String, String)]) -> Vec<Stamp> {
+        let folder = cwd.join(facade_rules::PLUGIN_FOLDER);
+        files
+            .iter()
+            .map(|(name, body)| {
+                let file = folder.join(name);
+                assert_eq!(fs::read(&file).unwrap(), body.as_bytes());
+                Stamp::of(&fs::symlink_metadata(file).unwrap()).unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_new_workspace_plugin_stays_through_the_last_start_and_run() {
+        let (_home, cwd, plugins) = project("plugin-own");
+        let files = template();
+        let first = plugins.hold(&cwd, &files).unwrap().unwrap();
+        let second = plugins.hold(&cwd, &files).unwrap().unwrap();
+        plugins.used("a1", &cwd);
         drop(first);
-        assert!(plugin.exists(), "a start still holds it");
+        plugins.released("a1");
+        assert!(cwd.join(facade_rules::PLUGIN_FOLDER).is_dir());
+        plugins.used("a2", &cwd);
         drop(second);
-        assert!(
-            !cwd.join(".agents").exists(),
-            "the plugin goes, and so do the folders it made"
-        );
-        std::fs::create_dir_all(cwd.join(".agents/skills")).unwrap();
-        std::fs::write(cwd.join(".agents/skills/mine.md"), "mine").unwrap();
-        drop(preparation.plugins.hold(&cwd, &files).unwrap());
-        assert!(
-            !cwd.join(".agents/plugins").exists() && cwd.join(".agents/skills/mine.md").exists(),
-            "a folder that holds anything else stays"
-        );
-        // The held programs close before their folder goes.
-        drop(preparation);
+        assert!(cwd.join(facade_rules::PLUGIN_FOLDER).is_dir());
+        plugins.released("a2");
+        assert!(!cwd.join(".agents").exists());
+        assert_eq!(fs::read_dir(&plugins.claims).unwrap().count(), 0);
     }
 
-    /// A plugin that is not Facade Code Framework's - the person's own, or the Facade Code Extension's - or
-    /// that holds a file no Facade Code Framework plugin holds is never changed, before or after a run. One
-    /// that holds part of what Facade writes, and nothing else, is completed; one changed since
-    /// stays after its runs.
-    #[tokio::test]
-    async fn a_plugin_that_is_not_facade_framework_s_is_left_as_it_is() {
-        let (preparation, _home, cwd) = preparation("foreign");
-        let files = preparation.plugins.files();
-        let plugin = cwd.join(facade_rules::PLUGIN_FOLDER);
-        std::fs::create_dir_all(&plugin).unwrap();
-        let extension = "{ \"name\": \"facade\", \"description\": \"The Facade Code tools: start \
-                         agents, send and read messages, and read or type into agent \
-                         terminals.\" }";
-        for theirs in ["{ \"name\": \"facade\" }", extension] {
-            std::fs::write(plugin.join("plugin.json"), theirs).unwrap();
-            let refused = preparation.plugins.hold(&cwd, &files).err().unwrap();
-            assert!(
-                refused.contains(
-                    "is not a Facade Code Framework plugin; Facade leaves the plugin as it is"
-                ),
-                "{refused}"
-            );
-            assert_eq!(
-                std::fs::read_to_string(plugin.join("plugin.json")).unwrap(),
-                theirs,
-                "never changed"
-            );
-        }
-        std::fs::remove_file(plugin.join("plugin.json")).unwrap();
-        std::fs::write(plugin.join("notes.txt"), "mine").unwrap();
-        let refused = preparation.plugins.hold(&cwd, &files).err().unwrap();
-        assert!(
-            refused.contains("holds notes.txt, which Facade does not write there"),
-            "{refused}"
-        );
-        assert_eq!(
-            std::fs::read_dir(&plugin).unwrap().count(),
-            1,
-            "nothing written"
-        );
-        std::fs::remove_file(plugin.join("notes.txt")).unwrap();
-        // A skill of someone else's beside where Facade's goes is theirs too.
-        std::fs::create_dir_all(plugin.join("skills/mine")).unwrap();
-        std::fs::write(plugin.join("skills/mine/SKILL.md"), "mine").unwrap();
-        let refused = preparation.plugins.hold(&cwd, &files).err().unwrap();
-        assert!(
-            refused.contains("holds skills/mine, which Facade does not write there"),
-            "{refused}"
-        );
-        assert!(
-            !plugin.join(facade_rules::SKILL_FILE).exists(),
-            "nothing written"
-        );
-        std::fs::remove_dir_all(plugin.join("skills")).unwrap();
-        let (name, text) = &files[1];
-        std::fs::write(plugin.join(name), text).unwrap();
-        let held = preparation.plugins.hold(&cwd, &files).unwrap();
-        assert_eq!(
-            std::fs::read_dir(&plugin).unwrap().count(),
-            files.len(),
-            "the rest written"
-        );
-        std::fs::write(plugin.join(name), "changed").unwrap();
-        drop(held);
-        assert_eq!(
-            std::fs::read_to_string(plugin.join(name)).unwrap(),
-            "changed",
-            "a plugin changed since stays"
-        );
-        // The held programs close before their folder goes.
-        drop(preparation);
+    #[test]
+    fn an_owned_plugin_with_an_old_description_keeps_serving_matching_launchers() {
+        let (home, cwd, plugins) = project("plugin-upgrade");
+        let mut before = template();
+        before
+            .iter_mut()
+            .find(|(name, _)| name == "plugin.json")
+            .unwrap()
+            .1 = r#"{"name":"facade","description":"Facade Code Framework 0.0.1"}"#.into();
+        let first = plugins.hold(&cwd, &before).unwrap().unwrap();
+        plugins.used("a1", &cwd);
+        drop(first);
+        let initial = stamps(&cwd, &before);
+
+        let recovered = Plugins::new(home.join("claims"));
+        recovered.used("a1", &cwd);
+        let changed = facade_rules::plugin_files("new/bin/facade-mcp", "current/bin/facade");
+        assert!(recovered.hold(&cwd, &changed).unwrap().is_none());
+
+        let next = recovered.hold(&cwd, &template()).unwrap().unwrap();
+        recovered.used("a2", &cwd);
+        drop(next);
+        recovered.released("a1");
+        assert!(stamps(&cwd, &before) == initial);
+        recovered.released("a2");
+        assert!(!cwd.join(facade_rules::PLUGIN_FOLDER).exists());
+        assert_eq!(fs::read_dir(&recovered.claims).unwrap().count(), 0);
     }
 
-    /// Facade Code Framework's plugin from an earlier version is brought up to date by a start and goes after
-    /// its run, as this version's; one from a later version stands as it is, serves the run, and
-    /// stays after it.
-    #[tokio::test]
-    async fn an_earlier_version_s_plugin_is_brought_up_to_date_and_a_later_one_s_stands() {
-        let (preparation, _home, cwd) = preparation("versions");
-        let files = preparation.plugins.files();
-        let plugin = cwd.join(facade_rules::PLUGIN_FOLDER);
-        let marked = |version: &str| {
-            format!(
-                "{{ \"name\": \"facade\", \"description\": \"Facade Code Framework {version}: an earlier \
-                 text.\" }}\n"
-            )
-        };
-        std::fs::create_dir_all(&plugin).unwrap();
-        std::fs::write(plugin.join("plugin.json"), marked("0.1.0")).unwrap();
-        std::fs::write(plugin.join("mcp_config.json"), "{ \"mcpServers\": {} }").unwrap();
-        let held = preparation.plugins.hold(&cwd, &files).unwrap();
-        for (name, text) in &files {
-            assert_eq!(
-                &std::fs::read_to_string(plugin.join(name)).unwrap(),
-                text,
-                "{name} brought up to date"
-            );
-        }
-        drop(held);
-        assert!(
-            !cwd.join(".agents").exists(),
-            "this version's plugin goes after its run"
-        );
-        std::fs::create_dir_all(&plugin).unwrap();
-        std::fs::write(plugin.join("plugin.json"), marked("99.0.0")).unwrap();
-        let held = preparation
-            .plugins
-            .hold(&cwd, &files)
-            .expect("a later version's plugin serves the run");
-        assert_eq!(
-            std::fs::read_to_string(plugin.join("plugin.json")).unwrap(),
-            marked("99.0.0"),
-            "it stands"
-        );
-        assert_eq!(
-            std::fs::read_dir(&plugin).unwrap().count(),
-            1,
-            "nothing added to it"
-        );
-        drop(held);
-        assert_eq!(
-            std::fs::read_to_string(plugin.join("plugin.json")).unwrap(),
-            marked("99.0.0"),
-            "and stays after the run"
-        );
-        // The held programs close before their folder goes.
-        drop(preparation);
+    #[test]
+    fn another_installations_plugin_is_never_written_or_removed() {
+        let (_home, cwd, plugins) = project("plugin-other");
+        let old = facade_rules::plugin_files("prior/bin/facade-mcp", "prior/bin/facade");
+        let before = existing(&cwd, &old);
+        assert!(plugins.hold(&cwd, &template()).unwrap().is_none());
+        plugins.used("a1", &cwd); // A recovered run from before plugin ownership was recorded.
+        plugins.unused();
+        plugins.released("a1");
+        assert!(stamps(&cwd, &old) == before);
+        assert!(!plugins.claims.exists());
     }
 
-    /// A running Antigravity agent keeps its plugin through a recorded reference. A start beside
-    /// it leaves the plugin as the run has it, an earlier version's too,
-    /// and that plugin goes once its last run ends.
-    #[tokio::test]
-    async fn a_running_antigravity_agent_keeps_its_folder_s_plugin() {
-        let (preparation, _home, cwd) = preparation("used");
-        let files = preparation.plugins.files();
-        preparation.plugin_used("a1", Some("agy"), &cwd);
-        drop(preparation.plugins.hold(&cwd, &files).unwrap());
+    #[test]
+    fn a_matching_plugin_already_in_the_project_is_borrowed() {
+        let (_home, cwd, plugins) = project("plugin-borrow");
+        let files = template();
+        let before = existing(&cwd, &files);
+        let hold = plugins.hold(&cwd, &files).unwrap().unwrap();
         assert!(
-            cwd.join(facade_rules::PLUGIN_FOLDER).exists(),
-            "its agent runs"
+            hold.launch_notes
+                .iter()
+                .any(|note| note.contains("stay in the workspace"))
         );
-        // The plugin is an earlier version's, as where a newer Facade took over the run: a start
-        // beside the run leaves it.
-        let manifest = cwd.join(facade_rules::PLUGIN_FOLDER).join("plugin.json");
-        let earlier = "{ \"name\": \"facade\", \"description\": \"Facade Code Framework 0.1.0: an earlier text.\" }\n";
-        std::fs::write(&manifest, earlier).unwrap();
-        drop(preparation.plugins.hold(&cwd, &files).unwrap());
+        plugins.used("a1", &cwd);
+        drop(hold);
+        plugins.released("a1");
+        assert!(stamps(&cwd, &files) == before);
+        assert!(!plugins.claims.exists());
+    }
+
+    #[test]
+    fn recovery_removes_only_unused_unchanged_plugins_this_installation_created() {
+        let (home, cwd, plugins) = project("plugin-recover");
+        fs::create_dir(cwd.join(".agents")).unwrap();
+        let files = template();
+        let start = plugins.hold(&cwd, &files).unwrap().unwrap();
+        plugins.used("a1", &cwd);
+        drop(start);
+        let recovered = Plugins::new(home.join("claims"));
+        recovered.used("a1", &cwd);
+        recovered.unused();
+        assert!(cwd.join(facade_rules::PLUGIN_FOLDER).exists());
+        recovered.released("a1");
+        assert!(cwd.join(".agents").exists());
+        assert!(!cwd.join(".agents/plugins").exists());
+
+        let start = recovered.hold(&cwd, &files).unwrap().unwrap();
+        let hook = cwd.join(facade_rules::PLUGIN_FOLDER).join("hooks.json");
+        fs::write(&hook, "A user's edited hook file.").unwrap();
+        drop(start);
         assert_eq!(
-            std::fs::read_to_string(&manifest).unwrap(),
-            earlier,
-            "the run keeps the plugin it started with"
+            fs::read_to_string(hook).unwrap(),
+            "A user's edited hook file."
         );
-        preparation.plugin_released("a1");
-        assert!(
-            !cwd.join(".agents").exists(),
-            "no run uses it any more, and an earlier version's goes too"
-        );
-        // The held programs close before their folder goes.
-        drop(preparation);
     }
 }

@@ -206,6 +206,8 @@ impl Harness {
         let dir = home.join("screens").join("a1");
         let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
         let state = StateStart {
+            trust_note: None,
+            tools_config: None,
             file: super::state::state_file(&dir),
             kept,
             started,
@@ -1001,7 +1003,10 @@ impl Harness {
             captures: false,
             launch_command: None,
             tools,
+            tools_config: None,
             colors: Default::default(),
+            allow_auto_trust: false,
+            trust_note: None,
             reply,
         })
         .await;
@@ -1611,6 +1616,8 @@ async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_avai
     let dir = home.join("screens").join("a1");
     let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
     let state = StateStart {
+        trust_note: None,
+        tools_config: None,
         file: super::state::state_file(&dir),
         kept: Kept::new_run(ToolsGiven::Injected),
         started: Instant::now(),
@@ -1658,6 +1665,8 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
     let dir = home.join("screens").join("a1");
     let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
     let state = StateStart {
+        trust_note: None,
+        tools_config: None,
         file: super::state::state_file(&dir),
         kept: Kept::new_run(ToolsGiven::Injected),
         started: Instant::now(),
@@ -1796,6 +1805,8 @@ async fn a_recovered_run_waits_for_its_server_from_the_recovery() {
         .checked_sub(START_TIMEOUT * 2)
         .expect("a clock that has run two minutes");
     let state = StateStart {
+        trust_note: None,
+        tools_config: None,
         file: super::state::state_file(&dir),
         kept: Kept::new_run(ToolsGiven::Injected),
         started: long_ago,
@@ -3871,7 +3882,7 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
     let modes = Modes {
         bracketed_paste: true,
         application_cursor_keys: false,
-        working: false,
+        reveal_eligible: false,
         reveal_ready: false,
     };
     let step = |old: &mut Typist, now, terminal: &mut Terminal, screen: &Screen| {
@@ -3882,6 +3893,7 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
                 current: facade_rules::read_box(&rule.input, &screen.view()),
                 native_wait: None,
                 waits_for_frame: false,
+                draft_after_menu: false,
                 can_probe: true,
                 submitted: None,
                 after_write: false,
@@ -3979,6 +3991,8 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
         observed_loss: false,
         deliveries: post.delivery_handle(),
         state: StateStart {
+            trust_note: None,
+            tools_config: None,
             file: super::state::state_file(&dir),
             kept: Kept::default(),
             started: Instant::now(),

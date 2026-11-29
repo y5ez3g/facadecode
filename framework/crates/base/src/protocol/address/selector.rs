@@ -25,11 +25,12 @@ impl MachineSelector<'_> {
         self.id.is_some_and(|id| {
             let digits = machine_id.bytes().filter(|&byte| byte != b'-');
             let selected = id.bytes().filter(|&byte| byte != b'-');
+            let length = selected.clone().count();
             digits
                 .zip(selected)
                 .take_while(|(a, b)| a.eq_ignore_ascii_case(b))
                 .count()
-                == if id.len() == 8 { 8 } else { 32 }
+                == length
         })
     }
 
@@ -48,8 +49,9 @@ pub enum AgentKey<'a> {
 
 impl<'a> AgentKey<'a> {
     fn parse(input: &'a str) -> Self {
-        if is_number(input, 'a') {
-            Self::Number(input)
+        let id = input.strip_prefix('#').unwrap_or(input);
+        if is_number(id, 'a') {
+            Self::Number(id)
         } else {
             Self::Name(input)
         }
@@ -84,6 +86,7 @@ pub enum AddressError {
     InvalidMachine,
     InvalidMessage,
     EmptyAgent,
+    BareAgentNumber,
     NoUniqueMachineSelector,
 }
 
@@ -91,10 +94,11 @@ impl fmt::Display for AddressError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::InvalidMachine => {
-                "expected a machine name, an eight-digit hex ID, or a full machine UUID"
+                "expected a machine name, an eight-digit hex ID, a full machine UUID, or id: followed by 8 to 32 hex digits"
             }
             Self::InvalidMessage => "expected a message ID such as m42 or m42@gpu",
             Self::EmptyAgent => "an agent reference cannot be empty",
+            Self::BareAgentNumber => "expected an agent ID such as a42 or an agent name",
             Self::NoUniqueMachineSelector => {
                 "no unique machine selector is available. Rename a conflicting machine and try again."
             }
@@ -105,6 +109,15 @@ impl fmt::Display for AddressError {
 impl std::error::Error for AddressError {}
 
 pub fn parse_machine_selector(input: &str) -> Result<MachineSelector<'_>, AddressError> {
+    if let Some(id) = input.strip_prefix("id:") {
+        if !(8..=32).contains(&id.len()) || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(AddressError::InvalidMachine);
+        }
+        return Ok(MachineSelector {
+            name: None,
+            id: Some(id),
+        });
+    }
     let name = is_machine_name(input).then_some(input);
     let id = match input.len() {
         8 | 32 => input.bytes().all(|byte| byte.is_ascii_hexdigit()),
@@ -128,6 +141,9 @@ pub fn parse_agent_address(input: &str) -> Result<AgentAddress<'_>, AddressError
     let input = input.trim_matches(is_space);
     if input.is_empty() {
         return Err(AddressError::EmptyAgent);
+    }
+    if input.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(AddressError::BareAgentNumber);
     }
     if let Some((agent, machine)) = input.rsplit_once('@')
         && !agent.is_empty()
@@ -158,6 +174,7 @@ pub fn parse_message_address(input: &str) -> Result<MessageAddress<'_>, AddressE
         Some((id, machine)) => (id, Some(machine)),
         None => (input, None),
     };
+    let message_id = message_id.strip_prefix('#').unwrap_or(message_id);
     if !is_number(message_id, 'm') {
         return Err(AddressError::InvalidMessage);
     }
@@ -176,7 +193,8 @@ pub fn parse_command_reply_address(
         Some((address, machine)) => (address, Some(machine)),
         None => (input, None),
     };
-    let Some(number) = address.strip_prefix("#c") else {
+    let address = address.strip_prefix('#').unwrap_or(address);
+    let Some(number) = address.strip_prefix('c') else {
         return Ok(None);
     };
     if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -198,7 +216,7 @@ pub fn format_command_reply_address(message_id: &str, machine: &str) -> String {
     let number = message_id
         .strip_prefix('m')
         .expect("an assigned message ID starts with m");
-    format!("#c{number}@{machine}")
+    format!("c{number}@{machine}")
 }
 
 /// The full machine ID, with no address prefix. Use `display_machine_selector` for a checked
@@ -247,6 +265,10 @@ pub fn display_machine_id(
     let uppercase = full.to_ascii_uppercase();
     if unique(&uppercase) {
         return Ok(uppercase);
+    }
+    let explicit = format!("id:{compact}");
+    if unique(&explicit) {
+        return Ok(explicit);
     }
     Err(AddressError::NoUniqueMachineSelector)
 }

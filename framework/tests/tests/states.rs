@@ -597,7 +597,7 @@ fn what_an_agent_types_or_sends_is_said_by_that_agent() {
     let sent = tools.call(
         "send_message",
         json!({
-            "to": "bob", "text": "run the tests", "wait_for": "delivery", "timeout_seconds": 30,
+            "to": "bob", "text": "run the tests",
         }),
     );
     assert_eq!(sent["status"], "success", "{sent}");

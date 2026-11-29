@@ -27,6 +27,8 @@ or `~/.facade` by default, and put that home's `framework/bin` on PATH. Open a n
 `facade --version` and `facade status` to confirm the executable and Facade home. If a program uses the same name,
 invoke the home launcher by its full path.
 
+Installed `facade` and `facade-mcp` use their own Facade home by default. Set `FACADE_HOME` to select another.
+
 The installer, the extension and `facade upgrade` select a build by numeric version and then source commit time.
 A build with a higher rank can replace the selected build. Equal or lower ranks keep the selected version.
 
@@ -70,6 +72,17 @@ and `facade start copilot` for GitHub Copilot CLI. Kiro uses its V3 terminal.
 A Kiro session saved with a native profile retains that profile's tools when resumed. Facade's
 managed relay and session-start hook use a Facade profile.
 
+When a Cursor or Claude project import points `facade` at another installation, a managed Devin
+run skips that source and uses its own relay. The **Facade added** section in `facade status <AGENT>`
+and the daemon log name the conflicting file and explain that the source's other MCP servers and
+rules are unavailable for the run. Update or remove the old `facade` entry to restore the import.
+
+Muse Code reserves MCP names from native settings. If the user's `facade` server points to another
+installation, a managed run adds its own server with an available name and directs Facade tool
+calls to it. **Facade added** names both the source settings file and the server for the run.
+
+In a Facade-managed OMP run, MCP servers run inside the OMP process and are managed through `/mcp`, outside the shared worker's `omp ps --all` view.
+
 - `facade start [OPTIONS] <CLI> [CLI_ARGS]...` starts a built-in or configured CLI. Put `--name`, `--machine`,
   `--workdir`, `--worktree` and `-d` before the CLI name. Arguments after that name go to the CLI, including its own
   options for models and prompts. A foreground start opens the terminal. A background start prints the name and
@@ -79,6 +92,11 @@ managed relay and session-start hook use a Facade profile.
   `--machine <MACHINE>` queries the named machine and wakes it if needed. The `SESSION` column shows the latest
   saved native session name, the session preview when unnamed, or `-` when neither is available.
   Use `facade status <AGENT>` for the full session ID, working directory and attached viewers.
+  For built-in CLIs, **Facade added** lists the options, environment settings, servers, hooks,
+  and files Facade added for the launch, along with skipped imports and prompts it answered.
+  It describes when Cursor can save workspace trust for later sessions or Kiro can migrate
+  V2 agent profiles and create backups. It also explains which Pi extension and OMP marketplace
+  update checks can still run during an unattended launch.
 - A bare agent name or number searches the machines in the reachable list. Use the full address shown in the list
   to select an agent on a particular machine.
 - `facade stop <AGENT>...` ends one or more managed agents and keeps their records, screens and inboxes for 30 days.
@@ -115,7 +133,8 @@ wake it when needed.
 - `facade attach a3@devbox` opens a running managed agent's terminal. Ctrl+] detaches with exit code 0 and leaves
   the agent running. A CLI exit returns its actual exit status. The attached view uses the terminal app's alternate
   screen, as any full-screen program does. Every end returns to the shell page and scrollback from before the attach
-  and prints one receipt.
+  and prints one receipt. It restores the terminal app's measured foreground, background and cursor colors when the
+  attached CLI changed them.
 - In every terminal app, a CLI that tracks the mouse gets the wheel, clicks and drags as when it runs alone, so its own
   selection and copying work where it has them. To select with the terminal app, hold its own selection key, such as Fn
   in macOS Terminal.
@@ -138,6 +157,8 @@ wake it when needed.
   the foreground and with `-d`. The agent's screen answers the CLI's color queries with them from its first output, so
   a CLI picks the theme it picks when run alone. A terminal app answers within milliseconds. Facade waits up to one
   second for one that does not say it has finished. The CLI chooses its own theme for a color without an answer.
+- An agent started by a managed agent through MCP `start_agent` inherits the caller's terminal colors, including
+  across machines and through every generation. An agent started by a Guest uses the CLI's default theme.
 - `facade screen [-n <lines>] <agent>` reads the last lines of the screen and scrollback as text. It also reads the
   last screen of an ended agent.
 - `facade type <agent> "hello" -k Enter "again" -k Enter` pastes text and presses keys in the given order.
@@ -159,21 +180,27 @@ Managed agents and Guests use `send_message` with their own identity. The recipi
 an address such as `m17@devbox`. A managed terminal shows `📨 Message m17 from Nova (a3@devbox)` above the body.
 An answer appends ` · in reply to m17` to its own header and includes a machine selector for a remote original.
 To answer a message, use the sender address in `to` and the message number in `reply_to`. A waiting Shell request
-shows `from command line (#c17@devbox)`. The original recipient can send one linked reply while the command waits.
+shows `from command line (c17@devbox)`. The original recipient can send one linked reply while the command waits.
+Replies can also use `c17` on the recipient's machine or copy an older address with its `#` prefix.
+If an agent has that name, send to the agent's reference, such as `a3@devbox`.
+Both MCP tools accept a local `m17` or a full `m17@devbox` in `reply_to`. Send uses the
+received message. Read filters replies to the message you sent, using your machine for a
+local number. Agent, command and message numbers also accept their legacy `#` prefix.
+Plain command line messages and Facade notices take no reply.
 
-For a managed agent, the Orchestrator waits for an empty input box and checks the pasted draft before submitting it.
-Codex queues an ordinary message with Tab while Working. Idle delivery, startup prompts and recovered in-flight
-drafts use Enter. A Guest takes messages with `read_messages`. Background delivery has a 30-second deadline.
-When Shell explicitly waits,
-delivery uses the remaining command budget. Facade withdraws undelivered messages at their deadline and retains
-message history for 30 days.
+For a managed agent, the Orchestrator waits for a usable, empty input box and checks the pasted draft before pressing Enter.
+This applies during Working as well as when the agent is idle. A person's draft, a native question and a selection menu
+hold automatic delivery until the composer is available. An active turn shows Working while any unseen completion is
+retained. Just done can show again when work ends. A Guest takes messages with `read_messages`.
+Background delivery has a 30-second deadline. When Shell explicitly waits, delivery uses the remaining command budget.
+Facade withdraws undelivered messages at their deadline and retains message history for 30 days.
 
 | MCP tool | What it does |
 | --- | --- |
 | `list_agents` | Lists running agents, connected Guests and available CLI names for machines within reach |
 | `start_agent` | Starts a CLI with machine, folder, worktree, model, effort and first prompt options |
 | `stop_agent` | Stops one managed agent while its helpers keep running |
-| `send_message` | Saves one message, with optional waiting for delivery or a linked reply |
+| `send_message` | Saves one message and returns its full address |
 | `read_messages` | Reads the caller's inbox. Guests and agents without terminal message delivery can wait for new messages or a linked reply |
 | `read_screen` | Reads the text on a managed agent's terminal |
 | `type_text` | Types text into a running managed agent's terminal |
@@ -187,13 +214,27 @@ this is the configuration when using `facade-mcp` on PATH.
 {"mcpServers": {"facade": {"command": "facade-mcp"}}}
 ```
 
-Pass `FACADE_HOME` in that server's environment to use a different home. For both message tools, `timeout_seconds`
-defaults to 0 and accepts up to 30 seconds. A send with a positive timeout requires `wait_for` set to `delivery`
-or `result`. After `reply_timeout`, use the original full message address in `read_messages`' `reply_to` filter.
-A managed agent with terminal message delivery can read immediately or end its turn to receive messages in its input.
-A positive read timeout for that agent is refused before touching its inbox. Read pages with `after` or `last`.
-Tool results carry complete message text inline.
-Managed agents receive replies and background failures in their terminals. A terminal notice begins with `🔔`.
+The launcher selects its installation's home. Pass `FACADE_HOME` in the server's environment to override it.
+
+For a standalone Copilot CLI Guest, keep the default instruction filtering and give Copilot only
+the Facade guidance for the current conversation. Paste this prompt before asking Copilot to send a message.
+
+```text
+Use Facade as a Guest. Send all requests with send_message before waiting.
+When you expect replies, call read_messages with {"timeout_seconds":30} and repeat until they arrive.
+When replying to a Facade message, put the sender's address in to and the message number in reply_to.
+```
+
+To load server instructions at startup in Copilot CLI 1.0.117, you can run
+`copilot --allow-all-mcp-server-instructions`. This opt-in includes instructions from every MCP server
+connected to that run. [Copilot CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference)
+Guests send their messages and then call `read_messages` with `{"timeout_seconds":30}` until the replies arrive.
+Use the original message number or full address in `reply_to` to read a particular reply. An unqualified number
+uses your machine. A filtered read that times out can be repeated with the same address. Tool results carry complete
+message text. The `after` and `last` arguments read inbox history. For a managed agent receiving replies in its terminal,
+an inbox read can only take an immediate snapshot.
+Managed agents receive replies and background failures in their terminals. A terminal notice begins with
+`🔔 Facade (cannot reply)`.
 Its record number is available in the inbox. `start_agent` returns the agent's address, name, folder and machine ID.
 A first prompt's failure and its startup problem share one notice in the live caller's inbox.
 The live agent creator also receives one notice per incident when its agent waits
@@ -210,7 +251,10 @@ runs get their managed instructions from their run hook or extension.
 settings at start or resume. A Guest reads YOLO from its machine's settings and appears in `list` at its first MCP
 tool call. With YOLO on, an agent can reach any agent the Orchestrator can reach. With YOLO off, it can act within
 its creation tree. Shell and VS Code have full reach for the actions they offer. Each CLI's rules describe how it
-handles tool approval, trust and sandbox settings. See the [product description](../PRODUCT.md) and
+handles tool approval, trust and sandbox settings. MCP `start_agent` and Shell `start -d` and `resume -d` are
+unattended. With YOLO on, Facade handles their supported startup trust questions. For unattended launches, it turns
+off updates where the CLI offers a per-run control. The person handles native trust and updates in foreground
+Shell and VS Code launches. See the [product description](../PRODUCT.md) and
 [configuration](../extension/features/CONFIGURATION.md).
 
 ## Folders and machines

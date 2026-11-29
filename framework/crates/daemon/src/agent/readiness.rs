@@ -49,6 +49,8 @@ pub(crate) struct StartStep {
     pub(crate) tools_not_started: bool,
     /// Facade answered the CLI's trust question.
     pub(crate) answered: bool,
+    /// The CLI closed its trust question after taking Facade's answer.
+    pub(crate) trust_confirmed: bool,
 }
 
 /// What a run's start does first: readying its CLI's tools and answering its trust question when allowed.
@@ -87,7 +89,6 @@ impl Readiness {
                 rule,
                 phase: ToolPhase::Input,
                 deadline,
-                startup_deadline: deadline,
                 issued: false,
                 command_issued: false,
             });
@@ -119,17 +120,18 @@ impl Readiness {
             wake: None,
             tools_not_started: false,
             answered: false,
+            trust_confirmed: false,
         };
         if let Some(mut tools) = self.tools.take() {
             tools.advance(now, view, press, &mut result, &self.agent_id);
             if !matches!(tools.phase, ToolPhase::Done) {
-                result.wake = tools.wake();
+                result.wake = tools.wake(view);
                 self.tools = Some(tools);
             }
         }
         if let Some(mut trust) = self.trust.take() {
             let answering = matches!(trust.phase, TrustPhase::Answer { .. });
-            trust.advance(now, view, press, &self.agent_id);
+            result.trust_confirmed = trust.advance(now, view, press, &self.agent_id);
             result.answered = !answering && matches!(trust.phase, TrustPhase::Answer { .. });
             if !matches!(trust.phase, TrustPhase::Done) {
                 let next = trust.wake(now, view);
@@ -260,7 +262,6 @@ struct ToolStart {
     rule: &'static ReadyTools,
     phase: ToolPhase,
     deadline: Instant,
-    startup_deadline: Instant,
     /// Whether the system has already taken the most recent stroke.
     issued: bool,
     /// Whether any part of the tools command may remain in the composer.
@@ -283,8 +284,16 @@ impl ToolStart {
         self.issued = false;
     }
 
-    fn wake(&self) -> Option<Instant> {
-        (!(matches!(self.phase, ToolPhase::Drain) && self.issued)).then_some(self.deadline)
+    fn wake(&self, view: &StartView<'_>) -> Option<Instant> {
+        match self.phase {
+            ToolPhase::Input
+                if view.start_bound.is_none() || view.input == InputState::Interaction =>
+            {
+                None
+            }
+            ToolPhase::Drain if self.issued => None,
+            _ => Some(self.deadline),
+        }
     }
 
     fn advance(
@@ -348,22 +357,20 @@ impl ToolStart {
         } else {
             InputState::Unknown
         };
-        if input == InputState::Interaction
-            || (input == InputState::Unknown && view.start_bound.is_none_or(|end| now < end))
-        {
-            self.deadline = bounded(view, now + START_TIMEOUT);
+        let deadline = view.start_bound?;
+        if input == InputState::Interaction {
+            return None;
+        }
+        if input == InputState::Unknown && now < deadline {
+            self.deadline = deadline;
             return None;
         }
         // A draft read while the CLI still draws may be half of a redraw: judged once the screen is
         // still, or once the start's time is up.
-        if input == InputState::Draft
-            && now < still_at(now, view)
-            && view.start_bound.is_none_or(|end| now < end)
-        {
+        if input == InputState::Draft && now < still_at(now, view) && now < deadline {
             self.deadline = bounded(view, still_at(now, view));
             return None;
         }
-        let deadline = view.start_bound.unwrap_or(self.startup_deadline);
         let failure = match input {
             InputState::Unknown => {
                 format!(
@@ -508,7 +515,7 @@ impl TrustStart {
         view: &StartView<'_>,
         press: &mut dyn FnMut(Press) -> Result<(), String>,
         agent_id: &str,
-    ) {
+    ) -> bool {
         let shown = shows(view.screen, &self.rule.shown);
         if let TrustPhase::Answer {
             ref mut absent_since,
@@ -530,9 +537,10 @@ impl TrustStart {
                             "#{agent_id}: its CLI's question about trusting the launch's folder was answered, as YOLO is on"
                         ),
                     );
+                    return true;
                 }
             }
-            return;
+            return false;
         }
         let asked = shown && shows(view.screen, &self.rule.answer);
         let selected = asked && shows(view.screen, &self.rule.selected);
@@ -544,7 +552,7 @@ impl TrustStart {
                 }
                 Err(why) => self.fail(agent_id, &why),
             }
-            return;
+            return false;
         }
         match self.phase {
             TrustPhase::Question => {
@@ -568,6 +576,7 @@ impl TrustStart {
                 "the selection did not show on the answer that trusts it while the screen was still"),
             _ => {}
         }
+        false
     }
 
     fn leave(&mut self, agent_id: &str, why: &str) {
@@ -607,6 +616,110 @@ fn shows(screen: &Screen, pattern: &Pattern) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copilot_startup_confirms_only_the_selected_one_time_trust() {
+        let rule = facade_rules::find("copilot").unwrap();
+        for (allowed, selected, expected) in [(true, 1, 1), (true, 2, 0), (false, 1, 0)] {
+            let mut screen = Screen::new(120, 30, 0);
+            let first = if selected == 1 { '❯' } else { ' ' };
+            let second = if selected == 2 { '❯' } else { ' ' };
+            screen.feed(
+                format!(
+                    "│ Do you trust the files in this folder? │\r\n\
+                     │ {first} 1. Yes │\r\n\
+                     │ {second} 2. Yes, and remember this folder for future sessions │\r\n\
+                     │   3. No (Esc) │"
+                )
+                .as_bytes(),
+            );
+            let now = Instant::now();
+            let mut readiness = Readiness::new(rule, "a1");
+            readiness.begin(now, ToolsGiven::Injected, allowed);
+            let view = StartView {
+                screen: &screen,
+                input: InputState::Interaction,
+                draft: None,
+                works: false,
+                start_bound: None,
+                drawn_at: Some(now),
+                typing: false,
+            };
+            let mut keys = Vec::new();
+            for elapsed in [Duration::ZERO, SCREEN_STILL, SCREEN_STILL * 2] {
+                let step = readiness.step(now + elapsed, &view, &mut |press| {
+                    let Press::Keys(chosen) = press else {
+                        panic!("Copilot's trust question asks for a key");
+                    };
+                    keys.extend(chosen);
+                    Ok(())
+                });
+                assert!(!step.trust_confirmed);
+            }
+            assert_eq!(keys, vec!["Enter"; expected]);
+            let settled = Screen::new(120, 30, 0);
+            let view = StartView {
+                screen: &settled,
+                input: InputState::Usable,
+                ..view
+            };
+            let mut no_more_keys = |_| panic!("Copilot's prompt has already closed");
+            assert!(
+                !readiness
+                    .step(now + SCREEN_STILL * 3, &view, &mut no_more_keys)
+                    .trust_confirmed
+            );
+            let step = readiness.step(now + SCREEN_STILL * 4, &view, &mut no_more_keys);
+            assert_eq!(step.trust_confirmed, expected == 1);
+            assert!(
+                !readiness
+                    .step(now + SCREEN_STILL * 5, &view, &mut no_more_keys)
+                    .trust_confirmed
+            );
+        }
+    }
+
+    #[test]
+    fn a_composer_after_a_question_uses_the_resumed_startup_bound() {
+        let started = Instant::now();
+        let rule = facade_rules::find("agy").unwrap();
+        let mut screen = Screen::new(80, 24, 0);
+        screen.feed(b"> ");
+        for delay in [Duration::from_secs(1), START_TIMEOUT * 2] {
+            let answered = started + delay;
+            let mut readiness = Readiness::new(rule, "a1");
+            readiness.begin(started, ToolsGiven::Injected, false);
+            let mut view = StartView {
+                screen: &screen,
+                input: InputState::Usable,
+                draft: None,
+                works: false,
+                start_bound: None,
+                drawn_at: Some(answered),
+                typing: false,
+            };
+            let paused = readiness.step(answered, &view, &mut |_| {
+                panic!("the composer can redraw before the actor settles the question")
+            });
+            assert!(!paused.tools_not_started);
+            assert_eq!(paused.wake, None);
+
+            let resumed = answered + START_TIMEOUT;
+            view.start_bound = Some(resumed);
+            let mut strokes = 0;
+            let step = readiness.step(answered, &view, &mut |press| {
+                let Press::ToolCommand { text, deadline } = press else {
+                    panic!("the tool command is the first startup stroke");
+                };
+                assert_eq!(text, "/mcp");
+                assert_eq!(deadline, resumed);
+                strokes += 1;
+                Ok(())
+            });
+            assert!(!step.tools_not_started);
+            assert_eq!(strokes, 1);
+        }
+    }
 
     #[test]
     fn a_late_tool_panel_keeps_the_persons_keys_until_it_is_ready_or_the_start_ends() {

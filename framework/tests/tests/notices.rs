@@ -90,7 +90,7 @@ fn a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice() {
         "reported too soon: {terminal:?}"
     );
     assert_eq!(terminal.len(), 1, "{terminal:?}");
-    let heading = format!("🔔 child ({address}) has started.");
+    let heading = format!("🔔 Facade (cannot reply) · child ({address}) has started.");
     assert_eq!(terminal[0].lines().next(), Some(heading.as_str()));
     for fact in ["Your prompt", "permission", "read_screen"] {
         assert!(terminal[0].contains(fact), "missing {fact:?}: {terminal:?}");
@@ -124,7 +124,7 @@ fn a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice() {
 }
 
 #[test]
-fn only_an_unwaited_delivery_failure_reaches_the_managed_senders_inbox() {
+fn an_inbox_send_failure_reaches_the_managed_senders_inbox() {
     let home = TestHome::new("notice-sends");
     let boss = home.start_named_fake("boss", &[]);
     let worker = home.start_named_fake("worker", &[]);
@@ -135,12 +135,10 @@ fn only_an_unwaited_delivery_failure_reaches_the_managed_senders_inbox() {
         &worker.address,
         "draft already in the input"
     ));
-    // Naming a wait with zero timeout still resolves to inbox admission in MCP.
     let admitted = tools.call(
         "send_message",
         json!({
-            "to": worker.address, "text": "unwaited request",
-            "wait_for": "delivery", "timeout_seconds": 0,
+            "to": worker.address, "text": "queued request",
         }),
     );
     assert_eq!(admitted["status"], "success", "{admitted}");
@@ -149,24 +147,7 @@ fn only_an_unwaited_delivery_failure_reaches_the_managed_senders_inbox() {
         "{admitted}"
     );
     let message = admitted["data"]["id"].as_str().unwrap();
-    let waiting = tools.send(
-        "tools/call",
-        json!({ "name": "send_message", "arguments": {
-            "to": worker.address, "text": "waited request",
-            "wait_for": "delivery", "timeout_seconds": 30,
-        } }),
-    );
-    // Reading the recipient's inbox would complete delivery. The daemon log confirms that the
-    // second send was admitted, so ending the run exercises settlement of both messages.
-    assert!(wait_until(secs(10), || home
-        .daemon_log()
-        .contains("#a1 sent m2 to #a2")));
-    assert!(tools.answer(waiting, secs(0)).is_none());
     home.run_facade_ok(&["stop", &worker.address]);
-    let failed = tools.tool_answer(waiting);
-    assert_eq!(failed["status"], "failure", "{failed}");
-    assert_eq!(failed["reason"], "ended", "{failed}");
-    assert_ne!(failed["data"]["id"], message, "{failed}");
     assert!(
         wait_until(secs(8), || !notices(&home).is_empty()),
         "the admitted send {message} never reported its failure: {}",
@@ -262,6 +243,85 @@ fn wait_for_untaken_notice(home: &TestHome, keys: &Path) {
     );
 }
 
+#[test]
+#[ignore = "requires the compiled higher build and expected earlier paste format"]
+fn a_live_takeover_submits_the_notice_under_its_recorded_heading() {
+    let next = PathBuf::from(
+        std::env::var_os("FACADE_TEST_API_V1_NEXT").expect("the higher API v1 binary"),
+    );
+    assert!(next.is_absolute() && next.is_file());
+    let version: i64 = std::env::var("FACADE_TEST_PASTE_HEADER")
+        .expect("1 for the previous build or 2 for a build with sender labels")
+        .parse()
+        .expect("the previous build's paste format");
+    let title = match version {
+        1 => "🔔 child ",
+        2 => "🔔 Facade (cannot reply) · child ",
+        _ => panic!("use a source build with a recorded paste format"),
+    };
+    let home = TestHome::new("notice-heading-takeover");
+    home.start_facade_with(&[]);
+    let old = home.hello_result().unwrap()["build"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let output = home.command(&next).arg("--version").output().unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    let next_version = stdout(&output);
+    let next_build = next_version.trim().strip_prefix("facade ").unwrap();
+    assert!(facade_base::takes_over(next_build, &old));
+
+    home.fault("hold-message-enter", "");
+    let boss = home.start_named_fake("boss", &[]);
+    let mut creator = McpTestClient::open(&home, &boss.id);
+    let child = start_child(&home, &mut creator, "child", None);
+    home.run_facade_ok(&["stop", child["id"].as_str().unwrap()]);
+    assert!(wait_until(LOADED_TIMEOUT, || home
+        .screen(&boss.address)
+        .contains("[Pasted text #1 +1 lines]")));
+    assert!(wait_until(LOADED_TIMEOUT, || read_store(&home)
+        .query_row(
+            "SELECT paste_header = ?1 AND length(paste_draft) = 32 AND status = 'pending' \
+             FROM messages WHERE number = 1 AND \"from\" = 'facade'",
+            [version],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap()));
+    assert!(notices(&home).is_empty());
+
+    let daemon = home.lock_record("daemon").unwrap();
+    let keeper = home.lock_record("keeper").unwrap();
+    let mut wire = connect(&home);
+    let handed = wire.call_ok(
+        "daemon.upgrade",
+        json!({
+            "program": next, "build": next_build, "daemon_api_versions": [1], "keeper_api_versions": [1],
+        }),
+    );
+    assert_eq!(handed["from"], old);
+    assert!(wait_until(LOADED_TIMEOUT, || home
+        .hello_result()
+        .is_some_and(|hello| hello["build"] == next_build)));
+    assert_ne!(home.lock_record("daemon"), Some(daemon));
+    assert_eq!(home.lock_record("keeper"), Some(keeper));
+    assert_eq!(home.inspect_agent(&boss.address)["agent"]["pid"], boss.pid);
+    std::fs::remove_file(home.path.join("framework/hold-message-enter")).unwrap();
+
+    assert!(wait_until(LOADED_TIMEOUT, || notices(&home).len() == 1));
+    let submitted = notices(&home);
+    assert!(submitted[0].starts_with(title), "{submitted:?}");
+    assert!(wait_until(LOADED_TIMEOUT, || read_store(&home)
+        .query_row(
+            "SELECT paste_header = ?1 AND status = 'success' AND enter_written = 1 \
+             FROM messages WHERE number = 1",
+            [version],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap()));
+    assert_eq!(notices(&home), submitted);
+    println!("format {version} kept the notice under v1 from {old} to {next_build}");
+}
+
 /// A terminal caller can stop several children while the creator's CLI survives a crash.
 /// An expired paste on that terminal must be cleared before the later notices are delivered.
 #[test]
@@ -269,6 +329,15 @@ fn wait_for_untaken_notice(home: &TestHome, keys: &Path) {
 fn an_expired_notice_paste_does_not_block_concurrent_end_notices_after_a_crash() {
     let home = TestHome::new("expired-end-notice");
     home.start_facade_with(&[("FACADE_TEST_GATES", NOTICE_ENTER_WRITTEN)]);
+    // A hosted runner's long name makes the notice reach the edge of the terminal.
+    let hello = home.hello_result().expect("the local daemon");
+    let selector = hello["machine_id"].as_str().unwrap().replace('-', "");
+    home.run_facade_ok(&[
+        "machine",
+        "rename",
+        &selector,
+        "ci-runner-for-isolated-concurrent-end-notice-delivery-tests-1",
+    ]);
     let (boss, keys) = start_notice_recipient(&home, &[]);
     let mut creator = McpTestClient::open(&home, &boss.id);
     let first = start_child(&home, &mut creator, "first", None);
@@ -1276,11 +1345,20 @@ fn a_continuous_error_reports_again_only_after_recovery_and_30_more_seconds() {
             reaches(&home, "child", "unknown");
         }
     }
-    assert_eq!(system_inbox(&mut tools).len(), 2, "{:?}", notices(&home));
+    // The fake CLI logs Enter before its next frame confirms the submission.
+    let mut inbox = Vec::new();
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            inbox = system_inbox(&mut tools);
+            inbox.len() >= 2
+        }),
+        "the submitted notices did not settle in the inbox: {inbox:?}"
+    );
+    assert_eq!(inbox.len(), 2, "{inbox:?}");
 }
 
 #[test]
-fn codex_uses_tab_only_for_an_ordinary_delivery_while_working() {
+fn codex_uses_enter_for_delivery_while_working() {
     let home = TestHome::new("notice-codex-input");
     let bin = home.folder().join("programs");
     install_program(&bin, "codex", &test_binaries().fakecli);
@@ -1329,29 +1407,75 @@ fn codex_uses_tab_only_for_an_ordinary_delivery_while_working() {
     assert!(submitted("\nfirst instruction"), "{}", home.daemon_log());
     assert_eq!(submission_keys(), b"\r", "the first prompt uses Enter");
 
-    let delivered = home.run_facade_ok(&["send", "codex", "queue while working", "-w"]);
+    let delivered = home.run_facade_ok(&["send", "codex", "send while working", "-w"]);
     assert!(delivered.contains("Delivered"), "{delivered}");
-    assert!(submitted("\nqueue while working "));
+    assert!(submitted("\nsend while working "));
     assert_eq!(
         submission_keys(),
-        b"\r\t",
-        "an ordinary Working send uses Tab"
+        b"\r\r",
+        "an ordinary Working send uses Enter"
     );
 
     reaches(&home, "codex", "working");
     submit(&home, "codex", "/fake status idle");
     assert!(submitted("/fake status idle"));
-    assert_eq!(submission_keys(), b"\r\t\r", "manual Enter while Working");
-    assert!(wait_until(LOADED_TIMEOUT, || {
-        let agent = home.agent_from_watch("codex").unwrap();
-        matches!(agent["state"].as_str(), Some("idle" | "just_done"))
-    }));
+    assert_eq!(submission_keys(), b"\r\r\r", "manual Enter while Working");
+    reaches(&home, "codex", "just_done");
     let delivered = home.run_facade_ok(&["send", "codex", "send at rest", "-w"]);
     assert!(delivered.contains("Delivered"), "{delivered}");
     assert!(submitted("\nsend at rest "));
     assert_eq!(
         submission_keys(),
-        b"\r\t\r\r",
+        b"\r\r\r\r",
         "an ordinary resting send uses Enter"
     );
+
+    // The resting send started another turn without a viewer seeing the previous one.
+    reaches(&home, "codex", "working");
+    let status = home.run_facade_ok(&["status", "codex"]);
+    assert!(
+        status
+            .lines()
+            .any(|line| line.split_whitespace().eq(["State", "Working"])),
+        "{status}"
+    );
+    let roster = McpTestClient::open_guest(&home, "codex", &[]).call("list_agents", json!({}));
+    let codex = roster["data"]["agents"].as_array().and_then(|agents| {
+        agents
+            .iter()
+            .find(|agent| agent["name"] == "codex" && agent["type"] == "managed")
+    });
+    assert_eq!(
+        codex.expect("the managed Codex is listed")["state"],
+        "working",
+        "{roster}"
+    );
+    let delivered = home.run_facade_ok(&["send", "codex", "send during second turn", "-w"]);
+    assert!(delivered.contains("Delivered"), "{delivered}");
+    assert!(submitted("\nsend during second turn "));
+    assert_eq!(
+        submission_keys(),
+        b"\r\r\r\r\r",
+        "an ordinary send while the CLI works uses Enter with an unseen completion"
+    );
+    reaches(&home, "codex", "working");
+    submit(&home, "codex", "/fake status idle");
+    reaches(&home, "codex", "just_done");
+    assert_eq!(submission_keys(), b"\r\r\r\r\r\r");
+    let submissions = home.submitted_messages();
+    for text in [
+        "first instruction",
+        "send while working ",
+        "send at rest ",
+        "send during second turn ",
+    ] {
+        assert_eq!(
+            submissions
+                .iter()
+                .filter(|line| line.ends_with(text))
+                .count(),
+            1,
+            "{submissions:?}",
+        );
+    }
 }

@@ -6,7 +6,6 @@ use serde_json::json;
 
 use super::servers::{Entry, SERVER, claude_entry};
 use super::{MergedSettings, SessionReport, Wiring};
-use crate::Rule;
 use crate::formats::{powershell_word, shell_word};
 
 const MCP_CONFIG: &str = "copilot-mcp.json";
@@ -64,20 +63,16 @@ pub(super) fn report(wiring: &mut Wiring, session: &SessionReport<'_>) {
     wiring.captures = true;
 }
 
-pub(super) fn settings(
-    rule: &Rule,
-    wiring: &Wiring,
-    mut words: Vec<String>,
-    folder: &Path,
-) -> MergedSettings {
-    if wiring.files.iter().any(|(name, _)| name == MCP_CONFIG) {
-        let end = rule.arguments.end_of_options(&words);
+pub(super) fn settings(wiring: &Wiring, words: Vec<String>, folder: &Path) -> MergedSettings {
+    let late_args = if wiring.files.iter().any(|(name, _)| name == MCP_CONFIG) {
         let file = folder.join(MCP_CONFIG);
-        words.insert(end, format!("--additional-mcp-config=@{}", file.display()));
-    }
+        vec![format!("--additional-mcp-config=@{}", file.display())]
+    } else {
+        Vec::new()
+    };
     MergedSettings {
-        args: Vec::new(),
-        files: Vec::new(),
+        late_args,
         rest: words,
+        ..MergedSettings::default()
     }
 }

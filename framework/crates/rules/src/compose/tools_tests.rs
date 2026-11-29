@@ -89,7 +89,15 @@ fn launch(cli: &str, given: &[&str], environment: &[(&str, &str)]) -> CommandLin
 fn launch_in(cwd: &Path, cli: &str, given: &[&str], environment: &[(&str, &str)]) -> CommandLine {
     let env = run_variables();
     let folder = PathBuf::from("/home/.facade/framework/runs/a3/1f");
-    let server = test_server(cwd, &folder, &env);
+    launch_with_server(cli, given, test_server(cwd, &folder, &env), environment)
+}
+
+fn launch_with_server(
+    cli: &str,
+    given: &[&str],
+    server: Server<'_>,
+    environment: &[(&str, &str)],
+) -> CommandLine {
     let mut environment: BTreeMap<String, String> = environment
         .iter()
         .map(|(name, value)| (name.to_string(), value.to_string()))
@@ -665,6 +673,128 @@ fn muse_code_gets_an_optional_server_for_the_run_and_hooks_with_its_environment(
     std::fs::remove_dir_all(&home).unwrap();
 }
 
+#[test]
+fn muse_uses_a_temporary_effort_for_the_requested_or_saved_model() {
+    let home = scratch("muse-effort");
+    let xdg = home.join("settings");
+    let prefs = xdg.join("muse/settings.json");
+    let saved = json!({
+        "model": "native-default",
+        "reasoning_effort": "low",
+        "model_reasoning_efforts": {"native-default": "low", "other-model": "medium"}
+    })
+    .to_string();
+    write(prefs.clone(), &saved);
+    let env = [
+        ("HOME", home.to_str().unwrap()),
+        ("XDG_CONFIG_HOME", xdg.to_str().unwrap()),
+    ];
+
+    let explicit = launch("muse", &["--model", "explicit", "--effort", "high"], &env);
+    assert_eq!(config(&explicit, "reasoning_effort"), json!("high"));
+    assert_eq!(
+        config(&explicit, "model_reasoning_efforts"),
+        json!({"explicit": "high", "native-default": "low", "other-model": "medium"})
+    );
+    assert!(!explicit.command.iter().any(|word| word == "--effort"));
+
+    let default = launch("muse", &["--reasoning-effort=minimal"], &env);
+    assert_eq!(config(&default, "reasoning_effort"), json!("minimal"));
+    assert_eq!(
+        config(&default, "model_reasoning_efforts"),
+        json!({"native-default": "minimal", "other-model": "medium"})
+    );
+    assert!(
+        !default
+            .command
+            .iter()
+            .any(|word| word.starts_with("--model"))
+    );
+    assert!(default.env.is_empty() && default.config_links.is_empty());
+    assert_eq!(std::fs::read_to_string(&prefs).unwrap(), saved);
+
+    let legacy = launch(
+        "muse",
+        &[
+            "--model",
+            "explicit",
+            "-c",
+            r#"reasoning_effort="low""#,
+            "-c",
+            "model_reasoning_efforts={}",
+        ],
+        &env,
+    );
+    assert_eq!(
+        config(&legacy, "model_reasoning_efforts"),
+        json!({"explicit": "low"})
+    );
+    let per_model_only = r#"{"model":"native-default","model_reasoning_efforts":{"other":"low"}}"#;
+    write(prefs.clone(), per_model_only);
+    let model_effort = launch("muse", &["--effort", "minimal"], &env);
+    assert_eq!(model_effort.muse_effort, crate::MuseEffort::Applied);
+    assert_eq!(
+        config(&model_effort, "model_reasoning_efforts"),
+        json!({"native-default": "minimal", "other": "low"})
+    );
+    assert_eq!(std::fs::read_to_string(&prefs).unwrap(), per_model_only);
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn muse_refuses_effort_when_no_model_can_be_determined() {
+    let home = scratch("muse-effort-default");
+    let run = launch(
+        "muse",
+        &["--effort", "high"],
+        &[("HOME", home.to_str().unwrap())],
+    );
+    assert_eq!(run.muse_effort, crate::MuseEffort::MissingModel);
+    assert!(
+        !run.command
+            .iter()
+            .any(|word| word == "--effort" || word.starts_with("reasoning_effort="))
+    );
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn muse_does_not_treat_temporary_or_empty_effort_as_a_saved_choice() {
+    let home = scratch("muse-effort-cold");
+    let prefs = home.join(".config/muse/settings.json");
+    let env = [("HOME", home.to_str().unwrap())];
+    for saved in [
+        json!({}),
+        json!({"model_reasoning_efforts": {}, "reasoning_effort": null}),
+    ] {
+        let saved = saved.to_string();
+        write(prefs.clone(), &saved);
+        let requested = launch(
+            "muse",
+            &[
+                "--model",
+                "chosen",
+                "--effort",
+                "minimal",
+                "-c",
+                r#"model_reasoning_efforts={"chosen":"low"}"#,
+            ],
+            &env,
+        );
+        assert_eq!(requested.muse_effort, crate::MuseEffort::MissingSavedEffort);
+        assert!(
+            !requested
+                .command
+                .iter()
+                .any(|word| word == "--effort" || word.starts_with("reasoning_effort="))
+        );
+        let ordinary = launch("muse", &["--model", "chosen"], &env);
+        assert_eq!(ordinary.muse_effort, crate::MuseEffort::Unchanged);
+        assert_eq!(std::fs::read_to_string(&prefs).unwrap(), saved);
+    }
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
 /// Where the person's settings hold Facade's guest entry, beside which Muse Code would refuse a
 /// run's own server, that entry serves the run: the run adds no server, and carries none of
 /// Facade's guest hooks, which Muse Code would run with none of the run's variables.
@@ -721,7 +851,93 @@ fn muse_code_s_run_is_served_by_facade_s_guest_entry_where_the_settings_hold_it(
         hooks.get("UserPromptSubmit").is_none() && hooks.get("SessionEnd").is_none(),
         "{hooks}"
     );
+    let mut relative_command: Value = serde_json::from_str(&settings).unwrap();
+    let configured = &mut relative_command["mcpServers"]["facade"];
+    configured["command"] = json!("./facade-mcp");
+    configured["cwd"] = json!("/opt");
+    write(
+        home.join(".config/muse/settings.json"),
+        &relative_command.to_string(),
+    );
+    let relative = launch("muse", &["go"], &environment);
+    assert_eq!(relative.tools, Tools::Injected);
+    assert!(!relative.uses_run_credential);
+    assert!(relative.tools_config.is_some());
     std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn muse_code_gives_the_run_its_own_server_when_user_settings_point_elsewhere() {
+    let root = scratch("muse-foreign-server");
+    let settings = root.join("muse/settings.json");
+    let old = json!({
+        "schema_version": 1,
+        "mcpServers": {
+            "facade": {
+                "command": root.join("old/framework/bin/facade-mcp"),
+                "args": ["--guest", "muse"],
+                "env": { "FACADE_HOME": root.join("old") },
+                "mode": "optional"
+            },
+            "facade-managed": { "command": "another-mcp" }
+        }
+    });
+    let original = format!("{old:#}\n");
+    write(settings.clone(), &original);
+    let env = [("XDG_CONFIG_HOME", root.to_str().unwrap())];
+    let run = launch("muse", &["--model", "m"], &env);
+    assert_eq!(run.tools, Tools::Injected);
+    assert!(
+        run.uses_run_credential,
+        "the foreign relay cannot identify this run"
+    );
+    assert!(run.tools_config.is_none());
+    assert_eq!(
+        config(&run, "mcpServers.facade_managed_2"),
+        json!({
+            "command": "/opt/facade-mcp", "args": [RUN_CREDENTIAL_ARG, RUN_TOKEN],
+            "env": { "FACADE_HOME": "${FACADE_HOME}" }, "mode": "optional"
+        })
+    );
+    let hooks = config(&run, "hooks");
+    assert_eq!(hooks["PreToolUse"].as_array().unwrap().len(), 1);
+    assert_eq!(hooks["PermissionRequest"].as_array().unwrap().len(), 1);
+    let instructions = &run
+        .files
+        .iter()
+        .find(|(path, _)| path == INSTRUCTIONS_FILE)
+        .unwrap()
+        .1;
+    assert!(
+        instructions.contains("Use only the Facade tools from the `facade_managed_2` MCP server")
+    );
+    assert!(instructions.contains("`mcp__facade__` tools belong to another Facade installation"));
+    assert!(instructions.contains("`mcp__facade_managed_2__send_message`"));
+    assert!(instructions.contains("`mcp__facade_managed_2__read_messages`"));
+    assert!(run.launch_notes.iter().any(|note| {
+        note.contains("another Facade installation") && note.contains("settings.json")
+    }));
+    assert!(!run.launch_notes.join("\n").contains(RUN_TOKEN));
+    assert!(run.env.is_empty() && run.config_links.is_empty());
+    assert_eq!(std::fs::read_to_string(settings).unwrap(), original);
+    let occupied = launch(
+        "muse",
+        &[
+            "--model",
+            "m",
+            "-c",
+            r#"mcpServers."facade_managed_2".enabled=false"#,
+        ],
+        &env,
+    );
+    assert!(occupied.uses_run_credential);
+    assert!(
+        occupied
+            .command
+            .iter()
+            .any(|word| word.starts_with("mcpServers.facade_managed_3="))
+    );
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// Muse Code refuses to run with Facade's server beside a `facade` server of the person's
@@ -1394,21 +1610,390 @@ fn copilot_is_given_the_tools_beside_a_selected_plugin_that_is_not_on_the_machin
     assert_eq!(launch.tools, Tools::Injected, "{:?}", launch.tools);
 }
 
-/// Devin loads a folder's `.mcp.json` and `.cursor/mcp.json` ahead of the configuration Facade
-/// gives it, so a facade server in either keeps the run's server from serving it.
 #[test]
-fn devin_is_not_given_the_tools_beside_a_facade_server_in_another_tool_s_project_file() {
+fn devin_prefers_the_run_relay_to_a_command_only_cursor_entry() {
+    let root = scratch("devin-side-by-side");
+    let cwd = root.join("home");
+    let user_config = root.join("config");
+    let cursor = cwd.join(".cursor/mcp.json");
+    let old = r#"{ "mcpServers": { "facade": { "command": "/legacy/core/bin/facade-mcp" } } }"#;
+    write(cursor.clone(), old);
+    write(
+        user_config.join("devin/config.json"),
+        r#"{ "theme_mode": "dark", "read_config_from": { "claude": false } }"#,
+    );
+    let launch = launch_in(
+        &cwd,
+        "devin",
+        &[],
+        &[
+            ("HOME", cwd.to_str().unwrap()),
+            ("XDG_CONFIG_HOME", user_config.to_str().unwrap()),
+            ("APPDATA", user_config.to_str().unwrap()),
+        ],
+    );
+    let setting = "devin-config/devin/config.json";
+    let content = |name| {
+        let (_, text) = launch.files.iter().find(|(file, _)| file == name).unwrap();
+        serde_json::from_str::<Value>(text).unwrap()
+    };
+    assert_eq!(after(&launch, "--config"), in_run(setting));
+    assert_eq!(
+        content(setting)["read_config_from"],
+        json!({"claude": false, "cursor": false})
+    );
+    assert_eq!(content(setting)["theme_mode"], "dark");
+    let mcp = content("devin-config/devin/mcp_config.json");
+    assert_eq!(
+        mcp["mcpServers"]["facade"],
+        json!({
+            "command": "/opt/facade-mcp", "args": [RUN_CREDENTIAL_ARG, RUN_TOKEN],
+            "env": {"FACADE_HOME": "/home/.facade"},
+        })
+    );
+    assert_eq!(launch.tools, Tools::Injected);
+    assert_eq!(launch.tools_config, None);
+    assert!(launch.uses_run_credential && launch.captures);
+    assert_eq!(std::fs::read_to_string(cursor).unwrap(), old);
+}
+
+#[test]
+fn devin_skips_a_conflicting_import_with_other_servers_and_reports_the_source() {
+    for (source, key, label) in [
+        (".cursor/mcp.json", "cursor", "Cursor"),
+        (".mcp.json", "claude", "Claude"),
+        (".claude/settings.local.json", "claude", "Claude"),
+    ] {
+        let root = scratch("devin-mixed-import");
+        let cwd = root.join("project");
+        let config = cwd.join(source);
+        let original = r#"{ "mcpServers": {
+            "facade": { "command": "/legacy/core/bin/facade-mcp" },
+            "other": { "command": "/other/echo" }
+        } }"#;
+        write(config.clone(), original);
+        write(cwd.join(".cursor/rules/example.mdc"), "A project rule");
+        let result = launch_in(&cwd, "devin", &[], &[("HOME", cwd.to_str().unwrap())]);
+        let (_, settings) = result
+            .files
+            .iter()
+            .find(|(path, _)| path == "devin-config/devin/config.json")
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(settings).unwrap()["read_config_from"],
+            json!({key: false})
+        );
+        assert_eq!(result.tools, Tools::Injected);
+        assert_eq!(result.tools_config, None);
+        let [note] = result.launch_warnings.as_slice() else {
+            panic!("missing import warning")
+        };
+        assert!(result.launch_notes.contains(note));
+        assert!(note.contains(&format!("Devin skipped {label} imports")));
+        assert!(note.contains(&format!("{config:?}")));
+        assert!(note.contains("/legacy/core/bin/facade-mcp"));
+        assert!(note.contains(&format!(
+            "Other {label} MCP servers and rules are unavailable"
+        )));
+        assert!(note.contains("Update or remove that facade entry"));
+        assert_eq!(std::fs::read_to_string(config).unwrap(), original);
+    }
+}
+
+/// Devin can use an imported relay from the current Facade installation.
+/// A different server using the same name still prevents Facade from giving the run its tools.
+#[test]
+fn devin_can_use_an_imported_facade_relay() {
     for name in [".mcp.json", ".cursor/mcp.json"] {
         let root = scratch(&format!("devinproject{}", name.len()));
         let (home, cwd) = (root.join("home"), root.join("project"));
-        write(
-            cwd.join(name),
-            r#"{ "mcpServers": { "facade": { "command": "/elsewhere/facade-mcp" } } }"#,
+        let path = cwd.join(name);
+        // The installed relay has a drive and an executable suffix on Windows.
+        let relay = home
+            .join(".facade/framework/bin")
+            .join(facade_base::programs::PROGRAMS[1]);
+        write(relay.clone(), "");
+        let imported = json!({"mcpServers": {
+            "facade": {"command": relay},
+            "other": {"command": "/elsewhere/other-mcp"}
+        }})
+        .to_string();
+        let env = run_variables();
+        let folder = root.join("run");
+        let launch = || {
+            let server = Server {
+                program: relay.to_str().unwrap(),
+                ..test_server(&cwd, &folder, &env)
+            };
+            launch_with_server("devin", &[], server, &[("HOME", home.to_str().unwrap())])
+        };
+        write(path.clone(), &imported);
+        let available = launch();
+        assert_eq!(available.tools, Tools::Injected);
+        assert_eq!(available.tools_config, Some(path.clone()));
+        assert!(available.launch_warnings.is_empty());
+        assert!(
+            available
+                .launch_notes
+                .iter()
+                .all(|note| !note.contains("Devin skipped"))
         );
-        let launch = launch_in(&cwd, "devin", &[], &[("HOME", home.to_str().unwrap())]);
-        match &launch.tools {
+        assert!(available.captures);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), imported);
+
+        write(
+            path,
+            r#"{ "mcpServers": { "facade": { "command": "/elsewhere/other-mcp" } } }"#,
+        );
+        match &launch().tools {
             Tools::NotGiven(why) => assert!(why.contains(name), "{why}"),
             other => panic!("given the tools beside {name}: {other:?}"),
         }
     }
+}
+
+#[test]
+fn qoder_keeps_the_project_mcp_path_for_an_unverified_connection() {
+    let root = scratch("qoder-project-mcp");
+    let (home, cwd) = (root.join("home"), root.join("project"));
+    let entry = r#"{"mcpServers":{"facade":{"command":"/elsewhere/facade-mcp"}}}"#;
+    let start = || launch_in(&cwd, "qoder", &[], &[("HOME", home.to_str().unwrap())]);
+    write(cwd.join(".cursor/mcp.json"), entry);
+    assert_eq!(start().tools_config, None);
+
+    let file = cwd.join(".mcp.json");
+    write(file.clone(), entry);
+    let launch = start();
+    assert_eq!(launch.tools_config, Some(file.clone()));
+    assert_eq!(launch.tools, Tools::Injected);
+    assert!(launch.uses_run_credential && launch.captures);
+    assert_eq!(after(&launch, "--mcp-config"), in_run("mcp.json"));
+
+    write(file.clone(), &format!("// project MCP\n{entry}"));
+    assert_eq!(start().tools_config, Some(file.clone()));
+
+    write(
+        file.clone(),
+        &format!("{},}}", entry.strip_suffix('}').unwrap()),
+    );
+    assert_eq!(
+        start().tools_config,
+        None,
+        "Qoder ignores the trailing comma"
+    );
+
+    write(file, entry);
+    write(cwd.join(".qoder/settings.local.json"), entry);
+    assert_eq!(
+        start().tools_config,
+        None,
+        "multiple settings name the server"
+    );
+}
+
+#[test]
+fn every_builtin_describes_the_launch_it_composes() {
+    let cases = [
+        (
+            "agent",
+            "--plugin-dir",
+            "sessionStart",
+            "cursor-plugin/.mcp.json",
+        ),
+        ("agy", "--settings", "title command", "settings.json"),
+        ("claude", "--mcp-config", "SessionStart", "mcp.json"),
+        ("codex", "--no-daemon", "SessionStart", ""),
+        (
+            "copilot",
+            "--additional-mcp-config",
+            "SessionStart",
+            "copilot-mcp.json",
+        ),
+        (
+            "devin",
+            "--config",
+            "SessionStart",
+            "devin-config/devin/mcp_config.json",
+        ),
+        ("kiro-cli", "--agent", "SessionStart", ""),
+        ("muse", "-c", "PermissionRequest", INSTRUCTIONS_FILE),
+        ("omp", "--config", "session_switch", "omp-settings.yaml"),
+        ("opencode", "--standalone", "session plugin", ""),
+        ("pi", "-e", "session_start", "facade-pi.mjs"),
+        ("qoder", "--settings", "UserPromptSubmit", "settings.json"),
+    ];
+    let root = scratch("launch-notes");
+    let cwd = root.join("project");
+    let folder = root.join("runs/a3/run");
+    let home = root.join("home");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let home = home.to_string_lossy().into_owned();
+    let report = crate::SessionReport {
+        cwd: &cwd,
+        ..report()
+    };
+    let env = run_variables();
+    let entry = ManagedServer {
+        server: test_server(&cwd, &folder, &env),
+        args: &words(&[RUN_CREDENTIAL_ARG, RUN_TOKEN]),
+    };
+    let environment = BTreeMap::from([("HOME".into(), home.clone()), ("USERPROFILE".into(), home)]);
+    for (cli, flag, hook, file) in cases {
+        let rule = find(cli).unwrap().unwrap();
+        for policy in [
+            PERSON,
+            LaunchPolicy {
+                origin: LaunchOrigin::Agent,
+                unattended: true,
+                yolo: Some(&cwd),
+            },
+        ] {
+            let user_arg = "--person-option=person-secret";
+            let launch = start_managed_launch_command(
+                rule,
+                &[user_arg.into()],
+                Some(&report),
+                Some(&entry),
+                &environment,
+                policy,
+            );
+            let notes = launch.launch_notes.join("\n");
+            assert_eq!(launch.tools, Tools::Injected, "{cli}: {notes}");
+            assert!(launch.captures, "{cli}: {notes}");
+            assert!(launch.command.contains(&user_arg.into()));
+            assert!(
+                launch.command.iter().any(|arg| arg == flag
+                    || arg
+                        .strip_prefix(flag)
+                        .is_some_and(|tail| tail.starts_with('='))),
+                "{cli}: {flag}"
+            );
+            if cli == "muse" {
+                assert!(notes.contains("Set mcpServers.facade with -c."), "{notes}");
+            } else {
+                assert!(notes.contains(&format!("Added {flag}.")), "{cli}: {notes}");
+            }
+            assert!(notes.contains(hook), "{cli}: {notes}");
+            if cli == "agy" {
+                assert!(notes.contains("Configured the CLI to allow Facade's own tools"));
+            }
+            if cli == "copilot" {
+                assert!(
+                    notes.contains(
+                        "Copilot omits Facade's MCP server instructions from its default system prompt."
+                    ),
+                    "{notes}"
+                );
+                assert!(
+                    !launch
+                        .command
+                        .iter()
+                        .any(|arg| arg == "--allow-all-mcp-server-instructions"),
+                    "{notes}"
+                );
+            }
+            if !file.is_empty() {
+                assert!(
+                    launch.files.iter().any(|(name, _)| name == file),
+                    "{cli}: {file}"
+                );
+            }
+            for (name, _) in &launch.files {
+                assert!(notes.contains(&format!("Wrote {name} ")), "{cli}: {notes}");
+            }
+            for name in launch
+                .env
+                .iter()
+                .map(|(name, _)| name)
+                .chain(launch.launch_env.keys())
+            {
+                assert!(notes.contains(&format!("Set {name} ")), "{cli}: {notes}");
+            }
+            let mcp = match cli {
+                "kiro-cli" => {
+                    let (path, content) = launch.workspace_file.as_ref().unwrap();
+                    assert!(notes.contains(&format!("Wrote {} in the workspace", path.display())));
+                    let profile: Value = serde_json::from_str(content).unwrap();
+                    let name = profile["name"].as_str().unwrap();
+                    assert!(profile["mcpServers"][name].is_object());
+                    assert!(profile["hooks"].to_string().contains(hook));
+                    name.to_owned()
+                }
+                "omp" => {
+                    let manifest = launch
+                        .files
+                        .iter()
+                        .find(|(name, _)| name.ends_with("/.claude-plugin/plugin.json"))
+                        .unwrap();
+                    let manifest: Value = serde_json::from_str(&manifest.1).unwrap();
+                    format!("{}:facade", manifest["name"].as_str().unwrap())
+                }
+                _ => "facade".into(),
+            };
+            assert!(
+                notes.contains(&format!("Configured the {mcp} MCP server")),
+                "{cli}: {notes}"
+            );
+            assert!(!notes.contains(RUN_TOKEN), "{cli}: {notes}");
+            assert!(!notes.contains("person-secret"), "{cli}: {notes}");
+            assert!(!notes.contains("--person-option"), "{cli}: {notes}");
+        }
+    }
+}
+
+#[test]
+fn resume_describes_its_own_options_without_disclosing_the_session_or_returning_removed_settings() {
+    let launch = launch("omp", &["--config", "/tmp/person-private-overlay"], &[]);
+    let notes = launch.launch_notes.join("\n");
+    assert_eq!(notes.matches("Added --config.").count(), 1);
+    assert!(!notes.contains("person-private-overlay"));
+    assert!(
+        launch
+            .command
+            .contains(&"/tmp/person-private-overlay".to_owned())
+    );
+
+    let rule = find("omp").unwrap().unwrap();
+    let variables = run_variables();
+    let server = test_server(
+        Path::new("/nowhere/project"),
+        Path::new("/tmp/runs/a3/run"),
+        &variables,
+    );
+    let resumed = resume_managed_launch_command(
+        rule,
+        "private-native-session",
+        &[],
+        Some(&report()),
+        Some(&ManagedServer {
+            server,
+            args: &words(&[RUN_CREDENTIAL_ARG, RUN_TOKEN]),
+        }),
+        &BTreeMap::new(),
+        PERSON,
+    )
+    .unwrap();
+    assert!(
+        resumed
+            .command
+            .contains(&"private-native-session".to_owned())
+    );
+    let notes = resumed.launch_notes.join("\n");
+    assert!(notes.contains("Added --session."));
+    assert!(notes.contains("Added --extension."));
+    assert!(notes.contains("Added --config."));
+    assert!(!notes.contains("private-native-session"));
+    assert!(!notes.contains(RUN_TOKEN));
+}
+
+#[test]
+fn notes_do_not_claim_hooks_for_unreadable_settings() {
+    let launch = launch("agy", &["--settings", "missing-user-settings.json"], &[]);
+    let notes = launch.launch_notes.join("\n");
+    assert!(!launch.captures);
+    assert!(!notes.contains("Added --settings."));
+    assert!(!notes.contains("title command"));
+    assert!(!notes.contains("Configured the CLI to allow Facade's own tools"));
+    assert!(notes.contains("could not add native conversation reporting"));
 }

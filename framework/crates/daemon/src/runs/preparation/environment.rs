@@ -68,25 +68,51 @@ fn keep(name: &str) -> bool {
     }
 }
 
+/// Drops an enclosing agent's identity and launch settings before starting another process.
+pub(crate) fn clean_inherited(inherited: &mut BTreeMap<String, String>) {
+    facade_rules::restore_config_environment(inherited);
+    inherited.retain(|name, _| keep(name));
+    remove(inherited, LAUNCH_ENV);
+}
+
 pub(super) fn build(
     mut inherited: BTreeMap<String, String>,
     cwd: &str,
     home: &Path,
     id: &str,
-) -> BTreeMap<String, String> {
-    facade_rules::restore_config_environment(&mut inherited);
-    inherited.retain(|name, _| keep(name));
-    remove(&mut inherited, LAUNCH_ENV);
-    for (name, value) in [
-        ("TERM", "xterm-256color"),
-        ("COLORTERM", "truecolor"),
-        ("PWD", cwd),
-        ("FACADE_HOME", &home.to_string_lossy()),
-        ("FACADE_AGENT", id),
+) -> (BTreeMap<String, String>, Vec<String>) {
+    let inherited_count = inherited.len();
+    clean_inherited(&mut inherited);
+    let mut notes = Vec::new();
+    if inherited.len() < inherited_count {
+        notes.push(
+            "Removed inherited terminal and agent variables so the new run has its own session."
+                .into(),
+        );
+    }
+    for (name, value, description) in [
+        (
+            "TERM",
+            "xterm-256color",
+            "to xterm-256color for the virtual terminal",
+        ),
+        (
+            "COLORTERM",
+            "truecolor",
+            "to truecolor for the virtual terminal",
+        ),
+        ("PWD", cwd, "to the run's working directory"),
+        (
+            "FACADE_HOME",
+            &home.to_string_lossy(),
+            "to connect to this Facade installation",
+        ),
+        ("FACADE_AGENT", id, "to identify the agent to Facade"),
     ] {
         inherited.insert(name.to_owned(), value.to_owned());
+        notes.push(format!("Set {name} {description}."));
     }
-    inherited
+    (inherited, notes)
 }
 
 /// Installs generated variables and records the launch settings this run actually changed.
@@ -94,7 +120,7 @@ pub(super) fn apply(
     env: &mut BTreeMap<String, String>,
     added: Vec<(String, String)>,
     launch_env: BTreeMap<String, String>,
-) {
+) -> Option<String> {
     for (name, value) in added {
         set(env, name, value);
     }
@@ -110,10 +136,14 @@ pub(super) fn apply(
             changed.insert(name, value);
         }
     }
-    if !changed.is_empty() {
-        let changes = serde_json::to_string(&changed).expect("launch environment values are JSON");
-        env.insert(LAUNCH_ENV.to_owned(), changes);
+    if changed.is_empty() {
+        return None;
     }
+    let changes = serde_json::to_string(&changed).expect("launch environment values are JSON");
+    env.insert(LAUNCH_ENV.to_owned(), changes);
+    Some(format!(
+        "Set {LAUNCH_ENV} so a child launch can restore its inherited settings."
+    ))
 }
 
 /// Restores inputs before the destination applies its entry. A later change from the invoking
@@ -174,7 +204,20 @@ mod tests {
         .into_iter()
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .collect();
-        let env = build(inherited, "/work", Path::new("/Users/me/.facade"), "a3");
+        let (env, notes) = build(inherited, "/work", Path::new("/Users/me/.facade"), "a3");
+        for name in ["TERM", "COLORTERM", "PWD", "FACADE_HOME", "FACADE_AGENT"] {
+            assert!(
+                notes
+                    .iter()
+                    .any(|note| note.starts_with(&format!("Set {name} ")))
+            );
+        }
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.starts_with("Removed inherited"))
+        );
+        assert!(!notes.join("\n").contains("ANTHROPIC_API_KEY"));
         let names: Vec<&str> = env.keys().map(String::as_str).collect();
         assert_eq!(
             names,

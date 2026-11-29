@@ -10,9 +10,10 @@ use facade_base::api_v1::daemon::SshInteraction;
 use facade_base::api_v1::{ErrorBody, MAX_LINE_BYTES};
 use facade_base::ssh::{
     BOOTSTRAP_INSTALL, BOOTSTRAP_READY, BOOTSTRAP_SERVE, BootstrapAction, REMOTE_BOOTSTRAP_BEGIN,
-    REMOTE_PLATFORM_PROBE, RemoteLoginShell, RemoteProbe, SshMode, bootstrap_action,
-    parse_remote_home, parse_remote_platform, parse_remote_probe, remote_install_command,
-    remote_login_bootstrap_command, spawn_ssh_async, ssh_login_args,
+    RemoteLoginShell, RemoteProbe, RemoteSystem, SshMode, bootstrap_action, parse_remote_home,
+    parse_remote_platform, parse_remote_probe, probe_login_system, remote_install_command,
+    remote_login_bootstrap_command, remote_platform_probe, spawn_ssh_async, ssh_login_args,
+    system_for_home,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
@@ -81,6 +82,16 @@ pub(super) struct Pipes {
     pub(super) process: Process,
 }
 
+async fn saved_login_system(ssh: &SavedSsh) -> Option<RemoteSystem> {
+    if let Some(home) = &ssh.config.remote_home {
+        return Some(system_for_home(home));
+    }
+    let args = ssh.argv.clone();
+    tokio::task::spawn_blocking(move || probe_login_system(&args))
+        .await
+        .unwrap_or_default()
+}
+
 impl Pipes {
     pub(super) async fn open(
         ssh: &SavedSsh,
@@ -89,7 +100,9 @@ impl Pipes {
         control_dir: Option<&Path>,
     ) -> Result<Self, FailedAttempt> {
         let home = ssh.config.remote_home.as_deref();
-        let args = ssh_login_args(&ssh.argv, SshMode::Saved, control_dir)
+        let identified = saved_login_system(ssh).await;
+        let system = identified.unwrap_or(RemoteSystem::Unix);
+        let args = ssh_login_args(&ssh.argv, SshMode::Saved, control_dir, system)
             .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
         let mut command = Command::from(facade_base::programs::command("ssh"));
         // Keep OpenSSH's diagnostics recognizable while retaining their original text.
@@ -104,18 +117,27 @@ impl Pipes {
         })?;
         // Only an explicit wake on a saved route can install on its peer.
         let may_install = wake;
-        let (shell, remote_home, probe) =
-            match wire::in_time(pipes.probe(home, build, wake, may_install)).await {
-                Ok(probed) => probed,
-                Err(error) => {
-                    return Err(FailedAttempt::from_ssh(
-                        ssh,
-                        pipes.finish().await,
-                        error,
-                        false,
-                    ));
+        let (shell, remote_home, probe) = match wire::in_time(pipes.probe(
+            system,
+            home,
+            build,
+            wake,
+            may_install,
+        ))
+        .await
+        {
+            Ok(probed) => probed,
+            Err(error) => {
+                let mut failure = FailedAttempt::from_ssh(ssh, pipes.finish().await, error, false);
+                if identified.is_none() {
+                    failure.error.message = format!(
+                        "OpenSSH could not identify the remote server before starting its login: {}",
+                        failure.error.message
+                    );
                 }
-            };
+                return Err(failure);
+            }
+        };
         let action = bootstrap_action(&probe, build, may_install).map_err(|error| {
             ErrorBody::invalid_argument(format!(
                 "Invalid Facade build reported by {}. {error}.",
@@ -194,12 +216,13 @@ impl Pipes {
 
     async fn probe(
         &mut self,
+        system: RemoteSystem,
         home: Option<&str>,
         build: &str,
         wake: bool,
         may_install: bool,
     ) -> Result<(RemoteLoginShell, String, RemoteProbe), ErrorBody> {
-        self.send(REMOTE_PLATFORM_PROBE).await?;
+        self.send(remote_platform_probe(system)).await?;
         let shell = find_login_line(
             &mut self.read,
             parse_remote_platform,

@@ -102,24 +102,17 @@ impl EffectRoom {
 
 pub(crate) struct InboxOutput {
     pub(super) target: ReplyTarget,
-    /// The send's receipt data, to which a matching reply is added.
-    pub(super) sent: Option<Value>,
 }
 
 impl InboxOutput {
     pub(crate) fn prepare(
         &self,
         count: usize,
-        mut page: Value,
+        page: Value,
         reserved: Option<OutboxRoom>,
     ) -> Result<InboxSelection<InboxAnswer, OutboxRoom>, ErrorBody> {
         if count == 0 {
             return Ok(InboxSelection::ready(count, InboxAnswer::Page(page)));
-        }
-        if let Some(data) = &self.sent {
-            let mut data = data.clone();
-            data["messages"] = page["data"]["messages"].take();
-            page = super::envelope::success(data);
         }
         let line = self.target.line(page);
         let bytes = line.len();
@@ -226,7 +219,6 @@ mod tests {
         for index in 0..read_count {
             let output = InboxOutput {
                 target: target(format!("read-{index:04}")),
-                sent: None,
             };
             let page = &page;
             let mut read = Box::pin(tokio::task::unconstrained(async move {

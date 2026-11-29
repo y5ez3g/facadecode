@@ -20,9 +20,202 @@ fn type_draft(home: &TestHome, agent: &str, draft: &str) {
     );
 }
 
+#[cfg(unix)]
 #[test]
-fn mcp_zero_wait_sends_are_kept_and_invalid_waits_send_nothing() {
-    let home = TestHome::new("mcpwait");
+fn a_native_relay_binds_only_to_the_cli_that_is_its_exact_parent() {
+    let home = TestHome::new("mcp-native-parent");
+    let relay = &test_binaries().mcp;
+    let native = install_script(
+        home.folder(),
+        "qoder-fixture",
+        r#"#!/bin/sh
+set -eu
+test -n "$FACADE_AGENT"
+probe() {
+    name=$1
+    request="$QA_PROBE/$name.in"
+    response="$QA_PROBE/$name.out"
+    mkfifo "$request" "$response"
+    "$QA_RELAY" <"$request" >"$response" &
+    child=$!
+    exec 3>"$request" 4<"$response"
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"qoder-fixture","version":"1"}}}' >&3
+    IFS= read -r initialized <&4
+    printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}' >&3
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' >&3
+    IFS= read -r catalog <&4
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}' >&3
+    IFS= read -r result <&4
+    printf '%s\n' "$result" >"$QA_PROBE/$name.tmp"
+    mv "$QA_PROBE/$name.tmp" "$QA_PROBE/$name.json"
+    if [ "$name" = nested ]; then
+        exec 3>&- 4<&-
+        wait "$child"
+    fi
+}
+if [ "${1:-}" = --nested-probe ]; then
+    probe nested
+    exit
+fi
+probe native
+"$0" --nested-probe 3>&- 4<&-
+sleep 60
+"#,
+    );
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({"yolo":true,"clis":{"qoder":{"type":"qoder","program":native}}}).to_string(),
+    )
+    .unwrap();
+    let source = json!({"mcpServers": {
+        "facade": {"command":relay},
+        "other": {"command":"unrelated-server"}
+    }});
+    let config = home.project.join(".mcp.json");
+    std::fs::write(&config, source.to_string()).unwrap();
+    let started = home
+        .command(&test_binaries().facade)
+        .env("QA_PROBE", home.folder())
+        .env("QA_RELAY", relay)
+        .args(["start", "-d", "--name", "native-run", "qoder"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{}", stderr(&started));
+
+    let read = |name| {
+        let output = home.folder().join(format!("{name}.json"));
+        assert!(wait_until(LOADED_TIMEOUT, || output.is_file()), "{name}");
+        let frame: Value =
+            facade_scenarios::serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
+        let result = frame["result"]["structuredContent"].clone();
+        assert_eq!(result["status"], "success", "{result}");
+        result
+    };
+    let native = read("native");
+    let nested = read("nested");
+    let kinds = |result: &Value| {
+        let mut kinds = result["data"]["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["type"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        kinds.sort();
+        kinds
+    };
+    assert_eq!(kinds(&native), ["managed"]);
+    assert_eq!(kinds(&nested), ["guest", "managed"]);
+    assert!(wait_until(LOADED_TIMEOUT, || home
+        .agent_from_watch("native-run")
+        .is_some_and(|agent| agent["tools_state"] == "available")));
+    assert_eq!(std::fs::read_to_string(config).unwrap(), source.to_string());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_native_relay_waits_for_session_evidence_and_the_catalog_can_establish_its_run() {
+    let home = TestHome::new("mcp-native-session");
+    let relay = &test_binaries().mcp;
+    let native = install_script(
+        home.folder(),
+        "codex-fixture",
+        r#"#!/bin/sh
+set -eu
+test -n "$FACADE_AGENT"
+mkfifo "$QA_PROBE/input" "$QA_PROBE/output"
+"$QA_RELAY" <"$QA_PROBE/input" >"$QA_PROBE/output" &
+exec 3>"$QA_PROBE/input" 4<"$QA_PROBE/output"
+request() {
+    printf '%s\n' "$2" >&3
+    IFS= read -r response <&4
+    printf '%s\n' "$response" >"$QA_PROBE/$1.tmp"
+    mv "$QA_PROBE/$1.tmp" "$QA_PROBE/$1.json"
+}
+request initial '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"codex-fixture","version":"1"}}}'
+request awaiting '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}'
+while [ ! -f "$QA_PROBE/session-ready" ]; do sleep 0.05; done
+request catalog "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"sessionId\":\"$QA_SESSION\"}}}"
+while [ ! -f "$QA_PROBE/catalog-checked" ]; do sleep 0.05; done
+request mismatch '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}'
+request proven "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"list_agents\",\"arguments\":{},\"_meta\":{\"sessionId\":\"$QA_SESSION\"}}}"
+sleep 60
+"#,
+    );
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({"yolo":true,"clis":{"codex":{"type":"codex","program":native}}}).to_string(),
+    )
+    .unwrap();
+    let session = "a1a1a1a1-b2b2-4333-8444-c5c5c5c5c5c5";
+    let started = home
+        .command(&test_binaries().facade)
+        .env("QA_PROBE", home.folder())
+        .env("QA_RELAY", relay)
+        .env("QA_SESSION", session)
+        .args(["start", "-d", "--name", "native-session", "codex"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{}", stderr(&started));
+    let read = |name| {
+        let output = home.folder().join(format!("{name}.json"));
+        assert!(wait_until(LOADED_TIMEOUT, || output.is_file()), "{name}");
+        facade_scenarios::serde_json::from_slice::<Value>(&std::fs::read(output).unwrap()).unwrap()
+    };
+    assert!(read("initial")["result"]["serverInfo"].is_object());
+    assert_eq!(
+        read("awaiting")["result"]["structuredContent"]["reason"],
+        "refused"
+    );
+
+    let report = std::fs::read_dir(home.path.join("framework/runs/a1"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("session");
+    let mut hook = home
+        .command(&test_binaries().facade)
+        .args(["hook", "session-start"])
+        .arg(report)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    write!(
+        hook.stdin.take().unwrap(),
+        "{}",
+        json!({"hook_event_name":"SessionStart","session_id":session})
+    )
+    .unwrap();
+    assert!(hook.wait().unwrap().success());
+    assert!(wait_until(LOADED_TIMEOUT, || home
+        .run_facade_ok(&["status", "native-session"])
+        .contains(session)));
+    std::fs::write(home.folder().join("session-ready"), "").unwrap();
+
+    assert!(read("catalog")["result"]["tools"].is_array());
+    assert!(wait_until(LOADED_TIMEOUT, || home
+        .agent_from_watch("native-session")
+        .is_some_and(|agent| agent["tools_state"] == "available")));
+    std::fs::write(home.folder().join("catalog-checked"), "").unwrap();
+
+    assert_eq!(
+        read("mismatch")["result"]["structuredContent"]["reason"],
+        "refused"
+    );
+    let proved = read("proven");
+    let agents = proved["result"]["structuredContent"]["data"]["agents"]
+        .as_array()
+        .unwrap();
+    assert_eq!(agents.len(), 1, "{proved}");
+    assert_eq!(agents[0]["type"], "managed");
+}
+
+#[test]
+fn mcp_sends_acknowledge_the_inbox_and_reject_removed_arguments() {
+    let home = TestHome::new("mcp-admission");
     let sender = home.start_named_fake("sender", &[]);
     let recipient = home.start_named_fake("recipient", &[]);
     type_draft(&home, &recipient.id, "hold delivery");
@@ -30,8 +223,9 @@ fn mcp_zero_wait_sends_are_kept_and_invalid_waits_send_nothing() {
     let mut recipient_mcp = McpTestClient::open_configured(&home, &recipient.id);
 
     for arguments in [
-        json!({ "timeout_seconds": 1 }),
-        json!({ "wait_for": "none" }),
+        json!({ "timeout_seconds": 0 }),
+        json!({ "wait_for": "delivery" }),
+        json!({ "wait_for": "result" }),
     ] {
         let mut send = json!({ "to": recipient.address, "text": "refuse this send" });
         send.as_object_mut()
@@ -43,6 +237,14 @@ fn mcp_zero_wait_sends_are_kept_and_invalid_waits_send_nothing() {
         assert!(refused["data"].get("id").is_none(), "{refused}");
         assert!(refused["data"].get("next").is_none(), "{refused}");
     }
+    let db = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM send_routes", [], |row| row
+            .get::<_, u32>(0))
+            .unwrap(),
+        0
+    );
+    assert!(home.submitted_messages().is_empty());
     let removed = recipient_mcp.call("read_messages", json!({ "wait": true }));
     assert_eq!(removed["status"], "failure", "{removed}");
     assert_eq!(removed["reason"], "invalid_argument", "{removed}");
@@ -59,27 +261,18 @@ fn mcp_zero_wait_sends_are_kept_and_invalid_waits_send_nothing() {
     assert_eq!(refused["reason"], "unsupported", "{refused}");
     assert!(refused["data"].get("next").is_none(), "{refused}");
 
-    let expected: Vec<_> = [
-        ("omitted", json!({})),
-        ("zero", json!({ "timeout_seconds": 0 })),
-        ("delivery alone", json!({ "wait_for": "delivery" })),
-        ("result alone", json!({ "wait_for": "result" })),
-    ]
-    .into_iter()
-    .map(|(text, options)| {
-        let mut send = json!({ "to": recipient.address, "text": text });
-        send.as_object_mut()
-            .unwrap()
-            .extend(options.as_object().unwrap().clone());
-        let receipt = sender_mcp.call("send_message", send);
+    let expected = ["first", "second", "third"].map(|text| {
+        let receipt = sender_mcp.call(
+            "send_message",
+            json!({ "to": recipient.address, "text": text }),
+        );
         assert_eq!(receipt["status"], "success", "{receipt}");
         assert_eq!(receipt["data"]["delivery"], "waiting_in_inbox", "{receipt}");
         assert!(receipt["data"].get("next").is_none(), "{receipt}");
         let id = receipt["data"]["id"].as_str().unwrap();
         let (inbox_number, _) = id.split_once('@').expect("full send ID");
         (inbox_number.to_owned(), text)
-    })
-    .collect();
+    });
     let read = recipient_mcp.call("read_messages", json!({ "timeout_seconds": 0 }));
     assert_eq!(read["status"], "success", "{read}");
     assert!(read["data"].get("next").is_none(), "{read}");
@@ -101,27 +294,34 @@ fn a_matching_read_finds_a_reply_already_typed_into_a_managed_terminal() {
     let bob = home.start_named_fake("bob", &[]);
     let mut ada_mcp = McpTestClient::open_configured(&home, &ada.id);
     let mut bob_mcp = McpTestClient::open_configured(&home, &bob.id);
+    let request = "Please answer in a linked reply";
     let sent = ada_mcp.call(
         "send_message",
-        json!({
-            "to": bob.address, "text": "Please answer in a linked reply",
-            "wait_for": "delivery", "timeout_seconds": 30,
-        }),
+        json!({ "to": format!("#{}", bob.address), "text": request }),
     );
     assert_eq!(sent["status"], "success", "{sent}");
-    assert_eq!(sent["data"]["delivery"], "typed_into_input", "{sent}");
+    assert_eq!(sent["data"]["delivery"], "waiting_in_inbox", "{sent}");
+    let pasted_request = format!("{request} ");
+    assert!(
+        wait_until(secs(10), || home
+            .submitted_messages()
+            .iter()
+            .filter(|message| message.lines().skip(1).eq([pasted_request.as_str()]))
+            .count()
+            == 1),
+        "the request did not reach the fake terminal once"
+    );
     let original = sent["data"]["id"].as_str().expect("full send ID");
     let (inbox_id, _) = original.split_once('@').unwrap();
     let text = "The linked reply is ready";
     let replied = bob_mcp.call(
         "send_message",
         json!({
-            "to": ada.address, "text": text, "reply_to": inbox_id,
-            "wait_for": "delivery", "timeout_seconds": 30,
+            "to": ada.address, "text": text, "reply_to": format!("#{original}"),
         }),
     );
     assert_eq!(replied["status"], "success", "{replied}");
-    assert_eq!(replied["data"]["delivery"], "typed_into_input", "{replied}");
+    assert_eq!(replied["data"]["delivery"], "waiting_in_inbox", "{replied}");
     let pasted = format!("{text} ");
     assert!(
         wait_until(secs(10), || home
@@ -149,6 +349,14 @@ fn a_matching_read_finds_a_reply_already_typed_into_a_managed_terminal() {
     assert_eq!(messages[0]["from"], bob.address, "{read}");
     assert_eq!(messages[0]["text"], text, "{read}");
     assert_eq!(messages[0]["reply_to"], inbox_id, "{read}");
+    for alias in [
+        inbox_id.to_string(),
+        format!("#{inbox_id}"),
+        format!("#{original}"),
+    ] {
+        let same = ada_mcp.call("read_messages", json!({ "reply_to": alias }));
+        assert_eq!(same["data"]["messages"], read["data"]["messages"], "{same}");
+    }
 }
 
 fn available_cli_names(list: &Value) -> Value {
@@ -401,15 +609,9 @@ fn a_managed_read_delivers_only_whole_inline_messages() {
     let mut receiver = McpTestClient::open_configured(&home, &ada.id);
     let mut sender = McpTestClient::open_configured(&home, &bob.id);
     let long = ["x".repeat(5000), "y".repeat(5000)];
-    let sends = long.each_ref().map(|text| {
-        sender.send(
-            "tools/call",
-            json!({
-                "name": "send_message",
-                "arguments": { "to": "ada", "text": text, "wait_for": "delivery", "timeout_seconds": 30 },
-            }),
-        )
-    });
+    let sends = long
+        .each_ref()
+        .map(|text| sender.call("send_message", json!({ "to": "ada", "text": text })));
     let store = rusqlite::Connection::open_with_flags(
         home.path.join("framework/facade.db"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -466,13 +668,9 @@ fn a_managed_read_delivers_only_whole_inline_messages() {
             !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
         }));
     }
-    for id in sends {
-        let receipt = sender.tool_answer(id);
+    for receipt in sends {
         assert_eq!(receipt["status"], "success", "{receipt}");
-        assert_eq!(
-            receipt["data"]["delivery"], "read_by_recipient",
-            "{receipt}"
-        );
+        assert_eq!(receipt["data"]["delivery"], "waiting_in_inbox", "{receipt}");
         let address = receipt["data"]["id"].as_str().expect("the send receipt");
         let (number, _) = address.split_once('@').expect("a complete receipt address");
         assert!(messages.iter().any(|message| message["id"] == number));
@@ -1272,11 +1470,10 @@ fn a_daemon_that_starts_again_lets_go_of_a_plugin_its_predecessor_kept() {
     );
 }
 
-/// An Antigravity run gets Facade's plugin in the folder it starts in, the only file Facade writes
-/// into the person's project, and its start readies the tools through the CLI's MCP panel before
-/// its first turn. The plugin's hook gives the model its instructions. Runs in a folder share the
-/// plugin. Facade keeps a same-version plugin with the old skill while a run uses it and replaces
-/// it on the next start once the folder is free. The test CLI draws Antigravity's screen.
+/// Antigravity's MCP panel readies Facade's tools before the first turn, and the plugin's hook
+/// gives the model the instructions. Runs share a matching workspace plugin. A different Facade
+/// plugin stays in place while the new run reads its own through an additional workspace root.
+/// The test CLI draws Antigravity's screen.
 #[test]
 fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_turn() {
     let home = TestHome::new("agyplugin");
@@ -1457,8 +1654,8 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
         "the new run must use the plugin as a managed agent: {listed}"
     );
     assert_eq!(busy["tools_state"], "available", "{busy}");
-    for (file, bytes) in old_plugin {
-        assert_eq!(std::fs::read(plugin.join(file)).unwrap(), bytes, "{file}");
+    for (file, bytes) in &old_plugin {
+        assert_eq!(&std::fs::read(plugin.join(file)).unwrap(), bytes, "{file}");
     }
     home.run_facade_ok(&["stop", "busy"]);
     home.run_facade_ok(&["stop", "bob"]);
@@ -1474,22 +1671,66 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
         "cleanup leaves a same-version plugin"
     );
 
+    // Point the original wrapper at an independently installed relay. The version alone cannot
+    // distinguish the plugins. The old files must survive the new launch and its retirement.
+    let old_relay = plugin.join("mcp_config.json");
+    let old_hook = plugin.join("hooks.json");
+    let other = facade_rules::plugin_files("old/bin/facade-mcp", "old/bin/facade");
+    for (name, text) in &other {
+        std::fs::write(plugin.join(name), text).unwrap();
+    }
     start("replacement");
-    assert!(
-        !legacy_skill.exists(),
-        "a free folder gets the current plugin"
-    );
     assert!(
         wait_until(secs(15), || row("replacement")["tools_state"]
             == "available"),
         "{}",
         row("replacement")
     );
+    let replacement = row("replacement");
+    let address = replacement["address"].as_str().unwrap();
+    let (id, _) = address.split_once('@').unwrap();
+    let run = facade_rules::run_folder(&home.path.join("framework/runs"), id).unwrap();
+    let extra = run.join(facade_rules::AGY_PLUGIN_ROOT);
+    assert_eq!(
+        std::fs::read(extra.join(".agents/plugins/facaderun/mcp_config.json")).unwrap(),
+        old_plugin[1].1,
+    );
+    let discovery: Value =
+        serde_json::from_slice(&std::fs::read(extra.join(".agents/plugins.json")).unwrap())
+            .unwrap();
+    assert_eq!(discovery, json!({"exclude": ["facade"]}));
+    let inspected = wire.call("agent.inspect", json!({ "target": "replacement" }));
+    let notes = &inspected["result"]["launch_notes"];
+    assert!(
+        notes.as_array().unwrap().iter().any(|note| {
+            let note = note.as_str().unwrap();
+            note.contains("--add-dir") && note.contains("keeping the existing workspace files")
+        }),
+        "{notes}"
+    );
     home.run_facade_ok(&["stop", "replacement"]);
     assert!(
-        wait_until(secs(10), || !home.project.join(".agents").exists()),
-        "the plugin goes with the folder's last run"
+        wait_until(secs(10), || !extra.exists()),
+        "the run's private plugin goes with the run"
     );
+    for (name, text) in &other {
+        assert_eq!(
+            std::fs::read_to_string(plugin.join(name)).unwrap(),
+            *text,
+            "{name}"
+        );
+    }
+    assert!(old_relay.is_file() && old_hook.is_file() && legacy_skill.is_file());
+
+    // A workspace with no existing plugin still gets the ordinary shared plugin and cleanup.
+    std::fs::remove_dir_all(home.project.join(".agents")).unwrap();
+    start("ordinary");
+    assert!(plugin.join("mcp_config.json").is_file());
+    home.run_facade_ok(&["stop", "ordinary"]);
+    assert!(wait_until(secs(10), || !home
+        .project
+        .join(".agents")
+        .exists()));
 
     std::fs::create_dir_all(&plugin).unwrap();
     std::fs::write(plugin.join("plugin.json"), r#"{"name":"mine"}"#).unwrap();
@@ -1885,7 +2126,7 @@ fn the_instructions_hook_says_where_the_run_s_agent_works() {
         assert_eq!(
             told.lines().last().unwrap(),
             format!(
-                "YOLO is on: your tools reach agents on all reachable machines. Your address is \
+                "YOLO is on: you can reach agents on all reachable machines. Your address is \
                  {address}. You were started from the command line in {} on {machine}.",
                 record["cwd"].as_str().unwrap(),
             ),
@@ -2197,8 +2438,8 @@ fn an_agent_started_through_facade_mcp_gets_its_creator_s_environment() {
 }
 
 /// A daemon that ends during an Antigravity start, before its record was saved, leaves no plugin in
-/// the project: the next daemon lets go of the plugin that start placed, as its run folder named it
-/// before the plugin went there, whether it ended right after placing it or after the keeper
+/// the project: the next daemon lets go of the plugin that start placed through its ownership
+/// record, whether it ended right after placing it or after the keeper
 /// started the run, which the next daemon stops and removes.
 #[test]
 #[cfg_attr(
@@ -2424,64 +2665,6 @@ impl Golden {
     }
 }
 
-/// A local MCP send delayed after computing its budget still settles a blocked draft by its
-/// original deadline. Clearing the draft after the receipt only writes the requested control key.
-#[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
-fn a_delayed_mcp_send_withdraws_its_message_by_the_original_deadline() {
-    let home = TestHome::new("relay-send-deadline");
-    home.start_facade_with(&[("FACADE_TEST_GATES", "mcp-before-send")]);
-    let keys = home.project.join("worker-keys");
-    let worker = home.start_named_fake("worker", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
-    let boss = home.start_named_fake("boss", &[]);
-    type_draft(&home, &worker.id, "my draft");
-    let before = std::fs::read(&keys).unwrap();
-    let mut sender = McpTestClient::relay_configured(&home, &boss.id);
-    let request = sender.send(
-        "tools/call",
-        json!({
-            "name": "send_message",
-            "arguments": {
-                "to": worker.address, "text": "never paste this delayed message",
-                "wait_for": "delivery", "timeout_seconds": 6,
-            }
-        }),
-    );
-    home.wait_for_gate("mcp-before-send");
-    // This exceeds the time reserved for settlement and the reply, so restarting the relative
-    // budget at admission would let this send stay pending beyond the original tool deadline.
-    std::thread::sleep(secs(2));
-    home.release_gate("mcp-before-send");
-
-    let receipt = sender.tool_answer(request);
-    assert_eq!(receipt["status"], "failure", "{receipt}");
-    assert!(
-        matches!(receipt["reason"].as_str(), Some("input_draft" | "timeout")),
-        "{receipt}"
-    );
-    assert!(receipt["data"]["id"].is_string(), "{receipt}");
-    assert!(
-        receipt["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("nothing was typed; it was withdrawn from")),
-        "{receipt}"
-    );
-    assert_eq!(std::fs::read(&keys).unwrap(), before);
-    assert!(home.screen(&worker.id).contains("❯ my draft"));
-
-    home.run_facade_ok(&["type", &worker.address, "--key", "Ctrl+C"]);
-    assert!(wait_until(secs(10), || !home
-        .screen(&worker.id)
-        .contains("❯ my draft")));
-    std::thread::sleep(secs(2));
-    let inbox = McpTestClient::open_configured(&home, &worker.id)
-        .call("read_messages", json!({ "last": 10 }));
-    assert_eq!(inbox["data"]["messages"], json!([]), "{inbox}");
-    let mut expected = before;
-    expected.push(0x03);
-    assert_eq!(std::fs::read(&keys).unwrap(), expected);
-}
-
 #[test]
 fn a_relay_replay_past_its_first_deadline_answers_only_an_existing_receipt() {
     let home = TestHome::new("relay-original-deadline");
@@ -2702,8 +2885,10 @@ fn check_replayed_batch_cancellation(split: bool) {
 /// withdrawn, and answered all the same, so that every request has one answer: MCP has the client
 /// ignore it.
 #[test]
-fn a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered() {
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
+fn a_send_cancelled_over_a_relay_connection_leaves_no_message() {
     let home = TestHome::new("relaycancel");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "mcp-before-send")]);
     let keys = home.project.join("worker-keys");
     let worker = home.start_named_fake("worker", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
     let boss = home.start_named_fake("boss", &[]);
@@ -2715,7 +2900,7 @@ fn a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered() {
         "tools/call",
         json!({
             "name": "send_message",
-            "arguments": { "to": worker.address, "text": text, "wait_for": "delivery", "timeout_seconds": 30 },
+            "arguments": { "to": worker.address, "text": text },
         }),
     );
     let store = rusqlite::Connection::open_with_flags(
@@ -2724,21 +2909,14 @@ fn a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered() {
     )
     .unwrap();
     store.busy_timeout(secs(5)).unwrap();
-    assert!(
-        wait_until(secs(10), || store
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM messages WHERE status = 'pending' AND text = ?1)",
-                [text],
-                |row| row.get::<_, bool>(0)
-            )
-            .unwrap()),
-        "the send is pending behind the draft"
-    );
+    home.wait_for_gate("mcp-before-send");
     let cancel = json!({
         "jsonrpc": "2.0", "method": "notifications/cancelled",
         "params": { "requestId": held, "reason": "changed my mind" },
     });
     boss.write(&cancel.to_string());
+    assert!(boss.request("ping", json!({})).get("result").is_some());
+    home.release_gate("mcp-before-send");
     let answered = boss
         .answer(held, secs(10))
         .expect("the cancelled call's answer");
@@ -2746,13 +2924,6 @@ fn a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered() {
         answered["error"],
         json!({ "code": -32800, "message": "the client cancelled this call; nothing was sent" }),
         "{answered}"
-    );
-    assert!(
-        wait_until(secs(10), || home
-            .daemon_log()
-            .contains("withdrawn by its send's cancel")),
-        "{}",
-        home.daemon_log()
     );
     let inbox = McpTestClient::open_configured(&home, &worker.id)
         .call("read_messages", json!({ "last": 10 }));
@@ -2764,7 +2935,7 @@ fn a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered() {
     let after = "delivery after the relay cancellation";
     let sent = boss.call(
         "send_message",
-        json!({ "to": worker.address, "text": after, "wait_for": "delivery", "timeout_seconds": 30 }),
+        json!({ "to": worker.address, "text": after }),
     );
     assert_eq!(sent["status"], "success", "{sent}");
     assert!(
@@ -2954,12 +3125,16 @@ fn each_tool_responds_as_recorded(through: Through) {
         &mut ada,
         "send_message",
         "send_message",
-        json!({ "to": "a2@golden-host", "text": "hello bob", "wait_for": "delivery", "timeout_seconds": 30 }),
+        json!({ "to": "a2@golden-host", "text": "hello bob" }),
     );
     assert_eq!(sent["status"], "success", "{sent}");
     assert_eq!(sent["data"]["id"], "m1@golden-host", "{sent}");
-    assert_eq!(sent["data"]["delivery"], "typed_into_input", "{sent}");
+    assert_eq!(sent["data"]["delivery"], "waiting_in_inbox", "{sent}");
     assert!(sent["data"].get("next").is_none(), "{sent}");
+    assert!(wait_until(secs(10), || home
+        .submitted_messages()
+        .iter()
+        .any(|message| message.contains("hello bob"))));
     golden.call(
         &mut ada,
         "send_message without a recipient",
@@ -2984,7 +3159,7 @@ fn each_tool_responds_as_recorded(through: Through) {
         "read_messages",
         json!({}),
     );
-    // Bob waits for delivery while a draft holds Ada's terminal. Ada takes the pending reply.
+    // A draft holds Ada's terminal, so Ada takes Bob's reply from the inbox.
     type_draft(&home, "ada", "my draft");
     let waiting = json!({
         "name": "read_messages",
@@ -2994,13 +3169,13 @@ fn each_tool_responds_as_recorded(through: Through) {
         "name": "send_message",
         "arguments": {
             "to": "ada", "text": "hi ada", "reply_to": "m1",
-            "wait_for": "delivery", "timeout_seconds": 30,
         },
     });
-    let replying = bob.send("tools/call", reply.clone());
-    assert!(wait_until(secs(10), || home
-        .daemon_log()
-        .contains("#a2 sent m2 to #a1")));
+    let replied = bob.request("tools/call", reply.clone());
+    assert_eq!(
+        replied["result"]["structuredContent"]["status"], "success",
+        "{replied}"
+    );
     let awaiting = ada.send("tools/call", waiting.clone());
     let read = ada
         .answer(awaiting, secs(40))
@@ -3014,11 +3189,8 @@ fn each_tool_responds_as_recorded(through: Through) {
         json!({ "method": "tools/call", "params": waiting }),
         &read,
     );
-    let replied = bob
-        .answer(replying, secs(40))
-        .expect("bob's send is answered");
     assert_eq!(
-        replied["result"]["structuredContent"]["data"]["delivery"], "read_by_recipient",
+        replied["result"]["structuredContent"]["data"]["delivery"], "waiting_in_inbox",
         "{replied}"
     );
     golden.record(
@@ -3312,12 +3484,10 @@ fn record_guest_exchange(
     meta: &Value,
 ) {
     let message = json!({
-        "to": "a2@golden-host", "text": "hello guest", "wait_for": "delivery", "timeout_seconds": 30,
+        "to": "a2@golden-host", "text": "hello guest",
     });
-    let sent = host.send(
-        "tools/call",
-        json!({ "name": "send_message", "arguments": message }),
-    );
+    let receipt = host.call("send_message", message.clone());
+    assert_eq!(receipt["status"], "success", "{receipt}");
     let read = golden.call_in(
         guest,
         "read_messages waiting as a guest",
@@ -3326,11 +3496,7 @@ fn record_guest_exchange(
         meta.clone(),
     );
     assert_eq!(read["data"]["messages"][0]["text"], "hello guest", "{read}");
-    let receipt = host.tool_answer(sent);
-    assert_eq!(
-        receipt["data"]["delivery"], "read_by_recipient",
-        "{receipt}"
-    );
+    assert_eq!(receipt["data"]["delivery"], "waiting_in_inbox", "{receipt}");
     golden.record(
         "send_message to a guest",
         json!({ "tool": "send_message", "arguments": message }),
@@ -3344,13 +3510,11 @@ fn record_guest_exchange(
             "to": "a1@golden-host",
             "text": "hello host",
             "reply_to": read["data"]["messages"][0]["id"],
-            "wait_for": "delivery",
-            "timeout_seconds": 30,
         }),
         meta.clone(),
     );
     assert_eq!(reply["status"], "success", "{reply}");
-    assert_eq!(reply["data"]["delivery"], "typed_into_input", "{reply}");
+    assert_eq!(reply["data"]["delivery"], "waiting_in_inbox", "{reply}");
     assert!(reply["data"].get("next").is_none(), "{reply}");
 }
 

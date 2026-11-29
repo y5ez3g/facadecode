@@ -3,6 +3,8 @@
 use std::fmt::Write;
 use std::path::Path;
 
+use facade_base::ssh::{REMOTE_UNIX_LOGIN_COMMAND, RemoteSystem, remote_platform_probe};
+
 use crate::{TestHome, install_script};
 
 /// Installs the SSH substitute for these homes before their daemons start.
@@ -37,6 +39,12 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
     #[cfg(windows)]
     let keygen = crate::git_install().join("usr/bin/ssh-keygen.exe");
     let keygen = shell_path(&keygen);
+    let login_command = shell_literal(REMOTE_UNIX_LOGIN_COMMAND);
+    let unix_probe = shell_literal(
+        std::str::from_utf8(remote_platform_probe(RemoteSystem::Unix))
+            .unwrap()
+            .trim_end(),
+    );
     let mut targets = String::new();
     let mut sources = String::new();
     for (index, &(destination, home, facade)) in machines.iter().enumerate() {
@@ -97,14 +105,13 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
             if installed.exists() {
                 continue;
             }
-            std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
-            std::fs::write(&installed, &shim).unwrap();
             #[cfg(unix)]
-            std::fs::set_permissions(
-                &installed,
-                std::os::unix::fs::PermissionsExt::from_mode(0o755),
-            )
-            .unwrap();
+            install_script(installed.parent().unwrap(), "facade", &shim);
+            #[cfg(windows)]
+            {
+                std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+                std::fs::write(&installed, &shim).unwrap();
+            }
         }
         install_script(
             &home.fixture_bin(),
@@ -121,6 +128,10 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
       test -n \"$source_known_hosts\"
       printf 'hostname %s\\nport %s\\nuserknownhostsfile %s\\nhashknownhosts false\\n' \"${{1#*@}}\" \"$port\" \"$source_known_hosts\"
       exit 0
+    fi
+    if [ \"$identify\" = yes ]; then
+      printf '%s\\n' 'debug1: Remote protocol version 2.0, remote software version OpenSSH_9.6' > \"$proof\"
+      exit 255
     fi
     printf '%s %s %s\\n' \"$mode\" \"$port\" \"$entrypoint\" >> {attempts}
     while [ -e {hold} ]; do {pause} 0.05; done
@@ -180,6 +191,7 @@ case "$source_home" in
 mode=interactive
 port=default
 effective_config=no
+identify=no
 identity=
 proof=
 identities_only=no
@@ -239,6 +251,7 @@ check_key() {{
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -T|-v|-vv|-vvv) shift ;;
+    -N) identify=yes; shift ;;
     -G) effective_config=yes; shift ;;
     -o) [ "$#" -ge 2 ] || exit 64
         case "$2" in
@@ -249,6 +262,7 @@ while [ "$#" -gt 0 ]; do
           ControlPath=none) fresh=yes ;;
         esac
         shift 2 ;;
+    -o*=*) shift ;;
     -p) [ "$#" -ge 2 ] || exit 64; port=$2; shift 2 ;;
     -i) [ "$#" -ge 2 ] || exit 64; identity=$2; shift 2 ;;
     -E) [ "$#" -ge 2 ] || exit 64; proof=$2; shift 2 ;;
@@ -261,7 +275,7 @@ while [ "$#" -gt 0 ]; do
 done
 [ "$#" -ge 1 ] || exit 64
 entrypoint=command
-[ "$#" -ne 1 ] || entrypoint=login
+if [ "$#" -eq 1 ] || {{ [ "$#" -eq 2 ] && [ "$2" = {login_command} ]; }}; then entrypoint=login; fi
 case "$1" in
 {targets}  *) printf '%s\n' 'SSH destination does not name a test machine' >&2; exit 64 ;;
 esac
@@ -271,11 +285,15 @@ if [ "$#" -eq 5 ] && [ "$1 $2 $3 $4 $5" = "facade machine serve --home-hex $enco
   printf '%s\n' wake >> "$serves"
   exec "$program" machine serve --home-hex "$encoded_home"
 fi
-# In login mode the first line is the platform probe. The next command may span lines
+# After the login command the first input line is the platform probe. The next command may span lines
 # in its quoted script. Consume exactly through its verified machine-serve line so the
 # bootstrap can read its own decision on this same stdin.
-if [ "$#" -eq 0 ]; then
-  IFS= read -r probe && [ "$probe" = 'echo "facade-platform-%OS%-$PSHOME"' ] || exit 64
+if [ "$entrypoint" = login ]; then
+  IFS= read -r probe || exit 64
+  case "$probe" in
+    {unix_probe}|'echo "facade-platform-%OS%-$PSHOME"') ;;
+    *) exit 64 ;;
+  esac
   printf 'QA login\r\nfacade-platform-%%OS%%-\r\n'
   IFS= read -r line || exit 64
   case "$line" in

@@ -117,17 +117,16 @@ impl StateTracker {
         }
 
         let current = self.evidence.current();
-        let held_until = self
-            .progress
-            .advance(Turn::from(current), now, viewing, &mut self.saved);
+        let turn = Turn::from(current);
+        let held_until = self.progress.advance(turn, now, viewing, &mut self.saved);
         let start_deadline = self.question.deadline(self.started);
         let tools_pending =
             tools == ToolsState::Connecting && !matches!(self.connection, Connection::Initialized);
         let starting = now < start_deadline && (!self.evidence.shown || tools_pending);
         reading.wake = [
             held_until,
-            starting.then_some(start_deadline),
-            (tools_pending && self.question.kind.is_none())
+            (starting && !self.question.pauses_start).then_some(start_deadline),
+            (tools_pending && !self.question.pauses_start)
                 .then(|| self.question.deadline(self.tools_since)),
         ]
         .into_iter()
@@ -146,9 +145,9 @@ impl StateTracker {
             )
         } else if tools == ToolsState::Unavailable {
             reasoned(ManagedAgentState::Error, StateReason::ToolsUnavailable)
-        } else if self.saved.just_done {
+        } else if self.saved.just_done && turn != Turn::Working {
             (ManagedAgentState::JustDone, None)
-        } else if held_until.is_some() || matches!(current, Some(EvidenceState::Working)) {
+        } else if held_until.is_some() || turn == Turn::Working {
             (ManagedAgentState::Working, None)
         } else if starting {
             (ManagedAgentState::Starting, None)
@@ -324,10 +323,20 @@ impl StateTracker {
         self.saved.said.as_ref()
     }
 
-    /// Updates the reason for a CLI interaction, or clears the wait when it goes away.
-    pub(crate) fn asks(&mut self, kind: Option<WaitKind>, now: Instant) {
-        if self.question.kind.is_some() && kind.is_none() {
+    /// Updates the wait from the input reader or native evidence. Only a question
+    /// observed within startup can suspend its deadlines.
+    pub(crate) fn asks(&mut self, input_wait: Option<WaitKind>, now: Instant) {
+        let kind = match self.evidence.current() {
+            Some(EvidenceState::Blocked { kind, .. }) => Some(kind.unwrap_or(WaitKind::Unknown)),
+            _ => input_wait,
+        };
+        if kind.is_none() && std::mem::take(&mut self.question.pauses_start) {
             self.question.answered = Some(now);
+        }
+        if kind.is_some() && self.question.kind.is_none() {
+            self.question.pauses_start = self.end.is_none()
+                && (!self.evidence.shown || self.tool_reading(now).0 == ToolsState::Connecting)
+                && now < self.question.deadline(self.started.max(self.tools_since));
         }
         self.question.kind = kind;
     }
@@ -357,10 +366,7 @@ impl StateTracker {
 
     /// Startup deadline, suspended until the CLI's current question is answered.
     pub(crate) fn start_bound(&self) -> Option<Instant> {
-        self.question
-            .kind
-            .is_none()
-            .then(|| self.question.deadline(self.started))
+        (!self.question.pauses_start).then(|| self.question.deadline(self.started))
     }
 
     /// Whether the native startup allows the Typist to take the first prompt.
@@ -397,7 +403,9 @@ impl StateTracker {
         } else if connections.initialized > 0 {
             Connection::Initialized
         } else if connections.verified {
-            Connection::Lost
+            Connection::Lost {
+                used: connections.used,
+            }
         } else {
             Connection::Pending
         };
@@ -424,8 +432,15 @@ impl StateTracker {
             match self.connection {
                 Connection::Listed => return (ToolsState::Available, None),
                 Connection::Initialized => return (ToolsState::Connecting, None),
-                Connection::Lost => Some(ToolsReason::Disconnected),
-                Connection::Pending if self.question.kind.is_some() => None,
+                Connection::Lost { used: false }
+                    if (self.question.pauses_start
+                        || now < self.question.deadline(self.started))
+                        && self.rule.is_some_and(|rule| rule.mcp.reconnects_on_startup) =>
+                {
+                    None
+                }
+                Connection::Lost { .. } => Some(ToolsReason::Disconnected),
+                Connection::Pending if self.question.pauses_start => None,
                 Connection::Pending if self.saved.tools_not_started => {
                     Some(ToolsReason::NotStarted)
                 }
@@ -479,6 +494,7 @@ fn urgent(evidence: Option<&EvidenceState>) -> Option<(ManagedAgentState, Option
 #[derive(Default)]
 struct Question {
     kind: Option<WaitKind>,
+    pauses_start: bool,
     answered: Option<Instant>,
 }
 impl Question {
@@ -492,7 +508,7 @@ enum Connection {
     Pending,
     Initialized,
     Listed,
-    Lost,
+    Lost { used: bool },
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -967,9 +983,13 @@ mod tests {
         agent.take(vec![report("state=working")]);
         assert_eq!(
             state(&mut agent, later),
-            (ManagedAgentState::JustDone, None),
-            "just done comes before working"
+            (ManagedAgentState::Working, None),
+            "current work is visible with an unseen completion"
         );
+        assert!(agent.kept().just_done, "the completion stays unseen");
+        let mut recovered = StateTracker::new(None, now, agent.kept(), None, None);
+        assert_eq!(state(&mut recovered, later).0, ManagedAgentState::Working);
+        assert!(recovered.kept().just_done);
         agent.seen();
         assert_eq!(state(&mut agent, later), (ManagedAgentState::Working, None));
         agent.take(vec![report("state=done")]);
@@ -1113,6 +1133,82 @@ mod tests {
         muse.evidence.observe(Some(ScreenState::Idle));
         muse.evidence.observe(None);
         assert_eq!(reason(&mut muse), Some(StateReason::Unrecognized));
+    }
+
+    #[test]
+    fn a_native_catalog_reconnect_uses_the_existing_startup_deadline() {
+        let started = Instant::now();
+        let mut agent = StateTracker::new(
+            facade_rules::find("agent").unwrap(),
+            started,
+            Kept::new_run(ToolsGiven::Injected),
+            None,
+            None,
+        );
+        agent.evidence.observe(Some(ScreenState::Idle));
+        agent.tools_connection(true);
+        let read = |agent: &mut StateTracker, at| agent.read(at, Viewing::Unwatched);
+        assert_eq!(read(&mut agent, started).tools, ToolsState::Available);
+
+        let during_start = started + Duration::from_secs(4);
+        agent.tools_connection(false);
+        let reading = read(&mut agent, during_start);
+        assert_eq!(
+            (
+                reading.state,
+                reading.tools,
+                reading.tools_reason,
+                reading.wake
+            ),
+            (
+                ManagedAgentState::Starting,
+                ToolsState::Connecting,
+                None,
+                Some(started + START_TIMEOUT),
+            )
+        );
+
+        agent.tools_connection(true);
+        let reading = read(&mut agent, during_start);
+        assert_eq!(
+            (reading.state, reading.tools),
+            (ManagedAgentState::Idle, ToolsState::Available)
+        );
+
+        agent.tools_connection(false);
+        let reading = read(&mut agent, started + START_TIMEOUT);
+        assert_eq!(
+            (reading.state, reading.tools_reason),
+            (ManagedAgentState::Error, Some(ToolsReason::Disconnected))
+        );
+    }
+
+    #[test]
+    fn a_tool_connection_lost_after_use_reports_an_error_during_startup() {
+        let started = Instant::now();
+        let mut agent = StateTracker::new(
+            facade_rules::find("agent").unwrap(),
+            started,
+            Kept::new_run(ToolsGiven::Injected),
+            None,
+            None,
+        );
+        agent.evidence.observe(Some(ScreenState::Idle));
+        agent.tools_connection(true);
+        agent.tools_connections(ToolsConnections {
+            verified: true,
+            used: true,
+            ..ToolsConnections::new(crate::agent::FIRST_RUN, true)
+        });
+        let reading = agent.read(started + Duration::from_secs(4), Viewing::Unwatched);
+        assert_eq!(
+            (reading.state, reading.tools, reading.tools_reason),
+            (
+                ManagedAgentState::Error,
+                ToolsState::Unavailable,
+                Some(ToolsReason::Disconnected),
+            )
+        );
     }
 
     /// A run given Facade's tools starts until its CLI shows what it does and its server connects.
@@ -1446,6 +1542,104 @@ mod tests {
         );
         agent.asks(None, now);
         assert_eq!(state(&mut agent, now), (ManagedAgentState::Idle, None));
+    }
+
+    #[test]
+    fn a_sign_in_from_the_screen_state_reader_holds_the_tool_deadline() {
+        let now = Instant::now();
+        let mut agent = StateTracker::new(
+            facade_rules::find("agent").unwrap(),
+            now,
+            Kept::new_run(ToolsGiven::Injected),
+            None,
+            None,
+        );
+        let mut screen = Screen::new(80, 24, 0);
+        screen.feed(b"    Press any key to log in...");
+        agent.observe(&screen);
+        agent.asks(None, now);
+
+        let later = now + START_TIMEOUT * 2;
+        let reading = agent.read(later, Viewing::Unwatched);
+        assert_eq!(reading.state, ManagedAgentState::WaitingForYou);
+        assert_eq!(reading.tools, ToolsState::Connecting);
+        assert_eq!(agent.start_bound(), None);
+
+        screen.feed(b"\x1b[2J\x1b[H");
+        agent.observe(&screen);
+        agent.asks(None, later);
+        assert_eq!(agent.start_bound(), Some(later + START_TIMEOUT));
+        let reading = agent.read(later + START_TIMEOUT, Viewing::Unwatched);
+        assert_eq!(reading.state, ManagedAgentState::Error);
+        assert_eq!(reading.tools_reason, Some(ToolsReason::NotConnected));
+    }
+
+    #[test]
+    fn a_startup_confirmation_restarts_the_bound_after_the_person_answers() {
+        let now = Instant::now();
+        let mut agent = StateTracker::new(
+            facade_rules::find("qoder").unwrap(),
+            now,
+            Kept::new_run(ToolsGiven::Injected),
+            None,
+            None,
+        );
+        let mut screen = Screen::new(80, 24, 0);
+        screen.feed(b" Waiting for user confirmation...");
+        agent.observe(&screen);
+        agent.asks(None, now);
+
+        let answered = now + START_TIMEOUT * 2;
+        let reading = agent.read(answered, Viewing::Unwatched);
+        assert_eq!(reading.state, ManagedAgentState::WaitingForYou);
+        assert_eq!(reading.tools, ToolsState::Connecting);
+        assert_eq!(reading.wake, None);
+        assert_eq!(agent.start_bound(), None);
+
+        screen.feed(b"\x1b[2J\x1b[H");
+        agent.observe(&screen);
+        agent.asks(None, answered);
+        assert_eq!(agent.start_bound(), Some(answered + START_TIMEOUT));
+        assert_eq!(
+            agent.read(answered, Viewing::Unwatched).tools,
+            ToolsState::Connecting
+        );
+        assert_eq!(
+            agent
+                .read(answered + START_TIMEOUT, Viewing::Unwatched)
+                .tools_reason,
+            Some(ToolsReason::NotConnected)
+        );
+    }
+
+    #[test]
+    fn a_screen_permission_does_not_reopen_an_expired_tool_deadline() {
+        let now = Instant::now();
+        let mut agent = StateTracker::new(
+            facade_rules::find("qoder").unwrap(),
+            now,
+            Kept::new_run(ToolsGiven::Injected),
+            None,
+            None,
+        );
+        let deadline = now + START_TIMEOUT;
+        assert_eq!(
+            agent.read(deadline, Viewing::Unwatched).tools_reason,
+            Some(ToolsReason::NotConnected)
+        );
+
+        let mut screen = Screen::new(80, 24, 0);
+        screen.feed(b" Waiting for user confirmation...");
+        agent.observe(&screen);
+        agent.asks(None, deadline);
+        let reading = agent.read(deadline, Viewing::Unwatched);
+        assert_eq!(reading.state, ManagedAgentState::WaitingForYou);
+        assert_eq!(
+            reading.detail.and_then(|detail| detail.kind),
+            Some(WaitKind::Permission)
+        );
+        assert_eq!(reading.tools_reason, Some(ToolsReason::NotConnected));
+        assert_eq!(agent.start_bound(), Some(deadline));
     }
 
     /// A run whose start could not ready its tools has them not started, but nothing is decided

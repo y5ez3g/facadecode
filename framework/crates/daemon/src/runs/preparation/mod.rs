@@ -22,8 +22,8 @@ use tokio::time::Instant;
 use super::{PreparedRun, RunEvent, RunKind, RunRequest, credential_digest};
 use crate::ToolsGiven;
 
-pub(crate) use environment::restore_launch_environment;
-pub(crate) use folder::RunFiles;
+pub(crate) use environment::{clean_inherited, restore_launch_environment};
+pub(crate) use folder::{RunFiles, note_automatic_trust};
 pub(crate) use plugin::PluginHold;
 pub(crate) use session::FirstRead;
 
@@ -43,8 +43,8 @@ impl Preparation {
         events: mpsc::UnboundedSender<RunEvent>,
     ) -> Preparation {
         Self {
+            plugins: plugin::Plugins::new(folders.with_file_name("plugin-claims")),
             folders,
-            plugins: plugin::Plugins::new(held.clone()),
             held,
             sessions: session::Sessions::new(events),
         }
@@ -73,7 +73,8 @@ impl Preparation {
         managed_instructions: String,
     ) -> Result<PreparedRun, ErrorBody> {
         let home = facade_base::paths::facade_home().map_err(ErrorBody::internal)?;
-        let mut env = environment::build(request.inherited.clone(), request.cwd, &home, request.id);
+        let (mut env, mut notes) =
+            environment::build(request.inherited.clone(), request.cwd, &home, request.id);
         let Some(rule) = request.rule else {
             let launch = StartCommand {
                 program: request.program.unwrap_or(request.plain_program).to_owned(),
@@ -87,9 +88,9 @@ impl Preparation {
                 env,
                 captures: false,
                 tools: ToolsGiven::NotInjected,
+                tools_config: None,
                 plugin: None,
                 files: RunFiles::default(),
-                rule: None,
                 kind: request.kind,
                 credential_digest: None,
             });
@@ -155,9 +156,14 @@ impl Preparation {
                 format!("{} sessions cannot be resumed", rule.cli),
             )
         })?;
-        if request.kind == RunKind::Start && !command_line.plugin.is_empty() {
-            let (noted, cwd) = (files.clone(), PathBuf::from(request.cwd));
-            file_work(move || noted.note_plugin(&cwd)).await?;
+        let muse_effort = command_line.muse_effort;
+        if matches!(
+            muse_effort,
+            facade_rules::MuseEffort::MissingModel
+                | facade_rules::MuseEffort::MissingSavedEffort
+                | facade_rules::MuseEffort::Unavailable
+        ) {
+            return Err(muse_effort_error(muse_effort, request.policy.origin));
         }
         let plugin = if command_line.plugin.is_empty() {
             None
@@ -171,9 +177,15 @@ impl Preparation {
                 .await
                 .unwrap_or_else(|error| Err(format!("the plugin could not be placed: {error}")));
             match placed {
-                Ok(hold) => {
-                    command_line.uses_run_credential &= hold.installed;
-                    Some(hold)
+                Ok(Some(hold)) => Some(hold),
+                Ok(None) => {
+                    facade_rules::isolate_agy_plugin(
+                        rule,
+                        &mut command_line,
+                        Path::new(request.cwd),
+                        files.path(),
+                    );
+                    None
                 }
                 Err(why) => {
                     command_line = compose(false)
@@ -191,13 +203,28 @@ impl Preparation {
             env: added,
             launch_env,
             captures,
-            files: contents,
+            files: mut contents,
             config_links,
             workspace_file,
             tools,
+            tools_config,
+            launch_notes,
+            launch_warnings,
             ..
         } = command_line;
-        environment::apply(&mut env, added, launch_env);
+        notes.extend(launch_notes);
+        notes.extend(environment::apply(&mut env, added, launch_env));
+        if let facade_rules::Tools::NotGiven(why) = &tools {
+            let why = why
+                .replace(credential.as_str(), "<redacted>")
+                .replace(['\r', '\n'], " ");
+            notes.push(format!(
+                "Could not give this run Facade's tools because {why}."
+            ));
+        }
+        if let Some(hold) = &plugin {
+            notes.extend(hold.launch_notes.iter().cloned());
+        }
         let mut launch = StartCommand::from_words(command, request.cwd.to_owned());
         if let Some(program) = request.program {
             launch.program = program.to_owned();
@@ -207,10 +234,17 @@ impl Preparation {
             Some(session) => Some(Some(session)),
             None => captures.then_some(None),
         };
-        let create = captures
-            || !contents.is_empty()
-            || !config_links.is_empty()
-            || workspace_file.is_some();
+        if session.is_some() {
+            notes.push(format!("Wrote {} in the run's private folder to track the native conversation. Facade removes it when the agent resumes or is removed.", facade_rules::SESSION_FILE));
+        }
+        if workspace_file.is_some() {
+            notes.push("Recorded the workspace projection in workspace-file.json so Facade can remove its own copy when the run ends.".into());
+        }
+        notes.push(format!("Wrote {} in the run's private folder for status. Facade removes it when the agent resumes or is removed.", folder::LAUNCH_NOTES));
+        contents.push((
+            folder::LAUNCH_NOTES.into(),
+            serde_json::to_string(&notes).expect("launch notes are strings"),
+        ));
         files.fill(session, contents, config_links);
         if let Some((relative, contents)) = workspace_file {
             files.project(projection::Projection {
@@ -219,12 +253,30 @@ impl Preparation {
                 contents,
             });
         }
-        if request.kind == RunKind::Start && create {
+        if request.kind == RunKind::Start {
             let created = files.clone();
             file_work(move || created.create()).await?;
         }
         let launch = started_directly(Some(rule), launch, &env).await;
+        #[cfg(windows)]
+        if muse_effort == facade_rules::MuseEffort::Applied
+            && facade_base::programs::quoted_command(
+                &launch.program,
+                &launch.args,
+                &env,
+                Path::new(&launch.folder),
+            )
+            .is_err()
+        {
+            return Err(muse_effort_error(
+                facade_rules::MuseEffort::Unavailable,
+                request.policy.origin,
+            ));
+        }
         let launch_command = shown_command(&launch, &env, Some(credential));
+        for note in &launch_warnings {
+            facade_base::log::write("daemon", "warn", &format!("#{}: {note}", request.id));
+        }
         let tools = match tools {
             facade_rules::Tools::Injected => ToolsGiven::Injected,
             facade_rules::Tools::NotInjected => ToolsGiven::NotInjected,
@@ -243,9 +295,9 @@ impl Preparation {
             env,
             captures,
             tools,
+            tools_config,
             plugin,
             files,
-            rule: Some(rule),
             kind: request.kind,
             credential_digest,
         })
@@ -262,8 +314,18 @@ impl Preparation {
     }
 
     /// Records a run's plugin reference, under the plugin lock.
-    pub(crate) fn plugin_used(&self, id: &str, rule: Option<&str>, cwd: &Path) {
-        self.plugins.used(id, rule, cwd);
+    pub(crate) fn plugin_used(&self, id: &str, cwd: &Path) {
+        self.plugins.used(id, cwd);
+    }
+
+    /// Restores a running agent's hold on the workspace plugin after daemon recovery.
+    pub(crate) fn recover_plugin(&self, id: &str, rule: Option<&str>, cwd: &Path) {
+        if rule.is_some_and(facade_rules::uses_folder_plugin)
+            && !folder::find(&self.folders, id)
+                .is_some_and(|run| run.join(facade_rules::AGY_PLUGIN_ROOT).is_dir())
+        {
+            self.plugin_used(id, cwd);
+        }
     }
 
     /// Drops a run's plugin reference and removes the unused plugin where it remains ours.
@@ -272,10 +334,10 @@ impl Preparation {
         self.plugins.released(id);
     }
 
-    /// Retires a failed resume's workspace projection while keeping its session report.
-    pub(crate) fn retire_projection(&self, id: &str) {
+    /// Retires files the CLI needed while running, while keeping its session report.
+    pub(crate) fn retire_run_files(&self, id: &str) {
         if let Some(run) = folder::find(&self.folders, id) {
-            folder::retire_projection(&run);
+            folder::retire_run_files(&run);
         }
     }
 
@@ -290,22 +352,20 @@ impl Preparation {
         }
     }
 
-    /// Deletes unrecorded run folders and retains their plugin notes for recovery cleanup.
-    /// Blocking file work precedes taking the plugin lock.
+    /// Deletes unrecorded run folders after recovery. Blocking file work.
     pub(crate) fn delete_folders_without_records(&self, kept: &HashSet<String>) {
-        match folder::discard_unrecorded(&self.folders, kept) {
-            Ok(projects) => self.plugins.note_unrecorded(projects),
-            Err(error) => facade_base::log::write(
+        if let Err(error) = folder::discard_unrecorded(&self.folders, kept) {
+            facade_base::log::write(
                 "daemon",
                 "warn",
                 &format!("could not delete run folders without records: {error:#}"),
-            ),
+            );
         }
     }
 
     /// Cleans plugins no recovered run uses. Blocking, with the plugin lock held during changes.
-    pub(crate) fn let_go_of_unused_plugins(&self, agents: Vec<(String, PathBuf)>) {
-        self.plugins.unused(agents);
+    pub(crate) fn let_go_of_unused_plugins(&self) {
+        self.plugins.unused();
     }
 
     /// Starts a session follower for this run. Takes only the follower lock; commits go by event.
@@ -370,6 +430,19 @@ impl Preparation {
         .unwrap_or(false)
     }
 
+    /// Configuration notes recorded in the current run's private folder.
+    pub(crate) async fn launch_notes(&self, id: &str) -> Vec<String> {
+        let (runs, id) = (self.folders.clone(), id.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let run = folder::find(&runs, &id)?;
+            Some(folder::launch_notes(&run))
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+    }
+
     /// Whether exactly one run folder holds a session report file. Blocking; takes no lock.
     pub(crate) fn captures(&self, id: &str) -> bool {
         folder::find(&self.folders, id).is_some_and(|at| folder::session_file(&at).exists())
@@ -408,6 +481,7 @@ fn new_credential() -> String {
 fn with_tools(program: &Path, composed: Option<CommandLine>) -> Option<CommandLine> {
     let mut command_line = composed?;
     if command_line.tools == facade_rules::Tools::Injected && !program.is_file() {
+        command_line.tools_config = None;
         command_line.tools = facade_rules::Tools::NotGiven(format!(
             "there is no facade-mcp at {}",
             program.display()
@@ -423,6 +497,33 @@ async fn file_work<T: Send + 'static>(
         .await
         .map_err(ErrorBody::internal)?
         .map_err(ErrorBody::internal)
+}
+
+fn muse_effort_error(
+    why: facade_rules::MuseEffort,
+    origin: facade_rules::LaunchOrigin,
+) -> ErrorBody {
+    let (model, example, effort) = match origin {
+        facade_rules::LaunchOrigin::Agent => ("model", "muse-ember-1.0", "effort"),
+        facade_rules::LaunchOrigin::Person => ("--model", "--model muse-ember-1.0", "--effort"),
+    };
+    match why {
+        facade_rules::MuseEffort::MissingModel => ErrorBody::invalid_argument(format!(
+            "Muse sets effort per model, and Facade could not find which model this run uses. Pass {model} (for example {example}), or leave {effort} out to use Muse's own setting."
+        )),
+        facade_rules::MuseEffort::MissingSavedEffort => ErrorBody::new(
+            Reason::Unsupported,
+            format!(
+                "Muse needs a saved effort in its settings to keep a per-run override. Set one once in Muse (for example, muse --effort low), or leave {effort} out to use Muse's own setting."
+            ),
+        ),
+        _ => ErrorBody::new(
+            Reason::Unsupported,
+            format!(
+                "This launch cannot set Muse's effort for one run. Leave {effort} out to use Muse's own setting."
+            ),
+        ),
+    }
 }
 
 /// Starts a wrapper's program directly where possible, such as npm's shim of a Node script

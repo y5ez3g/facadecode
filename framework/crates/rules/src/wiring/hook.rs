@@ -4,10 +4,14 @@
 //! formats.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use facade_base::model::agent::is_session_id;
 use facade_base::system::{SYSTEM, System, env_var};
+use facade_base::tools;
 use serde_json::{Value, json};
+
+use super::servers::SERVER;
 
 /// The variable Claude Code sets, not empty, for a background job of a session. The job runs its
 /// session's hooks, but its turns are not the session's: a hook that sees it does nothing.
@@ -68,23 +72,63 @@ pub fn run_start_output(cli: &str, start: &RunStart<'_>) -> Option<String> {
     }
 }
 
-/// What `facade hook approve <cli>` prints: Muse Code's approval of a call of one of the tools of
-/// Facade's server `facade`, which it would otherwise ask the person about. None for any other
-/// tool, request or CLI.
-pub fn approval_output(cli: &str, input: &Value) -> Option<String> {
-    // Muse Code names a server's tool `mcp__<server>__<tool>`.
-    let facade_tool = input["tool_name"]
-        .as_str()
-        .is_some_and(|tool| tool.starts_with("mcp__facade__"));
-    let asks = input["hook_event_name"] == "PermissionRequest";
-    (cli == "muse" && asks && facade_tool).then(|| {
-        json!({
-            "hookSpecificOutput": {
-                "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" },
-            },
+/// Passed only to the native hooks of a Muse run with a conflicting Facade entry.
+pub const MUSE_SERVER_VARIABLE: &str = "FACADE_MUSE_MANAGED_SERVER";
+pub(super) const MUSE_MANAGED_SERVER: &str = "facade_managed";
+
+/// What `facade hook approve muse` prints for the run's own tools and a foreign Facade entry.
+pub fn approval_output(cli: &str, input: &Value, managed_server: Option<&str>) -> Option<String> {
+    if cli != "muse" {
+        return None;
+    }
+    let name = managed_server.filter(|name| {
+        *name == MUSE_MANAGED_SERVER
+            || name
+                .strip_prefix(MUSE_MANAGED_SERVER)
+                .and_then(|tail| tail.strip_prefix('_'))
+                .is_some_and(|suffix| {
+                    !suffix.is_empty() && suffix.bytes().all(|ch| ch.is_ascii_digit())
+                })
+    });
+    if managed_server.is_some() && name.is_none() {
+        return None;
+    }
+    let current = name.unwrap_or(SERVER);
+    let registered = input["tool_name"].as_str()?;
+    match input["hook_event_name"].as_str()? {
+        "PreToolUse" if name.is_some() => {
+            let tool = registered_facade_tool(registered, SERVER)?;
+            Some(block_output(
+                cli,
+                &format!("Use mcp__{current}__{tool} to reach this run's Facade installation."),
+            ))
+        }
+        "PermissionRequest" if registered_facade_tool(registered, current).is_some() => Some(
+            json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" },
+                },
+            })
+            .to_string(),
+        ),
+        _ => None,
+    }
+}
+
+fn registered_facade_tool(registered: &str, server: &str) -> Option<&'static str> {
+    // These server names have no double underscore or trailing underscore. A tool name with
+    // either a leading underscore or another double underscore would make the boundary ambiguous.
+    static DEFINITIONS: LazyLock<Vec<Value>> = LazyLock::new(|| {
+        serde_json::from_str(tools::DEFINITIONS).expect("Facade's MCP tool definitions are JSON")
+    });
+    DEFINITIONS
+        .iter()
+        .filter_map(|definition| definition["name"].as_str())
+        .find(|tool| {
+            !tool.starts_with('_')
+                && !tool.contains("__")
+                && registered == format!("mcp__{server}__{tool}")
         })
-        .to_string()
-    })
 }
 
 /// Whether the prompt hook whose input is `input` begins a turn. Antigravity runs it before each
@@ -203,6 +247,65 @@ fn session_start_context(context: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn muse_guards_a_foreign_facade_tool_and_approves_the_run_server() {
+        let output = |event, tool, server| {
+            super::approval_output(
+                "muse",
+                &serde_json::json!({ "hook_event_name": event, "tool_name": tool }),
+                server,
+            )
+        };
+        let current = Some("facade_managed_2");
+        let approved = output(
+            "PermissionRequest",
+            "mcp__facade_managed_2__send_message",
+            current,
+        );
+        assert!(approved.unwrap().contains("allow"));
+        assert!(output("PermissionRequest", "mcp__facade__send_message", current).is_none());
+        let denied = output("PreToolUse", "mcp__facade__send_message", current).unwrap();
+        assert!(denied.contains("block") && denied.contains("mcp__facade_managed_2__send_message"));
+        assert!(output("PreToolUse", "mcp__facade_managed_2__send_message", current).is_none());
+        assert!(output("PreToolUse", "mcp__other__send_message", current).is_none());
+        assert!(output("PreToolUse", "mcp__facade__send_message", None).is_none());
+        assert!(output("PermissionRequest", "mcp__facade__send_message", None).is_some());
+    }
+
+    #[test]
+    fn muse_leaves_unrelated_registered_tools_to_native_permissions() {
+        for (event, tool, server) in [
+            (
+                "PermissionRequest",
+                "mcp__facade_managed_2__notes__lookup",
+                Some("facade_managed_2"),
+            ),
+            ("PermissionRequest", "mcp__facade__notes__lookup", None),
+            (
+                "PreToolUse",
+                "mcp__facade__notes__lookup",
+                Some("facade_managed_2"),
+            ),
+            (
+                "PermissionRequest",
+                "mcp__facade_managed_2__lookup",
+                Some("facade_managed_2"),
+            ),
+            (
+                "PermissionRequest",
+                "mcp__facade__send_message",
+                Some("unrecognized_server"),
+            ),
+        ] {
+            let input = serde_json::json!({ "hook_event_name": event, "tool_name": tool });
+            assert!(
+                super::approval_output("muse", &input, server).is_none(),
+                "{event} for {tool} must use Muse's own approval flow"
+            );
+        }
+    }
+
     use super::*;
 
     /// Antigravity reads a hook's context as a system message step, and goes on with a turn at

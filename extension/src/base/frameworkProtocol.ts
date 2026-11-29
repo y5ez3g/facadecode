@@ -351,6 +351,7 @@ export interface InspectResult {
 	readonly started_by?: AgentCreator;
 	readonly attachments?: AttachmentInfo[];
 	readonly launch_command?: string;
+	readonly launch_notes?: string[];
 	readonly session_name?: string;
 }
 

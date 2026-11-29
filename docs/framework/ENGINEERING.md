@@ -206,9 +206,13 @@ The normal workspace suite skips these cases.
   the protocol or public entry point that exposes the behavior. Delete a boundary case only when the interface drops the
   behavior it covers.
 - Scenario tests use only the protocol and the programs.
+- On Unix, a separate process writes each generated executable fixture and exits before the
+  fixture is launched. This keeps executable write descriptors out of the test runner, where a
+  concurrent fork could inherit them and leave the executable busy.
 - Every test run uses an empty `TMPDIR` of its own, and every Facade home a test makes is inside it. No test writes to
-  the person's home folder: `framework/scripts/test-all.sh` runs the tests with `HOME` in its temporary folder, and reports
-  anything written there.
+  the person's home folder. Run the tests through `framework/scripts/test-all.sh` or its PowerShell equivalent.
+  They set `HOME` and `FACADE_HOME` inside a new temporary folder and report writes outside the scenarios' own homes.
+  Test fixtures check that an inherited `FACADE_HOME` resolves within the temporary directory before creating test files.
 - A test that fails is run again alone before anyone draws a conclusion.
 
 ### Safety

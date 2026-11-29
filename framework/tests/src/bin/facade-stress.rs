@@ -228,8 +228,8 @@ fn idle(home: &TestHome) -> Value {
     report
 }
 
-/// One message from `guest` to every agent at once: how many were delivered, each delivery
-/// response's latency, and how many the fake CLIs logged as submitted.
+/// One message from `guest` to every agent at once: admission latency and the number
+/// of messages the fake CLIs logged as submitted.
 fn message_everyone(
     home: &TestHome,
     guest: &mut McpTestClient,
@@ -244,7 +244,7 @@ fn message_everyone(
             let params = json!({
                 "name": "send_message",
                 "arguments": {
-                    "to": id, "text": format!("{tag}-{k}"), "wait_for": "delivery", "timeout_seconds": 30,
+                    "to": id, "text": format!("{tag}-{k}"),
                 },
             });
             (k, guest.send("tools/call", params), at)
@@ -258,12 +258,10 @@ fn message_everyone(
             Some(response) => {
                 latencies.push(at.elapsed().as_secs_f64() * 1000.0);
                 let receipt = &response["result"]["structuredContent"];
-                if receipt["status"] == "success"
-                    && receipt["data"]["delivery"] == "typed_into_input"
-                {
+                if receipt["status"] == "success" {
                     succeeded += 1;
                 } else {
-                    eprintln!("a send did not confirm terminal delivery: {response}");
+                    eprintln!("a send was not admitted: {response}");
                 }
                 false
             }

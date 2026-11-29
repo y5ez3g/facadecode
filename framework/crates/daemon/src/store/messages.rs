@@ -35,9 +35,6 @@ const UNDELIVERED: &str = "status != 'success'";
 /// A timeout after writing the full text records a paste confirmed cleared before consumption.
 const UNSUBMITTED_NOTICE: &str = "\"from\" = 'facade' AND status = 'failure' \
     AND (enter_written = 0 OR (reason = 'timeout' AND text_written = 'full'))";
-/// The paste headers with the message number before the sender and no number on notices.
-const PASTE_HEADER: i64 = 1;
-
 /// The columns a message is read from and written to, in order.
 const COLUMNS: &str = "number, \"from\", from_name, \"to\", text, reply_to, at, status, reason, \
                        text_written, enter_written, deadline, delivered_via, delivered_at, paste, \
@@ -174,9 +171,31 @@ impl DraftProof {
     }
 }
 
+/// The heading used for the whole paste. The version identifies its text even when a CLI
+/// shows only a placeholder with its line count.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(i64)]
+pub(crate) enum PasteHeader {
+    Legacy = 0,
+    NumberFirst = 1,
+    SenderLabels = 2,
+}
+
+impl PasteHeader {
+    pub(crate) fn from_version(version: i64) -> Option<Self> {
+        match version {
+            0 => Some(Self::Legacy),
+            1 => Some(Self::NumberFirst),
+            2 => Some(Self::SenderLabels),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) struct KeptPaste {
     pub(crate) messages: Vec<Message>,
-    pub(crate) current_header: bool,
+    /// Pastes written before the version was recorded have no value.
+    pub(crate) header_version: Option<i64>,
     pub(crate) draft: Option<DraftProof>,
 }
 
@@ -303,12 +322,13 @@ pub(crate) struct Gone {
     pub(crate) to: String,
 }
 
-/// What a settlement wrote, including notices made readable after their automatic attempt ended.
+/// What a settlement wrote, including inbox changes after a confirmed erase.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Settlement {
     pub(crate) settled: Vec<u64>,
     pub(crate) results: Vec<u64>,
     pub(crate) cleaned_notices: Vec<Message>,
+    pub(crate) late_withdrawals: Vec<String>,
 }
 
 /// A read of eligible pending mail, or of history as well when paging or reading the tail.
@@ -704,6 +724,7 @@ enum Withdrawal<'a> {
     CleanedPaste {
         withdraw: &'a [u64],
         batch: &'a [u64],
+        confirmed_erase: bool,
     },
 }
 
@@ -990,7 +1011,11 @@ impl MessageTable {
                     transaction.execute(
                         "UPDATE messages SET paste = ?1, paste_header = ?3 \
                          WHERE number = ?2 AND withdrawn = 0 AND private_receipt = 0",
-                        params![*first as i64, *number as i64, PASTE_HEADER],
+                        params![
+                            *first as i64,
+                            *number as i64,
+                            PasteHeader::SenderLabels as i64
+                        ],
                     )?;
                 }
                 Ok(())
@@ -1091,13 +1116,15 @@ impl MessageTable {
     }
 
     /// Settles a confirmed erase and retires its saved observation in the same transaction.
-    /// A settled Facade notice may become readable once this proof rules out consumption.
+    /// A settled Facade notice may become readable. A confirmed erase withdraws an ordinary
+    /// message when its stored failure receipt proves the paste went in without a submission key.
     pub(crate) fn settle_cleaned_paste(
         &self,
         settled: &[(u64, &Delivery)],
         results: &[(u64, Message)],
         withdrawals: &[u64],
         batch: &[u64],
+        confirmed_erase: bool,
     ) -> anyhow::Result<Settlement> {
         self.write_deliveries(
             settled,
@@ -1106,6 +1133,7 @@ impl MessageTable {
             Withdrawal::CleanedPaste {
                 withdraw: withdrawals,
                 batch,
+                confirmed_erase,
             },
         )
     }
@@ -1170,7 +1198,9 @@ impl MessageTable {
                         hide_withdrawal(transaction, *number)?;
                     }
                 }
-                if let Withdrawal::CleanedPaste { batch, .. } = withdrawal
+                if let Withdrawal::CleanedPaste {
+                    batch, confirmed_erase, ..
+                } = withdrawal
                     && let Some(&paste) = batch.first()
                 {
                     // Refine the outcome of an automatic notice without changing the known key
@@ -1181,12 +1211,27 @@ impl MessageTable {
                          AND reason = 'submission_unconfirmed' AND withdrawn = 0 AND private_receipt = 0 \
                          RETURNING {COLUMNS}"
                     ))?;
+                    let mut unconsumed = transaction.prepare(
+                        "SELECT \"to\" FROM messages WHERE number = ?1 AND paste = ?2 \
+                         AND \"from\" != 'facade' AND status = 'failure' \
+                         AND reason = 'submission_unconfirmed' AND text_written = 'full' \
+                         AND enter_written = 0 \
+                         AND withdrawn = 0 AND private_receipt = 0",
+                    )?;
                     for &number in batch {
                         if let Some(notice) = cleared
                             .query_row(params![number as i64, paste as i64], read_message)
                             .optional()?
                         {
                             written.cleaned_notices.push(notice.message);
+                        }
+                        if confirmed_erase
+                            && let Some(to) = unconsumed
+                                .query_row(params![number as i64, paste as i64], |row| row.get(0))
+                                .optional()?
+                        {
+                            hide_withdrawal(transaction, number)?;
+                            written.late_withdrawals.push(to);
                         }
                     }
                     transaction.execute(
@@ -1313,25 +1358,6 @@ impl MessageTable {
         owner: &str,
         page: &InboxPage<'_>,
     ) -> anyhow::Result<Vec<Message>> {
-        self.readable_page(owner, page, None)
-    }
-
-    /// Selects readable replies from the exact agent on its machine before applying the limit.
-    pub(crate) fn readable_replies(
-        &self,
-        owner: &str,
-        page: &InboxPage<'_>,
-        sender: &AgentRef,
-    ) -> anyhow::Result<Vec<Message>> {
-        self.readable_page(owner, page, Some(sender))
-    }
-
-    fn readable_page(
-        &self,
-        owner: &str,
-        page: &InboxPage<'_>,
-        sender: Option<&AgentRef>,
-    ) -> anyhow::Result<Vec<Message>> {
         let history = page.after.is_some() || page.last.is_some() || page.reply_to.is_some();
         let (reply_machine, reply_number) = page.reply_to.unzip();
         let values = params![
@@ -1342,16 +1368,13 @@ impl MessageTable {
             reply_number.map(|number| number as i64),
             page.machine_id,
             reply_machine,
-            sender.map(|sender| &sender.agent_id),
-            sender.map(|sender| &sender.machine_id),
         ];
         let eligible = format!(
             "\"to\" = ?1 AND number > ?2 \
             AND ((status = 'pending' AND paste IS NULL AND (deadline IS NULL OR deadline > ?3)) \
                  OR ({UNSUBMITTED_NOTICE}) \
                  OR (?4 AND (status = 'success' OR (\"from\" = 'facade' AND status = 'failure')))) \
-            AND (?5 IS NULL OR (reply_to = ?5 AND COALESCE(reply_to_machine_id, ?6) = ?7)) \
-            AND (?8 IS NULL OR (\"from\" = ?8 AND from_machine_id IS NULLIF(?9, (SELECT machine_id FROM machine))))"
+            AND (?5 IS NULL OR (reply_to = ?5 AND COALESCE(reply_to_machine_id, ?6) = ?7))"
         );
         match page.last {
             Some(last) => self.select_messages(
@@ -1391,22 +1414,25 @@ impl MessageTable {
     /// The messages of a paste, by number, with the recorded format and observed draft.
     pub(crate) fn paste_messages(&self, paste: u64) -> anyhow::Result<KeptPaste> {
         let messages = self.select_messages("paste = ?1", None, [paste as i64])?;
-        let (current_header, draft) = self.0.with(
+        let (header_version, draft) = self.0.with(
             || format!("read the header of paste #m{paste}"),
             |connection| {
-                Ok(connection.query_row(
-                    "SELECT COALESCE(paste_header = ?2, 0), paste_draft FROM messages WHERE number = ?1",
-                    params![paste as i64, PASTE_HEADER],
-                    |row| {
-                        let draft: Option<Vec<u8>> = row.get(1)?;
-                        Ok((row.get(0)?, draft.as_deref().and_then(DraftProof::decode)))
-                    },
-                ).optional()?.unwrap_or_default())
+                Ok(connection
+                    .query_row(
+                        "SELECT paste_header, paste_draft FROM messages WHERE number = ?1",
+                        [paste as i64],
+                        |row| {
+                            let draft: Option<Vec<u8>> = row.get(1)?;
+                            Ok((row.get(0)?, draft.as_deref().and_then(DraftProof::decode)))
+                        },
+                    )
+                    .optional()?
+                    .unwrap_or_default())
             },
         )?;
         Ok(KeptPaste {
             messages,
-            current_header,
+            header_version,
             draft,
         })
     }
@@ -1608,6 +1634,50 @@ mod tests {
         table.forget_paste_draft(1).unwrap();
         assert!(table.settled_cleanups().unwrap().is_empty());
         assert_eq!(expire().len(), 2);
+    }
+
+    #[test]
+    fn a_late_confirmed_erase_withdraws_unsubmitted_messages_and_keeps_the_receipts() {
+        let store = Store::in_memory();
+        let request = RequestId {
+            id: "late-erase",
+            since: "2026-11-10T00:00:00.000Z",
+            caller_window_id: None,
+        };
+        store
+            .insert_message(&message(0, "a2"), Some(request))
+            .unwrap();
+        for _ in 0..2 {
+            store.insert_message(&message(0, "a2"), None).unwrap();
+        }
+        let table = store.message_table();
+        table.begin_paste(&[1, 2, 3]).unwrap();
+        let failure = Delivery {
+            text_written: TextWritten::Full,
+            ..failure(DeliveryFailure::SubmissionUnconfirmed)
+        };
+        let submitted = Delivery {
+            enter_written: Some(true),
+            ..failure.clone()
+        };
+        table
+            .settle_messages(&[(1, &failure), (2, &failure), (3, &submitted)], &[])
+            .unwrap();
+
+        let erase = table
+            .settle_cleaned_paste(&[], &[], &[], &[1, 2, 3], true)
+            .unwrap();
+        assert_eq!(erase.late_withdrawals, ["a2", "a2"]);
+        assert!(erase.settled.is_empty());
+        assert_eq!(numbers(&table.inbox("a2").unwrap()), ["m3"]);
+        let receipt = store.find_request("a1", "a2", request).unwrap().unwrap();
+        assert!(receipt.withdrawn && receipt.message.text.is_empty());
+        assert_eq!(receipt.message.delivery, failure);
+
+        let repeated = table
+            .settle_cleaned_paste(&[], &[], &[], &[1, 2, 3], true)
+            .unwrap();
+        assert!(repeated.late_withdrawals.is_empty());
     }
 
     #[test]
@@ -2288,24 +2358,14 @@ mod tests {
             now: "2026-11-10T00:00:01.000Z",
         };
         assert_eq!(numbers(&table.readable_inbox("a2", &page).unwrap()), ["m1"]);
-        let sender = AgentRef {
-            machine_id: machine_id.clone(),
-            agent_id: "a1".into(),
-        };
-        assert_eq!(
-            numbers(&table.readable_replies("a2", &page, &sender).unwrap()),
-            ["m3"],
-            "the first local reply stays readable after delivery"
-        );
         let page = InboxPage {
-            after: Some(3),
+            after: Some(1),
             ..page
         };
-        assert!(
-            table
-                .readable_replies("a2", &page, &sender)
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            numbers(&table.readable_inbox("a2", &page).unwrap()),
+            ["m3"],
+            "a delivered reply remains readable by its original message"
         );
     }
 

@@ -535,26 +535,8 @@ interface Step {
 	/** Also wait for this text to disappear, so an acknowledged key need not have redrawn its terminal already. */
 	readonly untilAbsent?: string;
 	readonly wait?: number;
-	readonly timed?: boolean;
-	readonly cancelWhenPending?: true;
-}
-
-/** Observe admission without taking the message from the recipient's inbox. */
-async function pendingSend(home: string, target: string, text: string): Promise<number> {
-	const store = new DatabaseSync(path.join(home, 'framework', 'facade.db'), { readOnly: true });
-	try {
-		const find = store.prepare(`SELECT number FROM messages
-			WHERE "from" = ? AND "to" = ? AND text = ? AND status = 'pending' AND paste IS NULL`);
-		const deadline = performance.now() + 10_000;
-		while (performance.now() < deadline) {
-			const number = find.get(agent.slice(1), target.split('@')[0], text)?.number;
-			if (typeof number === 'number') { return number; }
-			await new Promise(resolve => setTimeout(resolve, 100));
-		}
-		throw new Error('The send never became pending before cancellation');
-	} finally {
-		store.close();
-	}
+	/** Cancels a call after it has answered and probes the same relay to observe the notification in order. */
+	readonly cancelAfterReply?: true;
 }
 
 async function drive(server: { command: string; args: string[]; env: { [name: string]: string } }): Promise<void> {
@@ -592,23 +574,17 @@ async function drive(server: { command: string; args: string[]; env: { [name: st
 		fs.renameSync(script, taken);
 		const steps = JSON.parse(fs.readFileSync(taken, 'utf8')) as Step[];
 		for (const step of steps) {
-			const began = step.timed ? performance.now() : undefined;
 			const args = filled(step.arguments) as Step['arguments'];
 			const reply = request('tools/call', { name: step.tool, arguments: args });
-			let cancellation: { requestId: number; messageNumber: number; relay: string } | undefined;
-			if (step.cancelWhenPending) {
-				const requestId = id;
-				const { to, text } = args;
-				const home = server.env.FACADE_HOME;
-				if (step.tool !== 'send_message' || typeof to !== 'string' || typeof text !== 'string' || !home) {
-					throw new Error('Cancellation requires a Framework send in the isolated fixture');
-				}
-				const messageNumber = await pendingSend(home, to, text);
-				shim.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId } })}\n`);
-				cancellation = { requestId, messageNumber, relay: path.basename(server.command) };
-			}
+			const requestId = id;
 			let answer = await reply;
-			const elapsedMs = began === undefined ? undefined : performance.now() - began;
+			let cancellation: { requestId: number; relay: string } | undefined;
+			if (step.cancelAfterReply) {
+				shim.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId } })}\n`);
+				const ping = await request('ping', {});
+				if (ping.error || !ping.result) { throw new Error(`Relay ping failed after cancellation: ${JSON.stringify(ping)}`); }
+				cancellation = { requestId, relay: path.basename(server.command) };
+			}
 			const end = Date.now() + (step.wait ?? 10_000);
 			const waitingForScreen = () => (step.until && !JSON.stringify(answer).includes(step.until))
 				|| (step.untilAbsent && JSON.stringify(answer).includes(step.untilAbsent));
@@ -620,7 +596,7 @@ async function drive(server: { command: string; args: string[]; env: { [name: st
 			for (const [name, at] of Object.entries(step.save ?? {})) {
 				saved[name] = at.split('.').reduce<unknown>((value, key) => (value as { [key: string]: unknown } | undefined)?.[key], structured);
 			}
-			out({ step: step.tool, phase, answer, elapsedMs, cancellation });
+			out({ step: step.tool, phase, answer, cancellation });
 		}
 		out({ step: 'done', phase });
 	}

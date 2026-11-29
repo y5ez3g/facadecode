@@ -181,7 +181,7 @@ fn a_child_joins_its_creator_s_tree_and_the_person_s_start_heads_its_own() {
             .last()
             .unwrap(),
         format!(
-            "YOLO is on: your tools reach agents on all reachable machines. Your address is a2@{host}. You were started by ada (a1@{host}) in {cwd} on {host}."
+            "YOLO is on: you can reach agents on all reachable machines. Your address is a2@{host}. You were started by ada (a1@{host}) in {cwd} on {host}."
         )
     );
     let cy = child(&mut bea_server, "cy");
@@ -221,7 +221,7 @@ fn a_child_joins_its_creator_s_tree_and_the_person_s_start_heads_its_own() {
             .last()
             .unwrap(),
         format!(
-            "YOLO is on: your tools reach agents on all reachable machines. Your address is a1@{host}. You were started from the command line in {cwd} on {host}."
+            "YOLO is on: you can reach agents on all reachable machines. Your address is a1@{host}. You were started from the command line in {cwd} on {host}."
         )
     );
 }
@@ -812,6 +812,7 @@ fn shell_and_ide_starts_leave_claude_trust_to_the_person_with_yolo_on() {
     let shell_keys = configure_claude(&home, "shell", Answered::Leaves, true);
     let mut shell = TestTerminal::spawn(
         home.command(&test_binaries().facade)
+            .env("FACADE_LAUNCH_UNATTENDED", "1")
             .args(["start", "--name", "shell", "claude"]),
         80,
         24,
@@ -827,7 +828,8 @@ fn shell_and_ide_starts_leave_claude_trust_to_the_person_with_yolo_on() {
     let mut ide = DaemonTestClient::open(&home);
     let hello = ide.hello("ide", DAEMON_API_VERSIONS, json!({}));
     assert_eq!(hello["result"]["api_version"], 1, "{hello}");
-    let env: std::collections::BTreeMap<_, _> = home.isolating_env().into_iter().collect();
+    let mut env: std::collections::BTreeMap<_, _> = home.isolating_env().into_iter().collect();
+    env.insert("FACADE_LAUNCH_UNATTENDED", "1".into());
     ide.call_ok(
         "agent.start",
         json!({
@@ -898,6 +900,45 @@ fn shell_and_ide_starts_leave_claude_trust_to_the_person_with_yolo_on() {
             Some(0)
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_detached_shell_start_answers_claude_trust_with_yolo_on() {
+    let home = TestHome::new("backgroundtrust");
+    let keys = configure_claude(&home, "background", Answered::Leaves, true);
+    home.run_facade_ok(&["start", "-d", "--name", "background", "claude"]);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || key(&keys, "enter")
+            .is_some_and(|key| !key.is_empty())),
+        "{}",
+        home.screen("background")
+    );
+    assert_eq!(key(&keys, "lost"), Some(Vec::new()));
+    assert_eq!(key(&keys, "down"), Some(b"\x1b[B".to_vec()));
+    assert_eq!(key(&keys, "enter"), Some(b"\r".to_vec()));
+    let note =
+        "Answered the workspace trust prompt because YOLO was on for this unattended launch.";
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            home.inspect_agent("background")["launch_notes"]
+                .as_array()
+                .is_some_and(|notes| {
+                    notes
+                        .iter()
+                        .filter(|line| line.as_str() == Some(note))
+                        .count()
+                        == 1
+                })
+        }),
+        "{}",
+        home.inspect_agent("background")
+    );
+    let status = home.run_facade_ok(&["status", "background"]);
+    assert_eq!(status_field(&status, "Started by"), Some("Shell"));
+    assert_eq!(status.matches(note).count(), 1);
+    assert!(status.contains("Facade added"));
+    assert!(record(&home, "background").get("creator").is_none());
 }
 
 /// An Agent start with YOLO on in the target home answers Claude Code's folder trust question once,
@@ -983,6 +1024,16 @@ fn an_agent_start_answers_claude_s_trust_question_once_when_the_target_home_perm
     );
     assert_eq!(record(&home, "off")["state"], "waiting_for_you");
     assert_eq!(key(&off_keys, "enter"), None);
+    assert!(
+        home.inspect_agent("off")["launch_notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|line| !line
+                .as_str()
+                .unwrap()
+                .starts_with("Answered the workspace trust prompt"))
+    );
     let stays_keys = start("stays", Answered::Stays, true);
     assert!(
         wait_until(LOADED_TIMEOUT, || key(&stays_keys, "enter")

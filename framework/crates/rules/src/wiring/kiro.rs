@@ -83,6 +83,7 @@ pub(super) fn tools(name: &str, server: &Server, entry: &Entry) -> Wiring {
     relay["command"] = json!(command);
     relay["args"] = json!(args);
     Wiring {
+        mcp_server: Some(name.into()),
         files: vec![script],
         settings: Some(json!({
             "prompt": server.instructions,

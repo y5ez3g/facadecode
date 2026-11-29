@@ -100,7 +100,7 @@ impl Choices {
     }
 
     /// The choices known from the actual CLI words, before adding managed run options.
-    pub(super) fn values_in(&self, grammar: &ArgsGrammar, words: &[String]) -> [Option<String>; 2] {
+    pub(crate) fn values_in(&self, grammar: &ArgsGrammar, words: &[String]) -> [Option<String>; 2] {
         self.both().map(|choice| {
             let value = match grammar.choice_value(words, choice.options, choice.key)? {
                 ChoiceValue::Option(value) => value,
@@ -110,16 +110,16 @@ impl Choices {
         })
     }
 
-    /// Decodes native overrides using the format named by the rule's override template.
+    /// Decodes native overrides. JSON is the default for config values for choices passed as
+    /// native options. Codex's TOML template also identifies its native config syntax.
     fn override_string(&self, value: &str) -> Option<String> {
         let format = self
             .both()
             .into_iter()
             .flat_map(|choice| choice.args.into_iter().flatten())
-            .find_map(|arg| VALUE.captures(arg)?.get(1))?;
-        match format.as_str() {
-            "_json" => serde_json::from_str(value).ok(),
-            "_toml" => match toml::from_str::<toml::Table>(&format!("value={value}")) {
+            .find_map(|arg| VALUE.captures(arg)?.get(1));
+        match format.map(|suffix| suffix.as_str()) {
+            Some("_toml") => match toml::from_str::<toml::Table>(&format!("value={value}")) {
                 Ok(table) => table.get("value")?.as_str().map(str::to_owned),
                 Err(_) => {
                     // Codex also accepts plain words that require quotes in TOML.
@@ -130,7 +130,7 @@ impl Choices {
                         .then(|| value.to_owned())
                 }
             },
-            _ => None,
+            _ => serde_json::from_str(value).ok(),
         }
     }
 
@@ -178,9 +178,8 @@ mod tests {
     use super::{Choices, Spelling};
     use crate::find;
 
-    /// Each CLI takes a model and an effort in its own spelling (CLIS-1.4): Codex's effort as a
-    /// TOML string, and Muse Code's as a JSON one with its list of efforts cleared for the run.
-    /// OpenCode takes neither from Facade.
+    /// Each CLI takes a model and an effort in its own spelling (CLIS-1.4). Muse Code's
+    /// native effort option applies to the selected model. OpenCode takes neither from Facade.
     #[test]
     fn each_cli_takes_a_model_and_an_effort_in_its_own_spelling() {
         let args = |cli: &str, model: Option<&str>, effort: Option<&str>| {
@@ -200,21 +199,37 @@ mod tests {
                 "model_reasoning_effort=\"hi\\\"gh\""
             ]
         );
-        assert_eq!(
-            args("muse", None, Some("low")),
-            [
-                "-c",
-                "reasoning_effort=\"low\"",
-                "-c",
-                "model_reasoning_efforts={}"
-            ]
-        );
+        for effort in ["minimal", "max"] {
+            assert_eq!(
+                args("muse", Some("muse-ember-1.0"), Some(effort)),
+                ["--model", "muse-ember-1.0", "--effort", effort]
+            );
+        }
         assert_eq!(
             args("pi", Some("openrouter/m"), Some("off")),
             ["--model", "openrouter/m", "--thinking", "off"]
         );
         assert!(args("opencode", Some("m"), Some("high")).is_empty());
         assert!(args("claude", None, None).is_empty());
+    }
+
+    #[test]
+    fn muse_reads_native_config_choices_with_a_native_launch_flag() {
+        let rule = find("muse").unwrap().unwrap();
+        let words = |args: &[&str]| args.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let config = [r#"model="muse-ember-1.0""#, r#"reasoning_effort="max""#];
+        assert_eq!(
+            rule.choices
+                .values_in(&rule.arguments, &words(&["-c", config[0], "-c", config[1]])),
+            [Some("muse-ember-1.0".into()), Some("max".into())]
+        );
+        assert_eq!(
+            rule.choices.values_in(
+                &rule.arguments,
+                &words(&["--effort", "minimal", "-c", config[0], "-c", config[1]])
+            ),
+            [Some("muse-ember-1.0".into()), Some("minimal".into())]
+        );
     }
 
     /// A choice names exactly one placeholder and nothing else to fill in, and the spelling says

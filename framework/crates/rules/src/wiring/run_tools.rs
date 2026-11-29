@@ -13,7 +13,7 @@ use super::servers::{
 };
 use super::{INSTRUCTIONS_FILE, OPENCODE_CONFIG, SKILL_FILE, Server, Wiring};
 use crate::RUN_CREDENTIAL_ARG;
-use crate::formats::{HookArg, facade_hook, parse_jsonc};
+use crate::formats::parse_jsonc;
 use facade_base::system::env_var;
 
 /// The variable that gives the test CLI the server, which it runs itself.
@@ -131,47 +131,6 @@ export default function (pi) {{
     Wiring {
         args: vec!["-e".into(), argument(&server.folder.join(PI_TOOLS))],
         files: vec![(PI_TOOLS.into(), extension)],
-        ..Wiring::default()
-    }
-}
-
-fn muse_entry(entry: &Entry) -> Value {
-    let env = entry
-        .env
-        .iter()
-        .map(|(name, _)| (name.clone(), json!(format!("${{{name}}}"))))
-        .collect::<Map<_, _>>();
-    json!({ "command": entry.program, "args": entry.args, "env": env, "mode": "optional" })
-}
-
-/// Muse Code: `-c mcpServers.facade=<entry>` for the run alone, and two hooks: `SessionStart`,
-/// which gives the model the instructions, as Muse Code shows it no server's instructions, and
-/// `PermissionRequest`, which approves Facade's own tools, as Muse Code has no rule for one
-/// server's tools. The entry references the CLI's environment and is optional, as Muse Code fails
-/// a whole run over a required server that does not start. Each hook receives the run's
-/// variables in its command. Where the person's settings hold a Facade server, the run
-/// uses that entry with these hooks.
-pub(super) fn muse_run(server: &Server, entry: Option<&Entry>) -> Wiring {
-    let args = entry
-        .map(muse_entry)
-        .map(|entry| vec!["-c".into(), format!("mcpServers.{SERVER}={entry}")])
-        .unwrap_or_default();
-    let hook = |event| {
-        facade_hook(
-            "muse",
-            server.facade,
-            event,
-            &[HookArg::Word("muse")],
-            server.hook_variables(),
-        )
-    };
-    Wiring {
-        args,
-        hooks: vec![
-            ("SessionStart".into(), hook("instructions")),
-            ("PermissionRequest".into(), hook("approve")),
-        ],
-        files: vec![(INSTRUCTIONS_FILE.into(), server.instructions.into())],
         ..Wiring::default()
     }
 }

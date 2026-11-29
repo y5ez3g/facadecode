@@ -6,6 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 description = "Facade's shared conventions: both protocols, platform services, the settings file and the texts models read."
 
+[features]
+test-support = []
+
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true

@@ -14,7 +14,9 @@ use base64::{
 use sha2::{Digest, Sha256};
 
 use super::files::{self, Access, Scratch, TextFile};
-use super::{SshMode, os, protected_login_options, ssh_login_args, strict_login_args};
+use super::{
+    RemoteSystem, SshMode, os, protected_login_options, ssh_login_args, strict_login_args,
+};
 
 const KEY_FILE: &str = "id_ed25519";
 const PUBLIC_KEY_FILE: &str = "id_ed25519.pub";
@@ -130,7 +132,11 @@ impl SshKeyProof {
     }
 
     /// Complete OpenSSH login argv for this independent proof attempt.
-    pub fn login_args(&self, args: &[String]) -> anyhow::Result<Vec<OsString>> {
+    pub fn login_args(
+        &self,
+        args: &[String],
+        system: RemoteSystem,
+    ) -> anyhow::Result<Vec<OsString>> {
         let args = protected_login_options(args, "Eqvy")?;
         let args = strict_login_args(&args, None)?;
         let mut words = vec![
@@ -141,7 +147,7 @@ impl SshKeyProof {
             OsString::from("-E"),
             self.log_path.clone().into_os_string(),
         ];
-        words.extend(ssh_login_args(&args, SshMode::Saved, None)?);
+        words.extend(ssh_login_args(&args, SshMode::Saved, None, system)?);
         Ok(words)
     }
 
@@ -592,7 +598,7 @@ fn native_known_hosts(
     let args = protected_login_options(ssh_args, "E")?;
     let output = super::super::programs::command("ssh")
         .arg("-G")
-        .args(ssh_login_args(&args, SshMode::Saved, None)?)
+        .args(super::ssh_args(&args, SshMode::Saved, None, None)?)
         .stdin(Stdio::null())
         .output()
         .context("reading the return connection's OpenSSH configuration")?;

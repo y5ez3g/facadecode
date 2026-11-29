@@ -832,8 +832,6 @@ fn an_equal_build_with_different_bytes_leaves_the_selected_hard_link() {
 
 #[cfg(any(windows, target_os = "linux"))]
 fn keep_equal_build_bytes(hard_link: bool) {
-    use std::io::Write;
-
     let home = TestHome::new(if hard_link {
         "samebuildlink"
     } else {
@@ -844,14 +842,8 @@ fn keep_equal_build_bytes(hard_link: bool) {
         let folder = home.folder().join(name);
         std::fs::create_dir_all(&folder).unwrap();
         let program = folder.join(program_name("facade"));
-        std::fs::copy(&binaries.facade, &program).unwrap();
-        std::fs::OpenOptions::new()
-            .append(true)
-            .open(&program)
-            .unwrap()
-            .write_all(marker)
-            .unwrap();
-        std::fs::copy(&binaries.mcp, folder.join(program_name("facade-mcp"))).unwrap();
+        copy_executable_with_suffix(&binaries.facade, &program, marker);
+        copy_executable(&binaries.mcp, &folder.join(program_name("facade-mcp")));
         #[cfg(windows)]
         {
             let conpty = folder.join("conpty");
@@ -1023,7 +1015,6 @@ fn build_doing_as(home: &TestHome, build: &str, role: &str, what: &str) -> PathB
     }
     #[cfg(unix)]
     {
-        let program = folder.join(program_name("facade"));
         let fails = if role.is_empty() {
             String::new()
         } else {
@@ -1037,12 +1028,7 @@ fn build_doing_as(home: &TestHome, build: &str, role: &str, what: &str) -> PathB
             ran.display(),
             test_binaries().facade.display()
         );
-        std::fs::write(&program, script).unwrap();
-        std::fs::set_permissions(
-            &program,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
+        let program = install_script(&folder, "facade", &script);
         install_program(&folder, "facade-mcp", &test_binaries().mcp);
         program
     }
@@ -1884,6 +1870,10 @@ fn an_antigravity_run_keeps_its_plugin_through_a_takeover_and_the_next_start_pla
         "{}",
         version()
     );
+    let original = facade_rules::PLUGIN_MEMBERS
+        .iter()
+        .map(|name| (plugin.join(name), std::fs::read(plugin.join(name)).unwrap()))
+        .collect::<Vec<_>>();
     let listed = home
         .command(&program)
         .arg("list")
@@ -1911,6 +1901,16 @@ fn an_antigravity_run_keeps_its_plugin_through_a_takeover_and_the_next_start_pla
         version().contains(&format!("Facade Code Framework {old_version}")),
         "bea's run uses it still: {}",
         version()
+    );
+    for (file, bytes) in original {
+        assert_eq!(std::fs::read(&file).unwrap(), bytes, "{}", file.display());
+    }
+    assert!(
+        wait_until(LOADED_TIMEOUT, || home
+            .agent_from_watch("bea")
+            .is_some_and(|agent| agent["tools_state"] == "available")),
+        "{}",
+        home.screen("bea")
     );
     stop("bea");
     assert!(
@@ -1956,21 +1956,6 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     let (_, host) = worker.address.split_once('@').unwrap();
     assert_eq!(message, format!("m1@{host}"));
 
-    // An explicit delivery wait is also pending at takeover and replays through its own call.
-    let waited = tools.send(
-        "tools/call",
-        json!({ "name": "send_message", "arguments": {
-            "to": worker.address, "text": "answer this call",
-            "wait_for": "delivery", "timeout_seconds": 30,
-        } }),
-    );
-    let admitted_both = format!("#{} sent m2 to #{}", boss.id, worker.id);
-    assert!(
-        wait_until(secs(10), || home.daemon_log().contains(&admitted_both)),
-        "{}",
-        home.daemon_log()
-    );
-    assert!(tools.answer(waited, secs(0)).is_none());
     assert!(home.submitted_messages().is_empty());
 
     let new_build = newer();
@@ -1997,12 +1982,8 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     assert!(home.screen(&worker.address).contains("❯ my draft"));
     assert!(home.submitted_messages().is_empty());
 
-    // Ending the recipient now settles both messages in the replacement daemon.
+    // Ending the recipient now reports the pending message in the replacement daemon.
     home.run_facade_ok(&["stop", &worker.address]);
-    let failed = tools.tool_answer(waited);
-    assert_eq!(failed["status"], "failure", "{failed}");
-    assert_eq!(failed["reason"], "ended", "{failed}");
-    assert_eq!(failed["data"]["id"], format!("m2@{host}"), "{failed}");
     assert!(alive(&boss.process), "the original sender remains live");
     assert!(
         wait_until(secs(10), || !home.submitted_messages().is_empty()),
@@ -2032,8 +2013,8 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
 }
 
 /// Sends waiting on their recipient's draft when a newer Facade takes over are typed once after it:
-/// facade-mcp's caller and `facade send` each answer what became of their message, not that it is
-/// unknown. The old daemon's drain does not wait for them, as the store keeps their messages.
+/// MCP acknowledges inbox admission while the Shell call waits for terminal delivery.
+/// The old daemon's drain leaves the saved messages for the replacement.
 #[test]
 fn sends_waiting_through_a_takeover_are_typed_once_and_answered() {
     let home = TestHome::new("takeoversends");
@@ -2051,7 +2032,7 @@ fn sends_waiting_through_a_takeover_are_typed_once_and_answered() {
         json!({
             "name": "send_message",
             "arguments": {
-                "to": worker.address, "text": "from the tool", "wait_for": "delivery", "timeout_seconds": 30,
+                "to": worker.address, "text": "from the tool",
             },
         }),
     );
@@ -2230,6 +2211,83 @@ fn install_only_refuses_linked_program_directories() {
         assert!(!socket_exists(&home.daemon_socket()));
         assert!(!socket_exists(&home.keeper_socket()));
     }
+}
+
+#[test]
+#[cfg(unix)]
+fn install_keeps_core_custody_and_repairs_legacy_launchers() {
+    let home = TestHome::new("previous-launchers");
+    let core = home.path.join("core");
+    let bin = core.join("bin");
+    let old = bin.join("0.1.6");
+    std::fs::create_dir_all(&old).unwrap();
+    for name in ["facade", "facade-mcp"] {
+        std::fs::write(old.join(name), b"previous build").unwrap();
+        std::os::unix::fs::symlink(Path::new("0.1.6").join(name), bin.join(name)).unwrap();
+    }
+    let database = core.join("facade.db");
+    std::fs::write(&database, b"saved records").unwrap();
+    let stale = facade_base::unix_process::own_identity().unwrap();
+    let stale = json!({ "pid": stale.pid, "birth": stale.birth }).to_string();
+    let record = core.join("daemon.lock");
+    std::fs::write(&record, &stale).unwrap();
+
+    let held = facade_base::service::lock_keeper_if_unowned(&core)
+        .unwrap()
+        .unwrap();
+    let deferred = home.run_facade(&["daemon", "--install-only"]);
+    assert!(deferred.status.success(), "{}", stderr(&deferred));
+    assert!(stderr(&deferred).contains("still use Core"));
+    for name in ["facade", "facade-mcp"] {
+        assert_eq!(
+            bin.join(name).canonicalize().unwrap(),
+            old.join(name).canonicalize().unwrap()
+        );
+        assert_eq!(std::fs::read(old.join(name)).unwrap(), b"previous build");
+    }
+    drop(held);
+
+    let launcher = bin.join("facade");
+    std::fs::remove_file(&launcher).unwrap();
+    std::fs::write(&launcher, b"previous build").unwrap();
+    let failed = home.run_facade(&["daemon", "--install-only"]);
+    let diagnostic = stderr(&failed);
+    assert_eq!(failed.status.code(), Some(1), "{diagnostic}");
+    assert!(
+        diagnostic.contains(launcher.to_str().unwrap()),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains("rerun the installer"), "{diagnostic}");
+    let cause = std::io::Error::from_raw_os_error(libc::EINVAL).to_string();
+    assert!(diagnostic.contains(cause.as_str()), "{diagnostic}");
+    assert_eq!(std::fs::read(&launcher).unwrap(), b"previous build");
+    assert_eq!(
+        bin.join("facade-mcp").canonicalize().unwrap(),
+        home.path
+            .join("framework/bin/facade-mcp")
+            .canonicalize()
+            .unwrap()
+    );
+    std::fs::remove_file(&launcher).unwrap();
+    std::os::unix::fs::symlink("0.1.6/facade", launcher).unwrap();
+
+    for _ in 0..2 {
+        home.run_facade_ok(&["daemon", "--install-only"]);
+        for name in ["facade", "facade-mcp"] {
+            let link = std::fs::read_link(bin.join(name)).unwrap();
+            let build = link.iter().next().unwrap().to_str().unwrap();
+            assert!(facade_base::compare_builds(build, build).is_some());
+            let launcher = bin.join(name).canonicalize().unwrap();
+            let selected = home.path.join("framework/bin").join(name);
+            assert_eq!(launcher, selected.canonicalize().unwrap());
+            assert_eq!(std::fs::read(old.join(name)).unwrap(), b"previous build");
+        }
+        assert_eq!(std::fs::read(&database).unwrap(), b"saved records");
+        assert_eq!(std::fs::read_to_string(&record).unwrap(), stale);
+    }
+
+    let mut mcp = McpTestClient::spawn(&home, home.command(bin.join("facade-mcp")));
+    assert_eq!(mcp.call("list_agents", json!({}))["status"], "success");
 }
 
 #[test]
@@ -2691,7 +2749,8 @@ fn a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened() {
         repeated["message"],
         json!({
             "message_id": "m7",
-            "from": "command_line", "to": "a1", "text": TEXT, "at": at,
+            "from": "command_line", "from_name": "command line",
+            "to": "a1", "text": TEXT, "at": at,
             "delivery": {
                 "status": "success", "text_written": "full", "enter_written": true,
                 "delivered_via": "terminal", "delivered_at": at,
@@ -2989,12 +3048,11 @@ fn connect_relay_peer(local: &TestHome, remote: &TestHome) -> (DaemonTestClient,
 }
 
 #[test]
-fn a_remote_relay_send_keeps_its_order_without_holding_up_handover() {
+fn a_remote_relay_send_keeps_its_receipt_through_handover() {
     let local = TestHome::new("relay-remote-origin");
     let remote = TestHome::new("relay-remote-recipient");
     let _connections = connect_relay_peer(&local, &remote);
     let sender = local.start_named_fake("sender", &[]);
-    let follower = local.start_named_fake("follower", &[]);
     let worker = remote.start_named_fake("worker", &[]);
     remote.run_facade_ok(&["type", &worker.address, "hold the remote delivery"]);
     assert!(wait_until(secs(8), || remote
@@ -3007,7 +3065,7 @@ fn a_remote_relay_send_keeps_its_order_without_holding_up_handover() {
         "tools/call",
         json!({
             "name": "send_message", "arguments": {
-                "to": worker.address, "text": text, "wait_for": "delivery", "timeout_seconds": 30,
+                "to": worker.address, "text": text,
             },
         }),
     );
@@ -3025,41 +3083,24 @@ fn a_remote_relay_send_keeps_its_order_without_holding_up_handover() {
     }));
     let (number, request_id) = saved.expect("the peer saved the request");
 
-    let cancelled = relay.send("tools/call", json!({
-        "name": "send_message", "arguments": { "to": follower.address, "text": "cancel before its turn" },
-    }));
-    let next = relay.send("tools/call", json!({
-        "name": "send_message", "arguments": { "to": follower.address, "text": "following send" },
-    }));
-    assert!(
-        relay.answer(next, secs(1)).is_none(),
-        "the earlier peer request still owns its turn"
+    let admitted = relay.tool_answer(waiting);
+    assert_eq!(admitted["status"], "success", "{admitted}");
+    assert_eq!(
+        admitted["data"]["delivery"], "waiting_in_inbox",
+        "{admitted}"
     );
-    relay.write(&json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": cancelled}}).to_string());
-    assert!(relay.request("ping", json!({})).get("result").is_some());
     let replacement = newer();
     let program = program_of_build(&local, &replacement);
     let upgraded = local.command(&program).arg("list").output().unwrap();
     assert!(upgraded.status.success(), "{}", stderr(&upgraded));
     assert_eq!(local.hello_result().unwrap()["build"], replacement);
-    let cancelled = relay
-        .answer(cancelled, secs(5))
-        .expect("cancelled send answer");
-    assert_eq!(cancelled["error"]["code"], -32800, "{cancelled}");
     remote.run_facade_ok(&["type", &worker.address, "--key", "Ctrl+C"]);
-    let answer = relay
-        .answer(waiting, secs(30))
-        .expect("the peer request is answered");
-    assert_eq!(relay.tool_answer(next)["status"], "success");
-    let local_db = rusqlite::Connection::open(local.path.join("framework/facade.db")).unwrap();
-    let saved_to_follower: i64 = local_db
-        .query_row(
-            "SELECT count(*) FROM messages WHERE \"to\" = ?1",
-            [&follower.id],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(saved_to_follower, 1, "only the uncancelled send was saved");
+    assert!(wait_until(secs(10), || remote
+        .submitted_messages()
+        .iter()
+        .filter(|message| message.contains(text))
+        .count()
+        == 1));
     let mut receipts = db
         .prepare("SELECT number, withdrawn FROM messages WHERE request_id = ?1")
         .unwrap();
@@ -3071,14 +3112,7 @@ fn a_remote_relay_send_keeps_its_order_without_holding_up_handover() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     assert_eq!(receipts.len(), 1, "{receipts:?}");
-    assert_eq!(receipts[0].0, number);
-    if receipts[0].1 {
-        // A disconnected v1 peer leaves a withdrawal receipt and clears its message text.
-        assert_ne!(
-            answer["result"]["structuredContent"]["status"], "success",
-            "{answer}"
-        );
-    }
+    assert_eq!(receipts[0], (number, false));
 }
 
 #[test]
@@ -3185,7 +3219,7 @@ fn a_relay_that_has_not_confirmed_closing_keeps_the_old_daemon_selected() {
 
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
-fn relay_replays_sends_in_order_and_applies_a_late_cancel_to_the_old_receipt() {
+fn relay_replays_sends_in_order() {
     let home = TestHome::new("relay-order-cancel");
     home.start_facade_with(&[(
         "FACADE_TEST_GATES",
@@ -3198,43 +3232,10 @@ fn relay_replays_sends_in_order_and_applies_a_late_cancel_to_the_old_receipt() {
         .screen("target")
         .contains("keep all delivery waiting")));
     let mut relay = McpTestClient::open_configured(&home, &sender.id);
-    let mut other = McpTestClient::open_configured(&home, &sender.id);
-    // Save this call before preparing closing. Later, its ID is cancelled while the old daemon
-    // is about to exit, so only the replay can apply that cancellation.
-    let send = |to: &str, text: &str, wait: bool| {
-        let arguments = if wait {
-            json!({"to": to, "text": text, "wait_for": "delivery", "timeout_seconds": 30})
-        } else {
-            json!({"to": to, "text": text})
-        };
-        json!({"name": "send_message", "arguments": arguments})
-    };
-    let first = relay.send("tools/call", send("target", "first in relay order", false));
+    let send = |to: &str, text: &str| json!({"name": "send_message", "arguments": {"to": to, "text": text}});
+    let first = relay.send("tools/call", send("target", "first in relay order"));
     home.wait_for_gate("mcp-send-before-resolve");
-    let second = relay.send(
-        "tools/call",
-        send(&target.address, "second in relay order", false),
-    );
-    let cancel = other.send(
-        "tools/call",
-        send("target", "never paste this late cancel", true),
-    );
-    let mut number = None;
-    let saved = || {
-        let db = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
-        number = db
-            .query_row(
-                "SELECT number FROM messages WHERE text = 'never paste this late cancel'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .ok();
-        number.is_some()
-    };
-    assert!(
-        wait_until(secs(10), saved),
-        "another relay can save past a blocked one"
-    );
+    let second = relay.send("tools/call", send(&target.address, "second in relay order"));
     let replacement = program_of_build(&home, &newer());
     let requesting = home
         .command(&replacement)
@@ -3245,25 +3246,10 @@ fn relay_replays_sends_in_order_and_applies_a_late_cancel_to_the_old_receipt() {
         .spawn()
         .unwrap();
     home.wait_for_gate("upgrade-before-end");
-    other.write(&json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": cancel}}).to_string());
     home.release_gate("mcp-send-before-resolve");
     home.release_gate("upgrade-before-end");
     let replaced = requesting.wait_with_output().unwrap();
     assert!(replaced.status.success(), "{}", stderr(&replaced));
-    let cancelled = other
-        .answer(cancel, secs(15))
-        .expect("cancelled send answer");
-    assert_eq!(cancelled["error"]["code"], -32800, "{cancelled}");
-    let db = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
-    assert!(
-        db.query_row(
-            "SELECT withdrawn FROM messages WHERE number = ?1",
-            [number.unwrap()],
-            |row| row.get::<_, bool>(0)
-        )
-        .unwrap()
-    );
-    drop(db);
     let received = [relay.tool_answer(first), relay.tool_answer(second)];
     for receipt in &received {
         assert_eq!(receipt["status"], "success", "{receipt}");
@@ -3323,7 +3309,6 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
             "name": "send_message",
             "arguments": {
                 "to": agents[AGENTS - 1].address, "text": "waiting by the tool",
-                "wait_for": "delivery", "timeout_seconds": 30,
             },
         }),
     );
@@ -3360,7 +3345,6 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
                     "send_message",
                     json!({
                         "to": agents[1 + sent.len() % (AGENTS - 2)].address, "text": text,
-                        "wait_for": "delivery", "timeout_seconds": 30,
                     }),
                 );
                 sent.push((text, answer));

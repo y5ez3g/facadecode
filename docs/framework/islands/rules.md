@@ -30,7 +30,8 @@ files in `framework/rules/`. It is a library; it starts no program.
   run time: each CLI's hook form, `${folder_toml}`, console typing and the wrappers. On Unix,
   every command line, hook command, file and path is as it was before Windows.
 - Copilot gets Facade's server through `--additional-mcp-config`, its highest-priority MCP source,
-  so Facade reads none of Copilot's other MCP sources.
+  so Facade reads none of Copilot's other MCP sources. The launch notes describe Copilot's default
+  filtering of MCP server instructions.
 - Every read of a variable of a CLI's environment goes through `facade_base::system::env_var`
   (names without case on Windows), and the home folder the CLIs use is
   `facade_base::system::home_folder_in` (Unix `HOME`, Windows `USERPROFILE`).
@@ -57,6 +58,9 @@ files in `framework/rules/`. It is a library; it starts no program.
   whether the CLI has Facade's tools or why they could not be given. `uses_run_credential` lets
   the daemon save the credential's digest when the resulting configuration carries it.
   Both use `wire_managed` to configure the CLI's connection to Facade API v1's MCP entry point.
+  Each composes `launch_notes` from the options, environment, and configuration it added.
+  The Daemon adds its file and environment changes and records confirmed startup answers.
+  These notes carry names and purposes so the Shell can display them without exposing credentials.
   `LaunchPolicy` carries the authenticated launch origin and the folder when YOLO is on.
 - The `entries` module reads `clis` in `facade.json`. `entries::select` checks the exact entry key.
   `Entry::resolve_program` uses its effective environment and working folder. `Entry::launch_options`
@@ -140,7 +144,7 @@ Rust regular expressions.
 | Key | Says |
 |---|---|
 | `cli`, `display_name`, `program` | the name (same as the file), the name people know, the program on `PATH` |
-| `launch.args` | literal arguments right after the program |
+| `launch` | literal arguments after the program, and arguments and environment for an unattended run |
 | `arguments` | how the CLI reads its arguments, and the options and keys Facade sets itself |
 | `choices` | the arguments that give a model and an effort |
 | `input` | the layout of the input box: `frame`, `prompt`, `editor`, `box` or `prompt_row` |
@@ -149,8 +153,8 @@ Rust regular expressions.
 | `status` | how Facade reads the CLI's state from its screen or a report's words |
 | `status_glyph` | the CLI's glyph for viewer titles once the CLI has reported its state. The `working` list holds one or more glyph frames, each shown for `frame_ms` milliseconds. The `resting` glyph is for Starting after a report, Idle, Just done, Waiting for you and Error. Every glyph must be nonempty, and `frame_ms` must be positive |
 | `ready_tools` | what to type so the CLI starts Facade's tools before its first turn |
-| `mcp` | the session key in MCP metadata or the relay environment, and whether a run gets its instructions from a hook or extension |
-| `yolo` | `work` controls for native permissions, `startup` controls for YOLO agent starts, optional `off_args` for explicit consent mode, and the trust question to answer |
+| `mcp` | the exact process chain to the CLI's native MCP host, the session key in MCP metadata or the relay environment, and whether a run gets its instructions from a hook or extension |
+| `yolo` | `work` controls for native permissions, `startup` controls for unattended launches with YOLO on, optional `off_args` for explicit consent mode, and the trust question to answer |
 | `console` | on Windows, for a CLI that reads console input records: `per_char_ms`, the wait before submission for each UTF-16 code unit, `records_above_bmp`, and `line_break`, the key that puts a line break in the CLI's input, for a CLI whose Enter submits |
 
 **Adding a CLI.** Write `framework/rules/<cli>.json` and add it to `FILES` in `lib.rs`; its place there
@@ -173,13 +177,14 @@ adds, the model and effort, the session a resume names, and the `clis` entries o
 - **Keeps:**
   - A rule's `session.resume` names `${session_id}` exactly once and nothing else to fill in, so a
     resume puts the session ID in one place.
-  - YOLO enables `work` controls. `startup` controls require both YOLO and an agent start.
+  - YOLO enables `work` controls. `startup` controls require YOLO and an unattended launch.
     A rule can specify `off_args` to select its normal approval mode explicitly.
     Rule options interpolate `${folder}` and `${folder_toml}`. The TOML value uses the
     resolved working folder, lowercased on Windows as Codex keys a project there.
   - Kiro's trust-all-tools question can be recognized by its consent text when the title has
     scrolled out of view. The one-time acceptance must show as selected before confirmation.
-  - The rule's agent-start updater environment applies to agent starts in either YOLO mode.
+  - The rule's updater controls apply to unattended launches in either YOLO mode. They apply to MCP
+    `start_agent`, Shell `start -d` and Shell `resume -d`.
     Reusing a run's environment restores the inputs its launch controls replaced, before the destination's
     entry settings apply. Later changes in the invoking shell take precedence.
   - `${env:NAME}` in an entry is read through `env_var`.
@@ -230,11 +235,20 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     can also account for continuation indentation the CLI draws itself. Leading columns,
     adjacency and hint ranges distinguish native menus from composer text.
   - Claude's theme chooser shows its heading, the `/theme` help and a selected native theme.
+    Its Select model menu shows the heading and the footer for using the model in this session,
+    saving the choice or cancelling.
     Kiro shows a login question with a selected Yes or No, and Cursor shows its login hint
     below the Cursor Agent splash title. Those login notices also report authentication waits.
-    Kiro trust and Devin's `✱` trust question are also interactions. Kiro's option menus read as
-    interactions by the footer below their selected `❯` row, so its trust-all-tools warning does at
-    any window height.
+    Kiro trust and Devin's `✱` trust question are also interactions. Devin's startup theme choice
+    reads as an interaction when its question and confirmation footer are visible.
+    Antigravity's Switch Model panel is an interaction when its heading and keyboard footer appear.
+    Muse Code's Choose model panel is an interaction while its heading and confirmation footer show.
+    Copilot's session model chooser and Oh My Pi's Models chooser match their headings and
+    keyboard footers. Devin's model chooser matches its search prompt and confirmation footer.
+    Cursor keeps its composer visible above the Available models pane.
+    Its menu sets `below_prompt` so a matching pane below a readable prompt takes input.
+    Kiro's option menus read as interactions by the footer below their selected `❯` row, so its
+    trust-all-tools warning does at any window height.
     When the workspace trust heading scrolls away, the selected workspace choice and the nearby
     `esc to exit` footer identify the question.
   - Frame, editor and prompt rules use a `scrolled` object that identifies the scroll layout by `position`.
@@ -263,8 +277,15 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     is, where it ends in the cursor's row, behind the text, and no menu shows.
   - Frames can specify an indent and a second prompt glyph. Cursor and Kiro anchor their prompt
     rows at the cursor and read wrapped rows using that prompt's margin.
-  - Kiro's colored initialization and working hints at the composer cursor read `unknown` without
-    a Space probe. Its ready hint and drafts use ordinary input reading.
+  - Cursor's dim placeholder can include a right-aligned `ctrl+c to stop` hint while the
+    composer is empty. The input reader still requires a caret at the start, dim text and
+    no live menu.
+  - Copilot's complete editor can show `Working` or `Executing` with a size in bytes or
+    a binary unit. Its active footer still requires `ctrl+c interrupt`.
+  - Kiro's initialization hint keeps automatic input unavailable. Its colored Working and ready
+    hints use the reversible space probe to distinguish a usable composer from a draft. A fresh
+    drawing of the native Working hint after Enter can confirm that the CLI cleared the submitted
+    draft, even as the elapsed time in the hint changes.
   - Devin uses `❭` inside its two-rule frame. Qoder sets `hidden_cursor_in_frame` and can use
     the hidden terminal cursor without an inverse cell when its position is inside the complete
     input frame, at or after the input column. Both colored hints still need the reversible
@@ -274,10 +295,14 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - Qoder's `waiting_above` matches its resume spinner, divider and mode strip on consecutive
     physical rows immediately above the input frame. While they show, an empty or uncertain input
     reads `unknown` without a Space probe. A recognized draft still reads `draft`.
-  - Cursor sets `drawn_cursor` on its prompt-row rule. While the terminal cursor is hidden, a single
-    inverse cell at or after the input start of a prompt row or one of its wrapped rows supplies the
-    cursor position for the input reading and the space probe. With zero or several such cells,
-    the rule checks for a menu. A visible terminal cursor supplies its own position.
+  - Cursor and Kiro set `drawn_cursor` on their prompt-row rules. While the terminal cursor is
+    hidden, a single inverse cell at or after the input start of a prompt row or one of its
+    wrapped rows supplies the cursor position for the input reading and the space probe. With zero
+    or several such cells, the rule checks for a menu. A visible terminal cursor supplies its own
+    position. Kiro's drawn cursor appears inside the synchronized composer update. The hidden
+    terminal cursor moves after the update closes.
+    For an input row that may hold a hint or draft, the redraw check covers every drawn cell
+    on the input row, including the prompt itself. A framed input must still have both borders.
   - Cursor's live trust question reads `interaction` when the boxed selected option (`[a]`, `[w]`,
     or `[q]`) has the key help within four rows below it. Once answered, the box loses the
     selection marker and key help. The input box below it can then read `usable` or `draft`.
@@ -298,7 +323,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     Oh My Pi draws what it predicts the person types next from the cursor on, in another color than
     the text before it. The reading leaves that out of the draft.
   - Copilot draws a colored rail or two plain full-width rules around its input. Both layouts
-    require a visible hardware caret and the `Interactive` footer below the editor.
+    require a visible hardware caret and a recognized Interactive or Working footer below the editor.
+    An empty row with the caret at its start shows the composer is clear. Visible text can
+    indicate that the draft returned.
     The plain frame additionally has a `❯ ` prompt. A full viewport uses the shared editor
     guard. Its compact `[Paste #N - M lines]` marker supplies the paste's line count.
     The full styled sign-in notice two rows above a recognized editor reads `interaction`
@@ -324,7 +351,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     and last input rows. When the model line is absent, those glyphs anchor the scrolled composer.
     The draft omits the glyphs and the reading reports one hidden row for each marked side.
   - OpenCode's box has one space between the bar and the text below `narrow_below` (44 columns),
-    and two spaces from that width. Where the screen ends within the box, its rows up to the cursor
+    and two spaces from that width. Its `interaction_footer` matches the native Shell label on
+    the last row of the active box. An empty Shell box or one with a draft reads `interaction`
+    and waits for the person. Where the screen ends within the box, its rows up to the cursor
     are a draft, and nothing as empty. The cursor has to be behind the text, over a blank row of the
     box or the screen's end, and no menu shows.
   - In a narrow window, Muse Code ends the title in its frame's upper rule with `…`, and Codex draws
@@ -339,6 +368,7 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     a hidden caret in a complete frame.
   - Colored text alone where the input starts could be a hint or a draft. Claude can also draw hints without styling. For automatic delivery to a fresh input that has received no external edits, the reader marks a single unstyled row at the input start as `unknown` and unsure. Ordinary input reads identify that writing as a draft. A dim hint or a mode placeholder shown above its footer counts as empty while the cursor is where the input starts.
     A frame rule's `dim_cursor_hint` gives the full text of a single-row hint with its first glyph inverted by the cursor and its remaining glyphs dim.
+    A frame or prompt-row rule's `submission_hint` matches a colored hint in a fresh, complete composer after the submission key. The typist uses the hint to confirm that submission.
   - A probe is judged from two readings, before its key and after, never from the time between them: whether its space went in by the cursor and the text, what the row was by the text alone, and whether Backspace put the box back by every cell and the cursor.
   - The evidence names the rows, never the draft's text. The draft's text leaves `read_draft` only as its second value and is never saved.
   - The shape check compares the full text or the CLI's placeholder for a paste of that size.
@@ -354,7 +384,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     the original paste and its canonical spellings under either deletion unit.
   - Kiro's `tab_to_expand` cue matches the colored single-row disclosure at its native caret.
     It offers Tab to reveal a paste. The resulting draft must show the full text for
-    confirmation, with the usual whitespace handling.
+    confirmation, with the usual whitespace handling. If the prompt scrolls above the viewport,
+    the reader can follow the complete draft from the disclosure's original row to its live cursor.
   - OpenCode's `[Pasted ~N lines]` counts the lines after trimming whitespace from both ends of the paste.
     Claude Code's `[Pasted text #N]` matches a paste with no line break.
     Antigravity's `[Pasted text #N M chars]` counts Unicode scalar values, including line breaks.
@@ -392,6 +423,10 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - `read_box_after_paint(&InputRule, &Screen) -> BoxReading` requires the cells making up the
     visible draft, or the start of a confirmed empty input, to have been painted since the actor's
     last write boundary.
+  - A menu can supply a `wait_kind` with its input interaction. Sign-in menus identify the wait
+    as `auth` without reading what the person types into them. Codex browser sign-in uses the
+    cancellation footer anywhere below its title on the visible screen because the link can
+    wrap across many rows.
   - `read_draft(&InputRule, &ScreenView) -> (InputInfo, Option<String>)` gives the input state,
     evidence, mechanism and scrolled rows along with the draft's text. `read_input` gives
     `InputInfo` alone. The actor uses ordinary readings for readiness, state and
@@ -431,7 +466,6 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     - `draft_backspace_count(&PasteRule, &BoxReading)` gives the observed size of a complete
       plain draft with the cursor at the end, including trailing cells. The caller establishes ownership.
     - `shows_whole(draft, text, hidden) -> bool`: a draft shows all of a message, alone or among other text. A placeholder or a scrolled draft does not.
-    - `PasteRule::submission_key(working) -> Key` selects Tab for Codex while Working and Enter otherwise.
   - For the typist's probe, each from the row before its key and the reading after:
     - `space_taken(&InputLine, &BoxReading) -> bool`: whether its space went in: the cursor one column on, the row its space ahead of the text it held, or its space alone.
     - `verdict_of(&InputLine, &BoxReading) -> ProbeVerdict`: the row gone, a `Hint`; moved on by the space, a `Draft`; else `Other`.
@@ -532,14 +566,25 @@ session. It also defines the formats of Facade's hooks.
     deferred exposure. The person's Pi configuration governs exposure for their own entries.
   - Facade reads and changes only entries it wrote. A server is Facade's when its program is `facade-mcp`, whatever its
     arguments; a hook when its command is `facade hook …` for that CLI; a whole file when it starts with Facade's
-    marker line; a plugin when its manifest's description names Facade Code Framework and a version (`plugin_version`).
+    marker line. An Antigravity workspace plugin has a private ownership record written when Facade creates its files.
   - A server named `facade` that runs a different program takes precedence, and the reason goes
     back as `Tools::NotGiven`. Antigravity calls the project plugin's server `facade_facade`, so it
-    can load both servers. Muse Code uses a hand-configured `facade-mcp` server and can pass the
-    CLI's session evidence. Pi prefers its `mcp.json` entries over extensions of the same name.
+    can load both servers. Muse Code can use a configured relay from this installation and pass the
+    CLI's session evidence. Trusted project `.mcp.json` files take precedence over user settings in
+    `$XDG_CONFIG_HOME/muse/settings.json`. Without an absolute `XDG_CONFIG_HOME`, the fallback is
+    `~/.config/muse/settings.json` on Unix and `%USERPROFILE%\.config\muse\settings.json` on Windows.
+    If a user entry points to another installation, Facade adds its managed relay under an available
+    name and uses full registered Facade tool names to approve its tools and reject calls to the
+    foreign Facade tools. Muse keeps its own approval flow for other tools.
+    The session instructions identify the foreign server and give the model the exact managed tool
+    names. The launch notes name the managed server and the user settings path. Pi prefers its
+    `mcp.json` entries over extensions of the same name.
     When a hand-configured Facade entry uses that name, the run's extension registers its
     managed server under a different name and gives the model the managed tool names. The
     hand-configured Pi relay joins as a Guest.
+  - Oh My Pi can expose a project's `facade` server alongside the run's `facade-managed:facade`
+    server. The project reply diagnostic uses the path of a matching Facade entry in the current
+    project's `.cursor/mcp.json`, `mcp.json` or `.mcp.json` and names the managed command.
   - OpenCode's `OPENCODE_CLI_CONFIG_CONTENT` for a managed run sets `tabs.enabled` to `false` so the
     terminal shows the run's own session. It also sets `tabs.mode` to `off` if the inline settings,
     `cli.json`, or the `tui.json` used in its absence has a `tabs.mode` key. The overlay keeps the
@@ -547,13 +592,14 @@ session. It also defines the formats of Facade's hooks.
     or `tui.json`, then appends the run's session plugin. The CLI's child processes inherit this
     overlay with the environment. Facade removes the run's session plugin when it uses that
     environment to start another agent.
-  - Antigravity keeps one plugin under the project for concurrent runs. A process that loads the
-    plugin and inherits another run's credential can attach to that run. The older plugin's skill
-    path remains in `PLUGIN_MEMBERS` so the daemon recognizes the whole plugin when replacing it.
+  - Antigravity shares a matching workspace plugin between runs. A process that loads the plugin and
+    inherits another run's credential can attach to that run. When the workspace already has a different
+    Facade plugin, `--add-dir` points to a private workspace root containing `facaderun` and a discovery
+    manifest that excludes the competing `facade` plugin. This run uses the `facaderun_facade` MCP server.
   - Settings of the person's that Facade cannot read stay as they are, for the CLI to report; Facade then adds nothing
     to them, and the run reports no session that way.
-  - The daemon writes managed settings into the run's folder. Antigravity's shared plugin is
-    written and cleaned up by the daemon under the project's plugin lock.
+  - The daemon writes managed settings into the run's folder. It places and cleans up the shared
+    Antigravity plugin under the plugin lock, and retires the private plugin with its run.
   - `remove_wiring_environment` takes the run's tools and session-reporting entries out of the
     environment Facade uses to start another agent. It also removes Facade's old OpenCode skill
     path from inherited inline configuration.
@@ -597,13 +643,19 @@ session. It also defines the formats of Facade's hooks.
     `session_ends_with_process`.
 
 Cursor loads its local plugin at startup. The plugin supplies Facade's relay, instructions and session hook.
+Cursor can replace the initial MCP connection after listing tools. Its rule enables startup reconnect tracking.
 Qoder takes a session MCP file and a settings overlay with `SessionStart` and `UserPromptSubmit` hooks.
 Qoder can fire `SessionStart` before a person trusts a new folder. The first prompt after trust reports the
-session in that case. Devin uses a private
+session in that case. A single `facade-mcp` entry named `facade` in the project's `.mcp.json`
+provides the path for a startup diagnostic if the managed relay is never verified. Devin uses a private
 configuration root with the native `devin/mcp_config.json` path and an in-process local agent. Its
-other existing config entries are linked into that root. Devin loads a project's `.devin/` files,
-`.mcp.json` and `.cursor/mcp.json` ahead of that root, so a `facade` server in any of them leaves the
-run without Facade's tools, and the daemon's log names the file. Devin 3000 keeps its sessions in
+other existing config entries are linked into that root. Devin loads a project's `.devin/` files
+and imported MCP entries ahead of that root. The private configuration skips a Cursor or Claude
+import that names a relay from another installation. The run reports the skipped import and its
+source file. An imported relay from the current installation can serve the run through Devin's
+child MCP host.
+A different server using the same name still prevents Facade
+from giving the run its tools, and the daemon's log names the file. Devin 3000 keeps its sessions in
 `devin/cli/sessions.db` under its data folder; the catalog reads it there, else `devin/sessions.db`. A child Facade agent inherits the original
 configuration root. Oh My Pi takes a local plugin, a settings overlay for the managed tools' approvals,
 and an extension that reports session and turn changes. Oh My Pi announces the servers and tools it

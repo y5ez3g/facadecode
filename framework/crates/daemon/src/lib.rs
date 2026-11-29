@@ -322,6 +322,7 @@ pub(crate) struct Daemon {
     records: Records,
     windows: Windows,
     guests: Guests,
+    relay_bindings: relays::Bindings,
     /// `framework/results/`, MCP results too long to return inline.
     results: PathBuf,
     /// What each open watch lets go of when it ends, by its viewer number.
@@ -580,6 +581,7 @@ async fn start_and_serve(
         screens: Screens::new(framework.join("screens")),
         windows: Windows::default(),
         guests: Guests::new(store.guest_table()),
+        relay_bindings: relays::Bindings::default(),
         results: mcp::results_folder(&framework),
         watch_ends: Mutex::default(),
         messages,
@@ -629,12 +631,7 @@ async fn start_and_serve(
     }
     daemon.expire_agents(&kept_since(SystemTime::now())).await;
     // A plugin whose runs ended while no daemon ran goes now.
-    let users = daemon
-        .agents()
-        .iter()
-        .filter_map(|agent| Some((agent.rule()?.to_string(), PathBuf::from(agent.info().cwd))))
-        .collect();
-    daemon.runs.let_go_of_unused_plugins(users);
+    daemon.runs.let_go_of_unused_plugins();
     daemon.runs.serve_keeper();
     if let Some(results) = daemon.messages.take_results() {
         tokio::spawn(delivery::deliver_results(daemon.clone(), results));
@@ -750,6 +747,7 @@ impl Daemon {
             Err(err) => log("warn", &format!("{err:#}")),
         }
         mcp::clean_results(&self.results, now, &|number| self.messages.keeps(number));
+        self.relay_bindings.sweep();
         if let Err(err) = lifecycle::prune(now) {
             log(
                 "warn",

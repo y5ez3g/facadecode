@@ -157,6 +157,17 @@ pub struct WindowDeliveryFailure {
 /// The sender of Facade's own results.
 pub const FACADE: &str = "facade";
 
+pub const COMMAND_LINE_LABEL: &str = "command line";
+pub const FACADE_LABEL: &str = "Facade";
+
+pub fn sender_role_label(from: &str) -> Option<&'static str> {
+    match from {
+        "human" | "command_line" => Some(COMMAND_LINE_LABEL),
+        FACADE => Some(FACADE_LABEL),
+        _ => None,
+    }
+}
+
 /// A message: one sender, one recipient, the complete text, and what became of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Message {

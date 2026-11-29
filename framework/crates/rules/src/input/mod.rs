@@ -91,6 +91,74 @@ pub struct PasteDrawing {
     pub final_line_breaks: usize,
 }
 
+/// The location of a one-row paste disclosure before its key was written.
+#[derive(Clone, Copy)]
+pub struct PasteDisclosure {
+    first_row: usize,
+    columns: usize,
+    rows: usize,
+    max_scrolled: usize,
+}
+
+impl PasteDisclosure {
+    /// Marks the disclosed input's position while it is still confined to its original row.
+    pub fn at(
+        screen: &facade_screen::Screen,
+        reading: &BoxReading,
+        max_scrolled: usize,
+    ) -> Option<Self> {
+        let line = reading.line.as_ref().filter(|line| !line.rest)?;
+        if screen.on_alternate_screen() || !screen.output_frame_complete() {
+            return None;
+        }
+        let view = screen.view();
+        // Any text already below the disclosure could later reach history with the input.
+        if view.rows.iter().skip(line.row + 1).flatten().any(draws) {
+            return None;
+        }
+        Some(Self {
+            first_row: screen.scrollback_range().end + line.row,
+            columns: view.cols,
+            rows: view.rows.len(),
+            max_scrolled,
+        })
+    }
+
+    /// Reads a prompt that scrolled away while its expanded draft was drawn. The cursor must
+    /// still be live. Returns its live row for the caller's output-boundary checks.
+    pub fn read(
+        &self,
+        rule: &InputRule,
+        screen: &facade_screen::Screen,
+    ) -> Option<(BoxReading, usize)> {
+        if !matches!(
+            rule,
+            InputRule::PromptRow {
+                drawn_cursor: true,
+                ..
+            }
+        ) || !screen.output_frame_complete()
+        {
+            return None;
+        }
+        let history = screen.scrollback_range();
+        let above = history.end.checked_sub(self.first_row)?;
+        if above == 0 || above > self.max_scrolled || self.first_row < history.start {
+            return None;
+        }
+        let view = screen.view_with_history(above)?;
+        if view.cols != self.columns || view.rows.len() != self.rows + above {
+            return None;
+        }
+        let mut reading = read_box_for_typing(rule, &view, false);
+        let line = reading.line.take()?;
+        if reading.info.state != InputState::Draft || line.row >= above {
+            return None;
+        }
+        Some((reading, line.cursor.1.checked_sub(above)?))
+    }
+}
+
 impl BoxReading {
     /// A reading without captured input geometry, paste evidence or probe evidence.
     pub fn new(info: InputInfo, draft: Option<String>) -> Self {
@@ -278,8 +346,9 @@ fn paste_paint(screen: &facade_screen::Screen) -> BoxPaint<'_> {
 }
 
 /// Reads the input and its redraw evidence using the caller's input boundary. For an interaction,
-/// the flag covers the menu anchor. For a complete ordinary frame, it covers the borders, prompt
-/// and visible text. The caller observes frames in output order.
+/// the flag covers the menu anchor. For an unsure reading, it covers the prompt row. For a
+/// complete framed input, it covers the borders, prompt and visible text. The caller observes
+/// frames in output order.
 pub fn read_box_with_redraw(
     rule: &InputRule,
     screen: &facade_screen::Screen,
@@ -723,6 +792,16 @@ fn joined(cells: &Cells) -> String {
     cells.iter().map(VisibleCell::text).collect()
 }
 
+// Pi installs its downloaded programs in the agent directory's bin folder.
+fn provisioning_path(path: &str, executable: &str) -> bool {
+    let mut parts = path.rsplitn(3, ['/', '\\']);
+    parts
+        .next()
+        .is_some_and(|file| file == executable || file.strip_suffix(".exe") == Some(executable))
+        && parts.next() == Some("bin")
+        && !path.contains("://")
+}
+
 /// A cell that draws something other than space.
 fn draws(cell: &VisibleCell) -> bool {
     !cell.text().trim().is_empty()
@@ -1003,8 +1082,16 @@ impl<'a> Screen<'a> {
     }
 
     /// All screen rows of a menu or question's anchor, including continuations.
-    fn menu_rows(&self, menu: &Menu, lines: &[LogicalLine<'_>]) -> Option<Range<usize>> {
+    fn menu_rows(
+        &self,
+        menu: &Menu,
+        lines: &[LogicalLine<'_>],
+        prompt_row: Option<usize>,
+    ) -> Option<Range<usize>> {
         lines.iter().enumerate().find_map(|(start, line)| {
+            if prompt_row.is_some_and(|row| line.row <= row) {
+                return None;
+            }
             let end = self.menu_line_end(&menu.selected, lines, start)?;
             if let Some(not) = &menu.not_selected
                 && not.is_match(line.text.trim_end_matches(' '))
@@ -1018,7 +1105,7 @@ impl<'a> Screen<'a> {
                 .is_none_or(|next| self.menu_line_end(next, lines, after).is_some());
             let hint_fits = menu.hint.as_ref().is_none_or(|hint| {
                 (after..lines.len())
-                    .take(hint.within)
+                    .take(hint.within.unwrap_or_else(|| lines.len() - after))
                     .any(|start| self.menu_line_end(&hint.pattern, lines, start).is_some())
             });
             (next_fits && hint_fits)
@@ -1030,12 +1117,19 @@ impl<'a> Screen<'a> {
     /// of the CLI's own shows, otherwise `unknown`.
     fn elsewhere(&self, why: impl Into<String>) -> Reading {
         let why = why.into();
-        if self.menus.is_empty() {
-            return unknown(why);
-        }
+        self.read_menu(&why, None).unwrap_or_else(|| unknown(why))
+    }
+
+    fn read_menu(&self, why: &str, prompt_row: Option<usize>) -> Option<Reading> {
+        let mut menus = self
+            .menus
+            .iter()
+            .filter(|menu| prompt_row.is_none() || menu.below_prompt)
+            .peekable();
+        menus.peek()?;
         let lines = self.logical_lines();
-        for menu in self.menus {
-            let Some(anchor) = self.menu_rows(menu, &lines) else {
+        for menu in menus {
+            let Some(anchor) = self.menu_rows(menu, &lines, prompt_row) else {
                 continue;
             };
             let what = match (&menu.selected, &menu.next) {
@@ -1043,12 +1137,15 @@ impl<'a> Screen<'a> {
                 (_, Some(_)) => "a menu's selected item",
                 (_, None) => "a question",
             };
-            return interaction(
-                format!("{why}; the CLI shows {what} at row {}", anchor.start + 1),
-                anchor,
-            );
+            return Some(Reading {
+                wait_kind: menu.wait_kind,
+                ..interaction(
+                    format!("{why}; the CLI shows {what} at row {}", anchor.start + 1),
+                    anchor,
+                )
+            });
         }
-        unknown(why)
+        None
     }
 
     /// Reads the box after the prompt and its gap up to row `end`, with the first row for a probe.
@@ -1256,8 +1353,12 @@ impl<'a> Screen<'a> {
             };
         }
         let framed = |reading: Reading| Reading {
-            redraw_rows: matches!(reading.state, InputState::Usable | InputState::Draft)
-                .then_some(upper..lower + 1),
+            redraw_rows: if reading.unsure {
+                Some(first..first + 1)
+            } else {
+                matches!(reading.state, InputState::Usable | InputState::Draft)
+                    .then_some(upper..lower + 1)
+            },
             ..reading
         };
         if let Some(hint) = &frame.dim_cursor_hint
@@ -1395,6 +1496,12 @@ impl<'a> Screen<'a> {
         if model.is_none() && !above && !below {
             return self.without_model_line(prompt, prompt_at, missing_model());
         }
+        // The upward scroll mark anchors trailing blank draft rows when the model line is gone.
+        let end = if above && !below && self.cursor.0 >= 2 {
+            end.max(cursor_row + 1)
+        } else {
+            end
+        };
         if !(prompt..end).contains(&cursor_row) {
             return if model.is_some() {
                 self.elsewhere(format!(
@@ -1534,26 +1641,113 @@ impl<'a> Screen<'a> {
     }
 
     fn editor_is_provisioning(&self, rule: &Editor, upper: usize) -> bool {
+        if rule.provisioning.is_empty() {
+            return false;
+        }
+        let mut lines = self.logical_lines();
+        lines.truncate(lines.partition_point(|line| line.row < upper));
         // The CLI keeps the notices in its transcript. The newest notice for each tool
         // says whether it is still downloading.
         rule.provisioning.iter().any(|tool| {
-            (0..upper).rev().find_map(|row| {
-                let text = self.lines[row].trim_end_matches(' ');
-                if self.continues[row] || !text.starts_with(' ') {
-                    return None;
-                }
-                if tool.finished.is_match(text) {
+            (0..lines.len()).rev().find_map(|index| {
+                let notice = &lines[index..];
+                if self.provisioning_installed(notice, &tool.installed, &tool.executable)
+                    || self.provisioning_suffix(notice, &tool.failed).is_some()
+                {
                     return Some(false);
                 }
-                (tool.downloading.is_match(text)
+                (self
+                    .provisioning_suffix(notice, &tool.downloading)
+                    .is_some_and(|(_, suffix)| suffix.is_empty())
                     && self
-                        .row(row)
-                        .iter()
-                        .filter(|cell| draws(cell))
+                        .logical_text_cells(&lines[index])
                         .all(|cell| cell.dim || cell.colored))
                 .then_some(true)
             }) == Some(true)
         })
+    }
+
+    fn provisioning_installed(
+        &self,
+        lines: &[LogicalLine<'_>],
+        prefix: &str,
+        executable: &str,
+    ) -> bool {
+        let Some((last, suffix)) = self.provisioning_suffix(lines, prefix) else {
+            return false;
+        };
+        if last == 0 {
+            return !suffix.is_empty();
+        }
+        let Some(style) = self.provisioning_style(&lines[last]) else {
+            return false;
+        };
+        let mut path = suffix.to_owned();
+        for line in &lines[last + 1..] {
+            if provisioning_path(&path, executable) {
+                return true;
+            }
+            let Some(fragment) = self.provisioning_continuation(line, style) else {
+                return false;
+            };
+            path.push_str(fragment);
+        }
+        provisioning_path(&path, executable)
+    }
+
+    /// Pi also wraps notices itself, adding a margin to every row and dropping the space at a
+    /// word break. Match the prefix and return its suffix and final logical row.
+    fn provisioning_suffix<'line>(
+        &self,
+        lines: &'line [LogicalLine<'_>],
+        mut prefix: &str,
+    ) -> Option<(usize, &'line str)> {
+        let (first, rest) = lines.split_first()?;
+        let fragment = first.text.trim_end_matches(' ').strip_prefix(' ')?;
+        if let Some(suffix) = fragment.strip_prefix(prefix) {
+            return Some((0, suffix));
+        }
+        prefix = prefix.strip_prefix(fragment)?.trim_start_matches(' ');
+        let style = self.provisioning_style(first)?;
+        for (index, line) in rest.iter().enumerate() {
+            let fragment = self.provisioning_continuation(line, style)?;
+            if let Some(suffix) = fragment.strip_prefix(prefix) {
+                return Some((index + 1, suffix));
+            }
+            prefix = prefix.strip_prefix(fragment)?.trim_start_matches(' ');
+        }
+        None
+    }
+
+    fn provisioning_continuation<'line>(
+        &self,
+        line: &'line LogicalLine<'_>,
+        style: (u32, bool, bool, bool),
+    ) -> Option<&'line str> {
+        let fragment = line.text.trim_end_matches(' ').strip_prefix(' ')?;
+        (!fragment.starts_with(' ') && self.provisioning_style(line) == Some(style))
+            .then_some(fragment)
+    }
+
+    fn logical_text_cells(&self, line: &LogicalLine<'_>) -> impl Iterator<Item = &VisibleCell> {
+        let following = self
+            .continues
+            .iter()
+            .skip(line.row + 1)
+            .take_while(|&&continues| continues)
+            .count();
+        self.cells[line.row..=line.row + following]
+            .iter()
+            .flatten()
+            .filter(|cell| draws(cell))
+    }
+
+    fn provisioning_style(&self, line: &LogicalLine<'_>) -> Option<(u32, bool, bool, bool)> {
+        let mut styles = self
+            .logical_text_cells(line)
+            .map(|cell| (cell.foreground, cell.dim, cell.bold, cell.inverse));
+        let first = styles.next()?;
+        styles.all(|style| style == first).then_some(first)
     }
 
     fn in_editor_rail(&self, rule: &Editor, rail: &EditorRail, cursor_visible: bool) -> Reading {
@@ -1586,21 +1780,24 @@ impl<'a> Screen<'a> {
             return missing();
         }
 
-        // The rail can also enclose shell input, so both layouts need the native mode footer.
-        let interactive = self.lines.get(lower + 1).is_some_and(|footer| {
-            rail.footer.is_match(footer)
-                && !footer.split(" · ").any(|segment| {
-                    matches!(
-                        segment.trim(),
-                        "Shell"
-                            | "Plan"
-                            | "Autopilot"
-                            | "Autopilot (limited)"
-                            | "esc exit shell mode"
-                    )
-                })
-        });
-        if !interactive {
+        // The rail can also enclose shell input, so both layouts need a recognized mode footer.
+        let Some(footer) = self.lines.get(lower + 1) else {
+            return missing();
+        };
+        if !rail.footer.is_match(footer)
+            && rail
+                .working_footer
+                .as_ref()
+                .is_none_or(|pattern| !pattern.is_match(footer))
+        {
+            return missing();
+        }
+        if footer.split(" · ").any(|segment| {
+            matches!(
+                segment.trim(),
+                "Shell" | "Plan" | "Autopilot" | "Autopilot (limited)" | "esc exit shell mode"
+            )
+        }) {
             return missing();
         }
 
@@ -1615,11 +1812,11 @@ impl<'a> Screen<'a> {
             lines.push(&cells[from..to]);
         }
         let place = format!("the editor at {}", row_span(first + 1, lower));
-        if let Some(notice) = rail
+        let notice = rail
             .live_notice
             .as_ref()
-            .filter(|notice| self.editor_live_notice(notice, upper))
-        {
+            .filter(|notice| self.editor_live_notice(notice, upper));
+        if let Some(notice) = notice {
             return Reading {
                 wait_kind: notice.wait_kind,
                 ..reading(
@@ -2009,6 +2206,15 @@ impl<'a> Screen<'a> {
         let Some(top) = top else {
             return missing();
         };
+        if let Some(border) = border
+            && let Some(footer) = &rule.interaction_footer
+            && footer.is_match(joined(self.from(border - 1, text_from)).trim_end())
+        {
+            return interaction(
+                format!("the input box shows an interactive mode at row {border}"),
+                border - 1..border + 1,
+            );
+        }
         let place = format!("the input box at {}", row_span(top + 2, pad));
         if top > 0 && inside(top - 1) {
             return match gap(top - 1) {
@@ -2104,6 +2310,9 @@ impl<'a> Screen<'a> {
         let Some((y, start)) = self.prompt_row_at(self.cursor, prompt, alternate) else {
             return self.elsewhere("no native prompt around the cursor");
         };
+        if let Some(menu) = self.read_menu("the prompt sits above a selection pane", Some(y)) {
+            return menu;
+        }
         let row = self.cursor.1;
         let end = (row + 1..self.height())
             .find(|&next| {
@@ -2144,7 +2353,11 @@ impl<'a> Screen<'a> {
             }
             probe_unstyled_hint = untouched_input;
         }
-        self.after_prompt(y, end, "the prompt", None, probe_unstyled_hint, start)
+        let reading = self.after_prompt(y, end, "the prompt", None, probe_unstyled_hint, start);
+        Reading {
+            redraw_rows: reading.unsure.then_some(y..y + 1),
+            ..reading
+        }
     }
 
     /// `prompt_row`: the last row that starts with the prompt holds the input.

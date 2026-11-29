@@ -138,10 +138,11 @@ def observe_hot_takeover(output, home_log, test_tmp, receipt):
 
 
 def run_compatibility(args, output, receipt, scope, home_log, test_tmp, target):
-    home, runtime, build_home, build_tmp = (
-        scope / name for name in ('home', 'runtime', 'build-home', 'build-tmp')
+    runtime, build_home, build_tmp = (
+        scope / name for name in ('runtime', 'build-home', 'build-tmp')
     )
-    for folder in (home, test_tmp, runtime, build_home, build_tmp):
+    home = test_tmp / 'home'
+    for folder in (test_tmp, home, runtime, build_home, build_tmp):
         folder.mkdir(mode=0o700)
     cargo_exe = shutil.which('cargo')
     if cargo_exe is None:

@@ -717,6 +717,7 @@ fn made_request_id() -> String {
 fn terminal_environment(terminal: &LaunchConsole) -> BTreeMap<String, String> {
     let mut env = environment();
     facade_base::start::carry_terminal_colors(&mut env, &terminal.colors);
+    facade_base::start::carry_unattended(&mut env, terminal.unattended);
     env
 }
 
@@ -912,7 +913,7 @@ pub(crate) fn inspect_text(
             .collect::<Vec<_>>()
             .join(", ")
     };
-    format!(
+    let mut status = format!(
         "{}\n{}\n\n{}",
         label(agent),
         fields(
@@ -937,7 +938,15 @@ pub(crate) fn inspect_text(
                 ("YOLO", if agent.yolo { "on" } else { "off" }),
             ]
         ),
-    )
+    );
+    if !inspected.launch_notes.is_empty() {
+        status.push_str("\n\nFacade added");
+        for note in &inspected.launch_notes {
+            status.push_str("\n  ");
+            status.push_str(&single_line(note));
+        }
+    }
+    status
 }
 
 fn fields(width: usize, fields: &[(&str, &str)]) -> String {

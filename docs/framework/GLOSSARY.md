@@ -75,9 +75,9 @@ the identity of that run or matches the agent's own CLI session. Each other conn
 | settle | A delivery getting its outcome: delivered or failed | — |
 | withdraw | Remove a waiting message after a successful cancellation or when its delivery deadline passes. Clear a draft that still belongs to that message | retract |
 | reply | A message from the original recipient to the original sender, linked with `reply_to` | result (for this) |
-| result | A message the Orchestrator sends about first-prompt delivery or an agent waiting, shown with 🔔 | notice |
+| result | A message the Orchestrator sends about first-prompt delivery or an agent waiting. It is shown as a 🔔 notice from Facade and takes no reply | — |
 | person | Someone using Facade, addressed as "you" in help | user |
-| command line | The sender of a message from Shell, shown as "the command line". When the command waits for a reply, its message carries a command-line reply address | human, anonymous (for the sender) |
+| command line | The sender of a message from Shell, shown as "command line". A waiting command carries a command-line reply address. The structured sender is `command_line` | human, anonymous (for the sender) |
 | sender, recipient | Who sent a message and who it is for | from, to (outside the wire fields) |
 | first prompt | The task an agent is started with, delivered once its CLI is ready | — |
 
@@ -120,7 +120,7 @@ the identity of that run or matches the agent's own CLI session. Each other conn
 | query, reply | A terminal's question, such as a cursor position request or a color query (OSC 4, 10, 11 and 12), and the terminal's answer to it | answer (for this) |
 | terminal colors | The foreground, background and cursor colors and the ANSI palette that the agent's screen replies to color queries with. VS Code supplies the first three when attached. Shell supplies those the terminal app reports before a start or resume | theme, palette (for the whole) |
 | ANSI palette | The terminal's colors 0 to 15, which OSC 4 queries | palette (alone) |
-| launch colors | The terminal colors Shell reads from the terminal app before a start or resume, `LaunchColors` | — |
+| launch colors | The terminal colors passed to a run as `LaunchColors`. Shell reads them from the terminal app before a start or resume. A managed MCP start samples the current terminal colors from its caller's screen | — |
 | launch context | The private variable that carries the launch colors to the daemon, which takes it off the environment | — |
 | client | A program connected to the daemon, such as a `facade` command, the relay or the VS Code extension | — |
 | viewer | A client showing an agent's screen | subscriber, watcher |
@@ -188,11 +188,12 @@ the identity of that run or matches the agent's own CLI session. Each other conn
 | YOLO | A machine setting that defaults to on. A managed agent reads it at start or resume and keeps it for that run. A Guest reads it when it joins and keeps it for that connection | — |
 
 YOLO on lets the Orchestrator bypass a CLI's permissions and sandbox where supported. With YOLO off, the CLI applies its
-own permissions and sandbox. For a start requested by an agent, the target Facade home's YOLO setting can authorize the
-Orchestrator to answer the native workspace trust question. When that question appears on a start or resume from Shell
-or VS Code, the person answers it. Both modes waive Facade tool confirmations for every CLI. Questions a CLI asks the
-person remain available in both modes. For a Guest, YOLO determines reach. Shell and VS Code have full reach for the
-actions they offer.
+own permissions and sandbox. MCP `start_agent` and Shell `start -d` and `resume -d` are unattended launches. The destination
+Facade home's YOLO setting can authorize the Orchestrator to answer their native startup trust questions. For a foreground
+Shell launch or a VS Code launch, the person answers those questions. Facade turns off updates where the CLI offers a
+per-run control for an unattended launch, in either YOLO mode. The CLI handles updates in attended launches. Both YOLO
+modes waive Facade tool confirmations for every CLI. Questions a CLI asks the person remain available in both modes.
+For a Guest, YOLO determines reach. Shell and VS Code have full reach for the actions they offer.
 
 ## Wiring and hooks
 
@@ -259,8 +260,8 @@ actions they offer.
 | agent number | A number such as `a3`, issued once on the agent's machine | name, address (for this) |
 | message number | A local number such as `m17`, issued once. The recipient's machine assigns inbox message numbers | address (for this) |
 | structured identity | The full machine ID and agent or message number used in storage, protocol and forwarding. An `AgentRef` identifies the agent's machine. A `MessageRef` identifies the machine that assigned the message number | name, address (for this) |
-| address | A number qualified by a machine, such as `a3@devbox`, `a3@9a0d44b2` or `m17@devbox`. Facade gives a machine-qualified agent address, including for agents on the local machine. MCP lists an agent's address in `id` | `#a3`, `@name`, `id:` prefix |
-| command-line reply address | An address such as `#c42@devbox`, derived from the original message `m42@devbox`. The waiting Shell command receives the first linked reply from the original recipient | agent reference (for this) |
+| address | A number qualified by a machine, such as `a3@devbox`, `a3@9a0d44b2` or `m17@devbox`. Facade gives a machine-qualified agent address, including for agents on the local machine. MCP lists an agent's address in `id`. An explicit `id:` machine selector works when names or ID spellings collide | `@name` |
+| command-line reply address | An address such as `c42@devbox`, derived from the original message `m42@devbox`. The waiting Shell command receives the first linked reply from the original recipient | agent reference (for this) |
 | agent reference | The Shell term in prose for a copyable agent address such as `a3@devbox`. Tables use the heading `REFERENCE`, and output templates use `{ref}` | — |
 | session ID | The CLI's full identifier for a session, such as a lowercase UUID, OpenCode's `ses_…` or Devin's `pickled-fighter`. `facade status` shows an agent's on its `Session ID` line | saved session ID |
 | session selector | The text that selects one saved session for `facade resume` in a folder: the first eight characters of its session ID when they select no other saved session that `agent.resume` searches in that folder, including those of managed agents, which have no `Saved` row; otherwise the full session ID. `agent.resume_list` gives it as `session_selector`, and a `Saved` row's `REFERENCE` shows it | short ID, prefix (for this) |
@@ -354,8 +355,7 @@ code that mirrors them keeps it too.
 | `advertise` | A machine table sync. The first one, which has an ID, is part of the machine introduction |
 | `attach.shell` | A dedicated Shell Attach watch. On the target run's exit, the daemon gives the client time to read the final output and exit result before closing the connection |
 | `clis` and `cli_error` in MCP | The available CLI names in a machine's discovery context, or the reason the lookup failed |
-| `timeout_seconds` in MCP | The total budget when a send or inbox read waits. A value of zero skips the wait |
-| `wait_for: "result"` in MCP | Wait for the first linked reply from the original recipient |
+| `timeout_seconds` in MCP | How long an inbox read can wait. Zero takes an immediate snapshot |
 | `reply_timeout` | The wait expired before it returned a linked reply |
 | `returned_to_request` | Facade handed the reply to the waiting Shell command |
 | `daemon.upgrade`, reason `upgrading` | A newer build taking over: take over |

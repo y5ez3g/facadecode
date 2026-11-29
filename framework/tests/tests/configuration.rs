@@ -222,7 +222,7 @@ fn a_custom_cli_runs_its_program_as_it_is() {
     let program = home
         .folder()
         .join(format!("chosen-program{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(&test_binaries().fakecli, &program).unwrap();
+    copy_executable(&test_binaries().fakecli, &program);
     let missing = home.project.join("no-facade-ci-program");
     let entry = json!({
         "type": "custom", "program": program, "args": ["--resume-like", ""],
@@ -623,6 +623,9 @@ fn started_with(
 #[test]
 fn a_model_or_effort_in_a_start_s_own_words_wins_over_its_entry_s() {
     let home = TestHome::new("configchoice");
+    let muse = home.user_home().join(".config/muse");
+    std::fs::create_dir_all(&muse).unwrap();
+    std::fs::write(muse.join("settings.json"), r#"{"reasoning_effort":"low"}"#).unwrap();
     let cases: [(&str, Value, &[&str], &[&str]); 5] = [
         (
             "claude",
@@ -661,7 +664,21 @@ fn a_model_or_effort_in_a_start_s_own_words_wins_over_its_entry_s() {
             .iter()
             .filter(|arg| options.contains(&arg.as_str()))
             .count();
-        // Muse Code takes an effort from Facade as a `-c reasoning_effort=` override
+        if kind == "muse" {
+            assert_eq!(chosen, 0, "Muse's persistent effort flag: {args:?}");
+            assert!(args.windows(2).any(|pair| pair == ["--model", "m1"]));
+            for (key, expected) in [
+                ("reasoning_effort=", r#"reasoning_effort="high""#),
+                (
+                    "model_reasoning_efforts=",
+                    r#"model_reasoning_efforts={"m1":"high"}"#,
+                ),
+            ] {
+                assert_eq!(args.iter().filter(|word| word.starts_with(key)).count(), 1);
+                assert!(args.windows(2).any(|pair| pair == ["-c", expected]));
+            }
+            continue;
+        }
         let overridden = args.iter().any(|arg| arg.starts_with("reasoning_effort="));
         assert_eq!(
             (chosen, overridden),
@@ -678,6 +695,48 @@ fn a_model_or_effort_in_a_start_s_own_words_wins_over_its_entry_s() {
     assert!(
         claude.windows(2).any(|pair| pair == ["--effort", "e1"]),
         "{claude:?}"
+    );
+}
+
+/// A Muse effort which the native CLI cannot keep for this run is refused before launching it.
+#[test]
+fn a_muse_effort_without_a_saved_choice_leaves_its_cli_unstarted() {
+    let home = TestHome::new("museeffortcold");
+    let observed = args_file(&home, "muse-effort");
+    settings(
+        &home,
+        &json!({"clis": {"muse-check": {
+            "type": "muse",
+            "command": test_binaries().fakecli,
+            "env": {"FAKECLI_ARGS": observed},
+        }}}),
+    );
+    let prefs = home.user_home().join(".config/muse/settings.json");
+    std::fs::create_dir_all(prefs.parent().unwrap()).unwrap();
+    std::fs::write(&prefs, r#"{"schema_version":1}"#).unwrap();
+    let refused = facade(
+        &home,
+        &[
+            "start",
+            "-d",
+            "muse-check",
+            "--model",
+            "muse-ember-1.0",
+            "--effort",
+            "minimal",
+        ],
+        &[],
+    );
+    let message = stderr(&refused);
+    assert!(
+        !refused.status.success() && message.contains("leave --effort out"),
+        "{message}"
+    );
+    assert!(message.contains("muse --effort low"), "{message}");
+    assert!(!std::path::Path::new(&observed).exists() && home.agents().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(&prefs).unwrap(),
+        r#"{"schema_version":1}"#
     );
 }
 

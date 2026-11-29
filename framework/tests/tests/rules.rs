@@ -169,7 +169,14 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
         inspect(&home, "reader")
     );
     let plain = home.run_facade_ok(&["status", "reader"]);
-    let mut lines = plain.lines();
+    let (details, added) = plain
+        .split_once("\n\nFacade added\n")
+        .unwrap_or_else(|| panic!("missing Facade added section: {plain}"));
+    assert!(
+        added.lines().any(|line| line == "  Added --mcp-config."),
+        "{plain}"
+    );
+    let mut lines = details.lines();
     let address = &agent.address;
     assert_eq!(
         lines.next(),
@@ -207,7 +214,7 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
         "{plain}"
     );
     assert!(
-        status_field(&plain, "Working directory")
+        status_field(details, "Working directory")
             .map(std::path::Path::new)
             .is_some_and(|folder| folder.is_absolute() && folder.ends_with("project")),
         "{plain}"
@@ -225,7 +232,7 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
         ("Attached in", Some("-")),
         ("YOLO", Some("on")),
     ] {
-        assert_eq!(status_field(&plain, label), expected, "{plain}");
+        assert_eq!(status_field(details, label), expected, "{plain}");
     }
     let inspection = inspect(&home, "reader");
     let record = &inspection["agent"];

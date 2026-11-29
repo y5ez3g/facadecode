@@ -14,6 +14,7 @@ pub struct TestBinaries {
 
 /// Builds facade, facade-mcp, and the fake CLI once per test process, using the test profile.
 pub fn test_binaries() -> &'static TestBinaries {
+    facade_base::test_support::reject_live_home();
     static TEST_BINARIES: OnceLock<TestBinaries> = OnceLock::new();
     TEST_BINARIES.get_or_init(|| {
         // Find the profile folder from target/<profile>/deps/<test> or target/<profile>/<program>.

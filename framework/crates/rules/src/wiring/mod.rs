@@ -15,6 +15,9 @@ mod cursor;
 mod devin;
 pub mod hook;
 pub mod integration;
+mod muse;
+
+pub use muse::MuseEffort;
 mod kiro;
 mod omp;
 mod plugin;
@@ -32,9 +35,28 @@ use serde_json::Value;
 use crate::{ManagedServer, RUN_CREDENTIAL_ARG, Rule};
 
 pub(crate) use devin::user_dir as devin_config_dir;
-pub use plugin::{PLUGIN_FOLDER, PLUGIN_MEMBERS, plugin_files, plugin_version, uses_folder_plugin};
+pub use plugin::{
+    AGY_PLUGIN_ROOT, PLUGIN_FOLDER, PLUGIN_MEMBERS, isolate_agy_plugin, plugin_files,
+    plugin_version, uses_folder_plugin,
+};
 pub use session_report::SessionReport;
 pub(crate) use session_report::{Hooked, install_hook};
+
+/// A managed CLI that can run its project's relay under a separate Guest identity.
+pub fn managed_cli_for_project_guest(guest_cli: &str) -> Option<&'static str> {
+    match guest_cli {
+        "omp-coding-agent" => Some("omp"),
+        _ => None,
+    }
+}
+
+/// Explains a verified project Guest reply whose original message was not in its inbox.
+pub fn project_guest_reply(cli: &str, cwd: &Path, home: &Path) -> Option<String> {
+    match cli {
+        "omp" => omp::project_guest_reply(cwd, home),
+        _ => None,
+    }
+}
 
 /// The old skill path, still recognized in Antigravity plugins and inherited OpenCode settings.
 pub const SKILL_FILE: &str = "skills/facade/SKILL.md";
@@ -85,8 +107,15 @@ pub enum Tools {
 /// What giving a run's CLI the tools adds to its command line.
 #[derive(Default, PartialEq, Eq)]
 pub(crate) struct Wiring {
+    pub(crate) unattended: bool,
     pub(crate) args: Vec<String>,
     pub(crate) env: Vec<(String, String)>,
+    pub(crate) tools_config: Option<PathBuf>,
+    /// A warning about a change to the CLI configuration for this run.
+    pub(crate) launch_notes: Vec<String>,
+    pub(crate) muse_effort: MuseEffort,
+    /// The native name used to register the server for this run.
+    pub(crate) mcp_server: Option<String>,
     /// Files in the run's folder: each name and its text.
     pub(crate) files: Vec<(String, String)>,
     /// A relative alias and the existing user configuration entry it points to.
@@ -122,8 +151,11 @@ pub(crate) struct ManagedWiring {
 /// The arguments that carry the run's additions to the CLI's settings, merged with the person's
 /// own, the files in the run's folder they name, and the person's words without their own such
 /// arguments.
+#[derive(Default)]
 pub(crate) struct MergedSettings {
     pub(crate) args: Vec<String>,
+    /// Added to the end of the person's options, ahead of any `--`.
+    pub(crate) late_args: Vec<String>,
     /// Files in the run's folder: each name and its text.
     pub(crate) files: Vec<(String, String)>,
     pub(crate) rest: Vec<String>,
@@ -161,7 +193,7 @@ pub(crate) fn wire_managed(
         _ => None,
     };
     let uses_credential = credential.is_some();
-    let (wiring, uses_run_credential) = match cli {
+    let (mut wiring, uses_run_credential) = match cli {
         "claude" => (run_tools::claude_run(server, &entry), uses_credential),
         "codex" => (run_tools::codex_run(&entry)?, uses_credential),
         "opencode" => (
@@ -174,15 +206,14 @@ pub(crate) fn wire_managed(
             } else {
                 servers::SERVER
             };
-            (run_tools::pi_run(server, &entry, name), uses_credential)
+            let mut wiring = run_tools::pi_run(server, &entry, name);
+            wiring.mcp_server = Some(name.into());
+            (wiring, uses_credential)
         }
         "muse" => {
-            let configured = conflicts::muse_config(server.cwd, environment)?;
-            let entry = (!configured).then_some(&entry);
-            (
-                run_tools::muse_run(server, entry),
-                uses_credential && !configured,
-            )
+            let wiring = muse::tools(&rule.arguments, words, server, &entry, environment)?;
+            let uses_run_credential = uses_credential && wiring.tools_config.is_none();
+            (wiring, uses_run_credential)
         }
         "agy" => (run_tools::agy_managed(server, credential), uses_credential),
         "copilot" => (copilot::tools(&entry), uses_credential),
@@ -201,6 +232,10 @@ pub(crate) fn wire_managed(
         "fake" => (run_tools::fake_run(server, &entry), uses_credential),
         _ => return Ok(None),
     };
+    let reuses_server = cli == "muse" && wiring.tools_config.is_some();
+    if wiring.mcp_server.is_none() && !reuses_server {
+        wiring.mcp_server = Some(servers::SERVER.into());
+    }
     Ok(Some(ManagedWiring {
         wiring,
         tools: Tools::Injected,
@@ -270,6 +305,20 @@ pub(crate) fn report_session(
     true
 }
 
+/// Applies Muse's known choice with temporary overrides that preserve its saved defaults.
+pub(crate) fn scope_effort(
+    rule: &Rule,
+    wiring: &mut Wiring,
+    words: &mut Vec<String>,
+    cwd: Option<&Path>,
+    environment: &BTreeMap<String, String>,
+) -> Vec<String> {
+    if rule.cli == "muse" {
+        return muse::scope_effort(rule, wiring, words, cwd, environment);
+    }
+    Vec::new()
+}
+
 /// The arguments that carry what `wiring` adds to the CLI's own settings, merged with the
 /// person's, and the person's `words` left. Antigravity's `--settings` replaces the person's
 /// settings key by key for the session, so the permission rules they keep go in it beside
@@ -289,7 +338,7 @@ pub(crate) fn merged_settings(
     if rule.cli == "copilot"
         && let Some(folder) = folder
     {
-        return copilot::settings(rule, wiring, words, folder);
+        return copilot::settings(wiring, words, folder);
     }
     let merged = match rule.cli.as_str() {
         "agy" if wiring.settings.is_some() || wiring.title.is_some() => folder.and_then(|folder| {
@@ -305,9 +354,8 @@ pub(crate) fn merged_settings(
         _ => None,
     };
     merged.unwrap_or(MergedSettings {
-        args: Vec::new(),
-        files: Vec::new(),
         rest: words,
+        ..MergedSettings::default()
     })
 }
 
@@ -336,8 +384,8 @@ pub(crate) fn reports_sessions(cli: &str) -> bool {
     .contains(&cli)
 }
 
-/// Whether a Facade run of `cli` starts Facade's guest entry, the server the person's
-/// configuration names, for its own session: Muse Code's and Antigravity's runs do. Every other
+/// Whether a Facade run of `cli` can start Facade's guest entry, the server the person's
+/// configuration names, for its own session. Muse Code's and Antigravity's runs can. Every other
 /// CLI's run has a server of its own in the guest entry's place, or its guest extension steps aside
 /// in the run's own session, so a guest entry of theirs serves only sessions that are no run's,
 /// those nested in a run included.
@@ -345,10 +393,9 @@ pub fn runs_start_guest_entry(cli: &str) -> bool {
     cli == "muse" || cli == "agy"
 }
 
-/// Whether Facade's guest entry of `cli` serves a Facade run's own session, where the run starts
-/// it: Muse Code refuses a run's own `facade` server beside the one in its settings, so there the
-/// guest entry is the run's server, and the run adds none. Antigravity's guest entry steps aside
-/// beside its plugin's server. Either way one Facade server serves the run's agent.
+/// Whether Facade's guest entry of `cli` can serve a Facade run's own session. Muse Code can reuse
+/// the configured guest entry when it points to this installation. Antigravity's guest entry
+/// steps aside beside its plugin's server.
 pub fn guest_entry_serves_run(cli: &str) -> bool {
     cli == "muse"
 }

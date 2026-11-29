@@ -209,7 +209,10 @@ fn print_run_start(cli: &str, agent: Option<&str>) {
 
 /// `approve <cli>`: prints the approval of a call of one of Facade's own tools.
 fn print_approval(cli: &str) {
-    if let Some(output) = read_json().and_then(|input| hook::approval_output(cli, &input)) {
+    let server = std::env::var(hook::MUSE_SERVER_VARIABLE).ok();
+    if let Some(output) =
+        read_json().and_then(|input| hook::approval_output(cli, &input, server.as_deref()))
+    {
         print_or_end!("{output}");
     }
 }

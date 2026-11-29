@@ -44,7 +44,10 @@ use keeper_link::{KeeperLink, RecordedExit};
 use preparation::Preparation;
 
 pub(crate) use keeper_link::{KeeperOnly, StartReservation};
-pub(crate) use preparation::{FirstRead, PluginHold, RunFiles, restore_launch_environment};
+pub(crate) use preparation::{
+    FirstRead, PluginHold, RunFiles, clean_inherited, note_automatic_trust,
+    restore_launch_environment,
+};
 
 /// Where a run's exit goes: set up by the daemon at launch, it hands the exit to the agent's actor.
 /// Called with no lock held.
@@ -119,11 +122,12 @@ pub(crate) struct PreparedRun {
     /// The CLI reports its session to its run folder.
     pub(crate) captures: bool,
     pub(crate) tools: ToolsGiven,
+    /// Where the CLI reads an existing server it uses for the run.
+    pub(crate) tools_config: Option<PathBuf>,
     /// Facade's plugin in the folder the CLI starts in, held until the agent is listed.
     pub(crate) plugin: Option<PluginHold>,
     /// The run's folder and what goes in it.
     pub(crate) files: RunFiles,
-    pub(crate) rule: Option<&'static Rule>,
     /// The request's kind: whether the run is the agent's first or a resume.
     pub(crate) kind: RunKind,
     credential_digest: Option<[u8; 32]>,
@@ -162,10 +166,11 @@ pub(crate) struct RunCredentialRecord {
     pub(crate) process: ProcessIdentity,
 }
 
-/// The installed run named by a private relay credential.
+/// The installed run identified by a relay.
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct RunIdentity {
     pub(crate) agent_id: String,
-    pub(crate) pid: u32,
+    pub(crate) process: ProcessIdentity,
     pub(crate) run: u64,
 }
 
@@ -287,13 +292,13 @@ impl Runs {
             )
             .await;
         match &launched {
-            Ok(_) => {
-                let rule = prepared.rule.map(|rule| rule.cli.as_str());
+            Ok(_) if prepared.plugin.is_some() => {
                 self.preparation
-                    .plugin_used(id, rule, Path::new(&prepared.launch.folder));
+                    .plugin_used(id, Path::new(&prepared.launch.folder));
             }
+            Ok(_) => {}
             Err(_) if prepared.kind == RunKind::Start => self.preparation.remove_folders(id),
-            Err(_) => self.preparation.retire_projection(id),
+            Err(_) => self.preparation.retire_run_files(id),
         }
         launched
     }
@@ -398,7 +403,7 @@ impl Runs {
     /// plugin where it was the last run to use it. Reports whether it released a run.
     pub(crate) fn release(&self, id: &str) -> bool {
         // Retire the exited run's workspace profile before the keeper path releases a resume.
-        crate::blocking_in_place(|| self.preparation.retire_projection(id));
+        crate::blocking_in_place(|| self.preparation.retire_run_files(id));
         if !self.link.release(id) {
             return false;
         }
@@ -440,6 +445,11 @@ impl Runs {
     }
 
     /// Reads agent `id`'s session file once: the session it reports, or None where it reports
+    /// Notes recorded in the current run's private folder.
+    pub(crate) async fn launch_notes(&self, id: &str) -> Vec<String> {
+        self.preparation.launch_notes(id).await
+    }
+
     /// none.
     pub(crate) async fn read_session(&self, id: &str) -> Option<Option<String>> {
         self.preparation.read_session(id).await
@@ -515,7 +525,7 @@ impl Runs {
         self.link
             .register_recovered(held, master, exit, number, exits, stopped_by)?;
         if running {
-            self.preparation.plugin_used(&held.agent_id, rule, cwd);
+            self.preparation.recover_plugin(&held.agent_id, rule, cwd);
         }
         Ok(())
     }
@@ -545,10 +555,9 @@ impl Runs {
         self.preparation.delete_folders_without_records(kept);
     }
 
-    /// After recovery: lets go of Facade's plugin in each folder no run uses any more. `agents` is
-    /// each agent's rule and folder.
-    pub(crate) fn let_go_of_unused_plugins(&self, agents: Vec<(String, PathBuf)>) {
-        self.preparation.let_go_of_unused_plugins(agents);
+    /// After recovery: lets go of Facade's plugin in each folder no run uses any more.
+    pub(crate) fn let_go_of_unused_plugins(&self) {
+        self.preparation.let_go_of_unused_plugins();
     }
 }
 

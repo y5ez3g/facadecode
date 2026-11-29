@@ -4,7 +4,7 @@
 	"program": "muse",
 	"launch": { "agent_env": { "MUSE_NO_AUTO_UPDATE": "1" } },
 	"arguments": {"reserved": ["--disable-approval", "--disable-sandbox", "--yolo", "--approval-mode", "--trust-workspace", "--worktree", "-w", "--worktree-existing", "--worktree-base", "--no-session-log", "--continue", "--last", "--model", "--reasoning-effort", "--effort", "--permission-profile", "--approval-judge"], "attached": ["-w"], "clusters": ["-c", "-w"], "config": {"options": ["-c", "--config"], "reserved": ["mcpServers.facade", "model", "reasoning_effort", "model_reasoning_efforts"]}},
-	"choices": {"model": ["--model", "${value}"], "effort": ["-c", "reasoning_effort=${value_json}", "-c", "model_reasoning_efforts={}"], "spelling": {"model": ["--model"], "effort": ["--reasoning-effort", "--effort"], "config": {"model": "model", "effort": "reasoning_effort"}}},
+	"choices": {"model": ["--model", "${value}"], "effort": ["--effort", "${value}"], "spelling": {"model": ["--model"], "effort": ["--reasoning-effort", "--effort"], "config": {"model": "model", "effort": "reasoning_effort"}}},
 	"input": {
 		"mechanism": "frame",
 		"prompt": "❯",
@@ -13,7 +13,10 @@
 		"lower": "^─+$",
 		"scrolled": { "position": "rows", "above": "^↑ (\\d+) more lines?$", "below": "^↓ (\\d+) more lines?$" },
 		"scrolls_unmarked": true,
-		"menus": [{ "selected": "^⟩ \\d+ +\\S", "next": "^ {2}\\d+ +\\S" }]
+		"menus": [
+			{ "selected": "^⟩ \\d+ +\\S", "next": "^ {2}\\d+ +\\S" },
+			{ "selected": "^ {2}Choose model$", "hint": { "pattern": "^ {2}↑↓ move · enter confirm · esc go back$", "within": 7 } }
+		]
 	},
 	"paste": {
 		"bracketed": true,
@@ -27,7 +30,7 @@
 		]
 	},
 	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"] },
-	"mcp": { "session_env_key": "MUSE_SESSION_ID", "managed_instructions_from_hook": true },
+	"mcp": { "native_relay_chain": [], "session_env_key": "MUSE_SESSION_ID", "managed_instructions_from_hook": true },
 	"status": {
 		"mechanism": "frame_transcript",
 		"footer": "^ {2}\\S.* · \\S.* · \\S.*$",
