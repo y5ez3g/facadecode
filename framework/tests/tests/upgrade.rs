@@ -67,6 +67,7 @@ fn gone(pid: i32) -> bool {
 /// This Facade Code Framework's version, the workspace's: the builds the tests make are named from it, so a
 /// release that changes the version changes none of them.
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
+const CURRENT_BUILD: &str = concat!(env!("CARGO_PKG_VERSION"), "+framework.dev");
 
 #[cfg(debug_assertions)]
 mod release_sources {
@@ -252,7 +253,7 @@ if [ "$fail" = yes ] && [ "$code" -ge 400 ]; then exit 22; fi
     }
 
     fn dated_build(version: &str) -> String {
-        format!("{version}+1700000000.{}", "c".repeat(40))
+        format!("{version}+framework.1700000000.{}", "c".repeat(40))
     }
 
     fn fixed_marker(sources: &Releases, version: &str) -> String {
@@ -288,7 +289,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
     fn default_upgrade_keeps_the_numeric_route_and_pins_the_newer_same_version_build() {
         let home = TestHome::new("upgrade-same-version-pin");
         home.start_fake("existing");
-        let build = format!("{CURRENT}+9999999999.{}", "d".repeat(40));
+        let build = format!("{CURRENT}+framework.9999999999.{}", "d".repeat(40));
         let sources = Releases::new(&home);
         sources.response("mirror", 200, &build);
         sources.response("github", 200, CURRENT);
@@ -392,7 +393,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
             assert_eq!(
                 stdout(&output),
                 format!(
-                    "Facade Code Framework {CURRENT} is already up to date in {}.\n",
+                    "Facade Code Framework {CURRENT_BUILD} is already up to date in {}.\n",
                     home.path.join("framework").join("bin").display()
                 )
             );
@@ -411,7 +412,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
     #[test]
     fn a_legacy_redirect_requires_an_exact_stable_tag() {
         let previous = older();
-        let next = newer();
+        let next = newer_version();
         let location = format!("{GITHUB}/tag/extension/{previous}");
         let invalid = "did not redirect to a stable extension release tag";
         for (redirect, detail) in [
@@ -470,7 +471,11 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
 
     #[test]
     fn a_fixed_upgrade_refuses_without_a_dated_marker_for_its_tag() {
-        let other = format!("{}+1700000000.{}", newer(), "c".repeat(40));
+        let other = format!(
+            "{}+framework.1700000000.{}",
+            newer_version(),
+            "c".repeat(40)
+        );
         for (status, body) in [(404, ""), (200, other.as_str()), (200, CURRENT)] {
             let home = TestHome::new("upgrade-unverified");
             let sources = Releases::new(&home);
@@ -491,7 +496,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
     #[test]
     fn a_fixed_upgrade_keeps_a_newer_build_selected_in_the_home() {
         let home = TestHome::new("upgrade-selected-build");
-        let build = format!("{CURRENT}+1800000000.{}", "d".repeat(40));
+        let build = format!("{CURRENT}+framework.1800000000.{}", "d".repeat(40));
         let program = build_doing_as(&home, &build, "", "");
         let installed = home
             .command(&program)
@@ -604,7 +609,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
     fn missing_fixed_version_installer_names_the_asset_and_status() {
         let home = TestHome::new("upgrade-missing");
         let sources = Releases::new(&home);
-        let version = newer();
+        let version = newer_version();
         fixed_marker(&sources, &version);
         sources.response("installer", 404, "");
         let output = sources.upgrade(&home, &["--version", &version]);
@@ -656,7 +661,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
 
     #[test]
     fn an_older_installers_missing_asset_is_reported_with_confirmed_http_status() {
-        let version = newer();
+        let version = newer_version();
         let asset = target_asset();
         let detail = package_download_error(&version, &asset, "Facade");
         let installer = if cfg!(windows) {
@@ -706,7 +711,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
 
     #[test]
     fn the_shell_uses_the_asset_receipt_it_requested_from_the_installer() {
-        let version = newer();
+        let version = newer_version();
         let archive = target_asset();
         let detail = package_download_error(&version, &archive, "Facade Code Framework");
         for (status, transport) in [
@@ -784,9 +789,14 @@ fn version() -> [u64; 3] {
 }
 
 /// A version newer than this Facade Code Framework's: its next patch.
-fn newer() -> String {
+fn newer_version() -> String {
     let [major, minor, patch] = version();
     format!("{major}.{minor}.{}", patch + 1)
+}
+
+/// A newer development build of the same version line.
+fn newer() -> String {
+    format!("{}+framework.dev", newer_version())
 }
 
 /// A version older than this Facade Code Framework's.
@@ -1240,7 +1250,7 @@ fn a_newer_build_s_status_reports_the_running_service_without_upgrading_it() {
     let text = stdout(&status);
     assert_eq!(
         text.lines().next().unwrap(),
-        format!("Facade Code Framework {CURRENT} is running on {machine}.")
+        format!("Facade Code Framework {CURRENT_BUILD} is running on {machine}.")
     );
     assert_eq!(
         status_field(&text, "CLI version"),
@@ -1268,7 +1278,7 @@ fn a_newer_build_s_status_reports_the_running_service_without_upgrading_it() {
     let after = home.hello_result().unwrap();
     assert_eq!(
         (&after["pid"], &after["build"]),
-        (&daemon, &json!(CURRENT)),
+        (&daemon, &json!(CURRENT_BUILD)),
         "status upgraded the running Facade Code Framework"
     );
 }
@@ -1330,7 +1340,7 @@ fn a_newer_build_s_command_takes_over_while_agents_run() {
     );
     assert!(
         said.starts_with(&format!(
-            "note: upgraded Facade Code Framework {CURRENT} to {}. 2 agents kept running",
+            "note: upgraded Facade Code Framework {CURRENT_BUILD} to {}. 2 agents kept running",
             newer()
         )),
         "{said}"
@@ -1350,7 +1360,7 @@ fn a_newer_build_s_command_takes_over_while_agents_run() {
         (
             Some(newer().as_str()),
             Some(before.pid as u64),
-            Some(CURRENT)
+            Some(CURRENT_BUILD)
         ),
         "the keeper stays as it was: {hello}"
     );
@@ -1406,7 +1416,7 @@ fn a_newer_build_s_command_takes_over_while_agents_run() {
     // Healthy, the new build keeps the one before it, and an older one goes.
     assert!(
         home.path
-            .join(format!("framework/bin/{CURRENT}"))
+            .join(format!("framework/bin/{CURRENT_BUILD}"))
             .join(program_name("facade"))
             .exists()
             && !older.exists(),
@@ -1487,7 +1497,9 @@ fn a_call_made_while_the_daemon_before_drains_is_refused_and_repeated_at_the_nex
     let listed = asking.wait_with_output().unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Facade Code Framework {CURRENT} to ")),
+            && stderr(&listed).contains(&format!(
+                "upgraded Facade Code Framework {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -1550,7 +1562,9 @@ fn a_message_entered_as_a_newer_facade_takes_over_is_settled_by_the_daemon_befor
     let listed = asking.wait_with_output().unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Facade Code Framework {CURRENT} to ")),
+            && stderr(&listed).contains(&format!(
+                "upgraded Facade Code Framework {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -1647,7 +1661,9 @@ fn a_message_waiting_as_the_daemon_before_drains_is_typed_by_the_next_daemon_alo
     let listed = asking.wait_with_output().unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Facade Code Framework {CURRENT} to ")),
+            && stderr(&listed).contains(&format!(
+                "upgraded Facade Code Framework {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -1740,7 +1756,9 @@ fn an_agent_asking_from_its_screen_still_waits_for_the_person_after_a_takeover()
         .unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Facade Code Framework {CURRENT} to ")),
+            && stderr(&listed).contains(&format!(
+                "upgraded Facade Code Framework {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -1809,7 +1827,9 @@ fn an_agent_that_goes_quiet_too_late_leaves_no_clean_end() {
     let listed = asking.wait_with_output().unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Facade Code Framework {CURRENT} to ")),
+            && stderr(&listed).contains(&format!(
+                "upgraded Facade Code Framework {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -1924,7 +1944,7 @@ fn an_antigravity_run_keeps_its_plugin_through_a_takeover_and_the_next_start_pla
     );
     start(&program, "cy");
     assert!(
-        version().contains(&format!("Facade Code Framework {}", newer())),
+        version().contains(&format!("Facade Code Framework {}", newer_version())),
         "the next start places the new build's: {}",
         version()
     );
@@ -1971,7 +1991,9 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
         .unwrap();
     assert!(
         upgraded.status.success()
-            && stderr(&upgraded).contains(&format!("upgraded Facade Code Framework {CURRENT} to ")),
+            && stderr(&upgraded).contains(&format!(
+                "upgraded Facade Code Framework {CURRENT_BUILD} to "
+            )),
         "{}\n{}\n{}",
         stderr(&upgraded),
         home.daemon_log(),
@@ -2067,7 +2089,9 @@ fn sends_waiting_through_a_takeover_are_typed_once_and_answered() {
         .unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Facade Code Framework {CURRENT} to ")),
+            && stderr(&listed).contains(&format!(
+                "upgraded Facade Code Framework {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -2138,7 +2162,7 @@ fn a_pre_release_is_refused_before_a_fresh_home_is_changed() {
 #[test]
 fn machine_list_shows_the_version_and_the_api_keeps_the_build() {
     let home = TestHome::new("machineversion");
-    let build = format!("{CURRENT}+1700000000.{}", "a".repeat(40));
+    let build = format!("{CURRENT}+framework.1700000000.{}", "a".repeat(40));
     let program = program_of_build(&home, &build);
     let output = home
         .command(&program)
@@ -2298,8 +2322,8 @@ fn install_keeps_core_custody_and_repairs_legacy_launchers() {
 fn a_same_version_newer_build_changes_only_its_selected_home() {
     let first = TestHome::new("home-build-first");
     let second = TestHome::new("home-build-second");
-    let older = format!("{CURRENT}+1700000000.{}", "a".repeat(40));
-    let newer = format!("{CURRENT}+1700000001.{}", "b".repeat(40));
+    let older = format!("{CURRENT}+framework.1700000000.{}", "a".repeat(40));
+    let newer = format!("{CURRENT}+framework.1700000001.{}", "b".repeat(40));
     let older_program = program_of_build(&first, &older);
     let newer_program = program_of_build(&first, &newer);
     let run = |home: &TestHome, program: &Path, args: &[&str]| {
@@ -2446,7 +2470,7 @@ fn v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing() {
     );
     assert_eq!(
         handed,
-        json!({ "from": CURRENT, "agent_count": 1 }),
+        json!({ "from": CURRENT_BUILD, "agent_count": 1 }),
         "{handed}"
     );
     drop(wire);
@@ -2491,7 +2515,7 @@ fn a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover() {
     let version_line = stdout(&version);
     let next_build = version_line.trim().strip_prefix("facade ").unwrap();
     assert!(
-        facade_base::takes_over(next_build, CURRENT),
+        facade_base::takes_over(next_build, CURRENT_BUILD),
         "{version_line}"
     );
     let session = "065e033f-12fe-4bac-9870-dc4e3d4971af";
@@ -2523,7 +2547,7 @@ fn a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover() {
         }),
     );
     assert_eq!(handed["agent_count"], 1, "{handed}");
-    assert_eq!(handed["from"], CURRENT, "{handed}");
+    assert_eq!(handed["from"], CURRENT_BUILD, "{handed}");
     drop(wire);
     assert!(wait_until(LOADED_TIMEOUT, || home
         .hello_result()
@@ -2603,7 +2627,7 @@ fn a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover() {
     println!(
         "Facade hot takeover evidence {}",
         json!({
-            "from_build": CURRENT, "to_build": next_build,
+            "from_build": CURRENT_BUILD, "to_build": next_build,
             "daemon_api_version": DAEMON_API_VERSIONS[0],
             "daemon_before": old_daemon,
             "daemon_after": {"pid": current.0, "birth": current.1},
@@ -2850,7 +2874,7 @@ fn an_attached_terminal_reconnects_through_a_takeover_and_its_keys_arrive_once()
     assert!(
         listed.status.success()
             && stderr(&listed).contains(&format!(
-                "upgraded Facade Code Framework {CURRENT} to {}. 1 agent kept running",
+                "upgraded Facade Code Framework {CURRENT_BUILD} to {}. 1 agent kept running",
                 newer()
             )),
         "{}",
@@ -2918,7 +2942,7 @@ fn an_older_build_s_command_and_server_work_with_the_running_facade() {
     let listed = server.call("list_agents", json!({}));
     assert_eq!(listed["status"], "success", "{listed}");
     assert_eq!((keeper(&home), home.daemon_pid()), (before, Some(daemon)));
-    assert_eq!(home.hello_result().unwrap()["build"], CURRENT);
+    assert_eq!(home.hello_result().unwrap()["build"], CURRENT_BUILD);
 }
 
 #[test]
@@ -3384,7 +3408,9 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
     });
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Facade Code Framework {CURRENT} to ")),
+            && stderr(&listed).contains(&format!(
+                "upgraded Facade Code Framework {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -3477,7 +3503,7 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
         agents.iter().all(|agent| alive(&agent.process)),
         "every CLI runs on"
     );
-    for build in [CURRENT.to_string(), newer()] {
+    for build in [CURRENT_BUILD.to_string(), newer()] {
         let program = home
             .path
             .join("framework")
@@ -3565,7 +3591,9 @@ fn a_start_a_stop_and_a_type_under_way_finish_before_the_takeover_ends() {
     let asked = asking.wait_with_output().unwrap();
     assert!(
         asked.status.success()
-            && stderr(&asked).contains(&format!("upgraded Facade Code Framework {CURRENT} to ")),
+            && stderr(&asked).contains(&format!(
+                "upgraded Facade Code Framework {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&asked)
     );
@@ -3645,7 +3673,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
     let mut previous = DaemonTestClient::open(&home);
     let before = previous.hello("terminal", DAEMON_API_VERSIONS, json!({}));
     assert_eq!(before["result"]["api_version"], 1, "{before}");
-    assert_eq!(before["result"]["build"], CURRENT, "{before}");
+    assert_eq!(before["result"]["build"], CURRENT_BUILD, "{before}");
     let programs = home.folder().join("programs");
     std::fs::create_dir_all(&programs).unwrap();
     let path = format!(
@@ -3807,7 +3835,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
         }
         let files = given.len() - before_files;
         for text in &given {
-            for build in [CURRENT.to_string(), newer()] {
+            for build in [CURRENT_BUILD.to_string(), newer()] {
                 assert!(
                     !text.contains(&bin.join(&build).display().to_string()),
                     "{cli}'s run names build {build}'s folder: {text}"
@@ -3847,7 +3875,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
     // The person deletes the build before; the servers that started from it run on, and the hooks
     // run the new build. Windows deletes no program while it runs, so there the build stays.
     #[cfg(unix)]
-    std::fs::remove_dir_all(bin.join(CURRENT)).unwrap();
+    std::fs::remove_dir_all(bin.join(CURRENT_BUILD)).unwrap();
     assert!(
         !hooks.is_empty(),
         "no run's hook runs Facade Code Framework's launcher"

@@ -17,7 +17,7 @@ import time
 from catalog import AcceptanceError, NATIVE_HOT_CASE
 from evidence import digest, observed_framework_tests, run_identity
 from native_framework import (
-    ROOT, SYSTEM_PATH, cargo_artifact, clean_native_scope, hash_file, interrupted, logged_command,
+    ROOT, SYSTEM_PATH, build_order, cargo_artifact, clean_native_scope, hash_file, interrupted, logged_command,
     owned_homes, read_markers, scenario_sockets, source_identity, verify_native_cleanup, write_receipt,
 )
 
@@ -106,9 +106,8 @@ def observe_hot_takeover(output, home_log, test_tmp, receipt):
         raise AcceptanceError('expected one hot takeover trace and one scoped fixture home')
     trace = traces[0]
     before, after = trace['from_build'], trace['to_build']
-    if not all(isinstance(version, str) and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version)
-               for version in (before, after)) or tuple(map(int, after.split('.'))) <= tuple(map(int, before.split('.'))):
-        raise AcceptanceError('the hot takeover did not identify a higher numeric build')
+    if not isinstance(before, str) or not isinstance(after, str) or build_order(after) <= build_order(before):
+        raise AcceptanceError('the hot takeover did not identify a higher-ranked build')
     identities = [trace[key] for key in ('daemon_before', 'daemon_after', 'keeper', 'cli')]
     if (len({item['pid'] for item in identities}) != 4
             or not all(type(item['pid']) is int and item['pid'] > 0 and str(item['birth']).isdigit() for item in identities)

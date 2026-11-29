@@ -4,6 +4,7 @@ from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import socket
@@ -16,6 +17,19 @@ from evidence import clean_scope, execute, git
 
 SYSTEM_PATH = '/usr/bin:/bin'
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def build_order(build):
+    """Order a stable build as the Framework does, including the split marker."""
+    match = re.fullmatch(
+        r'([0-9]+\.[0-9]+\.[0-9]+)(?:\+(framework\.dev|(?:(framework\.)?([0-9]+)\.)?[0-9A-Za-z]+))?',
+        build,
+    )
+    if match is None:
+        raise AcceptanceError(f'invalid stable build {build!r}')
+    version, source, framework, time = match.groups()
+    return (source == 'framework.dev' or framework is not None,
+            tuple(map(int, version.split('.'))), int(time) if time else -1)
 
 
 def hash_file(path):

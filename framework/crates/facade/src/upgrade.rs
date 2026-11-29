@@ -80,7 +80,7 @@ fn matching_package() -> &'static str {
 fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::Result<()> {
     let version = facade_base::build_version(build);
     ensure!(
-        facade_base::takes_over(build, version),
+        facade_base::build_time(build).is_some(),
         "Could not verify a dated BUILD for release {version}. {}",
         matching_package()
     );

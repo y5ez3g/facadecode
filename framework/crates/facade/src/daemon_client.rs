@@ -204,15 +204,17 @@ fn connect_with_takeover(
         |socket, until| connect_local(socket, until, opening),
     )?;
     let running = &client.hello_result.build;
+    let selected = programs::current_build();
     if !facade_base::takes_over(&ours, running)
-        || programs::current_build()
-            .is_some_and(|selected| selected != ours && !facade_base::takes_over(&ours, &selected))
+        || selected
+            .as_deref()
+            .is_some_and(|selected| selected != ours && !facade_base::takes_over(&ours, selected))
     {
         return Ok(client);
     }
 
     let asked = Instant::now();
-    let handed = ask_to_take_over(&mut client, &ours, purpose, cancelled)?;
+    let handed = ask_to_take_over(&mut client, &ours, selected.as_deref(), purpose, cancelled)?;
     let timeout = takeover_timeout();
     let until = Instant::now() + timeout;
     let until = purpose
@@ -277,14 +279,25 @@ impl std::error::Error for TakeoverRefusal {}
 fn ask_to_take_over(
     client: &mut DaemonClient,
     ours: &str,
+    selected: Option<&str>,
     purpose: Purpose,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<DaemonUpgradeResult, ConnectFailure> {
     let running = client.hello_result.build.clone();
     let program = facade_base::this_program().map_err(permanent)?;
+    // A pre-split daemon must order the offer before it can drain its runs. Give
+    // it a legacy install name for these same binaries. The next daemon publishes
+    // and reports the real Framework build when it starts.
+    let legacy_floor = selected
+        .filter(|build| {
+            !facade_base::is_framework_build(build) && facade_base::takes_over(build, &running)
+        })
+        .unwrap_or(&running);
+    let build =
+        facade_base::legacy_handover_build(ours, legacy_floor).unwrap_or_else(|| ours.to_owned());
     let upgrade = DaemonUpgradeArgs {
         program: program.display().to_string(),
-        build: ours.to_string(),
+        build,
         daemon_api_versions: takeover_versions(daemon::SUPPORTED_API_VERSIONS),
         keeper_api_versions: takeover_versions(keeper::SUPPORTED_API_VERSIONS),
     };

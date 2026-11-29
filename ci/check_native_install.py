@@ -35,7 +35,7 @@ REFUSALS = ('corrupted-bytes', 'wrong-digest', 'wrong-build')
 REFUSAL_STAGES = ('corrupted', 'wrong-digest', 'wrong-build')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 VERSION = r'[0-9]+\.[0-9]+\.[0-9]+'
-BUILD = VERSION + r'\+[0-9]+\.[0-9a-f]{40}'
+BUILD = VERSION + r'\+(?:framework\.)?[0-9]+\.[0-9a-f]{40}'
 
 
 def validate_inputs(archive, sidecar, fake, *, local=False):
@@ -69,7 +69,7 @@ def archive_metadata(archive, sidecar, *, local=False):
         if sorted(entry.name for entry in members) != sorted((*PROGRAMS, 'VERSION', 'LICENSE.txt')) or not all(entry.isfile() for entry in members):
             raise ValueError('unexpected native archive contents')
         marker = package.extractfile('VERSION').read().decode('ascii')
-        identity = f'(?:{BUILD}|{VERSION})' if local else BUILD
+        identity = rf'(?:{BUILD}|{VERSION}(?:\+framework\.dev)?)' if local else BUILD
         if not re.fullmatch(identity + r'\n', marker):
             raise ValueError('the package does not contain a valid build identity')
         digests = {}

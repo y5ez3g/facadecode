@@ -23,7 +23,7 @@ from check_native_install import ASSET, PROGRAMS, install_tree, installer_args, 
 from check_real_ssh_route import SSHD, machine, ssh_configs
 from evidence import digest, run_identity
 from native_framework import (
-    ROOT, SYSTEM_PATH, clean_native_scope, hash_file, interrupted, process_identity, query,
+    ROOT, SYSTEM_PATH, build_order, clean_native_scope, hash_file, interrupted, process_identity, query,
     source_identity, verify_native_cleanup, wait_for, write_receipt,
 )
 
@@ -301,8 +301,8 @@ def main():
         source = source_identity(run_identity(args.run_id, {}))
         lower = verified_archive(args.lower_archive, args.lower_manifest, args.fake_executable)
         higher = verified_archive(args.higher_archive, args.higher_manifest, args.fake_executable)
-        if tuple(map(int, higher["version"].split("."))) <= tuple(map(int, lower["version"].split("."))):
-            raise AcceptanceError("the incompatible fixture requires a higher numeric build")
+        if build_order(higher["build"]) <= build_order(lower["build"]):
+            raise AcceptanceError("the incompatible fixture requires a higher-ranked build")
         abi_digest = hash_file(ABI_PATCH)
         fake_digest = hash_file(args.fake_executable)
         installer_digest = hash_file(INSTALLER)

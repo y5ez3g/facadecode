@@ -101,7 +101,9 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 **Every program**
 - Build and version helpers include `build_id()`, `version()`, `VERSION`, `build_version(build)`,
   `version_of(build)`, `compare_builds(left, right)` and `takes_over(newer, running)`.
-  Compare the stable version, then the source commit time. Equal ranks keep the selected set.
+  Builds from the Framework version line carry `+framework.<time>.<hash>` or
+  `+framework.dev`. They sort after every pre-split build. Within each line, compare
+  the stable version and then the source commit time. Equal ranks keep the selected set.
   Call `take_test_build()` first in `main`.
   Tests can make a program play another build through a script or a file beside the program.
   `this_program()` locates the program. `install` and `point_launchers_at` carry the file named with
@@ -124,6 +126,11 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 - `programs::start_keeper()` selects the programs and commits one keeper candidate for a sleeping
   home. `programs::start_daemon(framework, attempt)` starts the selected daemon build and records
   each attempted image path in the supplied startup attempt.
+- A pre-split daemon can only rank the build names it already understands. To use its
+  normal takeover and drain, Shell offers the Framework pair under a name ranked after that
+  daemon's build. The replacement publishes its actual marked build after starting with the
+  keeper. A migrated Core launcher uses a name the archived extension can still order, and
+  executes the selected Framework pair.
 - `programs::mark_clean_takeover(framework)` records the departing daemon's build ID.
   `programs::take_clean_end(framework)` consumes the note and reports whether it removed it.
   On Windows, the keeper uses `programs::clean_takeover_published(framework)` to check for a

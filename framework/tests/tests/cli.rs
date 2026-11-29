@@ -686,7 +686,7 @@ fn status_on_an_empty_home_starts_nothing() {
 }
 
 fn assert_status_starts_nothing(home: &TestHome) {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = facade_base::build_id();
     let (out, err, code) = said(&home.run_facade(&["status"]));
     assert_eq!((err.as_str(), code), ("", Some(0)));
     assert!(
@@ -729,7 +729,7 @@ fn assert_status_shows_running(home: &TestHome) {
     let keeper = hello["keeper"]["pid"].as_i64().unwrap();
     let local = connect(home).call_ok("machine.list", json!({}))["machines"][0].clone();
     let name = local["name"].as_str().unwrap();
-    let version = env!("CARGO_PKG_VERSION");
+    let version = facade_base::build_id();
     let (out, err, code) = said(&home.run_facade(&["status"]));
     assert_eq!((err.as_str(), code), ("", Some(0)));
     assert_eq!(

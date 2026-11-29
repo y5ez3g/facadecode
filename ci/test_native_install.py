@@ -16,7 +16,7 @@ from check_native_install import (
     installer_args, verified_install, wrong_build,
 )
 from evidence import digest
-from native_framework import ROOT, SYSTEM_PATH, hash_file, source_identity
+from native_framework import ROOT, SYSTEM_PATH, build_order, hash_file, source_identity
 
 
 def installed_observation(source, archive_sha, sidecar_sha, build, programs, corrupt_sha, *, producer_checkout=ROOT):
@@ -138,13 +138,23 @@ class NativeInstallEvidence(unittest.TestCase):
             program[:6] = b'\x7fELF\x02\x01'
             program[18] = 62
 
-            build = f"0.1.6+1700000000.{'a' * 40}"
-            write_candidate(archive, sums, build + '\n', program)
-            self.assertEqual(archive_metadata(archive, sums)[0], build)
-            write_candidate(archive, sums, '0.1.6\n', program)
-            with self.assertRaisesRegex(ValueError, 'build identity'):
-                archive_metadata(archive, sums)
-            self.assertEqual(archive_metadata(archive, sums, local=True)[0], '0.1.6')
+            for build in (f"0.1.6+1700000000.{'a' * 40}", f"0.0.1+framework.1700000000.{'a' * 40}"):
+                write_candidate(archive, sums, build + '\n', program)
+                self.assertEqual(archive_metadata(archive, sums)[0], build)
+            for local_build in ('0.1.6', '0.0.1+framework.dev'):
+                write_candidate(archive, sums, local_build + '\n', program)
+                with self.assertRaisesRegex(ValueError, 'build identity'):
+                    archive_metadata(archive, sums)
+                self.assertEqual(archive_metadata(archive, sums, local=True)[0], local_build)
+
+    def test_packaged_upgrades_use_the_framework_version_line_before_the_number(self):
+        legacy = build_order('0.1.6+1795920106.28030b7d7')
+        current = build_order('0.0.1+framework.1.a')
+        self.assertGreater(current, legacy)
+        self.assertGreater(build_order('0.0.2+framework.dev'), current)
+        self.assertGreater(build_order('0.1.0+framework.dev'), legacy)
+        self.assertGreater(build_order('0.1.6+framework.1.b'), legacy)
+        self.assertEqual(build_order('0.0.1+framework.1.b'), current)
 
     @unittest.skipUnless(hasattr(os, 'uname') and os.uname()[:1] == ('Linux',), 'exercises the Linux package fixture')
     def test_wrong_build_pin_is_refused_before_home_selection(self):

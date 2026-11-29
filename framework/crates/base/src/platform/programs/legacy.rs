@@ -159,12 +159,21 @@ fn directory_exists(path: &Path) -> anyhow::Result<bool> {
 /// Older installers read the build name from the launcher. Keep the same selection layout so
 /// that starting a bundled Core cannot select an older build over a compatible Framework one.
 fn select_framework(previous: &Bin, bin: &Bin, build: &str) -> anyhow::Result<()> {
-    // An unstamped Framework build can have the same version as the original Core directory.
-    let selection = if build.contains('+') {
-        build.to_owned()
-    } else {
-        format!("{build}+framework")
-    };
+    // The archived extension's Core launcher reads this directory name to decide
+    // whether to reinstall its bundled Core. It needs a name in its own order.
+    let old = previous.current();
+    let selection = old
+        .as_deref()
+        .and_then(|old| crate::legacy_handover_build(build, old))
+        .or_else(|| crate::legacy_handover_build(build, "0.1.6"))
+        .unwrap_or_else(|| {
+            // An unstamped pre-split build can share the original Core's version.
+            if build.contains('+') {
+                build.to_owned()
+            } else {
+                format!("{build}+framework")
+            }
+        });
     let folder = previous.build(&selection)?;
     bin.validate_build(build)?;
     #[cfg(unix)]
