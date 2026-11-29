@@ -1726,19 +1726,52 @@ fn devin_prefers_the_run_relay_to_a_command_only_cursor_entry() {
 
 #[test]
 fn devin_skips_a_conflicting_import_with_other_servers_and_reports_the_source() {
-    for (source, key, label) in [
-        (".cursor/mcp.json", "cursor", "Cursor"),
-        (".mcp.json", "claude", "Claude"),
-        (".claude/settings.local.json", "claude", "Claude"),
+    let relay = "/legacy/core/bin/facade-mcp";
+    for (source, key, label, servers, entry) in [
+        (
+            ".cursor/mcp.json",
+            "cursor",
+            "Cursor",
+            "mcpServers",
+            json!({"command": relay}),
+        ),
+        (
+            ".mcp.json",
+            "claude",
+            "Claude",
+            "mcpServers",
+            json!({"command": relay}),
+        ),
+        (
+            ".claude/settings.local.json",
+            "claude",
+            "Claude",
+            "mcpServers",
+            json!({"command": relay}),
+        ),
+        (
+            "opencode.json",
+            "opencode",
+            "OpenCode",
+            "mcp",
+            json!({"type": "local", "command": [relay]}),
+        ),
+        (
+            ".zed/settings.json",
+            "zed",
+            "Zed",
+            "context_servers",
+            json!({"command": relay}),
+        ),
     ] {
         let root = scratch("devin-mixed-import");
         let cwd = root.join("project");
         let config = cwd.join(source);
-        let original = r#"{ "mcpServers": {
-            "facade": { "command": "/legacy/core/bin/facade-mcp" },
-            "other": { "command": "/other/echo" }
-        } }"#;
-        write(config.clone(), original);
+        let original = json!({servers: {
+            "facade": entry, "other": { "command": "/other/echo" }
+        }})
+        .to_string();
+        write(config.clone(), &original);
         write(cwd.join(".cursor/rules/example.mdc"), "A project rule");
         let result = launch_in(&cwd, "devin", &[], &[("HOME", cwd.to_str().unwrap())]);
         let (_, settings) = result
@@ -1758,13 +1791,139 @@ fn devin_skips_a_conflicting_import_with_other_servers_and_reports_the_source() 
         assert!(result.launch_notes.contains(note));
         assert!(note.contains(&format!("Devin skipped {label} imports")));
         assert!(note.contains(&format!("{config:?}")));
-        assert!(note.contains("/legacy/core/bin/facade-mcp"));
+        assert!(note.contains(relay));
         assert!(note.contains(&format!(
             "Other {label} MCP servers and rules are unavailable"
         )));
         assert!(note.contains("Update or remove that facade entry"));
         assert_eq!(std::fs::read_to_string(config).unwrap(), original);
     }
+}
+
+#[test]
+fn devin_checks_the_personal_project_server_before_the_shared_one() {
+    let root = scratch("devin-native-mcp-precedence");
+    let (home, project, folder) = (root.join("home"), root.join("project"), root.join("run"));
+    let cwd = project.join("child");
+    let relay = home.join(facade_base::programs::PROGRAMS[1]);
+    let shared = project.join(".devin/mcp_config.json");
+    let personal = project.join(".devin/mcp_config.local.json");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir(project.join(".jj")).unwrap();
+    write(
+        shared.clone(),
+        r#"{"mcpServers":{"facade":{"command":"/other/mcp"}}}"#,
+    );
+    write(relay.clone(), "");
+    let entry = json!({"mcpServers":{"facade":{"command": relay}}}).to_string();
+    write(personal.clone(), &entry);
+    let env = run_variables();
+    let start = || {
+        let server = Server {
+            program: relay.to_str().unwrap(),
+            ..test_server(&cwd, &folder, &env)
+        };
+        launch_with_server("devin", &[], server, &[("HOME", home.to_str().unwrap())])
+    };
+    let launch = start();
+    assert_eq!(launch.tools, Tools::Injected);
+    assert_eq!(launch.tools_config, Some(personal.clone()));
+    assert!(launch.launch_warnings.is_empty());
+    assert_eq!(std::fs::read_to_string(&personal).unwrap(), entry);
+
+    write(personal, r#"{"mcpServers":{"facade":{"disabled":true}}}"#);
+    match start().tools {
+        Tools::NotGiven(why) => {
+            assert!(why.contains("mcp_config.local.json"), "{why}");
+            assert!(why.contains("disables"), "{why}");
+        }
+        other => panic!("used a shadowed server beside an explicit disable: {other:?}"),
+    }
+}
+
+#[test]
+fn devin_rechecks_the_next_source_after_disabling_an_import() {
+    let root = scratch("devin-import-fallback");
+    let (home, cwd, folder) = (root.join("home"), root.join("project"), root.join("run"));
+    let user = root.join("config");
+    let relay = home.join(facade_base::programs::PROGRAMS[1]);
+    let cursor = cwd.join(".cursor/mcp.json");
+    let opencode = cwd.join("opencode.json");
+    let zed = cwd.join(".zed/settings.json");
+    write(relay.clone(), "");
+    write(
+        zed.clone(),
+        r#"{"context_servers":{"facade":{"command":"/other/mcp"}}}"#,
+    );
+    write(
+        opencode.clone(),
+        &json!({"mcp":{"facade":{"command":[relay]}}}).to_string(),
+    );
+    write(
+        cursor.clone(),
+        r#"{"mcpServers":{"facade":{"command":"/legacy/facade-mcp"}}}"#,
+    );
+    let env = run_variables();
+    let start = || {
+        let server = Server {
+            program: relay.to_str().unwrap(),
+            ..test_server(&cwd, &folder, &env)
+        };
+        launch_with_server(
+            "devin",
+            &[],
+            server,
+            &[
+                ("HOME", home.to_str().unwrap()),
+                ("XDG_CONFIG_HOME", user.to_str().unwrap()),
+                ("APPDATA", user.to_str().unwrap()),
+            ],
+        )
+    };
+    let launch = start();
+    assert_eq!(launch.tools, Tools::Injected);
+    assert_eq!(launch.tools_config, Some(opencode.clone()));
+    let [warning] = launch.launch_warnings.as_slice() else {
+        panic!("expected one warning, got {:?}", launch.launch_warnings);
+    };
+    assert!(warning.contains("skipped Cursor"), "{warning}");
+
+    let assert_conflict = |blocker: &str| {
+        let launch = start();
+        let Tools::NotGiven(reason) = launch.tools else {
+            panic!("expected a blocked relay, got {:?}", launch.tools);
+        };
+        assert!(
+            reason.contains("Devin still uses the Cursor import"),
+            "{reason}"
+        );
+        assert!(reason.contains(&format!("{cursor:?}")), "{reason}");
+        assert!(
+            reason.contains("Skipping this import would expose another conflict"),
+            "{reason}"
+        );
+        assert!(reason.contains(blocker), "{reason}");
+        assert!(
+            launch
+                .launch_notes
+                .iter()
+                .all(|note| !note.contains("skipped Cursor"))
+        );
+        assert!(
+            !launch
+                .files
+                .iter()
+                .any(|(file, _)| file.starts_with("devin-config/"))
+        );
+    };
+    std::fs::remove_file(opencode).unwrap();
+    assert_conflict(zed.to_str().unwrap());
+    std::fs::remove_file(zed).unwrap();
+    write(
+        user.join("devin/mcp_config.json"),
+        r#"{"mcpServers":{"facade":{"command":"/other/mcp"}}}"#,
+    );
+    assert_conflict("Devin's user MCP configuration");
 }
 
 /// Devin can use an imported relay from the current Facade installation.

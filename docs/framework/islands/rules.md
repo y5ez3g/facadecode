@@ -679,13 +679,16 @@ Qoder can fire `SessionStart` before a person trusts a new folder. The first pro
 session in that case. A single `facade-mcp` entry named `facade` in the project's `.mcp.json`
 provides the path for a startup diagnostic if the managed relay is never verified. Devin uses a private
 configuration root with the native `devin/mcp_config.json` path and an in-process local agent. Its
-other existing config entries are linked into that root. Devin loads a project's `.devin/` files
-and imported MCP entries ahead of that root. The private configuration skips a Cursor or Claude
-import that names a relay from another installation. The run reports the skipped import and its
-source file. An imported relay from the current installation can serve the run through Devin's
-child MCP host.
-A different server using the same name still prevents Facade Code Framework
-from giving the run its tools, and the daemon's log names the file. Devin 3000 keeps its sessions in
+other existing config entries are linked into that root. Devin looks for project configuration up to
+the nearest Git or Jujutsu root. The launch checks the effective project entry named `facade`,
+following Devin's precedence. When that entry is a Claude, Cursor, OpenCode or Zed import that points
+to another installation or Facade home, the private configuration skips that import for the run.
+Status names the source file and explains how to restore the import. An imported relay from the
+current installation can serve the run through Devin's child MCP host. When skipping an import would
+expose another conflict, the run keeps the original configuration and the diagnostic names the active
+source and the conflict that prevents skipping it. An effective different server or a disabled entry
+prevents Facade Code Framework from giving the run its tools, and the launch diagnostic names the
+source. Devin 3000 keeps its sessions in
 `devin/cli/sessions.db` under its data folder; the catalog reads it there, else `devin/sessions.db`. A child Facade Code Framework agent inherits the original
 configuration root. Oh My Pi takes a local plugin, a settings overlay for the managed tool approvals,
 and an extension that reports session and turn changes. The extension quiets successful connection

@@ -52,15 +52,20 @@ pub(super) fn agy_settings_file(environment: &BTreeMap<String, String>) -> Optio
     )
 }
 
-/// The files named `names` a CLI started in `cwd` reads as its project's, nearest first: in each
-/// folder from `cwd` up to the top of its repository, the folder that holds `.git`, and outside a
-/// repository in `cwd` alone.
-pub(super) fn project_files(cwd: &Path, names: &[&str]) -> Vec<PathBuf> {
+/// The folders from `cwd` to the nearest repository marker, or `cwd` alone outside a repository.
+pub(super) fn project_folders<'a>(
+    cwd: &'a Path,
+    markers: &[&str],
+) -> impl Iterator<Item = &'a Path> {
     let top = cwd
         .ancestors()
-        .position(|folder| folder.join(".git").exists());
-    cwd.ancestors()
-        .take(top.map_or(1, |top| top + 1))
+        .position(|folder| markers.iter().any(|marker| folder.join(marker).exists()));
+    cwd.ancestors().take(top.map_or(1, |top| top + 1))
+}
+
+/// The files named `names` in the project folders, nearest first.
+pub(super) fn project_files(cwd: &Path, names: &[&str]) -> Vec<PathBuf> {
+    project_folders(cwd, &[".git"])
         .flat_map(|folder| names.iter().map(move |name| folder.join(name)))
         .collect()
 }
