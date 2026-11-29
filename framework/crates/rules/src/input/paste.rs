@@ -476,6 +476,12 @@ fn matches_count(count: PasteCount, number: Option<usize>, text: &str) -> bool {
             n == text.chars().count() || n == text.encode_utf16().count()
         }
         (PasteCount::UnicodeScalars, Some(n)) => n == one_ending().chars().count(),
+        (PasteCount::TabExpandedScalars, Some(n)) => {
+            n == one_ending()
+                .chars()
+                .map(|c| if c == '\t' { 4 } else { 1 })
+                .sum::<usize>()
+        }
         (PasteCount::Utf16, Some(n)) => n == one_ending().encode_utf16().count(),
         (PasteCount::VisibleUtf16, Some(n)) => {
             let units = one_ending()
@@ -780,6 +786,26 @@ mod tests {
             Duration::from_millis(80 + 3 * 45)
         );
         assert_eq!(settle_time(rule("muse"), "a"), Duration::from_millis(250));
+    }
+
+    #[test]
+    fn muse_placeholder_counts_tabs_as_four_unicode_scalars() {
+        let muse = rule("muse");
+        let text = "first\tline\t🧪\r\nlast ";
+        let marker = "[Pasted Content 24 chars]";
+        assert!(shows_paste_placeholder(muse, marker, text));
+        assert!(shows_paste_placeholder(
+            muse,
+            &format!("📨{marker}"),
+            &format!("📨{text}"),
+        ));
+        for size in [18, 23, 25] {
+            assert!(!shows_paste_placeholder(
+                muse,
+                &format!("[Pasted Content {size} chars]"),
+                text,
+            ));
+        }
     }
 
     #[test]

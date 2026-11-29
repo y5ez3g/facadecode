@@ -411,6 +411,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - OpenCode's `[Pasted ~N lines]` counts the lines after trimming whitespace from both ends of the paste.
     Claude Code's `[Pasted text #N]` matches a paste with no line break.
     Antigravity's `[Pasted text #N M chars]` counts Unicode scalar values, including line breaks.
+    Muse Code's `[Pasted Content N chars]` counts Unicode scalar values after expanding each tab to
+    four spaces.
   - Antigravity's mode placeholders include
     `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)`.
 - **Never does:** decide when to type, write terminal input, read CLI reports, hooks or session files, or keep state between readings.
