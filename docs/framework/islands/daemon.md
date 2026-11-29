@@ -858,10 +858,12 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   under `framework/plugin-claims/`, and the starts and runs using those plugins; one session follower per running run.
 - **Keeps:** an agent has at most one run folder, and a folder name is never used again; a resume
   removes the earlier folders before it creates its own. Antigravity shares the workspace plugin
-  when its manifest, MCP entry and hook match. If the directory is vacant, preparation creates its
-  plugin there. If it holds a different Facade plugin, preparation places the current one in the run's
-  private folder and passes its dedicated root to Antigravity. Preparation removes that private plugin
-  on run exit. It removes a workspace plugin only after the last start or run using it ends, and only
+  when its manifest, MCP entry and hook match. A plugin recorded by this installation can keep its
+  prior version description as long as its other contents match. If the directory is vacant,
+  preparation creates its plugin there. If it holds a different Facade plugin, preparation places
+  the current one in the run's private folder and passes its dedicated root to Antigravity.
+  Preparation removes that private plugin on run exit. It removes a workspace plugin only after
+  the last start or run using it ends, and only
   when the ownership record and current files still match. Recovery uses the same ownership record.
   A run-owned workspace file has
   a private ownership record with its canonical workspace, relative path and content digest. Preparation

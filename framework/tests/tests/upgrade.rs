@@ -1870,6 +1870,10 @@ fn an_antigravity_run_keeps_its_plugin_through_a_takeover_and_the_next_start_pla
         "{}",
         version()
     );
+    let original = facade_rules::PLUGIN_MEMBERS
+        .iter()
+        .map(|name| (plugin.join(name), std::fs::read(plugin.join(name)).unwrap()))
+        .collect::<Vec<_>>();
     let listed = home
         .command(&program)
         .arg("list")
@@ -1897,6 +1901,16 @@ fn an_antigravity_run_keeps_its_plugin_through_a_takeover_and_the_next_start_pla
         version().contains(&format!("Facade Code Framework {old_version}")),
         "bea's run uses it still: {}",
         version()
+    );
+    for (file, bytes) in original {
+        assert_eq!(std::fs::read(&file).unwrap(), bytes, "{}", file.display());
+    }
+    assert!(
+        wait_until(LOADED_TIMEOUT, || home
+            .agent_from_watch("bea")
+            .is_some_and(|agent| agent["tools_state"] == "available")),
+        "{}",
+        home.screen("bea")
     );
     stop("bea");
     assert!(

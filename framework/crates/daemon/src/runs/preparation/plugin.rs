@@ -80,8 +80,8 @@ impl Plugins {
         }
     }
 
-    /// Uses an existing matching plugin as-is, or creates a missing one. A different plugin
-    /// stays in place and the caller gives this run its own Antigravity plugin.
+    /// Uses an existing compatible plugin as-is, or creates a missing one. A different
+    /// plugin stays in place and the caller gives this run its own Antigravity plugin.
     pub(super) fn hold(
         self: &Arc<Self>,
         cwd: &Path,
@@ -90,10 +90,12 @@ impl Plugins {
         let project = real_path(cwd).map_err(|error| format!("{}: {error}", cwd.display()))?;
         let folder = project.join(facade_rules::PLUGIN_FOLDER);
         let mut usage = self.usage.lock().unwrap();
+        let owned = read_claim(&self.claim_path(&project))
+            .is_some_and(|claim| claim.project == project && claim.matches(&folder));
 
         let created = match fs::symlink_metadata(&folder) {
             Ok(_) if !is_plain_folder(&folder) => return Ok(None),
-            Ok(_) if !matches_template(&folder, files) => {
+            Ok(_) if !matches_template(&folder, files, owned) => {
                 let manifest = folder.join("plugin.json");
                 if fs::symlink_metadata(&manifest).is_ok_and(|metadata| metadata.is_file())
                     && let Ok(bytes) = fs::read(manifest)
@@ -120,11 +122,8 @@ impl Plugins {
             }
             Err(error) => return Err(format!("{}: {error}", folder.display())),
         };
-        let owned = created
-            || read_claim(&self.claim_path(&project))
-                .is_some_and(|claim| claim.project == project && claim.matches(&folder));
         let action = if created { "Wrote" } else { "Reused" };
-        let upkeep = if owned {
+        let upkeep = if created || owned {
             " Facade removes its own plugin files when the last run using them ends."
         } else {
             " The existing files stay in the workspace after this run."
@@ -327,13 +326,32 @@ fn is_plain_folder(path: &Path) -> bool {
         && real_path(path).is_ok_and(|resolved| resolved == path)
 }
 
-fn matches_template(folder: &Path, files: &[(String, String)]) -> bool {
+fn matches_template(folder: &Path, files: &[(String, String)], owned: bool) -> bool {
     files.iter().all(|(name, text)| {
         let at = folder.join(name);
-        fs::symlink_metadata(&at)
-            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == text.len() as u64)
-            && fs::read(at).is_ok_and(|data| data == text.as_bytes())
+        // The stable launchers are shared by builds of this installation. A
+        // version change in our own manifest's description need not split users.
+        let allow_old_description = owned && name == "plugin.json";
+        fs::symlink_metadata(&at).is_ok_and(|metadata| {
+            metadata.is_file() && (allow_old_description || metadata.len() == text.len() as u64)
+        }) && fs::read(at).is_ok_and(|data| {
+            data == text.as_bytes()
+                || (allow_old_description && same_manifest_without_description(&data, text))
+        })
     })
+}
+
+fn same_manifest_without_description(before: &[u8], proposed: &str) -> bool {
+    type Manifest = serde_json::Map<String, serde_json::Value>;
+    let (Ok(mut before), Ok(mut proposed)) = (
+        serde_json::from_slice::<Manifest>(before),
+        serde_json::from_str::<Manifest>(proposed),
+    ) else {
+        return false;
+    };
+    before.remove("description").is_some()
+        && proposed.remove("description").is_some()
+        && before == proposed
 }
 
 fn make_plugin_folder(project: &Path, folder: &Path) -> io::Result<Option<usize>> {
@@ -418,6 +436,35 @@ mod tests {
         plugins.released("a2");
         assert!(!cwd.join(".agents").exists());
         assert_eq!(fs::read_dir(&plugins.claims).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn an_owned_plugin_with_an_old_description_keeps_serving_matching_launchers() {
+        let (home, cwd, plugins) = project("plugin-upgrade");
+        let mut before = template();
+        before
+            .iter_mut()
+            .find(|(name, _)| name == "plugin.json")
+            .unwrap()
+            .1 = r#"{"name":"facade","description":"Facade Code Framework 0.0.1"}"#.into();
+        let first = plugins.hold(&cwd, &before).unwrap().unwrap();
+        plugins.used("a1", &cwd);
+        drop(first);
+        let initial = stamps(&cwd, &before);
+
+        let recovered = Plugins::new(home.join("claims"));
+        recovered.used("a1", &cwd);
+        let changed = facade_rules::plugin_files("new/bin/facade-mcp", "current/bin/facade");
+        assert!(recovered.hold(&cwd, &changed).unwrap().is_none());
+
+        let next = recovered.hold(&cwd, &template()).unwrap().unwrap();
+        recovered.used("a2", &cwd);
+        drop(next);
+        recovered.released("a1");
+        assert!(stamps(&cwd, &before) == initial);
+        recovered.released("a2");
+        assert!(!cwd.join(facade_rules::PLUGIN_FOLDER).exists());
+        assert_eq!(fs::read_dir(&recovered.claims).unwrap().count(), 0);
     }
 
     #[test]
