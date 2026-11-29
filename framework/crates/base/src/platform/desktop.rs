@@ -59,6 +59,8 @@ pub enum CursorSample {
 pub struct CursorInput {
     #[cfg(target_os = "macos")]
     macos: Option<imp::CursorInput>,
+    #[cfg(all(target_os = "macos", debug_assertions, feature = "test-support"))]
+    replay: Option<std::cell::Cell<Option<CursorEvent>>>,
 }
 
 impl Default for CursorInput {
@@ -69,13 +71,29 @@ impl Default for CursorInput {
 
 impl CursorInput {
     pub fn new() -> Self {
+        #[cfg(all(target_os = "macos", debug_assertions, feature = "test-support"))]
+        if let Some(event) = imp::replay_wheel() {
+            return Self {
+                macos: None,
+                replay: Some(std::cell::Cell::new(Some(event))),
+            };
+        }
         Self {
             #[cfg(target_os = "macos")]
             macos: imp::CursorInput::new(),
+            #[cfg(all(target_os = "macos", debug_assertions, feature = "test-support"))]
+            replay: None,
         }
     }
 
     pub fn sample(&self) -> CursorSample {
+        #[cfg(all(target_os = "macos", debug_assertions, feature = "test-support"))]
+        if let Some(replay) = &self.replay {
+            return CursorSample::Observed {
+                events: replay.take().into_iter().collect(),
+                held: Arrows::default(),
+            };
+        }
         #[cfg(target_os = "macos")]
         if let Some(macos) = &self.macos {
             return macos.sample();
