@@ -100,7 +100,7 @@ jobs:
     name: Build and test
     needs: plan
     if: needs.plan.outputs.mode == 'prepare' && needs.plan.outputs.build == 'true'
-    # Its Windows jobs sign in to Azure to sign the packages' programs
+    # The Windows jobs sign in to Azure. The macOS jobs sign with Developer ID and notarize with Apple.
     permissions:
       contents: read
       id-token: write
@@ -108,8 +108,15 @@ jobs:
     with:
       ref: ${{ needs.plan.outputs.source }}
       sign: true
+      mac_sign: true
       framework_only: ${{ needs.plan.outputs.product == 'framework' }}
       package_only: ${{ needs.plan.outputs.package_only == 'true' }}
+    secrets:
+      APPLE_SIGNING_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_SIGNING_CERTIFICATE_P12_BASE64 }}
+      APPLE_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_SIGNING_CERTIFICATE_PASSWORD }}
+      APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+      APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
 
   release:
     name: GitHub Pre-release

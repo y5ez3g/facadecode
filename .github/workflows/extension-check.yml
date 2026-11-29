@@ -31,6 +31,10 @@ on:
         description: Sign the Windows packages' programs
         type: boolean
         default: false
+      mac_sign:
+        description: Sign and notarize the macOS Framework programs for release
+        type: boolean
+        default: false
       package_only:
         description: Build and verify the packages after full checks have passed for this source tree
         type: boolean
@@ -39,6 +43,17 @@ on:
         description: Build and verify standalone Framework archives
         type: boolean
         default: false
+    secrets:
+      APPLE_SIGNING_CERTIFICATE_P12_BASE64:
+        required: false
+      APPLE_SIGNING_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_NOTARY_KEY_P8_BASE64:
+        required: false
+      APPLE_NOTARY_KEY_ID:
+        required: false
+      APPLE_NOTARY_ISSUER_ID:
+        required: false
     outputs:
       package_attempt:
         description: The workflow attempt that recorded the Linux x64 native package
@@ -78,6 +93,7 @@ jobs:
       FACADE_PACKAGE_TARGET: ${{ matrix.target }}
       FACADE_RELEASE_PRODUCT: ${{ inputs.framework_only && 'framework' || 'extension' }}
       FACADE_SIGN: ${{ inputs.sign && startsWith(matrix.target, 'win32-') && '--sign' || '' }}
+      FACADE_MAC_SIGN: ${{ inputs.mac_sign && startsWith(matrix.target, 'darwin-') && 'true' || '' }}
       CARGO_INCREMENTAL: '0'
     defaults:
       run:
@@ -183,7 +199,25 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           allow-no-subscriptions: true
       - run: npm run package -- --target "$FACADE_PACKAGE_TARGET" $FACADE_SIGN
-        if: "!inputs.framework_only"
+        if: "!inputs.framework_only && !env.FACADE_MAC_SIGN"
+      - name: Build standalone Framework programs
+        if: inputs.framework_only
+        run: node scripts/framework.mjs
+      - name: Sign the macOS Framework programs
+        if: env.FACADE_MAC_SIGN
+        env:
+          APPLE_SIGNING_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_SIGNING_CERTIFICATE_P12_BASE64 }}
+          APPLE_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_SIGNING_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          receipt="$RUNNER_TEMP/facade-macos-signing.json"
+          if [[ "$FACADE_RELEASE_PRODUCT" == framework ]]; then
+            node scripts/sign-macos.mjs --bin-dir bin --receipt "$receipt"
+          else
+            node scripts/package.mjs --target "$FACADE_PACKAGE_TARGET" --sign-macos "$receipt"
+          fi
       - run: npm run test:package
         if: "!inputs.framework_only"
       - name: Pack framework from the native VSIX
@@ -191,9 +225,6 @@ jobs:
         run: |
           node ../framework/scripts/package-framework.mjs --target "$FACADE_PACKAGE_TARGET" \
             --vsix "build/vsix/facadecode-$FACADE_PACKAGE_TARGET-"*.vsix --out-dir build/framework
-      - name: Build standalone Framework programs
-        if: inputs.framework_only
-        run: node scripts/framework.mjs
       - name: Sign the standalone Windows programs
         if: inputs.framework_only && env.FACADE_SIGN
         run: |
@@ -337,7 +368,12 @@ jobs:
       - name: Record the tested native package digests
         id: native-package-evidence
         run: |
-          node scripts/native-package-evidence.mjs stamp build --product "$FACADE_RELEASE_PRODUCT" --target "$FACADE_PACKAGE_TARGET" $FACADE_SIGN
+          mac_signing=()
+          if [[ -n "$FACADE_MAC_SIGN" ]]; then
+            mac_signing=(--mac-signing "$RUNNER_TEMP/facade-macos-signing.json")
+          fi
+          node scripts/native-package-evidence.mjs stamp build --product "$FACADE_RELEASE_PRODUCT" \
+            --target "$FACADE_PACKAGE_TARGET" $FACADE_SIGN "${mac_signing[@]}"
           if [[ "$FACADE_PACKAGE_TARGET" == linux-x64 ]]; then
             echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           fi

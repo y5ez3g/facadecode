@@ -8,25 +8,34 @@
 // Facade Code Framework's programs go in every package (scripts/framework.mjs). Packaging checks the companion version
 // declared by the extension and its copy of the Framework protocol. `--sign`, which the release run gives a Windows
 // package, signs its programs (scripts/sign.mjs) and packages none that still has no trusted signature.
+// `--sign-macos <receipt>` signs and notarizes the macOS release pair (scripts/sign-macos.mjs).
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { parseArgs } from 'node:util';
 import { BIN, FRAMEWORK_BUILD_FILE, buildFramework, checkSources, frameworkTriple, executableBuild, parseFrameworkBuild, programProblems, zipModes } from './framework.mjs';
 import { filesOfZip, nativeProblems, packageTarget } from './native.mjs';
 import { createSigner, signFolder } from './sign.mjs';
+import { signMacFramework, takeMacSigningCredentials } from './sign-macos.mjs';
 
 const root = path.join(import.meta.dirname, '..');
 const vsce = path.join(root, 'node_modules', '@vscode', 'vsce', 'vsce');
 const out = path.join(root, 'build', 'vsix');
-const asked = process.argv.includes('--target') ? process.argv[process.argv.indexOf('--target') + 1] : process.argv.find(arg => arg.startsWith('--target='))?.slice('--target='.length);
+const { values } = parseArgs({ options: { target: { type: 'string' }, sign: { type: 'boolean' }, 'sign-macos': { type: 'string' } } });
 // Before anything is built: another target than this host's cannot be verified here
-const target = packageTarget(asked);
+const target = packageTarget(values.target);
 checkSources();
-if (process.argv.includes('--sign') && !target.startsWith('win32-')) {
-	throw new Error(`Only Windows packages are signed, not ${target}'s.`);
+if (values.sign && !target.startsWith('win32-')) {
+	throw new Error('Use --sign on a Windows target.');
 }
-const signer = process.argv.includes('--sign') ? createSigner() : undefined;
+const signer = values.sign ? createSigner() : undefined;
+const macSigningReceipt = values['sign-macos'];
+let macCredentials;
+if (macSigningReceipt !== undefined) {
+	assert.ok(target.startsWith('darwin-') && macSigningReceipt, '--sign-macos needs a macOS package and a receipt path.');
+	macCredentials = takeMacSigningCredentials();
+}
 
 execFileSync(process.execPath, [path.join(root, 'scripts', 'build.mjs'), '--production'], { stdio: 'inherit' });
 let build;
@@ -34,6 +43,9 @@ if (frameworkTriple()) {
 	build = buildFramework();
 	if (signer) {
 		signFolder(signer, BIN);
+	}
+	if (macCredentials) {
+		signMacFramework(BIN, macSigningReceipt, macCredentials);
 	}
 	const program = target.startsWith('win32-') ? 'facade.exe' : 'facade';
 	assert.equal(executableBuild(path.join(BIN, program)), build, 'The built executable reports a different BUILD');

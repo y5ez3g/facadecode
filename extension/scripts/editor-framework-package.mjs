@@ -40,7 +40,9 @@ export function readEditorFrameworkPackage(root, directory, digest) {
 			fs.mkdirSync(path.dirname(output), { recursive: true });
 			fs.copyFileSync(input, output);
 		}
-		const actual = captureNativePackage(snapshot, target, version, record.source, { frameworkVersion, signing: record.signing });
+		const actual = captureNativePackage(snapshot, target, version, record.source, {
+			frameworkVersion, signing: record.signing, macSigning: record.macSigning,
+		});
 		assert.deepEqual(actual, record, 'Native package files differ from the pinned evidence.');
 		const workspace = path.join(snapshot, vsix);
 		const { programs, marker } = verifyArchivePrograms(path.join(snapshot, archive), workspace, target, actual.build);

@@ -20,6 +20,7 @@ import { parseArgs } from 'node:util';
 import { frameworkArchive, frameworkInstallers, frameworkVersionFile } from '../../framework/scripts/package-framework.mjs';
 import { FRAMEWORK, compareFrameworkBuilds, declaredFrameworkVersion, parseFrameworkBuild, sourceBuild, withWorkspaceVersion, workspaceVersion } from './framework.mjs';
 import { signingRecord, validateSource, verifyArchivePrograms, verifyNativePackages, verifyVsixPrograms } from './native-package-evidence.mjs';
+import { verifyMacSigningRecord } from './sign-macos.mjs';
 import {
 	SUMS, checksumsText, compareVersions, fileFor, nativeTargets, parseChecksums, sha256, targetsFor, verifyVsix,
 } from './release-assets.mjs';
@@ -357,6 +358,7 @@ async function releaseRun(tag, inputDir, work, packageAttempt = process.env.GITH
 		source,
 		assets: candidateAssets(assets),
 		windowsSignatures: Object.fromEntries(packages.filter(record => record.signing).map(record => [record.target, record.signing])),
+		macosSignatures: Object.fromEntries(packages.filter(record => record.macSigning).map(record => [record.target, record.macSigning])),
 	};
 	const record = path.join(work, candidateFile);
 	const recordBytes = JSON.stringify(candidate, null, 2) + '\n';
@@ -387,11 +389,11 @@ async function releaseRun(tag, inputDir, work, packageAttempt = process.env.GITH
 		: `Facade Code Framework ${version} includes the Shell and its MCP relay.`;
 	const notes = `${heading}\n\n---\n\n` +
 		`Built and tested on native runners for every platform by ${runUrl}, from ${commit}. ` +
-		`Source, targets and Windows signing evidence are in ${candidateFile}. SHA-256 values for all assets are in ${SUMS}.\n\n${install}`;
+		`Source, targets and program signing evidence are in ${candidateFile}. SHA-256 values for all assets are in ${SUMS}.\n\n${install}`;
 	publishGithubRelease({ releaseSpec: release, assets, notes, latest: false, prerelease: true, work });
 }
 
-function verifyCandidate(release, build, assets, candidate) {
+function verifyCandidate(release, build, assets, candidate, requireMacSigning) {
 	const { tag, product, version, standalone, revision, tree } = release;
 	assert.equal(candidate?.schemaVersion, 1, 'Unsupported release candidate record');
 	assert.equal(candidate.tag, tag, 'Release candidate record names another version');
@@ -408,14 +410,22 @@ function verifyCandidate(release, build, assets, candidate) {
 		}
 	}
 	const windowsSignatures = {};
+	const macosSignatures = {};
+	const checkMacSigning = requireMacSigning || candidate.macosSignatures !== undefined;
 	for (const target of nativeTargets) {
 		const vsix = product === 'extension' ? byName.get(fileFor(version, target)).path : undefined;
 		const programs = standalone
 			? verifyArchivePrograms(byName.get(frameworkArchive(target)).path, vsix, target, build).programs
 			: verifyVsixPrograms(vsix, target, build);
 		if (target.startsWith('win32-')) windowsSignatures[target] = signingRecord(programs);
+		if (checkMacSigning && target.startsWith('darwin-')) {
+			macosSignatures[target] = verifyMacSigningRecord(candidate.macosSignatures?.[target], programs);
+		}
 	}
 	assert.deepStrictEqual(candidate.windowsSignatures, windowsSignatures, `${tag} signing evidence differs from the packaged programs`);
+	if (checkMacSigning) {
+		assert.deepStrictEqual(candidate.macosSignatures, macosSignatures, `${tag} macOS signing evidence differs from the packaged programs`);
+	}
 }
 
 export function verifyReleaseBuild(tag, marker) {
@@ -431,7 +441,9 @@ export function verifyReleaseBuild(tag, marker) {
 	return build;
 }
 
-function verifyRelease(tag, work, { prepare = false, requireCandidate = false, archiveDir, manifestDigest } = {}) {
+function verifyRelease(tag, work, {
+	prepare = false, requireCandidate = false, requireMacSigning = prepare || requireCandidate, archiveDir, manifestDigest,
+} = {}) {
 	const spec = taggedRelease(tag);
 	const { version, product, standalone, frameworkVersion, declaredFramework } = spec;
 	const release = archiveDir
@@ -459,7 +471,7 @@ function verifyRelease(tag, work, { prepare = false, requireCandidate = false, a
 		const digests = parseChecksums(fs.readFileSync(sums, 'utf8'));
 		assert.deepStrictEqual([...digests.keys()].sort(), assets.map(asset => asset.file).sort(), `${tag} has an unexpected ${SUMS} file set`);
 		candidate = JSON.parse(fs.readFileSync(path.join(work, candidateFile), 'utf8'));
-		verifyCandidate(spec, build, assets, candidate);
+		verifyCandidate(spec, build, assets, candidate, requireMacSigning || product === 'framework' || declaredFramework !== undefined);
 	} else if (build && build !== version) {
 		for (const target of nativeTargets) {
 			const vsix = assets.find(asset => asset.target === target);
@@ -488,8 +500,9 @@ function verifyRun(args, work) {
 	assert.ok(!prepare, 'Native evidence replay cannot prepare a draft');
 	assert.ok(evidenceDir, 'Supply the native test evidence directory');
 	const evidence = readNativeTestEvidence(evidenceDir, evidenceDigest);
+	// Archived pre-split Extension candidates can carry Windows signing evidence alone.
 	const { spec, build, assets, candidate } = verifyRelease(tag, work, {
-		archiveDir, manifestDigest: evidence.manifestSha256, requireCandidate: true,
+		archiveDir, manifestDigest: evidence.manifestSha256, requireCandidate: true, requireMacSigning: false,
 	});
 	assert.equal(spec.product, 'extension', 'Editor native evidence requires an Extension tag');
 	assert.ok(Array.isArray(evidence.targets), 'Missing native test targets');
@@ -498,7 +511,8 @@ function verifyRun(args, work) {
 	const inputDir = path.join(evidenceDir, 'packages');
 	const evidenceDigests = new Map((targets ?? evidence.targets).map(({ target, packageEvidenceSha256 }) => [target, packageEvidenceSha256]));
 	const packages = verifyNativePackages(inputDir, spec.version, candidate.source, {
-		frameworkVersion: spec.declaredFramework, requireSigning: true, evidenceDigests,
+		frameworkVersion: spec.declaredFramework, requireSigning: true,
+		requireMacSigning: candidate.macosSignatures !== undefined, evidenceDigests,
 	});
 	const { artifacts, archives } = nativeReleaseAssets(inputDir, spec, build, packages);
 	const releaseDigests = new Map(assets.map(asset => [asset.file, asset.sha256]));
@@ -519,6 +533,7 @@ function verifyRun(args, work) {
 		evidenceSha256: evidenceDigest,
 		assets: candidate.assets,
 		windowsSignatures: candidate.windowsSignatures,
+		macosSignatures: candidate.macosSignatures,
 		targets,
 	}));
 }

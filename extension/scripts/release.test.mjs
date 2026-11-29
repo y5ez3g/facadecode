@@ -15,8 +15,60 @@ import {
 import { publishMirror, pruneMirror } from './release-mirror.mjs';
 import { nativeTargets } from './release-assets.mjs';
 import { captureNativePackage, evidenceFile, verifyNativePackages } from './native-package-evidence.mjs';
+import { acceptedNotarization, takeMacSigningCredentials } from './sign-macos.mjs';
 
 const catalog = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../archive/catalog.json'), 'utf8'));
+const macSigningFixture = {
+	APPLE_SIGNING_CERTIFICATE_P12_BASE64: Buffer.from('fixture pkcs12').toString('base64'),
+	APPLE_SIGNING_CERTIFICATE_PASSWORD: 'fixture password',
+	APPLE_NOTARY_KEY_P8_BASE64: Buffer.from('-----BEGIN PRIVATE KEY-----\nfixture\n').toString('base64'),
+	APPLE_NOTARY_KEY_ID: 'TESTKEY123',
+	APPLE_NOTARY_ISSUER_ID: '660ae410-e4ea-43df-aeb3-81a52dd9db55',
+};
+
+test('macOS release preflight names missing credentials and keeps provided secrets out of child environments', () => {
+	const keys = Object.keys(macSigningFixture);
+	assert.throws(() => takeMacSigningCredentials({}), error => keys.every(key => error.message.includes(key)));
+	const env = { ...macSigningFixture, PATH: 'fixture path' };
+	const inputs = takeMacSigningCredentials(env);
+	assert.equal(inputs.issuer, macSigningFixture.APPLE_NOTARY_ISSUER_ID);
+	assert.equal(inputs.certificate.toString(), 'fixture pkcs12');
+	assert.deepStrictEqual(env, { PATH: 'fixture path' });
+});
+
+test('malformed Apple credentials are omitted from signed package diagnostics', t => {
+	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'facade-invalid-apple-credentials-'));
+	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+	const receipt = path.join(directory, 'receipt.json');
+	const entries = [['sign-macos.mjs', '--bin-dir', directory, '--receipt', receipt]];
+	if (process.platform === 'darwin') {
+		entries.push(['package.mjs', '--target', `darwin-${process.arch}`, '--sign-macos', receipt]);
+	}
+	for (const [script, ...args] of entries) {
+		for (const field of ['APPLE_NOTARY_KEY_ID', 'APPLE_NOTARY_ISSUER_ID']) {
+			const invalid = `malformed fixture ${field.toLowerCase()}`;
+			const result = spawnSync(process.execPath, [path.join(import.meta.dirname, script), ...args], {
+				cwd: path.join(import.meta.dirname, '..'),
+				env: { ...macSigningFixture, [field]: invalid },
+				encoding: 'utf8',
+			});
+			assert.equal(result.status, 1);
+			assert.ok(result.stderr.includes(`${field} is invalid.`));
+			assert.ok(!`${result.stdout}${result.stderr}`.includes(invalid), `${script} exposed the ${field} fixture value`);
+			assert.ok(!fs.existsSync(receipt));
+		}
+	}
+});
+
+test('macOS release accepts only a completed Apple notarization submission', () => {
+	const id = '660ae410-e4ea-43df-aeb3-81a52dd9db55';
+	assert.deepStrictEqual(acceptedNotarization(JSON.stringify({ id, status: 'Accepted' })), { id, status: 'Accepted' });
+	for (const status of ['Invalid', 'Rejected', 'In Progress']) {
+		assert.throws(() => acceptedNotarization(JSON.stringify({ id, status })), /Apple did not accept/);
+	}
+	assert.throws(() => acceptedNotarization('{'), /valid JSON receipt/);
+	assert.throws(() => acceptedNotarization('{"status":"Accepted"}'), /submission ID/);
+});
 
 test('the published BUILD marker is committed by the release tag', t => {
 	const git = fs.mkdtempSync(path.join(os.tmpdir(), 'facade-release-tag-'));
@@ -277,6 +329,13 @@ function writeNativePackages(directory, version, build, source, {
 				programs: Object.fromEntries(programs.map(([name, bytes]) => [name, sha256(bytes)])),
 			};
 		}
+		if (mockSigning && target.startsWith('darwin-')) {
+			evidence.macSigning = {
+				method: 'macos-developer-id-notarization', team: 'ZTFPV7DVHN',
+				notarization: { id: '660ae410-e4ea-43df-aeb3-81a52dd9db55', status: 'Accepted', archiveSha256: sha256('fixture image') },
+				programs: Object.fromEntries(programs.map(([name, bytes]) => [name, sha256(bytes)])),
+			};
+		}
 		fs.writeFileSync(path.join(root, evidenceFile), JSON.stringify(evidence));
 	}
 	return targets;
@@ -290,7 +349,7 @@ test('the candidate verifier requires every native target and the tested bytes f
 	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
 	const targets = writeNativePackages(directory, version, build, source);
 	assert.deepStrictEqual(verifyNativePackages(directory, version, source).map(record => [record.target, record.build]), targets.map(target => [target, build]));
-	assert.throws(() => verifyNativePackages(directory, version, source, { requireSigning: true }), /missing trusted signing evidence/);
+	assert.throws(() => verifyNativePackages(directory, version, source, { requireSigning: true }), /darwin-x64 is missing macOS signature and notarization evidence/);
 	assert.throws(() => verifyNativePackages(directory, version, { ...source, tree: 'c'.repeat(40) }), /stale candidate/);
 	assert.throws(() => verifyNativePackages(directory, version, { ...source, attempt: '2' }), /stale candidate/);
 
@@ -433,6 +492,9 @@ test('each product prepares, mirrors and promotes only its own verified assets',
 		const attached = JSON.parse(fs.readFileSync(path.join(fixture.release, 'release-candidate.json'), 'utf8'));
 		assert.equal(attached.tag, fixture.tag);
 		assert.deepStrictEqual(attached.source, fixture.source);
+		assert.deepStrictEqual(Object.keys(attached.windowsSignatures).sort(), ['win32-arm64', 'win32-x64']);
+		assert.deepStrictEqual(Object.keys(attached.macosSignatures).sort(), ['darwin-arm64', 'darwin-x64']);
+		assert.ok(Object.values(attached.macosSignatures).every(record => record.notarization.status === 'Accepted'));
 		assert.equal(fixture.state().prerelease, true);
 		assert.equal(fixture.state().draft, false);
 		assert.equal(fixture.latest(), 'extension/' + fixture.oldVersion);
@@ -556,7 +618,8 @@ test('read-only release replay binds every native install and editor result to t
 	assert.deepStrictEqual(JSON.parse(consulted.stdout), {
 		schemaVersion: 1, kind: 'release-evidence-replay', tag: fixture.tag, source: fixture.source,
 		candidateSha256: sha256(candidateBytes), manifestSha256: replay.evidence.manifestSha256, evidenceSha256: replay.digest,
-		assets: candidate.assets, windowsSignatures: candidate.windowsSignatures, targets: replay.evidence.targets,
+		assets: candidate.assets, windowsSignatures: candidate.windowsSignatures, macosSignatures: candidate.macosSignatures,
+		targets: replay.evidence.targets,
 	});
 	const readLog = fixture.log();
 	const archived = replay.verify(replay.digest, ['--release-dir', fixture.release]);
@@ -571,7 +634,25 @@ test('read-only release replay binds every native install and editor result to t
 test('read-only release replay retains the legacy receipt for packages with the earlier supervisor', t => {
 	const fixture = disposableRelease(t, { legacy: true });
 	checkExit(fixture.prepare(), 0);
-	checkExit(nativeReplay(fixture, 'legacy').verify(), 0);
+	const candidateFile = path.join(fixture.release, 'release-candidate.json');
+	const candidate = JSON.parse(fs.readFileSync(candidateFile, 'utf8'));
+	delete candidate.macosSignatures;
+	const candidateBytes = JSON.stringify(candidate, null, 2) + '\n';
+	fs.writeFileSync(candidateFile, candidateBytes);
+	const sumsFile = path.join(fixture.release, SUMS);
+	const sums = parseChecksums(fs.readFileSync(sumsFile, 'utf8'));
+	sums.set(path.basename(candidateFile), sha256(candidateBytes));
+	fs.writeFileSync(sumsFile, checksumsText([...sums].map(([file, sha256]) => ({ file, sha256 }))));
+	for (const target of nativeTargets.filter(target => target.startsWith('darwin-'))) {
+		const file = path.join(fixture.inputs, 'extension-' + target, evidenceFile);
+		const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+		delete record.macSigning;
+		fs.writeFileSync(file, JSON.stringify(record));
+	}
+	const result = nativeReplay(fixture, 'legacy').verify();
+	checkExit(result, 0);
+	assert.deepStrictEqual(JSON.parse(result.stdout).windowsSignatures, candidate.windowsSignatures);
+	checkExit(fixture.command('verify', ['--prepare']), 1, /Missing Developer ID signing evidence/);
 });
 
 test('split Extension replay binds the native install to retained packages and tagged installers', t => {
@@ -681,21 +762,31 @@ test('read-only release replay refuses missing or conflicting native artifacts a
 test('release preparation refuses invalid native inputs before writing the GitHub draft', t => {
 	const fixture = disposableRelease(t);
 	const win = path.join(fixture.inputs, 'extension-win32-x64', evidenceFile);
+	const mac = path.join(fixture.inputs, 'extension-darwin-arm64', evidenceFile);
 	const linux = path.join(fixture.inputs, 'extension-linux-x64');
 	const linuxArchive = path.join(linux, 'framework', frameworkArchive('linux-x64'));
 	const linuxVsix = path.join(linux, 'vsix', fileFor(fixture.version, 'linux-x64'));
-	const inspectWin = action => {
-		const record = JSON.parse(fs.readFileSync(win, 'utf8'));
+	const changedRecord = (file, action) => {
+		const record = JSON.parse(fs.readFileSync(file, 'utf8'));
 		action(record);
 		return JSON.stringify(record);
 	};
-	withArtifactChange(win, inspectWin(record => { delete record.signing; }), () => {
+	withArtifactChange(win, changedRecord(win, record => { delete record.signing; }), () => {
 		checkExit(fixture.prepare(), 1, /win32-x64 is missing trusted signing evidence/);
 	});
-	withArtifactChange(win, inspectWin(record => { record.signing.programs['facade.exe'] = '0'.repeat(64); }), () => {
+	withArtifactChange(win, changedRecord(win, record => { record.signing.programs['facade.exe'] = '0'.repeat(64); }), () => {
 		checkExit(fixture.prepare(), 1, /signing evidence differs from the packaged programs/);
 	});
-	withArtifactChange(win, inspectWin(record => { record.source.attempt = '2'; }), () => {
+	withArtifactChange(mac, changedRecord(mac, record => { delete record.macSigning; }), () => {
+		checkExit(fixture.prepare(), 1, /darwin-arm64 is missing macOS signature and notarization evidence/);
+	});
+	withArtifactChange(mac, changedRecord(mac, record => { record.macSigning.notarization.status = 'Invalid'; }), () => {
+		checkExit(fixture.prepare(), 1, /Missing accepted Apple notarization evidence/);
+	});
+	withArtifactChange(mac, changedRecord(mac, record => { record.macSigning.programs.facade = '0'.repeat(64); }), () => {
+		checkExit(fixture.prepare(), 1, /Mac signing evidence differs from the packaged programs/);
+	});
+	withArtifactChange(win, changedRecord(win, record => { record.source.attempt = '2'; }), () => {
 		checkExit(fixture.prepare(), 1, /stale candidate source or run attempt/);
 	});
 	withArtifactChange(linuxArchive, 'corrupt archive', () => {
@@ -741,6 +832,7 @@ test('release promotion checks the accepted source and bytes before switching st
 	const candidate = JSON.parse(fs.readFileSync(sourceRecord, 'utf8'));
 	assert.deepStrictEqual(candidate.source, fixture.source);
 	assert.deepStrictEqual(Object.keys(candidate.windowsSignatures).sort(), ['win32-arm64', 'win32-x64']);
+	assert.deepStrictEqual(Object.keys(candidate.macosSignatures).sort(), ['darwin-arm64', 'darwin-x64']);
 	for (const [target, signing] of Object.entries(candidate.windowsSignatures)) {
 		const packageFile = fileFor(fixture.version, target);
 		assert.deepStrictEqual(candidate.assets.find(asset => asset.target === target), {

@@ -344,7 +344,11 @@ checks apply only to Unix. A release signs the Windows packages' programs with t
 in `bin/` that has no trusted signature - ConPTY's come signed by Microsoft - and packages none that still has none.
 Unsigned, the 0.1.6 `facade.exe` was quarantined by Microsoft Defender as `Trojan:Win32/Bearfoos.A!ml`, which ended the
 running Facade Code Framework and every agent with it, and Smart App Control refuses an unsigned program outright. Pull request checks
-package them unsigned. Third-party notices name the Facade Code Framework's ConPTY, Microsoft.Windows.Console.ConPTY 1.25.260303002, as
+package them unsigned. macOS release jobs sign both Framework programs with Developer ID Application from team
+`ZTFPV7DVHN`, using a secure timestamp and Hardened Runtime. They sign and notarize a disk image containing that pair,
+staple its ticket and assess the image with Gatekeeper. The VSIX and the standalone archive carry the same signed,
+notarized program bytes. The notarization ticket for a standalone executable is available to Gatekeeper online.
+Third-party notices name the Facade Code Framework's ConPTY, Microsoft.Windows.Console.ConPTY 1.25.260303002, as
 required by Facade Code Framework. Release candidates target darwin-x64, darwin-arm64, linux-x64, linux-arm64, win32-x64 and
 win32-arm64, together with the window component. Publication requires each platform's build and verification evidence
 from the release run. The version advances when preparing a release; already published versions retain their original
@@ -374,8 +378,15 @@ test result for an exact checked-out tree. Otherwise the Extension prepare also 
 
 The Windows jobs sign in `extension-signing`, the environment Azure trusts with the signing identity. Its variables
 `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` name that identity. They verify the embedded timestamped signatures on the programs
-they package. Both prepares record the tag commit and tree, workflow run and native package attempt, accepted artifact
-digests and signature evidence in `release-candidate.json`. Both attach `SHA256SUMS`. Prepare checks the complete attached
+they package. macOS prepare requires the GitHub secrets `APPLE_SIGNING_CERTIFICATE_P12_BASE64`,
+`APPLE_SIGNING_CERTIFICATE_PASSWORD`, `APPLE_NOTARY_KEY_P8_BASE64`, `APPLE_NOTARY_KEY_ID` and
+`APPLE_NOTARY_ISSUER_ID`. The two encoded files are the Developer ID Application identity with its private key
+and the App Store Connect team API key. Missing credentials fail signed packaging. Development and ordinary pull
+request checks build unsigned macOS packages. The macOS jobs check the expected Developer ID signature and online
+notarization on the programs extracted from the native package.
+
+Both prepares record the tag commit and tree, workflow run and native package attempt, accepted artifact digests,
+Windows signature checks and macOS notarization in `release-candidate.json`. Both attach `SHA256SUMS`. Prepare checks the complete attached
 file set, downloads it, verifies the digests, and then opens the draft as a Pre-release. A retry verifies a complete
 candidate or uses the accepted attempt's original signed bytes.
 

@@ -11,6 +11,7 @@ import { FRAMEWORK, FRAMEWORK_BUILD_FILE, declaredFrameworkVersion, parseFramewo
 import { filesOfZip, packageTarget } from './native.mjs';
 import { fileFor, nativeTargets, parseChecksums, sha256, targetsFor, verifyVsix } from './release-assets.mjs';
 import { verifyTimestampedSignatures } from './sign.mjs';
+import { verifyMacBinaries, verifyMacSigningRecord } from './sign-macos.mjs';
 
 export const evidenceFile = 'native-package-evidence.json';
 
@@ -75,16 +76,16 @@ export function verifyVsixPrograms(vsix, target, build) {
 	});
 }
 
-function verifyPackagedSignatures(programs) {
+function verifyPackagedSignatures(programs, verify) {
 	const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'facade-signature-check-'));
 	try {
 		const files = programs.map(([name, bytes]) => {
 			const file = path.join(stage, name);
 			fs.mkdirSync(path.dirname(file), { recursive: true });
-			fs.writeFileSync(file, bytes);
+			fs.writeFileSync(file, bytes, { mode: 0o755 });
 			return file;
 		});
-		verifyTimestampedSignatures(files);
+		verify(files);
 	} finally {
 		fs.rmSync(stage, { recursive: true, force: true });
 	}
@@ -98,7 +99,7 @@ export function signingRecord(programs) {
 }
 
 export function captureNativePackage(directory, target, version, source, {
-	product = 'extension', frameworkVersion, signing, verifySignatures = false,
+	product = 'extension', frameworkVersion, signing, macSigning, verifySignatures = false, verifyMacSignatures = false,
 } = {}) {
 	validateSource(source);
 	assert.ok(platforms(product, version).includes(target), 'Unexpected package target ' + target);
@@ -140,16 +141,24 @@ export function captureNativePackage(directory, target, version, source, {
 		record.signing = signingRecord(programs);
 		if (verifySignatures) {
 			packageTarget(target);
-			verifyPackagedSignatures(programs);
+			verifyPackagedSignatures(programs, verifyTimestampedSignatures);
 		} else {
 			assert.deepStrictEqual(signing, record.signing, target + ' signing evidence differs from the packaged programs');
+		}
+	}
+	if (macSigning !== undefined || verifyMacSignatures) {
+		assert.ok(target.startsWith('darwin-'), 'Unexpected macOS signing evidence for ' + target);
+		record.macSigning = verifyMacSigningRecord(macSigning, programs);
+		if (verifyMacSignatures) {
+			packageTarget(target);
+			verifyPackagedSignatures(programs, verifyMacBinaries);
 		}
 	}
 	return record;
 }
 
 export function verifyNativePackages(directory, version, source, {
-	product = 'extension', frameworkVersion, requireSigning = false, evidenceDigests,
+	product = 'extension', frameworkVersion, requireSigning = false, requireMacSigning = requireSigning, evidenceDigests,
 } = {}) {
 	validateSource(source);
 	const targets = platforms(product, version);
@@ -171,7 +180,12 @@ export function verifyNativePackages(directory, version, source, {
 		if (requireSigning && target.startsWith('win32-')) {
 			assert.ok(record.signing, target + ' is missing trusted signing evidence');
 		}
-		const current = captureNativePackage(root, target, version, source, { product, frameworkVersion, signing: record.signing });
+		if (requireMacSigning && target.startsWith('darwin-')) {
+			assert.ok(record.macSigning, target + ' is missing macOS signature and notarization evidence');
+		}
+		const current = captureNativePackage(root, target, version, source, {
+			product, frameworkVersion, signing: record.signing, macSigning: record.macSigning,
+		});
 		assert.deepStrictEqual(record, current, target + ' package bytes differ from the tested files');
 		return current;
 	});
@@ -187,6 +201,7 @@ function main(args) {
 			target: { type: 'string' }, product: { type: 'string', default: 'extension' }, version: { type: 'string' }, revision: { type: 'string' },
 			tree: { type: 'string' }, run: { type: 'string' }, attempt: { type: 'string' },
 			sign: { type: 'boolean' },
+			'mac-signing': { type: 'string' },
 		}
 	});
 	const [mode, directory] = positionals;
@@ -199,7 +214,11 @@ function main(args) {
 		const version = manifest?.version ?? workspaceVersion(fs.readFileSync(path.join(FRAMEWORK, 'Cargo.toml'), 'utf8'));
 		const source = { revision: head('HEAD'), tree: head('HEAD^{tree}'),
 			run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT };
-		const record = captureNativePackage(directory, values.target, version, source, { product, frameworkVersion, verifySignatures: values.sign });
+		const macReceipt = values['mac-signing'];
+		const macSigning = macReceipt === undefined ? undefined : JSON.parse(fs.readFileSync(macReceipt, 'utf8'));
+		const record = captureNativePackage(directory, values.target, version, source, {
+			product, frameworkVersion, verifySignatures: values.sign, macSigning, verifyMacSignatures: macReceipt !== undefined,
+		});
 		assert.equal(record.build, sourceBuild(frameworkVersion ?? version), 'Native package BUILD differs from its source commit');
 		fs.writeFileSync(path.join(directory, evidenceFile), JSON.stringify(record, null, 2) + '\n');
 		console.log('Recorded native package evidence for ' + values.target + ' on ' + source.tree);
