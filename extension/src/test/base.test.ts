@@ -412,28 +412,39 @@ suite('Base: a lock windows take turns at', () => {
 		this.timeout(10_000);
 		const file = path.join(temp.dir, '.claude.json');
 		const lock = `${file}.lock`;
-		// The folder form has the same release/report race. Keep the half-second hold and assert against the release boundary,
-		// not the later stdout report, just as for a file lock above.
-		const claude = spawn(process.execPath, ['-e', `const fs = require('fs'); fs.mkdirSync(${JSON.stringify(lock)}); console.log('took', Date.now()); setTimeout(() => { const letGo = Date.now(); fs.rmdirSync(${JSON.stringify(lock)}); setTimeout(() => console.log('let go', letGo), 50); }, 500);`], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+		const releasing = `${lock}.releasing`;
+		// The holder records the release immediately before rmdir. Its successful removal and
+		// the contender's exclusive file at the same path establish the order.
+		const claude = spawn(process.execPath, ['-e', `
+			const fs = require('fs');
+			fs.mkdirSync(${JSON.stringify(lock)});
+			console.log('took');
+			setTimeout(() => {
+				fs.writeFileSync(${JSON.stringify(releasing)}, '', { flag: 'wx' });
+				fs.rmdirSync(${JSON.stringify(lock)});
+				setTimeout(() => console.log('let go'), 50);
+			}, 500);
+		`], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
 		let said = '';
 		claude.stdout.on('data', (chunk: Buffer) => said += chunk.toString('utf8'));
 		const closed = once(claude, 'close');
 		while (!said.includes('took')) {
 			await new Promise(resolve => setTimeout(resolve, 10));
 		}
-		const heldAt = withFileLock(file, () => Date.now());
+		const held = withFileLock(file, () => ({
+			releaseStarted: fs.existsSync(releasing),
+			mine: fs.readFileSync(lock, 'utf8').startsWith(`${process.pid} `),
+		}));
 		const [code] = await closed;
 		assert.strictEqual(code, 0);
-		const released = /let go (\d+)/.exec(said);
-		assert.ok(released, 'Expected the lock holder to report its release time');
-		const letGo = Number(released[1]);
+		assert.ok(said.includes('let go'), 'Expected the lock holder to report removing its directory');
 		// One a Claude Code killed as it saved left behind, untouched since.
 		fs.mkdirSync(lock);
 		const longAgo = new Date(Date.now() - 20_000);
 		fs.utimesSync(lock, longAgo, longAgo);
 		const leftBehind = withFileLock(file, () => 'took');
 
-		assert.deepStrictEqual({ afterItLetGo: heldAt >= letGo, leftBehind, left: fs.existsSync(lock) }, { afterItLetGo: true, leftBehind: 'took', left: false });
+		assert.deepStrictEqual({ ...held, leftBehind, left: fs.existsSync(lock) }, { releaseStarted: true, mine: true, leftBehind: 'took', left: false });
 	});
 
 	test('a lock goes only by its holder: one that is another\'s by the time it lets go - its own broken as stale, and taken since - stays', () => {
