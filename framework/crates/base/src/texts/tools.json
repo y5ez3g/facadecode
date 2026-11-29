@@ -7,7 +7,7 @@
       "idempotentHint": false,
       "openWorldHint": false
     },
-    "description": "Start a coding CLI as a managed agent in a terminal Facade holds; prompt is your first message to it.\nReturns at launch: data.id is its address and data.folder where it runs. Readiness and the prompt's delivery are not confirmed yet; if the prompt cannot be delivered, a notice tells you. A reply comes to you as a message; a Guest reads it with read_messages.",
+    "description": "Start a coding CLI as a managed agent in a terminal Facade Code Framework holds; prompt is your first message to it.\nReturns at launch: data.id is its address and data.folder where it runs. Readiness and the prompt's delivery are not confirmed yet; if the prompt cannot be delivered, a notice tells you. A reply comes to you as a message; a Guest reads it with read_messages.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -29,7 +29,7 @@
         "worktree": {
           "type": "string",
           "minLength": 1,
-          "description": "Name of a new branch: Facade creates it at the folder's HEAD in a new worktree beside the checkout and starts the agent there. An existing branch is refused."
+          "description": "Name of a new branch: Facade Code Framework creates it at the folder's HEAD in a new worktree beside the checkout and starts the agent there. An existing branch is refused."
         },
         "name": {
           "type": "string",
