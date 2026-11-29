@@ -410,6 +410,73 @@ fn cursor_and_qoder_resumes_use_their_run_update_settings() {
     }
 }
 
+#[test]
+fn start_and_resume_describe_the_native_effects_of_launch_overrides() {
+    let home = crate::test_folder::TestFolder::new("launch-notes-native-effects");
+    let report = SessionReport {
+        cwd: &home,
+        ..report()
+    };
+    let environment = home_environment(&home, &[]);
+    for (origin, unattended, yolo) in [
+        (LaunchOrigin::Person, false, Some(&*home)),
+        (LaunchOrigin::Person, true, None),
+        (LaunchOrigin::Person, true, Some(&*home)),
+        (LaunchOrigin::Agent, true, Some(&*home)),
+    ] {
+        let policy = LaunchPolicy {
+            origin,
+            unattended,
+            yolo,
+        };
+        for (cli, fragment, expected) in [
+            (
+                "agent",
+                ".workspace-trusted marker in its data directory",
+                unattended && yolo.is_some(),
+            ),
+            (
+                "pi",
+                "Pi may still check configured extension packages for updates",
+                unattended,
+            ),
+            (
+                "omp",
+                "apply them when marketplace.autoUpdate is auto",
+                unattended,
+            ),
+            ("kiro-cli", "migrate existing V2 agent profiles", true),
+        ] {
+            let rule = rule(cli);
+            let started =
+                start_managed_launch_command(rule, &[], Some(&report), None, &environment, policy);
+            let resumed = resume_managed_launch_command(
+                rule,
+                "019a2b3c-4d5e-4f60-8172-839405a6b7c8",
+                &[],
+                Some(&report),
+                None,
+                &environment,
+                policy,
+            )
+            .unwrap();
+            for launch in [started, resumed] {
+                let count = launch
+                    .launch_notes
+                    .iter()
+                    .filter(|line| line.contains(fragment))
+                    .count();
+                assert_eq!(
+                    count,
+                    usize::from(expected),
+                    "{cli}: {:?}",
+                    launch.launch_notes
+                );
+            }
+        }
+    }
+}
+
 /// YOLO's run settings join the person's own: Claude Code's `--settings` of theirs keeps its
 /// sandbox's other settings, its own turned off, and Antigravity's trusted folders are theirs,
 /// from their settings file, and the launch's, with its terminal sandbox off where they turned

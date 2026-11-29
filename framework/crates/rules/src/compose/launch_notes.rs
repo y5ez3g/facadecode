@@ -100,13 +100,15 @@ impl<'a> Notes<'a> {
                 }
                 "FACADE_RUN_TOKEN" => "to authenticate the run's relay with a private credential",
                 "FAKECLI_SESSION_HOOK" => "to record the test CLI's native session",
+                "PI_SKIP_VERSION_CHECK" => {
+                    "to skip Pi's own version check for this unattended launch. Pi may still check configured extension packages for updates"
+                }
                 "AGY_CLI_DISABLE_AUTO_UPDATE"
                 | "DISABLE_AUTOUPDATER"
                 | "COPILOT_AUTO_UPDATE"
                 | "KIRO_NO_AUTO_UPDATE"
                 | "MUSE_NO_AUTO_UPDATE"
-                | "OPENCODE_DISABLE_AUTOUPDATE"
-                | "PI_SKIP_VERSION_CHECK" => {
+                | "OPENCODE_DISABLE_AUTOUPDATE" => {
                     "to suppress startup updates or version checks for an unattended launch"
                 }
                 _ => "for the run's CLI configuration",
@@ -193,15 +195,23 @@ impl<'a> Notes<'a> {
         if settings_applied && cli == "omp" {
             self.push("Set mcp.shared to false so MCP servers run inside this OMP process.");
         }
-        if settings_applied && self.policy.unattended && matches!(cli, "devin" | "qoder" | "omp") {
-            self.push("Disabled the CLI's automatic updates in the run settings for this unattended launch.");
+        if settings_applied && self.policy.unattended {
+            match cli {
+                "omp" => self.push("Disabled OMP's own update check and automatic updates in the run settings for this unattended launch. OMP can still check marketplace plugins for updates and apply them when marketplace.autoUpdate is auto."),
+                "devin" | "qoder" => self.push("Disabled the CLI's automatic updates in the run settings for this unattended launch."),
+                _ => (),
+            }
+        }
+        if cli == "kiro-cli" && self.rule.launch.args.iter().any(|arg| arg == "--v3") {
+            self.push("With --v3, Kiro can migrate existing V2 agent profiles and create backups if automatic agent upgrades are enabled.");
         }
         if self.policy.startup_folder().is_none() {
             return;
         }
         match cli {
             "claude" if settings_applied => self.push("Configured Claude to skip the dangerous mode confirmation because YOLO is on for this unattended launch."),
-            "agent" | "codex" | "kiro-cli" | "muse" => self.push("Configured the CLI to trust the starting folder because YOLO is on for this unattended launch."),
+            "agent" => self.push("Configured Cursor to trust the starting folder because YOLO is on for this unattended launch. For a new workspace, Cursor saves a .workspace-trusted marker in its data directory. Later Cursor sessions there inherit that trust."),
+            "codex" | "kiro-cli" | "muse" => self.push("Configured the CLI to trust the starting folder because YOLO is on for this unattended launch."),
             "devin" => self.push("Bypassed Devin's workspace trust check because YOLO is on for this unattended launch."),
             "agy" | "qoder" if settings_applied => self.push("Configured the CLI to trust the starting folder in the run settings because YOLO is on for this unattended launch."),
             "pi" => self.push("Enabled Pi's startup approval option because YOLO is on for this unattended launch."),
