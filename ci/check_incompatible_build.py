@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay a refused Facade Code Framework takeover with digest-pinned Linux x64 QA builds."""
+"""Replay a refused Facade Framework takeover with digest-pinned Linux x64 QA builds."""
 
 import argparse
 from contextlib import closing

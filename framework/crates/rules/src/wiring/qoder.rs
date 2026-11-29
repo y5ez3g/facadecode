@@ -102,7 +102,7 @@ pub(super) fn tools(
         };
         if !runs_facade_mcp(server) {
             return Err(format!(
-                "{} names a {SERVER} server that is not Facade Code Framework's",
+                "{} names a {SERVER} server that is not Facade's",
                 file.display()
             ));
         }
@@ -116,12 +116,12 @@ pub(super) fn tools(
             tools_config = Some(file);
         }
     }
-    let mut settings = flag_settings(rule, words, server.cwd)
-        .ok_or("Facade Code Framework could not read Qoder's --settings")?;
+    let mut settings =
+        flag_settings(rule, words, server.cwd).ok_or("Facade could not read Qoder's --settings")?;
     let settings_server = settings["mcpServers"].get(SERVER);
     if settings_server.is_some_and(|entry| !runs_facade_mcp(entry)) {
         return Err(format!(
-            "its --settings names a {SERVER} server that is not Facade Code Framework's"
+            "its --settings names a {SERVER} server that is not Facade's"
         ));
     }
     let tools_config = tools_config.filter(|_| configured_files == 1 && settings_server.is_none());

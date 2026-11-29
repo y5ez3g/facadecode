@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for helping. Facade Code Framework and Facade Code Extension are developed in the open at
+Thank you for helping. Facade Framework and Facade Extension are developed in the open at
 [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 ## Bugs and ideas
@@ -16,8 +16,8 @@ Security vulnerabilities are not reported in issues; see [`SECURITY.md`](SECURIT
 
 ## Code
 
-Start with the [repository instructions](AGENTS.md). Use [Facade Code Framework engineering](docs/framework/ENGINEERING.md)
-for Facade Code Framework and [the standalone extension instructions](extension/AGENTS.md) for editor work. The
+Start with the [repository instructions](AGENTS.md). Use [Facade Framework engineering](docs/framework/ENGINEERING.md)
+for Facade Framework and [the standalone extension instructions](extension/AGENTS.md) for editor work. The
 [product guide](docs/PRODUCT.md) describes the shared behavior.
 
 For IDE work, open `ide/`, run its development commands there and follow [IDE engineering](docs/ide/ENGINEERING.md).

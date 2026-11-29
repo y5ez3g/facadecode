@@ -49,7 +49,7 @@ fn a_client_starts_after_an_unready_daemon_that_held_the_lock_ends() {
     assert_ne!(answering, i64::from(holder.id()));
 }
 
-/// Commands that find no Facade Code Framework start it together, as an editor does with several connections:
+/// Commands that find no Facade Framework start it together, as an editor does with several connections:
 /// one keeper wins the keeper lock, the others say so and exit, and every command reaches the one
 /// daemon that keeper starts.
 #[test]
@@ -134,7 +134,7 @@ fn a_daemon_outlives_the_terminal_that_launched_it() {
 
 /// With no agent running, the keeper exits on the daemon's next idle offer. The daemon stays while
 /// a client is connected and exits 30 seconds after the last one leaves, removing its socket last.
-/// Records, screens, and numbering survive, and the next command starts Facade Code Framework again.
+/// Records, screens, and numbering survive, and the next command starts Facade Framework again.
 #[test]
 fn the_services_exit_when_idle_and_the_records_survive() {
     let home = TestHome::new("idle");

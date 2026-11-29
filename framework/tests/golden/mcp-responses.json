@@ -17,7 +17,7 @@
           "name": "facade",
           "version": "<version>"
         },
-        "instructions": "Facade managed agent. Reply to 📨 with send_message(to=parenthesized address, reply_to=message number, text=answer). With no address, answer in the terminal. Omit reply_to on new sends. Replies arrive as input. End your turn to wait without reading.\n\"📨 Message m42 from Ada (a2@devbox) · in reply to m17\" is Ada's m42, answering your m17. A waiting Shell request shows \"from command line (c44@devbox)\". Copy that address into to exactly as shown. Plain \"from command line\" has no reply address. Use the message number or its full address for reply_to.\nA 🔔 Facade notice cannot be replied to. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies. Judge its result from its work. A notice that could not be typed in can still be read with read_messages.\nsend_message returns once the message is queued. start_agent returns at launch. If your next step depends on replies, end this turn. The incoming replies resume the same task. Keep track of replies across turns and finish when they have all arrived. Use read_messages to recover messages Facade Code Framework could not type into your input. If your client has tool search, load the Facade Code Framework tools you need in one search.\nYOLO is on: you can reach agents on all reachable machines. Your address is a1@golden-host. You were started from the command line in <test>/project on golden-host."
+        "instructions": "Facade managed agent. Reply to 📨 with send_message(to=parenthesized address, reply_to=message number, text=answer). With no address, answer in the terminal. Omit reply_to on new sends. Replies arrive as input. End your turn to wait without reading.\n\"📨 Message m42 from Ada (a2@devbox) · in reply to m17\" is Ada's m42, answering your m17. A waiting Shell request shows \"from command line (c44@devbox)\". Copy that address into to exactly as shown. Plain \"from command line\" has no reply address. Use the message number or its full address for reply_to.\nA 🔔 Facade notice cannot be replied to. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies. Judge its result from its work. A notice that could not be typed in can still be read with read_messages.\nsend_message returns once the message is queued. start_agent returns at launch. If your next step depends on replies, end this turn. The incoming replies resume the same task. Keep track of replies across turns and finish when they have all arrived. Use read_messages to recover messages Facade could not type into your input. If your client has tool search, load the Facade tools you need in one search.\nYOLO is on: you can reach agents on all reachable machines. Your address is a1@golden-host. You were started from the command line in <test>/project on golden-host."
       }
     }
   },
@@ -38,7 +38,7 @@
               "idempotentHint": false,
               "openWorldHint": false
             },
-            "description": "Start a coding CLI as a managed agent in a terminal Facade Code Framework holds; prompt is your first message to it.\nReturns at launch: data.id is its address and data.folder where it runs. Readiness and the prompt's delivery are not confirmed yet; if the prompt cannot be delivered, a notice tells you. A reply comes to you as a message; a Guest reads it with read_messages.",
+            "description": "Start a coding CLI as a managed agent in a terminal Facade holds; prompt is your first message to it.\nReturns at launch: data.id is its address and data.folder where it runs. Readiness and the prompt's delivery are not confirmed yet; if the prompt cannot be delivered, a notice tells you. A reply comes to you as a message; a Guest reads it with read_messages.",
             "inputSchema": {
               "type": "object",
               "properties": {
@@ -60,7 +60,7 @@
                 "worktree": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "Name of a new branch: Facade Code Framework creates it at the folder's HEAD in a new worktree beside the checkout and starts the agent there. An existing branch is refused."
+                  "description": "Name of a new branch: Facade creates it at the folder's HEAD in a new worktree beside the checkout and starts the agent there. An existing branch is refused."
                 },
                 "name": {
                   "type": "string",
@@ -729,7 +729,7 @@
         "process": "running",
         "observed_at": "<time>",
         "buffer": "normal",
-        "text": "fakecli {{(Facade Code Framework test CLI)}}\n> hello there\n> hi\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n{{────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────}}\n❯\n{{────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────}}\n{{  Enter to send}}",
+        "text": "fakecli {{(Facade Framework test CLI)}}\n> hello there\n> hi\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n{{────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────}}\n❯\n{{────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────}}\n{{  Enter to send}}",
         "line_count": 30,
         "older_lines": false,
         "trimmed": false

@@ -40,13 +40,13 @@ function cardWords(): CardWords {
 			ended: vscode.l10n.t('Ended'),
 			unknown: vscode.l10n.t('Unknown'),
 			stateError: vscode.l10n.t('Error'),
-			toolsError: vscode.l10n.t('Facade Code Framework tools unavailable'),
+			toolsError: vscode.l10n.t('Facade Framework tools unavailable'),
 			address: (value: string) => vscode.l10n.t('Agent reference: {0}', value),
 			session: (value: string) => vscode.l10n.t('Session: {0}', value),
 			name: (value: string) => vscode.l10n.t('Name: {0}', value)
 		},
 		title: value => vscode.l10n.t("Title: {0}", value),
-		// The details' first row where a run has no title: its CLI has not saved one yet; or Facade Code Extension has no history reader for its CLI
+		// The details' first row where a run has no title: its CLI has not saved one yet; or Facade Extension has no history reader for its CLI
 		untitledPending: vscode.l10n.t("No title yet"),
 		untitledUnreadable: vscode.l10n.t("Title unavailable"),
 		location: value => vscode.l10n.t("Location: {0}", value),
@@ -74,7 +74,7 @@ function cardWords(): CardWords {
 					: why === 'screen_unrecognized' ? vscode.l10n.t("State unrecognized · check terminal")
 						: vscode.l10n.t("State reset · check terminal"),
 		needsAttention: vscode.l10n.t("Attention needed"),
-		toolsConnecting: vscode.l10n.t("Facade Code Framework tools not connected yet"),
+		toolsConnecting: vscode.l10n.t("Facade Framework tools not connected yet"),
 		needsPermission: vscode.l10n.t("Permission needed"),
 		needsSignIn: vscode.l10n.t("Sign-in needed"),
 		hasQuestion: vscode.l10n.t("Answer needed"),
@@ -89,21 +89,21 @@ function cardWords(): CardWords {
 		// {0} is why its new worktree could not be created, without its closing period
 		worktreeFailed: reason => vscode.l10n.t("Worktree failed · {0}", reason),
 		toolsUnavailable: (problem, file) => problem === 'cmd'
-			? vscode.l10n.t("Facade Code Framework tools unavailable · replace .cmd with CLI in facade.json")
+			? vscode.l10n.t("Facade Framework tools unavailable · replace .cmd with CLI in facade.json")
 			: problem === 'conflict' && file
-				// {0} is a file in the agent's folder that Facade Code Extension will not overwrite, such as .agents/skills/facade/SKILL.md
-				? vscode.l10n.t("Facade Code Framework tools unavailable · move or rename {0}", file)
+				// {0} is a file in the agent's folder that Facade Extension will not overwrite, such as .agents/skills/facade/SKILL.md
+				? vscode.l10n.t("Facade Framework tools unavailable · move or rename {0}", file)
 				: problem === 'variable' && file
-					// {0} is an environment variable of the person's own that Facade Code Extension could not read, such as OPENCODE_CONFIG_CONTENT
-					? vscode.l10n.t("Facade Code Framework tools unavailable · {0} unreadable", file)
+					// {0} is an environment variable of the person's own that Facade Extension could not read, such as OPENCODE_CONFIG_CONTENT
+					? vscode.l10n.t("Facade Framework tools unavailable · {0} unreadable", file)
 					: problem === 'disconnected'
-						// The agent's CLI stopped the Facade Code Framework tools it had started with, or they ended on their own
-						? vscode.l10n.t("Facade Code Framework tools disconnected")
-						: vscode.l10n.t("Facade Code Framework tools unavailable · file creation failed"),
+						// The agent's CLI stopped the Facade Framework tools it had started with, or they ended on their own
+						? vscode.l10n.t("Facade Framework tools disconnected")
+						: vscode.l10n.t("Facade Framework tools unavailable · file creation failed"),
 		// {0} the agent that sent it, with its window where that is another; {1} its text
 		saidByAgent: (sender, line) => vscode.l10n.t("Last message from agent {0}: {1}", sender, line),
 		saidByPerson: line => vscode.l10n.t("Last input: {0}", line),
-		saidByFacade: line => vscode.l10n.t("Facade Code Framework result: {0}", line)
+		saidByFacade: line => vscode.l10n.t("Facade Framework result: {0}", line)
 	};
 }
 

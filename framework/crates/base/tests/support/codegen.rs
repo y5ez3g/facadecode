@@ -961,7 +961,7 @@ pub fn generate_daemon_files() -> Vec<(&'static str, String)> {
     );
     let intro = daemon_guide();
     let md = render_reference(
-        "Facade Code Framework daemon API",
+        "Facade Framework daemon API",
         &intro,
         DAEMON_METHODS,
         &topics,
@@ -1076,7 +1076,7 @@ pub fn generate_keeper_files() -> Vec<(&'static str, String)> {
             &json!(keeper::SUPPORTED_API_VERSIONS).to_string(),
         );
     let md = render_reference(
-        "Facade Code Framework keeper API",
+        "Facade Framework keeper API",
         &intro,
         keeper::METHODS,
         &[],

@@ -485,7 +485,7 @@ fn authenticate(pipe: &OwnedHandle) -> io::Result<u32> {
     if !same_user {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "the Facade Code Framework at this pipe is another user's",
+            "the Facade at this pipe is another user's",
         ));
     }
     Ok(pid)

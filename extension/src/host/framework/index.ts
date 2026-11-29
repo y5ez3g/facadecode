@@ -77,13 +77,13 @@ function registerDaemonLog(link: FrameworkLink): vscode.Disposable {
 	);
 }
 
-/** The extension host connects to its own Facade Code Framework, including in Remote SSH windows (RULES-6.7). */
+/** The extension host connects to its own Facade Framework, including in Remote SSH windows (RULES-6.7). */
 export async function activateFramework(context: vscode.ExtensionContext, deps: FrameworkDeps): Promise<() => Promise<void>> {
-	const output = vscode.window.createOutputChannel('Facade Code Extension', { log: true });
+	const output = vscode.window.createOutputChannel('Facade Extension', { log: true });
 	const log: LogPort = { event: text => output.info(text) };
 	const disposables: vscode.Disposable[] = [output];
 	let stopAgents: (() => Promise<unknown> | undefined) | undefined;
-	let step = vscode.l10n.t('connect to Facade Code Framework');
+	let step = vscode.l10n.t('connect to Facade Framework');
 	try {
 		const build: unknown = context.extension.packageJSON.facadeFrameworkVersion;
 		if (typeof build !== 'string' || !/^\d+\.\d+\.\d+$/.test(build)) {
@@ -95,7 +95,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			log: log.event
 		}, '--takeover');
 		const program = path.join(deps.root, 'framework', FACADE_PROGRAM);
-		log.event(`Using Facade Code Framework program ${program}.`);
+		log.event(`Using Facade Framework program ${program}.`);
 		const link = await connectFramework({
 			home: deps.root,
 			program,
@@ -196,7 +196,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 		const settings = frameworkSettings({ status: () => link.call('daemon.status', {}), log });
 		disposables.push(...registerWorktreeCommands({
 			locations, worktrees: createWorktreeService(locations, log, deps.home), notifyError: reportError, log,
-			// No Facade Code Framework agent stops when the picker removes a folder from the workspace.
+			// No Facade Framework agent stops when the picker removes a folder from the workspace.
 			agents: { list: () => [] }
 		}));
 		disposables.push(...registerFrameworkUi({

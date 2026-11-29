@@ -237,7 +237,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.deepStrictEqual([before, acts, logged.length], [[], [['open', 'run-1']], 1]);
 	});
 
-	test('the Facade Code Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)', async () => {
+	test('the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)', async () => {
 		panel.dispose();
 		framework = true;
 		const local = runFacts({ id: 'workstation/a1', alias: 'a1', name: 'Gauge' });

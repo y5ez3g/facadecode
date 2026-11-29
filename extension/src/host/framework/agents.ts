@@ -54,7 +54,7 @@ interface AgentDeps {
 	readonly log: LogPort;
 }
 
-/** Joins Facade Code Framework's records with the workspace's presentation (RULES-6.1). */
+/** Joins Facade Framework's records with the workspace's presentation (RULES-6.1). */
 export class FrameworkAgents implements vscode.Disposable {
 	private readonly records = new Map<RunId, AgentInfo>();
 	private readonly launches = new Map<RunId, PinLaunch>();
@@ -191,7 +191,7 @@ export class FrameworkAgents implements vscode.Disposable {
 			return;
 		}
 		if (item?.status === 'failed') { throw errorOf(item.error); }
-		if (item?.status !== 'stopped') { throw unavailable('Facade Code Framework did not confirm that the agent stopped.'); }
+		if (item?.status !== 'stopped') { throw unavailable('Facade Framework did not confirm that the agent stopped.'); }
 	}
 
 	async remove(run: RunId): Promise<void> {
@@ -513,7 +513,7 @@ export class FrameworkAgents implements vscode.Disposable {
 		const target = referenceOfPin(recovered);
 		try {
 			const { agent } = await this.deps.link.call('agent.rename', { target, name });
-			if (agentKey(agent.reference) !== agentKey(target)) { throw new Error('Facade Code Framework returned a different agent.'); }
+			if (agentKey(agent.reference) !== agentKey(target)) { throw new Error('Facade Framework returned a different agent.'); }
 			if (!this.disposed) { this.remember(agent); }
 			this.deps.workspace.replacePin(recovered, { ...recovered, name: agent.name });
 		} catch (error) {

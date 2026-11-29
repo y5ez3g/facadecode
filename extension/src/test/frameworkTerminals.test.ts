@@ -15,7 +15,7 @@ const gpu = '00000000-0000-4000-8000-000000000002';
 const server = '00000000-0000-4000-8000-000000000003';
 const none = { dispose() { } };
 
-suite('Facade Code Framework terminals', () => {
+suite('Facade Framework terminals', () => {
 	test('Attach redraws after a refused watch or lost connection, ignores old watches and drops only unsent bytes (RULES-6.3)', async () => {
 		const watches: { args: () => AttachWatchArgs; listener: AttachListener; disposed: boolean }[] = [];
 		const retries = new Set<() => void>();

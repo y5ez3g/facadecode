@@ -476,7 +476,7 @@
         },
         "at": {
           "type": "string",
-          "description": "The exit time in UTC ISO 8601 format with milliseconds. For an exit without a code or\nsignal, the time Facade Code Framework noticed it."
+          "description": "The exit time in UTC ISO 8601 format with milliseconds. For an exit without a code or\nsignal, the time Facade Framework noticed it."
         }
       },
       "required": [

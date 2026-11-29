@@ -147,7 +147,7 @@ export function signMacFramework(directory, receipt, credentials) {
 		for (const file of programs) fs.copyFileSync(file, path.join(payload, path.basename(file)));
 		const archive = path.join(scratch, 'Facade-Code-Framework.dmg');
 		native('create the notarization disk image', '/usr/bin/hdiutil', ['create', '-srcfolder', payload,
-			'-format', 'UDZO', '-volname', 'Facade Code Framework', archive]);
+			'-format', 'UDZO', '-volname', 'Facade Framework', archive]);
 		native('sign the notarization disk image', '/usr/bin/codesign', ['--sign', identity, '--keychain', keychain,
 			'--timestamp', '--identifier', 'com.facadecode.framework.distribution', archive]);
 		const archiveSha256 = sha256(fs.readFileSync(archive));

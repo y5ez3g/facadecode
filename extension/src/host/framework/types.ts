@@ -26,7 +26,7 @@ export interface AttachListener extends Omit<WatchListener<DaemonTopics['attach'
 }
 
 export interface FrameworkLink extends Disposable {
-	/** The last verified Facade Code Framework's full machine ID. */
+	/** The last verified Facade Framework's full machine ID. */
 	readonly machineId: string;
 	readonly connected: boolean;
 	/** Fires after installing a connection and before asking for watch snapshots. */

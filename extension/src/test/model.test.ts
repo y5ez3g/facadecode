@@ -24,9 +24,9 @@ const WORDS: CardWords = {
 	runningOn: machine => `Running on ${machine}`,
 	connectionLost: 'Connection lost · reconnecting',
 	starting: 'Starting', startingCli: cli => `Starting ${cli}...`, creatingWorktree: 'Creating worktree...', started: 'New session started', resumed: 'Agent resumed', continued: 'Session continued', working: 'Working', notWorking: 'Idle', error: reason => `Error · ${reason}`,
-	activityUnavailable: 'State unavailable · check terminal', activityUnknown: why => `State ${why} · check terminal`, needsAttention: 'Attention needed', toolsConnecting: 'Facade Code Framework tools not connected yet', needsPermission: 'Permission needed', needsSignIn: 'Sign-in needed', hasQuestion: 'Answer needed',
+	activityUnavailable: 'State unavailable · check terminal', activityUnknown: why => `State ${why} · check terminal`, needsAttention: 'Attention needed', toolsConnecting: 'Facade Framework tools not connected yet', needsPermission: 'Permission needed', needsSignIn: 'Sign-in needed', hasQuestion: 'Answer needed',
 	exitedWithCode: code => `Process exited · code ${code}`, endedBySignal: signal => `Process terminated · ${signal}`,
-	toolsUnavailable: problem => `Facade Code Framework tools unavailable · ${problem}`, saidByAgent: (sender: string, line: string) => `Last message from agent ${sender}: ${line}`, saidByPerson: (line: string) => `Last input: ${line}`, saidByFacade: (line: string) => `Facade Code Framework result: ${line}`,
+	toolsUnavailable: problem => `Facade Framework tools unavailable · ${problem}`, saidByAgent: (sender: string, line: string) => `Last message from agent ${sender}: ${line}`, saidByPerson: (line: string) => `Last input: ${line}`, saidByFacade: (line: string) => `Facade Framework result: ${line}`,
 	exitUnknown: 'Process lost · reason unknown', startFailed: reason => `Start failed · ${reason}`, worktreeFailed: reason => `Worktree failed · ${reason}`
 };
 
@@ -512,7 +512,7 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		assert.deepStrictEqual([shown, own, model.state().cards.map(card => card.runId)], [['folder', true], [id(1)], []]);
 	});
 
-	test('PANEL-1.5, CLIS-2.4: the model says of each card whether Facade Code Extension has a history reader for its CLI: a custom CLI\'s untitled card says its title is unavailable, a built-in\'s that there is none yet', async () => {
+	test('PANEL-1.5, CLIS-2.4: the model says of each card whether Facade Extension has a history reader for its CLI: a custom CLI\'s untitled card says its title is unavailable, a built-in\'s that there is none yet', async () => {
 		const model = new PanelModel({ agents, locations, prefs: new PanelPrefs(new Memory(), { event: () => undefined }), words: WORDS, remote: false, ready: Promise.resolve(), readsTitles: cli => cli !== 'my-cli' });
 		agents.add(run(1, { cli: 'my-cli', displayName: 'my-cli' }));
 		agents.add(run(2));

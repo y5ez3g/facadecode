@@ -20,7 +20,7 @@ use crate::startup::{self, Ticket};
 #[cfg(unix)]
 type OpeningStream = UnixStream;
 
-const PRODUCT_NAME: &str = "Facade Code Framework";
+const PRODUCT_NAME: &str = "Facade";
 const HOME_KEY_REPORT: &str = "facade-startup-home-key ";
 
 /// The version of the relay contract, the part of the daemon protocol the relay speaks.
