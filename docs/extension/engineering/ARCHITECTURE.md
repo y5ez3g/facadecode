@@ -328,7 +328,7 @@ The minimum editor is VS Code 1.105 (`engines.vscode` is `^1.105.0` in both comp
 feature-detected or raises the declared minimum, never called unguarded. Facade Extension is published to the Marketplace and
 Open VSX only when the owner asks. The workspace and window components share the Extension release
 version, 0.1.6. The workspace manifest declares its companion Framework as
-`facadeFrameworkVersion`, currently 0.0.1. Packaging checks the window component against the
+`facadeFrameworkVersion`, currently 0.0.2. Packaging checks the window component against the
 Extension version, the native programs against the declared Framework version, and
 `src/base/frameworkProtocol.ts` against the Framework's protocol. The extension host sends the
 declared version in its Framework hello. `scripts/release.mjs version <product>/<version>` changes
