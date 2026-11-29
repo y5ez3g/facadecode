@@ -81,6 +81,36 @@ fn claude_screens_read_as_recorded() {
 }
 
 #[test]
+fn claude_focus_out_keeps_the_complete_input_frame_readable() {
+    let input = &find("claude").unwrap().unwrap().input;
+    let mut screen = Screen::new(80, 24, 0);
+    let border = "─".repeat(80);
+    screen.feed(
+        format!(
+            "\x1b[?25l\x1b[21;1H{border}\r\n❯\u{00a0}\x1b[7m \x1b[27m\r\n{border}\r\n  \
+             ⏵⏵ bypass permissions on (shift+tab to cycle)\x1b[22;3H"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+
+    // FocusOut erases the inverted space while keeping the hardware cursor parked in the input.
+    screen.feed(b"\x1b[K\x1b[22;3H");
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+
+    screen.feed(b"\x1b[2mTry asking about this file\x1b[22m\x1b[22;3H");
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+
+    screen.feed(b"\x1b[Kperson's draft");
+    let draft = read_box(input, &screen.view());
+    assert_eq!(draft.info.state, InputState::Draft);
+    assert_eq!(draft.draft.as_deref(), Some("person's draft"));
+
+    screen.feed(b"\x1b[23;1H\x1b[2K\x1b[22;3H");
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+}
+
+#[test]
 fn native_login_menus_report_what_the_cli_is_waiting_for() {
     for (cli, screen_text) in [
         (
@@ -2194,15 +2224,15 @@ fn a_dim_claude_startup_hint_is_usable_and_a_plain_muse_draft_is_held() {
 
 #[test]
 fn a_hidden_terminal_cursor_reads_unknown_unless_the_cli_draws_its_own_there() {
-    let claude = &find("claude").unwrap().unwrap().input;
-    let typed = recorded("claude")
+    let muse = &find("muse").unwrap().unwrap().input;
+    let typed = recorded("muse")
         .into_iter()
-        .find(|screen| screen["label"] == "claude-2.1.312/typed")
+        .find(|screen| screen["label"] == "muse-1.4.14/typed")
         .unwrap();
     let mut view = view_of(&typed);
-    assert_eq!(read_input(claude, &view).state, InputState::Draft);
+    assert_eq!(read_input(muse, &view).state, InputState::Draft);
     view.cursor_visible = false;
-    let read = read_input(claude, &view);
+    let read = read_input(muse, &view);
     assert_eq!(read.state, InputState::Unknown, "{}", read.evidence);
     assert!(read.evidence.contains("hidden"), "{}", read.evidence);
     let (x, y) = view.cursor;
@@ -2212,7 +2242,7 @@ fn a_hidden_terminal_cursor_reads_unknown_unless_the_cli_draws_its_own_there() {
         .unwrap()
         .inverse = true;
     assert_eq!(
-        read_input(claude, &view).state,
+        read_input(muse, &view).state,
         InputState::Draft,
         "a cursor the CLI draws itself counts"
     );
