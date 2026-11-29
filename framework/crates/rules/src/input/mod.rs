@@ -969,6 +969,11 @@ impl<'a> Screen<'a> {
                 if let InputRule::Frame(frame) = rule
                     && frame.hidden_cursor_in_frame
                 {
+                    if frame.menus_overlay_frame
+                        && let Some(menu) = self.read_menu("the terminal cursor is hidden", None)
+                    {
+                        return menu;
+                    }
                     return self.in_frame(frame, untouched_input, true);
                 }
                 return self.elsewhere(format!(

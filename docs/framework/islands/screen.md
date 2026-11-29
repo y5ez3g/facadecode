@@ -89,9 +89,9 @@ It owns no files, processes, sockets, threads or locks shared with anyone.
   wrote or erased cells on the cursor row and whether it began before the marked boundary. Those
   facts stay with the frame when the PTY splits its output, including a split cursor movement.
   When a synchronized update leaves the cursor hidden, an immediately following absolute cursor
-  position reports the same frame's writes at the new position. A contiguous reveal can also
-  report those writes with the cursor visibly restored. An intervening output unit, input
-  boundary or resize expires that evidence.
+  position reports the same frame's writes at the new position through `PositionedHiddenCursor`.
+  A contiguous reveal can also report those writes as a frame with the cursor visibly restored.
+  An intervening output unit, input boundary or resize expires that evidence.
   `frame_printed_cell` reports a glyph printed in the current frame after that boundary, including
   when its output spanned several reads. OSC status observations carry the offset of the opening
   escape, which can precede the read that completed it.
@@ -115,7 +115,8 @@ It owns no files, processes, sockets, threads or locks shared with anyone.
 
 - `feed_observing(&mut self, bytes, observe) -> ParsedOutput` reports status and complete frames in
   output order, including synchronized frames within one read. Each frame reports whether the
-  cursor row was written and whether it started before the caller's input boundary. A menu can
+  cursor row was written and whether it started before the caller's input boundary. The daemon
+  uses a positioned hidden cursor only to confirm an already issued delivery Enter. A menu can
   be drawn away from the cursor row. `frame_has_current_cell_writes()` lets the observer check for
   a fresh draw on any row rather than repeating a snapshot that carried over from earlier bytes.
 - `ParsedOutput { query_replies, title_change, cursor_row_cells_written, viewer_output, native_activity,

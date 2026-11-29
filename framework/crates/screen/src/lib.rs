@@ -111,6 +111,8 @@ pub enum InputEvent<'a> {
         sync_open: bool,
     },
     Frame(&'a Screen, CursorRowWrites),
+    /// The frame's paint at its hidden cursor's new position. A reveal may still follow.
+    PositionedHiddenCursor(&'a Screen, CursorRowWrites),
 }
 
 type InputObserver<'a> = dyn FnMut(InputEvent<'_>) + 'a;
@@ -332,7 +334,10 @@ impl Screen {
                     if self.awaiting_cursor_restore
                         && let Some(observe) = &mut observe
                     {
-                        new_frame |= self.observe_frame(observe, self.earlier_frame);
+                        observe(InputEvent::PositionedHiddenCursor(
+                            self,
+                            self.cursor_row_writes(self.earlier_frame),
+                        ));
                     }
                 }
                 Mark::CursorRestored => {
@@ -449,12 +454,16 @@ impl Screen {
     }
 
     fn observe_frame(&self, observe: &mut InputObserver<'_>, earlier: bool) -> bool {
-        let writes = frame_writes(
-            self.terminal.cursor_row_written_since_input_boundary(),
-            earlier,
-        );
+        let writes = self.cursor_row_writes(earlier);
         observe(InputEvent::Frame(self, writes));
         writes == CursorRowWrites::Current
+    }
+
+    fn cursor_row_writes(&self, earlier: bool) -> CursorRowWrites {
+        frame_writes(
+            self.terminal.cursor_row_written_since_input_boundary(),
+            earlier,
+        )
     }
 
     /// Parse any earlier frame up to its boundary before counting the later cell writes.

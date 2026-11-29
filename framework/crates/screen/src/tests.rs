@@ -241,7 +241,7 @@ fn input_frames_and_reports_keep_their_output_order() {
         InputEvent::Frame(screen, CursorRowWrites::Current) => {
             observed.push(screen.text(1).join("\n"))
         }
-        InputEvent::Frame(_, _) => {}
+        InputEvent::Frame(_, _) | InputEvent::PositionedHiddenCursor(_, _) => {}
     };
     let parsed = screen.feed_observing(
         b"old\x1b]7501;state=idle\x07\x1b[?2026h\r\x1b[2Kdraft\x1b[?2026l\
@@ -261,7 +261,7 @@ fn only_completed_frames_can_follow_a_report() {
         InputEvent::Frame(screen, CursorRowWrites::Current) => {
             observed.push(screen.text(1).join("\n"))
         }
-        InputEvent::Frame(_, _) => {}
+        InputEvent::Frame(_, _) | InputEvent::PositionedHiddenCursor(_, _) => {}
     };
     let parsed = screen.feed_observing(b"old\x1b]7501;state=idle\x07\x1b[1;2H", Some(&mut observe));
     assert!(
@@ -315,9 +315,10 @@ fn focus_out_keeps_frame_writes_when_the_cursor_is_positioned_after_sync() {
             screen.feed_observing(
                 chunk,
                 Some(&mut |event| {
-                    if let InputEvent::Frame(screen, CursorRowWrites::Current) = event
-                        && screen.cursor() == (6, 1)
+                    if let InputEvent::PositionedHiddenCursor(screen, CursorRowWrites::Current) =
+                        event
                     {
+                        assert_eq!(screen.cursor(), (6, 1));
                         assert!(!screen.view().cursor_visible);
                         assert!(screen.frame_printed_cell(1, 0));
                         positioned += 1;
@@ -340,7 +341,8 @@ fn a_cursor_reveal_does_not_reuse_writes_across_output_or_input_boundaries() {
     ] {
         let mut screen = Screen::new(20, 5, 0);
         let mut observe = |event: InputEvent<'_>| {
-            if let InputEvent::Frame(screen, _) = event
+            if let InputEvent::Frame(screen, _) | InputEvent::PositionedHiddenCursor(screen, _) =
+                event
                 && screen.cursor() == (6, 1)
             {
                 assert!(!screen.frame_printed_cell(1, 0));

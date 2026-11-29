@@ -8,6 +8,7 @@
 	"input": {
 		"mechanism": "frame",
 		"hidden_cursor_in_frame": true,
+		"menus_overlay_frame": true,
 		"probe_unstyled_hint": true,
 		"dim_cursor_hint": "Press up to edit queued messages",
 		"prompt": "❯",

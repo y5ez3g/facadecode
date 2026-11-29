@@ -1617,13 +1617,17 @@ impl Typist {
             })
     }
 
+    /// Whether this batch's Enter was issued and can be confirmed by an empty frame.
+    pub(super) fn awaiting_submission_confirmation(&self) -> bool {
+        self.batch
+            .as_ref()
+            .is_some_and(|batch| matches!(batch.phase, DeliveryPhase::Submitting))
+    }
+
     /// A redrawn native hint can confirm the Enter already sent for this batch.
     pub(super) fn delivery_frame_state(&self, reading: &BoxReading) -> InputState {
         if reading.unsure
-            && self
-                .batch
-                .as_ref()
-                .is_some_and(|batch| matches!(batch.phase, DeliveryPhase::Submitting))
+            && self.awaiting_submission_confirmation()
             && self
                 .rule
                 .is_some_and(|rule| rule.input.shows_submission_hint(reading))
