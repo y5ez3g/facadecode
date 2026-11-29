@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { frameworkArchive } from '../../framework/scripts/package-framework.mjs';
-import { programProblems, zipModes } from './framework.mjs';
+import { declaredFrameworkVersion, programProblems, zipModes } from './framework.mjs';
 import { captureNativePackage, evidenceFile, validateSource, verifyArchivePrograms } from './native-package-evidence.mjs';
 import { nativeProblems, packageTarget } from './native.mjs';
 import { fileFor, sha256, SUMS } from './release-assets.mjs';
@@ -24,7 +24,9 @@ export function readEditorFrameworkPackage(root, directory, digest) {
 		'Native package reuse requires the tracked checkout to match HEAD.');
 	const target = packageTarget();
 	assert.equal(record.target, target, 'Native package evidence names a different host target.');
-	const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+	const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+	const { version } = manifest;
+	const frameworkVersion = declaredFrameworkVersion(manifest);
 	const vsix = path.join('vsix', fileFor(version, target));
 	const archive = path.join('framework', frameworkArchive(target));
 	const files = [vsix, path.join('vsix', fileFor(version, 'universal')), archive, path.join('framework', SUMS)];
@@ -38,7 +40,7 @@ export function readEditorFrameworkPackage(root, directory, digest) {
 			fs.mkdirSync(path.dirname(output), { recursive: true });
 			fs.copyFileSync(input, output);
 		}
-		const actual = captureNativePackage(snapshot, target, version, record.source, { signing: record.signing });
+		const actual = captureNativePackage(snapshot, target, version, record.source, { frameworkVersion, signing: record.signing });
 		assert.deepEqual(actual, record, 'Native package files differ from the pinned evidence.');
 		const workspace = path.join(snapshot, vsix);
 		const { programs, marker } = verifyArchivePrograms(path.join(snapshot, archive), workspace, target, actual.build);

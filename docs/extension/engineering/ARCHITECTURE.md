@@ -404,8 +404,9 @@ changing the public release origins.
 
 The mirror uses the private `facadecode-releases` R2 bucket and the routes in
 [`wrangler.jsonc`](../../../.github/release-mirror/wrangler.jsonc). The Cloudflare account owner creates the bucket and
-deploys that config with Wrangler. The `extension-mirror` Actions environment supplies `CLOUDFLARE_ACCOUNT_ID` as a
-variable and the R2 upload API token as the `CLOUDFLARE_API_TOKEN` secret.
+deploys that config with Wrangler. Before the first `mirror` of a split release, deploy the Worker that serves both
+product namespaces. The `extension-mirror` Actions environment supplies `CLOUDFLARE_ACCOUNT_ID` as a variable and
+the R2 upload API token as the `CLOUDFLARE_API_TOKEN` secret.
 
 Versions first published to the stores, before this order, are listed in `extension/archive/`'s catalog with their
 source, evidence and original Marketplace files and hashes. Catalog validation requires the historical three-platform
