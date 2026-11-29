@@ -339,6 +339,8 @@ pub enum PasteCount {
     Chars,
     /// Its characters, as Unicode scalar values. A differing UTF-16 unit count is rejected.
     UnicodeScalars,
+    /// Its characters as Unicode scalar values, with each tab counted as four spaces.
+    TabExpandedScalars,
     /// Its characters, as UTF-16 units.
     Utf16,
     /// Its characters other than control characters, as UTF-16 units, each tab as four spaces.
