@@ -282,8 +282,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - Frames can specify an indent and a second prompt glyph. Cursor and Kiro anchor their prompt
     rows at the cursor and read wrapped rows using that prompt's margin.
   - Cursor's dim placeholder can include a right-aligned `ctrl+c to stop` hint while the
-    composer is empty. The input reader still requires a caret at the start, dim text and
-    no live menu.
+    composer is empty. The input reader checks for dim text at the input start and checks
+    for live menus.
   - Copilot's complete editor can show `Working`, `Executing` or `Running`. Its native pulse rotates
     through ●, ◉, ◎ and ○. The footer requires `ctrl+c interrupt`. Before that hint Copilot can
     draw an integer byte count with or without `B`, a size with a binary unit, or no count. It can
@@ -296,6 +296,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     the hidden terminal cursor without an inverse cell when its position is inside the complete
     input frame, at or after the input column. Both colored hints still need the reversible
     space probe to distinguish them from a draft.
+    Claude Code uses the same complete-frame check when losing focus removes its inverted cell.
+    Its hardware cursor stays hidden and moves with the input caret. With `menus_overlay_frame`,
+    a recognized menu takes precedence over a frame behind it while the cursor remains hidden.
   - Qoder's terminal setup reads as an interaction for either selected choice when the
     `↑↓ navigate · Enter select` footer follows within three rows.
   - Qoder's `waiting_above` matches its resume spinner, divider and mode strip on consecutive
@@ -307,6 +310,10 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     or several such cells, the rule checks for a menu. A visible terminal cursor supplies its own
     position. Kiro's drawn cursor appears inside the synchronized composer update. The hidden
     terminal cursor moves after the update closes.
+    After focus loss, Cursor can redraw without that inverse cell. `cursorless_composer` reads
+    the prompt in the complete colored box above the two footer rows and uses the dim native
+    hint to recognize an empty input. The box supplies the input start for reading text. A
+    probe or draft cleanup still requires a drawn caret.
     For an input row that may hold a hint or draft, the redraw check covers every drawn cell
     on the input row, including the prompt itself. A framed input must still have both borders.
   - Cursor's live trust question reads `interaction` when the boxed selected option (`[a]`, `[w]`,
@@ -334,7 +341,10 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     Oh My Pi draws what it predicts the person types next from the cursor on, in another color than
     the text before it. The reading leaves that out of the draft.
   - Copilot draws a colored rail or two plain full-width rules around its input. Both layouts
-    require a visible hardware caret and a recognized Interactive, Plan, Autopilot, or working footer below the editor.
+    require the hardware caret position and a recognized Interactive, Plan, Autopilot, or working
+    footer below the editor. Copilot parks the caret when it hides it on focus loss.
+    `hidden_cursor_in_rail` can use that position inside the complete editor after checking for a
+    menu. Copilot can clear the editor and switch to a working footer in the same drawing.
     An empty row with the caret at its start shows the composer is clear. Visible text can
     indicate that the draft returned.
     The plain frame additionally has a `❯ ` prompt. A full viewport uses the shared editor
@@ -401,6 +411,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - OpenCode's `[Pasted ~N lines]` counts the lines after trimming whitespace from both ends of the paste.
     Claude Code's `[Pasted text #N]` matches a paste with no line break.
     Antigravity's `[Pasted text #N M chars]` counts Unicode scalar values, including line breaks.
+    Muse Code's `[Pasted Content N chars]` counts Unicode scalar values after expanding each tab to
+    four spaces.
   - Antigravity's mode placeholders include
     `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)`.
 - **Never does:** decide when to type, write terminal input, read CLI reports, hooks or session files, or keep state between readings.

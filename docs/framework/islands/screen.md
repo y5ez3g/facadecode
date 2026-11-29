@@ -88,9 +88,10 @@ It owns no files, processes, sockets, threads or locks shared with anyone.
   synchronized update when several finish in one read. `CursorRowWrites` says whether the frame
   wrote or erased cells on the cursor row and whether it began before the marked boundary. Those
   facts stay with the frame when the PTY splits its output, including a split cursor movement.
-  When a synchronized update leaves the cursor hidden, an immediately following cursor position
-  and reveal can report the same frame's writes at the restored position. An intervening output
-  unit, input boundary or resize expires that evidence.
+  When a synchronized update leaves the cursor hidden, an immediately following absolute cursor
+  position reports the same frame's writes at the new position through `PositionedHiddenCursor`.
+  A contiguous reveal can also report those writes as a frame with the cursor visibly restored.
+  An intervening output unit, input boundary or resize expires that evidence.
   `frame_printed_cell` reports a glyph printed in the current frame after that boundary, including
   when its output spanned several reads. OSC status observations carry the offset of the opening
   escape, which can precede the read that completed it.
@@ -114,7 +115,8 @@ It owns no files, processes, sockets, threads or locks shared with anyone.
 
 - `feed_observing(&mut self, bytes, observe) -> ParsedOutput` reports status and complete frames in
   output order, including synchronized frames within one read. Each frame reports whether the
-  cursor row was written and whether it started before the caller's input boundary. A menu can
+  cursor row was written and whether it started before the caller's input boundary. The daemon
+  uses a positioned hidden cursor only to confirm an already issued delivery Enter. A menu can
   be drawn away from the cursor row. `frame_has_current_cell_writes()` lets the observer check for
   a fresh draw on any row rather than repeating a snapshot that carried over from earlier bytes.
 - `ParsedOutput { query_replies, title_change, cursor_row_cells_written, viewer_output, native_activity,
@@ -196,8 +198,8 @@ which replays at most `REDRAW_SCROLLBACK_ROWS` (1,000) scrollback rows. A redraw
 
 **Rules** (`rules/src/state.rs`, `rules/src/input/`): `ScreenView { rows, cols, continues, cursor,
 cursor_visible, synchronized_update }` and each cell's `text()`, `column`, and attributes identify
-a CLI's input box and state on screen. Cells with equal terminal foregrounds have the same
-`foreground` value. `observe_paint` tracks changes from a
+a CLI's input box and state on screen. Cells with equal terminal colors have the same color ID.
+`background` is absent for the default background. `observe_paint` tracks changes from a
 caller's output boundary. `painted_at`, `printed_space_at`, and `line_feed_at` report their order
 in the current observation after a complete frame. `output_frame_complete` also covers the case
 where only the start of a synchronized update has arrived.

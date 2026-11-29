@@ -16,6 +16,7 @@
 		"placeholder": "^(?:Plan, search, build anything|Add a follow-up(?: — /plan to review and build)?)(?: {2,}ctrl\\+c to stop)?$",
 		"dim_draft": "^\\[Pasted text #\\d+ \\+\\d+ lines?\\]$",
 		"drawn_cursor": true,
+		"cursorless_composer": true,
 		"menus": [
 			{
 				"selected": "^ *│ +⚠ MCP Server Approval Required +│ *$",

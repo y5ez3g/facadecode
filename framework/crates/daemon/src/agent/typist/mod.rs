@@ -40,10 +40,8 @@ const KNOWN_KEYS: &str = "keys are Enter (or Return), Escape (or Esc), Tab, Shif
 pub(crate) struct Modes {
     pub(crate) bracketed_paste: bool,
     pub(crate) application_cursor_keys: bool,
-    /// The CLI drew after earlier writes, with no queued person input
-    /// and room for Tab. An earlier submission can still be awaiting confirmation.
-    pub(crate) reveal_eligible: bool,
-    /// The composer can reveal now, after earlier submissions settled.
+    /// The CLI drew after earlier writes, with no person input waiting, earlier submissions
+    /// confirmed and room for Tab.
     pub(crate) reveal_ready: bool,
 }
 
@@ -1617,13 +1615,17 @@ impl Typist {
             })
     }
 
+    /// Whether this batch's Enter was issued and can be confirmed by an empty frame.
+    pub(super) fn awaiting_submission_confirmation(&self) -> bool {
+        self.batch
+            .as_ref()
+            .is_some_and(|batch| matches!(batch.phase, DeliveryPhase::Submitting))
+    }
+
     /// A redrawn native hint can confirm the Enter already sent for this batch.
     pub(super) fn delivery_frame_state(&self, reading: &BoxReading) -> InputState {
         if reading.unsure
-            && self
-                .batch
-                .as_ref()
-                .is_some_and(|batch| matches!(batch.phase, DeliveryPhase::Submitting))
+            && self.awaiting_submission_confirmation()
             && self
                 .rule
                 .is_some_and(|rule| rule.input.shows_submission_hint(reading))
@@ -2109,7 +2111,10 @@ impl Typist {
         {
             return self.begin_probe(&reading, now, offset);
         }
-        if may_write && info.state == InputState::Usable {
+        if may_write
+            && info.state == InputState::Usable
+            && !(reading.cursor_inferred && self.checks_paste_end(rule))
+        {
             let (index, next) = self
                 .inbox
                 .iter()
@@ -2132,8 +2137,9 @@ impl Typist {
                     text.push(' ');
                 }
                 let hold_until = self.holds_keys_until(now, &text);
-                let can_reveal =
-                    modes.bracketed_paste && modes.reveal_eligible && rule.tab_to_expand.is_some();
+                // Look for the drawing after the paste. A focus report before it can move the
+                // cursor without redrawing the empty box.
+                let can_reveal = modes.bracketed_paste && rule.tab_to_expand.is_some();
                 let draft = DraftCheck::new(text, hold_until, can_reveal);
                 let batch = Batch {
                     messages: vec![next],
@@ -2199,6 +2205,7 @@ impl Typist {
         }
         if may_write
             && !self.paste_held
+            && !(seen.current.cursor_inferred && self.checks_paste_end(rule))
             && self.recall(seen.current).info.state == InputState::Usable
         {
             return self.write_delivery_paste(batch, rule, now);
@@ -2578,6 +2585,10 @@ impl Typist {
         now: Instant,
         reading: &BoxReading,
     ) -> Step {
+        if reading.cursor_inferred {
+            // The box can show our paste without proving where a Backspace will act.
+            return self.wait_for_cleanup(batch, cleanup, InputState::Draft, now);
+        }
         if let Some((number, proof)) = self.draft_proof
             && proof.cleanup.is_none()
             && !self.keep_cleanup(number, proof, CleanupProgress::default())
@@ -3062,7 +3073,6 @@ mod tests {
     const ANY: Modes = Modes {
         bracketed_paste: true,
         application_cursor_keys: false,
-        reveal_eligible: true,
         reveal_ready: true,
     };
     const ALIASES: [&str; 6] = [
@@ -4275,6 +4285,26 @@ mod tests {
         assert!(terminal.write_all().starts_with(b"\x1b[200~"));
         terminal.step(&mut typist, start, ANY);
         (typist, number, told)
+    }
+
+    #[test]
+    fn cleanup_waits_for_a_real_caret_in_the_pasted_draft() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(2);
+        let (mut typist, _, _) = pasted(&post, &mut terminal, "hello", (start, deadline));
+        terminal.reading = BoxReading {
+            draft_cursor: None,
+            cursor_inferred: true,
+            ..input(InputState::Draft, Some("hello"))
+        };
+        terminal.step(&mut typist, deadline, ANY);
+        assert!(terminal.write_all().is_empty());
+
+        terminal.reading = input(InputState::Draft, Some("hello"));
+        terminal.step(&mut typist, deadline + Duration::from_millis(1), ANY);
+        assert_eq!(terminal.write_all(), vec![0x7f; 6]);
     }
 
     #[test]

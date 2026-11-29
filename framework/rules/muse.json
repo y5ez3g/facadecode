@@ -33,8 +33,8 @@
 		"submit_clear_ms": 1782,
 		"retry_submit_ms": 1782,
 		"placeholders": [
-			{ "pattern": "^\\[PastedContent(\\d+)chars?\\]$", "count": "chars" },
-			{ "pattern": "^\\[PastedContent(\\d+)chars?\\]$", "count": "chars", "after_first_character": true }
+			{ "pattern": "^\\[PastedContent(\\d+)chars?\\]$", "count": "tab_expanded_scalars" },
+			{ "pattern": "^\\[PastedContent(\\d+)chars?\\]$", "count": "tab_expanded_scalars", "after_first_character": true }
 		]
 	},
 	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"] },
