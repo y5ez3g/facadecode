@@ -2208,6 +2208,24 @@ fn resume_describes_its_own_options_without_disclosing_the_session_or_returning_
     assert!(notes.contains("Added --config."));
     assert!(!notes.contains("private-native-session"));
     assert!(!notes.contains(RUN_TOKEN));
+
+    for run in [&launch, &resumed] {
+        let (_, overlay) = run
+            .files
+            .iter()
+            .find(|(name, _)| name == "omp-settings.yaml")
+            .unwrap();
+        let settings: Value = serde_json::from_str(overlay).unwrap();
+        assert_eq!(
+            settings["mcp"],
+            json!({"shared": false, "idleStopMinutes": 0})
+        );
+        assert!(
+            run.launch_notes
+                .iter()
+                .any(|note| note.contains("Set mcp.idleStopMinutes to 0"))
+        );
+    }
 }
 
 #[test]

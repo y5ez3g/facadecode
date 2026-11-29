@@ -197,6 +197,7 @@ impl<'a> Notes<'a> {
         }
         if settings_applied && cli == "omp" {
             self.push("Set mcp.shared to false so MCP servers run inside this OMP process.");
+            self.push("Set mcp.idleStopMinutes to 0 to keep this OMP run's MCP servers running while idle.");
             self.push("Set paste.largeMenuThreshold to 0 so long pastes go directly into the OMP editor as attachments.");
         }
         if settings_applied && self.policy.unattended {
