@@ -484,7 +484,7 @@ pub struct Editor {
     pub(crate) band: Option<EditorBand>,
     /// Alternate composer layouts with a status line in the frame or under the editor.
     #[serde(default)]
-    pub(crate) composer: Option<EditorComposer>,
+    pub(crate) composer: Option<Box<EditorComposer>>,
     /// An editor with a rail and a plain fallback, both identified by their interactive footer.
     #[serde(default)]
     pub(crate) rail: Option<EditorRail>,
