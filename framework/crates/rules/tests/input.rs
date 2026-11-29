@@ -228,6 +228,114 @@ fn copilot_model_selection_uses_the_session_heading_and_footer() {
 }
 
 #[test]
+fn copilot_focus_out_keeps_the_empty_editor_usable() {
+    let input = &find("copilot").unwrap().unwrap().input;
+    let mut screen = Screen::new(80, 24, 0);
+    let border = "─".repeat(80);
+    screen.feed(
+        format!(
+            "\x1b[21;1H{border}\r\n❯ \r\n{border}\r\n \
+             ← open sidebar · Interactive · Allow All · / commands           Copilot Fusion\x1b[22;3H"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+    // The native FocusOut response consists only of this cursor visibility change.
+    screen.feed(b"\x1b[?25l");
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+
+    screen.feed(b"my draft");
+    let draft = read_box(input, &screen.view());
+    assert_eq!(draft.info.state, InputState::Draft);
+    assert_eq!(draft.draft.as_deref(), Some("my draft"));
+    assert!(draft.cursor_inferred);
+    assert_eq!(draft.draft_cursor, None);
+
+    screen.feed(b"\x1b[22;3H\x1b[K\x1b[19;1H\x1b[1mPlease use /login to sign in to use Copilot\x1b[0m\x1b[22;3H");
+    let auth = read_box(input, &screen.view());
+    assert_eq!(auth.info.state, InputState::Interaction);
+    assert_eq!(auth.wait_kind, Some(WaitKind::Auth));
+
+    screen.feed(
+        concat!(
+            "\x1b[19;1H\x1b[2K\x1b[15;1H Session only. Copilot Fusion chooses a model;",
+            "\x1b[16;1H ctrl+x → m manage · enter to select · esc to cancel\x1b[22;3H"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
+
+    screen.feed(" \x1b[15;1H\x1b[2K\x1b[16;1H\x1b[2K\x1b[24;1H\x1b[2K Interactive · Allow All · Shell\x1b[22;3H".as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+
+    screen.feed(" \x1b[24;1H\x1b[2K Interactive · Allow All\x1b[21;1H\x1b[2K\x1b[22;3H".as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+}
+
+#[test]
+fn cursor_focus_out_keeps_the_empty_composer_usable() {
+    let input = &find("agent").unwrap().unwrap().input;
+    let mut screen = Screen::new(80, 24, 0);
+    let paint = |hint: &str| {
+        format!(
+            "\x1b[17;1H \x1b[48;5;255m{pad:78}\x1b[49m\r\n \
+             \x1b[48;5;255m \x1b[2m→ {hint}{pad:60}\x1b[0m\r\n \
+             \x1b[48;5;255m{pad:78}\x1b[49m\r\n\r\n  \
+             \x1b[2mComposer 2.5 · 5.5%\x1b[22m{pad:42}Run Everything\r\n  \
+             \x1b[2m/private/tmp/qa\x1b[22m\r\n",
+            pad = "",
+        )
+    };
+    screen.feed(b"\x1b[?25l");
+    screen.feed(paint("\x1b[7mA\x1b[27mdd a follow-up").as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+    // Cursor redraws the same composer without the inverse caret, leaving the hardware cursor
+    // parked outside the box both before and after FocusOut.
+    screen.feed(paint("Add a follow-up").as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+
+    // A person's draft can spell the hint exactly, but Cursor renders it with normal weight.
+    screen.feed(paint("\x1b[22mAdd a follow-up").as_bytes());
+    let draft = read_box(input, &screen.view());
+    assert_eq!(draft.info.state, InputState::Draft);
+    assert_eq!(draft.draft.as_deref(), Some("Add a follow-up"));
+    assert!(!draft.unsure);
+    assert!(draft.cursor_inferred);
+    assert_eq!(draft.draft_cursor, None);
+
+    screen.feed(paint("Add a follow-up").as_bytes());
+    screen.feed(
+        concat!(
+            "\x1b[10;1H  Cursor Agent\x1b[11;1H  Press any key to log in...",
+            "\x1b[23;1H"
+        )
+        .as_bytes(),
+    );
+    let auth = read_box(input, &screen.view());
+    assert_eq!(auth.info.state, InputState::Interaction);
+    assert_eq!(auth.wait_kind, Some(WaitKind::Auth));
+
+    screen.feed(
+        concat!(
+            "\x1b[10;1H\x1b[2K Available models        Max mode: OFF",
+            "\x1b[11;1H\x1b[2K Type to filter • Enter to select • Tab to edit\x1b[23;1H"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
+
+    // Text and footer alone cannot replace Cursor's live compositor rectangle.
+    screen.feed(b"\x1b[10;1H\x1b[2K\x1b[11;1H\x1b[2K\x1b[17;1H\x1b[2K\x1b[23;1H");
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+}
+
+#[test]
 fn copilot_reads_working_editor_footers_with_scaled_sizes_or_executing() {
     let input = &find("copilot").unwrap().unwrap().input;
     let border = "─".repeat(120);

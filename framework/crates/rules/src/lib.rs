@@ -414,6 +414,9 @@ pub enum InputRule {
         /// The CLI hides the terminal cursor and draws its own, one inverse cell in its input box.
         #[serde(default)]
         drawn_cursor: bool,
+        /// The complete background-filled composer remains visible after it stops drawing a caret.
+        #[serde(default)]
+        cursorless_composer: bool,
         #[serde(default)]
         menus: Vec<Menu>,
     },
@@ -551,6 +554,9 @@ pub(crate) struct EditorComposer {
 pub(crate) struct EditorRail {
     pub(crate) fallback_prompt: String,
     pub(crate) footer: Pattern,
+    /// The hidden terminal cursor still supplies its position in the complete idle editor.
+    #[serde(default)]
+    pub(crate) hidden_cursor_in_rail: bool,
     #[serde(default)]
     pub(crate) working_footer: Option<Pattern>,
     #[serde(default)]
@@ -1023,10 +1029,14 @@ impl InputRule {
                 alternate_prompt,
                 placeholder,
                 drawn_cursor,
+                cursorless_composer,
                 ..
             } => {
                 if *drawn_cursor && placeholder.is_none() {
                     return Err("drawn_cursor requires a placeholder".into());
+                }
+                if *cursorless_composer && !*drawn_cursor {
+                    return Err("cursorless_composer requires drawn_cursor".into());
                 }
                 let visible = std::iter::once(prompt)
                     .chain(alternate_prompt)
