@@ -2381,10 +2381,11 @@ impl Actor {
             .expect("the screen exists while the actor runs");
         let written = self.terminal.input_through();
         let queued = written + self.terminal.queued() as u64;
-        let reveal_eligible = self
+        let reveal_ready = self
             .typist
             .paste_rule()
             .is_some_and(|rule| rule.tab_to_expand.is_some())
+            && self.submitting.is_empty()
             && self.held_enter.is_none()
             && self.held.is_empty()
             && self.drawn_since(queued).is_some()
@@ -2392,8 +2393,7 @@ impl Actor {
         let modes = Modes {
             bracketed_paste: screen.screen().bracketed_paste(),
             application_cursor_keys: screen.screen().application_cursor_keys(),
-            reveal_eligible,
-            reveal_ready: reveal_eligible && self.submitting.is_empty(),
+            reveal_ready,
         };
         let probing = self.typist.probing();
         let pasting = self.typist.pasting();
@@ -8033,6 +8033,53 @@ mod tests {
         );
         read_output(&mut actor, &mut cli, working.as_bytes()).await;
         assert_eq!(actor.read_screen_input().info.state, InputState::Unknown);
+        actor.type_next();
+        assert!(was_delivered(&settled));
+        assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b"");
+    }
+
+    #[tokio::test]
+    async fn kiro_reveals_a_paste_after_a_focus_report_without_a_redraw() {
+        let home = crate::test_folder::TestFolder::new("actor-kiro-focus-reveal");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "kiro-cli").await;
+        let ready = synchronized("\x1b[?25l\x1b[?2004h\x1b[23;1H› \x1b[7m \x1b[0m");
+        read_output(&mut actor, &mut cli, ready.as_bytes()).await;
+
+        // Kiro responds to focus-out with a cursor restore and leaves the empty composer as drawn.
+        write_person_bytes(&mut actor, &mut cli, b"\x1b[O").await;
+        read_output(&mut actor, &mut cli, b"\x1b[3G\x1b[?25l").await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        assert!(actor.drawn_since(actor.queued_through()).is_none());
+
+        let settled = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(15),
+        );
+        actor.type_next();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+
+        let collapsed = synchronized(
+            "\r\x1b[2K› \x1b[38;5;245m 3 lines ▸ \x1b[0m\x1b[7m \x1b[0m\x1b[38;5;245m Press Tab to expand\x1b[0m",
+        );
+        read_output(&mut actor, &mut cli, collapsed.as_bytes()).await;
+        actor.type_next();
+        assert!(matches!(
+            actor.pending_delivery.as_ref().map(|write| write.kind),
+            Some(DeliveryWrite::Reveal)
+        ));
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\t");
+        actor.type_next();
+        assert!(actor.pending_delivery.is_none());
+
+        let revealed = synchronized("\r\x1b[2K› a message \x1b[7m \x1b[0m");
+        read_output(&mut actor, &mut cli, revealed.as_bytes()).await;
+        write_automatic_submission(&mut actor, &mut cli).await;
+        let empty = synchronized("\r\x1b[2K› \x1b[7m \x1b[0m");
+        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
         actor.type_next();
         assert!(was_delivered(&settled));
         assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b"");
