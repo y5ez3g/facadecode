@@ -43,12 +43,12 @@ pub fn canonical_text(text: &str) -> Cow<'_, str> {
 }
 
 /// Reads the input box `rule` describes from `view`. Never waits. An open synchronized update
-/// reads `unknown`. When the terminal cursor is hidden, a prompt-row rule that opts in uses a
-/// unique drawn cursor in its input box. A frame rule that opts in can use a hidden terminal
-/// cursor inside a complete frame. Other readings need an on-screen terminal cursor position,
-/// with an inverse cell there if the cursor is hidden. A matching menu or question can read
-/// `interaction` if the reader cannot locate the input box. An editor rule can also recognize
-/// a live notice above its input box as `interaction`.
+/// reads `unknown`. A prompt-row rule can use a unique drawn cursor or the origin of a complete
+/// composer. A frame or rail rule can use the hidden terminal cursor inside its complete input.
+/// Other readings need an on-screen terminal cursor position, with an inverse cell there if the
+/// cursor is hidden. A matching menu or question can read `interaction` if the reader cannot
+/// locate the input box. An editor rule can also recognize a live notice above its input box as
+/// `interaction`.
 pub fn read_input(rule: &InputRule, view: &ScreenView) -> InputInfo {
     read_draft(rule, view).0
 }
@@ -71,6 +71,8 @@ pub struct BoxReading {
     pub draft: Option<String>,
     /// The byte offset in the cursor's draft row and the row relative to the draft's start.
     pub draft_cursor: Option<(usize, usize)>,
+    /// The reader found the input's origin in a complete box while its caret was absent.
+    pub cursor_inferred: bool,
     /// The reason given by a recognized interaction, when the rule knows it.
     pub wait_kind: Option<WaitKind>,
     /// Visible text ending at the caret of a full viewport that has no scroll markers.
@@ -167,6 +169,7 @@ impl BoxReading {
             info,
             draft,
             draft_cursor: None,
+            cursor_inferred: false,
             wait_kind: None,
             paste_tail: None,
             line: None,
@@ -374,16 +377,22 @@ fn read_box_in_frame(
     let mut screen = Screen::new(view, rule.menus());
     let mut reading = screen.read(rule, view, untouched_input);
     let cursor = screen.cursor;
+    if screen.cursor_inferred {
+        reading.unsure = false;
+        reading.paste_tail = None;
+    }
     let wrapped_cursor = reading.wrapped_padding_cursor(view, cursor);
     let paste_drawing = match paint {
-        BoxPaint::Paste(paint) => reading.paste_drawing(view, paint, cursor),
+        BoxPaint::Paste(paint) if !screen.cursor_inferred => {
+            reading.paste_drawing(view, paint, cursor)
+        }
         BoxPaint::Cleanup(paint) => {
             if !reading.painted(rule, view, paint, wrapped_cursor.is_some(), cursor) {
                 reading = unknown("the CLI has not redrawn the input box after the cleanup write");
             }
             None
         }
-        BoxPaint::None => None,
+        BoxPaint::Paste(_) | BoxPaint::None => None,
     };
     let Reading {
         state,
@@ -405,6 +414,9 @@ fn read_box_in_frame(
         hidden,
     };
     let draft_cursor = draft_start.and_then(|(left, top)| {
+        if screen.cursor_inferred {
+            return None;
+        }
         if let Some(cursor) = wrapped_cursor {
             return Some(cursor);
         }
@@ -447,6 +459,7 @@ fn read_box_in_frame(
             info,
             draft,
             draft_cursor,
+            cursor_inferred: screen.cursor_inferred,
             wait_kind,
             paste_tail,
             line,
@@ -888,6 +901,8 @@ struct Screen<'a> {
     lines: Vec<String>,
     /// Column and row.
     cursor: (usize, usize),
+    /// The composer supplies its input origin, but the CLI has not drawn a caret.
+    cursor_inferred: bool,
     menus: &'a [Menu],
 }
 
@@ -899,6 +914,7 @@ impl<'a> Screen<'a> {
             continues: &view.continues,
             lines: view.rows.iter().map(|row| joined(row)).collect(),
             cursor: view.cursor,
+            cursor_inferred: false,
             menus,
         }
     }
@@ -912,23 +928,52 @@ impl<'a> Screen<'a> {
             alternate_prompt,
             placeholder: Some(_),
             drawn_cursor: true,
+            cursorless_composer,
             ..
         } = rule
             && !view.cursor_visible
         {
-            let Some(cursor) = self.drawn_prompt_cursor(prompt, alternate_prompt.as_deref()) else {
-                return self.elsewhere("no unique drawn cursor in the input box");
+            let alternate = alternate_prompt.as_deref();
+            let missing = || self.elsewhere("no unique drawn cursor in the input box");
+            let Ok(drawn) = self.drawn_prompt_cursor(prompt, alternate) else {
+                return missing();
             };
-            self.cursor = cursor;
+            if let Some(cursor) = drawn {
+                self.cursor = cursor;
+            } else if *cursorless_composer
+                && let Some(cursor) = self.boxed_prompt_origin(prompt, alternate)
+            {
+                if let Some(menu) = self.read_menu("the CLI has hidden its drawn cursor", None) {
+                    return menu;
+                }
+                self.cursor = cursor;
+                self.cursor_inferred = true;
+            } else {
+                return missing();
+            }
         } else {
             let (column, row) = self.cursor;
             if row >= self.height() {
                 return unknown("the cursor is not on the screen");
             }
+            if !view.cursor_visible
+                && let InputRule::Editor(editor) = rule
+                && let Some(rail) = &editor.rail
+                && rail.hidden_cursor_in_rail
+            {
+                // Copilot parks the terminal cursor even as the draft changes while unfocused.
+                self.cursor_inferred = true;
+                return self.in_editor_rail(editor, rail, false);
+            }
             if !view.cursor_visible && !self.own_cursor(row, column) {
                 if let InputRule::Frame(frame) = rule
                     && frame.hidden_cursor_in_frame
                 {
+                    if frame.menus_overlay_frame
+                        && let Some(menu) = self.read_menu("the terminal cursor is hidden", None)
+                    {
+                        return menu;
+                    }
                     return self.in_frame(frame, untouched_input, true);
                 }
                 return self.elsewhere(format!(
@@ -1765,7 +1810,7 @@ impl<'a> Screen<'a> {
     fn in_editor_rail(&self, rule: &Editor, rail: &EditorRail, cursor_visible: bool) -> Reading {
         let (column, cursor_row) = self.cursor;
         let missing = || self.elsewhere("no complete interactive input box around the cursor");
-        if !cursor_visible {
+        if !cursor_visible && !rail.hidden_cursor_in_rail {
             return missing();
         }
 
@@ -1811,6 +1856,11 @@ impl<'a> Screen<'a> {
             )
         }) {
             return missing();
+        }
+        if !cursor_visible
+            && let Some(menu) = self.read_menu("the CLI has hidden its terminal cursor", None)
+        {
+            return menu;
         }
 
         let mut lines = Vec::new();
@@ -2304,7 +2354,11 @@ impl<'a> Screen<'a> {
         self.row(row).iter().take(start).all(|cell| !draws(cell))
     }
 
-    fn drawn_prompt_cursor(&self, prompt: &str, alternate: Option<&str>) -> Option<(usize, usize)> {
+    fn drawn_prompt_cursor(
+        &self,
+        prompt: &str,
+        alternate: Option<&str>,
+    ) -> Result<Option<(usize, usize)>, ()> {
         let mut candidates = self
             .cells
             .iter()
@@ -2316,8 +2370,58 @@ impl<'a> Screen<'a> {
                     .map(move |cell| (cell.column, row))
             })
             .filter(|&cursor| self.prompt_row_at(cursor, prompt, alternate).is_some());
-        let cursor = candidates.next()?;
-        candidates.next().is_none().then_some(cursor)
+        let cursor = candidates.next();
+        match candidates.next() {
+            None => Ok(cursor),
+            Some(_) => Err(()),
+        }
+    }
+
+    /// Cursor redraws its colored composer without the inverse cell when the viewer loses focus.
+    /// Find the complete box immediately above its two footer rows. The terminal caret is parked
+    /// on the blank row after them, even when Cursor draws its own caret.
+    fn boxed_prompt_origin(&self, prompt: &str, alternate: Option<&str>) -> Option<(usize, usize)> {
+        let (column, row) = self.cursor;
+        let bottom = row.checked_sub(4)?;
+        if column != 0
+            || row >= self.height()
+            || !self.blank(row)
+            || !self.blank(bottom + 1)
+            || !(bottom + 2..row).all(|y| {
+                self.row(y)
+                    .iter()
+                    .find(|cell| draws(cell))
+                    .is_some_and(|cell| cell.column == 2 && cell.dim)
+            })
+        {
+            return None;
+        }
+        let edge = self.cols.checked_sub(1)?;
+        let color = self.row(bottom).get(1)?.background?;
+        let boxed = |y| {
+            self.row(y).iter().all(|cell| {
+                !cell.inverse
+                    && if (1..edge).contains(&cell.column) {
+                        cell.background == Some(color)
+                    } else {
+                        cell.background.is_none() && !draws(cell)
+                    }
+            })
+        };
+        if !self.blank(bottom) || !boxed(bottom) {
+            return None;
+        }
+        let upper = (0..bottom).rev().take_while(|&y| boxed(y)).last()?;
+        if upper + 1 >= bottom || !self.blank(upper) {
+            return None;
+        }
+        let mut prompts = (upper + 1..bottom).filter_map(|y| {
+            self.prompt_row_at((edge, y), prompt, alternate)
+                .filter(|(prompt_row, _)| *prompt_row == y)
+                .map(|(_, start)| (start, y))
+        });
+        let origin = prompts.next()?;
+        (origin.1 == upper + 1 && prompts.next().is_none()).then_some(origin)
     }
 
     /// Reads an input box with a prompt row and any wrapped rows under it.
@@ -2374,9 +2478,12 @@ impl<'a> Screen<'a> {
                 return usable(format!("the prompt at row {} shows its hint", y + 1))
                     .with_line(line_of(self.row(y), y, start, false, self.cursor));
             }
-            probe_unstyled_hint = untouched_input;
+            probe_unstyled_hint = untouched_input && !self.cursor_inferred;
         }
         let reading = self.after_prompt(y, end, "the prompt", None, probe_unstyled_hint, start);
+        if self.cursor_inferred && reading.state == InputState::Usable {
+            return unknown("the cursorless composer does not show its hint");
+        }
         Reading {
             redraw_rows: reading.unsure.then_some(y..y + 1),
             ..reading

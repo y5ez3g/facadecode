@@ -1761,6 +1761,22 @@ impl Actor {
                     disown_unproven_erase(typist, terminal, report_start);
                 }
             }
+            InputEvent::PositionedHiddenCursor(screen, writes) => {
+                // The CLI can leave the cursor hidden after submitting. Use this position only
+                // to confirm an issued Enter. A possible reveal can still complete a menu redraw.
+                if !ended
+                    && observes_delivery
+                    && before_edit
+                    && !gate.blocks_delivery()
+                    && typist.awaiting_submission_confirmation()
+                    && writes == CursorRowWrites::Current
+                {
+                    let reading = read_box(rule, ended, None, screen, false, false);
+                    if reading.cursor_inferred && reading.info.state == InputState::Usable {
+                        delivery.observe(reading, position, before_edit, typist);
+                    }
+                }
+            }
             InputEvent::Frame(screen, terminal_writes) => {
                 let watch = gate.blocks_delivery()
                     || typist.reads_input()
@@ -4482,6 +4498,42 @@ mod tests {
         read_output(&mut actor, &mut cli, b"h").await;
         assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
         assert!(!actor.input_gate.blocks_delivery());
+    }
+
+    #[tokio::test]
+    async fn copilot_confirms_delivery_when_the_cursor_stays_hidden_after_enter() {
+        let home = crate::test_folder::TestFolder::new("actor-copilot-hidden-cursor-receipt");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "copilot").await;
+        let settled = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(15),
+        );
+        let border = "─".repeat(80);
+        let composer = format!(
+            "\x1b[?25l\x1b[?2004h\x1b[21;1H{border}\x1b[22;1H❯ \
+            \x1b[23;1H{border}\x1b[24;1H Interactive · Allow All\x1b[22;3H"
+        );
+        read_output(&mut actor, &mut cli, composer.as_bytes()).await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        actor.type_next();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+
+        read_output(&mut actor, &mut cli, b"a message \x1b[22;3H").await;
+        write_automatic_submission(&mut actor, &mut cli).await;
+        let empty = synchronized("\x1b[22;3H\x1b[K\x1b[24;1H\x1b[K ● Working ctrl+c interrupt");
+        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+        assert!(
+            settled.borrow().is_none(),
+            "the cursor is still on the footer"
+        );
+
+        read_output(&mut actor, &mut cli, b"\x1b[22;3H").await;
+        actor.type_next();
+        assert!(was_delivered(&settled));
+        assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b"");
     }
 
     /// Queues the CLI's frames while the actor only writes, then passes it the person's Enter.

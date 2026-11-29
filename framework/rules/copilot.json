@@ -17,6 +17,7 @@
 		"hardware_cursor": true,
 		"rail": {
 			"fallback_prompt": "❯ ",
+			"hidden_cursor_in_rail": true,
 			"footer": "^ *(?:← open sidebar · )?(?:Interactive|Plan|Autopilot) · (?:Manual Approval|Assisted Permissions|Allow All)(?: · | {2,}| *$)",
 			"working_footer": "^ *[●○◉◎] (?:Working|Executing|Running)(?: · (?:[0-9]+(?: B)?|[0-9]+(?:\\.[0-9]+)? [KMGTPE]iB))? +ctrl\\+c interrupt(?: |$)",
 			"live_notice": {
