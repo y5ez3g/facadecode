@@ -208,7 +208,7 @@ fn ssh_arguments_for_add_connect_and_saved_sessions() {
 fn ssh_refuses_a_newer_remote_home_before_serving() {
     let local = TestHome::new("local-older-build");
     let remote = TestHome::new("remote-newer-build");
-    let build = format!("999.0.0+1700000000.{}", "d".repeat(40));
+    let build = format!("999.0.0+framework.1700000000.{}", "d".repeat(40));
     let remote_program = install_script(
         &remote.folder().join("remote-program"),
         "facade",
