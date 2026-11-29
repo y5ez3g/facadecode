@@ -617,7 +617,7 @@ fn is_short(option: &str) -> bool {
 
 /// The parts of a configuration key: `mcp_servers."a.b".command` is `mcp_servers`, `a.b`,
 /// `command`.
-fn key_parts(key: &str) -> Vec<String> {
+pub(crate) fn key_parts(key: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut part = String::new();
     let mut quote = None;

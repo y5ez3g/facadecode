@@ -269,11 +269,17 @@ fn registers_facade(text: &str) -> bool {
     })
 }
 
-/// The file that supplies the run's configured Facade server, or why the configuration precludes it.
+pub(super) struct MuseConfig {
+    pub(super) file: PathBuf,
+    /// User settings if they provide the selected server. A project entry supplies its own config.
+    pub(super) settings: Option<Value>,
+}
+
+/// The configuration that supplies the effective Facade server.
 pub(super) fn muse_config(
     cwd: &Path,
     environment: &BTreeMap<String, String>,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<MuseConfig>, String> {
     let mut settings_server = None;
     let named = |file: &Path| {
         format!(
@@ -295,7 +301,10 @@ pub(super) fn muse_config(
         if entry["enabled"] == false {
             return Err(format!("{} disables the {SERVER} server", file.display()));
         }
-        settings_server = Some(file);
+        settings_server = Some(MuseConfig {
+            file,
+            settings: Some(settings),
+        });
     }
     let mut project_server = None;
     for file in project_files(cwd, &[MCP_FILE]) {
@@ -320,7 +329,10 @@ pub(super) fn muse_config(
                     if entry["enabled"] == false {
                         return Err(format!("{} disables the {SERVER} server", file.display()));
                     }
-                    project_server.get_or_insert(file);
+                    project_server.get_or_insert(MuseConfig {
+                        file,
+                        settings: None,
+                    });
                 }
             }
             Err(why) => {

@@ -211,11 +211,9 @@ pub(crate) fn wire_managed(
             (wiring, uses_credential)
         }
         "muse" => {
-            let configured = conflicts::muse_config(server.cwd, environment)?;
-            let inject = configured.is_none();
-            let mut wiring = run_tools::muse_run(server, inject.then_some(&entry));
-            wiring.tools_config = configured;
-            (wiring, uses_credential && inject)
+            let wiring = muse::tools(&rule.arguments, words, server, &entry, environment)?;
+            let uses_run_credential = uses_credential && wiring.tools_config.is_none();
+            (wiring, uses_run_credential)
         }
         "agy" => (run_tools::agy_managed(server, credential), uses_credential),
         "copilot" => (copilot::tools(&entry), uses_credential),
@@ -386,8 +384,8 @@ pub(crate) fn reports_sessions(cli: &str) -> bool {
     .contains(&cli)
 }
 
-/// Whether a Facade run of `cli` starts Facade's guest entry, the server the person's
-/// configuration names, for its own session: Muse Code's and Antigravity's runs do. Every other
+/// Whether a Facade run of `cli` can start Facade's guest entry, the server the person's
+/// configuration names, for its own session. Muse Code's and Antigravity's runs can. Every other
 /// CLI's run has a server of its own in the guest entry's place, or its guest extension steps aside
 /// in the run's own session, so a guest entry of theirs serves only sessions that are no run's,
 /// those nested in a run included.
@@ -395,10 +393,9 @@ pub fn runs_start_guest_entry(cli: &str) -> bool {
     cli == "muse" || cli == "agy"
 }
 
-/// Whether Facade's guest entry of `cli` serves a Facade run's own session, where the run starts
-/// it: Muse Code refuses a run's own `facade` server beside the one in its settings, so there the
-/// guest entry is the run's server, and the run adds none. Antigravity's guest entry steps aside
-/// beside its plugin's server. Either way one Facade server serves the run's agent.
+/// Whether Facade's guest entry of `cli` can serve a Facade run's own session. Muse Code can reuse
+/// the configured guest entry when it points to this installation. Antigravity's guest entry
+/// steps aside beside its plugin's server.
 pub fn guest_entry_serves_run(cli: &str) -> bool {
     cli == "muse"
 }

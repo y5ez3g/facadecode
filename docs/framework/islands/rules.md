@@ -562,9 +562,16 @@ session. It also defines the formats of Facade's hooks.
     marker line. An Antigravity workspace plugin has a private ownership record written when Facade creates its files.
   - A server named `facade` that runs a different program takes precedence, and the reason goes
     back as `Tools::NotGiven`. Antigravity calls the project plugin's server `facade_facade`, so it
-    can load both servers. Muse Code uses a hand-configured `facade-mcp` server and can pass the
-    CLI's session evidence. The managed launch carries the configuration path for a connection
-    timeout diagnostic. Pi prefers its `mcp.json` entries over extensions of the same name.
+    can load both servers. Muse Code can use a configured relay from this installation and pass the
+    CLI's session evidence. Trusted project `.mcp.json` files take precedence over user settings in
+    `$XDG_CONFIG_HOME/muse/settings.json`. Without an absolute `XDG_CONFIG_HOME`, the fallback is
+    `~/.config/muse/settings.json` on Unix and `%USERPROFILE%\.config\muse\settings.json` on Windows.
+    If a user entry points to another installation, Facade adds its managed relay under an available
+    name and uses full registered Facade tool names to approve its tools and reject calls to the
+    foreign Facade tools. Muse keeps its own approval flow for other tools.
+    The session instructions identify the foreign server and give the model the exact managed tool
+    names. The launch notes name the managed server and the user settings path. Pi prefers its
+    `mcp.json` entries over extensions of the same name.
     When a hand-configured Facade entry uses that name, the run's extension registers its
     managed server under a different name and gives the model the managed tool names. The
     hand-configured Pi relay joins as a Guest.

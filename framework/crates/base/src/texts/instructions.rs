@@ -59,6 +59,19 @@ pub fn for_managed(address: &str, run: &ManagedRun<'_>) -> String {
     )
 }
 
+/// Names the tools in the standard managed instructions using this MCP server's native prefix.
+pub fn qualify_managed_tools(instructions: &str, prefix: &str) -> String {
+    let Some(facts) = instructions.strip_prefix(MANAGED) else {
+        return instructions.to_owned();
+    };
+    let qualified = ["send_message", "read_messages", "start_agent"]
+        .into_iter()
+        .fold(MANAGED.to_owned(), |text, tool| {
+            text.replace(tool, &format!("{prefix}{tool}"))
+        });
+    qualified + facts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,6 +99,17 @@ mod tests {
         ] {
             assert!(guest.contains(text), "{text}");
         }
+    }
+
+    #[test]
+    fn qualifying_managed_tools_keeps_run_facts_verbatim() {
+        let instructions = format!("{MANAGED}\nThe working directory is /tmp/send_message.");
+        let text = qualify_managed_tools(&instructions, "mcp__facade_managed__");
+        assert!(text.contains("mcp__facade_managed__send_message(to="));
+        assert!(text.contains("mcp__facade_managed__read_messages"));
+        assert!(text.contains("mcp__facade_managed__start_agent"));
+        assert!(!text.contains("with send_message("));
+        assert!(text.ends_with("The working directory is /tmp/send_message."));
     }
 
     /// The last line gives the agent's address, creator, folder and machine.

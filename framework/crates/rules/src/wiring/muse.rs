@@ -1,17 +1,225 @@
-//! Muse Code's native effort flag saves a default. Its temporary config must include
-//! both the general effort and the selected model's effort.
+//! Muse keeps host MCP names reserved. A conflicting Facade user entry gets a separate
+//! credentialed name for this run, with its own instructions and hook permissions.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::Path;
 
-use serde_json::{Value, json};
+use facade_base::instructions::qualify_managed_tools;
+use facade_base::programs::{on_path, program_of};
+use facade_base::system::env_var;
+use serde_json::{Map, Value, json};
 
-use super::Wiring;
-use super::config_files::muse_settings_file;
+use super::config_files::{MCP_FILE, muse_settings_file, project_files, read_config};
+use super::conflicts::muse_config;
+use super::hook::{MUSE_MANAGED_SERVER, MUSE_SERVER_VARIABLE};
+use super::servers::{Entry, SERVER};
 use super::settings::{spans, without};
+use super::{INSTRUCTIONS_FILE, Server, Wiring, settings};
 use crate::Rule;
-use crate::formats::parse_jsonc;
+use crate::args::{ArgsGrammar, key_parts};
+use crate::formats::{HookArg, facade_hook, parse_jsonc};
+
+pub(super) fn tools(
+    grammar: &ArgsGrammar,
+    words: &[String],
+    server: &Server<'_>,
+    entry: &Entry<'_>,
+    environment: &BTreeMap<String, String>,
+) -> Result<Wiring, String> {
+    let Some(config) = muse_config(server.cwd, environment)? else {
+        return Ok(run(server, Some(entry), SERVER));
+    };
+    if let Some(user) = &config.settings
+        && uses_foreign_installation(&user_servers(user)[SERVER], entry, server.cwd, environment)
+    {
+        let name = available_name(user, server.cwd, grammar, words)?;
+        let mut wiring = run(server, Some(entry), &name);
+        settings::muse_hooks(grammar, &wiring.hooks, words, environment)
+            .ok_or("could not add Muse's per-run guard for the other Facade installation")?;
+        wiring.launch_notes.push(format!(
+            "Registered {name} for this run because the facade entry in {} points to another Facade installation. A run-only hook rejects calls to that installation's Facade tools.",
+            config.file.display(),
+        ));
+        return Ok(wiring);
+    }
+
+    Ok(Wiring {
+        tools_config: Some(config.file),
+        ..run(server, None, SERVER)
+    })
+}
+
+fn user_servers(settings: &Value) -> &Value {
+    settings
+        .get("mcpServers")
+        .unwrap_or(&settings["mcp_servers"])
+}
+
+fn uses_foreign_installation(
+    configured: &Value,
+    entry: &Entry<'_>,
+    cwd: &Path,
+    environment: &BTreeMap<String, String>,
+) -> bool {
+    let run_home = entry
+        .env
+        .iter()
+        .find_map(|(name, value)| (name == "FACADE_HOME").then(|| Path::new(value)));
+    // Muse expands references such as ${FACADE_HOME:-path} inside the native process.
+    if let Some(home) = configured["env"]["FACADE_HOME"]
+        .as_str()
+        .filter(|home| !home.contains("${") && !home.contains("$$"))
+        .map(Path::new)
+        && home.is_absolute()
+        && !run_home.is_some_and(|ours| same_path(ours, home))
+    {
+        return true;
+    }
+    let Some(command) = configured["command"].as_str() else {
+        return false;
+    };
+    let server_folder = configured["cwd"].as_str().map(|folder| cwd.join(folder));
+    let cwd = server_folder.as_deref().unwrap_or(cwd);
+    let resolved = program_of(command, environment, &cwd.to_string_lossy());
+    let configured_path = if resolved == command
+        && Path::new(command)
+            .file_name()
+            .is_some_and(|name| name == command)
+    {
+        let path = configured["env"]["PATH"]
+            .as_str()
+            .or_else(|| env_var(environment, "PATH"));
+        on_path(command, path, cwd)
+    } else {
+        Some(cwd.join(resolved))
+    };
+    let Some(configured_path) = configured_path else {
+        return false;
+    };
+    if same_path(&configured_path, Path::new(entry.program)) {
+        return false;
+    }
+    // Windows can install the stable launchers as separate copies inside this Facade home.
+    #[cfg(windows)]
+    if run_home.is_some_and(|home| {
+        ["framework/bin/facade-mcp.exe", "core/bin/facade-mcp.exe"]
+            .iter()
+            .any(|alias| same_path(&configured_path, &home.join(alias)))
+    }) {
+        return false;
+    }
+    true
+}
+
+fn same_path(first: &Path, second: &Path) -> bool {
+    first == second
+        || first
+            .canonicalize()
+            .is_ok_and(|first| second.canonicalize().is_ok_and(|second| first == second))
+}
+
+fn available_name(
+    user: &Value,
+    cwd: &Path,
+    grammar: &ArgsGrammar,
+    words: &[String],
+) -> Result<String, String> {
+    let mut occupied = BTreeSet::new();
+    let mut add = |servers: &Value| {
+        if let Some(servers) = servers.as_object() {
+            occupied.extend(servers.keys().map(|name| tool_namespace(name)));
+        }
+    };
+    add(user_servers(user));
+    for file in project_files(cwd, &[MCP_FILE]) {
+        if let Some(project) = read_config(&file) {
+            add(user_servers(&project));
+        }
+    }
+    let overrides = grammar
+        .overrides(words)
+        .ok_or("could not read Muse's launch options")?;
+    for override_arg in overrides {
+        if let [root, name, ..] = key_parts(&override_arg.key).as_slice()
+            && matches!(root.as_str(), "mcpServers" | "mcp_servers")
+        {
+            occupied.insert(tool_namespace(name));
+        }
+    }
+    Ok((1..)
+        .map(|index| {
+            if index == 1 {
+                MUSE_MANAGED_SERVER.to_string()
+            } else {
+                format!("{MUSE_MANAGED_SERVER}_{index}")
+            }
+        })
+        .find(|name| !occupied.contains(name))
+        .expect("a finite collection cannot reserve every server name"))
+}
+
+fn tool_namespace(name: &str) -> String {
+    name.chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '_' {
+                ch.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn muse_entry(entry: &Entry) -> Value {
+    let env = entry
+        .env
+        .iter()
+        .map(|(name, _)| (name.clone(), json!(format!("${{{name}}}"))))
+        .collect::<Map<_, _>>();
+    json!({ "command": entry.program, "args": entry.args, "env": env, "mode": "optional" })
+}
+
+fn run(server: &Server<'_>, entry: Option<&Entry<'_>>, name: &str) -> Wiring {
+    let args = entry
+        .map(muse_entry)
+        .map(|entry| vec!["-c".into(), format!("mcpServers.{name}={entry}")])
+        .unwrap_or_default();
+    let isolated = (name != SERVER).then_some((MUSE_SERVER_VARIABLE, name));
+    let hook = |event| {
+        facade_hook(
+            "muse",
+            server.facade,
+            event,
+            &[HookArg::Word("muse")],
+            server.hook_variables().chain(isolated),
+        )
+    };
+    let mut hooks = vec![
+        ("SessionStart".into(), hook("instructions")),
+        ("PermissionRequest".into(), hook("approve")),
+    ];
+    let instructions = if isolated.is_some() {
+        hooks.push(("PreToolUse".into(), hook("approve")));
+        let prefix = format!("mcp__{name}__");
+        format!(
+            "Use only the Facade tools from the `{name}` MCP server in this session. \
+             Their names start with `{prefix}`. The `facade` MCP server and its `mcp__facade__` tools \
+             belong to another Facade installation. Use `{prefix}send_message` to reply to Facade \
+             messages and `{prefix}read_messages` to read this run's inbox.\n\n{}",
+            qualify_managed_tools(server.instructions, &prefix)
+        )
+    } else {
+        server.instructions.to_owned()
+    };
+    Wiring {
+        args,
+        mcp_server: isolated.map(|(_, name)| name.to_owned()),
+        hooks,
+        files: vec![(INSTRUCTIONS_FILE.into(), instructions)],
+        ..Wiring::default()
+    }
+}
 
 const EFFORT: &str = "reasoning_effort";
 const MODEL_EFFORTS: &str = "model_reasoning_efforts";

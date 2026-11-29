@@ -77,6 +77,10 @@ run skips that source and uses its own relay. The **Facade added** section in `f
 and the daemon log name the conflicting file and explain that the source's other MCP servers and
 rules are unavailable for the run. Update or remove the old `facade` entry to restore the import.
 
+Muse Code reserves MCP names from native settings. If the user's `facade` server points to another
+installation, a managed run adds its own server with an available name and directs Facade tool
+calls to it. **Facade added** names both the source settings file and the server for the run.
+
 In a Facade-managed OMP run, MCP servers run inside the OMP process and are managed through `/mcp`, outside the shared worker's `omp ps --all` view.
 
 - `facade start [OPTIONS] <CLI> [CLI_ARGS]...` starts a built-in or configured CLI. Put `--name`, `--machine`,

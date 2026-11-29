@@ -851,7 +851,93 @@ fn muse_code_s_run_is_served_by_facade_s_guest_entry_where_the_settings_hold_it(
         hooks.get("UserPromptSubmit").is_none() && hooks.get("SessionEnd").is_none(),
         "{hooks}"
     );
+    let mut relative_command: Value = serde_json::from_str(&settings).unwrap();
+    let configured = &mut relative_command["mcpServers"]["facade"];
+    configured["command"] = json!("./facade-mcp");
+    configured["cwd"] = json!("/opt");
+    write(
+        home.join(".config/muse/settings.json"),
+        &relative_command.to_string(),
+    );
+    let relative = launch("muse", &["go"], &environment);
+    assert_eq!(relative.tools, Tools::Injected);
+    assert!(!relative.uses_run_credential);
+    assert!(relative.tools_config.is_some());
     std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn muse_code_gives_the_run_its_own_server_when_user_settings_point_elsewhere() {
+    let root = scratch("muse-foreign-server");
+    let settings = root.join("muse/settings.json");
+    let old = json!({
+        "schema_version": 1,
+        "mcpServers": {
+            "facade": {
+                "command": root.join("old/framework/bin/facade-mcp"),
+                "args": ["--guest", "muse"],
+                "env": { "FACADE_HOME": root.join("old") },
+                "mode": "optional"
+            },
+            "facade-managed": { "command": "another-mcp" }
+        }
+    });
+    let original = format!("{old:#}\n");
+    write(settings.clone(), &original);
+    let env = [("XDG_CONFIG_HOME", root.to_str().unwrap())];
+    let run = launch("muse", &["--model", "m"], &env);
+    assert_eq!(run.tools, Tools::Injected);
+    assert!(
+        run.uses_run_credential,
+        "the foreign relay cannot identify this run"
+    );
+    assert!(run.tools_config.is_none());
+    assert_eq!(
+        config(&run, "mcpServers.facade_managed_2"),
+        json!({
+            "command": "/opt/facade-mcp", "args": [RUN_CREDENTIAL_ARG, RUN_TOKEN],
+            "env": { "FACADE_HOME": "${FACADE_HOME}" }, "mode": "optional"
+        })
+    );
+    let hooks = config(&run, "hooks");
+    assert_eq!(hooks["PreToolUse"].as_array().unwrap().len(), 1);
+    assert_eq!(hooks["PermissionRequest"].as_array().unwrap().len(), 1);
+    let instructions = &run
+        .files
+        .iter()
+        .find(|(path, _)| path == INSTRUCTIONS_FILE)
+        .unwrap()
+        .1;
+    assert!(
+        instructions.contains("Use only the Facade tools from the `facade_managed_2` MCP server")
+    );
+    assert!(instructions.contains("`mcp__facade__` tools belong to another Facade installation"));
+    assert!(instructions.contains("`mcp__facade_managed_2__send_message`"));
+    assert!(instructions.contains("`mcp__facade_managed_2__read_messages`"));
+    assert!(run.launch_notes.iter().any(|note| {
+        note.contains("another Facade installation") && note.contains("settings.json")
+    }));
+    assert!(!run.launch_notes.join("\n").contains(RUN_TOKEN));
+    assert!(run.env.is_empty() && run.config_links.is_empty());
+    assert_eq!(std::fs::read_to_string(settings).unwrap(), original);
+    let occupied = launch(
+        "muse",
+        &[
+            "--model",
+            "m",
+            "-c",
+            r#"mcpServers."facade_managed_2".enabled=false"#,
+        ],
+        &env,
+    );
+    assert!(occupied.uses_run_credential);
+    assert!(
+        occupied
+            .command
+            .iter()
+            .any(|word| word.starts_with("mcpServers.facade_managed_3="))
+    );
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// Muse Code refuses to run with Facade's server beside a `facade` server of the person's
