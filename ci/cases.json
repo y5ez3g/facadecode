@@ -53,7 +53,7 @@
     },
     {
       "id": "extension/configuration-framework/adapter/custom",
-      "assertion": "Add a uniquely named custom CLI with a configured program. Verify its literal argv and cwd and the absence of Facade Code Framework tools or resumable Pin capabilities.",
+      "assertion": "Add a uniquely named custom CLI with a configured program. Verify its literal argv and cwd and the absence of Facade Framework tools or resumable Pin capabilities.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
@@ -345,7 +345,7 @@
     },
     {
       "id": "extension/configuration-framework/environment/FACADE_HOME",
-      "assertion": "Launch the window with FACADE_HOME set to the isolated absolute root and verify the daemon and its state and editor terminal launcher resolve there. Verify the default home and refused relative root. When Facade Code Extension: Home is set, legacy discovery and Facade Code Framework use that resolved home.",
+      "assertion": "Launch the window with FACADE_HOME set to the isolated absolute root and verify the daemon and its state and editor terminal launcher resolve there. Verify the default home and refused relative root. When Facade Extension: Home is set, legacy discovery and Facade Framework use that resolved home.",
       "stage": "pr",
       "existing_tests": [
         "extension/src/test/integration/framework.it.ts:54",
@@ -388,7 +388,7 @@
     },
     {
       "id": "extension/configuration-framework/vscode/facade.home",
-      "assertion": "Resolve Facade Home before querying legacy inventory and opening a Facade Code Framework connection.",
+      "assertion": "Resolve Facade Home before querying legacy inventory and opening a Facade Framework connection.",
       "stage": "pr",
       "existing_tests": [
         "extension/src/test/host.activation.test.ts"
@@ -396,7 +396,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "host.activation.test",
-        "name": "A window whose Facade Code Extension cannot start says what helps (ARCHITECTURE-2.2, UX-2.4) Facade Code Extension: Home that the person set is this window's Facade home before anything reads it: FACADE_HOME for what the window starts, and for its terminals; never set, FACADE_HOME is left as it is (ARCHITECTURE-3.1)"
+        "name": "A window whose Facade Extension cannot start says what helps (ARCHITECTURE-2.2, UX-2.4) Facade Extension: Home that the person set is this window's Facade home before anything reads it: FACADE_HOME for what the window starts, and for its terminals; never set, FACADE_HOME is left as it is (ARCHITECTURE-3.1)"
       }
     },
     {
@@ -450,7 +450,7 @@
         "runner": "extension-editor",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: claude uses its Facade Code Framework tools in this window (J10, M02, M03, M07, M15, M17) keeps an accepted Facade Code Framework MCP send through late relay cancellation and reads it once",
+        "name": "Journey: claude uses its Facade Framework tools in this window (J10, M02, M03, M07, M15, M17) keeps an accepted Facade Framework MCP send through late relay cancellation and reads it once",
         "implementation": "framework"
       }
     },
@@ -496,7 +496,7 @@
     },
     {
       "id": "extension/mcp-framework/request/tools.list",
-      "assertion": "Compare all advertised tools and argument schemas returned by the editor-launched managed relay with the registered Facade Code Framework catalog. Verify the expected catalog and allowed operations for a Guest.",
+      "assertion": "Compare all advertised tools and argument schemas returned by the editor-launched managed relay with the registered Facade Framework catalog. Verify the expected catalog and allowed operations for a Guest.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:2035",
@@ -545,7 +545,7 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: claude uses its Facade Code Framework tools in this window (J10, M02, M03, M07, M15, M17) two helpers appear in their creator's workspace and reply through MCP"
+        "name": "Journey: claude uses its Facade Framework tools in this window (J10, M02, M03, M07, M15, M17) two helpers appear in their creator's workspace and reply through MCP"
       }
     },
     {
@@ -562,7 +562,7 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: claude uses its Facade Code Framework tools in this window (J10, M02, M03, M07, M15, M17) two helpers appear in their creator's workspace and reply through MCP"
+        "name": "Journey: claude uses its Facade Framework tools in this window (J10, M02, M03, M07, M15, M17) two helpers appear in their creator's workspace and reply through MCP"
       }
     },
     {
@@ -579,7 +579,7 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: claude uses its Facade Code Framework tools in this window (J10, M02, M03, M07, M15, M17) two helpers appear in their creator's workspace and reply through MCP"
+        "name": "Journey: claude uses its Facade Framework tools in this window (J10, M02, M03, M07, M15, M17) two helpers appear in their creator's workspace and reply through MCP"
       }
     },
     {
@@ -605,7 +605,7 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: claude uses its Facade Code Framework tools in this window (J10, M02, M03, M07, M15, M17) two helpers appear in their creator's workspace and reply through MCP"
+        "name": "Journey: claude uses its Facade Framework tools in this window (J10, M02, M03, M07, M15, M17) two helpers appear in their creator's workspace and reply through MCP"
       }
     },
     {
@@ -627,7 +627,7 @@
     },
     {
       "id": "extension/p0/activation-shell/framework-handoff",
-      "assertion": "With Facade Code Framework serving the panel, Shell and the editor observe the same process and worktree and can operate on that run.",
+      "assertion": "With Facade Framework serving the panel, Shell and the editor observe the same process and worktree and can operate on that run.",
       "stage": "pr",
       "existing_tests": [
         "extension/src/test/integration/frameworkMultiWindow.ts"
@@ -667,7 +667,7 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: claude uses its Facade Code Framework tools in this window (J10, M02, M03, M07, M15, M17) messages: submits an accepted send once and reports background failures for drafts and unknown input"
+        "name": "Journey: claude uses its Facade Framework tools in this window (J10, M02, M03, M07, M15, M17) messages: submits an accepted send once and reports background failures for drafts and unknown input"
       }
     },
     {
@@ -719,7 +719,7 @@
     },
     {
       "id": "extension/p0/pin-reload/resume-framework",
-      "assertion": "Resume Agent opens the saved cwd and exact session ID via the Facade Code Framework implementation. Native tab Pin leaves the workspace Pin independent.",
+      "assertion": "Resume Agent opens the saved cwd and exact session ID via the Facade Framework implementation. Native tab Pin leaves the workspace Pin independent.",
       "stage": "pr",
       "existing_tests": [
         "extension/src/test/integration/journey.it.ts"
@@ -790,7 +790,7 @@
     },
     {
       "id": "extension/p0/vsix-upgrade/cutover-live",
-      "assertion": "Upgrade the pinned prior pair with two live legacy processes. Confirm consent and both reloads preserve the frozen Pin, then verify the old supervisor retires both processes and Facade Code Framework restores the Pin once.",
+      "assertion": "Upgrade the pinned prior pair with two live legacy processes. Confirm consent and both reloads preserve the frozen Pin, then verify the old supervisor retires both processes and Facade Framework restores the Pin once.",
       "stage": "pr",
       "existing_tests": [
         "extension/src/test/integration/cutover.ts",
@@ -806,7 +806,7 @@
     },
     {
       "id": "extension/p0/vsix-upgrade/cutover-uncertain",
-      "assertion": "Suspend the released supervisor after consent. Verify Facade Code Framework serves the window and the saved Pin stays deferred while exit remains unconfirmed.",
+      "assertion": "Suspend the released supervisor after consent. Verify Facade Framework serves the window and the saved Pin stays deferred while exit remains unconfirmed.",
       "stage": "pr",
       "existing_tests": [
         "extension/src/test/integration/cutover.ts",
@@ -839,7 +839,7 @@
     },
     {
       "id": "extension/p0/vsix-upgrade/upgrade-pair",
-      "assertion": "Install the pinned prior pair, save a Pin, confirm both prior agents are gone and update to the candidate. Verify Facade Code Framework restores exactly the saved session once and records its new reference.",
+      "assertion": "Install the pinned prior pair, save a Pin, confirm both prior agents are gone and update to the candidate. Verify Facade Framework restores exactly the saved session once and records its new reference.",
       "stage": "release",
       "existing_tests": [
         "extension/src/test/integration/cutover.ts",
@@ -855,7 +855,7 @@
     },
     {
       "id": "extension/p0/window-replacement/window-activation-framework",
-      "assertion": "The Window Component activates with Facade Code Framework and can reach the matching Facade Code Framework run.",
+      "assertion": "The Window Component activates with Facade Framework and can reach the matching Facade Framework run.",
       "stage": "pr",
       "existing_tests": [
         "extension/src/test/integration/frameworkMultiWindow.ts"
@@ -880,7 +880,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "commands.test",
-        "name": "Facade Code Framework agent command targets (UX-3.1, PANEL-4.2) PANEL-2.2, 4.2: a card's menu names its exact run, including same-numbered agents on two machines"
+        "name": "Facade Framework agent command targets (UX-3.1, PANEL-4.2) PANEL-2.2, 4.2: a card's menu names its exact run, including same-numbered agents on two machines"
       }
     },
     {
@@ -938,7 +938,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "commands.test",
-        "name": "Facade Code Framework agent command targets (UX-3.1, PANEL-4.2) PANEL-2.2, 4.2: a card's menu names its exact run, including same-numbered agents on two machines"
+        "name": "Facade Framework agent command targets (UX-3.1, PANEL-4.2) PANEL-2.2, 4.2: a card's menu names its exact run, including same-numbered agents on two machines"
       }
     },
     {
@@ -952,7 +952,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "commands.test",
-        "name": "Facade Code Framework agent command targets (UX-3.1, PANEL-4.2) PANEL-2.2, 4.2: a card's menu names its exact run, including same-numbered agents on two machines"
+        "name": "Facade Framework agent command targets (UX-3.1, PANEL-4.2) PANEL-2.2, 4.2: a card's menu names its exact run, including same-numbered agents on two machines"
       }
     },
     {
@@ -988,7 +988,7 @@
     },
     {
       "id": "extension/vscode-framework/command/facade.openSettings",
-      "assertion": "Open the native Settings UI in a local Facade Code Framework window whose editor settings preference is JSON. The separate Edit in facade.json command opens the file returned by daemon status.",
+      "assertion": "Open the native Settings UI in a local Facade Framework window whose editor settings preference is JSON. The separate Edit in facade.json command opens the file returned by daemon status.",
       "stage": "pr",
       "existing_tests": [
         "extension/src/test/host.activation.test.ts",
@@ -1014,7 +1014,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "frameworkConnection.test",
-        "name": "Facade Code Framework connection (ARCHITECTURE-1.4) Open Settings File uses the live absolute status path and preserves an exclusive creator"
+        "name": "Facade Framework connection (ARCHITECTURE-1.4) Open Settings File uses the live absolute status path and preserves an exclusive creator"
       }
     },
     {
@@ -1153,7 +1153,7 @@
     },
     {
       "id": "extension/webview-framework/action/continueSession",
-      "assertion": "Open Resume Agent from the Facade Code Framework panel and verify the chosen native session resumes once with its stable Facade Code Framework identity where retained.",
+      "assertion": "Open Resume Agent from the Facade Framework panel and verify the chosen native session resumes once with its stable Facade Framework identity where retained.",
       "stage": "pr",
       "existing_tests": [
         "extension/src/test/panel.view.test.ts:301"
@@ -1233,7 +1233,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "webview.test",
-        "name": "The agent panel in Chromium the Facade Code Framework cards, revision and pending open belong to the current page and exact action ID (PANEL-3.1, 3.2)"
+        "name": "The agent panel in Chromium the Facade Framework cards, revision and pending open belong to the current page and exact action ID (PANEL-3.1, 3.2)"
       }
     },
     {
@@ -1257,7 +1257,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "webview.test",
-        "name": "The agent panel in Chromium the Facade Code Framework cards, revision and pending open belong to the current page and exact action ID (PANEL-3.1, 3.2)"
+        "name": "The agent panel in Chromium the Facade Framework cards, revision and pending open belong to the current page and exact action ID (PANEL-3.1, 3.2)"
       }
     },
     {
@@ -1272,7 +1272,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "panel.view.test",
-        "name": "The panel's view: what it takes from its webview, and which page it answers (PANEL-1.1, 3.1, 3.2) the Facade Code Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)"
+        "name": "The panel's view: what it takes from its webview, and which page it answers (PANEL-1.1, 3.1, 3.2) the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)"
       }
     },
     {
@@ -1286,7 +1286,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "panel.view.test",
-        "name": "The panel's view: what it takes from its webview, and which page it answers (PANEL-1.1, 3.1, 3.2) the Facade Code Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)"
+        "name": "The panel's view: what it takes from its webview, and which page it answers (PANEL-1.1, 3.1, 3.2) the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)"
       }
     },
     {
@@ -1308,7 +1308,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "panel.view.test",
-        "name": "The panel's view: what it takes from its webview, and which page it answers (PANEL-1.1, 3.1, 3.2) the Facade Code Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)"
+        "name": "The panel's view: what it takes from its webview, and which page it answers (PANEL-1.1, 3.1, 3.2) the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)"
       }
     },
     {
@@ -1321,12 +1321,12 @@
       "test": {
         "runner": "extension-unit",
         "target": "host.activation.test",
-        "name": "A window whose Facade Code Extension cannot start says what helps (ARCHITECTURE-2.2, UX-2.4) the identity command answers the current session with the persisted window token and component version, refuses stale sessions and leaves damaged records intact (ARCHITECTURE-2.2)"
+        "name": "A window whose Facade Extension cannot start says what helps (ARCHITECTURE-2.2, UX-2.4) the identity command answers the current session with the persisted window token and component version, refuses stale sessions and leaves damaged records intact (ARCHITECTURE-2.2)"
       }
     },
     {
       "id": "extension/window-component-framework/command/facade.window.legacyInstance",
-      "assertion": "After a legacy handover record exists, read the derived predecessor instance for this editor session and verify Facade Code Framework uses it to retain the workspace. A fresh window must not invent a predecessor.",
+      "assertion": "After a legacy handover record exists, read the derived predecessor instance for this editor session and verify Facade Framework uses it to retain the workspace. A fresh window must not invent a predecessor.",
       "stage": "pr",
       "existing_tests": [
         "extension/src/test/host.activation.test.ts:10",
@@ -1619,7 +1619,7 @@
     },
     {
       "id": "framework/configuration/setting/names",
-      "assertion": "Start an unnamed fake CLI with a controlled name pool, verify trimming, unused and exhausted pool selection, and verify an empty pool uses the Facade Code Framework built-in names.",
+      "assertion": "Start an unnamed fake CLI with a controlled name pool, verify trimming, unused and exhausted pool selection, and verify an empty pool uses the Facade Framework built-in names.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:421",
@@ -2639,7 +2639,7 @@
     },
     {
       "id": "framework/mcp/request/tools.call",
-      "assertion": "Make a real stdio call and verify JSON-RPC ID, the MCP structured content and the targeted Facade Code Framework effect, including a reasoned tool refusal.",
+      "assertion": "Make a real stdio call and verify JSON-RPC ID, the MCP structured content and the targeted Facade Framework effect, including a reasoned tool refusal.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:2029",
@@ -2655,7 +2655,7 @@
     },
     {
       "id": "framework/mcp/request/tools.list",
-      "assertion": "Read the real relay's tool list and compare tool names and input schemas with the active Facade Code Framework registry for the managed or Guest connection.",
+      "assertion": "Read the real relay's tool list and compare tool names and input schemas with the active Facade Framework registry for the managed or Guest connection.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:2029",
@@ -3272,7 +3272,7 @@
     },
     {
       "id": "framework/p0/start-stop/managed-tools",
-      "assertion": "Launch each managed built-in beside the person's existing Facade Code Framework MCP entry and verify the run gets Facade Code Framework's tools without the retired skill.",
+      "assertion": "Launch each managed built-in beside the person's existing Facade Framework MCP entry and verify the run gets Facade Framework's tools without the retired skill.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/integrations.rs:52",
@@ -3715,7 +3715,7 @@
     },
     {
       "id": "framework/shell/option/help",
-      "assertion": "Compare root and scoped help output with the expected help pages for both help spellings and check that no Facade Code Framework services start.",
+      "assertion": "Compare root and scoped help output with the expected help pages for both help spellings and check that no Facade Framework services start.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/help.rs:135"
@@ -3728,7 +3728,7 @@
     },
     {
       "id": "framework/shell/option/version",
-      "assertion": "Compare the supported version flag outputs with the build version and verify that no Facade Code Framework services start.",
+      "assertion": "Compare the supported version flag outputs with the build version and verify that no Facade Framework services start.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/cli.rs:693"
@@ -3770,7 +3770,7 @@
     },
     {
       "id": "framework/shell/process/hook.approve",
-      "assertion": "Check the approval hook emits approval for Facade Code Framework's own recognized tools and leaves unrelated tool requests undecided.",
+      "assertion": "Check the approval hook emits approval for Facade Framework's own recognized tools and leaves unrelated tool requests undecided.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:1360"

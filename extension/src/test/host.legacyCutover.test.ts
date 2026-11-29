@@ -313,7 +313,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('opens Facade Code Framework while an exact uncertain local exit keeps its Pin pending (ARCHITECTURE-1.4)', async () => {
+	test('opens Facade Framework while an exact uncertain local exit keeps its Pin pending (ARCHITECTURE-1.4)', async () => {
 		const f = await fixture();
 		try {
 			const scope = { owner: A };
@@ -577,7 +577,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('reconciles a lost exact Facade Code Framework resume only after that reference starts a newer run (RULES-6.4)', async function () {
+	test('reconciles a lost exact Facade Framework resume only after that reference starts a newer run (RULES-6.4)', async function () {
 		if (process.platform === 'win32') { this.skip(); }
 		const f = await fixture();
 		try {

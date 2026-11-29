@@ -1,5 +1,5 @@
 //! `facade-mcp`, run as an agent's CLI runs it: its tools against a real daemon, the result
-//! envelope, and its own start and end. And how each CLI Facade Code Framework starts is given the tools, and
+//! envelope, and its own start and end. And how each CLI Facade Framework starts is given the tools, and
 //! whether it can use them.
 
 use std::io::Write;
@@ -987,7 +987,7 @@ fn a_starting_daemon_deletes_result_files_no_one_can_use() {
     );
 }
 
-/// A CLI started by its rule is given Facade Code Framework's tools: the test CLI runs facade-mcp, whose
+/// A CLI started by its rule is given Facade Framework's tools: the test CLI runs facade-mcp, whose
 /// connection makes them available, and the run has a folder of its own. Once that server ends
 /// while the CLI goes on, the tools are unavailable and the agent is an error, saying why.
 #[test]
@@ -1126,7 +1126,7 @@ fn a_start_prompt_is_delivered_at_the_30_second_startup_cutoff() {
     );
 }
 
-/// A CLI's tools connect once its Facade Code Framework server answered the CLI's `tools/list`, not its
+/// A CLI's tools connect once its Facade Framework server answered the CLI's `tools/list`, not its
 /// `initialize`: while that answer is held, the tools read `connecting` and a start's prompt waits,
 /// though the server answered `initialize`, which reads where the agent works.
 #[test]
@@ -1201,7 +1201,7 @@ fn a_start_and_send_from_an_agent_s_terminal_come_from_the_command_line() {
 }
 
 /// A prompt that could not be sent is refused before anything starts: one a message could not
-/// carry, as one of more than 540 lines, and one for a custom program whose input Facade Code Framework cannot
+/// carry, as one of more than 540 lines, and one for a custom program whose input Facade Framework cannot
 /// read.
 #[test]
 fn a_start_prompt_that_could_not_be_sent_starts_nothing() {
@@ -1267,7 +1267,7 @@ fn a_server_started_before_its_agent_is_listed_serves_the_installed_run() {
 }
 
 /// A `facade` command acting for an agent sends its own environment: only a start from an agent's
-/// Facade Code Framework server takes that agent's. A command in a shell agent's terminal, whose environment macOS
+/// Facade Framework server takes that agent's. A command in a shell agent's terminal, whose environment macOS
 /// would hide, starts an agent with a variable of its own.
 #[test]
 fn a_facade_command_in_an_agent_s_terminal_starts_with_its_own_environment() {
@@ -1288,13 +1288,13 @@ fn a_facade_command_in_an_agent_s_terminal_starts_with_its_own_environment() {
     assert!(
         wait_until(secs(30), || home
             .screen("child")
-            .contains("named by the command (Facade Code Framework test CLI)")),
+            .contains("named by the command (Facade Framework test CLI)")),
         "{}",
         home.screen("child")
     );
 }
 
-/// A Muse Code run gets Facade Code Framework's server by `-c` for the run alone, with a hook that gives the model
+/// A Muse Code run gets Facade Framework's server by `-c` for the run alone, with a hook that gives the model
 /// its instructions, unless a project MCP file it reads names a `facade` server, beside which Muse
 /// Code would refuse to run: then it starts without the tools, and the file stays as it is. A
 /// stand-in `muse` keeps its arguments.
@@ -1470,8 +1470,8 @@ fn a_daemon_that_starts_again_lets_go_of_a_plugin_its_predecessor_kept() {
     );
 }
 
-/// Antigravity's MCP panel readies Facade Code Framework's tools before the first turn, and the plugin's hook
-/// gives the model the instructions. Runs share a matching workspace plugin. A different Facade Code Framework
+/// Antigravity's MCP panel readies Facade Framework's tools before the first turn, and the plugin's hook
+/// gives the model the instructions. Runs share a matching workspace plugin. A different Facade Framework
 /// plugin stays in place while the new run reads its own through an additional workspace root.
 /// The test CLI draws Antigravity's screen.
 #[test]
@@ -1662,7 +1662,7 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
     assert!(
         wait_until(secs(10), || home
             .daemon_log()
-            .contains("was changed since Facade Code Framework wrote it")),
+            .contains("was changed since Facade wrote it")),
         "{}",
         home.daemon_log()
     );
@@ -1752,7 +1752,7 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
     );
 }
 
-/// An Antigravity run's first turn has Facade Code Framework's tools. Keys the person types in an attached
+/// An Antigravity run's first turn has Facade Framework's tools. Keys the person types in an attached
 /// terminal while the start's panel is open, which shows them ready five seconds late, wait until
 /// that is done, then go in.
 #[test]
@@ -1807,7 +1807,7 @@ fn keys_typed_while_an_antigravity_start_readies_its_tools_wait_for_it() {
     assert!(
         !messages
             .iter()
-            .any(|message| message == "turn without Facade Code Framework's server"),
+            .any(|message| message == "turn without Facade Framework's server"),
         "the first turn had the tools: {messages:?}"
     );
     assert!(
@@ -1879,7 +1879,7 @@ fn late_host_colors_do_not_take_over_antigravity_startup() {
     assert!(
         !turns
             .iter()
-            .any(|line| line == "turn without Facade Code Framework's server"),
+            .any(|line| line == "turn without Facade Framework's server"),
         "{turns:?}"
     );
 }
@@ -1975,7 +1975,7 @@ fn a_start_prompt_to_antigravity_goes_once_its_tools_are_ready() {
     assert!(
         !messages
             .iter()
-            .any(|message| message == "turn without Facade Code Framework's server"),
+            .any(|message| message == "turn without Facade Framework's server"),
         "the prompt's turn had the tools: {messages:?}"
     );
 }
@@ -2135,8 +2135,8 @@ fn the_instructions_hook_says_where_the_run_s_agent_works() {
     }
 }
 
-/// The hook that approves Facade Code Framework's own tools where Muse Code would ask the person: a call of a tool
-/// of Facade Code Framework's server, with or without the run's variables, which Muse Code passes to no hook. Any
+/// The hook that approves Facade Framework's own tools where Muse Code would ask the person: a call of a tool
+/// of Facade Framework's server, with or without the run's variables, which Muse Code passes to no hook. Any
 /// other tool is left to Muse Code.
 #[test]
 fn the_approve_hook_approves_facade_s_own_tools_alone() {
@@ -2389,7 +2389,7 @@ fn an_agent_started_through_facade_mcp_gets_its_creator_s_environment() {
     assert!(
         wait_until(secs(30), || home
             .screen(address)
-            .contains("named by the boss (Facade Code Framework test CLI)")),
+            .contains("named by the boss (Facade Framework test CLI)")),
         "{}",
         home.screen(address)
     );
@@ -2513,7 +2513,7 @@ struct Golden {
     cases: serde_json::Map<String, Value>,
     /// Texts that differ from run to run, longest first, each with what stands for it.
     placeholders: Vec<(String, &'static str)>,
-    /// Whole values that differ from run to run, such as the name Facade Code Framework picks for a
+    /// Whole values that differ from run to run, such as the name Facade Framework picks for a
     /// guest from its pool, each with what stands for it.
     values: Vec<(String, &'static str)>,
 }
@@ -2592,7 +2592,7 @@ impl Golden {
         envelope
     }
 
-    /// `value` with each placeholder in place of what it stands for, and each time in Facade Code Framework's form
+    /// `value` with each placeholder in place of what it stands for, and each time in Facade Framework's form
     /// as `<time>`, also inside a text such as the model's copy of a result. A time in any other
     /// form stays as it is, so that a change to the form shows.
     fn with_placeholders(&self, value: &Value) -> Value {
@@ -3021,7 +3021,7 @@ fn slashed_after_placeholders(text: &str) -> String {
     out
 }
 
-/// `text` with each time in Facade Code Framework's form inside it written as `<time>`.
+/// `text` with each time in Facade Framework's form inside it written as `<time>`.
 fn with_facade_times(text: &str) -> String {
     const LENGTH: usize = "dddd-dd-ddTdd:dd:dd.dddZ".len();
     let mut out = String::with_capacity(text.len());
@@ -3041,8 +3041,8 @@ fn with_facade_times(text: &str) -> String {
     out
 }
 
-/// Whether `text` is a time as Facade Code Framework writes one: UTC, with milliseconds, such as
-/// `2026-11-14T21:41:37.642Z`. The form is written out here rather than read from Facade Code Framework's own
+/// Whether `text` is a time as Facade Framework writes one: UTC, with milliseconds, such as
+/// `2026-11-14T21:41:37.642Z`. The form is written out here rather than read from Facade Framework's own
 /// code, so that a change to the form shows.
 fn is_facade_time(text: &str) -> bool {
     const FORM: &str = "dddd-dd-ddTdd:dd:dd.dddZ";
@@ -3461,7 +3461,7 @@ fn each_cli_s_guest_server_responds_as_recorded(through: Through) {
             1,
             "each user entry joins once when it calls a tool"
         );
-        // Facade Code Framework names a guest from its pool of names.
+        // Facade Framework names a guest from its pool of names.
         let name = guests[0]["name"].as_str().expect("the guest's name");
         golden.value_varies(name, "<guest name>");
         let mut call = json!({ "tool": "list_agents", "arguments": {} });

@@ -1,4 +1,4 @@
-//! What each CLI is given for a run to have Facade Code Framework's tools: the server, tool approvals and, for
+//! What each CLI is given for a run to have Facade Framework's tools: the server, tool approvals and, for
 //! CLIs that need it, a hook or extension that gives the model the instructions.
 
 use std::collections::BTreeMap;
@@ -78,7 +78,7 @@ pub(super) fn opencode_run(
         Some(Ok(Value::Object(config))) => config,
         Some(_) => {
             return Err(format!(
-                "its {OPENCODE_CONFIG} is not a JSON object Facade Code Framework can read"
+                "its {OPENCODE_CONFIG} is not a JSON object Facade can read"
             ));
         }
     };
@@ -116,7 +116,7 @@ pub(super) fn pi_run(server: &Server, entry: &Entry, name: &str) -> Wiring {
         ));
     }
     let extension = format!(
-        r#"// Facade Code Framework: this run's tools, registered for its session alone
+        r#"// Facade Framework: this run's tools, registered for its session alone
 export default function (pi) {{
 	pi.registerMcpServer({name}, {entry});
 	pi.on('before_agent_start', (event) => {{
@@ -170,8 +170,8 @@ fn mcp_config(entry: Value) -> (String, String) {
     (MCP_CONFIG.into(), format!("{config:#}\n"))
 }
 
-/// Takes out of `env`, the environment a run of `cli` started with, what gave it Facade Code Framework's tools:
-/// the test CLI's variables, and Facade Code Framework's server and permission in OpenCode's inline configuration.
+/// Takes out of `env`, the environment a run of `cli` started with, what gave it Facade Framework's tools:
+/// the test CLI's variables, and Facade Framework's server and permission in OpenCode's inline configuration.
 /// Remove the old OpenCode skill entry when it names a file in a run folder of `FACADE_AGENT`
 /// under `FACADE_HOME`.
 pub(super) fn unwire(cli: &str, env: &mut BTreeMap<String, String>) {
@@ -210,7 +210,7 @@ pub(super) fn unwire(cli: &str, env: &mut BTreeMap<String, String>) {
                     config.shift_remove("instructions");
                 }
             }
-            // What only Facade Code Framework's entries filled goes with them, and so does a configuration that
+            // What only Facade Framework's entries filled goes with them, and so does a configuration that
             // holds nothing else.
             config.retain(|key, value| {
                 !(["mcp", "permission"].contains(&key.as_str())

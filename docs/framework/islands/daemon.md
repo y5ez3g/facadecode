@@ -207,7 +207,7 @@ Existing fixtures cover [development DB and WAL preservation](../../../framework
 [v4 saved routes, sessions and receipts](../../../framework/tests/tests/upgrade.rs#L2535),
 [send replay after restart](../../../framework/tests/tests/reliability.rs#L343) and
 [repeated starts](../../../framework/tests/tests/reliability.rs#L507). The pre-snapshot and v4
-scenarios open their fixture in the Facade Code Framework directory with the current executable.
+scenarios open their fixture in the Facade Framework directory with the current executable.
 
 Changes to the stored contract follow the [compatibility review](../ENGINEERING.md#compatibility-contracts).
 
@@ -314,7 +314,7 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     When the last managed run settles, the daemon releases its unused view storage and SQLite
     pager memory.
   - A question taller than the screen, such as Kiro's trust-all-tools warning, pushes its top into
-    the scrollback, where the CLI's redraw after the answer cannot reach. When the person or Facade Code Framework
+    the scrollback, where the CLI's redraw after the answer cannot reach. When the person or Facade Framework
     answers a question of the CLI's own before anything was said in a new session, the actor erases
     the scrollback (`CSI 3 J`, logged and shown) if it holds at most a screenful.
   - The record shows a run's end before anything waiting on the run learns it. The installed run
@@ -342,7 +342,7 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     A dedicated Shell viewer signals the watched run's terminal exit independently of queued screen changes.
     Inspect includes the authenticated client kind and source machine of shell and editor viewers.
   - A CLI waiting for the person or reporting an error is published at once; other changes of the record within 200 ms go out together.
-  - If a configured Facade Code Framework server fails to connect by the managed run's startup deadline, the
+  - If a configured Facade Framework server fails to connect by the managed run's startup deadline, the
     actor logs the configuration path supplied when the run was prepared.
   - At most `MAX_INPUT_BYTES` (1 MiB) of input waits, counted as the CLI's terminal takes it.
     The first prompt reserves room for its rendered text before the agent is listed. Later
@@ -353,7 +353,7 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     log. At clean takeover, a first paste still awaiting issue releases its durable reservation.
     Recovery can offer that message again under its original deadline. `LetGoBeforeStop` releases
     the signal pipe.
-- **Never does:** touch the database; know other agents; decide when a run starts or ends; type into a terminal that is not Facade Code Framework's.
+- **Never does:** touch the database; know other agents; decide when a run starts or ends; type into a terminal that is not Facade Framework's.
 - **Interface:**
   - `spawn(ActorStart, rx, tx, changes) -> anyhow::Result<AgentHandle>`. `ActorStart` carries the
     record, `PtyMaster`, `ScreenStart`, rule name, `DeliveryHandle`, `StateStart` and initial colors.
@@ -419,7 +419,7 @@ The terminal, as a `PtyIo`, and the input waiting for it.
 
 #### state
 
-`StateTracker`: which of the 8 states the agent is in, from what its CLI reports and shows and from Facade Code Framework's own facts.
+`StateTracker`: which of the 8 states the agent is in, from what its CLI reports and shows and from Facade Framework's own facts.
 
 - **Owns:** what the CLI reported and its screen showed, the turn, a question the CLI asks, the tools' connection, how the run ended, what was last said to the agent, and the file `framework/screens/<id>/state`.
 - **Keeps:**
@@ -755,12 +755,12 @@ the private reply receipt. The persisted original remains identifiable after the
 
 ### runs
 
-Every run Facade Code Framework starts, from its start or resume until its exit is saved: the keeper behind the
+Every run Facade Framework starts, from its start or resume until its exit is saved: the keeper behind the
 runs, each run's terminal and exit, its files and plugin, and the session its CLI reports.
 `framework/crates/daemon/src/runs/`.
 
 - **Owns:** the connection to the keeper; the registry of runs whose terminal the daemon holds;
-  starts not yet registered; each run's exit-saving task; run folders in `framework/runs/`; Facade Code Framework's
+  starts not yet registered; each run's exit-saving task; run folders in `framework/runs/`; Facade Framework's
   plugin in project folders; session following.
 - **Keeps:** a run keeps only its first exit, and an exit carries its run number, so an old run's
   exit never reaches a new one. A run is registered before `start` returns, before the daemon
@@ -814,7 +814,7 @@ The keeper connection, the run registry, and starts not yet registered.
 - **Owns:** the keeper connection and its state (absent, connecting, ready); the client socket
   (base's `ClientSocket`) with its requests, pings and the terminals its lines carry (`LineSender`,
   `LineReceiver`); the registry: per run its process identity, a copy of
-  its terminal (`PtyMaster`), its first exit, its role (agent, unreadable record, cleanup), whether Facade Code Framework is
+  its terminal (`PtyMaster`), its first exit, its role (agent, unreadable record, cleanup), whether Facade Framework is
   stopping it, its run number and `ExitSink`, and whether the daemon has committed it; the pending
   starts, which hold an exit that comes before registration.
 - **Keeps:** a keeper becomes ready only after `agent.sync` has given it every terminal the daemon

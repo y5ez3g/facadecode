@@ -260,7 +260,7 @@ impl Exchange {
                     schema.named("ProtocolMismatchDetails", &line["error"]["data"]["details"])?;
                     if line["error"]["code"] != -32000 {
                         return Err(
-                            "a disjoint offer must use the Facade Code Framework error code".into(),
+                            "a disjoint offer must use the Facade Framework error code".into()
                         );
                     }
                     if supported != &schema.0["api_versions"] {

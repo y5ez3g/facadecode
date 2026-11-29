@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rehearse a live upgrade between digest-pinned Linux x64 Facade Code Framework archives."""
+"""Rehearse a live upgrade between digest-pinned Linux x64 Facade Framework archives."""
 
 import argparse
 from hashlib import sha256
@@ -187,7 +187,7 @@ def exercise(scope, sockets, receipt, fake):
     original_keys = keys.read_bytes()
     assert original_keys.count(ORIGINAL.encode()) == 1, original_keys
 
-    # The CLI's hook reports the selected session at launch. Facade Code Framework publishes it after
+    # The CLI's hook reports the selected session at launch. Facade Framework publishes it after
     # the CLI writes its transcript, which the first submitted message creates.
     wait_for('the original saved session', lambda: inspect(target).get('session') == SESSION)
     before = receipt['before'] = observe('prior', target)

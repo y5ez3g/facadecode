@@ -61,7 +61,7 @@ test('the staged product has usable README links and preserves both product and 
 	assert.match(notices, /2026 - present Facade Code contributors/);
 	// node-pty's Windows build ships ConPTY's conpty.dll and OpenConsole.exe, whose notice is not in node-pty's own
 	assert.match(notices, /^ConPTY \(conpty\.dll and OpenConsole\.exe/m);
-	assert.match(notices, /Facade Code Framework's copy in bin\/conpty\/: Microsoft\.Windows\.Console\.ConPTY 1\.25\.260303002/);
+	assert.match(notices, /Facade Framework's copy in bin\/conpty\/: Microsoft\.Windows\.Console\.ConPTY 1\.25\.260303002/);
 	assert.doesNotMatch(notices, /^None$/m);
 });
 

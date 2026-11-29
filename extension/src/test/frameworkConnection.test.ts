@@ -89,7 +89,7 @@ const welcome = {
 	ops: ['agent.inspect', 'future.operation'], topics: ['agents', 'attach', 'machines', 'future.topic'],
 };
 
-suite('Facade Code Framework connection (ARCHITECTURE-1.4)', () => {
+suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 	test('carries typed startup refusal and planned restart details through the editor adapter', async () => {
 		const home = tempDir('facade-startup-report-');
 		try {
@@ -412,7 +412,7 @@ suite('Facade Code Framework connection (ARCHITECTURE-1.4)', () => {
 				settingsPath = 'relative/facade.json';
 				await edit();
 				assert.strictEqual(opened.length, 2);
-				assert.deepStrictEqual(errors, ['Facade Code Framework did not return an absolute path to facade.json.']);
+				assert.deepStrictEqual(errors, ['Facade Framework did not return an absolute path to facade.json.']);
 			} finally {
 				registration.dispose();
 				link.dispose();

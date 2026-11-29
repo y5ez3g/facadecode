@@ -213,7 +213,7 @@ export function publishGithubRelease({ releaseSpec, assets, notes, latest, prere
 		const notesFile = path.join(stage, 'notes.md');
 		fs.writeFileSync(notesFile, notes);
 		const flags = prerelease ? ['--draft', '--prerelease', '--latest=false'] : [`--latest=${latest}`];
-		gh(['release', 'create', tag, '--repo', repository, '--verify-tag', '--title', `Facade Code ${display} ${version}`,
+		gh(['release', 'create', tag, '--repo', repository, '--verify-tag', '--title', `Facade ${display} ${version}`,
 			'--notes-file', notesFile, ...flags, ...files]);
 		console.log(`${tag}: Release created with ${assets.length} files and ${SUMS}.`);
 	} else {
@@ -386,7 +386,7 @@ async function releaseRun(tag, inputDir, work, packageAttempt = process.env.GITH
 	].join('\n') : `This Extension release includes Framework build \`${build}\`.\n`;
 	const heading = product === 'extension'
 		? releaseNotes(releaseSource(commit, 'extension/CHANGELOG.md').toString(), version)
-		: `Facade Code Framework ${version} includes the Shell and its MCP relay.`;
+		: `Facade Framework ${version} includes the Shell and its MCP relay.`;
 	const notes = `${heading}\n\n---\n\n` +
 		`Built and tested on native runners for every platform by ${runUrl}, from ${commit}. ` +
 		`Source, targets and program signing evidence are in ${candidateFile}. SHA-256 values for all assets are in ${SUMS}.\n\n${install}`;
@@ -540,7 +540,7 @@ function verifyRun(args, work) {
 
 async function checkPromotion({ product, version, standalone }, build) {
 	const newest = releaseVersions(product, { stable: true }).sort(compareVersions).at(-1);
-	const productName = product === 'framework' ? 'Facade Code Framework' : 'Facade Code Extension';
+	const productName = product === 'framework' ? 'Facade Framework' : 'Facade Extension';
 	assert.ok(!newest || compareVersions(version, newest) >= 0, `Stable ${productName} is already at ${newest}`);
 	if (!standalone) return;
 	const response = await fetch(`https://facadecode.com/${frameworkVersionFile}`, {
@@ -551,7 +551,7 @@ async function checkPromotion({ product, version, standalone }, build) {
 	const mirrored = (await response.text()).trim();
 	assert.ok(parseFrameworkBuild(mirrored), 'The website has an invalid stable BUILD');
 	assert.ok(compareFrameworkBuilds(build, mirrored) >= 0,
-		`The website is already at Facade Code Framework ${mirrored}`);
+		`The website is already at Facade Framework ${mirrored}`);
 	return mirrored;
 }
 

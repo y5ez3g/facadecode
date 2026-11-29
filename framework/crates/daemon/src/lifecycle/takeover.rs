@@ -1,4 +1,4 @@
-//! A newer Facade Code Framework taking over while every agent runs on (`daemon.upgrade`): a command of a newer
+//! A newer Facade Framework taking over while every agent runs on (`daemon.upgrade`): a command of a newer
 //! build that finds this daemon asks it to hand over.
 //!
 //! 1. Check: the build must be newer and share a daemon API version. While the keeper holds CLIs,
@@ -44,11 +44,11 @@ pub(crate) fn handed_over_cleanly() -> bool {
     HANDED_OVER_CLEANLY.load(Ordering::SeqCst)
 }
 
-/// The refusal of a call that comes while a newer Facade Code Framework takes over: nothing was done.
+/// The refusal of a call that comes while a newer Facade Framework takes over: nothing was done.
 fn upgrading() -> ErrorBody {
     operation_error(
         Reason::Upgrading,
-        "a newer Facade Code Framework is taking over; nothing was done; repeat the call once Facade Code Framework \
+        "a newer Facade is taking over; nothing was done; repeat the call once Facade \
          answers again",
     )
 }
@@ -73,7 +73,7 @@ impl Lifecycle {
         self.draining.load(Ordering::SeqCst).then(upgrading)
     }
 
-    /// Hands the running Facade Code Framework over to the build `args` names. Answers once the handover is under
+    /// Hands the running Facade Framework over to the build `args` names. Answers once the handover is under
     /// way; a second request meanwhile gets the first one's answer.
     pub(crate) async fn take_over(
         self: &Arc<Self>,
@@ -93,7 +93,7 @@ impl Lifecycle {
     }
 
     /// Checks the build and the protocols, installs the build and points the launchers at it.
-    /// A step that fails leaves the running Facade Code Framework as it was.
+    /// A step that fails leaves the running Facade Framework as it was.
     async fn prepare_takeover(
         &self,
         args: &DaemonUpgradeArgs,
@@ -104,7 +104,7 @@ impl Lifecycle {
             return Err(operation_error(
                 Reason::Refused,
                 format!(
-                    "{} is not newer than this Facade Code Framework, {ours}",
+                    "{} is not newer than this Facade Framework, {ours}",
                     args.build
                 ),
             ));
@@ -113,7 +113,7 @@ impl Lifecycle {
             return Err(ErrorBody::protocol_incompatible(
                 format!(
                     "{} supports daemon API versions {:?}, and the running build, {ours}, \
-                     supports {SUPPORTED_API_VERSIONS:?}. Stop the running Facade Code Framework before switching builds",
+                     supports {SUPPORTED_API_VERSIONS:?}. Stop the running Facade Framework before switching builds",
                     args.build,
                     args.daemon_api_versions.as_slice()
                 ),

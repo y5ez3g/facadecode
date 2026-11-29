@@ -1,4 +1,4 @@
-//! Which build of Facade Code Framework this is, and which build takes over from which.
+//! Which build of Facade Framework this is, and which build takes over from which.
 //!
 //! A test of a debug build can have a program play another build: it runs the program through a
 //! script of its own and names the build in `FACADE_TEST_BUILD`, the script in
@@ -8,7 +8,7 @@ use std::{cmp::Ordering, path::PathBuf};
 
 use sha2::{Digest, Sha256};
 
-/// The package version of every Facade Code Framework program in this build.
+/// The package version of every Facade Framework program in this build.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Orders stable builds by version line, version and source commit time. The Framework line
@@ -76,7 +76,7 @@ pub fn legacy_handover_build(framework: &str, legacy: &str) -> Option<String> {
     Some(format!("{}+{time}.{hash}", build_version(legacy)))
 }
 
-/// Whether a running Facade Code Framework of build `running` can hand over to the newer build.
+/// Whether a running Facade Framework of build `running` can hand over to the newer build.
 pub fn takes_over(newer: &str, running: &str) -> bool {
     compare_builds(newer, running) == Some(Ordering::Greater)
 }

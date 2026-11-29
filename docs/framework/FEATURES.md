@@ -1,12 +1,12 @@
 # Features
 
-Facade Code Framework provides Shell and Facade API v1's MCP entry point.
-Facade Code Extension connects VS Code to Facade Code Framework. The [product description](../PRODUCT.md) defines
+Facade Framework provides Shell and Facade API v1's MCP entry point.
+Facade Extension connects VS Code to Facade Framework. The [product description](../PRODUCT.md) defines
 the user experience. The
 [daemon API](../../framework/protocol/DAEMON.md) and [MCP contract](../extension/engineering/MCP.md) define the
 operations and their results.
 
-Facade Code Framework supports macOS and Linux on x64 and arm64, Windows 11 and Windows Server 2022 or later on x64, and Windows 11 on
+Facade Framework supports macOS and Linux on x64 and arm64, Windows 11 and Windows Server 2022 or later on x64, and Windows 11 on
 arm64. On Windows it uses native pseudo consoles.
 
 ## Install the standalone Shell
@@ -32,7 +32,7 @@ Installed `facade` and `facade-mcp` use their own Facade home by default. Set `F
 The installer, the extension and `facade upgrade` select a build by numeric version and then source commit time.
 A build with a higher rank can replace the selected build. Equal or lower ranks keep the selected version.
 
-The [VS Code extension](../../extension/GUIDE.md#install-for-your-workspace-host) ships Facade Code Framework for its workspace host. When using it with Shell,
+The [VS Code extension](../../extension/GUIDE.md#install-for-your-workspace-host) ships Facade Framework for its workspace host. When using it with Shell,
 use compatible builds and the same Facade home. See [compatible takeover and planned restarts](#restarts-and-diagnostics)
 before replacing services in a home that already has agents.
 
@@ -63,14 +63,14 @@ artifacts. See the [editor setup](../../extension/GUIDE.md#install-for-your-work
 
 ## Agents
 
-A managed agent runs a CLI in a terminal Facade Code Framework holds. A Guest is an external MCP client's connection and
+A managed agent runs a CLI in a terminal Facade Framework holds. A Guest is an external MCP client's connection and
 gets a name and inbox when it first calls a tool. From that point it can receive messages and appear in `list`.
 
 Start the built-in adapters with their native command names, including `facade start devin`,
 `facade start agent`, `facade start kiro-cli`, `facade start qoder`, `facade start omp` for Oh My Pi
 and `facade start copilot` for GitHub Copilot CLI. Kiro uses its V3 terminal.
-A Kiro session saved with a native profile retains that profile's tools when resumed. Facade Code Framework's
-managed relay and session-start hook use a Facade Code Framework profile.
+A Kiro session saved with a native profile retains that profile's tools when resumed. Facade Framework's
+managed relay and session-start hook use a Facade Framework profile.
 
 When a Cursor or Claude project import points `facade` at another installation, a managed Devin
 run skips that source and uses its own relay. The **Facade added** section in `facade status <AGENT>`
@@ -113,7 +113,7 @@ In a Facade-managed OMP run, MCP servers run inside the OMP process and are mana
 - `facade status <AGENT>` shows the same Agent State as `list` while the agent runs, with the reason for
   `Waiting for you` and `Error`. A CLI that shows a choice of its own in place of its input box, such as a Codex
   update or a Cursor tool approval, is `Waiting for you` until it gets an answer. An answer that ends in a question
-  is not. For an ended agent it shows `Ended (stopped by Facade Code Framework)`, `Ended (code N)`, `Ended (signal <SIGNAL>)`, or
+  is not. For an ended agent it shows `Ended (stopped by Facade Framework)`, `Ended (code N)`, `Ended (signal <SIGNAL>)`, or
   `Ended` when the way it ended is unknown. Its `Session` line shows the same native name or preview as `list`, and
   `Session ID` the CLI's full session ID.
 - Resuming an `Ended` agent keeps its reference, directory and session and starts with an empty terminal.
@@ -142,7 +142,7 @@ wake it when needed.
   Windows terminals keep their own selection, copying and right click. The wheel browses the CLI's scrollback without
   leaving the agent's screen. Scrolling back down or typing returns to the live screen.
 - A CLI's question taller than the window, such as Kiro's trust-all-tools warning, leaves its top in the
-  scrollback. Once you answer it, Facade Code Framework drops that part, and scrolling back shows the CLI's start as it redrew it.
+  scrollback. Once you answer it, Facade Framework drops that part, and scrolling back shows the CLI's start as it redrew it.
 - In other terminal apps, on Linux, over SSH and inside tmux, Screen or Zellij, Attach handles the mouse for a CLI that
   leaves it alone. The wheel browses the CLI's scrollback there too. Drag to select text in the live view or its
   scrollback. Releasing the button copies it to the clipboard of the computer Attach runs on, and asks the terminal app
@@ -150,19 +150,19 @@ wake it when needed.
 - Facade Code IDE labels the terminal with the CLI's title
   while it is attached, and the terminal's own title returns when the attachment ends. Until the CLI sets a title, and
   for a CLI that never sets one, the terminal keeps its own title, as when the CLI runs alone. Claude Code's title
-  keeps the status glyph it shows when run alone, which it leaves out once Facade Code Framework takes its state reports: `◐` and `◑`
+  keeps the status glyph it shows when run alone, which it leaves out once Facade Framework takes its state reports: `◐` and `◑`
   in turn while it works, `✳` while it is idle, done, waiting for you or in error. A Claude Code agent whose turn
   ended while background work still runs is `Idle`, as a Codex agent is.
 - `start` and `resume` ask the terminal app for its foreground, background and cursor colors and ANSI colors 0–15, in
   the foreground and with `-d`. The agent's screen answers the CLI's color queries with them from its first output, so
-  a CLI picks the theme it picks when run alone. A terminal app answers within milliseconds. Facade Code Framework waits up to one
+  a CLI picks the theme it picks when run alone. A terminal app answers within milliseconds. Facade Framework waits up to one
   second for one that does not say it has finished. The CLI chooses its own theme for a color without an answer.
 - An agent started by a managed agent through MCP `start_agent` inherits the caller's terminal colors, including
   across machines and through every generation. An agent started by a Guest uses the CLI's default theme.
 - `facade screen [-n <lines>] <agent>` reads the last lines of the screen and scrollback as text. It also reads the
   last screen of an ended agent.
 - `facade type <agent> "hello" -k Enter "again" -k Enter` pastes text and presses keys in the given order.
-  Quote each text argument that contains spaces. Facade Code Framework queues the sequence as one input operation.
+  Quote each text argument that contains spaces. Facade Framework queues the sequence as one input operation.
   `facade type --help` lists the key names.
 - Attach viewers share the smallest open terminal width and height. A larger Shell displays the shared grid in its
   top-left corner and updates rows in place. The shared grid changes as viewers resize or leave. VS Code can provide
@@ -171,7 +171,7 @@ wake it when needed.
 
 ## Messages and tools
 
-`facade send <RECIPIENT> <TEXT>` sends as the command line and prints a receipt when Facade Code Framework saves the message in the
+`facade send <RECIPIENT> <TEXT>` sends as the command line and prints a receipt when Facade Framework saves the message in the
 recipient's inbox. Add `-w` to wait for delivery or `-r` to print the first linked reply from the recipient. `-t` sets
 the total command budget from 1 to 300 seconds, with a default of 30. Each invocation takes a recipient and text.
 When a reply wait expires, the command reports the outcome and exits with status 1.
@@ -188,12 +188,12 @@ received message. Read filters replies to the message you sent, using your machi
 local number. Agent, command and message numbers also accept their legacy `#` prefix.
 Plain command line messages and Facade notices take no reply.
 
-For a managed agent, Facade Code Framework waits for a usable, empty input box and checks the pasted draft before pressing Enter.
+For a managed agent, Facade Framework waits for a usable, empty input box and checks the pasted draft before pressing Enter.
 This applies during Working as well as when the agent is idle. A person's draft, a native question and a selection menu
 hold automatic delivery until the composer is available. An active turn shows Working while any unseen completion is
 retained. Just done can show again when work ends. A Guest takes messages with `read_messages`.
 Background delivery has a 30-second deadline. When Shell explicitly waits, delivery uses the remaining command budget.
-Facade Code Framework withdraws undelivered messages at their deadline and retains message history for 30 days.
+Facade Framework withdraws undelivered messages at their deadline and retains message history for 30 days.
 
 | MCP tool | What it does |
 | --- | --- |
@@ -239,9 +239,9 @@ Its record number is available in the inbox. `start_agent` returns the agent's a
 A first prompt's failure and its startup problem share one notice in the live caller's inbox.
 The live agent creator also receives one notice per incident when its agent waits
 for permission, an answer or login for 30 seconds, stays in Error for 30 seconds, or ends without its request.
-See the [MCP contract](../extension/engineering/MCP.md#7-mcp-through-facade-code-framework).
+See the [MCP contract](../extension/engineering/MCP.md#7-mcp-through-facade-framework).
 
-Facade Code Framework supplies the same eight tool definitions to managed agents and Guests. The MCP client controls when it
+Facade Framework supplies the same eight tool definitions to managed agents and Guests. The MCP client controls when it
 exposes them to the model. Muse Code 1.4.25 includes all eight in its first request. Muse Code, Pi and Antigravity
 runs get their managed instructions from their run hook or extension.
 
@@ -249,7 +249,7 @@ runs get their managed instructions from their run hook or extension.
 
 `facade.json` in the Facade home holds YOLO, the name pool and CLI entries. Each managed agent reads its machine's
 settings at start or resume. A Guest reads YOLO from its machine's settings and appears in `list` at its first MCP
-tool call. With YOLO on, an agent can reach any agent Facade Code Framework can reach. With YOLO off, it can act within
+tool call. With YOLO on, an agent can reach any agent Facade Framework can reach. With YOLO off, it can act within
 its creation tree. Shell and VS Code have full reach for the actions they offer. Each CLI's rules describe how it
 handles tool approval, trust and sandbox settings. MCP `start_agent` and Shell `start -d` and `resume -d` are
 unattended. With YOLO on, Facade handles their supported startup trust questions. For unattended launches, it turns
@@ -266,8 +266,8 @@ Shell and VS Code launches. See the [product description](../PRODUCT.md) and
   worktree. In VS Code, the local location picker shows workspace folders and worktrees. The picker for another
   machine offers its login home, recent folders and manual path entry.
 - `facade machine add [--home <PATH>] [--bidirectional] <SSH_ARGS>...` connects and saves the verified SSH
-  arguments. Facade Code Framework options come before SSH arguments. If a password login is required, the command installs
-  and verifies a dedicated Facade Code Framework SSH key for reconnects. `--bidirectional` also authorizes, verifies and saves
+  arguments. Facade Framework options come before SSH arguments. If a password login is required, the command installs
+  and verifies a dedicated Facade Framework SSH key for reconnects. `--bidirectional` also authorizes, verifies and saves
   a return connection when the remote machine can reach the source address on SSH port 22.
 - `facade machine connect [--home <PATH>] <SSH_ARGS>...` opens a two-way connection while the foreground command
   runs. SSH prompts appear in the command's terminal.
@@ -283,12 +283,12 @@ Shell and VS Code launches. See the [product description](../PRODUCT.md) and
   connection, a confirmed sleeping machine, a connection failure and a machine that needs SSH login. Login
   guidance gives the saved `add` command. `facade machine rename` gives a machine a new name.
 - `facade machine remove [--bidirectional] <MACHINE>` removes the local saved connection and revokes local
-  Facade Code Framework SSH authorization for the remote machine. The default is offline. `--bidirectional` also tries to
-  remove the return connection and revoke Facade Code Framework authorization on the remote machine. A partial failure
+  Facade Framework SSH authorization for the remote machine. The default is offline. `--bidirectional` also tries to
+  remove the return connection and revoke Facade Framework authorization on the remote machine. A partial failure
   reports the completed removal and the side that still needs attention.
-- A Remote SSH VS Code window uses Facade Code Framework on its extension host machine. Connect other machines through
+- A Remote SSH VS Code window uses Facade Framework on its extension host machine. Connect other machines through
   `facade machine add` on that host.
-- WSL and Dev Containers each act as machines. Inside them, Facade Code Framework connects directly to the local Facade Code Framework. To
+- WSL and Dev Containers each act as machines. Inside them, Facade Framework connects directly to the local Facade Framework. To
   connect from another machine, start SSH inside the environment and add it from that machine.
 
 On Linux, systemd settings that end a login's processes can end the services with the SSH login. The connection warns
@@ -297,28 +297,28 @@ See [Machine sessions](../../framework/protocol/DAEMON.md#machine-sessions).
 
 ## Restarts and diagnostics
 
-- Facade Code Framework starts on demand and exits after 30 idle seconds. Saved SSH sessions also close after 30 idle
+- Facade Framework starts on demand and exits after 30 idle seconds. Saved SSH sessions also close after 30 idle
   seconds, each on its own timer. A foreground machine connection, an active Attach or a call in progress keeps its
   session active. A query or a machine table sync that finishes over a session restarts that session's 30 seconds
-  and Facade Code Framework's; keepalives do not.
+  and Facade Framework's; keepalives do not.
 - The keeper holds the CLI terminals during a daemon restart. The daemon keeps the terminals during a keeper restart.
   An API-compatible takeover replaces the daemon. The live keeper retains its CLIs and terminals while clients
   reconnect. See [Daemon takeover](../../framework/protocol/DAEMON.md#daemon-takeover) for the compatibility checks.
-- If the installed and target Facade Code Framework builds cannot take over, close the clients, let agents finish
+- If the installed and target Facade Framework builds cannot take over, close the clients, let agents finish
   and wait for both services to exit. Switch Shell, VS Code and the participating SSH hosts to
   compatible builds before reconnecting. Reuse the same Facade homes and editor profile and workspace
   storage. Check [storage compatibility](islands/daemon.md#storage-format-and-migrations).
-- Facade Code Framework uses the existing home settings in `facade.json` and begins with a fresh runtime store in
+- Facade Framework uses the existing home settings in `facade.json` and begins with a fresh runtime store in
   `framework/`. The former runtime store stays in its original directory.
 - `facade upgrade` checks the stable build against the current home's selection before downloading the installer.
   `facade upgrade --version X.Y.Z` reads the BUILD marker of the `framework/X.Y.Z` release and falls back
   to the historical `extension/X.Y.Z` release. Both routes pin the exact build when installing. The installed
-  build takes over a running Facade Code Framework when its compatibility
+  build takes over a running Facade Framework when its compatibility
   checks pass, keeping agents running.
 - `facade status` reports, in four parts, the state (versions and active agent count), the local home, settings
   file and daemon and keeper process IDs, the Guest MCP launcher, and last the CLIs each machine can start: this
   machine first, for the current directory, then each connected machine. A CLI is listed where it is installed and
-  its machine's `facade.json` does not turn it off. When the local Facade Code Framework is sleeping, status says so without
+  its machine's `facade.json` does not turn it off. When the local Facade Framework is sleeping, status says so without
   starting it and lists this machine alone. `facade start --help` points there.
 - The logs are `framework/logs/daemon.log` and `framework/logs/keeper.log` inside the home. Each service keeps 30 days. VS Code
   can read recent daemon log lines for diagnostics.
