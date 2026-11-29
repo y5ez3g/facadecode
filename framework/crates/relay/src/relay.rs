@@ -1,7 +1,7 @@
 //! The relay's one loop: it waits for a line from the CLI or the daemon and passes
 //! it on. A request the daemon has not responded to is pending. When the daemon's connection
-//! ends, as when a newer Facade Code Framework takes over, the relay connects again, gives the next daemon the
-//! pending requests, then the lines that came meanwhile. Where no one listens, it starts Facade Code Framework
+//! ends, as when a newer Facade Framework takes over, the relay connects again, gives the next daemon the
+//! pending requests, then the lines that came meanwhile. Where no one listens, it starts Facade Framework
 //! once for each time it is disconnected.
 
 #[cfg(unix)]
@@ -410,7 +410,7 @@ impl Relay {
             }
         };
         if logged {
-            log("info", "connected to Facade Code Framework");
+            log("info", "connected to Facade");
         }
         self.startup = None;
         self.hello.reconnect = true;
@@ -443,7 +443,7 @@ impl Relay {
                 } else {
                     log(
                         "warn",
-                        &format!("Facade Code Framework startup deadline elapsed ({detail})"),
+                        &format!("Facade startup deadline elapsed ({detail})"),
                     );
                 }
                 ticket.diagnosed = true;
@@ -458,10 +458,7 @@ impl Relay {
             return Some(StartupReadiness::Waiting(again));
         }
         if now >= self.notice_at && ticket.ten_seconds_in() {
-            log(
-                "info",
-                &format!("Facade Code Framework is still starting ({detail})"),
-            );
+            log("info", &format!("Facade is still starting ({detail})"));
             self.notice_at = now + Duration::from_secs(10);
         }
         if observation.is_none_or(|view| view.status == "ready") {
@@ -560,7 +557,7 @@ impl Relay {
                 pending.lost(Replay::Interrupted);
             }
             return Err(io::Error::other(format!(
-                "Facade Code Framework closed as it took the pending requests: {error}"
+                "Facade closed as it took the pending requests: {error}"
             )));
         }
         Ok(link)

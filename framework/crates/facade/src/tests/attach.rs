@@ -74,15 +74,15 @@ fn the_line_after_the_screen_says_how_the_attachment_ended() {
     );
     assert_eq!(
         agent_exited(exit(json!({ "reason": "terminal_closed" }))),
-        "Pixel (a3@devbox) exited. Facade Code Framework could not confirm its exit status."
+        "Pixel (a3@devbox) exited. Facade could not confirm its exit status."
     );
     assert_eq!(
         agent_exited(exit(json!({}))),
-        "Pixel (a3@devbox) exited. Facade Code Framework could not confirm its exit status."
+        "Pixel (a3@devbox) exited. Facade could not confirm its exit status."
     );
     assert_eq!(
         agent_exited(None),
-        "Pixel (a3@devbox) exited. Facade Code Framework could not confirm its exit status."
+        "Pixel (a3@devbox) exited. Facade could not confirm its exit status."
     );
     assert_eq!(
         ended(AttachEnd::Removed),

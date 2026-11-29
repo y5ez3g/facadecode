@@ -19,7 +19,7 @@ import {
 const CONNECT_WAIT_MS = 2_000;
 /** How long a `hello` may stay unanswered: a daemon takes connections only once it has recovered its agents. */
 const HELLO_WAIT_MS = 10_000;
-/** How long the first connection retries after Facade Code Framework was started (PROTOCOL "Connect to the daemon"). */
+/** How long the first connection retries after Facade Framework was started (PROTOCOL "Connect to the daemon"). */
 const START_WAIT_MS = 10_000;
 /** How long between two attempts to connect. */
 const RETRY_MS = 500;
@@ -40,21 +40,21 @@ function isCatalog(value: unknown): value is string[] {
 function verifyHello(result: unknown, offered: readonly number[]): DaemonHelloResult {
 	const hello = result as DaemonHelloResult | null | undefined;
 	if (!hello || !offered.includes(hello.api_version)) {
-		throw incompatible('Facade Code Framework did not select an offered daemon API version.');
+		throw incompatible('Facade Framework did not select an offered daemon API version.');
 	}
 	if (typeof hello.build !== 'string' || !hello.build.trim() ||
 		typeof hello.machine_id !== 'string' || !MACHINE_ID.test(hello.machine_id) ||
 		!Number.isSafeInteger(hello.pid) || hello.pid <= 0) {
-		throw incompatible('Facade Code Framework did not identify its build and machine.');
+		throw incompatible('Facade Framework did not identify its build and machine.');
 	}
 	if (!Number.isSafeInteger(hello.agent_count) || hello.agent_count < 0 || !isCatalog(hello.ops) || !isCatalog(hello.topics)) {
-		throw incompatible('Facade Code Framework did not provide its agent count and API catalog.');
+		throw incompatible('Facade Framework did not provide its agent count and API catalog.');
 	}
 	return hello;
 }
 
 function unsupported(entry: string): DaemonError {
-	return new DaemonError(`Facade Code Framework did not advertise ${entry}.`, 'unsupported', { reason: 'unsupported' });
+	return new DaemonError(`Facade Framework did not advertise ${entry}.`, 'unsupported', { reason: 'unsupported' });
 }
 
 type Attempt =
@@ -77,7 +77,7 @@ interface Watching {
 }
 
 /**
- * Starts Facade Code Framework if its socket is absent. Callers and watches use a verified daemon API v1 connection.
+ * Starts Facade Framework if its socket is absent. Callers and watches use a verified daemon API v1 connection.
  */
 export async function connectFramework(options: DaemonOptions): Promise<FrameworkLink> {
 	const link = new Link(options);
@@ -131,7 +131,7 @@ class Link implements FrameworkLink {
 		for (; ;) {
 			await this.until(() => this.connected && this.generation > afterGeneration);
 			if (this.machine !== machine) {
-				throw unavailable('The Facade Code Framework machine changed before the call could be sent.');
+				throw unavailable('The Facade Framework machine changed before the call could be sent.');
 			}
 			const connection = this.connection;
 			if (!connection?.active) {
@@ -188,7 +188,7 @@ class Link implements FrameworkLink {
 	}
 
 	dispose(): void {
-		this.lost ??= unavailable('The connection to Facade Code Framework was closed.');
+		this.lost ??= unavailable('The connection to Facade Framework was closed.');
 		this.stop.abort();
 		this.connection?.close();
 		this.connection = undefined;
@@ -211,7 +211,7 @@ class Link implements FrameworkLink {
 		};
 		while (!this.lost) {
 			if (expectedPid !== undefined && monotonicMs() >= deadline) {
-				throw unavailable('Facade Code Framework startup deadline elapsed before the editor could say hello.');
+				throw unavailable('Facade Framework startup deadline elapsed before the editor could say hello.');
 			}
 			const attempt = await this.attempt(deadline, expectedPid !== undefined);
 			if (this.lost) {
@@ -222,7 +222,7 @@ class Link implements FrameworkLink {
 				if (attempt.connection.active) {
 					if (expectedPid !== undefined && monotonicMs() >= deadline) {
 						attempt.connection.close();
-						throw unavailable('Facade Code Framework startup deadline elapsed before the editor could say hello.');
+						throw unavailable('Facade Framework startup deadline elapsed before the editor could say hello.');
 					}
 					if (expectedPid !== undefined && attempt.hello.pid !== expectedPid) {
 						attempt.connection.close();
@@ -250,8 +250,8 @@ class Link implements FrameworkLink {
 			if (remaining <= 0) {
 				const reason = attempt.kind === 'wait' ? attempt.reason : 'the socket closed during hello';
 				throw unavailable(expectedPid === undefined
-					? `Facade Code Framework did not respond within ${waitMs / 1000} seconds: ${reason}`
-					: `Facade Code Framework startup deadline elapsed: ${reason}`);
+					? `Facade Framework did not respond within ${waitMs / 1000} seconds: ${reason}`
+					: `Facade Framework startup deadline elapsed: ${reason}`);
 			}
 			await timeout(Math.min(RETRY_MS, remaining), this.stop.signal).catch(() => undefined);
 		}
@@ -286,7 +286,7 @@ class Link implements FrameworkLink {
 				return { kind: 'wait', reason: error.message };
 			}
 			if (error instanceof DaemonError && error.reason === 'invalid_argument' && error.code === -32602) {
-				throw incompatible('The running Facade Code Framework did not accept daemon API v1. Use compatible Facade Code Framework builds for the editor, Shell and participating SSH endpoints. ' + error.message, error);
+				throw incompatible('The running Facade Framework did not accept daemon API v1. Use compatible Facade Framework builds for the editor, Shell and participating SSH endpoints. ' + error.message, error);
 			}
 			throw error;
 		} finally {
@@ -300,7 +300,7 @@ class Link implements FrameworkLink {
 		this.hello = hello;
 		this.generation++;
 		this.machine = hello.machine_id;
-		this.options.log(`Connected to Facade Code Framework ${hello.build}.`);
+		this.options.log(`Connected to Facade Framework ${hello.build}.`);
 		this.publishingConnection = true;
 		for (const listener of [...this.connectListeners]) {
 			this.tell(() => listener(this.machine));
@@ -331,7 +331,7 @@ class Link implements FrameworkLink {
 			}
 			const result = outcome.result as WatchResult | undefined;
 			if (!result || !Number.isSafeInteger(result.watch) || result.watch < 0 || this.byNumber.has(result.watch)) {
-				this.watchRefused(watching, request.topic, incompatible('Facade Code Framework returned an invalid watch ID.'));
+				this.watchRefused(watching, request.topic, incompatible('Facade Framework returned an invalid watch ID.'));
 				return;
 			}
 			const { watch, snapshot } = result;
@@ -355,7 +355,7 @@ class Link implements FrameworkLink {
 			// The next connection asks again
 			return;
 		}
-		this.options.log(`Facade Code Framework refused to watch ${topic}: ${err.message}`);
+		this.options.log(`Facade Framework refused to watch ${topic}: ${err.message}`);
 		this.watching.delete(watching);
 		this.tell(() => watching.on.ended?.(err));
 	}
@@ -389,10 +389,10 @@ class Link implements FrameworkLink {
 		this.tell(() => watching.on.ended?.(errorOf(params.error)));
 	}
 
-	/** A newer Facade Code Framework takes over: answers, sends nothing more, and connects again once the new daemon answers. */
+	/** A newer Facade Framework takes over: answers, sends nothing more, and connects again once the new daemon answers. */
 	private closing(connection: Connection): void {
 		if (!this.installed(connection)) { return; }
-		this.options.log('A newer Facade Code Framework is taking over.');
+		this.options.log('A newer Facade Framework is taking over.');
 		connection.notify('closing', {});
 		connection.close();
 		this.lose(connection);
@@ -400,7 +400,7 @@ class Link implements FrameworkLink {
 
 	private closed(connection: Connection): void {
 		if (connection === this.connection) {
-			this.options.log('The connection to Facade Code Framework closed.');
+			this.options.log('The connection to Facade Framework closed.');
 			this.lose(connection);
 		}
 	}
@@ -429,7 +429,7 @@ class Link implements FrameworkLink {
 			await this.reach();
 		} catch (err) {
 			if (!this.lost) {
-				this.options.log(`Facade Code Framework cannot be reached again: ${messageOf(err)}`);
+				this.options.log(`Facade Framework cannot be reached again: ${messageOf(err)}`);
 				this.lost = err instanceof DaemonError ? err : unavailable(messageOf(err));
 				this.wake();
 			}
@@ -445,7 +445,7 @@ class Link implements FrameworkLink {
 		try {
 			listener();
 		} catch (err) {
-			this.options.log(`A listener of Facade Code Framework failed: ${messageOf(err)}`);
+			this.options.log(`A listener of Facade Framework failed: ${messageOf(err)}`);
 		}
 	}
 
@@ -469,7 +469,7 @@ class Link implements FrameworkLink {
 			};
 			const timer = setTimeout(() => {
 				done();
-				reject(unavailable(`Facade Code Framework did not respond within ${ms / 1000} seconds.`));
+				reject(unavailable(`Facade Framework did not respond within ${ms / 1000} seconds.`));
 			}, ms);
 			const done = () => {
 				clearTimeout(timer);

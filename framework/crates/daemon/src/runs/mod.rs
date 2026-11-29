@@ -1,4 +1,4 @@
-//! The runs: each CLI run Facade Code Framework starts, from its start or resume until it ends and its exit is
+//! The runs: each CLI run Facade Framework starts, from its start or resume until it ends and its exit is
 //! saved.
 //!
 //! Two parts do the work, and this file joins them:
@@ -6,7 +6,7 @@
 //! - the keeper link talks to the keeper, which parents the CLIs; it keeps every run's terminal
 //!   and its first exit until the daemon has saved that exit;
 //! - the preparation composes a run's command line and environment, writes its run folder and
-//!   Facade Code Framework's plugin, and follows the session the CLI reports.
+//!   Facade Framework's plugin, and follows the session the CLI reports.
 //!
 //! The daemon hears of exits and sessions through [`RunEvent`]; an agent's actor hears of its
 //! run's exit through the [`ExitSink`] given at launch.
@@ -58,7 +58,7 @@ pub(crate) struct RunExit {
     /// The agent's number for the run that ended.
     pub(crate) run: u64,
     pub(crate) exit: ProcessExit,
-    /// Facade Code Framework stopped the run.
+    /// Facade Framework stopped the run.
     pub(crate) stopped: bool,
     pub(crate) stopped_by: Option<AgentRef>,
 }
@@ -101,7 +101,7 @@ pub(crate) struct RunRequest<'a> {
     pub(crate) program: Option<&'a str>,
     /// The program a start without a rule runs where the entry names none.
     pub(crate) plain_program: &'a str,
-    /// The environment the settings give the CLI; Facade Code Framework's variables go on top.
+    /// The environment the settings give the CLI; Facade Framework's variables go on top.
     pub(crate) inherited: BTreeMap<String, String>,
     pub(crate) cwd: &'a str,
     pub(crate) policy: LaunchPolicy<'a>,
@@ -124,7 +124,7 @@ pub(crate) struct PreparedRun {
     pub(crate) tools: ToolsGiven,
     /// Where the CLI reads an existing server it uses for the run.
     pub(crate) tools_config: Option<PathBuf>,
-    /// Facade Code Framework's plugin in the folder the CLI starts in, held until the agent is listed.
+    /// Facade Framework's plugin in the folder the CLI starts in, held until the agent is listed.
     pub(crate) plugin: Option<PluginHold>,
     /// The run's folder and what goes in it.
     pub(crate) files: RunFiles,
@@ -399,7 +399,7 @@ impl Runs {
         released
     }
 
-    /// Lets go of agent `id`'s run once its exit is saved and its output drained, and of Facade Code Framework's
+    /// Lets go of agent `id`'s run once its exit is saved and its output drained, and of Facade Framework's
     /// plugin where it was the last run to use it. Reports whether it released a run.
     pub(crate) fn release(&self, id: &str) -> bool {
         // Retire the exited run's workspace profile before the keeper path releases a resume.
@@ -555,7 +555,7 @@ impl Runs {
         self.preparation.delete_folders_without_records(kept);
     }
 
-    /// After recovery: lets go of Facade Code Framework's plugin in each folder no run uses any more.
+    /// After recovery: lets go of Facade Framework's plugin in each folder no run uses any more.
     pub(crate) fn let_go_of_unused_plugins(&self) {
         self.preparation.let_go_of_unused_plugins();
     }

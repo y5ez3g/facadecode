@@ -18,9 +18,9 @@ static VALUE: LazyLock<Regex> =
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Choices {
-    /// Passes the model, if the CLI accepts one from Facade Code Framework.
+    /// Passes the model, if the CLI accepts one from Facade Framework.
     pub model: Option<Vec<String>>,
-    /// Passes the effort, if the CLI accepts one from Facade Code Framework.
+    /// Passes the effort, if the CLI accepts one from Facade Framework.
     pub effort: Option<Vec<String>>,
     /// How to tell that the person's own words for the CLI already pick a model or an effort.
     pub spelling: Spelling,
@@ -72,7 +72,7 @@ impl Choices {
         ]
     }
 
-    /// Whether the CLI accepts `choice` (`model` or `effort`) from Facade Code Framework.
+    /// Whether the CLI accepts `choice` (`model` or `effort`) from Facade Framework.
     pub fn takes(&self, choice: &str) -> bool {
         self.both()
             .iter()
@@ -179,7 +179,7 @@ mod tests {
     use crate::find;
 
     /// Each CLI takes a model and an effort in its own spelling (CLIS-1.4). Muse Code's
-    /// native effort option applies to the selected model. OpenCode takes neither from Facade Code Framework.
+    /// native effort option applies to the selected model. OpenCode takes neither from Facade Framework.
     #[test]
     fn each_cli_takes_a_model_and_an_effort_in_its_own_spelling() {
         let args = |cli: &str, model: Option<&str>, effort: Option<&str>| {

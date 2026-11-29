@@ -153,7 +153,7 @@ def _commands(root: Path, rows: dict[str, str]) -> None:
     for path, source in handlers:
         names = _serving_registrations(path, source, "framework")
         if not names or set(names) - symbols.keys() or registered.intersection(symbols[name] for name in names):
-            raise ValueError(f"{path}: invalid Facade Code Framework command registration {names!r}")
+            raise ValueError(f"{path}: invalid Facade Framework command registration {names!r}")
         commands = [symbols[name] for name in names]
         registered.update(commands)
         _add(rows, "vscode-framework", "command", commands, path)

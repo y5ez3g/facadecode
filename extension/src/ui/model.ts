@@ -77,7 +77,7 @@ interface PanelModelDeps {
 	readonly ready: Promise<unknown>;
 	/** How a remote environment is named in a card's details (LIFECYCLE-1.1): as VS Code's remote indicator names it. */
 	readonly environmentLabel?: (environment: string) => string;
-	/** Whether Facade Code Extension has a history reader for a CLI, so a run's title can come: a program has none (PANEL-1.5, CLIS-2.4). */
+	/** Whether Facade Extension has a history reader for a CLI, so a run's title can come: a program has none (PANEL-1.5, CLIS-2.4). */
 	readonly readsTitles?: (cli: string) => boolean;
 	/** The icon each CLI shows, by its API ID, from one reading of the settings file (CONFIGURATION-2.4); none: each name's own. */
 	readonly icons?: () => (cli: string) => string;

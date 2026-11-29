@@ -32,7 +32,7 @@ export function daemonSocketPath(home: string): string {
 }
 
 /**
- * Facade Code Framework's `socket_dir` check, made before connecting: a socket folder that exists must be a folder (not a link) owned by this user,
+ * Facade Framework's `socket_dir` check, made before connecting: a socket folder that exists must be a folder (not a link) owned by this user,
  * or another user could listen there and receive the window's environment and every key typed. False where it is missing: there is no
  * socket to connect to, and the daemon makes the folder.
  */
@@ -47,7 +47,7 @@ function socketFolderIsOurs(dir: string): boolean {
 		throw err;
 	}
 	if (!stat.isDirectory() || stat.uid !== (process.getuid?.() ?? os.userInfo().uid)) {
-		throw new Error(`Facade Code Framework will not connect: ${dir} is not a folder of this user.`);
+		throw new Error(`Facade Framework will not connect: ${dir} is not a folder of this user.`);
 	}
 	return true;
 }
@@ -69,7 +69,7 @@ export function unavailable(message: string): DaemonError {
 
 export function errorOf(body: ErrorBody | undefined): DaemonError {
 	const data = body?.data && typeof body.data.reason === 'string' ? body.data : { reason: 'internal' as const };
-	return new DaemonError(body?.message ?? 'Facade Code Framework answered with an error.', data.reason, data, body?.code);
+	return new DaemonError(body?.message ?? 'Facade Framework answered with an error.', data.reason, data, body?.code);
 }
 
 function startupRefusal(stdout: string): DaemonError | undefined {
@@ -136,11 +136,11 @@ export async function waitForStartup(options: DaemonOptions, ticket: StartupTick
 	const ready = startupLine<{ pid: number; deadlineNs: string }>(stdout, 'facade-startup-ready ');
 	if (!ready || !Number.isSafeInteger(ready.pid) || ready.pid <= 0
 		|| typeof ready.deadlineNs !== 'string' || !/^[0-9]{1,20}$/.test(ready.deadlineNs)) {
-		throw unavailable('Facade Code Framework did not identify the daemon that completed startup.');
+		throw unavailable('Facade Framework did not identify the daemon that completed startup.');
 	}
 	const deadlineNs = BigInt(ready.deadlineNs);
 	if (deadlineNs - process.hrtime.bigint() > 180_000_000_000n) {
-		throw unavailable('Facade Code Framework returned an invalid startup deadline.');
+		throw unavailable('Facade Framework returned an invalid startup deadline.');
 	}
 	return { pid: ready.pid, deadlineNs };
 }
@@ -193,16 +193,16 @@ export class Connection {
 		log(line: string): void;
 	}) {
 		socket.on('data', lineReader(line => this.line(line), err => {
-			this.on.log(`Facade Code Framework sent a line that is too long: ${err.message}`);
+			this.on.log(`Facade Framework sent a line that is too long: ${err.message}`);
 			this.close();
 		}));
-		socket.on('error', err => this.on.log(`The connection to Facade Code Framework failed: ${err.message}`));
+		socket.on('error', err => this.on.log(`The connection to Facade Framework failed: ${err.message}`));
 		socket.on('close', () => {
 			this.on.closed();
 			const waiting = [...this.pending.values()];
 			this.pending.clear();
 			for (const settle of waiting) {
-				settle({ error: unavailable('The connection to Facade Code Framework closed: the call may or may not have run.') });
+				settle({ error: unavailable('The connection to Facade Framework closed: the call may or may not have run.') });
 			}
 		});
 	}
@@ -214,7 +214,7 @@ export class Connection {
 	/** Sends a request and answers with its response: `settle` runs as the response is read, before any later line is. */
 	send(method: string, params: object, settle: (outcome: Outcome) => void): void {
 		if (!this.active) {
-			settle({ error: unavailable('The connection to Facade Code Framework is closed.') });
+			settle({ error: unavailable('The connection to Facade Framework is closed.') });
 			return;
 		}
 		const id = this.nextId++;
@@ -256,11 +256,11 @@ export class Connection {
 		try {
 			message = JSON.parse(line);
 		} catch {
-			this.on.log(`Facade Code Framework sent a line that is not JSON: ${line.slice(0, 200)}`);
+			this.on.log(`Facade Framework sent a line that is not JSON: ${line.slice(0, 200)}`);
 			return;
 		}
 		if (message?.jsonrpc !== '2.0') {
-			this.on.log('Facade Code Framework sent an invalid JSON-RPC message.');
+			this.on.log('Facade Framework sent an invalid JSON-RPC message.');
 			return;
 		}
 		if (message.method === 'changed') {
@@ -274,7 +274,7 @@ export class Connection {
 			this.pending.delete(message.id);
 			settle?.(message.error ? { error: errorOf(message.error) } : { result: message.result });
 		} else if (message.error) {
-			this.on.log(`Facade Code Framework refused a request without an ID: ${message.error.message}`);
+			this.on.log(`Facade Framework refused a request without an ID: ${message.error.message}`);
 		}
 	}
 }

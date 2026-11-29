@@ -56,7 +56,7 @@ pub(crate) fn home_from(
     Ok(PathBuf::from(user).join(".facade"))
 }
 
-/// `framework/` in the Facade home, where the Facade Code Framework keeps its records, screens, logs and the services'
+/// `framework/` in the Facade home, where the Facade Framework keeps its records, screens, logs and the services'
 /// locks.
 pub fn framework_dir() -> anyhow::Result<PathBuf> {
     facade_home().map(|home| home.join("framework"))

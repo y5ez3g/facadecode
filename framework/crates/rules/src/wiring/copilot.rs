@@ -16,7 +16,7 @@ use crate::sessions::copilot_config_dir;
 const MCP_CONFIG: &str = "copilot-mcp.json";
 const PLUGIN: &str = "copilot-session";
 
-/// Copilot's highest-priority MCP override names Facade Code Framework's server for the run, so it wins over a
+/// Copilot's highest-priority MCP override names Facade Framework's server for the run, so it wins over a
 /// `facade` server in any other source.
 pub(super) fn tools(
     rule: &Rule,

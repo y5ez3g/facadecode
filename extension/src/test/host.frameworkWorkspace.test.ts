@@ -97,7 +97,7 @@ async function bringsBackFolderlessWorkspace(home: string, withPin: boolean): Pr
 	}
 }
 
-suite('Facade Code Framework workspace roster (RULES-6.1)', () => {
+suite('Facade Framework workspace roster (RULES-6.1)', () => {
 	for (const failsOnOpen of [true, false]) {
 		const when = failsOnOpen ? 'cannot open' : 'fails after opening';
 		test(`a native watch that ${when} falls back and retries a transient roster read (ARCHITECTURE-3.1)`, () => {
@@ -154,8 +154,8 @@ suite('Facade Code Framework workspace roster (RULES-6.1)', () => {
 				refresh();
 				assert.deepStrictEqual(workspace.snapshot().members, [next]);
 				assert.deepStrictEqual(messages, [
-					'Could not watch the Facade Code Framework workspace: Too many open files',
-					'Could not read the Facade Code Framework workspace: Transient read error',
+					'Could not watch the Facade Framework workspace: Too many open files',
+					'Could not read the Facade Framework workspace: Transient read error',
 				]);
 			} finally {
 				workspace.dispose();
@@ -244,7 +244,7 @@ suite('Facade Code Framework workspace roster (RULES-6.1)', () => {
 		const other = { ...before, id: 'other-pin' };
 		const reference = { machine_id: local, agent_id: 'a7' };
 		const converted = {
-			...before, name: 'Facade Code Framework name', machine_id: reference.machine_id, agent: reference.agent_id,
+			...before, name: 'Facade Framework name', machine_id: reference.machine_id, agent: reference.agent_id,
 			conversation: { ...before.conversation, environment: `machine:${local}` },
 		};
 		const first = workspaceRecord('file:///first', temp.dir);

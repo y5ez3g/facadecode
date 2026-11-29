@@ -88,7 +88,7 @@ interface Step {
 	readonly cancelAfterReply?: true;
 }
 
-/** Has the agent `alias` run `steps` through its Facade Code Framework tools, and answers what each step got, by the step's tool and its order. */
+/** Has the agent `alias` run `steps` through its Facade Framework tools, and answers what each step got, by the step's tool and its order. */
 async function script(alias: string, steps: readonly Step[], ms = 90_000): Promise<{
 	readonly answer: (tool: string, nth?: number) => Answer['result'];
 	readonly content: (tool: string, nth?: number) => any;
@@ -137,12 +137,12 @@ async function personAgent(): Promise<{ readonly card: Card; readonly alias: str
 		return agents.find(row => row.type === 'managed' && row.name === card.name && row.reference.agent_id === card.alias)?.address;
 	});
 	const alias = fakeAlias(address);
-	// Its server answered: the agent's Facade Code Framework tools are there
-	await until(`${alias}'s Facade Code Extension server`, () => linesOf(alias).some(line => line.step === 'tools/list') ? true : undefined)
+	// Its server answered: the agent's Facade Framework tools are there
+	await until(`${alias}'s Facade Extension server`, () => linesOf(alias).some(line => line.step === 'tools/list') ? true : undefined)
 		.catch(async (error: Error) => {
 			if (CLI === 'agy') {
 				try { await frameworkAgentRecord(alias, address); }
-				catch (diagnostic) { console.error(`Facade Code Framework agy startup diagnostics unavailable: ${diagnostic}`); }
+				catch (diagnostic) { console.error(`Facade Framework agy startup diagnostics unavailable: ${diagnostic}`); }
 				throw error;
 			}
 			throw new Error(`${error.message}\n${startRecord(alias)}`);
@@ -150,9 +150,9 @@ async function personAgent(): Promise<{ readonly card: Card; readonly alias: str
 	return { card, alias, address };
 }
 
-/** Capture the current state of a fixture agent after an MCP failure, through its existing Facade Code Framework. */
+/** Capture the current state of a fixture agent after an MCP failure, through its existing Facade Framework. */
 async function frameworkAgentRecord(alias: string, address: string): Promise<void> {
-	console.error(`Facade Code Framework MCP diagnostics ${JSON.stringify({ started_at: new Date().toISOString(), alias, platform: process.platform, arch: process.arch })}`);
+	console.error(`Facade Framework MCP diagnostics ${JSON.stringify({ started_at: new Date().toISOString(), alias, platform: process.platform, arch: process.arch })}`);
 	try {
 		const configured = process.env.FACADE_HOME;
 		if (!configured || !RECORD || !path.isAbsolute(configured) || !path.isAbsolute(RECORD) || fakeAlias(address) !== alias) {
@@ -163,7 +163,7 @@ async function frameworkAgentRecord(alias: string, address: string): Promise<voi
 		const home = fs.realpathSync(configured);
 		const record = path.join(root, path.basename(RECORD));
 		if (path.dirname(home) !== path.join(root, 'home') || path.basename(RECORD) !== 'fake-cli.log') {
-			throw new Error('unavailable: Facade Code Extension root and fake record prefix do not belong to the same integration run');
+			throw new Error('unavailable: Facade Extension root and fake record prefix do not belong to the same integration run');
 		}
 		console.error(`diagnostic root given=${configured}; real=${home}; fake record prefix=${record}`);
 		try {
@@ -213,18 +213,18 @@ async function frameworkAgentRecord(alias: string, address: string): Promise<voi
 				console.error(`${file}${base64 ? ' (base64)' : ''} at ${new Date().toISOString()}:\n${fs.readFileSync(file).toString(base64 ? 'base64' : 'utf8')}`);
 			} catch (error) { console.error(`${file} unavailable: ${error}`); }
 		}
-	} finally { console.error(`Facade Code Framework MCP diagnostics ended_at=${new Date().toISOString()}`); }
+	} finally { console.error(`Facade Framework MCP diagnostics ended_at=${new Date().toISOString()}`); }
 }
 
 async function expectSent(receipt: { readonly status?: string } | undefined, alias: string, address?: string): Promise<void> {
 	if (address && receipt?.status !== 'success') {
 		try { await frameworkAgentRecord(alias, address); }
-		catch (error) { console.error(`Facade Code Framework MCP delivery diagnostics unavailable: ${error}`); }
+		catch (error) { console.error(`Facade Framework MCP delivery diagnostics unavailable: ${error}`); }
 	}
 	assert.strictEqual(receipt?.status, 'success', JSON.stringify(receipt));
 }
 
-/** What a start that brought no Facade Code Extension server left: the daemon's lines about the agent, and the fake CLI's records of its MCP panel and its input. */
+/** What a start that brought no Facade Extension server left: the daemon's lines about the agent, and the fake CLI's records of its MCP panel and its input. */
 function startRecord(alias: string): string {
 	const last = (file: string, mine: (line: string) => boolean = () => true) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(line => line && mine(line)).slice(-20).join('\n') : '(none)');
 	const named = new RegExp(`${alias}(?!\\d)`);
@@ -269,13 +269,13 @@ function argsOf(alias: string): { readonly cwd: string; readonly args: string[];
 const after = (args: readonly string[], option: string) => args[args.indexOf(option) + 1];
 
 /**
- * Check the Facade Code Extension server and approval settings the agent received at launch, and the access to the Rust relay.
+ * Check the Facade Extension server and approval settings the agent received at launch, and the access to the Rust relay.
  * See CLIS-1.3 and CLIS-2.2.
  */
 function assertTools(alias: string): void {
 	const { args, env } = argsOf(alias);
 	if (CLI !== 'claude') {
-		// Facade Code Framework wires each CLI its own way (a hook, a plugin, an extension, per-start overrides): what every one has is framework's relay or a file of
+		// Facade Framework wires each CLI its own way (a hook, a plugin, an extension, per-start overrides): what every one has is framework's relay or a file of
 		// the run's own folder in what the CLI was given
 		const given = `${args.join('\n')}\n${Object.values(env).join('\n')}\n${[...args.entries()].flatMap(([at, arg]) => ['-e', '--settings'].includes(args[at - 1] ?? '') && fs.existsSync(arg) ? [fs.readFileSync(arg, 'utf8')] : []).join('\n')}`;
 		// The run's folder with the system's separator: backslashes on Windows
@@ -288,14 +288,14 @@ function assertTools(alias: string): void {
 	assert.ok(path.isAbsolute(server.command));
 	assert.ok(server.args[0] === '--run-credential' && typeof server.args[1] === 'string' && server.args[1].length > 0,
 		'framework wrote the actual run credential into the private MCP configuration');
-	assert.ok(!args.includes('--plugin-dir'), 'framework launches without the Facade Code Extension skill plugin');
-	assert.strictEqual(after(args, '--allowedTools'), 'mcp__facade', "Facade Code Extension's own tools never ask for approval (CLIS-2.2)");
+	assert.ok(!args.includes('--plugin-dir'), 'framework launches without the Facade Extension skill plugin');
+	assert.strictEqual(after(args, '--allowedTools'), 'mcp__facade', "Facade Extension's own tools never ask for approval (CLIS-2.2)");
 }
 
 /** How a creation prompt goes in for this CLI (COLLABORATION-2.2): natively, the option before it, or after startup for Antigravity. */
 /** The reader of each built-in's input (CLIS-2.1), as the diagnostics report names it. */
 
-/** The Facade Code Framework address goes back into tool calls. */
+/** The Facade Framework address goes back into tool calls. */
 const discover = (): Step => ({ tool: 'list_agents', arguments: {} });
 const startChild = (name: string, prompt: string): Step => ({ tool: 'start_agent', arguments: { name, cli: CLI, prompt }, save: { child: 'data.id' } });
 /** The alias the fake CLI uses for evidence about the child. */
@@ -304,7 +304,7 @@ const childOf = (started: { data: { id?: string; agent_id?: string } }): string 
 const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'read_messages', 'read_screen', 'type_text', 'press_keys'];
 
 // A custom CLI starts exactly as configured and has no MCP injection; its launch is checked by journey.it.ts.
-(!PEER && BUILT_INS.some(builtIn => builtIn.id === CLI) ? suite : suite.skip)(`Journey: ${CLI} uses its Facade Code Framework tools in this window (J10, M02, M03, M07, M15, M17)`, () => {
+(!PEER && BUILT_INS.some(builtIn => builtIn.id === CLI) ? suite : suite.skip)(`Journey: ${CLI} uses its Facade Framework tools in this window (J10, M02, M03, M07, M15, M17)`, () => {
 	suiteSetup(async () => {
 		await vscode.extensions.getExtension('facade.facadecode')!.activate();
 		await until('the panel state', async () => (await state())?.loading === false ? true : undefined);
@@ -408,7 +408,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 	});
 
 	// MCP-7.1, MCP-7.5, RULES-6.7
-	test('keeps an accepted Facade Code Framework MCP send through late relay cancellation and reads it once', async function () {
+	test('keeps an accepted Facade Framework MCP send through late relay cancellation and reads it once', async function () {
 		if (CLI !== 'claude') { this.skip(); }
 		this.timeout(120_000);
 		const sender = await personAgent();
@@ -419,13 +419,13 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 			const recipient = await personAgent();
 			agents.push(recipient);
 			assertTools(recipient.alias);
-			const draft = 'Held Facade Code Framework MCP draft';
+			const draft = 'Held Facade Framework MCP draft';
 			const pasted = await script(sender.alias, [
 				{ tool: 'type_text', arguments: { agent: recipient.address, text: draft, enter: false } },
 			]);
 			assert.strictEqual(pasted.content('type_text')?.status, 'success');
 			const inspect = async () => (await frameworkCall(process.env.FACADE_HOME!, 'agent.inspect', { target: recipient.address })).input;
-			await until('the Facade Code Framework to recognize the recipient draft', async () => (await inspect()).state === 'draft' || undefined, 10_000);
+			await until('the Facade Framework to recognize the recipient draft', async () => (await inspect()).state === 'draft' || undefined, 10_000);
 			const rawBytes = () => fs.readFileSync(`${RECORD}.bytes.${recipient.alias}`);
 			const before = rawBytes();
 			assert.ok(before.includes(draft), 'the recipient CLI received the controlled draft');
@@ -473,7 +473,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 			assert.strictEqual(received(recipient.alias).length, 1);
 			assert.ok(!rawBytes().includes(text), 'clearing the draft did not paste the message already read');
 			assert.deepStrictEqual((await inbox({ last: 10 })).map(message => message.text), [text, followUp]);
-			console.log('Facade Code Framework MCP late cancellation ' + JSON.stringify({ relay, requestId, id,
+			console.log('Facade Framework MCP late cancellation ' + JSON.stringify({ relay, requestId, id,
 				recipient: recipient.address, firstMessagePastes: 0, inboxReads: 1, followUpSubmissions: 1 }));
 		} finally {
 			for (const { card } of agents.reverse()) {
@@ -530,10 +530,10 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		assert.strictEqual(human?.data?.window_delivery, undefined);
 		const notice = await failedDelivery(alias, target, held.data.id);
 		// The deadline can win before the typist reports the blocking state (RULES-1.5).
-		assert.match(notice, /Facade Code Framework never types over a draft|the deadline passed before/);
-		assert.ok(notice.includes('Facade Code Framework withdrew the message.'), notice);
+		assert.match(notice, /Facade never types over a draft|the deadline passed before/);
+		assert.ok(notice.includes('Facade withdrew the message.'), notice);
 		assert.deepStrictEqual(rawBytes(), before, 'no terminal bytes reached the listener during the blocked send');
-		assert.strictEqual((await inspectInput()).state, 'draft', 'Facade Code Framework still sees the original draft');
+		assert.strictEqual((await inspectInput()).state, 'draft', 'Facade Framework still sees the original draft');
 
 		const cleared = await script(alias, [
 			{ tool: 'press_keys', arguments: { agent: '$child', keys: ['Ctrl+U'] } },
@@ -555,7 +555,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 			await expectSent(third, childAlias, target);
 			const unknown = await failedDelivery(alias, target, third.data.id);
 			assert.match(unknown, /input was not recognized as empty until the deadline/);
-			assert.ok(unknown.includes('Facade Code Framework withdrew the message.'), unknown);
+			assert.ok(unknown.includes('Facade withdrew the message.'), unknown);
 		} finally {
 			fs.rmSync(quirks, { force: true });
 		}
@@ -611,7 +611,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 			const stopped = await script(alias, [{ tool: 'stop_agent', arguments: { agent: '$child' } }]);
 			const receipt = stopped.content('stop_agent');
 			if (receipt?.status !== 'success') {
-				await frameworkAgentRecord(childAlias, started.data.id).catch(error => console.error(`Facade Code Framework MCP stop diagnostics unavailable: ${error}`));
+				await frameworkAgentRecord(childAlias, started.data.id).catch(error => console.error(`Facade Framework MCP stop diagnostics unavailable: ${error}`));
 			}
 			assert.strictEqual(receipt?.status, 'success', JSON.stringify(receipt));
 		}
@@ -625,7 +625,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		await until('the panel state', async () => (await state())?.loading === false ? true : undefined);
 	});
 
-	test('Facade Code Framework starts in the other workspace folder and shows the child in its creator\'s workspace', async function () {
+	test('Facade Framework starts in the other workspace folder and shows the child in its creator\'s workspace', async function () {
 
 		this.timeout(120_000);
 		const { alias, card } = await personAgent();

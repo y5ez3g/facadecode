@@ -87,10 +87,10 @@ export async function publishMirror(version, assets, latest, options) {
 			assert.ok(await check(frameworkVersionFile, markerDigest), 'The stable marker disappeared during read-back');
 		} catch (error) {
 			if (resume) throw error;
-			throw new Error(`The website accepted the stable marker write for Facade Code Framework ${version}. Stable read-back failed. ${error.message}`, { cause: error });
+			throw new Error(`The website accepted the stable marker write for Facade Framework ${version}. Stable read-back failed. ${error.message}`, { cause: error });
 		}
 	}
-	const productName = product === 'framework' ? 'Facade Code Framework' : 'Facade Code Extension';
+	const productName = product === 'framework' ? 'Facade Framework' : 'Facade Extension';
 	console.log(`Verified ${assets.length} files for ${productName} ${version} at ${website}`);
 }
 

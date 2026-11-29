@@ -279,11 +279,11 @@ IN THE SOFTWARE.
 
 ---------------------------------------------------------
 
-ConPTY (conpty.dll and OpenConsole.exe, used by node-pty and Facade Code Framework on Windows)
+ConPTY (conpty.dll and OpenConsole.exe, used by node-pty and Facade Framework on Windows)
 
 Source: https://github.com/microsoft/terminal, packaged by node-pty as Microsoft.Windows.Console.ConPTY 1.23.251008001
 
-Facade Code Framework's copy in bin/conpty/: Microsoft.Windows.Console.ConPTY 1.25.260303002, under the same MIT license below.
+Facade Framework's copy in bin/conpty/: Microsoft.Windows.Console.ConPTY 1.25.260303002, under the same MIT license below.
 
 MIT License
 

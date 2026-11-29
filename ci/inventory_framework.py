@@ -1,4 +1,4 @@
-"""Discover the Rust Facade Code Framework interfaces that the CI case catalog must cover."""
+"""Discover the Rust Facade Framework interfaces that the CI case catalog must cover."""
 
 import json
 import re
@@ -366,5 +366,5 @@ def discover(root: Path) -> dict[str, str]:
         try:
             surface(root, add)
         except (AttributeError, KeyError, TypeError, OSError) as error:
-            raise ValueError(f"Facade Code Framework {surface.__name__} inventory: {error}") from error
+            raise ValueError(f"Facade Framework {surface.__name__} inventory: {error}") from error
     return dict(sorted(inventory.items()))

@@ -53,11 +53,11 @@ function folderlessOwner(home: string, token: string, uri: string): string | und
 
 function status(state: CutoverState): string {
 	if (state.unavailable.length) {
-		return vscode.l10n.t('Could not verify legacy agent processes. Facade Code Extension will check again. {0}', state.unavailable.join('; '));
+		return vscode.l10n.t('Could not verify legacy agent processes. Facade Extension will check again. {0}', state.unavailable.join('; '));
 	}
 	// Ask for consent before suggesting a stop in another window. That stop can remove the source Pin.
 	if (state.plan) {
-		return vscode.l10n.t('Switch to Facade Code Framework to recover the saved Pins.');
+		return vscode.l10n.t('Switch to Facade Framework to recover the saved Pins.');
 	}
 	if (state.waitingForOwner > 0) {
 		return vscode.l10n.t('Waiting for {0} legacy agents in their owning workspaces to exit. You can stop them in those windows.', state.waitingForOwner);
@@ -70,7 +70,7 @@ function status(state: CutoverState): string {
 export async function prepareFramework(context: vscode.ExtensionContext, home: string,
 	resolved?: (prior: LegacyPredecessor | undefined) => void): Promise<vscode.Disposable | undefined> {
 	if (!fs.existsSync(path.join(context.extensionPath, FACADE_PROGRAM))) {
-		throw new Error(vscode.l10n.t('The Facade Code Framework program is missing from this extension.'));
+		throw new Error(vscode.l10n.t('The Facade Framework program is missing from this extension.'));
 	}
 
 	const prior = await resolvePredecessor(home);
@@ -132,7 +132,7 @@ export async function prepareFramework(context: vscode.ExtensionContext, home: s
 			const action = vscode.l10n.t('Switch and Resume Pins');
 			const cancel = new Promise<undefined>(resolve => { cancelNotice = () => resolve(undefined); });
 			const chosen = await Promise.race([vscode.window.showWarningMessage(vscode.l10n.t(
-				'Switch to Facade Code Framework? This authorizes stopping {0} legacy agents and recovering {1} saved Pins. Agents claimed by another window must exit there.',
+				'Switch to Facade Framework? This authorizes stopping {0} legacy agents and recovering {1} saved Pins. Agents claimed by another window must exit there.',
 				latest.plan.runs.length, pins
 			), action), cancel]);
 			cancelNotice = undefined;
@@ -167,7 +167,7 @@ export async function prepareFramework(context: vscode.ExtensionContext, home: s
 			render();
 			offer();
 		} catch (error) {
-			description = vscode.l10n.t('Could not verify legacy agent processes. Facade Code Extension will check again. {0}', messageOf(error));
+			description = vscode.l10n.t('Could not verify legacy agent processes. Facade Extension will check again. {0}', messageOf(error));
 			render();
 		} finally {
 			checking = false;

@@ -53,7 +53,7 @@ function github(args) {
 			assert.ok(parameters.includes('--draft') && parameters.includes('--prerelease'));
 			const [product, version] = tag.split('/');
 			const label = product === 'framework' ? 'Framework' : 'Extension';
-			assert.equal(parameters[parameters.indexOf('--title') + 1], `Facade Code ${label} ${version}`);
+			assert.equal(parameters[parameters.indexOf('--title') + 1], `Facade ${label} ${version}`);
 			const firstFile = parameters.indexOf('--latest=false');
 			assert.ok(firstFile > 0);
 			fs.mkdirSync(release);

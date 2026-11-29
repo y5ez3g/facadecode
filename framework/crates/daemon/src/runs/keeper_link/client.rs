@@ -64,7 +64,7 @@ impl ConnectError {
     pub fn refusal(pid: u32) -> String {
         format!(
             "keeper {pid} uses an incompatible Keeper API; end that process and stop the running \
-                 Facade Code Framework before switching builds"
+                 Facade Framework before switching builds"
         )
     }
 }

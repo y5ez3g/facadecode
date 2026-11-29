@@ -290,15 +290,19 @@ fn copilot_reads_every_working_pulse_frame_in_the_native_editor() {
 }
 
 #[test]
-fn copilot_reads_the_working_editor_after_paste_hides_the_byte_count() {
+fn copilot_reads_the_working_editor_when_the_byte_unit_or_count_is_omitted() {
     let input = &find("copilot").unwrap().unwrap().input;
     for columns in [80, 120] {
         let border = "─".repeat(usize::from(columns));
-        for status in ["Working", "Running"] {
+        for footer in [
+            " ◎ Working  ctrl+c interrupt · ctrl+q enqueue Copilot Fusion",
+            " ◎ Running  ctrl+c interrupt · ctrl+q enqueue Copilot Fusion",
+            " ◎ Working · 154  ctrl+c interrupt · ctrl+q enqueue Copilot Fusion → gpt-6-luna",
+        ] {
             let mut screen = Screen::new(columns, 24, 0);
             screen.feed(
                 format!(
-                    "{border}\r\n❯ Message m1\r\n  A follow-up\r\n  with a wrapped line\r\n  End.\r\n{border}\r\n ◎ {status}  ctrl+c interrupt · ctrl+q enqueue Copilot Fusion\x1b[5;7H"
+                    "{border}\r\n❯ Message m1\r\n  A follow-up\r\n  with a wrapped line\r\n  End.\r\n{border}\r\n{footer}\x1b[5;7H"
                 )
                 .as_bytes(),
             );
@@ -306,7 +310,7 @@ fn copilot_reads_the_working_editor_after_paste_hides_the_byte_count() {
             assert_eq!(
                 reading.info.state,
                 InputState::Draft,
-                "{columns} columns, {status}"
+                "{columns} columns, {footer}"
             );
             assert_eq!(
                 reading.draft.as_deref(),
@@ -2279,7 +2283,7 @@ fn recorded_paste(cli: &str, label: &str) -> (String, Result<String, String>) {
     (text, draft)
 }
 
-/// The installed CLIs draw a paste as a placeholder Facade Code Framework takes for the draft of that message:
+/// The installed CLIs draw a paste as a placeholder Facade Framework takes for the draft of that message:
 /// Claude Code's `[Pasted text #N]` for one line of over 800 characters, Antigravity's `[Pasted
 /// text #N M chars]` once a line passes about 1000 characters, and OpenCode's `[Pasted ~N lines]`,
 /// which counts the lines of the message trimmed, at 40 columns as at 120.
