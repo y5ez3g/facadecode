@@ -277,6 +277,11 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     is, where it ends in the cursor's row, behind the text, and no menu shows.
   - Frames can specify an indent and a second prompt glyph. Cursor and Kiro anchor their prompt
     rows at the cursor and read wrapped rows using that prompt's margin.
+  - Cursor's dim placeholder can include a right-aligned `ctrl+c to stop` hint while the
+    composer is empty. The input reader still requires a caret at the start, dim text and
+    no live menu.
+  - Copilot's complete editor can show `Working` or `Executing` with a size in bytes or
+    a binary unit. Its active footer still requires `ctrl+c interrupt`.
   - Kiro's initialization hint keeps automatic input unavailable. Its colored Working and ready
     hints use the reversible space probe to distinguish a usable composer from a draft. A fresh
     drawing of the native Working hint after Enter can confirm that the CLI cleared the submitted

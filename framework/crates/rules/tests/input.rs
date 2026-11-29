@@ -228,6 +228,38 @@ fn copilot_model_selection_uses_the_session_heading_and_footer() {
 }
 
 #[test]
+fn copilot_reads_working_editor_footers_with_scaled_sizes_or_executing() {
+    let input = &find("copilot").unwrap().unwrap().input;
+    let border = "─".repeat(120);
+    let read = |footer: &str, draft: &str| {
+        let mut screen = Screen::new(120, 24, 0);
+        screen.feed(format!("{border}\r\n❯ {draft}\r\n{border}\r\n{footer}\x1b[2;3H").as_bytes());
+        read_input(input, &screen.view()).state
+    };
+
+    for footer in [
+        " ● Working ctrl+c interrupt",
+        " ○ Working · 170 B ctrl+c interrupt",
+        " ◉ Working · 1.3 KiB ctrl+c interrupt                   Copilot Fusion",
+        " ● Working · 1.5 MiB ctrl+c interrupt",
+        " ○ Executing ctrl+c interrupt",
+        " ◉ Executing · 2 KiB ctrl+c interrupt",
+    ] {
+        assert_eq!(read(footer, ""), InputState::Usable, "{footer}");
+        assert_eq!(read(footer, "my draft"), InputState::Draft, "{footer}");
+    }
+    for footer in [
+        " ● Waiting ctrl+c interrupt",
+        " ● Cancelling",
+        " ● Working · 1.3 KiB",
+        " ● Working · 1.3 things ctrl+c interrupt",
+        " ● Working · 1.3 KiB ctrl+c interrupt · Shell",
+    ] {
+        assert_eq!(read(footer, ""), InputState::Unknown, "{footer}");
+    }
+}
+
+#[test]
 fn devin_model_selection_uses_the_search_prompt_and_confirmation_footer() {
     let input = &find("devin").unwrap().unwrap().input;
     let mut screen = facade_screen::Screen::new(120, 30, 0);
@@ -264,6 +296,18 @@ fn cursor_model_selection_takes_input_below_its_visible_prompt() {
 
     screen.feed(format!("\x1b[2J\x1b[H{panel}\x1b[15;1H{prompt}").as_bytes());
     assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+}
+
+#[test]
+fn cursor_reads_the_dim_working_placeholder_but_keeps_a_draft() {
+    let input = &find("agent").unwrap().unwrap().input;
+    let mut screen = Screen::new(120, 30, 0);
+    let hint = "    ctrl+c to stop";
+    screen.feed(format!("  → \x1b[7mA\x1b[27;2mdd a follow-up{hint}\x1b[0m\x1b[?25l").as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+
+    screen.feed(format!("\r\x1b[2K  → \x1b[7mA\x1b[27mdd a follow-up{hint}").as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Draft);
 }
 
 #[test]
