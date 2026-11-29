@@ -339,9 +339,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     the text before it. The reading leaves that out of the draft.
   - Copilot draws a colored rail or two plain full-width rules around its input. Both layouts
     require the hardware caret position and a recognized Interactive, Plan, Autopilot, or working
-    footer below the editor. Copilot parks the caret when it hides it on focus loss. For an idle
-    mode footer, `hidden_cursor_in_rail` can use that position inside the complete editor after
-    checking for a menu.
+    footer below the editor. Copilot parks the caret when it hides it on focus loss.
+    `hidden_cursor_in_rail` can use that position inside the complete editor after checking for a
+    menu. Copilot can clear the editor and switch to a working footer in the same drawing.
     An empty row with the caret at its start shows the composer is clear. Visible text can
     indicate that the draft returned.
     The plain frame additionally has a `❯ ` prompt. A full viewport uses the shared editor

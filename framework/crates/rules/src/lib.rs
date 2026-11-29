@@ -554,7 +554,7 @@ pub(crate) struct EditorComposer {
 pub(crate) struct EditorRail {
     pub(crate) fallback_prompt: String,
     pub(crate) footer: Pattern,
-    /// The hidden terminal cursor still supplies its position in the complete idle editor.
+    /// The hidden terminal cursor still supplies its position in the complete editor.
     #[serde(default)]
     pub(crate) hidden_cursor_in_rail: bool,
     #[serde(default)]

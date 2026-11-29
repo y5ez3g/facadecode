@@ -1837,11 +1837,10 @@ impl<'a> Screen<'a> {
             return missing();
         };
         if !rail.footer.is_match(footer)
-            && (!cursor_visible
-                || rail
-                    .working_footer
-                    .as_ref()
-                    .is_none_or(|pattern| !pattern.is_match(footer)))
+            && rail
+                .working_footer
+                .as_ref()
+                .is_none_or(|pattern| !pattern.is_match(footer))
         {
             return missing();
         }

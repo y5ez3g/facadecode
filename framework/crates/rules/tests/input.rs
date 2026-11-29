@@ -271,6 +271,9 @@ fn copilot_focus_out_keeps_the_empty_editor_usable() {
     screen.feed(" \x1b[15;1H\x1b[2K\x1b[16;1H\x1b[2K\x1b[24;1H\x1b[2K Interactive · Allow All · Shell\x1b[22;3H".as_bytes());
     assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
 
+    screen.feed(" \x1b[24;1H\x1b[2K ● Working ctrl+c interrupt · Shell\x1b[22;3H".as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+
     screen.feed(" \x1b[24;1H\x1b[2K Interactive · Allow All\x1b[21;1H\x1b[2K\x1b[22;3H".as_bytes());
     assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
 }
@@ -392,7 +395,14 @@ fn copilot_reads_every_working_pulse_frame_in_the_native_editor() {
             assert_eq!(reading.draft.as_deref(), Some("my draft"));
 
             screen.feed(b"\x1b[?25l");
-            assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+            let reading = read_box(input, &screen.view());
+            assert_eq!(reading.info.state, InputState::Draft);
+            assert_eq!(reading.draft.as_deref(), Some("my draft"));
+            assert!(reading.cursor_inferred);
+
+            // Enter can clear the editor while Copilot changes its footer to Working.
+            screen.feed(b"\x1b[2;3H\x1b[K");
+            assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
         }
     }
 }
