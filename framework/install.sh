@@ -166,7 +166,7 @@ tar -xzf "$work/$asset" -C "$stage"
 build=$(read_build "$stage/VERSION") && valid_build "$build" || fail 'The package did not provide a valid BUILD.'
 pin=${expected_build:-$latest_build}
 [ -z "$pin" ] || [ "$build" = "$pin" ] ||
-    fail "Expected Facade Code Framework build $pin, found $build in the package. Supply the matching release archive with --package."
+    fail "Expected Facade Framework build $pin, found $build in the package. Supply the matching release archive with --package."
 [ -z "$version" ] || [ "${build%%+*}" = "$version" ] || fail "Expected Facade Framework $version, found $build in the package."
 for program in facade facade-mcp; do
     [ -f "$stage/$program" ] || fail "The package has no $program."

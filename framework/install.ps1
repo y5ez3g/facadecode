@@ -263,7 +263,7 @@ try {
     $build = Read-Build (Join-Path $stage 'VERSION') 'The package did not provide a valid BUILD.'
     $pin = if ($ExpectedBuild) { $ExpectedBuild } else { $latestBuild }
     if ($pin -and $build -cne $pin) {
-        throw "Expected Facade Code Framework build $pin, found $build in the package. Supply the matching release archive with -Package."
+        throw "Expected Facade Framework build $pin, found $build in the package. Supply the matching release archive with -Package."
     }
     if ($Version -and ($build -split '\+', 2)[0] -cne $Version) { throw "Expected Facade Framework $Version, found $build in the package." }
     foreach ($program in $programs) {
