@@ -280,8 +280,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - Cursor's dim placeholder can include a right-aligned `ctrl+c to stop` hint while the
     composer is empty. The input reader still requires a caret at the start, dim text and
     no live menu.
-  - Copilot's complete editor can show `Working` or `Executing` with a size in bytes or
-    a binary unit. Its native pulse rotates through ●, ◉, ◎ and ○. The footer requires `ctrl+c interrupt`.
+  - Copilot's complete editor can show `Working`, `Executing` or `Running`. Its native pulse rotates
+    through ●, ◉, ◎ and ○. The footer requires `ctrl+c interrupt`. Its size in bytes or a binary unit
+    is optional. Copilot can leave extra spaces before the interrupt hint when the size disappears.
   - Kiro's initialization hint keeps automatic input unavailable. Its colored Working and ready
     hints use the reversible space probe to distinguish a usable composer from a draft. A fresh
     drawing of the native Working hint after Enter can confirm that the CLI cleared the submitted
