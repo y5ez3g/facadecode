@@ -694,8 +694,10 @@ source. Devin 3000 keeps its sessions in
 configuration root. Oh My Pi takes a local plugin, a settings overlay for the managed tool approvals,
 and an extension that reports session and turn changes. The extension quiets successful connection
 notices for the managed server. OMP keeps its own tool command notifications and shows connection
-failures. The overlay stages long pastes in the editor as attachments and turns off OMP and
-marketplace updates for unattended launches. Oh My Pi selects its input layout from its settings.
+failures. The overlay runs MCP servers inside the managed OMP process with `mcp.shared: false`
+and keeps that run's MCP servers alive while idle with `mcp.idleStopMinutes: 0`. It stages long
+pastes in the editor as attachments and turns off OMP and marketplace updates for unattended
+launches. Oh My Pi selects its input layout from its settings.
 Kiro starts as `kiro-cli chat --v3` and reads a projected workspace profile. Its
 private launcher holds the relay credential. A
 managed profile can be recreated under its saved name when another Facade Framework agent resumes that session.
