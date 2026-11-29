@@ -52,6 +52,9 @@ impl<'a> Notes<'a> {
         self.environment_changes(&command);
         if let Some(server) = mcp_server {
             self.push(format!("Configured the {server} MCP server to start and stop agents, send and read messages, and read or type into their terminals."));
+            if self.rule.cli == "claude" {
+                self.push("This run's facade MCP server takes precedence over a same-name entry in the project or a parent folder.");
+            }
             if self.rule.cli == "copilot" {
                 self.push(
                     "Copilot omits Facade's MCP server instructions from its default system prompt.",

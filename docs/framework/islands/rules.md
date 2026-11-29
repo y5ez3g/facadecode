@@ -608,6 +608,9 @@ session. It also defines the formats of Facade Code Framework's hooks.
     server. The project reply diagnostic uses the path of a matching Facade entry in the current
     project's `.omp/mcp.json`, `.omp/.mcp.json`, `.cursor/mcp.json`, `mcp.json` or `.mcp.json`
     and names the managed command.
+  - OpenCode gives the managed run's `facade` server priority through `OPENCODE_CONFIG_CONTENT`.
+    Its tool allowance follows the user's rules in the run's inline configuration, in `permissions`
+    when that configuration uses OpenCode's native list or `permission` for the legacy map.
   - OpenCode's `OPENCODE_CLI_CONFIG_CONTENT` for a managed run sets `tabs.enabled` to `false` so the
     terminal shows the run's own session. It also sets `tabs.mode` to `off` if the inline settings,
     `cli.json`, or the `tui.json` used in its absence has a `tabs.mode` key. The overlay keeps the
@@ -626,6 +629,10 @@ session. It also defines the formats of Facade Code Framework's hooks.
   - `remove_wiring_environment` takes the run's tools and session-reporting entries out of the
     environment Facade Code Framework uses to start another agent. It also removes Facade Code Framework's old OpenCode skill
     path from inherited inline configuration.
+  - A run that replaces OpenCode's inline configuration saves the original value in its private
+    run folder. `FACADE_LAUNCH_ENV` carries a short reference and a fingerprint for a child launch.
+    A run without that record uses legacy cleanup, which removes the old tool allowance and
+    leaves the native permission list intact.
   - Codex's session-start hook is trusted under its synthetic session-flags layer: `/<session-flags>/config.toml`
     on Unix and `C:\<session-flags>\config.toml` on Windows, with a literal `C:` regardless of the run's drive.
     Hooks already in `hooks.json` keep Codex's one-time review.

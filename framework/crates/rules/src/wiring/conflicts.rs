@@ -11,16 +11,14 @@ use std::path::{Path, PathBuf};
 use facade_base::files::real_path;
 use serde_json::Value;
 
-use super::OPENCODE_CONFIG;
 use super::config_files::{
-    MCP_FILE, config_home, folder_named, home, muse_settings_file, project_files, read_config,
+    MCP_FILE, folder_named, home, muse_settings_file, project_files, read_config,
 };
 use super::integration::written_by_facade;
 use super::servers::{SERVER, is_server_program, runs_facade_mcp};
 use crate::Rule;
 use crate::args::ChoiceValue;
 use crate::command_line::toml_folder;
-use crate::formats::parse_jsonc;
 
 /// What every refusal of a server of the person's own ends with.
 const LEFT_AS_IT_IS: &str =
@@ -38,7 +36,6 @@ pub(super) fn persons_server(
 ) -> Option<String> {
     let found = match cli {
         "claude" => claude_servers(cwd, environment),
-        "opencode" => opencode_servers(cwd, environment),
         "pi" => return pi_registration(cwd, environment),
         _ => Vec::new(),
     };
@@ -281,43 +278,6 @@ fn codex_marker(dir: &Path, marker: &str) -> bool {
 
 fn read_codex_config(file: &Path) -> Option<toml::Table> {
     std::fs::read_to_string(file).ok()?.parse().ok()
-}
-
-/// A configuration file OpenCode reads besides its own.
-const OPENCODE_CONFIG_FILE: &str = "OPENCODE_CONFIG";
-
-/// OpenCode's: `mcp.facade` in its global configuration, in `$OPENCODE_CONFIG`, in each project
-/// configuration it reads, and in the person's own inline configuration.
-fn opencode_servers(cwd: &Path, environment: &BTreeMap<String, String>) -> Vec<(String, Value)> {
-    let names = ["opencode.json", "opencode.jsonc"];
-    let global = config_home(environment).map(|config| config.join("opencode"));
-    let mut files: Vec<PathBuf> = global
-        .into_iter()
-        .flat_map(|folder| names.map(|name| folder.join(name)))
-        .collect();
-    files.extend(folder_named(environment, OPENCODE_CONFIG_FILE));
-    files.extend(project_files(cwd, &names));
-    let mut found: Vec<(String, Value)> = files
-        .iter()
-        .filter_map(|file| {
-            let config = read_config(file)?;
-            let entry = opencode_server(&config)?;
-            Some((file.display().to_string(), entry.clone()))
-        })
-        .collect();
-    let inline = environment
-        .get(OPENCODE_CONFIG)
-        .and_then(|text| parse_jsonc(text).ok());
-    if let Some(entry) = inline.as_ref().and_then(opencode_server) {
-        found.push((format!("its {OPENCODE_CONFIG}"), entry.clone()));
-    }
-    found
-}
-
-fn opencode_server(config: &Value) -> Option<&Value> {
-    let mcp = &config["mcp"];
-    // In OpenCode 2, native server definitions take precedence over the legacy map.
-    mcp["servers"].get(SERVER).or_else(|| mcp.get(SERVER))
 }
 
 /// An extension Pi loads that registers a `facade` server: Pi does not start at all beside a second

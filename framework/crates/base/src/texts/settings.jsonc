@@ -55,8 +55,7 @@
 	// - Tools: Facade Code Framework gives each agent its MCP server, facade-mcp, for that run alone, allowing
 	//   agents to start other agents, send each other messages, and read each other's terminal
 	//   screens. Where a CLI can approve one server's tools in advance, Facade Code Framework does. Where the CLI's
-	//   own configuration is in the way, such as a server of yours named facade, Facade Code Framework changes
-	//   nothing there, and the agent starts without these tools.
+	//   own configuration is in the way, the agent may start without these tools.
 	// - Resume and Pin: Facade Code Framework adds a hook, plugin or extension so that the CLI writes down which
 	//   conversation the agent is in. It records the conversation's ID, never its text, in the run's
 	//   folder. Resume and Pin then reopen exactly that conversation, not just the latest one.
@@ -248,7 +247,9 @@
 		// OpenCode
 		//
 		// What Facade Code Framework always adds:
-		// - Facade Code Framework sets OPENCODE_CONFIG_CONTENT to provide its tools.
+		// - Facade Code Framework sets OPENCODE_CONFIG_CONTENT with a facade server for this run.
+		//   This entry takes precedence over other servers named facade. OpenCode reads the other
+		//   servers and their permissions as usual.
 		// - Facade Code Framework sets OPENCODE_CLI_CONFIG_CONTENT with a plugin that writes down which conversation
 		//   the agent is in, beside the plugins you configured.
 		// - Facade Code Framework passes --standalone so OpenCode starts its own server just for this run.

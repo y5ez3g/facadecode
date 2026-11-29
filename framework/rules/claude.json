@@ -31,6 +31,13 @@
 				}
 			},
 			{
+				"selected": "^  ❯ (?:Use this MCP server|Use this and all future MCP servers in this project|Continue without using this MCP server)$",
+				"hint": {
+					"pattern": "^  Enter to confirm · Esc to reject$",
+					"within": 4
+				}
+			},
+			{
 				"selected": "^ Choose the text style that looks best with your terminal$",
 				"next": "^ To change this later, run /theme$",
 				"hint": {

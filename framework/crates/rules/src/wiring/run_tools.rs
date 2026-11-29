@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use super::plugin::{AGY_RUN_TOKEN, ALLOW_TOOLS, plugin_files};
 use super::servers::{
-    Entry, SERVER, claude_entry, codex_entry, opencode_allow, opencode_entry,
+    Entry, OPENCODE_TOOL_ACTION, SERVER, claude_entry, codex_entry, opencode_allow, opencode_entry,
     opencode_native_entry, pi_entry, runs_facade_mcp,
 };
 use super::{INSTRUCTIONS_FILE, OPENCODE_CONFIG, SKILL_FILE, Server, Wiring};
@@ -62,8 +62,8 @@ pub(super) fn codex_run(entry: &Entry) -> Result<Wiring, String> {
     })
 }
 
-/// OpenCode: its inline configuration, the person's own with the server added, its tools allowed
-/// after the person's own rules.
+/// OpenCode: the run's server takes precedence in the inline configuration, with its tools
+/// allowed after the person's own rules.
 /// The person's is read as OpenCode reads it: comments and trailing commas allowed, and a blank one
 /// as none. One that cannot be read stays as it is, without the tools.
 pub(super) fn opencode_run(
@@ -97,13 +97,29 @@ pub(super) fn opencode_run(
     } else {
         servers.insert(SERVER.into(), opencode_entry(entry));
     }
-    let permission = config.entry("permission").or_insert_with(|| json!({}));
-    let allowed = opencode_allow(permission.take()).or_else(|| opencode_allow(json!({})));
-    *permission = Value::Object(allowed.unwrap_or_default());
+    if let Some(Value::Array(rules)) = config.get_mut("permissions") {
+        // OpenCode 2 evaluates the native list after any rules migrated from the old map.
+        rules.push(json!({ "action": OPENCODE_TOOL_ACTION, "resource": "*", "effect": "allow" }));
+    } else {
+        let permission = config.entry("permission").or_insert_with(|| json!({}));
+        let allowed = opencode_allow(permission.take()).or_else(|| opencode_allow(json!({})));
+        *permission = Value::Object(allowed.unwrap_or_default());
+    }
     Ok(Wiring {
         env: vec![(OPENCODE_CONFIG.into(), Value::Object(config).to_string())],
         ..Wiring::default()
     })
+}
+
+pub(crate) fn is_wiring_env_value(name: &str, value: &str) -> bool {
+    if name != OPENCODE_CONFIG {
+        return false;
+    }
+    let Ok(config) = serde_json::from_str::<Value>(value) else {
+        return false;
+    };
+    let servers = &config["mcp"];
+    is_opencode_run_server(&servers["servers"][SERVER]) || is_opencode_run_server(&servers[SERVER])
 }
 
 /// Pi: a run extension that registers the server with tools available on demand and puts the
@@ -189,9 +205,9 @@ pub(super) fn unwire(cli: &str, env: &mut BTreeMap<String, String>) {
             if !ours.is_some_and(remove_opencode_server) {
                 return;
             }
-            // A one-string permission became `{"*": <it>}`, which means the same, and stays.
+            // Older OpenCode launches recorded no original value and only added a legacy rule.
             if let Some(Value::Object(rules)) = config.get_mut("permission") {
-                rules.shift_remove("facade_*");
+                rules.shift_remove(OPENCODE_TOOL_ACTION);
             }
             let runs = match (env_var(env, "FACADE_HOME"), env_var(env, "FACADE_AGENT")) {
                 (Some(home), Some(agent)) => {
@@ -229,13 +245,7 @@ pub(super) fn unwire(cli: &str, env: &mut BTreeMap<String, String>) {
 
 fn remove_opencode_server(servers: &mut Map<String, Value>) -> bool {
     if let Some(native) = servers.get_mut("servers").and_then(Value::as_object_mut)
-        && native.get(SERVER).is_some_and(|entry| {
-            runs_facade_mcp(entry)
-                && entry["command"].as_array().is_some_and(|argv| {
-                    matches!(argv.as_slice(), [_, flag, value]
-                        if flag == RUN_CREDENTIAL_ARG && value.as_str().is_some_and(|value| !value.is_empty()))
-                })
-        })
+        && native.get(SERVER).is_some_and(is_opencode_run_server)
     {
         native.shift_remove(SERVER);
         if native.is_empty() {
@@ -244,4 +254,12 @@ fn remove_opencode_server(servers: &mut Map<String, Value>) -> bool {
         return true;
     }
     servers.shift_remove(SERVER).is_some()
+}
+
+fn is_opencode_run_server(entry: &Value) -> bool {
+    runs_facade_mcp(entry)
+        && entry["command"].as_array().is_some_and(|argv| {
+            matches!(argv.as_slice(), [_, flag, value]
+                if flag == RUN_CREDENTIAL_ARG && value.as_str().is_some_and(|value| !value.is_empty()))
+        })
 }

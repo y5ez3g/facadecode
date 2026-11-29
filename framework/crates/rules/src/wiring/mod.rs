@@ -23,6 +23,7 @@ mod omp;
 mod plugin;
 mod qoder;
 mod run_tools;
+pub(crate) use run_tools::is_wiring_env_value;
 mod servers;
 mod session_report;
 mod settings;

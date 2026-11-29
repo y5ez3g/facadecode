@@ -1346,6 +1346,11 @@ pub fn is_launch_env_value(name: &str, value: &str) -> bool {
     })
 }
 
+/// Whether this generated wiring value needs the original user value restored on a child launch.
+pub fn is_wiring_env_value(name: &str, value: &str) -> bool {
+    wiring::is_wiring_env_value(name, value)
+}
+
 /// The rule `name` selects: a rule's exact CLI name, such as `claude`. Any other word, a path
 /// included, selects none. A rule's name fails while the rule files cannot be read, so that name
 /// never runs as a program without its rule.

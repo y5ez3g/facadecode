@@ -283,10 +283,7 @@ pub(crate) fn creator_environment(
         return Err("its CLI is not running");
     };
     env.retain(|name, _| !name.eq_ignore_ascii_case("FACADE_AGENT"));
-    if let Some(rule) = rule {
-        rule.remove_wiring_environment(&mut env);
-    }
-    crate::runs::restore_launch_environment(&mut env);
+    crate::runs::restore_launch_environment(&mut env, rule);
     Ok(env)
 }
 
@@ -327,7 +324,7 @@ impl Daemon {
                 (environment, folder.unwrap_or(home))
             }
         };
-        crate::runs::restore_launch_environment(&mut environment);
+        blocking_in_place(|| crate::runs::restore_launch_environment(&mut environment, None));
         Ok((environment, folder))
     }
 

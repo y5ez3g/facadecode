@@ -172,6 +172,12 @@ fn claude_gets_a_server_file_of_the_run_its_tools_allowed_and_no_project_facade_
     );
     let settings: Value = serde_json::from_str(after(&launch, "--settings")).unwrap();
     assert_eq!(settings["disabledMcpjsonServers"], json!(["facade"]));
+    assert!(
+        launch
+            .launch_notes
+            .iter()
+            .any(|note| note.contains("a same-name entry in the project or a parent folder"))
+    );
     let own = launch_with_settings(r#"{"disabledMcpjsonServers":["mine"],"model":"opus"}"#);
     assert_eq!(
         (own["disabledMcpjsonServers"].clone(), own["model"].clone()),
@@ -234,6 +240,34 @@ fn claude_s_options_that_take_many_values_never_take_the_person_s_words() {
         unread.command
     );
     assert_eq!(unread.command.last().unwrap(), "-a prompt");
+
+    let separate = launch(
+        "claude",
+        &[
+            "--mcp-config=first.json",
+            "--mcp-config",
+            "second.json",
+            "third.json",
+            "--",
+            "-a prompt",
+        ],
+        &[],
+    );
+    assert!(
+        separate.command.ends_with(&words(&[
+            "--mcp-config=first.json",
+            "--mcp-config",
+            "second.json",
+            "third.json",
+            "--mcp-config",
+            &in_run("mcp.json"),
+            "--",
+            "-a prompt",
+        ])),
+        "{:?}",
+        separate.command
+    );
+    assert_eq!(values(&separate, "--allowedTools"), ["mcp__facade"]);
 }
 
 #[test]
@@ -338,6 +372,38 @@ fn opencode_gets_the_server_in_the_person_s_own_inline_configuration_after_their
         serde_json::to_string(&theirs["permission"]).unwrap(),
         r#"{"*":"deny","facade_*":"allow"}"#
     );
+    let native = json!({
+        "permission": {"read": "ask"},
+        "permissions": [{"action": "*", "resource": "*", "effect": "ask"}],
+        "mcp": {"servers": {
+            "facade": {"type": "local", "command": ["mine"], "disabled": true},
+            "other": {"type": "local", "command": ["other"]},
+        }},
+    });
+    let projected = launch(
+        "opencode",
+        &[],
+        &[("OPENCODE_CONFIG_CONTENT", &native.to_string())],
+    );
+    let inline = config(&projected);
+    assert_eq!(projected.tools, Tools::Injected);
+    assert_eq!(inline["permission"], native["permission"]);
+    assert_eq!(
+        inline["permissions"],
+        json!([
+            {"action": "*", "resource": "*", "effect": "ask"},
+            {"action": "facade_*", "resource": "*", "effect": "allow"},
+        ])
+    );
+    assert_eq!(
+        inline["mcp"]["servers"]["facade"]["command"],
+        json!(["/opt/facade-mcp", RUN_CREDENTIAL_ARG, RUN_TOKEN])
+    );
+    assert_eq!(inline["mcp"]["servers"]["facade"]["disabled"], false);
+    assert!(crate::is_wiring_env_value(
+        "OPENCODE_CONFIG_CONTENT",
+        &inline.to_string(),
+    ));
     // Read as OpenCode reads it: comments and trailing commas allowed, and a blank one as none.
     let commented = config(&launch(
         "opencode",
@@ -1140,26 +1206,24 @@ fn a_facade_server_of_the_person_s_own_withholds_tools_only_where_it_conflicts()
     );
     given("codex", &environment);
 
-    // OpenCode: its global configuration, comments and all, a project one, and the person's own
-    // inline configuration.
+    // OpenCode gives the run's inline entry precedence over the user's files.
     let opencode_mine = r#"{ "type": "local", "command": ["mine"] }"#;
     write(
         home.join(".config/opencode/opencode.jsonc"),
         &format!("// mine\n{}", servers("mcp", opencode_mine)),
     );
-    refused("opencode", &environment, "opencode.jsonc");
+    given("opencode", &environment);
     std::fs::remove_file(home.join(".config/opencode/opencode.jsonc")).unwrap();
     write(cwd.join("opencode.json"), &servers("mcp", opencode_mine));
-    refused("opencode", &environment, "app/opencode.json");
+    given("opencode", &environment);
     std::fs::remove_file(cwd.join("opencode.json")).unwrap();
     let inline = servers("mcp", opencode_mine);
-    refused(
+    given(
         "opencode",
         &[
             ("HOME", home.to_str().unwrap()),
             ("OPENCODE_CONFIG_CONTENT", &inline),
         ],
-        "its OPENCODE_CONFIG_CONTENT",
     );
     write(
         home.join(".config/opencode/opencode.json"),

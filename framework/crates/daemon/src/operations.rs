@@ -887,12 +887,16 @@ impl Daemon {
         if agent.exit().borrow().is_some() {
             return Err(unreadable("its CLI is not running".into()));
         }
-        let read = crate::blocking_in_place(|| self.runs.environment_of(id))
-            .map_err(|err| unreadable(err.to_string()))?;
         let rule = agent
             .rule()
             .and_then(|name| facade_rules::find(name).ok().flatten());
-        command_line::creator_environment(read, rule).map_err(|why| unreadable(why.into()))
+        crate::blocking_in_place(|| {
+            let read = self
+                .runs
+                .environment_of(id)
+                .map_err(|err| unreadable(err.to_string()))?;
+            command_line::creator_environment(read, rule).map_err(|why| unreadable(why.into()))
+        })
     }
 
     /// Stops a running agent and returns its exit (`agent.stop`), once a resume of it finished.

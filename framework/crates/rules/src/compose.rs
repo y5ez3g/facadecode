@@ -415,9 +415,9 @@ fn merge(
     merged
 }
 
-/// Puts the tools' arguments at the end of `command`, or, `after_words`, among the person's words
-/// before their `--`: there an option of the tools' that takes every value up to the next option
-/// takes none of theirs.
+/// Puts the tools' arguments in `command` or after the person's options, before their `--`.
+/// Claude Code's run MCP file goes after the person's MCP files when they give any, because the
+/// last file wins for the same server name.
 fn place_tool_args(
     rule: &Rule,
     command: &mut Vec<String>,
@@ -425,13 +425,23 @@ fn place_tool_args(
     wiring: &mut Wiring,
     after_words: bool,
 ) {
-    let tool_args = std::mem::take(&mut wiring.args);
-    if after_words {
-        let end = rule.arguments.end_of_options(rest);
-        rest.splice(end..end, tool_args);
+    let mut tool_args = std::mem::take(&mut wiring.args);
+    let late = if after_words {
+        Some(0..tool_args.len())
+    } else if rule.cli == "claude" && !rule.arguments.found(rest, "--mcp-config").is_empty() {
+        rule.arguments
+            .found(&tool_args, "--mcp-config")
+            .into_iter()
+            .next()
+            .map(|option| option.index..option.index + option.span)
     } else {
-        command.extend(tool_args);
+        None
+    };
+    if let Some(late) = late {
+        let end = rule.arguments.end_of_options(rest);
+        rest.splice(end..end, tool_args.drain(late));
     }
+    command.extend(tool_args);
 }
 
 /// The settings `launch` passes with `--settings`: the text of the run's file it names, else its
