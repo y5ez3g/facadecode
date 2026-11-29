@@ -117,7 +117,7 @@ def exercise(scope, sockets, receipt, fake):
     def install_package(role):
         build = receipt[role]['build']
         installed = command(f'install {role}', installer_args(INSTALLER, packages[role], build))
-        assert f'Installed Facade Code Framework {build} in {bin_dir}.' in installed.splitlines(), installed
+        assert f'Installed Facade {build} in {bin_dir}.' in installed.splitlines(), installed
 
     def verify_shell_build(role):
         reported = command(f'read {role} Shell version', [facade, '--version'])
