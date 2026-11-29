@@ -3827,6 +3827,48 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn opencode_shell_mode_holds_delivery_until_chat_returns() {
+        let home = crate::test_folder::TestFolder::new("opencode-shell-interaction");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "opencode").await;
+        let frame = |text, footer, column| {
+            synchronized(&format!(
+                "\x1b[?2004h\x1b[2J\x1b[16;1H┃\r\n┃  {text}\r\n┃\r\n┃  {footer}\r\n╹▀▀▀▀▀▀\x1b[17;{column}H"
+            ))
+        };
+        let shell = frame("Run a command… \"example\"", "Shell", 4);
+        read_output(&mut actor, &mut cli, shell.as_bytes()).await;
+        let settled = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(20),
+        );
+        let written = actor.terminal.written();
+        let draft = frame("Draft only", "Shell", 14);
+        for shell in [shell, draft] {
+            read_output(&mut actor, &mut cli, shell.as_bytes()).await;
+            actor.read_screen_status();
+            assert_eq!(
+                actor.state.read(Instant::now(), Viewing::Unwatched).state,
+                ManagedAgentState::WaitingForYou
+            );
+            actor.type_next();
+            assert!(actor.pending_delivery.is_none());
+            assert_eq!(actor.terminal.queued(), 0);
+            assert_eq!(actor.terminal.written(), written);
+            assert!(settled.borrow().is_none());
+        }
+
+        let chat = frame("Ask anything… \"example\"", "Build · OpenCode", 4);
+        read_output(&mut actor, &mut cli, chat.as_bytes()).await;
+        actor.read_screen_status();
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        actor.type_next();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+    }
+
     async fn pending_paste_in(
         folder: &Path,
         messages: &Messages,

@@ -2206,6 +2206,15 @@ impl<'a> Screen<'a> {
         let Some(top) = top else {
             return missing();
         };
+        if let Some(border) = border
+            && let Some(footer) = &rule.interaction_footer
+            && footer.is_match(joined(self.from(border - 1, text_from)).trim_end())
+        {
+            return interaction(
+                format!("the input box shows an interactive mode at row {border}"),
+                border - 1..border + 1,
+            );
+        }
         let place = format!("the input box at {}", row_span(top + 2, pad));
         if top > 0 && inside(top - 1) {
             return match gap(top - 1) {

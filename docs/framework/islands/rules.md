@@ -346,7 +346,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     and last input rows. When the model line is absent, those glyphs anchor the scrolled composer.
     The draft omits the glyphs and the reading reports one hidden row for each marked side.
   - OpenCode's box has one space between the bar and the text below `narrow_below` (44 columns),
-    and two spaces from that width. Where the screen ends within the box, its rows up to the cursor
+    and two spaces from that width. Its `interaction_footer` matches the native Shell label on
+    the last row of the active box. An empty Shell box or one with a draft reads `interaction`
+    and waits for the person. Where the screen ends within the box, its rows up to the cursor
     are a draft, and nothing as empty. The cursor has to be behind the text, over a blank row of the
     box or the screen's end, and no menu shows.
   - In a narrow window, Muse Code ends the title in its frame's upper rule with `…`, and Codex draws

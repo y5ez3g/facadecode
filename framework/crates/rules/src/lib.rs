@@ -595,6 +595,9 @@ pub struct BoxInput {
     pub narrow_below: usize,
     /// The text of an empty box.
     pub placeholder: Pattern,
+    /// The last row inside a complete box when it takes input from the person.
+    #[serde(default)]
+    pub(crate) interaction_footer: Option<Pattern>,
     pub menus: Vec<Menu>,
 }
 
