@@ -90,6 +90,38 @@ async function published(aliases: readonly string[]) {
 	}, 30_000);
 }
 
+/** Takes the released PTY's input and routing state for the private workspace B probe. */
+function observeInput(terminal: vscode.Terminal, run: string): () => void {
+	const pty = (terminal.creationOptions as vscode.ExtensionTerminalOptions).pty as vscode.Pseudoterminal & {
+		readonly isOpen?: boolean;
+		readonly muted?: boolean;
+		readonly ended?: boolean;
+		readonly binding?: unknown;
+	};
+	const snapshot = () => {
+		const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+		return { front: tab?.label, frontIsTerminal: tab?.input instanceof vscode.TabInputTerminal,
+			active: vscode.window.activeTerminal === terminal, isOpen: pty.isOpen,
+			muted: pty.muted, ended: pty.ended, bound: !!pty.binding };
+	};
+	const trace = (line: object) => {
+		try { write({ run, hostPid: process.pid, ...line }); }
+		catch { /* The diagnostic log cannot interrupt the original input. */ }
+	};
+	const handleInput = pty.handleInput;
+	if (handleInput) {
+		pty.handleInput = function (data) {
+			const at = Date.now();
+			const before = snapshot();
+			try { handleInput.call(this, data); }
+			finally { trace({ phase: 'terminal-input-observed', at, before, data }); }
+		};
+	}
+	const at = Date.now();
+	const before = snapshot();
+	return () => trace({ phase: 'terminal-send-preflight', at, before, hasInputHandler: !!handleInput });
+}
+
 /** In the released legacy build: two agents with distinct sessions, the first pinned, and the saved Pin. */
 async function legacy(): Promise<void> {
 	await activated();
@@ -153,7 +185,9 @@ async function legacy(): Promise<void> {
 			const active = vscode.window.activeTerminal;
 			return active && 'pty' in active.creationOptions && active.name.includes(agent.name) ? active : undefined;
 		});
+		const trace = ROLE === 'second' ? observeInput(terminal, agent.run) : undefined;
 		terminal.sendText(text, true);
+		trace?.();
 		write({ phase: 'input-sent', run: agent.run, terminal: terminal.name, text, version: version('facadecode'), hostPid: process.pid });
 	}
 }

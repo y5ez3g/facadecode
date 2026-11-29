@@ -406,6 +406,15 @@ function start(): void {
 	process.stdin.on('data', (chunk: Buffer) => {
 		// The bytes before decoding, so a person's terminal input can be checked independently of its screen (LIFECYCLE-2.2).
 		fs.appendFileSync(`${record}.bytes.${agent}`, chunk);
+		if (process.env.FACADE_IT_CUTOVER) {
+			const target = `${record}.trace-input-pid`;
+			try {
+				if (fs.existsSync(target) && fs.readFileSync(target, 'utf8') === String(process.pid)) {
+					const entry = { pid: process.pid, at: Date.now(), hex: chunk.toString('hex') };
+					fs.appendFileSync(`${record}.stdin-pid.${process.pid}`, `${JSON.stringify(entry)}\n`);
+				}
+			} catch { /* The diagnostic log cannot interrupt the fixture's input. */ }
+		}
 		received(decoder.write(chunk));
 	});
 	process.stdout.on('resize', draw);

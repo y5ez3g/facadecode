@@ -253,6 +253,10 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		if (failed) { throw new Error(`The cutover driver failed: ${String(failed.message)} (${failed.role})`); }
 		return seen.slice(after).find(each => each.phase === name && each.role === win.role);
 	}, 90_000);
+	const read = (file: string) => {
+		try { return fs.readFileSync(file, 'utf8'); }
+		catch (readError) { return String(readError); }
+	};
 	const launches = (): Launch[] => fs.existsSync(`${record}.launches`)
 		? fs.readFileSync(`${record}.launches`, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as Launch)
 		: [];
@@ -485,14 +489,31 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 				'workspace A left workspace B outside its approval and stop scope');
 			assert.strictEqual(afterA?.snapshots[other.saved.key], undefined, 'workspace B retains custody of its own saved Pin');
 			const marker = 'workspace B still accepts input after workspace A upgraded';
-			request(second, 'input', marker);
-			const sent = await phase('input-sent', second);
-			assert.deepStrictEqual([sent.version, sent.hostPid, sent.run], [prior.version, other.hostPid, other.agents[0].run],
-				'workspace B submitted input in its original released window and exact run');
-			const file = `${record}.received-pid.${other.pids[0]}`;
-			await until('the original workspace B CLI to receive the submitted marker', () =>
-				fs.existsSync(file) && fs.readFileSync(file, 'utf8').split('\n').includes(JSON.stringify(marker)) || undefined);
-			evidence.peerInput = { ...sent, receivedByPid: other.pids[0], oldPids: other.pids.map(pid => ({ pid, alive: alive(pid) })) };
+			const [pid] = other.pids;
+			const run = other.agents[0].run;
+			const file = `${record}.received-pid.${pid}`;
+			try { fs.writeFileSync(`${record}.trace-input-pid`, String(pid)); }
+			catch (error) { evidence.peerInputTraceSetup = String(error); }
+			const requestedAt = Date.now();
+			try {
+				request(second, 'input', marker);
+				const sent = await phase('input-sent', second);
+				assert.deepStrictEqual([sent.version, sent.hostPid, sent.run], [prior.version, other.hostPid, run],
+					'workspace B submitted input in its original released window and exact run');
+				await until('the original workspace B CLI to receive the submitted marker', () =>
+					fs.existsSync(file) && fs.readFileSync(file, 'utf8').split('\n').includes(JSON.stringify(marker)) || undefined);
+				evidence.peerInput = { ...sent, receivedByPid: pid, oldPids: other.pids.map(pid => ({ pid, alive: alive(pid) })) };
+			} finally {
+				const trace = { requestedAt, pid, run, hostPid: other.hostPid, stdin: read(`${record}.stdin-pid.${pid}`),
+					submitted: read(file), processes: other.pids.map(pid => ({ pid, alive: alive(pid) })) };
+				try {
+					const terminal = lines().filter(line => line.role === 'second' && line.run === run
+						&& ['terminal-send-preflight', 'input-sent', 'terminal-input-observed'].includes(line.phase));
+					evidence.peerInputTrace = { ...trace, terminal };
+				} catch (error) {
+					evidence.peerInputTrace = { ...trace, terminalError: String(error) };
+				}
+			}
 			const b = await migrateLive(second, other, since + 1);
 			const [retained] = await holding(original.agents[0].session);
 			assert.deepStrictEqual([retained?.reference, retained?.pid, retained?.name], [a.reference, a.pid, a.name], 'workspace A kept its original recovery through workspace B switching');
@@ -579,10 +600,6 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		evidence.windowLoads = lines().filter(line => line.phase === 'candidate-loaded');
 		console.log(`  ✔ legacy cutover (${variant}) from ${prior.version} to ${candidate.version}: ${JSON.stringify(evidence)}`);
 	} catch (error) {
-		const read = (file: string) => {
-			try { return fs.readFileSync(file, 'utf8'); }
-			catch (readError) { return String(readError); }
-		};
 		console.error(`Cutover evidence so far: ${JSON.stringify(evidence)}\nJournal: ${read(path.join(extensionHome, 'legacy-cutover.json'))}\nLaunches: ${read(`${record}.launches`)}\nDriver lines: ${read(out)}\nEditor output:\n${editorOutput}`);
 		throw error;
 	} finally {
