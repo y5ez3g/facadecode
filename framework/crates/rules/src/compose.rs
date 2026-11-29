@@ -269,9 +269,14 @@ fn wire(
 ) -> (Wiring, BTreeMap<String, String>, Tools, bool) {
     let profile = wiring::native_profile(rule, words, session, server, environment, resume);
     let given = match (server, &profile) {
-        (Some(server), Ok(profile)) => {
-            wiring::wire_managed(rule, words, server, environment, profile.as_deref())
-        }
+        (Some(server), Ok(profile)) => wiring::wire_managed(
+            rule,
+            words,
+            server,
+            environment,
+            profile.as_deref(),
+            policy.startup_folder(),
+        ),
         (Some(_), Err(reason)) => Err(reason.clone()),
         (None, _) => Ok(None),
     };

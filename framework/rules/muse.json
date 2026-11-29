@@ -2,7 +2,7 @@
 	"cli": "muse",
 	"display_name": "Muse Code",
 	"program": "muse",
-	"launch": { "agent_env": { "MUSE_NO_AUTO_UPDATE": "1" } },
+	"launch": { "agent_env": { "MUSE_NO_AUTO_UPDATE": "1", "MUSE_LAUNCHER_INSTALL": "0" } },
 	"arguments": {"reserved": ["--disable-approval", "--disable-sandbox", "--yolo", "--approval-mode", "--trust-workspace", "--worktree", "-w", "--worktree-existing", "--worktree-base", "--no-session-log", "--continue", "--last", "--model", "--reasoning-effort", "--effort", "--permission-profile", "--approval-judge"], "attached": ["-w"], "clusters": ["-c", "-w"], "config": {"options": ["-c", "--config"], "reserved": ["mcpServers.facade", "model", "reasoning_effort", "model_reasoning_efforts"]}},
 	"choices": {"model": ["--model", "${value}"], "effort": ["--effort", "${value}"], "spelling": {"model": ["--model"], "effort": ["--reasoning-effort", "--effort"], "config": {"model": "model", "effort": "reasoning_effort"}}},
 	"input": {
@@ -15,6 +15,14 @@
 		"scrolls_unmarked": true,
 		"menus": [
 			{ "selected": "^⟩ \\d+ +\\S", "next": "^ {2}\\d+ +\\S" },
+			{
+				"selected": "^ {2}Permissions$",
+				"hint": { "pattern": "^⟩ \\d+\\. \\S", "within": 16 }
+			},
+			{
+				"selected": "^ {2}Theme$",
+				"hint": { "pattern": "^ {2}↑↓ move · enter save · esc go back$" }
+			},
 			{ "selected": "^ {2}Choose model$", "hint": { "pattern": "^ {2}↑↓ move · enter confirm · esc go back$", "within": 7 } }
 		]
 	},

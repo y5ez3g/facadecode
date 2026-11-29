@@ -184,7 +184,8 @@ adds, the model and effort, the session a resume names, and the `clis` entries o
   - Kiro's trust-all-tools question can be recognized by its consent text when the title has
     scrolled out of view. The one-time acceptance must show as selected before confirmation.
   - The rule's updater controls apply to unattended launches in either YOLO mode. They apply to MCP
-    `start_agent`, Shell `start -d` and Shell `resume -d`.
+    `start_agent`, Shell `start -d` and Shell `resume -d`. Muse Code sets
+    `MUSE_LAUNCHER_INSTALL=0` together with `MUSE_NO_AUTO_UPDATE=1` for these launches.
     Reusing a run's environment restores the inputs its launch controls replaced, before the destination's
     entry settings apply. Later changes in the invoking shell take precedence.
   - `${env:NAME}` in an entry is read through `env_var`.
@@ -578,11 +579,22 @@ session. It also defines the formats of Facade Code Framework's hooks.
     arguments; a hook when its command is `facade hook …` for that CLI; a whole file when it starts with Facade Code Framework's
     marker line. An Antigravity workspace plugin has a private ownership record written when Facade Code Framework creates its files.
   - A server named `facade` that runs a different program takes precedence, and the reason goes
-    back as `Tools::NotGiven`. Antigravity calls the project plugin's server `facade_facade`, so it
+    back as `Tools::NotGiven`. Codex checks its base configuration, the selected profile, and
+    project layers that are trusted or can be loaded by accepting the first trust prompt.
+    Codex's current stack and the stack it may load after accepting trust must each allow the
+    managed server because the session overrides carry over. The Git checkout can supply the
+    trust decision even when the configured project markers
+    limit the project files to a subdirectory. The run can use its managed server in a restricted
+    project when the active configuration allows it. Codex merges overrides field by field, and
+    the diagnostic names the file that supplied the effective conflicting field.
+    Antigravity calls the project plugin's server `facade_facade`, so it
     can load both servers. Muse Code can use a configured relay from this installation and pass the
     CLI's session evidence. Trusted project `.mcp.json` files take precedence over user settings in
     `$XDG_CONFIG_HOME/muse/settings.json`. Without an absolute `XDG_CONFIG_HOME`, the fallback is
     `~/.config/muse/settings.json` on Unix and `%USERPROFILE%\.config\muse\settings.json` on Windows.
+    If a project server specifies both stdio and HTTP transports, Muse Code can open the
+    workspace with MCP disabled. Facade Code Framework starts it without its own MCP override
+    and reports the file that caused the conflict.
     If a user entry points to another installation, Facade Code Framework adds its managed relay under an available
     name and uses full registered Facade Code Framework tool names to approve its tools and reject calls to the
     foreign Facade Code Framework tools. Muse keeps its own approval flow for other tools.

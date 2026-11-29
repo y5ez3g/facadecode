@@ -170,11 +170,17 @@ pub(crate) fn wire_managed(
     managed: &ManagedServer<'_>,
     environment: &BTreeMap<String, String>,
     profile: Option<&str>,
+    startup_folder: Option<&Path>,
 ) -> Result<Option<ManagedWiring>, String> {
     let cli = rule.cli.as_str();
     let server = &managed.server;
     let pi_configured = cli == "pi" && conflicts::pi_has_server(server.cwd, environment)?;
-    if !pi_configured && let Some(why) = conflicts::persons_server(cli, server.cwd, environment) {
+    let conflict = match cli {
+        "codex" => conflicts::codex_conflict(rule, words, server.cwd, environment, startup_folder),
+        _ if !pi_configured => conflicts::persons_server(cli, server.cwd, environment),
+        _ => None,
+    };
+    if let Some(why) = conflict {
         return Err(why);
     }
     let env: Vec<_> = server
