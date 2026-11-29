@@ -17,7 +17,7 @@
 		"hardware_cursor": true,
 		"rail": {
 			"fallback_prompt": "❯ ",
-			"footer": "^ *(?:← open sidebar · )?Interactive · (?:Manual Approval|Assisted Permissions|Allow All)(?: · | {2,}| *$)",
+			"footer": "^ *(?:← open sidebar · )?(?:Interactive|Plan|Autopilot) · (?:Manual Approval|Assisted Permissions|Allow All)(?: · | {2,}| *$)",
 			"working_footer": "^ *[●○◉◎] (?:Working|Executing|Running)(?: · (?:[0-9]+ B|[0-9]+(?:\\.[0-9]+)? [KMGTPE]iB))? +ctrl\\+c interrupt(?: |$)",
 			"live_notice": {
 				"text": "Please use /login to sign in to use Copilot",
@@ -37,6 +37,14 @@
 		}, {
 			"selected": "^ Session only\\. Copilot Fusion chooses a model;",
 			"hint": { "pattern": " ctrl\\+x → m manage · enter to select · esc to cancel$", "within": 15 }
+		}, {
+			"selected": "^Current selection: (?:1\\. Yes, remember screen reader mode|2\\. No, never ask me again)$",
+			"next": "^  (?:2\\. No, never ask me again|3\\. No, ask me next time \\(Esc\\))$",
+			"hint": { "pattern": "^↑/↓ to navigate · enter to select · esc to cancel$", "within": 4 }
+		}, {
+			"selected": "^  2\\. No, never ask me again$",
+			"next": "^Current selection: 3\\. No, ask me next time \\(Esc\\)$",
+			"hint": { "pattern": "^↑/↓ to navigate · enter to select · esc to cancel$", "within": 3 }
 		}]
 	},
 	"paste": {

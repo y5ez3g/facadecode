@@ -29,9 +29,9 @@ files in `framework/rules/`. It is a library; it starts no program.
 - No `cfg` by system. What differs by system is data, chosen by `facade_base::system::SYSTEM` at
   run time: each CLI's hook form, `${folder_toml}`, console typing and the wrappers. On Unix,
   every command line, hook command, file and path is as it was before Windows.
-- Copilot gets Facade Code Framework's server through `--additional-mcp-config`, its highest-priority MCP source,
-  so Facade Code Framework reads none of Copilot's other MCP sources. The launch notes describe Copilot's default
-  filtering of MCP server instructions.
+- Copilot gets Facade Code Framework's server through `--additional-mcp-config`, its highest-priority MCP definition.
+  The launch notes describe Copilot's default filtering of MCP server instructions. They also report when the native
+  `--disable-mcp-server` option or Copilot's `settings.json` disables this server.
 - Every read of a variable of a CLI's environment goes through `facade_base::system::env_var`
   (names without case on Windows), and the home folder the CLIs use is
   `facade_base::system::home_folder_in` (Unix `HOME`, Windows `USERPROFILE`).
@@ -237,8 +237,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - Claude's theme chooser shows its heading, the `/theme` help and a selected native theme.
     Its Select model menu shows the heading and the footer for using the model in this session,
     saving the choice or cancelling.
-    Kiro shows a login question with a selected Yes or No, and Cursor shows its login hint
-    below the Cursor Agent splash title. Those login notices also report authentication waits.
+    Kiro shows a login question with a selected Yes or No. Cursor shows its login hint below the
+    splash title or version. Those login notices also report authentication waits.
     Kiro trust and Devin's `✱` trust question are also interactions. Devin's startup theme choice
     reads as an interaction when its question and confirmation footer are visible.
     Antigravity's Switch Model panel is an interaction when its heading and keyboard footer appear.
@@ -311,7 +311,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     or `[q]`) has the key help within four rows below it. Once answered, the box loses the
     selection marker and key help. The input box below it can then read `usable` or `draft`.
   - Cursor's boxed `MCP Server Approval Required` question on resume reads `interaction` with
-    `[a]`, `[c]`, or `[q]` selected and the same key help within four rows below it.
+    `[a]`, `[c]`, or `[q]` selected. Its title and active key help report a permission wait.
+    Cursor's command execution and sandbox network choices match each heading and the same key help.
   - Cursor's `Run this MCP tool?` question reads `interaction` when the selected `Run (once)`
     option and the `Allowlist MCP Tool` option follow. Its approval caption near the bottom
     reports `Blocked(Permission)` while the composer is absent.
@@ -331,16 +332,17 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     Oh My Pi draws what it predicts the person types next from the cursor on, in another color than
     the text before it. The reading leaves that out of the draft.
   - Copilot draws a colored rail or two plain full-width rules around its input. Both layouts
-    require a visible hardware caret and a recognized Interactive or Working footer below the editor.
+    require a visible hardware caret and a recognized Interactive, Plan, Autopilot, or working footer below the editor.
     An empty row with the caret at its start shows the composer is clear. Visible text can
     indicate that the draft returned.
     The plain frame additionally has a `❯ ` prompt. A full viewport uses the shared editor
     guard. Its compact `[Paste #N - M lines]` marker supplies the paste's line count.
-    The full styled sign-in notice two rows above a recognized editor reads `interaction`
+    The full bold sign-in notice, with or without color, two rows above a recognized editor reads `interaction`
     with the `auth` wait kind.
     The same styled notice, on one or more rows, also matches directly above one to three
     indented project rows ending in the native `Run on:` context.
     Manual `/login` stays available, and Copilot continues to report its state through OSC.
+    The screen reader confirmation shows the current choice, another answer, and the navigation footer.
   - Pi draws startup tool download notices above its editor before the submit handler is ready.
     The editor reads `unknown` while a styled download notice is newer than that tool's
     installation or failure notice. Pi keeps those notices in the transcript after startup.

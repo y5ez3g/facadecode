@@ -1807,7 +1807,7 @@ impl<'a> Screen<'a> {
         if footer.split(" · ").any(|segment| {
             matches!(
                 segment.trim(),
-                "Shell" | "Plan" | "Autopilot" | "Autopilot (limited)" | "esc exit shell mode"
+                "Shell" | "Autopilot (limited)" | "esc exit shell mode"
             )
         }) {
             return missing();
@@ -1862,8 +1862,13 @@ impl<'a> Screen<'a> {
         }
         let last = cells.iter().rposition(|cell| cell.text() != " ")?;
         let literal = &cells[..=last];
-        (literal[0].column == 0 && literal.iter().all(|cell| cell.bold && cell.colored))
-            .then(|| self.lines[row].trim_end_matches(' '))
+        // Copilot still draws the notice in bold with --no-color.
+        let colored = literal[0].colored;
+        (literal[0].column == 0
+            && literal
+                .iter()
+                .all(|cell| cell.bold && cell.colored == colored))
+        .then(|| self.lines[row].trim_end_matches(' '))
     }
 
     fn editor_notice_with_context(
