@@ -326,9 +326,14 @@ and unrecognized input stay pending. Development state and old IDE settings have
 
 The minimum editor is VS Code 1.105 (`engines.vscode` is `^1.105.0` in both components); a newer public API is
 feature-detected or raises the declared minimum, never called unguarded. Facade Code Extension is published to the Marketplace and
-Open VSX only when the owner asks. Both components and the Facade Code Framework carry one release version, 0.1.6, which the changelog's
-heading names; the build refuses a window component of another version, packaging refuses a Facade Code Framework build of another version or a
-protocol copy (`src/base/frameworkProtocol.ts`) that differs from the Facade Code Framework source, and `scripts/release.mjs version` raises all three.
+Open VSX only when the owner asks. The workspace and window components share the Extension release
+version, 0.1.6. The workspace manifest declares its companion Framework as
+`facadeFrameworkVersion`, currently 0.0.1. Packaging checks the window component against the
+Extension version, the native programs against the declared Framework version, and
+`src/base/frameworkProtocol.ts` against the Framework's protocol. The extension host sends the
+declared version in its Framework hello. `scripts/release.mjs version <product>/<version>` changes
+that product's manifests and lockfile. Set the declared Framework version when changing the build
+the Extension ships.
 The darwin-x64, darwin-arm64, linux-x64 and linux-arm64 packages carry the Facade Code Framework's release programs, `bin/facade` and
 `bin/facade-mcp`, Linux's built with musl and static. The win32-x64 and win32-arm64 packages carry the Facade Code Framework's release
 programs, `bin/facade.exe` and `bin/facade-mcp.exe`, built for `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`
@@ -346,8 +351,9 @@ from the release run. The version advances when preparing a release; already pub
 artifacts. [Official manifest reference](https://code.visualstudio.com/api/references/extension-manifest).
 
 The native Cargo build uses the source commit time and hash. The main executable reports
-`<version>+<commit time>.<commit hash>`. Its build ID travels with the paired programs in the VSIX and standalone
-archive, and the release marker carries the same ID. Release tags and mirror directories use the numeric version.
+`<version>+framework.<commit time>.<commit hash>`. Its build ID travels with the paired programs in the VSIX and
+standalone archive, and the Framework release marker carries the same ID. The release tag uses the product's numeric
+version.
 
 The extension checks workflow builds candidate packages for darwin-x64, darwin-arm64, linux-x64, linux-arm64,
 win32-x64 and win32-arm64. It uses `macos-15-intel` for Intel Macs, `ubuntu-24.04-arm` for Linux ARM64 and
@@ -357,41 +363,44 @@ with the Facade Code Framework built by its pinned toolchain on every target and
 Artifacts and editor logs name the target. A configured CI target does not establish verified or published support;
 that requires the corresponding results and release evidence under VERIFICATION-2.1.
 
-Release candidates use the GitHub Pre-release of their `extension/<version>` tag. A pushed tag must name the manifest's
-version. Preparation builds, checks package contents and installs the Shell archive on every native runner.
-When a successful full Extension checks run from this repository recorded the exact checked-out Git tree,
-preparation records that run and reuses its source test results. Otherwise preparation also runs the full checks.
-The two Windows packaging jobs sign in `extension-signing`, the only environment whose OIDC sign-in Azure
-accepts for the signing identity. Its variables `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` name the identity. A manual
-run of the extension checks workflow with `sign` signs the same way without releasing.
-The prepare action accepts the native packages only when every target's digest record matches the tag's commit and
-tree, the workflow run and native package attempt, and the downloaded files. A retry of the GitHub Pre-release job
-keeps the successful build job's attempt and original package files. The Windows jobs verify the embedded,
-timestamped signatures in the packaged programs before recording their digests. Prepare puts all platform VSIX files,
-the window component, installers, native archives, version marker, `release-candidate.json` and `SHA256SUMS` on the
-tagged draft. The candidate record names the source, targets, file digests and Windows signature checks. Prepare
-checks the set of attached files, downloads them and checks their hashes and VSIX manifests. It then opens the
-candidate as a Pre-release with instructions for installing that exact version.
+The Product release workflow accepts either product's tag. `framework/<version>` names the Framework Cargo
+workspace version. `extension/<version>` names the Extension manifest version. GitHub titles use the full product
+name and its own version. In `prepare`, both paths build on six native runners, install the Framework archives in
+isolated homes, and verify the reported BUILD. A Framework prepare builds the Shell and its MCP relay and includes
+the standalone archives, installers and `facade-framework-version.txt` in its candidate. An Extension prepare builds
+both VSIX components and puts the seven VSIXs in its candidate. Its package checks verify the archived Shell and the
+VSIX carry the same programs. A complete Extension checks run from this repository can supply the prior full source
+test result for an exact checked-out tree. Otherwise the Extension prepare also runs the full checks.
 
-The `mirror` mode stages the Pre-release on the website for exact-version installs during dogfood. The mirror job
-copies the verified files to `/releases/<version>/<asset>` in the website's R2 bucket and reads every file back to
-compare its hash. The stable version marker advances only in `publish` mode. After dogfood, the owner runs the release
-workflow with the candidate tag and `publish`. The stores job waits for approval in the `extension-stores` environment,
-downloads the Release's files and checks them against `SHA256SUMS`. It checks the bytes already listed by each store
-before uploading any missing package. It publishes the window component before the platform packages to VS Code
-Marketplace and Open VSX, and passes only once both stores serve every file byte for byte. Mirror, stores and promotion
-require a candidate record that matches the tag and attached release
-bytes. Stores and promotion also require the `SHA256SUMS` digest verified by the mirror job. Promotion verifies that
-every staged file is still available with its accepted digest before updating the website's stable marker. It reads
-back the marker and the pinned installers before marking the same GitHub Release Latest. The website serves
-`/install.sh` and `/install.ps1` for the new stable version as UTF-8 text directly from R2.
-If the marker write succeeds and read-back fails, the workflow reports a failed promotion before changing GitHub
-Latest. A retry with the same manifest digest and the candidate already selected verifies the website without
-rewriting the marker. Use `promote --resume` for an explicit recovery that requires the website to still select
-that exact candidate. It stops if the marker or an installer differs during read-back.
-After promotion it retains the ten most recent formal releases in the mirror. GitHub retains the exact-version releases.
-The CI run, Release, mirror and stores use the same bytes. A same-named asset with different bytes stops the release.
-A rerun with the complete candidate verifies the existing files. The publish action uses them without rebuilding.
+The Windows jobs sign in `extension-signing`, the environment Azure trusts with the signing identity. Its variables
+`AZURE_CLIENT_ID` and `AZURE_TENANT_ID` name that identity. They verify the embedded timestamped signatures on the programs
+they package. Both prepares record the tag commit and tree, workflow run and native package attempt, accepted artifact
+digests and signature evidence in `release-candidate.json`. Both attach `SHA256SUMS`. Prepare checks the complete attached
+file set, downloads it, verifies the digests, and then opens the draft as a Pre-release. A retry verifies a complete
+candidate or uses the accepted attempt's original signed bytes.
+
+The `mirror` mode stages the exact candidate files in the website's R2 bucket. The versioned paths are
+`/releases/framework/<version>/<asset>` and `/releases/extension/<version>/<asset>`. Historical standalone assets remain
+addressable at `/releases/<version>/<asset>`. Both modes compare every mirrored asset's hash against the accepted
+GitHub Release. Mirroring leaves the public installer aliases on the selected stable Framework build.
+
+After candidate acceptance, an owner-approved `publish` mirrors again and uses the verified `SHA256SUMS` digest for
+promotion. The Extension publishes the window component first, then the platform VSIXs to VS Code Marketplace and
+Open VSX. The stores job waits for approval in `extension-stores`, checks existing store bytes before uploading any
+missing package, and waits until both stores serve every package byte for byte. The workflow makes the Extension tag
+a stable GitHub Release with `--latest=false`.
+
+Framework publication confirms the versioned files, writes its BUILD to `facade-framework-version.txt`, and reads
+back the marker and both installer aliases before selecting that Framework tag as GitHub Latest. The website serves
+`/install.sh` and `/install.ps1` from the Framework release selected by the marker. An interrupted promotion can
+verify the selected candidate again with the same manifest digest. Use `promote --resume` for explicit recovery
+when the website already selects that candidate. A disagreement in the marker or installers stops promotion.
+Framework mirror retention keeps its ten newest formal releases. GitHub keeps the exact-version releases.
+
+The CI run, each candidate, the mirror and the stores use the same bytes. A same-named asset with different bytes
+stops the release. Production preparations, mirror changes and publication require the owner's release approval.
+Use the disposable release transport in `node --test scripts/release.test.mjs` to rehearse both product tags without
+changing the public release origins.
 
 The mirror uses the private `facadecode-releases` R2 bucket and the routes in
 [`wrangler.jsonc`](../../../.github/release-mirror/wrangler.jsonc). The Cloudflare account owner creates the bucket and

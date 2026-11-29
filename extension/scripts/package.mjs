@@ -5,14 +5,14 @@
 // starts a PTY with - and its VSIX names it. The VSIX is read back as it was written: one whose manifest names another target,
 // or which carries a binary not of its target, is removed and refused.
 //
-// Facade Code Framework's programs go in every package (scripts/framework.mjs); nothing is packaged where framework's version is not the
-// extension's, or the extension's copy of the protocol is not framework's. `--sign`, which the release run gives a Windows
+// Facade Code Framework's programs go in every package (scripts/framework.mjs). Packaging checks the companion version
+// declared by the extension and its copy of the Framework protocol. `--sign`, which the release run gives a Windows
 // package, signs its programs (scripts/sign.mjs) and packages none that still has no trusted signature.
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { BIN, FRAMEWORK_BUILD_FILE, buildFramework, checkSources, frameworkTriple, executableBuild, programProblems, zipModes } from './framework.mjs';
+import { BIN, FRAMEWORK_BUILD_FILE, buildFramework, checkSources, frameworkTriple, executableBuild, parseFrameworkBuild, programProblems, zipModes } from './framework.mjs';
 import { filesOfZip, nativeProblems, packageTarget } from './native.mjs';
 import { createSigner, signFolder } from './sign.mjs';
 
@@ -51,11 +51,14 @@ for (const [stage, native] of [['window', false], ['extension', true]]) {
 	const identity = files.find(each => each.name === 'extension.vsixmanifest')?.bytes.toString('utf8').match(/<Identity\b[^>]*>/)?.[0] ?? '';
 	const named = identity.match(/\bTargetPlatform="([^"]*)"/)?.[1];
 	const buildMarker = files.find(each => each.name === `extension/bin/${FRAMEWORK_BUILD_FILE}`)?.bytes.toString('utf8');
+	const manifest = JSON.parse(files.find(each => each.name === 'extension/package.json')?.bytes.toString('utf8') ?? '{}');
 	const problems = [
 		...(named === (native ? target : undefined) ? [] : [`its manifest names ${named === undefined ? 'no target' : `the target ${named}`}, not ${native ? target : 'none'}`]),
 		...nativeProblems(files, target, { none: !native }),
 		...(native ? programProblems(files, target, zipModes(file)) : []),
 		...(native && buildMarker !== `${build}\n` ? ['its BUILD marker differs from the compiled build'] : []),
+		...(native && manifest.facadeFrameworkVersion !== parseFrameworkBuild(build)?.version
+			? ['its manifest declares a different Framework version from the compiled build'] : []),
 	];
 	if (problems.length) {
 		fs.rmSync(file, { force: true });

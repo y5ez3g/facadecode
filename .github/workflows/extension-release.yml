@@ -1,15 +1,16 @@
-name: Extension release
+name: Product release
 
-# Tag extension/<version>: build, sign and verify a GitHub Pre-release.
-# A mirror dispatch stages the candidate on the website. Publish also updates the stores and stable.
+# Each product tag builds, signs and verifies its own GitHub Pre-release.
+# A mirror dispatch stages those same files. Publish promotes them to that product's stable origins.
 on:
   push:
     tags:
       - 'extension/[0-9]*'
+      - 'framework/[0-9]*'
   workflow_dispatch:
     inputs:
       tag:
-        description: An existing extension/<version> tag
+        description: An existing extension/<version> or framework/<version> tag
         required: true
       mode:
         description: Prepare the candidate, stage it on Cloudflare, or publish after acceptance
@@ -22,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: extension-release
+  group: product-release
   cancel-in-progress: false
 
 jobs:
@@ -35,6 +36,7 @@ jobs:
       actions: read
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
+      product: ${{ steps.plan.outputs.product }}
       build: ${{ steps.plan.outputs.build }}
       mode: ${{ steps.plan.outputs.mode }}
       source: ${{ steps.plan.outputs.source }}
@@ -52,22 +54,28 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
           MODE: ${{ inputs.mode || 'prepare' }}
         run: |
-          if [[ ! "$TAG" =~ ^extension/[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::$TAG is not extension/<major.minor.patch>"; exit 1; fi
-          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null
+          if [[ ! "$TAG" =~ ^(extension|framework)/[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$TAG is not extension/<major.minor.patch> or framework/<major.minor.patch>"
+            exit 1
+          fi
+          product=${TAG%%/*}
+          git fetch --quiet --depth=2 --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+          source=$(git rev-parse "refs/tags/$TAG^{commit}")
           build=$(node extension/scripts/release.mjs build-needed --tag "$TAG")
           if [[ "$MODE" != prepare && "$build" == true ]]; then
             echo "::error::Prepare the complete candidate for $TAG before running $MODE."
             exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "product=$product" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "source=$source" >> "$GITHUB_OUTPUT"
           package_only=false
-          if [[ "$build" == true ]]; then
-            git fetch --quiet --depth=2 --no-tags origin "refs/tags/$TAG"
-            source=$(git rev-parse 'FETCH_HEAD^{commit}')
+          if [[ "$product" == framework ]]; then
+            package_only=true
+          elif [[ "$build" == true ]]; then
             tree=$(git rev-parse "$source^{tree}")
-            echo "source=$source" >> "$GITHUB_OUTPUT"
 
             # A pull request run is indexed by its head but checks out the merge tree.
             pr_head=$(git rev-parse --verify "$source^2" 2>/dev/null || true)
@@ -100,6 +108,7 @@ jobs:
     with:
       ref: ${{ needs.plan.outputs.source }}
       sign: true
+      framework_only: ${{ needs.plan.outputs.product == 'framework' }}
       package_only: ${{ needs.plan.outputs.package_only == 'true' }}
 
   release:
@@ -123,7 +132,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: needs.plan.outputs.build == 'true'
         with:
-          pattern: extension-*
+          pattern: ${{ needs.plan.outputs.product }}-*
           path: extension/build/release-input
       - name: Prepare the tagged candidate
         env:
@@ -177,7 +186,7 @@ jobs:
   stores:
     name: VS Code Marketplace and Open VSX
     needs: [plan, mirror]
-    if: ${{ !cancelled() && needs.plan.outputs.mode == 'publish' && needs.mirror.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.outputs.product == 'extension' && needs.plan.outputs.mode == 'publish' && needs.mirror.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: extension-stores
@@ -205,7 +214,10 @@ jobs:
   promote:
     name: Promote the verified stable release
     needs: [plan, mirror, stores]
-    if: needs.plan.outputs.mode == 'publish' && needs.stores.result == 'success'
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode == 'publish' &&
+      needs.mirror.result == 'success' &&
+      (needs.stores.result == 'success' || (needs.plan.outputs.product == 'framework' && needs.stores.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -221,7 +233,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: extension/.nvmrc
-      - name: Switch the website and GitHub stable versions
+      - name: Promote the product's stable release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}

@@ -12,9 +12,9 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $PSNativeCommandUseErrorActionPreference = $false
 $versionPattern = '[0-9]+\.[0-9]+\.[0-9]+'
-$buildPattern = "$versionPattern(?:\+(?:[0-9]+\.)?[0-9A-Za-z]+)?"
+$buildPattern = "$versionPattern(?:\+(?:framework\.(?:dev|[0-9]+\.[0-9a-f]{40})|(?:[0-9]+\.)?[0-9A-Za-z]+))?"
 if ($PSBoundParameters.ContainsKey('Version') -and $Version -notmatch "\A$versionPattern\z") {
-    throw 'Use a release version such as 0.1.6.'
+    throw 'Use a release version such as 0.0.1.'
 }
 if ($PSBoundParameters.ContainsKey('ExpectedBuild') -and $ExpectedBuild -cnotmatch "\A$buildPattern\z") {
     throw 'Use a valid Facade Code Framework BUILD for -ExpectedBuild.'
@@ -231,8 +231,18 @@ try {
             Write-Host "Installing Facade Code Framework $Version for Windows ($arch)..."
             Write-Host "Downloading $asset..."
         }
-        if (-not (Get-ReleasePackage "$releases/download/extension%2F$Version") -and
-            -not (Get-ReleasePackage "$mirror/releases/$Version")) {
+        $pin = if ($ExpectedBuild) { $ExpectedBuild } else { $latestBuild }
+        $frameworkBuild = $pin -cmatch '\+framework\.'
+        $available = $false
+        if (!$pin -or $frameworkBuild) {
+            $available = (Get-ReleasePackage "$releases/download/framework%2F$Version") -or
+                (Get-ReleasePackage "$mirror/releases/framework/$Version")
+        }
+        if (!$available -and !$frameworkBuild) {
+            $available = (Get-ReleasePackage "$releases/download/extension%2F$Version") -or
+                (Get-ReleasePackage "$mirror/releases/$Version")
+        }
+        if (!$available) {
             Write-DownloadFailure
             $message = "Could not download $asset and its checksums for Facade Code Framework $Version from GitHub or facadecode.com."
             if ($ExpectedBuild -or $latestBuild) { $message += ' Supply the matching release archive with -Package.' }

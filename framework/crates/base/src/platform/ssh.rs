@@ -652,7 +652,7 @@ fn unix_pinned_command(
     version: &str,
     build: &str,
 ) -> String {
-    let [github, website] = install::script_urls(Some(version), "sh");
+    let [github, website] = install::script_urls(Some((version, build)), "sh");
     sh_command(
         script,
         &[

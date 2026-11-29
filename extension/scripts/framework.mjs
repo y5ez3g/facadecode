@@ -4,7 +4,7 @@
 //
 //   node scripts/framework.mjs [--target <rust target triple>]
 //
-// This file also holds what packaging checks about framework: that its version is the extension's, that the extension's copy of the
+// This file also holds what packaging checks about framework: that its version is the one the extension declares, that its copy of the
 // protocol is framework's, and that a package carries the programs as it should.
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
@@ -21,17 +21,42 @@ export const FRAMEWORK_BUILD_FILE = 'VERSION';
 export const PROGRAMS = { facade: 'facade', 'facade-mcp': 'facade-relay' };
 
 export function parseFrameworkBuild(build) {
-	const match = /^([0-9]+\.[0-9]+\.[0-9]+)(?:\+([0-9]+)\.([0-9a-f]{40}))?$/.exec(build);
+	const match = /^(\d+\.\d+\.\d+)(?:\+(?:(framework)\.(?:dev|(\d+)\.([0-9a-f]{40}))|(?:(\d+)\.)?([0-9A-Za-z]+)))?$/.exec(build);
 	if (match && match[0] === build) {
-		return { version: match[1], time: match[2], revision: match[3] };
+		return { version: match[1], framework: !!match[2], time: match[3] ?? match[5], revision: match[4] ?? match[6] };
 	}
 }
 
-export function sourceBuild(version, revision = 'HEAD') {
+/** The companion Framework version recorded in a workspace Extension manifest. */
+export function declaredFrameworkVersion(manifest) {
+	const version = manifest?.facadeFrameworkVersion;
+	assert.ok(typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version), 'Extension manifest must declare facadeFrameworkVersion as major.minor.patch');
+	return version;
+}
+
+function compareFrameworkVersions(left, right) {
+	const a = left.split('.').map(BigInt), b = right.split('.').map(BigInt);
+	for (let i = 0; i < 3; i++) {
+		if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
+	}
+	return 0;
+}
+
+export function compareFrameworkBuilds(left, right) {
+	const a = parseFrameworkBuild(left), b = parseFrameworkBuild(right);
+	assert.ok(a && b, 'Cannot compare invalid Framework builds');
+	if (a.framework !== b.framework) return a.framework ? 1 : -1;
+	const order = compareFrameworkVersions(a.version, b.version);
+	if (order !== 0) return order;
+	const aTime = BigInt(a.time ?? -1), bTime = BigInt(b.time ?? -1);
+	return aTime === bTime ? 0 : aTime > bTime ? 1 : -1;
+}
+
+export function sourceBuild(version, revision = 'HEAD', { legacy = false } = {}) {
 	const stamp = execFileSync('git', ['log', '--no-walk', '--format=%ct.%H', revision + '^{commit}', '--'], {
 		cwd: FRAMEWORK, encoding: 'utf8',
 	}).trim();
-	const build = `${version}+${stamp}`;
+	const build = `${version}+${legacy ? '' : 'framework.'}${stamp}`;
 	assert.ok(parseFrameworkBuild(build)?.revision, 'Invalid source build ' + build);
 	return build;
 }
@@ -59,8 +84,9 @@ export function buildFramework(triple = frameworkTriple()) {
 	}
 	const version = workspaceVersion(fs.readFileSync(path.join(FRAMEWORK, 'Cargo.toml'), 'utf8'));
 	const build = sourceBuild(version);
+	const { time, revision } = parseFrameworkBuild(build);
 	execFileSync('cargo', ['build', '--release', '--locked', '--target', triple, ...Object.values(PROGRAMS).flatMap(name => ['-p', name])], {
-		cwd: FRAMEWORK, stdio: 'inherit', env: { ...process.env, FACADE_BUILD: build.slice(version.length + 1) },
+		cwd: FRAMEWORK, stdio: 'inherit', env: { ...process.env, FACADE_BUILD: `${time}.${revision}` },
 	});
 	const built = path.join(path.resolve(FRAMEWORK, process.env.CARGO_TARGET_DIR ?? 'target'), triple, 'release');
 	fs.rmSync(BIN, { recursive: true, force: true });
@@ -102,10 +128,12 @@ export function withWorkspaceVersion(cargoToml, version) {
 	return cargoToml.replace(WORKSPACE_VERSION, `$1${version}`);
 }
 
-/** Why the versions - each of `extension`, `window` and `framework` - are not one. */
-export function versionProblems(versions) {
-	const wanted = versions.extension;
-	return Object.entries(versions).filter(([, version]) => version !== wanted).map(([who, version]) => `${who} is ${version}, the extension ${wanted}`);
+/** Why the components and companion build do not match the workspace manifest. */
+export function versionProblems({ extension, window, framework, declaredFramework }) {
+	const problems = [];
+	if (window !== extension) problems.push(`window is ${window}, the extension is ${extension}`);
+	if (framework !== declaredFramework) problems.push(`Framework is ${framework}, the extension declares ${declaredFramework}`);
+	return problems;
 }
 
 /** Why the extension's copy of the protocol is not framework's. */
@@ -113,14 +141,16 @@ export function protocolProblems(copy, source) {
 	return copy.equals(source) ? [] : ['src/base/frameworkProtocol.ts is not a copy of framework/protocol/protocol.ts: copy framework\'s file over it'];
 }
 
-/** What packaging refuses in this checkout: another version for framework than for the extension, another protocol than framework's. */
+/** Check the companion build, window component version and the protocol copy before packaging. */
 export function checkSources() {
 	const read = (...parts) => fs.readFileSync(path.join(extension, ...parts));
+	const manifest = JSON.parse(read('package.json').toString());
 	const problems = [
 		...versionProblems({
-			extension: JSON.parse(read('package.json').toString()).version,
+			extension: manifest.version,
 			window: JSON.parse(read('window', 'package.json').toString()).version,
-			framework: workspaceVersion(read('..', 'framework', 'Cargo.toml').toString())
+			framework: workspaceVersion(read('..', 'framework', 'Cargo.toml').toString()),
+			declaredFramework: declaredFrameworkVersion(manifest)
 		}),
 		...protocolProblems(read('src', 'base', 'frameworkProtocol.ts'), read('..', 'framework', 'protocol', 'protocol.ts'))
 	];

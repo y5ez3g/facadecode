@@ -63,7 +63,7 @@ valid_version() {
 }
 valid_build() {
     case "$1" in *[!0-9A-Za-z.+]*) return 1 ;; esac
-    printf '%s\n' "$1" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(\+([0-9]+\.)?[0-9A-Za-z]+)?$'
+    printf '%s\n' "$1" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(\+(framework\.(dev|[0-9]+\.[0-9a-f]{40})|([0-9]+\.)?[0-9A-Za-z]+))?$'
 }
 read_build() {
     LC_ALL=C awk '
@@ -89,13 +89,28 @@ download() {
 download_package() {
     download "$1/$asset" "$work/$asset" show && download "$1/SHA256SUMS" "$work/SHA256SUMS"
 }
+download_framework() {
+    download_package "$releases/download/framework%2F$version" ||
+        download_package "$mirror/releases/framework/$version"
+}
+download_legacy() {
+    download_package "$releases/download/extension%2F$version" ||
+        download_package "$mirror/releases/$version"
+}
+download_release() {
+    case "${expected_build:-$latest_build}" in
+        *+framework.*) download_framework ;;
+        '') download_framework || download_legacy ;;
+        *) download_legacy ;;
+    esac
+}
 fail_download() {
     if [ "${FACADE_UPGRADE_REPORT:-}" = 1 ] && [ "${FACADE_UPGRADE_ASSET_REPORT:-}" = 1 ]; then
         printf 'facade-upgrade-asset-error %s %s\n' "$failed_asset" "$failed_http"
     fi
     fail "$@"
 }
-[ -z "$version" ] || valid_version "$version" || fail 'Use a release version such as 0.1.6.'
+[ -z "$version" ] || valid_version "$version" || fail 'Use a release version such as 0.0.1.'
 [ -z "$expected_build" ] || valid_build "$expected_build" || fail 'Use a valid Facade Code Framework BUILD for --expected-build.'
 
 bin="${root%/}/framework/bin"
@@ -124,8 +139,7 @@ else
         version=${latest_build%%+*}
     fi
     "$for_person" && printf 'Installing Facade Code Framework %s for %s (%s)...\n' "$version" "$system" "$arch"
-    if ! download_package "$releases/download/extension%2F$version" &&
-        ! download_package "$mirror/releases/$version"; then
+    if ! download_release; then
         message="Could not download $asset and its checksums for Facade Code Framework $version from GitHub or facadecode.com."
         if [ -n "${expected_build:-$latest_build}" ]; then
             message="$message Supply the matching release archive with --package."

@@ -6,8 +6,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { FRAMEWORK, FRAMEWORK_BUILD_FILE, executableBuild, parseFrameworkBuild, workspaceVersion } from '../../extension/scripts/framework.mjs';
-import { filesOfZip } from '../../extension/scripts/native.mjs';
+import { FRAMEWORK, FRAMEWORK_BUILD_FILE, declaredFrameworkVersion, executableBuild, namesDynamicLinker, parseFrameworkBuild, workspaceVersion } from '../../extension/scripts/framework.mjs';
+import { binaryTarget, filesOfZip } from '../../extension/scripts/native.mjs';
 
 export const frameworkArchive = target => 'facade-framework-' + target + (target.startsWith('win32-') ? '.zip' : '.tar.gz');
 export const frameworkVersionFile = 'facade-framework-version.txt';
@@ -31,6 +31,7 @@ export function verifyArchivePair(archive, vsix, target) {
 }
 
 function packageFramework(target, vsix, binDir, output) {
+	const [platform, arch] = target.split('-');
 	const windows = target.startsWith('win32-');
 	const programs = frameworkPrograms(target);
 	const version = workspaceVersion(fs.readFileSync(path.join(FRAMEWORK, 'Cargo.toml'), 'utf8'));
@@ -39,10 +40,11 @@ function packageFramework(target, vsix, binDir, output) {
 	if (vsix) {
 		packaged = new Map(filesOfZip(vsix).map(file => [file.name, file.bytes]));
 		const manifest = JSON.parse(packaged.get('extension/package.json').toString());
-		assert.equal(manifest.version, version, 'VSIX and framework have different versions');
 		assert.ok(packaged.get('extension.vsixmanifest').includes('TargetPlatform="' + target + '"'), 'VSIX has a different platform');
 		marker = packaged.get('extension/bin/' + FRAMEWORK_BUILD_FILE)?.toString('utf8');
-		assert.ok(parseFrameworkBuild(marker?.trimEnd())?.revision, 'VSIX has no source-stamped BUILD');
+		const build = parseFrameworkBuild(marker?.trimEnd());
+		assert.ok(build?.framework && build.time, 'VSIX has no source-stamped Framework BUILD');
+		assert.equal(build.version, declaredFrameworkVersion(manifest), 'VSIX BUILD differs from its declared Framework version');
 	} else {
 		const file = path.join(binDir, FRAMEWORK_BUILD_FILE);
 		if (fs.existsSync(file)) marker = fs.readFileSync(file, 'utf8');
@@ -52,6 +54,9 @@ function packageFramework(target, vsix, binDir, output) {
 		for (const name of programs) {
 			const bytes = packaged ? packaged.get('extension/bin/' + name) : fs.readFileSync(path.join(binDir, name));
 			assert.ok(bytes?.length, 'Missing framework program ' + name);
+			const native = binaryTarget(bytes);
+			assert.ok(native?.os === platform && native.archs.includes(arch), `${name} is not built for ${target}`);
+			assert.ok(platform !== 'linux' || !namesDynamicLinker(bytes), `${name} is not a static Linux build`);
 			const destination = path.join(stage, name);
 			fs.mkdirSync(path.dirname(destination), { recursive: true });
 			fs.writeFileSync(destination, bytes, { mode: 0o755 });
@@ -59,7 +64,9 @@ function packageFramework(target, vsix, binDir, output) {
 		const reported = target === `${process.platform}-${process.arch}`
 			? executableBuild(path.join(stage, programs[0])) : undefined;
 		const build = marker?.trimEnd() ?? reported;
-		assert.equal(parseFrameworkBuild(build)?.version, version, 'Package BUILD differs from the workspace version');
+		const parsed = parseFrameworkBuild(build);
+		assert.equal(parsed?.version, version, 'Package BUILD differs from the workspace version');
+		assert.ok(parsed.framework, 'Package BUILD is missing the Framework release marker');
 		if (marker !== undefined) assert.equal(marker, build + '\n', 'Invalid BUILD marker');
 		if (reported !== undefined) assert.equal(reported, build, 'The packaged executable reports a different BUILD');
 		fs.writeFileSync(path.join(stage, FRAMEWORK_BUILD_FILE), build + '\n');

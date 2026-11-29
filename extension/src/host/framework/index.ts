@@ -85,6 +85,10 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 	let stopAgents: (() => Promise<unknown> | undefined) | undefined;
 	let step = vscode.l10n.t('connect to Facade Code Framework');
 	try {
+		const build: unknown = context.extension.packageJSON.facadeFrameworkVersion;
+		if (typeof build !== 'string' || !/^\d+\.\d+\.\d+$/.test(build)) {
+			throw new Error('The extension manifest has no valid facadeFrameworkVersion.');
+		}
 		await startDaemon({
 			home: deps.root,
 			program: path.join(context.extensionPath, FACADE_PROGRAM),
@@ -96,7 +100,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			home: deps.root,
 			program,
 			startupObserverProgram: path.join(context.extensionPath, FACADE_PROGRAM),
-			build: String(context.extension.packageJSON.version),
+			build,
 			log: log.event
 		});
 		disposables.push(link);

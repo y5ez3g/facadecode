@@ -35,6 +35,10 @@ on:
         description: Build and verify the packages after full checks have passed for this source tree
         type: boolean
         default: false
+      framework_only:
+        description: Build and verify standalone Framework archives
+        type: boolean
+        default: false
     outputs:
       package_attempt:
         description: The workflow attempt that recorded the Linux x64 native package
@@ -51,7 +55,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Extension on ${{ matrix.target }}, framework implementation
+    name: ${{ inputs.framework_only && 'Framework' || 'Extension' }} on ${{ matrix.target }}, framework implementation
     outputs:
       package_attempt: ${{ steps.native-package-evidence.outputs.attempt }}
     # A signing run's Windows packages are signed (ARCHITECTURE-4.3) in the environment Azure trusts with the signing identity.
@@ -72,6 +76,7 @@ jobs:
     timeout-minutes: 75
     env:
       FACADE_PACKAGE_TARGET: ${{ matrix.target }}
+      FACADE_RELEASE_PRODUCT: ${{ inputs.framework_only && 'framework' || 'extension' }}
       FACADE_SIGN: ${{ inputs.sign && startsWith(matrix.target, 'win32-') && '--sign' || '' }}
       CARGO_INCREMENTAL: '0'
     defaults:
@@ -124,6 +129,7 @@ jobs:
             --cache "$RUNNER_TEMP/facade-desktop-cache" --stage "$RUNNER_TEMP/facade-desktop" \
             --log "$RUNNER_TEMP/facade-desktop.log" --github-env "$GITHUB_ENV"
       - run: npm ci
+        if: "!inputs.framework_only"
       - run: npm run compile
         if: "!inputs.package_only"
       - run: npm test
@@ -177,11 +183,30 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           allow-no-subscriptions: true
       - run: npm run package -- --target "$FACADE_PACKAGE_TARGET" $FACADE_SIGN
+        if: "!inputs.framework_only"
       - run: npm run test:package
+        if: "!inputs.framework_only"
       - name: Pack framework from the native VSIX
+        if: "!inputs.framework_only"
         run: |
           node ../framework/scripts/package-framework.mjs --target "$FACADE_PACKAGE_TARGET" \
             --vsix "build/vsix/facadecode-$FACADE_PACKAGE_TARGET-"*.vsix --out-dir build/framework
+      - name: Build standalone Framework programs
+        if: inputs.framework_only
+        run: node scripts/framework.mjs
+      - name: Sign the standalone Windows programs
+        if: inputs.framework_only && env.FACADE_SIGN
+        run: |
+          node --input-type=module <<'JS'
+          import { BIN } from './scripts/framework.mjs';
+          import { createSigner, signFolder } from './scripts/sign.mjs';
+          signFolder(createSigner(), BIN);
+          JS
+      - name: Pack the standalone Framework archive
+        if: inputs.framework_only
+        run: |
+          node ../framework/scripts/package-framework.mjs --target "$FACADE_PACKAGE_TARGET" \
+            --bin-dir bin --out-dir build/framework
       - name: Install the local framework archive on Linux and macOS
         if: runner.os != 'Windows'
         run: |
@@ -312,14 +337,14 @@ jobs:
       - name: Record the tested native package digests
         id: native-package-evidence
         run: |
-          node scripts/native-package-evidence.mjs stamp build --target "$FACADE_PACKAGE_TARGET" $FACADE_SIGN
+          node scripts/native-package-evidence.mjs stamp build --product "$FACADE_RELEASE_PRODUCT" --target "$FACADE_PACKAGE_TARGET" $FACADE_SIGN
           if [[ "$FACADE_PACKAGE_TARGET" == linux-x64 ]]; then
             echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           fi
       - name: Keep tested packages
         uses: actions/upload-artifact@v4
         with:
-          name: extension-${{ matrix.target }}
+          name: ${{ env.FACADE_RELEASE_PRODUCT }}-${{ matrix.target }}
           path: |
             extension/build/vsix/*.vsix
             extension/build/framework/facade-framework-*

@@ -1,15 +1,15 @@
-// Prepares the tested VSIX and framework files on the GitHub Pre-release of their extension/<version> tag.
-// The owner-approved publish workflow promotes those bytes to the mirror and the stores.
+// Prepares each product's tested files on the GitHub Pre-release of its own tag.
+// The owner-approved publish workflow promotes those bytes to the product's release origins.
 //
-//   node scripts/release.mjs github --tag extension/<v> --input-dir <dir>   tested files of this workflow attempt
+//   node scripts/release.mjs github --tag <product>/<v> --input-dir <dir>    tested files of this workflow attempt
 //   node scripts/release.mjs github --backfill                              every version in archive/catalog.json
-//   node scripts/release.mjs build-needed --tag extension/<v>               whether the complete candidate is already uploaded
-//   node scripts/release.mjs verify --tag extension/<v>                     verify an existing GitHub candidate
+//   node scripts/release.mjs build-needed --tag <product>/<v>               whether the complete candidate is already uploaded
+//   node scripts/release.mjs verify --tag <product>/<v>                     verify an existing GitHub candidate
 //   node scripts/release.mjs verify --tag extension/<v> --evidence-dir <dir> --evidence-digest <sha256> [--release-dir <dir>]
-//   node scripts/release.mjs mirror --tag extension/<v>                     copy the exact candidate to the versioned mirror
+//   node scripts/release.mjs mirror --tag <product>/<v>                      copy the exact candidate to the versioned mirror
 //   node scripts/release.mjs stores --tag extension/<v> --manifest-digest <sha256>  publish the verified mirror bytes
-//   node scripts/release.mjs promote --tag extension/<v> --manifest-digest <sha256> [--resume] switch the stable origins
-//   node scripts/release.mjs version <v>                                    the extension's, the window component's and framework's version
+//   node scripts/release.mjs promote --tag <product>/<v> --manifest-digest <sha256> [--resume]
+//   node scripts/release.mjs version <product>/<v>                           change one product's version
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -18,8 +18,8 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { frameworkArchive, frameworkInstallers, frameworkVersionFile } from '../../framework/scripts/package-framework.mjs';
-import { FRAMEWORK, parseFrameworkBuild, sourceBuild, withWorkspaceVersion } from './framework.mjs';
-import { signingRecord, validateSource, verifyArchivePrograms, verifyNativePackages } from './native-package-evidence.mjs';
+import { FRAMEWORK, compareFrameworkBuilds, declaredFrameworkVersion, parseFrameworkBuild, sourceBuild, withWorkspaceVersion, workspaceVersion } from './framework.mjs';
+import { signingRecord, validateSource, verifyArchivePrograms, verifyNativePackages, verifyVsixPrograms } from './native-package-evidence.mjs';
 import {
 	SUMS, checksumsText, compareVersions, fileFor, nativeTargets, parseChecksums, sha256, targetsFor, verifyVsix,
 } from './release-assets.mjs';
@@ -34,8 +34,8 @@ const vsce = '@vscode/vsce@4.1.0';
 const ovsx = 'ovsx@1.3.0';
 const candidateFile = 'release-candidate.json';
 export function versionOfTag(tag) {
-	const version = /^extension\/(\d+\.\d+\.\d+)$/.exec(tag ?? '')?.[1];
-	assert.ok(version, `Expected a tag extension/<major.minor.patch>, not ${tag}`);
+	const version = /^(?:extension|framework)\/(\d+\.\d+\.\d+)$/.exec(tag ?? '')?.[1];
+	assert.ok(version, `Expected a tag extension/<major.minor.patch> or framework/<major.minor.patch>, not ${tag}`);
 	return version;
 }
 
@@ -126,18 +126,27 @@ function existingRelease(tag) {
 	return JSON.parse(result.stdout);
 }
 
-function extensionReleaseVersions({ stable = false } = {}) {
+function releaseVersions(product, { stable = false } = {}) {
 	const flags = stable ? ['--exclude-drafts', '--exclude-pre-releases'] : [];
 	return JSON.parse(gh(['release', 'list', '--repo', repository, '--limit', '200', '--json', 'tagName', ...flags]))
-		.map(r => /^extension\/(\d+\.\d+\.\d+)$/.exec(r.tagName)?.[1]).filter(Boolean);
+		.flatMap(({ tagName }) => {
+			const names = /^(extension|framework)\/(\d+\.\d+\.\d+)$/.exec(tagName);
+			return names?.[1] === product ? [names[2]] : [];
+		});
 }
 
-function frameworkFilesFor(version) {
-	return compareVersions(version, '0.1.6') < 0 ? [] : [...nativeTargets.map(frameworkArchive), ...frameworkInstallers, frameworkVersionFile];
+function frameworkFilesFor(release) {
+	return release.standalone ? [...nativeTargets.map(frameworkArchive), ...frameworkInstallers, frameworkVersionFile] : [];
 }
 
-export function requiredReleaseFiles(version) {
-	return [...targetsFor(version).map(target => fileFor(version, target)), ...frameworkFilesFor(version), SUMS];
+function releaseFiles(release) {
+	const { product, version } = release;
+	const editor = product === 'extension' ? targetsFor(version).map(target => ({ target, file: fileFor(version, target) })) : [];
+	return [...editor, ...frameworkFilesFor(release).map(file => ({ file }))];
+}
+
+export function requiredReleaseFiles(release) {
+	return [...releaseFiles(release).map(asset => asset.file), SUMS];
 }
 
 function requireReleaseAssets(release, expected, { allowMissing = false } = {}) {
@@ -146,22 +155,20 @@ function requireReleaseAssets(release, expected, { allowMissing = false } = {}) 
 	assert.deepStrictEqual(present, expectedNow.sort(), `${release.tagName} has missing, unexpected or duplicate attached files`);
 }
 
-export function candidateNeedsBuild(version, release) {
-	const present = new Set(release?.assets.map(asset => asset.name));
+export function candidateNeedsBuild(spec, existing) {
+	const present = new Set(existing?.assets.map(asset => asset.name));
 	if (!present.size) {
-		assert.ok(!release || release.isDraft || release.isPrerelease, `extension/${version} is already a stable Release`);
+		assert.ok(!existing || existing.isDraft || existing.isPrerelease, `${spec.tag} is already a stable Release`);
 		return true;
 	}
-	assert.ok(requiredReleaseFiles(version).every(file => present.has(file)),
-		`extension/${version} has an incomplete asset upload. Re-run the original failed GitHub Pre-release job to reuse its signed artifacts.`);
+	assert.ok(requiredReleaseFiles(spec).every(file => present.has(file)),
+		`${spec.tag} has an incomplete asset upload. Re-run the original failed GitHub Pre-release job to reuse its signed artifacts.`);
 	return false;
 }
 
 /** Stages the requested Release assets and checks each against SHA256SUMS and any VSIX manifests. */
-function stageRelease(tag, version, dir, frameworkFiles = [], { archiveDir, manifestDigest } = {}) {
+function stageRelease({ tag, version, declaredFramework }, dir, files, { archiveDir, manifestDigest } = {}) {
 	fs.mkdirSync(dir, { recursive: true });
-	const files = targetsFor(version).map(target => ({ target, file: fileFor(version, target) }));
-	files.push(...frameworkFiles.map(file => ({ file })));
 	const names = [SUMS, ...files.map(asset => asset.file)];
 	if (archiveDir) {
 		for (const file of names) {
@@ -183,7 +190,7 @@ function stageRelease(tag, version, dir, frameworkFiles = [], { archiveDir, mani
 		const local = path.join(dir, file);
 		assert.ok(fs.existsSync(local), `${tag} has no ${file}`);
 		assert.equal(sha256(fs.readFileSync(local)), sums.get(file), `${file} on ${tag} differs from ${SUMS}`);
-		if (target) verifyVsix(version, target, local);
+		if (target) verifyVsix(version, target, local, declaredFramework);
 		return { target, file, path: local, sha256: sums.get(file) };
 	});
 }
@@ -193,8 +200,9 @@ function stageRelease(tag, version, dir, frameworkFiles = [], { archiveDir, mani
  * has: a file of the same name with other bytes stops the release, and only missing files are added. The Release is then
  * downloaded again and checked file by file.
  */
-export function publishGithubRelease({ tag, version, commit, artifacts, framework = [], notes, latest, prerelease = false, work }) {
-	const assets = [...artifacts, ...framework];
+export function publishGithubRelease({ releaseSpec, assets, notes, latest, prerelease = false, work }) {
+	const { tag, version, product } = releaseSpec;
+	const display = product === 'framework' ? 'Framework' : 'Extension';
 	const stage = fs.mkdtempSync(path.join(work, `${version}-`));
 	fs.writeFileSync(path.join(stage, SUMS), checksumsText(assets));
 	const files = [...assets.map(a => a.path), path.join(stage, SUMS)];
@@ -204,7 +212,7 @@ export function publishGithubRelease({ tag, version, commit, artifacts, framewor
 		const notesFile = path.join(stage, 'notes.md');
 		fs.writeFileSync(notesFile, notes);
 		const flags = prerelease ? ['--draft', '--prerelease', '--latest=false'] : [`--latest=${latest}`];
-		gh(['release', 'create', tag, '--repo', repository, '--verify-tag', '--title', `Facade Code Extension ${version}`,
+		gh(['release', 'create', tag, '--repo', repository, '--verify-tag', '--title', `Facade Code ${display} ${version}`,
 			'--notes-file', notesFile, ...flags, ...files]);
 		console.log(`${tag}: Release created with ${assets.length} files and ${SUMS}.`);
 	} else {
@@ -224,7 +232,7 @@ export function publishGithubRelease({ tag, version, commit, artifacts, framewor
 		console.log(`${tag}: Release already there; ${missing.length} missing file(s) added, the rest match byte for byte.`);
 	}
 	const verify = fs.mkdtempSync(path.join(work, `${version}-check-`));
-	const checked = stageRelease(tag, version, verify, framework.map(asset => asset.file));
+	const checked = stageRelease(releaseSpec, verify, assets);
 	assert.deepEqual(checked.map(a => [a.file, a.sha256]), assets.map(a => [a.file, a.sha256]), `${tag} differs from the released files`);
 	assert.equal(sha256(fs.readFileSync(path.join(verify, SUMS))), sha256(fs.readFileSync(path.join(stage, SUMS))),
 		`${tag} serves a different ${SUMS}`);
@@ -246,12 +254,29 @@ function resolveCommit(ref) {
 	return execFileSync('git', ['rev-parse', `${ref}^{commit}`], { cwd: root, encoding: 'utf8' }).trim();
 }
 
-function taggedSource(tag, version) {
+function taggedRelease(tag) {
+	const version = versionOfTag(tag);
+	const product = tag.split('/')[0];
 	const revision = resolveCommit('refs/tags/' + tag);
 	const tree = execFileSync('git', ['rev-parse', `${revision}^{tree}`], { cwd: root, encoding: 'utf8' }).trim();
+	const release = { tag, product, version, revision, tree };
+	if (product === 'framework') {
+		const workspace = workspaceVersion(releaseSource(revision, 'framework/Cargo.toml').toString('utf8'));
+		assert.equal(workspace, version, `${tag} is not the tagged Framework version ${workspace}`);
+		return { ...release, standalone: true, frameworkVersion: version };
+	}
 	const manifest = JSON.parse(releaseSource(revision, 'extension/package.json'));
-	assert.equal(manifest.version, version, `${tag} is not the tagged extension version ${manifest.version}`);
-	return { revision, tree };
+	if (Object.hasOwn(manifest, 'facadeFrameworkVersion')) {
+		assert.equal(manifest.version, version, `${tag} is not the tagged extension version ${manifest.version}`);
+		const declaredFramework = declaredFrameworkVersion(manifest);
+		const workspace = workspaceVersion(releaseSource(revision, 'framework/Cargo.toml').toString('utf8'));
+		assert.equal(workspace, declaredFramework, `${tag} declares Framework ${declaredFramework}, its source contains ${workspace}`);
+		return { ...release, declaredFramework, frameworkVersion: declaredFramework };
+	}
+	// The pre-split 0.1.6 candidate included the standalone files in the Extension release.
+	const standalone = version === '0.1.6';
+	if (standalone) assert.equal(manifest.version, version, `${tag} is not the tagged extension version ${manifest.version}`);
+	return { ...release, standalone, frameworkVersion: standalone ? version : undefined };
 }
 
 function releaseSource(commit, file) {
@@ -269,7 +294,8 @@ async function backfill(work) {
 	const catalog = validateCatalog(JSON.parse(fs.readFileSync(path.join(root, 'archive/catalog.json'), 'utf8')));
 	const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
 	const releases = [...catalog.releases].sort((a, b) => compareVersions(a.version, b.version));
-	const newest = [...releases.map(r => r.version), ...extensionReleaseVersions()].sort(compareVersions).at(-1);
+	const newest = [...releases.map(r => r.version), ...releaseVersions('extension')].sort(compareVersions).at(-1);
+	const hasFramework = releaseVersions('framework', { stable: true }).length !== 0;
 	for (const release of releases) {
 		const tag = `extension/${release.version}`;
 		const commit = resolveCommit(release.sourceRevision);
@@ -289,48 +315,57 @@ async function backfill(work) {
 		const notes = `${releaseNotes(changelog, release.version)}\n\n---\n\nThe original VSIX files as first published to VS Code ` +
 			`Marketplace and Open VSX, byte for byte. Source: ${commit}. Their SHA-256 values are in ${SUMS} and ` +
 			`[extension/archive/catalog.json](https://github.com/${repository}/blob/main/extension/archive/catalog.json).\n`;
-		publishGithubRelease({ tag, version: release.version, commit, artifacts, notes, latest: release.version === newest, work });
+		publishGithubRelease({ releaseSpec: { tag, product: 'extension', version: release.version },
+			assets: artifacts, notes, latest: !hasFramework && release.version === newest, work });
 	}
 }
 
-function nativeReleaseAssets(inputDir, version, build, packages) {
+function nativeReleaseAssets(inputDir, { product, version }, build, packages) {
 	for (const record of packages) {
 		assert.equal(record.build, build, record.target + ' native package BUILD differs from the tagged source');
 	}
 	const packaged = (record, folder, file, target) => {
 		const relative = folder + '/' + file;
-		return { target, file, path: path.join(inputDir, 'extension-' + record.target, relative), sha256: record.files[relative].sha256 };
+		return { target, file, path: path.join(inputDir, product + '-' + record.target, relative), sha256: record.files[relative].sha256 };
 	};
-	const artifacts = packages.map(record => packaged(record, 'vsix', fileFor(version, record.target), record.target));
-	const linux = packages.find(record => record.target === 'linux-x64');
-	artifacts.push(packaged(linux, 'vsix', fileFor(version, 'universal'), 'universal'));
+	const artifacts = [];
+	if (product === 'extension') {
+		artifacts.push(...packages.map(record => packaged(record, 'vsix', fileFor(version, record.target), record.target)));
+		const linux = packages.find(record => record.target === 'linux-x64');
+		artifacts.push(packaged(linux, 'vsix', fileFor(version, 'universal'), 'universal'));
+	}
 	const archives = packages.map(record => packaged(record, 'framework', frameworkArchive(record.target)));
 	return { artifacts, archives };
 }
 
+function taggedBuild({ product, frameworkVersion, declaredFramework, revision }) {
+	return sourceBuild(frameworkVersion, revision, { legacy: product === 'extension' && !declaredFramework });
+}
+
 async function releaseRun(tag, inputDir, work, packageAttempt = process.env.GITHUB_RUN_ATTEMPT) {
-	const version = versionOfTag(tag);
-	assert.ok(frameworkFilesFor(version).length, `${tag} uses the historical archive catalog`);
-	const source = { ...taggedSource(tag, version), run: process.env.GITHUB_RUN_ID, attempt: packageAttempt };
-	const build = sourceBuild(version, source.revision);
-	const packages = verifyNativePackages(inputDir, version, source, { requireSigning: true });
-	const { artifacts, archives } = nativeReleaseAssets(inputDir, version, build, packages);
-	const framework = [...archives, ...taggedInstallers(build, work, source.revision)];
+	const release = taggedRelease(tag);
+	const { product, version, standalone, revision, tree, declaredFramework, frameworkVersion } = release;
+	assert.ok(frameworkVersion, `${tag} uses the historical archive catalog`);
+	const source = { revision, tree, run: process.env.GITHUB_RUN_ID, attempt: packageAttempt };
+	const build = taggedBuild(release);
+	const packages = verifyNativePackages(inputDir, version, source, { product, frameworkVersion: declaredFramework, requireSigning: true });
+	const { artifacts, archives } = nativeReleaseAssets(inputDir, release, build, packages);
+	const assets = standalone ? [...artifacts, ...archives, ...taggedInstallers(build, work, revision)] : artifacts;
 	const candidate = {
 		schemaVersion: 1,
 		tag,
 		source,
-		assets: candidateAssets([...artifacts, ...framework]),
+		assets: candidateAssets(assets),
 		windowsSignatures: Object.fromEntries(packages.filter(record => record.signing).map(record => [record.target, record.signing])),
 	};
 	const record = path.join(work, candidateFile);
 	const recordBytes = JSON.stringify(candidate, null, 2) + '\n';
 	fs.writeFileSync(record, recordBytes);
-	framework.push({ file: candidateFile, path: record, sha256: sha256(recordBytes) });
+	assets.push({ file: candidateFile, path: record, sha256: sha256(recordBytes) });
 	const commit = source.revision;
 	const runUrl = `https://github.com/${repository}/actions/runs/${source.run}/attempts/${source.attempt}`;
 	const downloads = `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}`;
-	const install = [
+	const install = standalone ? [
 		'### Install the Shell by version',
 		'',
 		'macOS, Linux and WSL',
@@ -346,31 +381,38 @@ async function releaseRun(tag, inputDir, work, packageAttempt = process.env.GITH
 		`& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray()))) -Version ${version} -ExpectedBuild ${build}`,
 		'```',
 		'',
-	].join('\n');
-	const notes = `${releaseNotes(releaseSource(commit, 'extension/CHANGELOG.md').toString(), version)}\n\n---\n\n` +
+	].join('\n') : `This Extension release includes Framework build \`${build}\`.\n`;
+	const heading = product === 'extension'
+		? releaseNotes(releaseSource(commit, 'extension/CHANGELOG.md').toString(), version)
+		: `Facade Code Framework ${version} includes the Shell and its MCP relay.`;
+	const notes = `${heading}\n\n---\n\n` +
 		`Built and tested on native runners for every platform by ${runUrl}, from ${commit}. ` +
 		`Source, targets and Windows signing evidence are in ${candidateFile}. SHA-256 values for all assets are in ${SUMS}.\n\n${install}`;
-	publishGithubRelease({ tag, version, commit, artifacts, framework, notes, latest: false, prerelease: true, work });
+	publishGithubRelease({ releaseSpec: release, assets, notes, latest: false, prerelease: true, work });
 }
 
-function verifyCandidate(tag, version, build, assets, candidate) {
+function verifyCandidate(release, build, assets, candidate) {
+	const { tag, product, version, standalone, revision, tree } = release;
 	assert.equal(candidate?.schemaVersion, 1, 'Unsupported release candidate record');
 	assert.equal(candidate.tag, tag, 'Release candidate record names another version');
 	validateSource(candidate.source ?? {});
-	const { revision, tree } = taggedSource(tag, version);
 	assert.ok(candidate.source.revision === revision && candidate.source.tree === tree, `${tag} has a stale candidate source`);
+	assert.equal(build, taggedBuild(release), `${tag} BUILD marker differs from the tag commit`);
 	const recorded = assets.filter(asset => asset.file !== candidateFile);
 	assert.deepStrictEqual(candidate.assets, candidateAssets(recorded), `${tag} files differ from the accepted candidate record`);
 	const byName = new Map(recorded.map(asset => [asset.file, asset]));
-	for (const file of frameworkInstallers) {
-		assert.equal(byName.get(file).sha256, sha256(releaseSource(revision, 'framework/' + file)),
-			`${file} differs from the tagged source`);
+	if (standalone) {
+		for (const file of frameworkInstallers) {
+			assert.equal(byName.get(file).sha256, sha256(releaseSource(revision, 'framework/' + file)),
+				`${file} differs from the tagged source`);
+		}
 	}
 	const windowsSignatures = {};
 	for (const target of nativeTargets) {
-		const archive = byName.get(frameworkArchive(target));
-		const vsix = byName.get(fileFor(version, target));
-		const { programs } = verifyArchivePrograms(archive.path, vsix.path, target, build);
+		const vsix = product === 'extension' ? byName.get(fileFor(version, target)).path : undefined;
+		const programs = standalone
+			? verifyArchivePrograms(byName.get(frameworkArchive(target)).path, vsix, target, build).programs
+			: verifyVsixPrograms(vsix, target, build);
 		if (target.startsWith('win32-')) windowsSignatures[target] = signingRecord(programs);
 	}
 	assert.deepStrictEqual(candidate.windowsSignatures, windowsSignatures, `${tag} signing evidence differs from the packaged programs`);
@@ -378,43 +420,46 @@ function verifyCandidate(tag, version, build, assets, candidate) {
 
 export function verifyReleaseBuild(tag, marker) {
 	const version = versionOfTag(tag);
+	const split = tag.startsWith('framework/');
 	const build = marker.trimEnd();
 	const parsed = parseFrameworkBuild(build);
-	assert.ok(parsed?.version === version && marker === build + '\n', `${tag} has an invalid BUILD marker`);
-	if (parsed.revision) {
-		assert.equal(build, sourceBuild(version, resolveCommit('refs/tags/' + tag)), `${tag} BUILD marker differs from the tag commit`);
+	assert.ok(parsed?.version === version && marker === build + '\n' && parsed.framework === split && (!split || parsed.time),
+		`${tag} has an invalid BUILD marker`);
+	if (parsed.time) {
+		assert.equal(build, sourceBuild(version, resolveCommit('refs/tags/' + tag), { legacy: !split }), `${tag} BUILD marker differs from the tag commit`);
 	}
 	return build;
 }
 
 function verifyRelease(tag, work, { prepare = false, requireCandidate = false, archiveDir, manifestDigest } = {}) {
-	const version = versionOfTag(tag);
+	const spec = taggedRelease(tag);
+	const { version, product, standalone, frameworkVersion, declaredFramework } = spec;
 	const release = archiveDir
 		? { tagName: tag, assets: fs.readdirSync(archiveDir).map(name => ({ name })) }
 		: existingRelease(tag);
 	assert.ok(release, `${tag} has no GitHub Release. Prepare a candidate first.`);
 	assert.equal(release.tagName, tag, 'GitHub returned another Release');
 	assert.ok(prepare || !release.isDraft, `${tag} is still a draft. Prepare a Pre-release first.`);
-	const frameworkFiles = frameworkFilesFor(version);
-	const standalone = frameworkFiles.length !== 0;
+	const files = releaseFiles(spec);
 	const hasCandidate = release.assets.some(asset => asset.name === candidateFile);
-	if (requireCandidate || (prepare && (release.isDraft || release.isPrerelease))) {
+	if (requireCandidate || product === 'framework' || declaredFramework || (prepare && (release.isDraft || release.isPrerelease))) {
 		assert.ok(hasCandidate, `${tag} is missing its accepted candidate record ${candidateFile}`);
 	}
 	if (hasCandidate) {
-		assert.ok(standalone, `${tag} has an unexpected standalone candidate record`);
-		frameworkFiles.push(candidateFile);
-		requireReleaseAssets(release, [...requiredReleaseFiles(version), candidateFile]);
+		assert.ok(frameworkVersion, `${tag} has an unexpected candidate record`);
+		files.push({ file: candidateFile });
+		requireReleaseAssets(release, [...requiredReleaseFiles(spec), candidateFile]);
 	}
-	const assets = stageRelease(tag, version, work, frameworkFiles, { archiveDir, manifestDigest });
-	const build = standalone ? verifyReleaseBuild(tag, fs.readFileSync(path.join(work, frameworkVersionFile), 'utf8')) : undefined;
+	const assets = stageRelease(spec, work, files, { archiveDir, manifestDigest });
+	const build = standalone ? verifyReleaseBuild(tag, fs.readFileSync(path.join(work, frameworkVersionFile), 'utf8'))
+		: frameworkVersion && taggedBuild(spec);
 	const sums = path.join(work, SUMS);
 	let candidate;
 	if (hasCandidate) {
 		const digests = parseChecksums(fs.readFileSync(sums, 'utf8'));
 		assert.deepStrictEqual([...digests.keys()].sort(), assets.map(asset => asset.file).sort(), `${tag} has an unexpected ${SUMS} file set`);
 		candidate = JSON.parse(fs.readFileSync(path.join(work, candidateFile), 'utf8'));
-		verifyCandidate(tag, version, build, assets, candidate);
+		verifyCandidate(spec, build, assets, candidate);
 	} else if (build && build !== version) {
 		for (const target of nativeTargets) {
 			const vsix = assets.find(asset => asset.target === target);
@@ -425,7 +470,7 @@ function verifyRelease(tag, work, { prepare = false, requireCandidate = false, a
 	assets.push({ file: SUMS, path: sums, sha256: sha256(fs.readFileSync(sums)) });
 	if (prepare && release.isDraft) publishCandidateDraft(tag);
 	if (!manifestDigest) console.log(`${tag}: verified ${assets.length} Release files.`);
-	return { version, build, assets, candidate };
+	return { spec, build, assets, candidate };
 }
 
 function verifyRun(args, work) {
@@ -434,25 +479,35 @@ function verifyRun(args, work) {
 		'evidence-dir': { type: 'string' }, 'evidence-digest': { type: 'string' },
 	} });
 	const { tag, prepare, 'release-dir': archiveDir, 'evidence-dir': evidenceDir, 'evidence-digest': evidenceDigest } = values;
-	if (archiveDir === undefined && evidenceDir === undefined && evidenceDigest === undefined) {
-		verifyRelease(tag, work, { prepare });
+	assert.ok(archiveDir === undefined || archiveDir, 'Supply the archived release directory');
+	if (evidenceDir === undefined && evidenceDigest === undefined) {
+		assert.ok(!(archiveDir && prepare), 'An archived release is read-only');
+		verifyRelease(tag, work, { prepare, archiveDir });
 		return;
 	}
 	assert.ok(!prepare, 'Native evidence replay cannot prepare a draft');
 	assert.ok(evidenceDir, 'Supply the native test evidence directory');
-	assert.ok(archiveDir === undefined || archiveDir, 'Supply the archived release directory');
 	const evidence = readNativeTestEvidence(evidenceDir, evidenceDigest);
-	const { version, build, assets, candidate } = verifyRelease(tag, work, {
+	const { spec, build, assets, candidate } = verifyRelease(tag, work, {
 		archiveDir, manifestDigest: evidence.manifestSha256, requireCandidate: true,
 	});
-	const targets = verifyNativeTestEvidence(evidenceDir, evidence, tag, version, build, candidate.source, assets);
+	assert.equal(spec.product, 'extension', 'Editor native evidence requires an Extension tag');
+	assert.ok(Array.isArray(evidence.targets), 'Missing native test targets');
+	// Combined historical releases already carry the installer inputs for the native replay.
+	let targets = spec.standalone ? verifyNativeTestEvidence(evidenceDir, evidence, tag, spec.version, build, candidate.source, assets) : undefined;
 	const inputDir = path.join(evidenceDir, 'packages');
-	const evidenceDigests = new Map(targets.map(({ target, packageEvidenceSha256 }) => [target, packageEvidenceSha256]));
-	const packages = verifyNativePackages(inputDir, version, candidate.source, { requireSigning: true, evidenceDigests });
-	const { artifacts, archives } = nativeReleaseAssets(inputDir, version, build, packages);
+	const evidenceDigests = new Map((targets ?? evidence.targets).map(({ target, packageEvidenceSha256 }) => [target, packageEvidenceSha256]));
+	const packages = verifyNativePackages(inputDir, spec.version, candidate.source, {
+		frameworkVersion: spec.declaredFramework, requireSigning: true, evidenceDigests,
+	});
+	const { artifacts, archives } = nativeReleaseAssets(inputDir, spec, build, packages);
 	const releaseDigests = new Map(assets.map(asset => [asset.file, asset.sha256]));
-	for (const { file, sha256 } of [...artifacts, ...archives]) {
+	for (const { file, sha256 } of [...artifacts, ...(spec.standalone ? archives : [])]) {
 		assert.equal(sha256, releaseDigests.get(file), `${file} differs from the retained native package`);
+	}
+	if (!targets) {
+		const tested = [...assets, ...archives, ...taggedInstallers(build, work, spec.revision)];
+		targets = verifyNativeTestEvidence(evidenceDir, evidence, tag, spec.version, build, candidate.source, tested);
 	}
 	console.log(JSON.stringify({
 		schemaVersion: 1,
@@ -468,28 +523,27 @@ function verifyRun(args, work) {
 	}));
 }
 
-async function checkPromotion(version, build) {
-	const newest = extensionReleaseVersions({ stable: true }).sort(compareVersions).at(-1);
-	assert.ok(!newest || compareVersions(version, newest) >= 0, `Stable Facade Code Extension is already at ${newest}`);
+async function checkPromotion({ product, version, standalone }, build) {
+	const newest = releaseVersions(product, { stable: true }).sort(compareVersions).at(-1);
+	const productName = product === 'framework' ? 'Facade Code Framework' : 'Facade Code Extension';
+	assert.ok(!newest || compareVersions(version, newest) >= 0, `Stable ${productName} is already at ${newest}`);
+	if (!standalone) return;
 	const response = await fetch(`https://facadecode.com/${frameworkVersionFile}`, {
 		redirect: 'error', signal: AbortSignal.timeout(60_000),
 	});
 	if (response.status === 404) return;
 	assert.ok(response.ok, `The website's stable marker returned HTTP ${response.status}`);
 	const mirrored = (await response.text()).trim();
-	const current = parseFrameworkBuild(mirrored);
-	assert.ok(current, 'The website has an invalid stable BUILD');
-	const versionOrder = compareVersions(version, current.version);
-	const buildTime = BigInt(parseFrameworkBuild(build).time ?? -1);
-	assert.ok(versionOrder > 0 || (versionOrder === 0 && buildTime >= BigInt(current.time ?? -1)),
+	assert.ok(parseFrameworkBuild(mirrored), 'The website has an invalid stable BUILD');
+	assert.ok(compareFrameworkBuilds(build, mirrored) >= 0,
 		`The website is already at Facade Code Framework ${mirrored}`);
 	return mirrored;
 }
 
 async function mirrorRun(tag, work) {
-	const { version, build, assets } = verifyRelease(tag, work, { requireCandidate: true });
-	await checkPromotion(version, build);
-	await publishMirror(version, assets, false);
+	const { spec, build, assets } = verifyRelease(tag, work, { requireCandidate: true });
+	await checkPromotion(spec, build);
+	await publishMirror(spec.version, assets, false, { product: spec.standalone ? 'framework' : 'extension' });
 	const digest = assets.find(asset => asset.file === SUMS).sha256;
 	if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `manifest=${digest}\n`);
 }
@@ -500,16 +554,22 @@ function requireMirroredManifest(actual, expected) {
 }
 
 async function promoteRun(tag, work, manifest, resume) {
-	const { version, build, assets } = verifyRelease(tag, work, { requireCandidate: true });
+	const { spec, build, assets } = verifyRelease(tag, work, { requireCandidate: true });
+	const { version, product, standalone } = spec;
 	requireMirroredManifest(assets.find(asset => asset.file === SUMS).sha256, manifest);
-	const stable = await checkPromotion(version, build);
+	const stable = await checkPromotion(spec, build);
+	if (!standalone) {
+		await publishMirror(version, assets, true, { product: 'extension' });
+		gh(['release', 'edit', tag, '--repo', repository, '--prerelease=false', '--latest=false']);
+		return;
+	}
 	await publishMirror(version, assets, true, { resume: resume || stable === build });
 	gh(['release', 'edit', tag, '--repo', repository, '--prerelease=false', '--latest']);
 	assert.equal(JSON.parse(gh(['api', `repos/${repository}/releases/latest`])).tag_name, tag,
 		`GitHub Latest did not switch to ${tag}`);
-	const versions = extensionReleaseVersions({ stable: true })
-		.filter(candidate => frameworkFilesFor(candidate).length).sort((left, right) => compareVersions(right, left));
-	await pruneMirror(version, versions);
+	const versions = releaseVersions(product, { stable: true })
+		.filter(candidate => product === 'framework' || candidate === version).sort((left, right) => compareVersions(right, left));
+	await pruneMirror(version, versions, { product: product === 'framework' ? 'framework' : undefined });
 }
 
 async function marketplaceVersions() {
@@ -544,7 +604,8 @@ async function openVsxFile(version, artifact) {
 export const storeOrder = artifacts => [...artifacts].sort((a, b) => (b.target === 'universal') - (a.target === 'universal'));
 
 async function stores(tag, work, manifest) {
-	const { version, assets } = verifyRelease(tag, work, { requireCandidate: true });
+	assert.ok(tag?.startsWith('extension/'), 'Only an Extension release is published to the editor stores');
+	const { spec: { version }, assets } = verifyRelease(tag, work, { requireCandidate: true });
 	const artifacts = storeOrder(assets.filter(asset => asset.target));
 	requireMirroredManifest(assets.find(asset => asset.file === SUMS).sha256, manifest);
 	console.log(`${tag}: ${artifacts.length} VSIX files downloaded from the Release and checked against ${SUMS}.`);
@@ -588,10 +649,18 @@ async function stores(tag, work, manifest) {
 	if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${tag}: Marketplace and Open VSX serve the Release's ${artifacts.length} VSIX files byte for byte.\n`);
 }
 
-/** One version for the extension, its window component and framework's workspace: the manifests, the lock file of each. */
-export function raiseVersion(version) {
-	assert.match(version ?? '', /^\d+\.\d+\.\d+$/, `Expected a version <major.minor.patch>, not ${version}`);
+/** Change only one product's version and lockfile. */
+export function raiseVersion(tag) {
+	const version = versionOfTag(tag);
 	const rewrite = (file, change) => fs.writeFileSync(file, change(fs.readFileSync(file, 'utf8')));
+	if (tag.startsWith('framework/')) {
+		rewrite(path.join(FRAMEWORK, 'Cargo.toml'), text => withWorkspaceVersion(text, version));
+		// The lock names the workspace crates by version.
+		const result = run('cargo', ['update', '--workspace', '--offline'], { cwd: FRAMEWORK, stdio: 'inherit' });
+		assert.equal(result.status, 0, 'cargo could not update framework\'s Cargo.lock');
+		console.log(`Framework version ${version}: Cargo.toml and Cargo.lock.`);
+		return;
+	}
 	const manifest = file => rewrite(file, text => text.replace(/^(\t"version": ")[^"]+/m, `$1${version}`));
 	manifest(path.join(root, 'package.json'));
 	manifest(path.join(root, 'window', 'package.json'));
@@ -600,11 +669,7 @@ export function raiseVersion(version) {
 		lock.version = lock.packages[''].version = version;
 		return `${JSON.stringify(lock, undefined, '\t')}\n`;
 	});
-	rewrite(path.join(FRAMEWORK, 'Cargo.toml'), text => withWorkspaceVersion(text, version));
-	// Cargo.lock names each of framework's crates by it; no registry is asked
-	const result = run('cargo', ['update', '--workspace', '--offline'], { cwd: FRAMEWORK, stdio: 'inherit' });
-	assert.equal(result.status, 0, 'cargo could not update framework\'s Cargo.lock');
-	console.log(`Version ${version}: extension, window component, framework. CHANGELOG.md needs its ## ${version} section.`);
+	console.log(`Extension version ${version}: workspace and window manifests. CHANGELOG.md needs its ## ${version} section.`);
 }
 
 async function main() {
@@ -618,14 +683,14 @@ async function main() {
 		}
 		else if (command === 'build-needed') {
 			const tag = option('--tag');
-			console.log(candidateNeedsBuild(versionOfTag(tag), existingRelease(tag)));
+			console.log(candidateNeedsBuild(taggedRelease(tag), existingRelease(tag)));
 		}
 		else if (command === 'verify') verifyRun(args, work);
 		else if (command === 'mirror') await mirrorRun(option('--tag'), work);
 		else if (command === 'promote') await promoteRun(option('--tag'), work, option('--manifest-digest'), args.includes('--resume'));
 		else if (command === 'stores') await stores(option('--tag'), work, option('--manifest-digest'));
 		else if (command === 'version') raiseVersion(args[0]);
-		else throw new Error('Usage: release.mjs <github|build-needed|verify|mirror|stores|promote> --tag extension/<v> | github --backfill | version <v>');
+		else throw new Error('Usage: release.mjs <github|build-needed|verify|mirror|stores|promote> --tag <product>/<v> | github --backfill | version <product>/<v>');
 	} finally {
 		fs.rmSync(work, { recursive: true, force: true });
 	}

@@ -27,17 +27,26 @@ function r2Request({
 
 /** Stage verified Release assets or verify the website as it switches or resumes stable. */
 export async function publishMirror(version, assets, latest, options) {
+	const product = options?.product ?? 'framework';
+	assert.ok(product === 'framework' || product === 'extension', 'Unknown mirror product ' + product);
+	assert.match(version, /^\d+\.\d+\.\d+$/, 'Invalid mirror version');
+	let prefix = `releases/extension/${version}`;
 	const request = options?.request ?? fetch;
 	const r2 = r2Request(options);
-	const stableFiles = [...frameworkInstallers, frameworkVersionFile];
 	const expected = new Map(assets.map(asset => [asset.file, asset.sha256]));
-	assert.ok(stableFiles.every(file => expected.has(file)), 'The Release is missing a standalone installer or version marker');
-	const markerBytes = readFileSync(assets.find(asset => asset.file === frameworkVersionFile).path);
-	const marker = markerBytes.toString('utf8');
-	const build = marker.trimEnd();
-	assert.ok(parseFrameworkBuild(build)?.version === version && marker === build + '\n', 'The Release BUILD marker names another version');
-	const markerDigest = expected.get(frameworkVersionFile);
-	assert.equal(sha256(markerBytes), markerDigest, 'The stable marker differs from the GitHub Release');
+	let markerBytes, markerDigest;
+	if (product === 'framework') {
+		const stableFiles = [...frameworkInstallers, frameworkVersionFile];
+		assert.ok(stableFiles.every(file => expected.has(file)), 'The Release is missing a standalone installer or version marker');
+		markerBytes = readFileSync(assets.find(asset => asset.file === frameworkVersionFile).path);
+		const marker = markerBytes.toString('utf8');
+		const build = marker.trimEnd();
+		const parsed = parseFrameworkBuild(build);
+		assert.ok(parsed?.version === version && marker === build + '\n', 'The Release BUILD marker names another version');
+		prefix = `releases/${parsed.framework ? 'framework/' : ''}${version}`;
+		markerDigest = expected.get(frameworkVersionFile);
+		assert.equal(sha256(markerBytes), markerDigest, 'The stable marker differs from the GitHub Release');
+	}
 
 	async function check(key, digest) {
 		const result = await request(`${website}/${key}`, { redirect: 'error', signal: AbortSignal.timeout(60_000) });
@@ -58,7 +67,7 @@ export async function publishMirror(version, assets, latest, options) {
 	}
 
 	for (const asset of assets) {
-		const key = `releases/${version}/${asset.file}`;
+		const key = `${prefix}/${asset.file}`;
 		if (await check(key, asset.sha256)) continue;
 		assert.ok(!latest, `${key} is missing from the staged mirror`);
 		const bytes = readFileSync(asset.path);
@@ -67,7 +76,7 @@ export async function publishMirror(version, assets, latest, options) {
 		assert.ok(await check(key, asset.sha256), `${key} is missing after upload`);
 	}
 
-	if (latest) {
+	if (latest && product === 'framework') {
 		const resume = options?.resume;
 		if (!resume) await put(frameworkVersionFile, markerBytes);
 		try {
@@ -81,7 +90,8 @@ export async function publishMirror(version, assets, latest, options) {
 			throw new Error(`The website accepted the stable marker write for Facade Code Framework ${version}. Stable read-back failed. ${error.message}`, { cause: error });
 		}
 	}
-	console.log(`Verified ${assets.length} files for the Facade Code Framework and Facade Code Extension release ${version} at ${website}`);
+	const productName = product === 'framework' ? 'Facade Code Framework' : 'Facade Code Extension';
+	console.log(`Verified ${assets.length} files for ${productName} ${version} at ${website}`);
 }
 
 /** Remove only old formal releases from the mirror, after the new stable version is verified. */
@@ -92,14 +102,16 @@ export async function pruneMirror(current, stableVersions, options) {
 
 	const r2 = r2Request(options);
 	const keys = [];
-	const query = new URLSearchParams({ prefix: 'releases/', per_page: '1000' });
+	const prefix = options?.product === 'framework' ? 'releases/framework/' : 'releases/';
+	const query = new URLSearchParams({ prefix, per_page: '1000' });
+	const versioned = /^(\d+\.\d+\.\d+)\/[a-zA-Z0-9][a-zA-Z0-9.-]*$/;
 	for (;;) {
 		const response = await r2('?' + query);
 		assert.ok(response.ok, `Cloudflare list returned HTTP ${response.status}`);
 		const page = await response.json();
 		assert.ok(page.success && Array.isArray(page.result), 'Cloudflare did not list the release files');
 		for (const object of page.result) {
-			const version = /^releases\/([0-9]+\.[0-9]+\.[0-9]+)\/[a-zA-Z0-9][a-zA-Z0-9.-]*$/.exec(object.key)?.[1];
+			const version = object.key.startsWith(prefix) ? versioned.exec(object.key.slice(prefix.length))?.[1] : undefined;
 			if (obsoleteVersions.has(version)) keys.push(object.key);
 		}
 		if (!page.result_info?.is_truncated) break;

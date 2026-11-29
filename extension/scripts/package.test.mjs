@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { test } from 'node:test';
-import { checkSources, frameworkTriple, namesDynamicLinker, programProblems, protocolProblems, versionProblems, withWorkspaceVersion, workspaceVersion, zipModes } from './framework.mjs';
+import { checkSources, declaredFrameworkVersion, frameworkTriple, namesDynamicLinker, programProblems, protocolProblems, versionProblems, withWorkspaceVersion, workspaceVersion, zipModes } from './framework.mjs';
 import { binaryTarget, filesOfZip, hostTarget, nativeProblems, packageTarget } from './native.mjs';
 import { packageReadme } from './readme.mjs';
 
@@ -350,7 +350,7 @@ function elfStatic(machine, linked = false) {
 	return bytes;
 }
 
-test('framework\'s version is the extension\'s and the window component\'s, and the protocol copy is framework\'s, or nothing is packaged', () => {
+test('the window matches the Extension version and the Framework matches the declared companion version', () => {
 	const toml = '[workspace]\nmembers = ["a"]\n\n[workspace.package]\nversion = "0.2.0"\nedition = "2024"\n\n[workspace.dependencies]\nversion = "9"\n';
 	assert.equal(workspaceVersion(toml), '0.2.0');
 	assert.equal(workspaceVersion(withWorkspaceVersion(toml, '0.3.1')), '0.3.1');
@@ -359,12 +359,14 @@ test('framework\'s version is the extension\'s and the window component\'s, and 
 	assert.equal(workspaceVersion(crlf), '0.2.0');
 	assert.equal(workspaceVersion(withWorkspaceVersion(crlf, '0.3.1')), '0.3.1');
 	assert.throws(() => workspaceVersion('[package]\nversion = "1.0.0"\n'), /no workspace version/);
-	assert.deepEqual(versionProblems({ extension: '0.2.0', window: '0.2.0', framework: '0.2.0' }), []);
-	assert.match(versionProblems({ extension: '0.2.0', window: '0.2.0', framework: '0.2.1' }).join(), /framework is 0\.2\.1, the extension 0\.2\.0/);
-	assert.match(versionProblems({ extension: '0.2.0', window: '0.1.5', framework: '0.2.0' }).join(), /window is 0\.1\.5/);
+	const matched = { extension: '0.1.6', window: '0.1.6', framework: '0.0.1', declaredFramework: '0.0.1' };
+	assert.deepEqual(versionProblems(matched), []);
+	assert.match(versionProblems({ ...matched, framework: '0.0.2' }).join(), /Framework is 0\.0\.2, the extension declares 0\.0\.1/);
+	assert.match(versionProblems({ ...matched, window: '0.1.5' }).join(), /window is 0\.1\.5/);
+	assert.throws(() => declaredFrameworkVersion({ version: '0.1.6' }), /must declare facadeFrameworkVersion/);
 	assert.deepEqual(protocolProblems(Buffer.from('a'), Buffer.from('a')), []);
 	assert.match(protocolProblems(Buffer.from('a'), Buffer.from('b')).join(), /not a copy of framework\/protocol\/protocol\.ts/);
-	// This checkout: one version, one protocol
+	// This checkout has the declared build and protocol copy.
 	checkSources();
 });
 
@@ -397,9 +399,9 @@ test('a package carries framework\'s programs, executable on Unix, static on Lin
 	}
 });
 
-test('the packaged workspace extension carries framework\'s programs of this host\'s target at the extension\'s version, and the window component none', () => {
+test('the packaged workspace extension carries its declared Framework build for this host', () => {
 	const target = hostTarget();
-	const { name, version } = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
+	const { name, version, facadeFrameworkVersion } = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
 	const file = path.join(root, 'build', 'vsix', `${name}-${target}-${version}.vsix`);
 	const files = filesOfZip(file);
 	assert.deepEqual(programProblems(files, target, zipModes(file)), []);
@@ -411,8 +413,10 @@ test('the packaged workspace extension carries framework\'s programs of this hos
 	assert.equal(revision.status, 0, revision.stderr);
 	assert.match(revision.stdout.trim(), /^\d+\.[0-9a-f]{40}$/);
 	assert.equal(programs.find(each => each.name === 'extension/bin/VERSION').bytes.toString('utf8'),
-		`${version}+${revision.stdout.trim()}\n`);
+		`${facadeFrameworkVersion}+framework.${revision.stdout.trim()}\n`);
 	assert.deepEqual(nativeProblems(files, target), []);
-	assert.equal(workspaceVersion(fs.readFileSync(path.join(root, '..', 'framework', 'Cargo.toml'), 'utf8')), version);
+	const manifest = JSON.parse(files.find(each => each.name === 'extension/package.json').bytes.toString('utf8'));
+	assert.equal(declaredFrameworkVersion(manifest), facadeFrameworkVersion);
+	assert.equal(workspaceVersion(fs.readFileSync(path.join(root, '..', 'framework', 'Cargo.toml'), 'utf8')), facadeFrameworkVersion);
 	assert.ok(!filesOfZip(path.join(root, 'build', 'vsix', `facadecode-window-${version}.vsix`)).some(each => each.name.startsWith('extension/bin/')));
 });
