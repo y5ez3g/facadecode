@@ -237,6 +237,23 @@ fn same_variable(one: &str, other: &str) -> bool {
     }
 }
 
+/// Antigravity checks these options before parsing its other arguments. Its version option
+/// has no value, while --help=... also prints help for a search pattern.
+fn agy_output_options<'a>(
+    rule: &Rule,
+    args: &'a [String],
+) -> impl Iterator<Item = (usize, &'a str)> {
+    let args = if rule.cli == "agy" { args } else { &[] };
+    args.iter().enumerate().filter_map(|(index, arg)| {
+        let option = match arg.as_str() {
+            option @ ("--help" | "-help" | "-h" | "--version" | "-version") => option,
+            arg if arg.starts_with("--help=") => "--help",
+            _ => return None,
+        };
+        Some((index, option))
+    })
+}
+
 impl Entry {
     fn error(&self, reason: Reason, problem: String) -> ErrorBody {
         let mut error = ErrorBody::new(reason, problem);
@@ -456,7 +473,14 @@ impl Entry {
         let mut words = self.choices(model, effort, args);
         words.extend_from_slice(&self.args);
         words.extend_from_slice(args);
-        let [model, effort] = match self.kind.and_then(|kind| kind.rule()) {
+        let rule = self.kind.and_then(|kind| kind.rule());
+        if let Some((_, option)) = rule.and_then(|rule| agy_output_options(rule, &words).next()) {
+            return Err(self.error(
+                Reason::InvalidArgument,
+                format!("Antigravity's {option} exits before a managed session can start. Run Antigravity directly for this output."),
+            ));
+        }
+        let [model, effort] = match rule {
             Some(rule) => {
                 rule.check_managed_options(&words)
                     .map_err(ErrorBody::invalid_argument)?;
@@ -873,6 +897,12 @@ impl Reader<'_> {
             let path = format!("{}.args", self.setting);
             for (index, problem) in rule.arguments.problems_at(&args, &path) {
                 self.say(Some(items[index].at), problem);
+            }
+            for (index, option) in agy_output_options(rule, &args) {
+                self.say(
+                    Some(items[index].at),
+                    format!("{path}[{index}] uses {option}, which exits before a managed session can start"),
+                );
             }
         }
         args
