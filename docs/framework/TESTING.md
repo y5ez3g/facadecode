@@ -144,7 +144,7 @@ failure that depends on a particular host, terminal mode or width.
 
 Compare launch options, settings precedence, distinct relay identities and user-visible diagnostics through the
 entry point the fix changes. Use the [Shell behavior](FEATURES.md#agents) and the
-[MCP contract](../extension/engineering/MCP.md#7-mcp-through-facade-code-framework) for the expected result.
+[MCP contract](../extension/engineering/MCP.md#7-mcp-through-facade-framework) for the expected result.
 
 ## Network coverage
 
@@ -192,7 +192,7 @@ and duration if the run is incomplete.
 ## R6 State × action
 
 Cross Starting, Idle, Working, Waiting for you, Error and Ended with send, manual input, native exit, Ctrl+],
-stop, resume, attach, rename and screen. Exercise all 54 cells on a representative CLI. Reestablish and capture
+stop, resume, attach, rename and screen. For the full matrix, exercise all 54 cells for each of the 12 supported CLIs. Reestablish and capture
 the exact pre-action state for each cell. Check the immediate result, the state after 60 seconds, and zero side
 effects for refusals. Record the reason and installed behavior when a state or action genuinely does not apply.
 
@@ -208,7 +208,7 @@ that CLI's precondition and native action wherever they affect the behavior.
 - **MCP.** Capture initialization instructions and `tools/list` through the installed relay for managed and
   Guest clients. Call each tool with each applicable argument. Check permissions, rejected arguments, delivery,
   waits, authenticated addressing and receipts. Compare the observed schema and behavior with the
-  [published contract](../extension/engineering/MCP.md#7-mcp-through-facade-code-framework).
+  [published contract](../extension/engineering/MCP.md#7-mcp-through-facade-framework).
 - **Docs and packages.** Map each Framework claim and example in [Features](FEATURES.md), the
   [product description](../PRODUCT.md) and the [extension product description](../extension/PRODUCT.md) to an
   observed assertion. Exercise the advertised install, upgrade and compatibility paths with the corresponding
