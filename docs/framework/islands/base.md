@@ -285,7 +285,9 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 - `desktop::{sees_keys, CursorInput}` distinguishes wheel input from arrow keys where the terminal
   encodes both the same way. On macOS it passively observes wheel events and Up/Down key codes for
   the hosting process under the current permissions. A run loop records events in order while
-  Attach waits for terminal bytes. When macOS permits only wheel observation, Base also samples
+  Attach waits for terminal bytes. Terminal.app rounds a continuous wheel's fractional line count away
+  from zero when making cursor keys. Base uses Quartz's 16.16 line field to count those sequences.
+  When macOS permits only wheel observation, Base also samples
   whether either arrow is held. The desktop's arrow state serves Windows and macOS terminals
   where no process observer is available. The desktop path is unavailable on Linux, over SSH,
   outside a desktop session, and in tmux, Screen, Zellij or a VS Code remote terminal.

@@ -1225,6 +1225,67 @@ fn the_wheel_scrolls_while_the_terminal_app_has_the_mouse() {
     assert!(!term.on_alternate_screen());
 }
 
+#[cfg(all(target_os = "macos", debug_assertions))]
+#[test]
+fn terminal_app_fractional_wheel_keeps_every_arrow_in_history() {
+    let home = TestHome::new("attach-fractional-wheel");
+    let transcript = home.folder().join("wheel-transcript");
+    let keys = home.folder().join("wheel-input");
+    let history: String = (1..=80)
+        .map(|row| format!("WHEEL-HISTORY-{row:02}\n"))
+        .collect();
+    std::fs::write(&transcript, history).unwrap();
+    let agent = home.start_fake_with(
+        "Fractional-wheel",
+        &[
+            ("FAKECLI_SCREEN_FILE", transcript.to_str().unwrap()),
+            ("FAKECLI_KEYS", keys.to_str().unwrap()),
+            ("FAKECLI_NAME", "WHEEL-LIVE"),
+        ],
+    );
+    // Terminal.app sent ten SS3 Up sequences for this 96-pixel event, several in
+    // separate reads. The Quartz integer line field held nine and the 16.16 field held 629145.
+    let mut term = TestTerminal::spawn(
+        home.command(&test_binaries().facade)
+            .args(["attach", &agent.address])
+            .env("TERM_PROGRAM", "Apple_Terminal")
+            .env("FACADE_TEST_MACOS_WHEEL", "9,629145,96"),
+        80,
+        24,
+    );
+    assert!(term.wait_for(LOADED_TIMEOUT, |text| text.contains("WHEEL-LIVE")));
+    assert!(term.on_alternate_screen() && !term.reports_mouse());
+    assert!(term.wait_for_bytes(0, b"\x1b[?1h", secs(5)));
+    assert!(wait_until(LOADED_TIMEOUT, || keys.is_file()));
+    let before = std::fs::read(&keys).unwrap();
+    let shows_history = || !term.view().cursor_visible && term.text().contains("WHEEL-HISTORY-");
+
+    let up = b"\x1bOA";
+    term.send(&up.repeat(9));
+    assert!(wait_until(secs(5), shows_history), "{}", term.text());
+    let after_nine = term.text();
+    term.send(up);
+    assert!(
+        wait_until(secs(5), || shows_history() && term.text() != after_nine),
+        "tenth wheel sequence reached the CLI or did not advance history. CLI bytes: {:x?}\n{}",
+        std::fs::read(&keys).unwrap(),
+        term.text()
+    );
+    assert_eq!(std::fs::read(&keys).unwrap(), before);
+    term.send(b"x");
+    assert!(term.wait_for(secs(5), |text| text.contains("❯ x")
+        && text.contains("WHEEL-LIVE")));
+    assert_eq!(
+        std::fs::read(&keys).unwrap(),
+        [before.as_slice(), b"x"].concat()
+    );
+    term.send(b"\x1d");
+    assert!(
+        term.wait_exit(LOADED_TIMEOUT)
+            .is_some_and(|status| status.success())
+    );
+}
+
 #[test]
 fn attach_refuses_the_removed_mouse_option() {
     let home = TestHome::new("attach-mouse-option");

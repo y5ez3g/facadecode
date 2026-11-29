@@ -16,6 +16,7 @@ const SCROLL_WHEEL: u32 = 22;
 const KEY_CODE: u32 = 9;
 const SCROLL_LINES: u32 = 11;
 const SCROLL_CONTINUOUS: u32 = 88;
+const SCROLL_FIXED_LINES: u32 = 93;
 const SCROLL_POINTS: u32 = 96;
 // Shift, Control, Option, Command and Fn can produce a different sequence or a host shortcut.
 const CURSOR_MODIFIERS: u64 = 0x009e_0000;
@@ -114,7 +115,29 @@ fn quartz() -> Option<&'static Quartz> {
 }
 
 pub(super) fn sees_keys() -> bool {
+    #[cfg(all(debug_assertions, feature = "test-support"))]
+    if std::env::var_os(TEST_WHEEL).is_some() {
+        return true;
+    }
     quartz().is_some()
+}
+
+#[cfg(all(debug_assertions, feature = "test-support"))]
+const TEST_WHEEL: &str = "FACADE_TEST_MACOS_WHEEL";
+
+/// Replays one continuous Terminal.app event alongside the PTY's recorded input.
+#[cfg(all(debug_assertions, feature = "test-support"))]
+pub(super) fn replay_wheel() -> Option<CursorEvent> {
+    let record = std::env::var(TEST_WHEEL).ok()?;
+    crate::test_support::require_isolated_home();
+    let fields: Vec<i64> = record
+        .split(',')
+        .map(|field| field.parse().expect("integer Quartz wheel field"))
+        .collect();
+    let &[lines, fixed_lines, points] = fields.as_slice() else {
+        panic!("expected integer lines, fixed-point lines and points");
+    };
+    wheel_event(lines, fixed_lines, points, true, true)
 }
 
 pub(super) fn arrows() -> Arrows {
@@ -352,9 +375,10 @@ unsafe extern "C" fn observe(_: Object, kind: u32, event: Object, context: *mut 
         match kind {
             SCROLL_WHEEL => {
                 let lines = (state.quartz.read_field)(event, SCROLL_LINES);
+                let fixed_lines = (state.quartz.read_field)(event, SCROLL_FIXED_LINES);
                 let points = (state.quartz.read_field)(event, SCROLL_POINTS);
                 let continuous = (state.quartz.read_field)(event, SCROLL_CONTINUOUS) != 0;
-                wheel_event(lines, points, state.terminal, continuous)
+                wheel_event(lines, fixed_lines, points, state.terminal, continuous)
             }
             KEY_DOWN if (state.quartz.flags)(event) & CURSOR_MODIFIERS == 0 => {
                 match (state.quartz.read_field)(event, KEY_CODE) {
@@ -376,8 +400,21 @@ unsafe extern "C" fn observe(_: Object, kind: u32, event: Object, context: *mut 
     event
 }
 
-fn wheel_event(lines: i64, points: i64, terminal: bool, continuous: bool) -> Option<CursorEvent> {
-    let direction = if lines == 0 { points } else { lines };
+fn wheel_event(
+    lines: i64,
+    fixed_lines: i64,
+    points: i64,
+    terminal: bool,
+    continuous: bool,
+) -> Option<CursorEvent> {
+    let use_fixed = terminal && continuous && fixed_lines != 0;
+    let direction = if use_fixed {
+        fixed_lines
+    } else if lines != 0 {
+        lines
+    } else {
+        points
+    };
     let arrow = match direction.signum() {
         1 => Arrow::Up,
         -1 => Arrow::Down,
@@ -388,7 +425,14 @@ fn wheel_event(lines: i64, points: i64, terminal: bool, continuous: bool) -> Opt
     // before emitting a sequence. A small discrete wheel event can enter that path too.
     const XTERM_TRACKPAD_POINTS: u64 = 50;
     let (count, may_skip) = if terminal {
-        (lines.unsigned_abs().max(1), continuous || lines == 0)
+        // Terminal rounds a fractional line away from zero. The integer line field truncates
+        // it, leaving the last wheel sequence unmatched in Attach.
+        let count = if use_fixed {
+            fixed_lines.unsigned_abs().div_ceil(1 << 16)
+        } else {
+            lines.unsigned_abs().max(1)
+        };
+        (count, continuous || lines == 0)
     } else {
         (1, points.unsigned_abs() < XTERM_TRACKPAD_POINTS)
     };
@@ -404,9 +448,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn terminal_rounds_continuous_scroll_away_from_zero() {
+        assert!(matches!(
+            wheel_event(1, 78643, 12, true, true),
+            Some(CursorEvent::Wheel {
+                arrow: Arrow::Up,
+                count: 2,
+                may_skip: true,
+            })
+        ));
+        assert!(matches!(
+            wheel_event(-9, -629145, -96, true, true),
+            Some(CursorEvent::Wheel {
+                arrow: Arrow::Down,
+                count: 10,
+                may_skip: true,
+            })
+        ));
+        assert!(matches!(
+            wheel_event(2, 2 << 16, 20, true, true),
+            Some(CursorEvent::Wheel {
+                arrow: Arrow::Up,
+                count: 2,
+                may_skip: true,
+            })
+        ));
+    }
+
+    #[test]
     fn discrete_scroll_has_a_sequence_even_when_the_next_key_is_ready() {
         assert!(matches!(
-            wheel_event(24, 240, false, false),
+            wheel_event(24, 24 << 16, 240, false, false),
             Some(CursorEvent::Wheel {
                 arrow: Arrow::Up,
                 count: 1,
@@ -414,7 +486,7 @@ mod tests {
             })
         ));
         assert!(matches!(
-            wheel_event(24, 240, true, false),
+            wheel_event(24, 24 << 16, 240, true, false),
             Some(CursorEvent::Wheel {
                 arrow: Arrow::Up,
                 count: 24,
@@ -422,7 +494,7 @@ mod tests {
             })
         ));
         assert!(matches!(
-            wheel_event(-1, -1, false, true),
+            wheel_event(-1, -6553, -1, false, true),
             Some(CursorEvent::Wheel {
                 arrow: Arrow::Down,
                 count: 1,
@@ -430,7 +502,7 @@ mod tests {
             })
         ));
         assert!(matches!(
-            wheel_event(-1, -10, false, false),
+            wheel_event(-1, -(1 << 16), -10, false, false),
             Some(CursorEvent::Wheel {
                 arrow: Arrow::Down,
                 count: 1,
