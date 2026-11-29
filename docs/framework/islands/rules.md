@@ -559,7 +559,7 @@ session. It also defines the formats of Facade's hooks.
     deferred exposure. The person's Pi configuration governs exposure for their own entries.
   - Facade reads and changes only entries it wrote. A server is Facade's when its program is `facade-mcp`, whatever its
     arguments; a hook when its command is `facade hook …` for that CLI; a whole file when it starts with Facade's
-    marker line; a plugin when its manifest's description names Facade Code Framework and a version (`plugin_version`).
+    marker line. An Antigravity workspace plugin has a private ownership record written when Facade creates its files.
   - A server named `facade` that runs a different program takes precedence, and the reason goes
     back as `Tools::NotGiven`. Antigravity calls the project plugin's server `facade_facade`, so it
     can load both servers. Muse Code uses a hand-configured `facade-mcp` server and can pass the
@@ -578,13 +578,14 @@ session. It also defines the formats of Facade's hooks.
     or `tui.json`, then appends the run's session plugin. The CLI's child processes inherit this
     overlay with the environment. Facade removes the run's session plugin when it uses that
     environment to start another agent.
-  - Antigravity keeps one plugin under the project for concurrent runs. A process that loads the
-    plugin and inherits another run's credential can attach to that run. The older plugin's skill
-    path remains in `PLUGIN_MEMBERS` so the daemon recognizes the whole plugin when replacing it.
+  - Antigravity shares a matching workspace plugin between runs. A process that loads the plugin and
+    inherits another run's credential can attach to that run. When the workspace already has a different
+    Facade plugin, `--add-dir` points to a private workspace root containing `facaderun` and a discovery
+    manifest that excludes the competing `facade` plugin. This run uses the `facaderun_facade` MCP server.
   - Settings of the person's that Facade cannot read stay as they are, for the CLI to report; Facade then adds nothing
     to them, and the run reports no session that way.
-  - The daemon writes managed settings into the run's folder. Antigravity's shared plugin is
-    written and cleaned up by the daemon under the project's plugin lock.
+  - The daemon writes managed settings into the run's folder. It places and cleans up the shared
+    Antigravity plugin under the plugin lock, and retires the private plugin with its run.
   - `remove_wiring_environment` takes the run's tools and session-reporting entries out of the
     environment Facade uses to start another agent. It also removes Facade's old OpenCode skill
     path from inherited inline configuration.

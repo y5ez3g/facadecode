@@ -43,8 +43,8 @@ impl Preparation {
         events: mpsc::UnboundedSender<RunEvent>,
     ) -> Preparation {
         Self {
+            plugins: plugin::Plugins::new(folders.with_file_name("plugin-claims")),
             folders,
-            plugins: plugin::Plugins::new(held.clone()),
             held,
             sessions: session::Sessions::new(events),
         }
@@ -91,7 +91,6 @@ impl Preparation {
                 tools_config: None,
                 plugin: None,
                 files: RunFiles::default(),
-                rule: None,
                 kind: request.kind,
                 credential_digest: None,
             });
@@ -166,11 +165,6 @@ impl Preparation {
         ) {
             return Err(muse_effort_error(muse_effort, request.policy.origin));
         }
-        if request.kind == RunKind::Start && !command_line.plugin.is_empty() {
-            let (noted, cwd) = (files.clone(), PathBuf::from(request.cwd));
-            file_work(move || noted.note_plugin(&cwd)).await?;
-            notes.push("Recorded the workspace plugin in plugin-folder so Facade can clean up its own files. Facade removes this record when the agent resumes or is removed.".into());
-        }
         let plugin = if command_line.plugin.is_empty() {
             None
         } else {
@@ -183,9 +177,15 @@ impl Preparation {
                 .await
                 .unwrap_or_else(|error| Err(format!("the plugin could not be placed: {error}")));
             match placed {
-                Ok(hold) => {
-                    command_line.uses_run_credential &= hold.installed;
-                    Some(hold)
+                Ok(Some(hold)) => Some(hold),
+                Ok(None) => {
+                    facade_rules::isolate_agy_plugin(
+                        rule,
+                        &mut command_line,
+                        Path::new(request.cwd),
+                        files.path(),
+                    );
+                    None
                 }
                 Err(why) => {
                     command_line = compose(false)
@@ -298,7 +298,6 @@ impl Preparation {
             tools_config,
             plugin,
             files,
-            rule: Some(rule),
             kind: request.kind,
             credential_digest,
         })
@@ -315,8 +314,18 @@ impl Preparation {
     }
 
     /// Records a run's plugin reference, under the plugin lock.
-    pub(crate) fn plugin_used(&self, id: &str, rule: Option<&str>, cwd: &Path) {
-        self.plugins.used(id, rule, cwd);
+    pub(crate) fn plugin_used(&self, id: &str, cwd: &Path) {
+        self.plugins.used(id, cwd);
+    }
+
+    /// Restores a running agent's hold on the workspace plugin after daemon recovery.
+    pub(crate) fn recover_plugin(&self, id: &str, rule: Option<&str>, cwd: &Path) {
+        if rule.is_some_and(facade_rules::uses_folder_plugin)
+            && !folder::find(&self.folders, id)
+                .is_some_and(|run| run.join(facade_rules::AGY_PLUGIN_ROOT).is_dir())
+        {
+            self.plugin_used(id, cwd);
+        }
     }
 
     /// Drops a run's plugin reference and removes the unused plugin where it remains ours.
@@ -325,10 +334,10 @@ impl Preparation {
         self.plugins.released(id);
     }
 
-    /// Retires a failed resume's workspace projection while keeping its session report.
-    pub(crate) fn retire_projection(&self, id: &str) {
+    /// Retires files the CLI needed while running, while keeping its session report.
+    pub(crate) fn retire_run_files(&self, id: &str) {
         if let Some(run) = folder::find(&self.folders, id) {
-            folder::retire_projection(&run);
+            folder::retire_run_files(&run);
         }
     }
 
@@ -343,22 +352,20 @@ impl Preparation {
         }
     }
 
-    /// Deletes unrecorded run folders and retains their plugin notes for recovery cleanup.
-    /// Blocking file work precedes taking the plugin lock.
+    /// Deletes unrecorded run folders after recovery. Blocking file work.
     pub(crate) fn delete_folders_without_records(&self, kept: &HashSet<String>) {
-        match folder::discard_unrecorded(&self.folders, kept) {
-            Ok(projects) => self.plugins.note_unrecorded(projects),
-            Err(error) => facade_base::log::write(
+        if let Err(error) = folder::discard_unrecorded(&self.folders, kept) {
+            facade_base::log::write(
                 "daemon",
                 "warn",
                 &format!("could not delete run folders without records: {error:#}"),
-            ),
+            );
         }
     }
 
     /// Cleans plugins no recovered run uses. Blocking, with the plugin lock held during changes.
-    pub(crate) fn let_go_of_unused_plugins(&self, agents: Vec<(String, PathBuf)>) {
-        self.plugins.unused(agents);
+    pub(crate) fn let_go_of_unused_plugins(&self) {
+        self.plugins.unused();
     }
 
     /// Starts a session follower for this run. Takes only the follower lock; commits go by event.

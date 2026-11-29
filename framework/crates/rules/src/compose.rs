@@ -54,9 +54,8 @@ pub struct CommandLine {
     pub files: Vec<(String, String)>,
     /// Aliases inside the private run folder to the user's existing configuration entries.
     pub config_links: Vec<(PathBuf, PathBuf)>,
-    /// The files of the plugin the CLI reads in [`crate::PLUGIN_FOLDER`] of the folder it starts
-    /// in, each name and its text. They are written there before it starts and shared by the runs
-    /// there.
+    /// Antigravity's plugin files, each name and its text. The run shares a matching workspace
+    /// plugin or uses its own copy when another plugin occupies [`crate::PLUGIN_FOLDER`].
     pub plugin: Vec<(String, String)>,
     /// A native configuration file named relative to the workspace and owned by this run.
     pub workspace_file: Option<(PathBuf, String)>,

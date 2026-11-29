@@ -128,7 +128,6 @@ pub(crate) struct PreparedRun {
     pub(crate) plugin: Option<PluginHold>,
     /// The run's folder and what goes in it.
     pub(crate) files: RunFiles,
-    pub(crate) rule: Option<&'static Rule>,
     /// The request's kind: whether the run is the agent's first or a resume.
     pub(crate) kind: RunKind,
     credential_digest: Option<[u8; 32]>,
@@ -293,13 +292,13 @@ impl Runs {
             )
             .await;
         match &launched {
-            Ok(_) => {
-                let rule = prepared.rule.map(|rule| rule.cli.as_str());
+            Ok(_) if prepared.plugin.is_some() => {
                 self.preparation
-                    .plugin_used(id, rule, Path::new(&prepared.launch.folder));
+                    .plugin_used(id, Path::new(&prepared.launch.folder));
             }
+            Ok(_) => {}
             Err(_) if prepared.kind == RunKind::Start => self.preparation.remove_folders(id),
-            Err(_) => self.preparation.retire_projection(id),
+            Err(_) => self.preparation.retire_run_files(id),
         }
         launched
     }
@@ -404,7 +403,7 @@ impl Runs {
     /// plugin where it was the last run to use it. Reports whether it released a run.
     pub(crate) fn release(&self, id: &str) -> bool {
         // Retire the exited run's workspace profile before the keeper path releases a resume.
-        crate::blocking_in_place(|| self.preparation.retire_projection(id));
+        crate::blocking_in_place(|| self.preparation.retire_run_files(id));
         if !self.link.release(id) {
             return false;
         }
@@ -526,7 +525,7 @@ impl Runs {
         self.link
             .register_recovered(held, master, exit, number, exits, stopped_by)?;
         if running {
-            self.preparation.plugin_used(&held.agent_id, rule, cwd);
+            self.preparation.recover_plugin(&held.agent_id, rule, cwd);
         }
         Ok(())
     }
@@ -556,10 +555,9 @@ impl Runs {
         self.preparation.delete_folders_without_records(kept);
     }
 
-    /// After recovery: lets go of Facade's plugin in each folder no run uses any more. `agents` is
-    /// each agent's rule and folder.
-    pub(crate) fn let_go_of_unused_plugins(&self, agents: Vec<(String, PathBuf)>) {
-        self.preparation.let_go_of_unused_plugins(agents);
+    /// After recovery: lets go of Facade's plugin in each folder no run uses any more.
+    pub(crate) fn let_go_of_unused_plugins(&self) {
+        self.preparation.let_go_of_unused_plugins();
     }
 }
 

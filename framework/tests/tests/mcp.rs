@@ -1470,11 +1470,10 @@ fn a_daemon_that_starts_again_lets_go_of_a_plugin_its_predecessor_kept() {
     );
 }
 
-/// An Antigravity run gets Facade's plugin in the folder it starts in, the only file Facade writes
-/// into the person's project, and its start readies the tools through the CLI's MCP panel before
-/// its first turn. The plugin's hook gives the model its instructions. Runs in a folder share the
-/// plugin. Facade keeps a same-version plugin with the old skill while a run uses it and replaces
-/// it on the next start once the folder is free. The test CLI draws Antigravity's screen.
+/// Antigravity's MCP panel readies Facade's tools before the first turn, and the plugin's hook
+/// gives the model the instructions. Runs share a matching workspace plugin. A different Facade
+/// plugin stays in place while the new run reads its own through an additional workspace root.
+/// The test CLI draws Antigravity's screen.
 #[test]
 fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_turn() {
     let home = TestHome::new("agyplugin");
@@ -1655,8 +1654,8 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
         "the new run must use the plugin as a managed agent: {listed}"
     );
     assert_eq!(busy["tools_state"], "available", "{busy}");
-    for (file, bytes) in old_plugin {
-        assert_eq!(std::fs::read(plugin.join(file)).unwrap(), bytes, "{file}");
+    for (file, bytes) in &old_plugin {
+        assert_eq!(&std::fs::read(plugin.join(file)).unwrap(), bytes, "{file}");
     }
     home.run_facade_ok(&["stop", "busy"]);
     home.run_facade_ok(&["stop", "bob"]);
@@ -1672,22 +1671,66 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
         "cleanup leaves a same-version plugin"
     );
 
+    // Point the original wrapper at an independently installed relay. The version alone cannot
+    // distinguish the plugins. The old files must survive the new launch and its retirement.
+    let old_relay = plugin.join("mcp_config.json");
+    let old_hook = plugin.join("hooks.json");
+    let other = facade_rules::plugin_files("old/bin/facade-mcp", "old/bin/facade");
+    for (name, text) in &other {
+        std::fs::write(plugin.join(name), text).unwrap();
+    }
     start("replacement");
-    assert!(
-        !legacy_skill.exists(),
-        "a free folder gets the current plugin"
-    );
     assert!(
         wait_until(secs(15), || row("replacement")["tools_state"]
             == "available"),
         "{}",
         row("replacement")
     );
+    let replacement = row("replacement");
+    let address = replacement["address"].as_str().unwrap();
+    let (id, _) = address.split_once('@').unwrap();
+    let run = facade_rules::run_folder(&home.path.join("framework/runs"), id).unwrap();
+    let extra = run.join(facade_rules::AGY_PLUGIN_ROOT);
+    assert_eq!(
+        std::fs::read(extra.join(".agents/plugins/facaderun/mcp_config.json")).unwrap(),
+        old_plugin[1].1,
+    );
+    let discovery: Value =
+        serde_json::from_slice(&std::fs::read(extra.join(".agents/plugins.json")).unwrap())
+            .unwrap();
+    assert_eq!(discovery, json!({"exclude": ["facade"]}));
+    let inspected = wire.call("agent.inspect", json!({ "target": "replacement" }));
+    let notes = &inspected["result"]["launch_notes"];
+    assert!(
+        notes.as_array().unwrap().iter().any(|note| {
+            let note = note.as_str().unwrap();
+            note.contains("--add-dir") && note.contains("keeping the existing workspace files")
+        }),
+        "{notes}"
+    );
     home.run_facade_ok(&["stop", "replacement"]);
     assert!(
-        wait_until(secs(10), || !home.project.join(".agents").exists()),
-        "the plugin goes with the folder's last run"
+        wait_until(secs(10), || !extra.exists()),
+        "the run's private plugin goes with the run"
     );
+    for (name, text) in &other {
+        assert_eq!(
+            std::fs::read_to_string(plugin.join(name)).unwrap(),
+            *text,
+            "{name}"
+        );
+    }
+    assert!(old_relay.is_file() && old_hook.is_file() && legacy_skill.is_file());
+
+    // A workspace with no existing plugin still gets the ordinary shared plugin and cleanup.
+    std::fs::remove_dir_all(home.project.join(".agents")).unwrap();
+    start("ordinary");
+    assert!(plugin.join("mcp_config.json").is_file());
+    home.run_facade_ok(&["stop", "ordinary"]);
+    assert!(wait_until(secs(10), || !home
+        .project
+        .join(".agents")
+        .exists()));
 
     std::fs::create_dir_all(&plugin).unwrap();
     std::fs::write(plugin.join("plugin.json"), r#"{"name":"mine"}"#).unwrap();
@@ -2395,8 +2438,8 @@ fn an_agent_started_through_facade_mcp_gets_its_creator_s_environment() {
 }
 
 /// A daemon that ends during an Antigravity start, before its record was saved, leaves no plugin in
-/// the project: the next daemon lets go of the plugin that start placed, as its run folder named it
-/// before the plugin went there, whether it ended right after placing it or after the keeper
+/// the project: the next daemon lets go of the plugin that start placed through its ownership
+/// record, whether it ended right after placing it or after the keeper
 /// started the run, which the next daemon stops and removes.
 #[test]
 #[cfg_attr(

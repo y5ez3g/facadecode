@@ -631,12 +631,7 @@ async fn start_and_serve(
     }
     daemon.expire_agents(&kept_since(SystemTime::now())).await;
     // A plugin whose runs ended while no daemon ran goes now.
-    let users = daemon
-        .agents()
-        .iter()
-        .filter_map(|agent| Some((agent.rule()?.to_string(), PathBuf::from(agent.info().cwd))))
-        .collect();
-    daemon.runs.let_go_of_unused_plugins(users);
+    daemon.runs.let_go_of_unused_plugins();
     daemon.runs.serve_keeper();
     if let Some(results) = daemon.messages.take_results() {
         tokio::spawn(delivery::deliver_results(daemon.clone(), results));

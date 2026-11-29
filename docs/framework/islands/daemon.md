@@ -853,21 +853,17 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   wrapper (`facade_rules::direct_command`). It builds the run's environment from the client's by the
   rule of `env` in
   [`StartArgs`](../../../framework/protocol/DAEMON.md#startargs) and `FACADE_HOME`. It owns private
-  run folders `framework/runs/<agent>/<random>/`, with the session file, the tool files, aliases to retained
-  configuration entries, and a `plugin-folder` note naming the project whose plugin a start placed;
-  Facade's plugin in a project's `.agents/plugins/facade/`, the starts holding it and the runs
-  using it; one session follower per running run.
+  run folders `framework/runs/<agent>/<random>/`, with the session file, tool files and aliases to retained
+  configuration entries; Antigravity project plugins that this installation placed, their ownership records
+  under `framework/plugin-claims/`, and the starts and runs using those plugins; one session follower per running run.
 - **Keeps:** an agent has at most one run folder, and a folder name is never used again; a resume
-  removes the earlier folders before it creates its own. A plugin is written only where it is
-  missing, this version's, or an earlier version's or changed one no run uses; a plugin that is not
-  Facade Code Framework's, or a later version's, is never changed. Once the last start holding it and the last
-  run using it have ended, preparation removes a plugin that matches the current template or has an
-  earlier version. A plugin with the current version and different contents is logged and left in place.
-  A new run can register its own relay credential while a same-version Antigravity plugin is still
-  in use if the plugin has the old skill file and every current template file is a regular file with
-  matching bytes.
-  The files stay in place during the hold. Once the folder is free, the next start replaces the plugin.
-  Only CLIs for which `facade_rules::uses_folder_plugin` holds use it. A run-owned workspace file has
+  removes the earlier folders before it creates its own. Antigravity shares the workspace plugin
+  when its manifest, MCP entry and hook match. If the directory is vacant, preparation creates its
+  plugin there. If it holds a different Facade plugin, preparation places the current one in the run's
+  private folder and passes its dedicated root to Antigravity. Preparation removes that private plugin
+  on run exit. It removes a workspace plugin only after the last start or run using it ends, and only
+  when the ownership record and current files still match. Recovery uses the same ownership record.
+  A run-owned workspace file has
   a private ownership record with its canonical workspace, relative path and content digest. Preparation
   publishes a complete file without replacing existing content. It removes the owned file, and the folders
   that leaves empty, on exit, failed launch, replacement and orphan cleanup. Edits or substitutions leave the

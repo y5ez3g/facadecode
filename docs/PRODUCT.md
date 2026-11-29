@@ -321,7 +321,7 @@ for the full rules.
 | CLI | Facade behavior |
 | --- | --- |
 | Claude Code | Facade verifies the native folder trust question and the selected trust option before confirming on an unattended launch with YOLO on. In an attended launch, the person answers the question. |
-| Antigravity | Facade makes a project plugin available under `.agents/plugins/facade/` while needed. A second Antigravity process that reads the same run configuration can be identified as that run. On startup Facade checks that the `facade` MCP tools are ready before delivering a first prompt. |
+| Antigravity | Facade makes a project plugin available under `.agents/plugins/facade/` while needed. If another Facade installation already has its plugin there, this run loads its own plugin from an additional private workspace root and keeps the original project files. A second Antigravity process that reads the same run configuration can be identified as that run. On startup Facade checks that the `facade` MCP tools are ready before delivering a first prompt. |
 | Muse | When the CLI uses an existing `facade` MCP entry in place of the managed entry, Facade resolves identity from the CLI session. |
 | Pi | The managed entry carries the run identity because Pi does not pass a session ID to the MCP server. A manually configured Pi MCP entry joins as a Guest. |
 | OpenCode | Choose model and effort in OpenCode. Facade rejects its model and effort overrides for this entry. OpenCode subprocesses that inherit the per-run MCP environment can be identified as that run. |

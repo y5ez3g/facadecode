@@ -601,11 +601,21 @@ impl FakeCli {
         }
     }
 
-    /// The plugin in this folder that Antigravity reads.
+    /// Antigravity can receive Facade's private plugin from an additional workspace root.
     fn plugin_file(name: &str) -> Option<serde_json::Value> {
-        let text =
-            std::fs::read_to_string(std::path::Path::new(".agents/plugins/facade").join(name))
-                .ok()?;
+        let words: Vec<_> = std::env::args_os()
+            .skip(1)
+            .take_while(|word| word != "--")
+            .collect();
+        let relative = std::path::Path::new(facade_rules::PLUGIN_FOLDER);
+        let folder = words
+            .windows(2)
+            .rev()
+            .filter(|pair| pair[0] == "--add-dir")
+            .map(|pair| std::path::Path::new(&pair[1]).join(".agents/plugins/facaderun"))
+            .find(|root| root.join("plugin.json").is_file())
+            .unwrap_or_else(|| relative.into());
+        let text = std::fs::read_to_string(folder.join(name)).ok()?;
         serde_json::from_str(&text).ok()
     }
 

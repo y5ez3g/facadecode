@@ -35,7 +35,10 @@ use serde_json::Value;
 use crate::{ManagedServer, RUN_CREDENTIAL_ARG, Rule};
 
 pub(crate) use devin::user_dir as devin_config_dir;
-pub use plugin::{PLUGIN_FOLDER, PLUGIN_MEMBERS, plugin_files, plugin_version, uses_folder_plugin};
+pub use plugin::{
+    AGY_PLUGIN_ROOT, PLUGIN_FOLDER, PLUGIN_MEMBERS, isolate_agy_plugin, plugin_files,
+    plugin_version, uses_folder_plugin,
+};
 pub use session_report::SessionReport;
 pub(crate) use session_report::{Hooked, install_hook};
 
