@@ -1,4 +1,4 @@
-//! Cursor Agent takes Facade's MCP server, rules and hooks in a per-run local plugin.
+//! Cursor Agent takes Facade Code Framework's MCP server, rules and hooks in a per-run local plugin.
 
 use std::path::Path;
 

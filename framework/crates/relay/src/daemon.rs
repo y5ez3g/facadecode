@@ -20,6 +20,7 @@ use crate::startup::{self, Ticket};
 #[cfg(unix)]
 type OpeningStream = UnixStream;
 
+const PRODUCT_NAME: &str = "Facade Code Framework";
 const HOME_KEY_REPORT: &str = "facade-startup-home-key ";
 
 /// The version of the relay contract, the part of the daemon protocol the relay speaks.
@@ -98,15 +99,13 @@ impl OpeningLink {
         #[cfg(windows)]
         let connection = OpeningStream::connect(socket, until);
         let mut stream = connection.map_err(|err| {
-            io::Error::new(err.kind(), format!("cannot reach Facade at {at}: {err}"))
+            io::Error::new(
+                err.kind(),
+                format!("cannot reach {PRODUCT_NAME} at {at}: {err}"),
+            )
         })?;
         #[cfg(unix)]
-        let user = peer_user(&stream)
-            .map_err(|err| fail(format!("cannot tell whose Facade is at {at}: {err}")))?;
-        #[cfg(unix)]
-        if user != Uid::current() {
-            return Err(fail(format!("the Facade at {at} is another user's")));
-        }
+        verify_peer_user(&stream, socket)?;
         if let Some((framework, expected)) = startup {
             #[cfg(unix)]
             let pid = peer_pid(&stream)?;
@@ -141,7 +140,7 @@ impl OpeningLink {
         }
         stream
             .write_all(&hello.to_line())
-            .map_err(|err| fail(format!("cannot say hello to Facade at {at}: {err}")))?;
+            .map_err(|err| fail(format!("cannot say hello to {PRODUCT_NAME} at {at}: {err}")))?;
         let (lines, response) = read_hello_response(&mut stream, socket, until)?;
         if jsonrpc::read(&response)
             != (Message::Response {
@@ -151,7 +150,7 @@ impl OpeningLink {
         {
             let said = String::from_utf8_lossy(&response);
             return Err(fail(format!(
-                "Facade at {at} refused the hello: {}",
+                "{PRODUCT_NAME} at {at} refused the hello: {}",
                 said.trim_end()
             )));
         }
@@ -240,13 +239,13 @@ fn read_hello_response(
         match lines.fill(stream) {
             Ok(0) => {
                 return Err(io::Error::other(format!(
-                    "Facade at {at} closed before it responded"
+                    "{PRODUCT_NAME} at {at} closed before it responded"
                 )));
             }
             Ok(_) => {}
             Err(err) => {
                 return Err(io::Error::other(format!(
-                    "Facade at {at} did not respond: {err}"
+                    "{PRODUCT_NAME} at {at} did not respond: {err}"
                 )));
             }
         }
@@ -371,18 +370,28 @@ fn peer_pid(stream: &UnixStream) -> io::Result<u32> {
     u32::try_from(pid).map_err(|_| io::Error::other("the daemon socket has no peer process"))
 }
 
-/// The user the process at the other end of `stream` runs as.
+/// The relay may send its hello only to a process running as its own user.
 #[cfg(unix)]
-fn peer_user(stream: &UnixStream) -> nix::Result<Uid> {
+fn verify_peer_user(stream: &UnixStream, socket: &Path) -> io::Result<()> {
     #[cfg(target_os = "linux")]
-    {
+    let user = {
         use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
         getsockopt(stream, PeerCredentials).map(|peer| Uid::from_raw(peer.uid()))
-    }
+    };
     #[cfg(not(target_os = "linux"))]
-    {
-        nix::unistd::getpeereid(stream).map(|(user, _group)| user)
+    let user = nix::unistd::getpeereid(stream).map(|(user, _group)| user);
+    let at = socket.display();
+    let user = user.map_err(|err| {
+        io::Error::other(format!(
+            "cannot tell whose {PRODUCT_NAME} is at {at}: {err}"
+        ))
+    })?;
+    if user != Uid::current() {
+        return Err(io::Error::other(format!(
+            "the {PRODUCT_NAME} at {at} is another user's"
+        )));
     }
+    Ok(())
 }
 
 #[cfg(test)]

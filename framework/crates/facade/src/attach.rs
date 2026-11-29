@@ -347,7 +347,7 @@ pub(crate) fn result_line(end: &AttachEnd, shown: &str, address: &str) -> String
             format!("{shown} exited with status {status}.")
         }
         AttachEnd::AgentExited { .. } => {
-            format!("{shown} exited. Facade could not confirm its exit status.")
+            format!("{shown} exited. Facade Code Framework could not confirm its exit status.")
         }
         AttachEnd::Removed => format!("error: {shown} was removed"),
         AttachEnd::Unreachable(why) => format!("error: {}", lost_connection(shown, address, why)),

@@ -236,7 +236,10 @@ impl server::Service for Daemon {
         colors: Option<wire::TerminalColors>,
     ) -> Result<(), api_v1::ErrorBody> {
         let Some(_active) = self.lifecycle.begin(Work::Call) else {
-            return Err(api::error("unavailable", "Facade is exiting"));
+            return Err(api::error(
+                "unavailable",
+                "Facade Code Framework is exiting",
+            ));
         };
         let caller = self.local_caller(client).map_err(api::project_error)?;
         self.resize_active_viewer(&caller, viewer, size, colors)
@@ -309,7 +312,10 @@ impl Daemon {
         if let wire::DaemonCall::AgentSend(args) = call {
             return Box::pin(async move {
                 let Some(_active) = self.lifecycle.begin(Work::Send) else {
-                    return Err(api::error("unavailable", "Facade is exiting"));
+                    return Err(api::error(
+                        "unavailable",
+                        "Facade Code Framework is exiting",
+                    ));
                 };
                 self.route_send(caller, args, incoming, cancel, send)
                     .await
@@ -1563,7 +1569,7 @@ impl Daemon {
                 .to_string(),
             settings_file: {
                 let file = facade_base::settings::settings_file().map_err(ErrorBody::internal)?;
-                // Whoever opens the file it names finds the settings Facade writes.
+                // Whoever opens the file it names finds the settings Facade Code Framework writes.
                 facade_base::settings::create_missing(&file);
                 file.display().to_string()
             },

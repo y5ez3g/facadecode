@@ -244,7 +244,7 @@ impl Plugins {
                 "daemon",
                 "info",
                 &format!(
-                    "{} was changed since Facade wrote it. Facade kept the existing files.",
+                    "{} was changed since Facade Code Framework wrote it. Facade Code Framework kept the existing files.",
                     folder.display()
                 ),
             );

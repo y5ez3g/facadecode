@@ -1265,7 +1265,7 @@ impl Daemon {
             let work = self.lifecycle.begin(Work::Send).ok_or_else(|| {
                 ErrorBody::new(
                     Reason::Unavailable,
-                    "Facade is exiting before the send was saved",
+                    "Facade Code Framework is exiting before the send was saved",
                 )
             })?;
             Some(work)

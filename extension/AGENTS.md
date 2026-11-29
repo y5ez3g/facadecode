@@ -31,7 +31,7 @@ For island ownership and horizontal roles, use [ISLANDS](../docs/extension/engin
   Keep present tense. Use exact cases/values in lower layers; include a reason where it helps.
 - Separate the target from evidence: “not run,” “historical claim,” “failed” and “passed” have different meanings.
   Never make a document match a code defect just to call the work complete.
-- For Framework integration, start with [ARCHITECTURE-6](../docs/extension/engineering/ARCHITECTURE.md#6-connecting-the-editor-to-the-orchestrator).
+- For Framework integration, start with [ARCHITECTURE-6](../docs/extension/engineering/ARCHITECTURE.md#6-connecting-the-editor-to-facade-code-framework).
   Read [Framework compatibility review](../docs/framework/ENGINEERING.md#compatibility-contracts) before changing API use
   or the saved workspace roster, Pins or identity. The [verification cases](../docs/extension/engineering/VERIFICATION.md#52-verify-upgrade-and-compatibility-against-the-previous-build)
   identify the required prior-build inputs.

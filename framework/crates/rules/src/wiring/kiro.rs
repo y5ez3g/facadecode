@@ -143,7 +143,7 @@ fn agent_name(folder: &Path) -> String {
     format!("facade-{prefix}")
 }
 
-/// A managed profile can be re-created when the same conversation acquires a new Facade ID.
+/// A managed profile can be re-created when the same conversation acquires a new Facade Code Framework ID.
 fn managed_profile(name: &str) -> bool {
     name.strip_prefix("facade-").is_some_and(|hash| {
         hash.len() == 16
