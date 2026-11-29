@@ -260,6 +260,36 @@ fn copilot_reads_working_editor_footers_with_scaled_sizes_or_executing() {
 }
 
 #[test]
+fn copilot_reads_every_working_pulse_frame_in_the_native_editor() {
+    let input = &find("copilot").unwrap().unwrap().input;
+    for columns in [80, 120] {
+        let border = "─".repeat(usize::from(columns));
+        for icon in ['●', '◉', '◎', '○'] {
+            let footer = format!(" {icon} Working · 193 B ctrl+c interrupt");
+            let mut screen = Screen::new(columns, 24, 0);
+            screen.feed(format!("{border}\r\n❯ \r\n{border}\r\n{footer}\x1b[2;3H").as_bytes());
+            assert_eq!(
+                read_input(input, &screen.view()).state,
+                InputState::Usable,
+                "{columns} columns, {icon}"
+            );
+
+            screen.feed(b"my draft");
+            let reading = read_box(input, &screen.view());
+            assert_eq!(
+                reading.info.state,
+                InputState::Draft,
+                "{columns} columns, {icon}"
+            );
+            assert_eq!(reading.draft.as_deref(), Some("my draft"));
+
+            screen.feed(b"\x1b[?25l");
+            assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+        }
+    }
+}
+
+#[test]
 fn devin_model_selection_uses_the_search_prompt_and_confirmation_footer() {
     let input = &find("devin").unwrap().unwrap().input;
     let mut screen = facade_screen::Screen::new(120, 30, 0);

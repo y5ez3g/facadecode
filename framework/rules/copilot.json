@@ -18,7 +18,7 @@
 		"rail": {
 			"fallback_prompt": "❯ ",
 			"footer": "^ *(?:← open sidebar · )?Interactive · (?:Manual Approval|Assisted Permissions|Allow All)(?: · | {2,}| *$)",
-			"working_footer": "^ *[●○◉] (?:Working|Executing)(?: · (?:[0-9]+ B|[0-9]+(?:\\.[0-9]+)? [KMGTPE]iB))? ctrl\\+c interrupt(?: |$)",
+			"working_footer": "^ *[●○◉◎] (?:Working|Executing)(?: · (?:[0-9]+ B|[0-9]+(?:\\.[0-9]+)? [KMGTPE]iB))? ctrl\\+c interrupt(?: |$)",
 			"live_notice": {
 				"text": "Please use /login to sign in to use Copilot",
 				"wait_kind": "auth",
