@@ -47,6 +47,7 @@ mod presence;
 mod recovery;
 mod relays;
 mod remote_agents;
+mod result_waits;
 mod resume;
 mod service;
 mod store;
@@ -318,6 +319,7 @@ pub(crate) struct Daemon {
     messages: Arc<Messages>,
     relay_send_store: tokio::sync::Mutex<()>,
     command_replies: command_replies::CommandReplies,
+    result_waits: result_waits::ResultWaits,
     runs: Runs,
     records: Records,
     windows: Windows,
@@ -418,13 +420,35 @@ impl LifecycleActivity for Daemon {
     }
 }
 
-/// The CLIs a start can run in `folder` with `environment`, read while the daemon is sleeping, or
-/// why the settings keep them from being known.
-pub fn offline_clis(
-    environment: std::collections::BTreeMap<String, String>,
-    folder: &str,
-) -> Result<Vec<String>, String> {
-    command_line::available(&Ok(environment), folder)
+/// What a lookup of `input` alone says about the machines it did not search, if any: the sleeping
+/// ones it left asleep and the ones it could not reach, each with its reason.
+pub fn unsearched_machines(
+    input: &str,
+    sleeping: &[&str],
+    unreachable: &[(&str, &str)],
+) -> Option<String> {
+    let mut parts = Vec::new();
+    let skipped = match sleeping {
+        [] => None,
+        [machine] => Some(format!(
+            "{machine} is sleeping and was not searched; use {input}@{machine}"
+        )),
+        [first, .., last] => Some(format!(
+            "{} and {last} are sleeping and were not searched; use an address such as \
+             {input}@{first}",
+            sleeping[..sleeping.len() - 1].join(", ")
+        )),
+    };
+    if let Some(skipped) = skipped {
+        parts.push(format!(
+            "{skipped}, or run 'facade resume' to list the agents you can resume there"
+        ));
+    }
+    for (machine, reason) in unreachable {
+        let reason = reason.trim_end_matches('.');
+        parts.push(format!("{machine} could not be searched: {reason}"));
+    }
+    (!parts.is_empty()).then(|| parts.join(". "))
 }
 
 /// Reads the committed name of the local machine while its daemon is sleeping.
@@ -587,6 +611,7 @@ async fn start_and_serve(
         messages,
         relay_send_store: tokio::sync::Mutex::default(),
         command_replies: command_replies::CommandReplies::default(),
+        result_waits: result_waits::ResultWaits::default(),
         runs,
         records,
         machine_id: opened.machine_id,
@@ -657,6 +682,12 @@ async fn start_and_serve(
         };
         tokio::spawn(async move { daemon.serve_target(request).await });
         true
+    });
+    let store = daemon.store.clone();
+    daemon.network.set_machine_names(move |machine_id| {
+        blocking_in_place(|| store.known_machine_names())
+            .ok()?
+            .remove(machine_id)
     });
     daemon.restore_machine_connections()?;
     tokio::spawn(machine_service::follow_network(

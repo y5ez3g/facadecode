@@ -53,7 +53,7 @@ $forPerson = -not [Console]::IsOutputRedirected -and $env:FACADE_UPGRADE_REPORT 
 $marks = $env:WT_SESSION -or $env:TERM_PROGRAM -eq 'vscode'
 $check = if ($marks) { [string][char]0x2714 } else { 'OK' }
 $arrow = if ($marks) { [string][char]0x2192 } else { '->' }
-$pathChanged = $false
+$pathChange = @{ Added = $false; Reachable = $true }
 
 # ` (build e13e14f)` for the BUILD 0.1.6+1795665988.e13e14faa..., or nothing for a bare version.
 function Get-BuildNote([string] $Build) {
@@ -146,30 +146,51 @@ function Remove-LegacyInstall {
     }
 }
 
-function Set-FacadePath {
-    param([string] $Directory, [string] $OldDirectory)
+# What putting $Directory first in the user PATH, without $OldDirectory, does: Path is the new
+# value; Added says the user PATH lacked it; Reachable says a terminal opened earlier could already
+# find it, from the user or the machine PATH, so only an unreachable folder needs new terminals.
+function Get-PathChange {
+    param([string] $UserPath, [string] $MachinePath, [string] $Directory, [string] $OldDirectory)
 
-    function Updated-Path([string] $Value) {
-        $entries = @(if ($Value) {
-            $Value -split ';' | Where-Object {
-                $expanded = [Environment]::ExpandEnvironmentVariables($_)
-                $expanded -ne $Directory -and (-not $OldDirectory -or $expanded -ne $OldDirectory)
-            }
-        })
-        return (@($Directory) + $entries) -join ';'
+    $user = @(if ($UserPath) { $UserPath -split ';' })
+    $machine = @(if ($MachinePath) { $MachinePath -split ';' })
+    $expand = { param([string[]] $Entries) @($Entries | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) }) }
+    $kept = @($user | Where-Object {
+        $expanded = [Environment]::ExpandEnvironmentVariables($_)
+        $expanded -ne $Directory -and (-not $OldDirectory -or $expanded -ne $OldDirectory)
+    })
+    $inUser = (& $expand $user) -contains $Directory
+    return @{
+        Path = (@($Directory) + $kept) -join ';'
+        Added = -not $inUser
+        Reachable = $inUser -or ((& $expand $machine) -contains $Directory)
     }
+}
 
+function Read-UserPath {
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
     try {
-        $userPath = $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-        $updated = Updated-Path $userPath
-        if ($updated -cne $userPath) {
-            $kind = if ($key.GetValueNames() -contains 'Path') { $key.GetValueKind('Path') } else { 'ExpandString' }
-            $key.SetValue('Path', $updated, $kind)
-            $script:pathChanged = $true
-            # Explorer reloads user environment when it receives WM_SETTINGCHANGE.
-            if (-not ('FacadeInstall.Environment' -as [type])) {
-                Add-Type @'
+        return $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    } finally {
+        $key.Dispose()
+    }
+}
+
+function Read-MachinePath {
+    return [Environment]::GetEnvironmentVariable('Path', 'Machine')
+}
+
+function Write-UserPath([string] $Value) {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+    try {
+        $kind = if ($key.GetValueNames() -contains 'Path') { $key.GetValueKind('Path') } else { 'ExpandString' }
+        $key.SetValue('Path', $Value, $kind)
+    } finally {
+        $key.Dispose()
+    }
+    # Explorer reloads user environment when it receives WM_SETTINGCHANGE.
+    if (-not ('FacadeInstall.Environment' -as [type])) {
+        Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 namespace FacadeInstall {
@@ -184,20 +205,27 @@ namespace FacadeInstall {
     }
 }
 '@
-            }
-            [FacadeInstall.Environment]::Notify()
-        }
-    } finally {
-        $key.Dispose()
     }
-    $env:Path = Updated-Path $env:Path
+    [FacadeInstall.Environment]::Notify()
+}
+
+# Returns the change, as Get-PathChange says it. The caller keeps it: the installer may run as a
+# script block, where a variable set from here would not reach its summary.
+function Set-FacadePath {
+    param([string] $Directory, [string] $OldDirectory)
+
+    $userPath = Read-UserPath
+    $change = Get-PathChange $userPath (Read-MachinePath) $Directory $OldDirectory
+    if ($change.Path -cne $userPath) { Write-UserPath $change.Path }
+    $env:Path = (Get-PathChange $env:Path '' $Directory $OldDirectory).Path
+    return $change
 }
 
 function Update-StandalonePath {
     param([string] $Directory)
 
     $legacy = Get-LegacyInstall
-    Set-FacadePath $Directory $legacy.Bin
+    $change = Set-FacadePath $Directory $legacy.Bin
     if ($legacy.Versions) {
         try {
             Remove-LegacyInstall $legacy
@@ -205,6 +233,14 @@ function Update-StandalonePath {
             Write-Warning "Could not remove all files from the old Facade Framework installation. Close any running Shell from that installation. $($_.Exception.Message)"
         }
     }
+    return $change
+}
+
+function Write-PathSummary([hashtable] $Change) {
+    if ($Change.Added) { Write-Host '  PATH:     added to your user PATH' } else { Write-Host '  PATH:     already in your user PATH' }
+    Write-Host ''
+    Write-Host '  Next: facade --help'
+    if (-not $Change.Reachable) { Write-Host '        Terminals that were open before this one need to be reopened.' }
 }
 
 $previousHome = $env:FACADE_HOME
@@ -293,7 +329,7 @@ try {
     $upToDate = $reported -ceq $before -or $selected -cne $build
 
     if (-not $upToDate -and -not $NoPath -and $env:FACADE_UPGRADE_REPORT -ne '1') {
-        Update-StandalonePath $bin
+        $pathChange = Update-StandalonePath $bin
         if (-not $forPerson) { Write-Output 'Open a new terminal if your shell has an older PATH.' }
     }
 } finally {
@@ -336,9 +372,6 @@ if (-not $forPerson) {
         Write-Host ''
         Write-Host "  Next: add $bin to your PATH, then: facade --help"
     } else {
-        if ($pathChanged) { Write-Host '  PATH:     added to your user PATH' } else { Write-Host '  PATH:     already in your user PATH' }
-        Write-Host ''
-        Write-Host '  Next: facade --help'
-        Write-Host '        Terminals that were open before this one need to be reopened.'
+        Write-PathSummary $pathChange
     }
 }

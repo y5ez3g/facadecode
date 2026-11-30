@@ -102,8 +102,9 @@ with a machine name when it resolves uniquely, then the first eight hexadecimal 
 the full ID if the short ID also collides.
 
 An unqualified number or name searches awake, reachable machines for agents eligible for the requested action.
-Qualifying a reference with a machine selects that machine and can wake it through a saved route. A command
-with a machine scope follows the wake policy for that command.
+When nothing matches, the error names the machines it did not search: sleeping ones, and unreachable ones with the reason. Qualifying a reference with a machine
+selects that machine and can wake it through a saved route. A command with a machine scope follows the wake
+policy for that command.
 
 - An agent can match only if the caller has permission and the action is available. Sending requires a running
   managed agent that accepts messages or a connected Guest. Typing requires a running managed agent. Resume,
@@ -139,7 +140,7 @@ question, permission prompt or sign-in. `just_done` means a turn finished and ha
   Scope stops skip Guests and leave sleeping remote daemons idle. A partial failure returns 1 after processing
   the other targets. The stopped agent's record lasts 30 days, and its helpers keep running.
 - **Resume.** `facade resume` lists resumable agents on reachable machines and saved CLI sessions in your
-  current folder. `--local` queries only this machine with zero SSH. `--machine <MACHINE>` lists resumable
+  current folder. It wakes each machine it can reach and names the ones it could not. `--local` queries only this machine with zero SSH. `--machine <MACHINE>` lists resumable
   managed agents on that machine. Copy a `REFERENCE` from the list. Resuming a managed agent keeps its reference,
   folder, session, model and effort and uses the machine's current settings. Resuming a saved session creates a
   new agent. If the session is in use, the error identifies the agent using it. Add `-d` to run in the background.
@@ -239,7 +240,9 @@ facade machine rename devbox build-box
 - **Connect.** Traffic flows both ways while the foreground `machine connect` command stays open. The command
   closes the connection when it exits.
 - **SSH prompts.** Respond to any SSH password or host-key prompt in the Add or Connect terminal. The first
-  connection warns that agents with YOLO on can act on agents on connected machines. When a saved machine needs
+  connection warns that, while connected, the other machine and any machine with a route from it can control
+  agents on this machine and start new ones, even with YOLO off. Without `--bidirectional`, Add also says that
+  the other machine's agents can reach this one only while a connection is open. When a saved machine needs
   a login, `machine list` provides the Add command. Add and Connect warn when the peer reports that its SSH
   login settings can terminate processes on logout.
 - **Remove.** `machine remove` deletes the saved outbound connection and revokes Facade Framework-managed local
@@ -249,7 +252,8 @@ facade machine rename devbox build-box
 - **Remote installation.** SSH probes the executable in the selected remote home. Add or Connect installs the
   exact local build when that home needs an installation or an upgrade. An equally ranked build proceeds to the
   daemon handshake. If the remote build ranks higher, upgrade your local home first. Passive probes leave sleeping
-  services and installations alone. See [Folders and machines](framework/FEATURES.md#folders-and-machines).
+  services and installations alone. `facade status`, `facade resume` and `list_agents` wake a saved machine with
+  the build it has and never install or upgrade it; they name a machine without one or with a newer build. See [Folders and machines](framework/FEATURES.md#folders-and-machines).
 - **Facade home.** Use `--home` to select a remote Facade home other than `~/.facade`.
 - **WSL and Dev Containers.** Each is a separate machine. Facade Framework inside the environment uses its own local
   Facade Framework. To connect from outside, configure SSH in that environment and add it from the other machine.
@@ -258,8 +262,8 @@ facade machine rename devbox build-box
   use the name, an unambiguous eight-character ID prefix or the full ID.
 - **On-demand connections.** A saved SSH session closes after 30 idle seconds. Foreground connections, active
   Attach views and requests in progress keep it active. A named start or exact remote resume can wake the
-  destination and any intermediate machines. The default list and scoped remote stop leave sleeping daemons
-  idle.
+  destination and any intermediate machines. `facade status`, `facade resume` and `list_agents` wake every
+  machine they can reach. The default list and scoped remote stop leave sleeping daemons idle.
 - **Machine list.** `facade machine list` reads the saved table with zero SSH. It distinguishes a disconnected
   machine, confirmed sleep, a connection failure and required SSH login. Agent commands report failures to
   query other machines on stderr.
@@ -392,8 +396,8 @@ serves Facade Framework's clients. Each service retains access to the terminals 
 daemon takeover keeps the keeper and its CLIs running while clients reconnect. See [Facade Framework architecture](framework/ARCHITECTURE.md).
 
 - **Status.** `facade status` reports the local Facade home, settings file, version, service PIDs, managed
-  agent count, connected machines and the fixed Guest MCP launcher. It queries sleeping services without
-  starting them. The daemon and keeper each retain 30 days of logs.
+  agent count, the CLIs each machine can start and the fixed Guest MCP launcher. It starts the local daemon
+  when it is sleeping and wakes each saved machine; a machine it cannot reach is listed with the reason. The daemon and keeper each retain 30 days of logs.
 - **Installation.** Use the [standalone Shell installation](framework/FEATURES.md#install-the-standalone-shell).
   Facade Framework-backed extension ships the programs for its host and can install them into the selected
   Facade home offline. The selected home supplies the programs for the extension's commands. If another program
@@ -450,7 +454,7 @@ Agents and external applications use these eight tools through `facade-mcp`.
 
 | Tool | What it does |
 | --- | --- |
-| `list_agents` | Lists running managed agents, connected Guests and available CLI names on reachable machines. |
+| `list_agents` | Lists running managed agents, connected Guests and available CLI names on reachable machines, waking sleeping ones. |
 | `start_agent` | Starts a managed agent. Use `machine` to choose a machine and `folder` to choose the working folder. |
 | `stop_agent` | Stops one managed agent. Its helpers keep running. |
 | `send_message` | Saves a message and returns its full address. The recipient's reply is a separate message. |

@@ -212,22 +212,31 @@ impl Relay {
         Some(serde_json::from_slice(&reply.into_line()).unwrap())
     }
 
-    /// Holds verified catalog presence until the relay's connection ends.
+    /// Holds verified catalog presence until the relay's connection ends. A reconnect holds the
+    /// initializer's place, so the client's own later `tools/list` still takes the catalog's.
     pub(crate) async fn hold_verified_presence(&self, event: CatalogEvent, meta: Option<&Value>) {
+        let stage = match event {
+            CatalogEvent::Listed => PresenceStage::Listed,
+            CatalogEvent::Reconnect => PresenceStage::Initialized,
+        };
         {
             let mut presence = self.presence.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(open) = presence.as_mut() else {
                 return;
             };
-            if matches!(event, CatalogEvent::Listed) {
-                open.catalog_seen = true;
-            }
-            if open.listed.is_some() {
+            let held = match event {
+                CatalogEvent::Listed => {
+                    open.catalog_seen = true;
+                    &open.listed
+                }
+                CatalogEvent::Reconnect => &open.initialized,
+            };
+            if held.is_some() {
                 return;
             }
         }
         if let Some(acquire) = self.verified.prepare_presence(self, event, meta).await {
-            self.acquire_presence(PresenceStage::Listed, acquire);
+            self.acquire_presence(stage, acquire);
         }
     }
 
@@ -496,6 +505,60 @@ mod tests {
         relay.close_presence();
         relay.acquire_presence(PresenceStage::Authenticated, acquire());
         assert_eq!(Arc::strong_count(&lease), 1);
+    }
+
+    /// A deferred catalog's client can list its tools only after the relay reconnected to a
+    /// replacement daemon. That listing must still reach the daemon as the catalog.
+    #[tokio::test]
+    async fn a_listing_after_a_reconnect_still_holds_the_catalog() {
+        let mut relay = Relay::for_test();
+        relay.hello.reconnect = true;
+        let lease = Arc::new(());
+        let events = Arc::new(Mutex::new(Vec::new()));
+        relay.verified.services.ready = {
+            let (lease, events) = (lease.clone(), events.clone());
+            Box::new(move |_, _, event| {
+                events
+                    .lock()
+                    .unwrap()
+                    .push(matches!(event, CatalogEvent::Listed));
+                let lease = lease.clone();
+                Box::pin(async move {
+                    Ok(Some(
+                        Box::new(move || -> Option<PresenceLease> { Some(Box::new(lease)) })
+                            as AcquirePresence,
+                    ))
+                })
+            })
+        };
+        // The test and the callback each keep one.
+        assert_eq!(Arc::strong_count(&lease), 2);
+        relay
+            .hold_verified_presence(CatalogEvent::Reconnect, None)
+            .await;
+        relay
+            .hold_verified_presence(CatalogEvent::Listed, None)
+            .await;
+        assert_eq!(
+            *events.lock().unwrap(),
+            [false, true],
+            "the listing is offered as the catalog"
+        );
+        assert_eq!(
+            Arc::strong_count(&lease),
+            4,
+            "the reconnect and the listing each hold a lease"
+        );
+        relay
+            .hold_verified_presence(CatalogEvent::Listed, None)
+            .await;
+        assert_eq!(
+            Arc::strong_count(&lease),
+            4,
+            "a second listing adds nothing"
+        );
+        relay.close_presence();
+        assert_eq!(Arc::strong_count(&lease), 2);
     }
 
     #[tokio::test]

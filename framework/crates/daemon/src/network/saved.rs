@@ -116,7 +116,7 @@ impl Network {
             )));
             return;
         };
-        if attempt == RouteAttempt::Wake
+        if attempt != RouteAttempt::Passive
             && !saved.connecting
             && let Some(failure) = &saved.failure
             && failure.interaction.is_some()
@@ -126,7 +126,7 @@ impl Network {
         }
         match attempt {
             RouteAttempt::Passive => saved.passive_waiters.push(waiter),
-            RouteAttempt::Wake => saved.wake_waiters.push(waiter),
+            _ => saved.wake_waiters.push((attempt, waiter)),
         }
         if !saved.connecting {
             self.start_attempt(saved, attempt);
@@ -162,7 +162,8 @@ impl Network {
             return false;
         };
         saved.stop.send_replace(true);
-        for waiter in saved.passive_waiters.into_iter().chain(saved.wake_waiters) {
+        let wake_waiters = saved.wake_waiters.into_iter().map(|(_, waiter)| waiter);
+        for waiter in saved.passive_waiters.into_iter().chain(wake_waiters) {
             let _ = waiter.send(Err(wire::error(
                 "cancelled",
                 "The saved connection was removed.",
@@ -183,12 +184,21 @@ impl Network {
     ) -> Result<(), FailedAttempt> {
         let config = &ssh.config;
         let local = self.local_hello();
-        let wake = attempt == RouteAttempt::Wake;
+        let wake = attempt != RouteAttempt::Passive;
+        // Only an explicit wake on a saved route can install on its peer.
+        let may_install = attempt == RouteAttempt::Wake;
         let Pipes {
             read,
             mut write,
             process,
-        } = Pipes::open(ssh, &local.build, wake, self.0.control_dir.as_deref()).await?;
+        } = Pipes::open(
+            ssh,
+            &local.build,
+            wake,
+            may_install,
+            self.0.control_dir.as_deref(),
+        )
+        .await?;
         let mut read = Reader::new(read);
         let mut introduced = false;
         let handshaken = async {
@@ -285,11 +295,12 @@ impl Network {
         for waiter in saved.passive_waiters.drain(..) {
             let _ = waiter.send(Err(error.clone()));
         }
-        if attempt == RouteAttempt::Wake || failure.interaction.is_some() {
-            for waiter in saved.wake_waiters.drain(..) {
-                let _ = waiter.send(Err(error.clone()));
-            }
-        }
+        let retry = answer_failed(
+            &mut saved.wake_waiters,
+            attempt,
+            failure.interaction.is_some(),
+            error,
+        );
         if !failure.sleeping {
             let _ = self.0.events.send(Event::ConnectionFailed {
                 config: config.clone(),
@@ -297,12 +308,26 @@ impl Network {
             });
         }
         saved.failure = Some(failure);
-        saved.wake_waiters.retain(|waiter| !waiter.is_closed());
-        if !saved.wake_waiters.is_empty() {
-            self.start_attempt(saved, RouteAttempt::Wake);
+        if let Some(retry) = retry {
+            self.start_attempt(saved, retry);
         }
         state.publish(&self.0.events, None);
     }
+}
+
+/// Answers each waiter that asked no more than the failed `attempt`, or every waiter when SSH needs
+/// a person, and returns the strongest attempt the others still wait for.
+fn answer_failed(
+    waiters: &mut Vec<(RouteAttempt, Waiter)>,
+    attempt: RouteAttempt,
+    interaction: bool,
+    error: &ErrorBody,
+) -> Option<RouteAttempt> {
+    for (_, waiter) in waiters.extract_if(.., |(wanted, _)| interaction || *wanted <= attempt) {
+        let _ = waiter.send(Err(error.clone()));
+    }
+    waiters.retain(|(_, waiter)| !waiter.is_closed());
+    waiters.iter().map(|(wanted, _)| *wanted).max()
 }
 
 impl Saved {
@@ -317,7 +342,7 @@ impl Saved {
         for waiter in self
             .passive_waiters
             .drain(..)
-            .chain(self.wake_waiters.drain(..))
+            .chain(self.wake_waiters.drain(..).map(|(_, waiter)| waiter))
         {
             let _ = waiter.send(Ok(remote.clone()));
         }
@@ -376,5 +401,74 @@ impl Saved {
             route: None,
             connections: vec![connection],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RouteAttempt, Waiter, answer_failed};
+    use facade_base::api_v1::ErrorBody;
+    use tokio::sync::oneshot;
+
+    type Answer =
+        oneshot::Receiver<Result<facade_base::api_v1::daemon::ConnectedMachine, ErrorBody>>;
+
+    fn waiters(wanted: &[RouteAttempt]) -> (Vec<(RouteAttempt, Waiter)>, Vec<Answer>) {
+        wanted
+            .iter()
+            .map(|&attempt| {
+                let (waiter, answer) = oneshot::channel();
+                ((attempt, waiter), answer)
+            })
+            .unzip()
+    }
+
+    fn answered(answers: &mut [Answer]) -> Vec<bool> {
+        answers
+            .iter_mut()
+            .map(|answer| answer.try_recv().is_ok())
+            .collect()
+    }
+
+    #[test]
+    fn a_failed_attempt_answers_weaker_waiters_and_retries_for_the_strongest() {
+        use RouteAttempt::{Passive, Wake, WakeInstalled};
+        let error = ErrorBody::invalid_argument("failed");
+        for (failed, interaction, expected_answered, expected_retry) in [
+            // A query that could not serve leaves the explicit wake its own attempt to install.
+            (WakeInstalled, false, vec![true, false], Some(Wake)),
+            // A sleeping probe retries as the strongest wake still waiting.
+            (Passive, false, vec![false, false], Some(Wake)),
+            (Wake, false, vec![true, true], None),
+            // SSH needing a person answers everyone.
+            (Passive, true, vec![true, true], None),
+        ] {
+            let case = format!(
+                "waiters [WakeInstalled, Wake] after a failed {failed:?} attempt, interaction \
+                 {interaction}"
+            );
+            let (mut waiting, mut answers) = waiters(&[WakeInstalled, Wake]);
+            let retry = answer_failed(&mut waiting, failed, interaction, &error);
+            assert_eq!(
+                answered(&mut answers),
+                expected_answered,
+                "answered: {case}"
+            );
+            assert_eq!(retry, expected_retry, "retry: {case}");
+        }
+        let (mut waiting, mut answers) = waiters(&[WakeInstalled]);
+        assert_eq!(
+            answer_failed(&mut waiting, Passive, false, &error),
+            Some(WakeInstalled),
+            "a query waiter after a failed passive probe"
+        );
+        assert_eq!(answered(&mut answers), [false]);
+        let (mut waiting, answers) = waiters(&[Wake]);
+        drop(answers);
+        assert_eq!(
+            answer_failed(&mut waiting, WakeInstalled, false, &error),
+            None,
+            "a waiter that went away is not retried for"
+        );
     }
 }

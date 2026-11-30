@@ -245,12 +245,25 @@ pub(crate) enum MachineAction {
 
 #[derive(clap::Args)]
 pub(crate) struct SshTarget {
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", value_parser = remote_home)]
     pub(crate) home: Option<String>,
     #[arg(skip)]
     pub(crate) login_system: Option<facade_base::ssh::RemoteSystem>,
     #[arg(value_name = "SSH_ARGS", required = true, trailing_var_arg = true, allow_hyphen_values = true, num_args = 1..)]
     pub(crate) ssh_args: Vec<String>,
+}
+
+/// Refuses a relative `--home` before SSH runs, so the reason is the only error.
+fn remote_home(home: &str) -> Result<String, String> {
+    if facade_base::ssh::is_absolute_remote_home(home) {
+        Ok(home.to_owned())
+    } else {
+        Err(
+            "the other machine's Facade home must be an absolute path, such as \
+             /home/you/.facade; '~' is not expanded there"
+                .into(),
+        )
+    }
 }
 
 /// The Facade home 'machine serve' serves, as a path or, from a daemon, hex-encoded.

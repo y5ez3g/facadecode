@@ -8,8 +8,8 @@ use facade_base::api_v1::{ErrorBody, ErrorData};
 use serde_json::{Value, json};
 
 use crate::errors::{
-    AgentCommand, Problem, about_connection, agent_failed, exit_code, send_failed, stop_diagnostic,
-    stop_failed, words,
+    AgentCommand, Problem, about_connection, agent_failed, cli_list_failed, exit_code, send_failed,
+    start_failed, stop_diagnostic, stop_failed, words,
 };
 
 fn given(text: &str) -> String {
@@ -115,6 +115,20 @@ fn agent_label(
 }
 
 #[test]
+fn a_start_without_a_cli_says_why_a_machine_s_clis_could_not_be_listed() {
+    let missing = refused(
+        "not_found",
+        "Facade Framework is not installed on sshlab@devbox. Starting an agent there installs it.",
+    );
+    assert_eq!(
+        words(&cli_list_failed("devbox", missing)),
+        "error: Could not list the CLIs on \"devbox\": Facade Framework is not installed on \
+         sshlab@devbox. Starting an agent there installs it.\n\
+         Name the CLI to start, such as 'facade start --machine devbox codex'."
+    );
+}
+
+#[test]
 fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
     let row = |given: &str, reason: &str, message: &str| {
         words(&agent_failed(
@@ -126,6 +140,41 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
     assert_eq!(
         row("a9", "not_found", "no agent a9"),
         "error: No agent or guest matches \"a9\".\nRun 'facade list' to find an agent."
+    );
+    let sleeping = refusal(
+        "not_found",
+        "no agent \"Later\" was found. ssh-us is sleeping and was not searched",
+        json!({ "machines": [{
+            "machine_id": "us-id", "short_id": "us", "name": "ssh-us", "selector": "ssh-us",
+            "state": "sleeping", "status": "unavailable",
+        }] }),
+    );
+    assert_eq!(
+        words(&agent_failed(
+            AgentCommand::Screen,
+            "Later",
+            sleeping.into()
+        )),
+        "error: No agent or guest matches \"Later\".\nssh-us is sleeping and was not searched; use \
+         Later@ssh-us, or run 'facade resume' to list the agents you can resume there."
+    );
+    let unreachable = refusal(
+        "not_found",
+        "no agent \"us-pi\" was found. ssh-us could not be searched",
+        json!({ "machines": [{
+            "machine_id": "us-id", "short_id": "us", "name": "ssh-us", "selector": "ssh-us",
+            "state": "unreachable", "status": "unavailable",
+            "error": "Could not reach laptop: it is not connected.",
+        }] }),
+    );
+    assert_eq!(
+        words(&agent_failed(
+            AgentCommand::Send,
+            "us-pi",
+            unreachable.into()
+        )),
+        "error: No active agent or guest matches \"us-pi\".\nssh-us could not be searched: \
+         Could not reach laptop: it is not connected."
     );
     let missing = agent_failed(
         AgentCommand::Stop,
@@ -205,13 +254,47 @@ fn a_send_to_an_ended_agent_names_the_agent_the_service_gives() {
         "a2@gpu has ended",
         json!({ "agents": [agent_label("a2", "gpu", "Bob", "ended", true)] }),
     );
-    let error = send_failed(SendWait::Delivery, "bob", 30, ended.into());
+    let error = send_failed(SendWait::Delivery, "bob", 30, |_| None, ended.into());
     assert_eq!(
         words(&error),
         "error: Bob (a2@gpu) has stopped and cannot receive messages.\n\
          Resume it with 'facade resume a2@gpu'."
     );
     assert_eq!(exit_code(&error), 1);
+}
+
+#[test]
+fn a_reply_timeout_names_the_message_by_its_machine() {
+    let machine = "2fd90b5c-4dde-4f33-bb78-3a42d5bf679e";
+    let timeout = || -> anyhow::Error {
+        refusal(
+            "reply_timeout",
+            "No reply before the deadline. The message was delivered.",
+            json!({ "message_ref": { "machine_id": machine, "message_id": "m51" } }),
+        )
+        .into()
+    };
+    let named = send_failed(
+        SendWait::Result,
+        "a1@ssh-eu",
+        8,
+        |id| (id == machine).then(|| "ssh-eu".to_owned()),
+        timeout(),
+    );
+    assert_eq!(
+        words(&named),
+        "error: No reply to m51@ssh-eu within 8 seconds. The message was delivered."
+    );
+    let written = send_failed(SendWait::Result, "a1@ssh-eu", 8, |_| None, timeout());
+    assert_eq!(
+        words(&written),
+        "error: No reply to m51@ssh-eu within 8 seconds. The message was delivered."
+    );
+    let unknown = send_failed(SendWait::Result, "worker", 8, |_| None, timeout());
+    assert_eq!(
+        words(&unknown),
+        format!("error: No reply to m51@{machine} within 8 seconds. The message was delivered.")
+    );
 }
 
 #[test]
@@ -300,5 +383,37 @@ fn a_name_search_some_machines_did_not_answer_names_them_for_stop() {
     assert_eq!(
         words(&error),
         "error: not every machine answered the search for Pixel"
+    );
+}
+
+/// A machine whose daemon read PATH from the login shell says which file to change, after the
+/// program it could not find; an earlier daemon's words stay as they were.
+#[test]
+fn a_start_s_missing_program_keeps_the_login_shell_s_advice() {
+    let hint = "Facade reads PATH from zsh as a login shell without a terminal, which reads \
+                ~/.zprofile but not ~/.zshrc. Add the CLI's folder to PATH in ~/.zprofile.";
+    let start = |message: &str| {
+        words(&start_failed(
+            "claude",
+            Some("ssh-eu"),
+            None,
+            refused("not_found", message),
+        ))
+    };
+    assert_eq!(
+        start(&format!(
+            "claude was not found on the login shell's PATH in /home/me, and clis.claude does \
+             not name its location. {hint}\nAvailable CLIs: codex."
+        )),
+        format!(
+            "error: Could not start \"claude\" on ssh-eu. claude was not found on PATH. {hint}"
+        )
+    );
+    assert_eq!(
+        start(
+            "claude was not found on the PATH of a terminal in /home/me, and clis.claude does \
+             not name its location\nAvailable CLIs: codex."
+        ),
+        "error: Could not start \"claude\" on ssh-eu. claude was not found on PATH."
     );
 }

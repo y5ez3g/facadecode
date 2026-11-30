@@ -51,6 +51,18 @@ pub fn hostname() -> io::Result<String> {
     }
 }
 
+/// The shell the user logs in with, which `login_environment` reads; None on Windows, whose daemon
+/// runs in the user's own environment, or where the account cannot be read.
+pub fn login_shell() -> Option<std::path::PathBuf> {
+    #[cfg(unix)]
+    return nix::unistd::User::from_uid(nix::unistd::geteuid())
+        .ok()
+        .flatten()
+        .map(|user| user.shell);
+    #[cfg(windows)]
+    None
+}
+
 /// The user's login environment on the running machine. The caller filters it for the run.
 pub async fn login_environment(timeout: Duration) -> anyhow::Result<BTreeMap<String, String>> {
     #[cfg(unix)]

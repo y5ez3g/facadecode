@@ -1035,34 +1035,31 @@ pub(super) fn install_only() -> anyhow::Result<i32> {
 }
 
 fn repair_legacy_launchers() -> anyhow::Result<()> {
-    let Some(upgrade) = programs::repair_legacy_launchers()? else {
-        return Ok(());
-    };
-    match upgrade.status {
-        programs::LegacyStatus::Migrated => {
-            eprintln!(
-                "Updated the previous Facade launchers in {}. If VS Code still has the Facade Extension \
-                 that starts Core, update the extension in VS Code.",
-                upgrade.bin.display()
-            );
-            return Ok(());
-        }
-        programs::LegacyStatus::Active(agents) => {
-            eprintln!(
-                "The previous Facade Core still has active agents: {}.",
-                agents.join(", ")
-            );
-        }
-        programs::LegacyStatus::Deferred(reason) => {
-            eprintln!("{reason} The previous Core launchers are still in use.");
-        }
+    if let Some(notice) = programs::repair_legacy_launchers()?
+        .as_ref()
+        .and_then(legacy_notice)
+    {
+        eprintln!("{notice}");
     }
-    eprintln!(
-        "Configurations that point into {} still use Core. Update the Facade Extension in \
-         VS Code. Let the Core agents finish or stop them, then rerun the installer.",
-        upgrade.bin.display()
-    );
     Ok(())
+}
+
+/// What the person hears about the launchers an earlier Facade left in `core/bin`: nothing once
+/// they start this one, else why they still start the earlier one and what to do about it.
+fn legacy_notice(upgrade: &programs::LegacyUpgrade) -> Option<String> {
+    let reason = match &upgrade.status {
+        programs::LegacyStatus::Migrated => return None,
+        programs::LegacyStatus::Active(agents) => format!(
+            "The earlier Facade still has agents running: {}.",
+            agents.join(", ")
+        ),
+        programs::LegacyStatus::Deferred(reason) => reason.clone(),
+    };
+    Some(format!(
+        "{reason} Its launchers in {} still start it. Let its agents finish or stop them, then \
+         run the installer again.",
+        upgrade.bin.display()
+    ))
 }
 
 /// Reports typed daemon refusals separately from human diagnostics for editor startup.
@@ -1105,6 +1102,33 @@ fn report_editor_startup(error: anyhow::Error) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_launchers_left_on_the_earlier_facade_are_reported() {
+        let bin = PathBuf::from("/home/me/.facade/core/bin");
+        let notice = |status| {
+            legacy_notice(&programs::LegacyUpgrade {
+                bin: bin.clone(),
+                status,
+            })
+        };
+        assert_eq!(notice(programs::LegacyStatus::Migrated), None);
+        let advice = "Its launchers in /home/me/.facade/core/bin still start it. Let its agents \
+                      finish or stop them, then run the installer again.";
+        assert_eq!(
+            notice(programs::LegacyStatus::Active(vec![
+                "a1".into(),
+                "a4".into()
+            ]))
+            .unwrap(),
+            format!("The earlier Facade still has agents running: a1, a4. {advice}")
+        );
+        let reason = "Could not stop the earlier Facade's idle daemon: Operation not permitted.";
+        assert_eq!(
+            notice(programs::LegacyStatus::Deferred(reason.into())).unwrap(),
+            format!("{reason} {advice}")
+        );
+    }
 
     #[test]
     fn a_missing_daemon_in_the_last_snapshot_does_not_skip_the_final_probe() {

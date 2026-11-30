@@ -38,6 +38,14 @@ It owns no files, processes, sockets, threads or locks shared with anyone.
   alacritty would give. Where a row lives (alacritty or the store) never shows.
 - Reads, views and redraws keep a single UTF-8 character inside its cell's text representation.
   A longer combining sequence keeps every character, and a wide cell keeps its first column.
+- An emoji with a skin tone modifier, or emoji joined by zero width joiners, take one cell: the
+  modifier and each joined emoji go into that cell like combining characters. U+FE0F after a
+  one-column character with an emoji presentation, such as ❤, ⚠ or a keycap's digit, and a skin
+  tone on a one-column emoji such as ✌, make that cell two columns wide, as a wide character: at
+  the right margin the emoji moves to the next row, and without automatic wrapping it stays one
+  column wide in the last column. The sequences then take the columns the CLIs count and kitty,
+  WezTerm and Ghostty draw. Emoji outside the emoji blocks that a joiner adds, such as ⬛ or ↔,
+  still take their own columns. Other widths are alacritty's own.
 - Viewers get whole characters, sequences and strings only, and never a terminal query or an
   OSC 7501 sequence. Eligible OSC 0 and OSC 2 titles get the current glyph and a space unless
   they already begin with them. A blank title has only whitespace or control characters.
@@ -219,7 +227,9 @@ limits it sets.
 ## Depends on
 
 - `alacritty_terminal` 0.26.0 from `framework/vendor/`, whose changes let a grid hand the rows its
-  scrollback lets go of to a `HistoryKeeper` and take rows back (`vendor/README.md`). A clear of
+  scrollback lets go of to a `HistoryKeeper` and take rows back (`vendor/README.md`), and that put
+  an emoji's skin tone modifier and joined emoji in its cell and widen a one-column emoji that
+  U+FE0F or a skin tone makes a color emoji. A clear of
   the main screen erases the page in place, preserving only its earlier scrollback.
   The Screen queries the cursor row's damage as applied by the terminal parser.
 - `vte` 0.15.0, alacritty's parser, from `framework/vendor/`. Complete synchronized frames are

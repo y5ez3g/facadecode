@@ -7,10 +7,11 @@
 //! holder's record, store and sockets as they are.
 //!
 //! **The start.** A service is started detached from its caller, reading nothing and writing to
-//! its log: on Unix in a session of its own; on Windows without a console or window. It holds no
-//! handle or descriptor it inherited but its startup channel and its log, and tells on that
-//! channel, once, how its start went: it started, another process holds the lock, or it failed and
-//! why. On Unix the lock is `flock`'s, on Windows `LockFileEx`'s.
+//! its log: on Unix in a session of its own; on Windows without a console or window, and out of
+//! the caller's job where that job lets it leave. It holds no handle or descriptor it inherited
+//! but its startup channel and its log, and tells on that channel, once, how its start went: it
+//! started, another process holds the lock, or it failed and why. On Unix the lock is `flock`'s,
+//! on Windows `LockFileEx`'s.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, PipeReader, Read, Write};

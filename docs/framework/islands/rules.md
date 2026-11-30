@@ -391,6 +391,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - Colored text alone where the input starts could be a hint or a draft. Claude can also draw hints without styling. For automatic delivery to a fresh input that has received no external edits, the reader marks a single unstyled row at the input start as `unknown` and unsure. Ordinary input reads identify that writing as a draft. A dim hint or a mode placeholder shown above its footer counts as empty while the cursor is where the input starts.
     A frame rule's `dim_cursor_hint` gives the full text of a single-row hint with its first glyph inverted by the cursor and its remaining glyphs dim.
     A frame or prompt-row rule's `submission_hint` matches a colored hint in a fresh, complete composer after the submission key. The typist uses the hint to confirm that submission.
+    A prompt-row rule with `plain_hints` (Kiro), which requires `drawn_cursor` and a `submission_hint`, also takes its placeholder, unready hint and submission hint in the default color, which Kiro 3.6.2 draws when no terminal answered its background query. The text must follow the blank drawn caret; it then reads as a colored hint does. Kiro's collapsed-paste cue is told by its caret after the marker, not by its color.
+    A frame rule's `notice` gives text that ends the row under the lower rule, or the row above the upper rule, while the CLI waits for the person, such as Claude's `Not logged in · run /login`; the input then reads `interaction` with the notice's wait kind.
+    Where a `box` has its half-block border, text past the border's last block and parted from the box by a blank column belongs to OpenCode's sidebar and is not read as input.
   - A probe is judged from two readings, before its key and after, never from the time between them: whether its space went in by the cursor and the text, what the row was by the text alone, and whether Backspace put the box back by every cell and the cursor.
   - The evidence names the rows, never the draft's text. The draft's text leaves `read_draft` only as its second value and is never saved.
   - The shape check compares the full text or the CLI's placeholder for a paste of that size.
@@ -619,8 +622,10 @@ session. It also defines the formats of Facade Framework's hooks.
     hand-configured Pi relay joins as a Guest.
   - Oh My Pi can expose a project's `facade` server alongside the run's `facade-managed:facade`
     server. The project reply diagnostic uses the path of a matching Facade entry in the current
-    project's `.omp/mcp.json`, `.omp/.mcp.json`, `.cursor/mcp.json`, `mcp.json` or `.mcp.json`
-    and names the managed command.
+    project's `.omp/mcp.json`, `.omp/.mcp.json`, `.cursor/mcp.json`, `mcp.json`, `.mcp.json` or
+    `.codex/config.toml`, and names the managed command. Oh My Pi reads that Codex file from the
+    folder it starts in, so a run in the home folder exposes the person's own Codex `facade` entry.
+    An entry without `FACADE_HOME` counts, because it uses the run's home.
   - OpenCode gives the managed run's `facade` server priority through `OPENCODE_CONFIG_CONTENT`.
     Its tool allowance follows the user's rules in the run's inline configuration, in `permissions`
     when that configuration uses OpenCode's native list or `permission` for the legacy map.

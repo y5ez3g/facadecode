@@ -88,11 +88,30 @@ impl InputGate {
     }
 
     pub(super) fn has_post_wait_composer(&self) -> bool {
-        self.blocked() && self.probe_after_wait == ProbeFrame::Composer
+        (self.blocked() || self.recovery == RecoveryFrame::InputRow)
+            && self.probe_after_wait == ProbeFrame::Composer
     }
 
+    /// After recovery, an ordinary input row may show only a hint, which only a probe proves empty.
+    pub(super) fn waits_for_recovery_composer(&self) -> bool {
+        self.recovery == RecoveryFrame::InputRow && !self.blocked()
+    }
+
+    /// A complete live redraw after recovery reads the input row as a hint. The probe can
+    /// establish whether it is empty. A draft or a menu keeps delivery waiting.
+    pub(super) fn recovery_composer(&mut self, reading: &BoxReading) {
+        if self.waits_for_recovery_composer()
+            && reading.unsure
+            && reading.line.is_some()
+            && reading.info.state != InputState::Interaction
+        {
+            self.probe_after_wait = ProbeFrame::Composer;
+        }
+    }
+
+    /// A menu closed, also one opened during an input-row recovery, which the same probe settles.
     pub(super) fn waits_for_menu_composer(&self) -> bool {
-        self.menu && !self.needs_composer && self.recovery == RecoveryFrame::None
+        self.menu && !self.needs_composer && self.recovery != RecoveryFrame::Composer
     }
 
     /// A complete redraw replaced the menu. The probe can establish whether the composer is empty.

@@ -265,7 +265,7 @@ Options
         path: "status",
         intro: r#"Show Facade Framework or agent status.
 
-Without arguments, checks the local Facade Framework service without starting it.
+Without arguments, wakes Facade Framework and saved machines and lists the CLIs each can start.
 Pass an agent to inspect its state, working directory, and launch details."#,
         usage: r#"Usage: facade status [AGENT]"#,
         examples: r#"  facade status

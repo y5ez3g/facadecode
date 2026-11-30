@@ -28,13 +28,16 @@ pub(super) async fn call(
     .await
 }
 
+/// Calls the daemon for at most `deadline`. With `answer_by`, an operation that can answer in part,
+/// such as the roster, answers by then.
 pub(super) async fn query(
     relay: &Relay,
     actor: &ActorIdentity,
     operation: DaemonCall,
     deadline: Instant,
+    answer_by: Option<Instant>,
 ) -> Result<CallResult, api_v1::ErrorBody> {
-    tokio::time::timeout_at(deadline.into(), call(relay, actor, operation, None))
+    tokio::time::timeout_at(deadline.into(), call(relay, actor, operation, answer_by))
         .await
         .map_err(|_| {
             crate::api::error(

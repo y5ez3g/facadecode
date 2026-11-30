@@ -360,7 +360,9 @@ impl Daemon {
         match call {
             AgentList(args) => {
                 let scope = args.scope.unwrap_or(wire::Scope::Reachable);
-                let result = self.list_scoped_agents(caller, scope).await?;
+                // A caller with a deadline, such as list_agents, gets what answered by then.
+                let until = deadline.map(tokio::time::Instant::from_std);
+                let result = self.list_scoped_agents(caller, scope, until).await?;
                 Ok(CallResult::Listed(result))
             }
             AgentStop(args) => {
@@ -633,7 +635,7 @@ impl Daemon {
                     mut agents,
                     machines,
                     ..
-                } = self.query_scoped_agents(caller, scope).await?;
+                } = self.query_scoped_agents(caller, scope, false, None).await?;
                 agents.sort_by(|a, b| {
                     b.info
                         .started_at
@@ -832,6 +834,7 @@ impl Daemon {
                     None
                 };
             let call = api::call::<wire::AgentStart>(args);
+            let owed = start_result.clone();
             let result = match effect_time_left(deadline) {
                 Ok(time_left) => {
                     self.forward_call(&machine, caller, call, name, start_result, time_left)
@@ -841,6 +844,16 @@ impl Daemon {
                 Err(error) => return Err(error),
             };
             let mut result: wire::StartResult = decode_arguments(result)?;
+            // Over a one-way connection, the start result can arrive only while it stays open.
+            if let Some(owed) = owed
+                && let Some(hold) = self.network.hold_route(&machine)
+            {
+                self.result_waits.keep(
+                    crate::result_waits::start_key(&owed.machine_id, &owed.message_id),
+                    hold,
+                    crate::result_waits::START_RESULT_WAIT,
+                );
+            }
             result.agent.address =
                 self.agent_address(&api::agent_ref(result.agent.reference.clone()))?;
             return Ok(result);
@@ -853,6 +866,14 @@ impl Daemon {
                 "the start result is not reserved on the creator's machine",
             ));
         }
+        // The creator waits for this start's result over the connection the start came on. A
+        // failed start owes none, and drops the hold as it returns.
+        let owed = start_result.as_ref().and_then(|result| {
+            let key = crate::result_waits::start_key(&result.machine_id, &result.message_id);
+            self.network
+                .hold_route(&result.machine_id)
+                .map(|hold| (key, hold))
+        });
         if incoming.is_some() {
             args.env = None;
             if args.folder_is_default {
@@ -879,7 +900,9 @@ impl Daemon {
         };
         if effect_time_left(deadline).is_err() {
             // A keyed retry after its deadline can read a receipt without preparing a launch.
-            return self.public_start(self.start(args, origin).await?);
+            let started = self.start(args, origin).await?;
+            self.result_waits.keep_start(owed);
+            return self.public_start(started);
         }
         let caller_folder = if let Caller::Agent { agent, .. } = caller
             && agent.machine_id == self.machine_id
@@ -896,9 +919,11 @@ impl Daemon {
             (Some(folder), caller_folder) => Some(start_folder(Some(folder), caller_folder, None)?),
             (None, caller_folder) => caller_folder,
         };
+        let from_login = args.env.is_empty();
         let (env, folder) = self.launch_context(folder, args.env).await?;
         args.folder = Some(folder);
         args.env = env;
+        let login_env = from_login.then(|| args.env.clone());
 
         // Once a start has a run, let it install even if its call is cancelled.
         if cancel.is_requested() {
@@ -907,7 +932,15 @@ impl Daemon {
                 "the start was cancelled before it ran",
             ));
         }
-        self.public_start(self.start(args, origin).await?)
+        let started = self
+            .start(args, origin)
+            .await
+            .map_err(|error| match &login_env {
+                Some(env) => crate::command_line::from_login_shell(error, env),
+                None => error,
+            })?;
+        self.result_waits.keep_start(owed);
+        self.public_start(started)
     }
 
     async fn agent_operation(
@@ -1478,7 +1511,13 @@ impl Daemon {
             && let Some(id) = self.machine_for(api::single_machine(args.scope.take()).as_deref())?
             && id != self.machine_id
         {
-            self.ensure_machine_route(&id, caller).await?;
+            // A person's CLI listing is a query, as in `facade status`; it installs nothing. The
+            // start that follows can.
+            if matches!(caller, Caller::Terminal { .. }) {
+                self.query_machine_route(&id, caller).await?;
+            } else {
+                self.ensure_machine_route(&id, caller).await?;
+            }
             args.env = None;
             return self
                 .network_call::<wire::CliList>(&id, caller, args, None)
@@ -1571,14 +1610,31 @@ impl Daemon {
             daemon_pid: std::process::id(),
             keeper_pid: self.runs.keeper_info().map(|keeper| keeper.pid),
             agent_count: self.active_count() as u64,
-            machines: self
-                .public_machines()?
-                .into_iter()
-                .filter(|machine| machine.state == wire::MachineState::Online)
-                .map(|machine| {
-                    api::machine_query(machine_query_result(machine, MachineQueryStatus::Answered))
-                })
-                .collect(),
+            machines: if !forwarded && matches!(caller, Caller::Terminal { .. }) {
+                // A person's `facade status` wakes each machine to list what it can start, and
+                // names the ones that could not be reached.
+                self.probe_machine_queries(None, caller, true, None)
+                    .await?
+                    .into_iter()
+                    .map(|mut machine| {
+                        if machine.state == facade_base::model::machine::MachineState::Online {
+                            machine.status = MachineQueryStatus::Answered;
+                        }
+                        api::machine_query(machine)
+                    })
+                    .collect()
+            } else {
+                self.public_machines()?
+                    .into_iter()
+                    .filter(|machine| machine.state == wire::MachineState::Online)
+                    .map(|machine| {
+                        api::machine_query(machine_query_result(
+                            machine,
+                            MachineQueryStatus::Answered,
+                        ))
+                    })
+                    .collect()
+            },
         }))
     }
 

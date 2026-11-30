@@ -22,9 +22,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{
     Bootstrap, HelperUnavailable, LoginChallenge, RevocationFailure, SshSession, batch_serve,
-    bootstrap_ssh, is_full_id, print_logout_cleanup, print_removed, print_trust, protected_login,
-    proved_serve, read_bootstrap_line, reconnect_tip, revoke_key, save_ssh, saved_ssh, ssh_args,
-    ssh_destination,
+    bootstrap_ssh, is_full_id, one_way_note, print_logout_cleanup, print_removed, print_trust,
+    protected_login, proved_serve, read_bootstrap_line, reconnect_tip, revoke_key, save_ssh,
+    saved_ssh, ssh_args, ssh_destination,
 };
 use crate::{SshTarget, single_line};
 
@@ -568,6 +568,7 @@ pub(super) struct Receipt {
     installed_key: Option<String>,
     forward_failure: Option<String>,
     returned: Option<ReturnReceipt>,
+    one_way: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -603,6 +604,9 @@ impl Receipt {
             );
         } else {
             println_or_end!("Saved the connection to {remote_name}.");
+        }
+        if let Some(note) = &self.one_way {
+            eprintln!("{note}");
         }
         print_logout_cleanup(&self.connected.machine);
         if let Some(failure) = &self.forward_failure {
@@ -657,12 +661,14 @@ pub(super) fn link(
             )),
         }
     });
+    let one_way = (!bidirectional).then(|| one_way_note(&target, &forward.connected.machine));
     let receipt = Receipt {
         connected: forward.connected,
         destination: single_line(destination),
         installed_key: forward.installed_key,
         forward_failure: forward.authorization_failure,
         returned,
+        one_way,
     };
     write_frame(&mut io::stdout().lock(), &receipt)?;
     let _ = forward.relay.join();

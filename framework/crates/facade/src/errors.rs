@@ -259,6 +259,21 @@ pub(crate) fn machine_query_failed(machine: &MachineQuery) -> Problem {
 }
 
 fn connection_failed(machine: &str, detail: &str) -> Problem {
+    // The service names the machine and the cause itself. Where no connection is saved, add
+    // what can be run; through another machine, the usual check applies.
+    if detail.starts_with("Could not reach ") {
+        if !detail.contains("this machine has no saved connection to it") {
+            return Problem::OperationWithFollowUp {
+                message: single_line(detail),
+                follow_up: CHECK_MACHINES,
+            };
+        }
+        let machine = single_line(machine);
+        return Problem::Operation(format!(
+            "{}\nOn {machine}, run 'facade machine connect' to this machine, or save a connection to {machine} here with 'facade machine add'.",
+            single_line(detail)
+        ));
+    }
     Problem::OperationWithFollowUp {
         message: format!(
             "Could not connect to machine {}: {}",
@@ -369,6 +384,24 @@ pub(crate) fn query_failed(
     error
 }
 
+/// Why `facade start --machine <MACHINE>` without a CLI could not list that machine's CLIs, and
+/// how to go on: a start that names its CLI can install Facade Framework there.
+pub(crate) fn cli_list_failed(machine: &str, error: anyhow::Error) -> anyhow::Error {
+    let Some(body) = service_error(&error) else {
+        return error;
+    };
+    if let Some(problem) = machine_failure("start", machine, body) {
+        return problem.into();
+    }
+    Problem::Operation(format!(
+        "Could not list the CLIs on {}: {}\nName the CLI to start, such as 'facade start --machine {} codex'.",
+        quoted(machine),
+        single_line(&service_words(&body.message)),
+        single_line(machine)
+    ))
+    .into()
+}
+
 pub(crate) fn start_failed(
     cli: &str,
     machine: Option<&str>,
@@ -447,6 +480,16 @@ fn is_worktree_failure(branch: &str, reason: &str, diagnostic: &str) -> bool {
 }
 
 fn start_detail(diagnostic: &str) -> String {
+    // A daemon that read PATH from the login shell says which file to change after the problem.
+    const LOGIN_HINT: &str = ". Facade reads PATH from ";
+    if let Some((problem, hint)) = diagnostic.split_once(LOGIN_HINT) {
+        let problem = problem.replacen(
+            " was not found on the login shell's PATH in ",
+            " was not found on the PATH of a terminal in ",
+            1,
+        );
+        return format!("{} Facade reads PATH from {hint}", start_detail(&problem));
+    }
     if let Some(folder) = diagnostic
         .strip_prefix("the folder ")
         .and_then(|text| text.strip_suffix(" does not exist"))
@@ -628,8 +671,30 @@ fn agent_failure(
             }
             _ => "",
         };
+        let message = format!("No {scope}agent or guest matches {}.", quoted(input));
+        let machines = detail::<Vec<MachineQuery>>(body, "machines").unwrap_or_default();
+        let sleeping: Vec<_> = machines
+            .iter()
+            .filter(|machine| machine.state == MachineState::Sleeping)
+            .map(|machine| machine.name.as_str())
+            .collect();
+        let reasons: Vec<_> = machines
+            .iter()
+            .filter(|machine| {
+                !matches!(machine.state, MachineState::Sleeping | MachineState::Online)
+            })
+            .map(|machine| (machine.name.as_str(), machine_query_detail(machine)))
+            .collect();
+        let unreachable: Vec<_> = reasons
+            .iter()
+            .map(|(machine, reason)| (*machine, reason.as_str()))
+            .collect();
+        if let Some(sentence) = facade_daemon::unsearched_machines(input, &sleeping, &unreachable) {
+            // The sentence starts with a machine name, which keeps its own spelling.
+            return Problem::Operation(format!("{message}\n{sentence}.")).into();
+        }
         return Problem::OperationWithFollowUp {
-            message: format!("No {scope}agent or guest matches {}.", quoted(input)),
+            message,
             follow_up: FIND_AGENT,
         }
         .into();
@@ -777,10 +842,12 @@ fn resume_tip(address: &str, resumable: bool) -> String {
     }
 }
 
+/// `machine_part` gives the address form of a machine ID, as the service writes it.
 pub(crate) fn send_failed(
     wait_for: SendWait,
     input: &str,
     timeout: u16,
+    machine_part: impl FnOnce(&str) -> Option<String>,
     error: anyhow::Error,
 ) -> anyhow::Error {
     let body = service_error(&error);
@@ -801,7 +868,12 @@ pub(crate) fn send_failed(
                     Some(DeliveredVia::TypedIntoInput | DeliveredVia::ReadByRecipient)
                 ))
         {
-            let id = format_message_address(&original.message_id, &original.machine_id);
+            // A machine reached through another one can leave the table once the route idles;
+            // the machine the person wrote then names it.
+            let machine = machine_part(&original.machine_id)
+                .or_else(|| input.contains('@').then(|| single_line(machine_of(input))))
+                .unwrap_or_else(|| original.machine_id.clone());
+            let id = format_message_address(&original.message_id, &machine);
             let message = if reason == "reply_timeout" {
                 format!("No reply to {id} within {timeout} seconds. The message was delivered.")
             } else {

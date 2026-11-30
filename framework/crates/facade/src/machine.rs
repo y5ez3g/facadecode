@@ -699,7 +699,7 @@ fn ssh_failure(destination: &str, ssh_args: &[String], why: &str) -> anyhow::Err
         .and_then(|rest| rest.strip_prefix(": "))
         .unwrap_or(why);
     let words: Vec<_> = std::iter::once("ssh".to_owned())
-        .chain(ssh_args.iter().cloned())
+        .chain(ssh::own_login_args(ssh_args).iter().cloned())
         .collect();
     let tip = match repair_command(&words) {
         Ok(command) => format!("Check your SSH access with '{command}' and try again."),
@@ -720,7 +720,7 @@ fn reconnect_tip(target: &SshTarget) -> String {
     if let Some(home) = &target.home {
         words.extend(["--home".into(), home.clone()]);
     }
-    words.extend(target.ssh_args.iter().cloned());
+    words.extend(ssh::own_login_args(&target.ssh_args).iter().cloned());
     match repair_command(&words) {
         Ok(command) => format!("Reconnect with '{command}'."),
         Err(words) => format!(
@@ -728,6 +728,28 @@ fn reconnect_tip(target: &SshTarget) -> String {
             words[prefix.len()..].join("\n  ")
         ),
     }
+}
+
+/// Says that without `--bidirectional` the other machine reaches this one only over an open
+/// connection, and how to keep one open.
+fn one_way_note(target: &SshTarget, machine: &ConnectedMachine) -> String {
+    let prefix = ["facade", "machine", "connect"];
+    let mut words = prefix.map(str::to_owned).to_vec();
+    if let Some(home) = &target.home {
+        words.extend(["--home".into(), home.clone()]);
+    }
+    words.extend(target.ssh_args.iter().cloned());
+    let command = repair_command(&words).unwrap_or_else(|words| {
+        format!(
+            "facade machine connect with these arguments, one per line:\n  {}",
+            words[prefix.len()..].join("\n  ")
+        )
+    });
+    format!(
+        "note: {} has no saved connection back to this machine, so its agents can reach agents \
+         here only while a connection is open. To keep one open, run: {command}",
+        display_name(&machine.name)
+    )
 }
 
 /// Leaves the saved connection with the process that opened it once the daemon confirms it.
@@ -1158,8 +1180,8 @@ fn copy_to_ssh(from_daemon: impl BufRead, to_ssh: impl Write) -> io::Result<()> 
 
 fn print_trust(machine: &ConnectedMachine) {
     eprintln!(
-        "note: with YOLO on, agents on {} and any machine with a route from it can now control the \
-         agents on this machine",
+        "note: while connected, {} and any machine with a route from it can control agents on this \
+         machine and start new ones, even with YOLO off. Only connect to machines you trust.",
         display_name(&machine.name)
     );
 }

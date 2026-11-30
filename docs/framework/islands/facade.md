@@ -32,8 +32,8 @@ platform's SIGPIPE behavior or handles a failed write.
 
 Facade Framework supplies copyable agent references such as `a5@laptop` and message IDs such as `m42@laptop`.
 An unqualified `list` queries reachable machines on demand and leaves sleeping machines idle. `list --machine`
-waits for the named machine and can wake it. `resume` shows ended agents with resumable sessions and lists
-independent CLI sessions from the current folder. A named `resume --machine` lists managed agents on that
+waits for the named machine and can wake it. `resume` wakes the machines it can reach, shows ended agents with
+resumable sessions and lists independent CLI sessions from the current folder. A named `resume --machine` lists managed agents on that
 machine and provides references that include its selector. `list --local` and `resume --local` stay on this
 machine and open zero SSH connections even if they start the local daemon.
 Both tables show the latest native session name or the existing session preview in `SESSION`. A missing session name
@@ -74,9 +74,11 @@ by Facade Framework. Persistent Agent, machine and message records belong to Fac
 `daemon_client.rs` opens the socket for the selected `FACADE_HOME`. If the command and a live daemon use spellings
 with the same path components, including redundant separators, Shell can use the daemon's original socket after
 verifying the selected home's daemon lock. For an ordinary command, it starts a keeper when neither service is
-running. The keeper starts the daemon. Local `status` probes without starting or upgrading
-services. When they sleep, local status and start help use the committed machine name through the daemon's offline
-reader. Agent status uses the normal connection and Facade Framework routes that query. The caller can cancel an
+running. The keeper starts the daemon. `status` starts sleeping services but connects to a running daemon of any build without taking it over, and asks the
+daemon to wake each saved machine; it lists CLIs for each machine that answered and the reason for each that did
+not. When the services sleep, start help uses the committed machine name through the daemon's offline reader.
+When a name or number alone matches nothing, the error adds `unsearched_machines`'s sentence for the sleeping
+and unreachable machines in its `machines` detail. Agent status uses the normal connection and Facade Framework routes that query. The caller can cancel an
 Attach reconnect while the socket opens or while Facade Framework answers hello.
 
 The Terminal client offers its supported daemon API versions in `hello` and uses the selected version for
@@ -180,15 +182,11 @@ connection is lost and when the attachment ends.
 Where `host_tells_the_wheel` holds, the terminal app keeps its own selection, copying and right click for a CLI that
 leaves the mouse alone. On its alternate screen the app sends the wheel as Up and Down. Attach enables alternate
 scroll in Windows terminals and application cursor keys in macOS Terminal so they send those keys.
-In local macOS Terminal and VS Code, Attach matches Up and Down sequences to the events Base observes at the
-host process. It matches keys and wheel steps in order, even when the host groups or splits their writes.
-A terminal may accumulate a small scroll gesture before writing an arrow. Attach keeps the matching key when
-the terminal writes just one sequence for those two events. Sequences without wheel evidence reach
-the CLI even after the key was released. When macOS cannot provide the host's events, Attach uses the desktop's
-arrow state. On Windows, a Win32 record with the enhanced flag identifies a keyboard event, and the desktop's
-arrow state helps classify legacy sequences.
-Wheel steps browse the CLI's scrollback. Attach forwards Up, Down, Left, Right, Home and End in the CLI's cursor
-key mode when it enabled application cursor keys on the host for scrolling.
+`attach/mouse.rs` uses Base's `desktop::arrows` to tell wheel steps from keys the person pressed. Wheel steps browse
+the CLI's scrollback, and cursor keys reach it in the form it asked for. A Win32 record with the enhanced flag comes
+from the keyboard whatever its state is by then. The reader asks the keyboard before it waits for anything, because
+a key can be up again soon. A key's last repeat within 150 ms of a press is still that key. This needs the keyboard
+the person types on, so it applies in macOS Terminal and VS Code on macOS, and in every terminal on Windows.
 
 Elsewhere Attach requests SGR button, drag and wheel reports for a CLI that leaves the mouse alone. A drag selects
 from the viewport Shell painted. Releasing the button copies the selection, and Ctrl+C and a right press copy it again.
@@ -252,7 +250,10 @@ second add for the same machine ID can update its credentials. Explicit `add --b
 saves a return connection using the source address seen by the remote SSH service. It rolls back authorization
 and host trust added for a return that fails, keeping the confirmed forward connection. A temporary `connect`
 carries traffic in both directions for as long as the foreground command stays open. It also works where only
-one side can initiate SSH.
+one side can initiate SSH. The first `add` or `connect` warns that, while connected, the other machine and any
+machine with a route from it can control agents here, even with YOLO off. An `add` without `--bidirectional`
+adds that the other machine's agents can reach this one only while a connection is open, with the
+`machine connect` command for this target. A relative `--home` is refused before SSH runs.
 
 `remove` deletes the local saved connection and revokes Facade Framework-marked local authorization for the other machine
 with zero SSH. `remove --bidirectional` first uses the saved SSH login to confirm the remote machine ID and

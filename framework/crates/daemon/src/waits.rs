@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use facade_base::api_v1::Operation;
 use facade_base::api_v1::daemon::{self as wire, Caller};
 use facade_base::model::agent::{
     ANSWER_WAIT, AgentRef, ManagedAgent, ManagedAgentState, WaitKind, error_words, exit_words,
@@ -12,6 +13,7 @@ use facade_base::model::message::{DeliveryStatus, FACADE, Message, send_failure_
 use facade_base::model::terminal::display_name;
 use facade_base::process::ProcessState;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::time::Instant;
 
 use crate::agent::{AgentCommand, AgentHandle};
@@ -157,7 +159,7 @@ impl Daemon {
                     .await
             } else {
                 daemon
-                    .network_call::<wire::InternalDeliverWaitNotice>(
+                    .routed_call::<wire::InternalDeliverWaitNotice>(
                         &target,
                         &caller,
                         wire::InternalDeliverWaitNoticeArgs {
@@ -166,13 +168,36 @@ impl Daemon {
                             name: notice.name,
                             kind: notice.kind,
                         },
-                        Some(left),
+                        due.instant,
                     )
                     .await
                     .map(|_| ())
             };
             log_notice_error(result);
         });
+    }
+
+    /// Makes a background call to another machine the way a send does: it opens the connection
+    /// first, waking the machine where needed, all before `until`. Without a usable connection
+    /// the call fails once; nothing retries it or keeps it.
+    pub(crate) async fn routed_call<O: Operation>(
+        &self,
+        target: &str,
+        caller: &Caller,
+        args: O::Args,
+        until: Instant,
+    ) -> Result<Value, ErrorBody> {
+        tokio::time::timeout_at(until, self.ensure_machine_route(target, caller))
+            .await
+            .map_err(|_| {
+                ErrorBody::new(
+                    Reason::OperationTimeout,
+                    "the connection did not open before the deadline",
+                )
+            })??;
+        let left = until.saturating_duration_since(Instant::now());
+        self.network_call::<O>(target, caller, args, Some(left))
+            .await
     }
 
     pub(crate) fn route_notice(self: &Arc<Self>, recipient: AgentRef, notice: wire::Notice) {
@@ -196,7 +221,7 @@ impl Daemon {
                 daemon.deliver_notice(&caller, args, Some(left)).await
             } else {
                 daemon
-                    .network_call::<wire::InternalDeliverNotice>(&target, &caller, args, Some(left))
+                    .routed_call::<wire::InternalDeliverNotice>(&target, &caller, args, due.instant)
                     .await
                     .map(|_| ())
             };

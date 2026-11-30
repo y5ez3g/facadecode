@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
 use super::{agent, before, inspection, now};
-use crate::commands::{age, inspect_text, list_text, sleeping_text, state_words, status_text};
+use crate::commands::{age, inspect_text, list_text, state_words, status_text};
 use crate::errors::{delivery_receipt, machine_query_unanswered};
 use crate::{TableLayout, render_table, table};
 
@@ -411,14 +411,19 @@ fn status_shows_settings_services_and_each_machine_s_clis() {
             { "machine_id": "peer-id", "short_id": "peer", "name": "peer",
               "selector": "peer", "state": "online", "status": "answered" },
             { "machine_id": "dim-id", "short_id": "dim", "name": "dim",
-              "selector": "dim", "state": "sleeping", "status": "unavailable" },
+              "selector": "dim", "state": "unreachable", "status": "unavailable",
+              "error": "ssh: Could not resolve hostname dim" },
             { "machine_id": "link-id", "short_id": "link", "name": "devbox",
               "selector": "devbox", "state": "online", "status": "answered" },
         ],
     }))
     .unwrap();
     let launcher = "/home/you/.facade/framework/bin/facade-mcp";
-    let clis = ["claude, codex".to_owned(), "claude".to_owned()];
+    let clis = [
+        "claude, codex".to_owned(),
+        "could not be listed: ssh: Could not resolve hostname dim".to_owned(),
+        "claude".to_owned(),
+    ];
     let text = status_text(&status, &clis, "peer-id", "0.1.6", launcher);
     assert_eq!(
         text,
@@ -426,7 +431,9 @@ fn status_shows_settings_services_and_each_machine_s_clis() {
          Home                /home/you/.facade\nSettings            /home/you/.facade/facade.json\n\
          Daemon PID          16968\nKeeper PID          16752\n\n\
          Guest MCP           Add \"/home/you/.facade/framework/bin/facade-mcp\" as a stdio server.\n\n\
-         Available CLIs\npeer                claude, codex\ndevbox              claude"
+         Available CLIs\npeer                claude, codex\n\
+         dim                 could not be listed: ssh: Could not resolve hostname dim\n\
+         devbox              claude"
     );
     status.build = "0.1.5".into();
     status.keeper_pid = None;
@@ -437,18 +444,6 @@ fn status_shows_settings_services_and_each_machine_s_clis() {
     );
     assert_eq!(field(&text, "CLI version").as_deref(), Some("0.1.6"));
     assert_eq!(field(&text, "Keeper PID").as_deref(), Some("-"));
-    let sleeping = sleeping_text("claude, codex", home, settings, "0.1.6", launcher, "laptop");
-    assert!(
-        sleeping.ends_with("\n\nAvailable CLIs\nlaptop              claude, codex"),
-        "{sleeping}"
-    );
-    assert!(sleeping.starts_with("Facade Framework 0.1.6 is not running on "));
-    assert_eq!(field(&sleeping, "Home").as_deref(), Some(home));
-    assert_eq!(field(&sleeping, "Settings").as_deref(), Some(settings));
-    for label in ["Active agents", "Daemon PID", "Keeper PID"] {
-        assert_eq!(field(&sleeping, label).as_deref(), Some("-"), "{sleeping}");
-    }
-    assert_eq!(field(&sleeping, "Guest MCP"), field(&text, "Guest MCP"));
 }
 
 fn receipt(delivery: Value) -> SendResult {

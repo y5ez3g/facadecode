@@ -116,8 +116,10 @@ fn match_remainder<I: Iterator<Item = usize>>(
 }
 
 impl PasteRule {
-    /// Whether the live composer shows the colored disclosure and its cursor. This allows a
-    /// reveal gesture. The label gives no evidence of the draft's contents.
+    /// Whether the live composer shows the disclosure with its cursor after the marker. This allows
+    /// a reveal gesture. The label gives no evidence of the draft's contents. Kiro draws it
+    /// colored, or partly plain when no terminal answered its background query, so the caret
+    /// rather than the color tells it from typed text.
     pub fn shows_tab_to_expand(&self, reading: &BoxReading) -> bool {
         let (Some(pattern), Some(line), Some(draft)) = (
             self.tab_to_expand.as_ref(),
@@ -134,7 +136,7 @@ impl PasteRule {
                 .cells
                 .iter()
                 .filter(|cell| !cell.text.trim().is_empty())
-                .all(|cell| cell.colored && !cell.dim)
+                .all(|cell| !cell.dim)
             && line
                 .cells
                 .iter()

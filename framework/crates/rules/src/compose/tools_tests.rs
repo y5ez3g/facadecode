@@ -1674,6 +1674,24 @@ fn copilot_is_given_the_tools_beside_a_selected_plugin_that_is_not_on_the_machin
     assert_eq!(launch.tools, Tools::Injected, "{:?}", launch.tools);
 }
 
+/// Copilot 1.0.116 defers MCP tools behind tool search once a run has more than 30 tools, and a later
+/// turn's search no longer lists the tools an earlier turn loaded. Facade's tools stay loaded.
+#[test]
+fn copilot_keeps_facade_tools_out_of_tool_search() {
+    let root = scratch("copilot-defer");
+    let (home, cwd) = (root.join("home"), root.join("project"));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let launch = launch_in(&cwd, "copilot", &[], &[("HOME", home.to_str().unwrap())]);
+    let (_, text) = launch
+        .files
+        .iter()
+        .find(|(file, _)| file == "copilot-mcp.json")
+        .unwrap();
+    let config = serde_json::from_str::<Value>(text).unwrap();
+    assert_eq!(config["mcpServers"]["facade"]["deferTools"], "never");
+    assert_eq!(launch.tools, Tools::Injected);
+}
+
 #[test]
 fn devin_prefers_the_run_relay_to_a_command_only_cursor_entry() {
     let root = scratch("devin-side-by-side");
@@ -2240,4 +2258,51 @@ fn notes_do_not_claim_hooks_for_unreadable_settings() {
     assert!(!notes.contains("title command"));
     assert!(!notes.contains("Configured the CLI to allow Facade's own tools"));
     assert!(notes.contains("could not add native conversation reporting"));
+}
+
+#[test]
+fn oh_my_pi_names_the_codex_facade_entry_it_reads_in_the_home_folder() {
+    let home = scratch("omp-codex-guest");
+    let run_home = home.join(".facade-test");
+    let codex = home.join(".codex/config.toml");
+    let entry = |extra: &str| {
+        format!(
+            "[mcp_servers.node_repl]\ncommand = \"node_repl\"\n\n[mcp_servers.facade]\ncommand = '{}'\n{extra}",
+            home.join(".facade/core/bin/facade-mcp").display()
+        )
+    };
+    write(codex.clone(), &entry("enabled = true\n"));
+    let why = crate::project_guest_reply("omp", &home, &run_home)
+        .expect("a Codex facade entry without FACADE_HOME uses the run's home");
+    assert!(
+        why.starts_with(&format!("{} names a facade server.", codex.display())),
+        "{why}"
+    );
+    assert!(
+        why.contains("mcp__facade_managed_facade_send_message"),
+        "{why}"
+    );
+
+    let same = format!(
+        "[mcp_servers.facade.env]\nFACADE_HOME = '{}'\n",
+        run_home.display()
+    );
+    write(codex.clone(), &entry(&same));
+    assert!(crate::project_guest_reply("omp", &home, &run_home).is_some());
+
+    for other in [
+        "enabled = false\n".to_string(),
+        format!(
+            "[mcp_servers.facade.env]\nFACADE_HOME = '{}'\n",
+            home.join(".facade").display()
+        ),
+    ] {
+        write(codex.clone(), &entry(&other));
+        assert_eq!(
+            crate::project_guest_reply("omp", &home, &run_home),
+            None,
+            "{other}"
+        );
+    }
+    assert_eq!(crate::project_guest_reply("codex", &home, &run_home), None);
 }

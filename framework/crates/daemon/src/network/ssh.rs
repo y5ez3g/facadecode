@@ -97,6 +97,7 @@ impl Pipes {
         ssh: &SavedSsh,
         build: &str,
         wake: bool,
+        may_install: bool,
         control_dir: Option<&Path>,
     ) -> Result<Self, FailedAttempt> {
         let home = ssh.config.remote_home.as_deref();
@@ -115,8 +116,6 @@ impl Pipes {
             };
             wire::error(reason, format!("Could not start SSH: {error}"))
         })?;
-        // Only an explicit wake on a saved route can install on its peer.
-        let may_install = wake;
         let (shell, remote_home, probe) = match wire::in_time(pipes.probe(
             system,
             home,
@@ -150,8 +149,12 @@ impl Pipes {
             BootstrapAction::NeedsInstall => {
                 return Err(wire::error(
                     "not_found",
-                    "Facade Framework is not installed on the remote machine. Connect to it explicitly to install Facade Framework.",
-                ).into());
+                    format!(
+                        "Facade Framework is not installed on {}. Starting an agent there installs it.",
+                        ssh.config.ssh_destination,
+                    ),
+                )
+                .into());
             }
             BootstrapAction::UpgradeLocal => {
                 return Err(wire::error(
@@ -400,7 +403,7 @@ fn ssh_failure(
         if let Some(home) = &config.remote_home {
             command.extend(["--home".to_owned(), home.clone()]);
         }
-        command.extend(ssh.argv.iter().cloned());
+        command.extend(facade_base::ssh::own_login_args(&ssh.argv).iter().cloned());
         let interaction = SshInteraction {
             message: diagnostics.stderr,
             command,
@@ -429,4 +432,70 @@ fn ssh_failure(
         }
     }
     (error, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::process::ExitStatus;
+
+    use super::{Diagnostics, ssh_failure, wire};
+    use crate::{SavedConnection, SavedSsh};
+
+    fn exit_255() -> ExitStatus {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
+        #[cfg(unix)]
+        return ExitStatus::from_raw(255 << 8);
+        #[cfg(windows)]
+        return ExitStatus::from_raw(255);
+    }
+
+    /// A key that stopped working asks for a login. The command it gives repeats the person's own
+    /// SSH arguments, which can ask for a password, not the key-only ones Facade saved.
+    #[test]
+    fn a_login_request_gives_the_person_s_own_ssh_arguments() {
+        let own: Vec<String> = ["-J", "sshlab@203.0.113.7", "-p", "2222", "qatest1@10.0.0.2"]
+            .map(String::from)
+            .to_vec();
+        // Facade passes its key as an absolute path, which on Windows starts with a drive.
+        let key = Path::new(if cfg!(windows) {
+            r"C:\facade\ssh\id_ed25519"
+        } else {
+            "/srv/facade/ssh/id_ed25519"
+        });
+        for saved in [
+            facade_base::ssh::dedicated_login_args(&own, key, None).unwrap(),
+            facade_base::ssh::trusted_login_args(&own, None).unwrap(),
+        ] {
+            let ssh = SavedSsh {
+                config: SavedConnection {
+                    machine_id: "35b98e3a".into(),
+                    ssh_destination: "qatest1@10.0.0.2".into(),
+                    remote_home: Some("/home/qatest1/.facade".into()),
+                },
+                argv: saved,
+            };
+            let diagnostics = Diagnostics {
+                status: Some(exit_255()),
+                stderr: "qatest1@10.0.0.2: Permission denied (publickey,password).".into(),
+            };
+            let (error, interaction) =
+                ssh_failure(&ssh, diagnostics, wire::error("unavailable", "SSH failed."));
+            assert_eq!(error.data.reason, "ssh_interaction_required");
+            let mut command = [
+                "facade",
+                "machine",
+                "add",
+                "--home",
+                "/home/qatest1/.facade",
+            ]
+            .map(String::from)
+            .to_vec();
+            command.extend(own.iter().cloned());
+            assert_eq!(interaction.unwrap().command, command);
+        }
+    }
 }

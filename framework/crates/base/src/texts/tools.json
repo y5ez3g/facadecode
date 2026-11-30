@@ -62,7 +62,7 @@
       "readOnlyHint": true,
       "openWorldHint": false
     },
-    "description": "List the agents you can reach and the CLIs each machine can start.\nAgent rows are running managed agents and online Guests; use a row's id as the address. state is what the CLI is doing now, not task progress; waiting_for_you means it needs someone's input, and read_screen shows what. Machine rows give the selector and clis for start_agent; without clis, status, cli_error or error says why. With YOLO off, a Guest reaches only itself and agents started under it.",
+    "description": "List the agents you can reach and the CLIs each machine can start.\nAgent rows are running managed agents and online Guests; use a row's id as the address. state is what the CLI is doing now, not task progress; waiting_for_you means it needs someone's input, and read_screen shows what. Sleeping machines are woken to answer. Machine rows give the selector and clis for start_agent; without clis, status, cli_error or error says why. With YOLO off, a Guest reaches only itself and agents started under it.",
     "inputSchema": {
       "type": "object",
       "properties": {},

@@ -20,6 +20,7 @@
 		"alternate_prompt": "*",
 		"gap": " ",
 		"probe_unstyled_hint": true,
+		"submission_hint": "^Type your message or @path/to/file$",
 		"hidden_cursor_in_frame": true,
 		"upper": "^[─-]+(?: .+)?$",
 		"lower": "^[─-]+ *$",
@@ -31,6 +32,7 @@
 		"scrolled": { "position": "rows", "above": "^↑ (\\d+) more lines?$", "below": "^↓ (\\d+) more lines?$" },
 		"menus": [
 			{ "selected": "^  ❯ (?:1\\. Yes, use recommended settings|2\\. No, maybe later)$", "hint": { "pattern": "^ ↑↓ navigate · Enter select$", "within": 3 } },
+			{ "selected": "^ Select Model · ", "hint": { "pattern": "^ Tab switch · Enter select · .* · Esc back$" } },
 			{ "selected": "^ *❯ +\\S", "next": "^ +\\S" }
 		]
 	},

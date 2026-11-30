@@ -15,9 +15,13 @@ use super::session::Reply;
 use super::topology::{LinkRecheck, Topology};
 use super::{Network, SessionId, wire};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Ordered by how far an attempt may go, so a stronger waiter can retry a weaker failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum RouteAttempt {
     Passive,
+    /// Starts the Facade Framework installed on the first hop and never installs or updates it.
+    /// Later hops take the ordinary wake, the only one the machine request can ask for.
+    WakeInstalled,
     Wake,
 }
 
@@ -33,7 +37,7 @@ impl RouteAttempt {
             request: ForwardRequest::Call(CallParams {
                 op: InternalEnsureRoute::NAME.to_owned(),
                 args: json!(InternalEnsureRouteArgs {
-                    wake: self == Self::Wake
+                    wake: self != Self::Passive
                 }),
             }),
             time_left_ms: None,
@@ -123,6 +127,16 @@ impl Network {
             .await
     }
 
+    /// Wakes a machine for a query without installing on it.
+    pub(crate) async fn wake_installed_route(
+        &self,
+        machine_id: &str,
+        caller: &Caller,
+    ) -> Result<(), ErrorBody> {
+        self.open_route(machine_id, caller, RouteAttempt::WakeInstalled)
+            .await
+    }
+
     pub(crate) fn query_machines(&self) -> Vec<String> {
         self.0.state.lock().unwrap().query_machines()
     }
@@ -139,17 +153,23 @@ impl Network {
                 return Ok(());
             }
             let identity = state.identity(machine_id);
-            let route = state.wake_path(machine_id).ok_or_else(|| {
-                wire::unavailable(
-                    identity.clone(),
-                    ExecutionOutcome::NotExecuted,
-                    "There is no saved route to this machine.",
-                )
-            })?;
-            (route, identity)
+            match state.wake_path(machine_id) {
+                Some(route) => (route, identity),
+                None => {
+                    drop(state);
+                    return Err(no_saved_connection(self.named(identity)));
+                }
+            }
         };
+        let identity = self.named(identity);
         let first = &route[0];
-        self.open_saved_hop(first, attempt).await?;
+        if let Err(error) = self.open_saved_hop(first, attempt).await {
+            return Err(if route.len() > 1 {
+                through_saved_hop(identity, first, error)
+            } else {
+                error
+            });
+        }
         if route.len() == 1 {
             return Ok(());
         }
@@ -179,7 +199,7 @@ impl Network {
             Reply::Watch { .. } => {
                 return Err(ErrorBody::invalid_argument(match attempt {
                     RouteAttempt::Passive => "Expected a probe response.",
-                    RouteAttempt::Wake => "Expected a wake response.",
+                    RouteAttempt::WakeInstalled | RouteAttempt::Wake => "Expected a wake response.",
                 }));
             }
         };
@@ -193,4 +213,39 @@ impl Network {
             ))
         }
     }
+}
+
+/// The error for a machine that is not connected and that this machine has no saved
+/// connection to. A model reads only this sentence; the command line adds what to run.
+fn no_saved_connection(machine: MachineIdentity) -> ErrorBody {
+    let message = format!(
+        "Could not reach {}: it is not connected, and this machine has no saved connection to it. The request did not run.",
+        machine.name
+    );
+    let mut error = wire::unavailable(machine, ExecutionOutcome::NotExecuted, "");
+    error.message = message;
+    error
+}
+
+/// The error for a machine reached through another machine whose own saved connection failed.
+/// It names both, since only the first hop broke.
+fn through_saved_hop(machine: MachineIdentity, hop: &str, mut error: ErrorBody) -> ErrorBody {
+    if error.data.reason != "unavailable" {
+        return error;
+    }
+    let hop = error
+        .data
+        .details
+        .as_ref()
+        .and_then(|details| details.get("machine"))
+        .and_then(|value| serde_json::from_value::<MachineIdentity>(value.clone()).ok())
+        .filter(|identity| identity.machine_id == hop)
+        .map_or_else(|| hop.to_owned(), |identity| identity.name);
+    error.message = format!(
+        "Could not reach {} through {hop}: {}",
+        machine.name,
+        error.message.trim_end()
+    );
+    wire::detail(&mut error, "machine", json!(machine));
+    error
 }

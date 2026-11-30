@@ -17,7 +17,9 @@ const MCP_CONFIG: &str = "copilot-mcp.json";
 const PLUGIN: &str = "copilot-session";
 
 /// Copilot's highest-priority MCP override names Facade Framework's server for the run, so it wins over a
-/// `facade` server in any other source.
+/// `facade` server in any other source. Its tools stay loaded: when Copilot defers them behind tool search,
+/// a later turn's search no longer lists the tools an earlier turn loaded, and the model says it has no
+/// `send_message`.
 pub(super) fn tools(
     rule: &Rule,
     words: &[String],
@@ -28,6 +30,7 @@ pub(super) fn tools(
     let mut entry = claude_entry(entry);
     entry["type"] = json!("local");
     entry["tools"] = json!(["*"]);
+    entry["deferTools"] = json!("never");
     let config = json!({ "mcpServers": { SERVER: entry } });
     Wiring {
         args: vec![format!("--allow-tool={SERVER}")],

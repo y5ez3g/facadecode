@@ -1,11 +1,13 @@
 //! A probe of an input whose first row may be a hint or a draft: a space typed where the input
-//! starts, the input read once drawn still, then Backspace and the input read again.
+//! starts, the input read once drawn still, then Backspace and the input read again. A space
+//! that shows only after its echo budget is still taken back.
 
 use std::time::Duration;
 
 use facade_base::model::terminal::InputState;
 use facade_rules::{
-    BoxReading, InputLine, LineCell, ProbeVerdict, restored, shape_of, space_taken, verdict_of,
+    BoxReading, InputLine, InputRule, LineCell, ProbeVerdict, moved_input, restored, shape_of,
+    space_taken, verdict_of,
 };
 use tokio::time::Instant;
 
@@ -31,13 +33,15 @@ pub(super) struct Probe {
     echo_deadline: Instant,
     /// A complete input frame already showed the space, even if an offered erase was revoked.
     space_seen: bool,
-    /// Every input redraw before the echo has kept the same startup composer.
-    follows_startup_redraws: bool,
+    /// Every input redraw before the echo has kept the same input, wherever it drew it.
+    follows_redraws: bool,
     /// The last reading and when it was taken.
     last: Option<(Instant, BoxReading)>,
     /// A complete frame that drew its input after this key's write boundary.
     frame: Option<BoxReading>,
     verdict: ProbeVerdict,
+    /// Other keys went into the input after its space: a late space is not taken back.
+    followed: bool,
 }
 
 /// What a probe does next.
@@ -48,6 +52,9 @@ pub(super) enum Next {
     Backspace,
     /// It found what the row was, and presses nothing more.
     Done(ProbeVerdict),
+    /// Its space did not show by the echo deadline. It presses nothing more unless the space
+    /// shows later at the original position.
+    Unechoed,
 }
 
 impl Probe {
@@ -59,10 +66,11 @@ impl Probe {
             since: now,
             echo_deadline: now + PROBE_STILL,
             space_seen: false,
-            follows_startup_redraws: true,
+            follows_redraws: true,
             last: None,
             frame: None,
             verdict: ProbeVerdict::Other,
+            followed: false,
         }
     }
 
@@ -86,44 +94,62 @@ impl Probe {
 
     pub(super) fn saw_frame(
         &mut self,
+        rule: &InputRule,
         reading: BoxReading,
         input_written: bool,
-        startup_redraw: bool,
+        complete: bool,
     ) {
         if !input_written {
-            // A complete frame can erase the composer without printing any input cells.
-            if reading.line.as_ref() != Some(&self.before) {
-                self.interrupt_startup_redraws();
+            // A complete frame can erase the composer without printing any input cells. One that
+            // repaints only rows above it, as Kiro's spinner does, still shows the same input.
+            if reading.line.as_ref() != Some(&self.before)
+                && moved_input(rule, &self.before, &reading).is_none()
+            {
+                self.interrupt_redraws();
             }
             return;
         }
-        // A complete redraw can move the same startup composer again before Space echoes.
-        // Every redraw must still show the original line, and the echo must prove a Space there.
-        if self.follows_startup_redraws && self.pressed == Pressed::Space && !self.space_seen {
-            self.follows_startup_redraws = false;
-            if startup_redraw
-                && reading.unsure
-                && let Some(line) = &reading.line
-                && self.before.cursor.1 == self.before.row
-            {
-                let mut shifted = self.before.clone();
-                shifted.row = line.row;
-                shifted.cursor.1 = line.row;
-                if &shifted == line {
-                    self.before = shifted;
-                    self.follows_startup_redraws = true;
-                }
+        // A complete redraw can move the same input before Space echoes, as output above it
+        // pushes it down. Every redraw must still show the original line, or a hint the rule
+        // knows, and the echo must prove a Space there.
+        if self.follows_redraws && self.pressed == Pressed::Space && !self.space_seen {
+            self.follows_redraws = false;
+            if complete && let Some(shifted) = moved_input(rule, &self.before, &reading) {
+                self.before = shifted;
+                self.follows_redraws = true;
             }
         }
         self.frame = Some(reading);
     }
 
-    pub(super) fn interrupt_startup_redraws(&mut self) {
-        self.follows_startup_redraws = false;
+    pub(super) fn interrupt_redraws(&mut self) {
+        self.follows_redraws = false;
     }
 
     pub(super) fn erasing(&self) -> bool {
         self.pressed == Pressed::Backspace
+    }
+
+    /// Other keys went into the input after its space.
+    pub(super) fn followed(&mut self) {
+        self.followed = true;
+    }
+
+    /// Resumes an unechoed probe once `reading`, a complete frame, shows its space at the original
+    /// position. The probe then takes the space back as if it had shown in time.
+    pub(super) fn echoed_late(&mut self, now: Instant, reading: &BoxReading) -> bool {
+        let shown = reading.info.state != InputState::Interaction
+            && !reading.is_unread()
+            && space_taken(&self.before, reading);
+        if shown {
+            self.since = now;
+            self.echo_deadline = now + PROBE_STILL;
+            self.space_seen = true;
+            self.follows_redraws = false;
+            self.last = None;
+            self.frame = Some(reading.clone());
+        }
+        shown
     }
 
     /// The space still belongs at the input that prompted the probe.
@@ -211,6 +237,7 @@ impl Probe {
             return Next::Done(verdict);
         }
         if now >= deadline {
+            let unechoed = self.pressed == Pressed::Space && !self.space_seen;
             let pending = match self.pressed {
                 Pressed::Space => "the probe space did not show at its input position",
                 Pressed::Backspace => "the probe backspace did not visibly restore the input",
@@ -222,7 +249,10 @@ impl Probe {
                 "info",
                 &format!("{pending}; before {before}; after {after}"),
             );
-            return Next::Done(ProbeVerdict::Other);
+            return match unechoed && !self.followed {
+                true => Next::Unechoed,
+                false => Next::Done(ProbeVerdict::Other),
+            };
         }
         if empty_after_space && now < due && self.last.is_some() {
             return Next::Wait(due.min(deadline));

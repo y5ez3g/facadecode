@@ -39,9 +39,10 @@ pub use input::{
     BoxReading, InputLine, LineCell, PasteDisclosure, PasteDrawing, ProbeVerdict, canonical_text,
     could_be_paste_prefix, draft_backspace_count, is_full_draft, is_legacy_split_paste,
     is_own_draft, is_own_paste_tail, is_own_recovered_draft, is_paste_placeholder, is_same_draft,
-    read_box, read_box_after_paint, read_box_for_screen, read_box_for_typing, read_box_with_redraw,
-    read_draft, read_input, restored, settle_time, shape_of, shows_original_text, shows_paste_end,
-    shows_paste_placeholder, shows_whole, space_taken, verdict_of, with_paste_text,
+    moved_input, read_box, read_box_after_paint, read_box_for_screen, read_box_for_typing,
+    read_box_with_redraw, read_draft, read_input, restored, settle_time, shape_of,
+    shows_original_text, shows_paste_end, shows_paste_placeholder, shows_whole, space_taken,
+    verdict_of, with_paste_text,
 };
 pub use sessions::{
     Reported, SESSION_FILE, SESSION_VARIABLES, SavedSession, SessionFile, WriteFailure,
@@ -416,6 +417,11 @@ pub enum InputRule {
         /// The CLI hides the terminal cursor and draws its own, one inverse cell in its input box.
         #[serde(default)]
         drawn_cursor: bool,
+        /// The CLI can draw its placeholder and submission hint in the default color, as Kiro 3.6.2
+        /// does when no terminal answers its background query. Its drawn cursor before the text
+        /// still tells a hint from a draft.
+        #[serde(default)]
+        plain_hints: bool,
         /// The complete background-filled composer remains visible after it stops drawing a caret.
         #[serde(default)]
         cursorless_composer: bool,
@@ -462,7 +468,18 @@ pub struct Frame {
     /// Whole rows immediately above the upper rule while the CLI is preparing the input.
     #[serde(default)]
     pub(crate) waiting_above: Vec<Pattern>,
+    /// Text that ends the row under the lower rule, or the row above the upper rule, while the CLI
+    /// waits for the person.
+    #[serde(default)]
+    pub(crate) notice: Option<FrameNotice>,
     pub menus: Vec<Menu>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FrameNotice {
+    pub(crate) text: String,
+    pub(crate) wait_kind: WaitKind,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1033,12 +1050,17 @@ impl InputRule {
                 prompt,
                 alternate_prompt,
                 placeholder,
+                submission_hint,
                 drawn_cursor,
+                plain_hints,
                 cursorless_composer,
                 ..
             } => {
                 if *drawn_cursor && placeholder.is_none() {
                     return Err("drawn_cursor requires a placeholder".into());
+                }
+                if *plain_hints && !(*drawn_cursor && submission_hint.is_some()) {
+                    return Err("plain_hints requires drawn_cursor and a submission_hint".into());
                 }
                 if *cursorless_composer && !*drawn_cursor {
                     return Err("cursorless_composer requires drawn_cursor".into());
@@ -1077,14 +1099,22 @@ impl InputRule {
             _ => return false,
         };
         let Some(pattern) = pattern else { return false };
+        let plain = matches!(
+            self,
+            Self::PromptRow {
+                plain_hints: true,
+                ..
+            }
+        );
         reading.unsure
             && reading.line.as_ref().is_some_and(|line| {
                 let mut written = line
                     .cells
                     .iter()
                     .filter(|cell| !cell.text.trim().is_empty());
-                written.clone().any(|cell| cell.colored && !cell.dim)
-                    && written.all(|cell| cell.colored || cell.dim)
+                (plain
+                    || written.clone().any(|cell| cell.colored && !cell.dim)
+                        && written.all(|cell| cell.colored || cell.dim))
                     && pattern.is_match(
                         line.cells
                             .iter()
@@ -1137,6 +1167,17 @@ impl Frame {
             .flat_map(|placeholder| &placeholder.texts);
         if texts.into_iter().any(String::is_empty) {
             return Err("a placeholder text is empty".into());
+        }
+        if let Some(notice) = &self.notice {
+            if notice.text.is_empty()
+                || notice.text.trim() != notice.text
+                || notice.text.chars().any(char::is_control)
+            {
+                return Err("a frame notice needs visible text without edge whitespace".into());
+            }
+            if notice.wait_kind == WaitKind::Unrecognized {
+                return Err("a frame notice needs a recognized wait kind".into());
+            }
         }
         Ok(())
     }
@@ -1688,6 +1729,21 @@ mod tests {
             ["--resume", "${session_id}$1"],
             "the ID is filled in once, as text"
         );
+    }
+
+    #[test]
+    fn plain_hints_need_a_drawn_caret_and_a_submission_hint() {
+        let kiro = FILES
+            .iter()
+            .find(|(name, _)| *name == "kiro-cli")
+            .unwrap()
+            .1;
+        assert!(Rule::parse("kiro-cli", kiro).is_ok());
+        let without_hint: Vec<&str> = kiro
+            .lines()
+            .filter(|line| !line.contains("\"submission_hint\""))
+            .collect();
+        assert!(refusal("kiro-cli", &without_hint.join("\n")).contains("plain_hints requires"));
     }
 
     #[test]

@@ -66,6 +66,10 @@ jobs:
             echo "::error::Prepare the complete candidate for $TAG before running $MODE."
             exit 1
           fi
+          # The owner writes the notes on the Pre-release; publishing never fills or changes them.
+          if [[ "$MODE" == publish ]]; then
+            node extension/scripts/release.mjs check-notes --tag "$TAG"
+          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "product=$product" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"

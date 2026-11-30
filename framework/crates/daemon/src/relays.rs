@@ -414,15 +414,17 @@ impl Daemon {
                     else {
                         return Ok(None);
                     };
-                    // An older relay can reconnect before the CLI has listed its tools.
-                    if deferred_tool_list(&handle) && matches!(event, CatalogEvent::Reconnect) {
-                        return Ok(None);
-                    }
-                    Ok(Some(prepare_tool_presence(
-                        handle,
-                        generation,
-                        ToolsStage::Listed,
-                    )))
+                    // A relay can reconnect before a CLI that defers its catalog has listed its
+                    // tools. Its reconnect is a live initializer; the run's state knows whether
+                    // the CLI listed them.
+                    let stage = if deferred_tool_list(&handle)
+                        && matches!(event, CatalogEvent::Reconnect)
+                    {
+                        ToolsStage::Initialized
+                    } else {
+                        ToolsStage::Listed
+                    };
+                    Ok(Some(prepare_tool_presence(handle, generation, stage)))
                 })
             })
         };
@@ -706,8 +708,8 @@ impl Daemon {
         Ok(role)
     }
 
-    /// Explains a reply from a project Guest when its relay is descended from a managed run
-    /// in the same project.
+    /// Explains a project Guest, when it joins and when a linked reply misses its inbox, if its
+    /// relay is descended from a managed run in the same project.
     fn log_project_guest_reply(&self, evidence: &RelayEvidence, guest: &str, managed_cli: &str) {
         let (Some(cwd), Some(home)) = (
             evidence.cwd.as_deref(),
@@ -780,6 +782,9 @@ impl Daemon {
             self.records.release_name(&name);
         }
         self.guests.register_join(&id, join);
+        if let Some(managed_cli) = facade_rules::managed_cli_for_project_guest(&info.cli) {
+            blocking_in_place(|| self.log_project_guest_reply(evidence, &id, managed_cli));
+        }
         let _ = self.changes.send(AgentsUpdate::Updated {
             agent: Box::new(info),
         });

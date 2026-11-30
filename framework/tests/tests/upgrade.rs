@@ -2295,7 +2295,16 @@ fn install_keeps_core_custody_and_repairs_legacy_launchers() {
         .unwrap();
     let deferred = home.run_facade(&["daemon", "--install-only"]);
     assert!(deferred.status.success(), "{}", stderr(&deferred));
-    assert!(stderr(&deferred).contains("still use Core"));
+    let notice = stderr(&deferred);
+    assert!(
+        notice.starts_with("Could not check the earlier Facade for running agents")
+            && notice.trim_end().ends_with(&format!(
+                "Its launchers in {} still start it. Let its agents finish or stop them, then \
+                 run the installer again.",
+                bin.display()
+            )),
+        "{notice}"
+    );
     for name in ["facade", "facade-mcp"] {
         assert_eq!(
             bin.join(name).canonicalize().unwrap(),
@@ -2330,7 +2339,9 @@ fn install_keeps_core_custody_and_repairs_legacy_launchers() {
     std::os::unix::fs::symlink("0.1.6/facade", launcher).unwrap();
 
     for _ in 0..2 {
-        home.run_facade_ok(&["daemon", "--install-only"]);
+        let migrated = home.run_facade(&["daemon", "--install-only"]);
+        assert!(migrated.status.success(), "{}", stderr(&migrated));
+        assert_eq!(stderr(&migrated), "");
         for name in ["facade", "facade-mcp"] {
             let link = std::fs::read_link(bin.join(name)).unwrap();
             let build = link.iter().next().unwrap().to_str().unwrap();
@@ -3784,10 +3795,11 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
             run(name)
         );
         if *cli == "devin" {
-            let current = run(name);
-            assert_ne!(
-                current["tools_state"], "available",
-                "after reconnect: {current}"
+            // Devin listed its tools before the takeover. Its reconnect keeps them available.
+            assert!(
+                wait_until(secs(30), || run(name)["tools_state"] == "available"),
+                "after reconnect: {}",
+                run(name)
             );
             assert_eq!(takeover_responses(&probe, &[2]).0, devin_relay);
             std::fs::write(probe.join("read-roster"), "").unwrap();
@@ -3807,7 +3819,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
                 "{roster}"
             );
             let current = run(name);
-            assert_ne!(
+            assert_eq!(
                 current["tools_state"], "available",
                 "after list_agents: {current}"
             );
