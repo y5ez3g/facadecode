@@ -14,8 +14,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_BROKEN_PIPE, ERROR_LOCK_VIOLATION, GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT,
-    SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_LOCK_VIOLATION, GetHandleInformation, HANDLE,
+    HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
@@ -24,10 +24,6 @@ use windows_sys::Win32::System::Console::{
     GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
 };
 use windows_sys::Win32::System::IO::OVERLAPPED;
-use windows_sys::Win32::System::JobObjects::{
-    JOB_OBJECT_LIMIT, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOBOBJECT_BASIC_LIMIT_INFORMATION,
-    JobObjectBasicLimitInformation, QueryInformationJobObject,
-};
 use windows_sys::Win32::System::Pipes::{
     GetNamedPipeClientProcessId, GetNamedPipeServerProcessId, PeekNamedPipe,
 };
@@ -264,33 +260,36 @@ fn spawn(
     startup.StartupInfo.hStdError = inherited[0];
     startup.lpAttributeList = list.0;
     let application: Vec<u16> = program.as_os_str().encode_wide().chain(Some(0)).collect();
-    let mut command: Vec<u16> = line.encode_utf16().chain(Some(0)).collect();
     let folder: Vec<u16> = folder.as_os_str().encode_wide().chain(Some(0)).collect();
-    // SAFETY: an all-zero PROCESS_INFORMATION is valid; CreateProcessW fills it.
-    let mut started: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-    let flags = DETACHED_PROCESS
-        | CREATE_UNICODE_ENVIRONMENT
-        | EXTENDED_STARTUPINFO_PRESENT
-        | breakaway(own_job_limits());
-    // SAFETY: every string is NUL-terminated, the environment block ends with two NULs, and every
-    // pointer outlives the call.
-    let created = unsafe {
-        CreateProcessW(
-            application.as_ptr(),
-            command.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            1,
-            flags,
-            environment.as_ptr().cast(),
-            folder.as_ptr(),
-            &startup.StartupInfo,
-            &mut started,
-        )
-    };
-    if created == 0 {
-        return Err(io::Error::last_os_error());
-    }
+    let started = out_of_job(|breakaway| {
+        let mut command: Vec<u16> = line.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: an all-zero PROCESS_INFORMATION is valid; CreateProcessW fills it.
+        let mut started: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+        let flags = DETACHED_PROCESS
+            | CREATE_UNICODE_ENVIRONMENT
+            | EXTENDED_STARTUPINFO_PRESENT
+            | breakaway;
+        // SAFETY: every string is NUL-terminated, the environment block ends with two NULs, and
+        // every pointer outlives the call.
+        let created = unsafe {
+            CreateProcessW(
+                application.as_ptr(),
+                command.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+                flags,
+                environment.as_ptr().cast(),
+                folder.as_ptr(),
+                &startup.StartupInfo,
+                &mut started,
+            )
+        };
+        if created == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(started)
+    })?;
     // SAFETY: CreateProcessW made both handles, which nothing else owns.
     let (process, _thread) = unsafe {
         (
@@ -304,31 +303,16 @@ fn spawn(
     })
 }
 
-/// The limits of the job this process is in; None where it is in none or they cannot be read.
-fn own_job_limits() -> Option<JOB_OBJECT_LIMIT> {
-    // SAFETY: an all-zero JOBOBJECT_BASIC_LIMIT_INFORMATION is valid; the query fills it.
-    let mut limits: JOBOBJECT_BASIC_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-    // SAFETY: a null job names this process's own; the query writes `limits` alone.
-    let queried = unsafe {
-        QueryInformationJobObject(
-            std::ptr::null_mut(),
-            JobObjectBasicLimitInformation,
-            (&raw mut limits).cast(),
-            size_of::<JOBOBJECT_BASIC_LIMIT_INFORMATION>() as u32,
-            std::ptr::null_mut(),
-        )
-    };
-    (queried != 0).then_some(limits.LimitFlags)
-}
-
-/// Takes a service out of the job its starter is in, where that job lets it leave. Windows
-/// OpenSSH runs each session in a job that ends every process still in it when the session
-/// closes, and a service woken over SSH must outlive that session. CreateProcessW fails on this
-/// flag in a job that does not let processes leave, so a service started there stays in it.
-fn breakaway(job_limits: Option<JOB_OBJECT_LIMIT>) -> PROCESS_CREATION_FLAGS {
-    match job_limits {
-        Some(limits) if limits & JOB_OBJECT_LIMIT_BREAKAWAY_OK != 0 => CREATE_BREAKAWAY_FROM_JOB,
-        _ => 0,
+/// Starts a service with `create` out of the job its starter is in, or in it where that job does
+/// not let processes leave. Windows OpenSSH runs each session in a job that ends every process
+/// still in it when the session closes, and a service woken over SSH must outlive that session.
+/// Outside every job, CREATE_BREAKAWAY_FROM_JOB does nothing. In a job that does not let
+/// processes leave, CreateProcessW refuses it with ERROR_ACCESS_DENIED, and the start is made
+/// again without it. Any other failure, or a second refusal, is the start's.
+fn out_of_job<T>(mut create: impl FnMut(PROCESS_CREATION_FLAGS) -> io::Result<T>) -> io::Result<T> {
+    match create(CREATE_BREAKAWAY_FROM_JOB) {
+        Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => create(0),
+        started => started,
     }
 }
 
@@ -564,22 +548,54 @@ pub(super) fn stop_self() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows_sys::Win32::System::JobObjects::{
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
-    };
+    use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
     use windows_sys::Win32::System::Threading::CreateEventW;
 
+    /// Starts through `out_of_job` with a start that answers `answers` in turn, and returns the
+    /// result with the flags each start was given.
+    fn start(answers: Vec<io::Result<u32>>) -> (io::Result<u32>, Vec<PROCESS_CREATION_FLAGS>) {
+        let mut answers = answers.into_iter();
+        let mut given = Vec::new();
+        let started = out_of_job(|flags| {
+            given.push(flags);
+            answers.next().expect("one answer for each start")
+        });
+        (started, given)
+    }
+
+    fn refused() -> io::Result<u32> {
+        Err(io::Error::from_raw_os_error(ERROR_ACCESS_DENIED as i32))
+    }
+
     #[test]
-    fn a_service_leaves_a_job_that_lets_it() {
-        // Windows OpenSSH's session job: it ends what is still in it when the session ends.
-        let session = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
-        assert_eq!(breakaway(Some(session)), CREATE_BREAKAWAY_FROM_JOB);
-        // A job that does not let processes leave would fail the start, so the service stays in it.
-        assert_eq!(breakaway(Some(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)), 0);
-        // In no job, or where the job's limits cannot be read, the service starts without the flag.
-        assert_eq!(breakaway(None), 0);
-        // A silent-breakaway job lets every child leave without the flag.
-        assert_eq!(breakaway(Some(JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK)), 0);
+    fn a_service_leaves_its_starter_s_job() {
+        // An OpenSSH session's job lets processes leave and accepts the flag. So does a job whose
+        // only limit is SILENT_BREAKAWAY_OK, and outside every job the flag does nothing.
+        let (started, given) = start(vec![Ok(7)]);
+        assert_eq!(started.unwrap(), 7);
+        assert_eq!(given, [CREATE_BREAKAWAY_FROM_JOB]);
+    }
+
+    #[test]
+    fn a_service_stays_in_a_job_that_does_not_let_it_leave() {
+        let (started, given) = start(vec![refused(), Ok(7)]);
+        assert_eq!(started.unwrap(), 7);
+        assert_eq!(given, [CREATE_BREAKAWAY_FROM_JOB, 0]);
+    }
+
+    #[test]
+    fn a_start_refused_for_another_reason_still_fails() {
+        // Refused again without the flag: the program itself cannot be started.
+        let (started, given) = start(vec![refused(), refused()]);
+        let code = started.unwrap_err().raw_os_error();
+        assert_eq!(code, Some(ERROR_ACCESS_DENIED as i32));
+        assert_eq!(given, [CREATE_BREAKAWAY_FROM_JOB, 0]);
+        // Any other failure is the start's at once.
+        let missing = io::Error::from_raw_os_error(ERROR_FILE_NOT_FOUND as i32);
+        let (started, given) = start(vec![Err(missing)]);
+        let code = started.unwrap_err().raw_os_error();
+        assert_eq!(code, Some(ERROR_FILE_NOT_FOUND as i32));
+        assert_eq!(given, [CREATE_BREAKAWAY_FROM_JOB]);
     }
 
     #[test]
