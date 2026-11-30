@@ -18,9 +18,12 @@ const TOOL_PREFIX: &str = "mcp__facade_managed_facade_";
 const SETTINGS: &str = "omp-settings.yaml";
 const EXTENSION: &str = "facade-omp.mjs";
 
-/// The diagnostic for a linked reply through Oh My Pi's separate project server.
+/// The diagnostic for Oh My Pi's separate project server that joins as a Guest. Oh My Pi also
+/// reads `.codex/config.toml` of the folder it starts in, which is the person's own Codex
+/// configuration when that folder is the home folder. A server without `FACADE_HOME` uses the
+/// run's home.
 pub fn project_guest_reply(cwd: &Path, home: &Path) -> Option<String> {
-    let (file, server) = [
+    let json = [
         ".omp/mcp.json",
         ".omp/.mcp.json",
         ".cursor/mcp.json",
@@ -32,12 +35,18 @@ pub fn project_guest_reply(cwd: &Path, home: &Path) -> Option<String> {
         let file = cwd.join(name);
         let config = read_config(&file)?;
         Some((file, config["mcpServers"].get(SERVER_NAME)?.clone()))
+    });
+    let (file, server) = json.or_else(|| {
+        let file = cwd.join(".codex/config.toml");
+        let config: toml::Table = std::fs::read_to_string(&file).ok()?.parse().ok()?;
+        let server = serde_json::to_value(config.get("mcp_servers")?.get(SERVER_NAME)?).ok()?;
+        Some((file, server))
     })?;
     (server["enabled"] != false
         && is_server_program(server["command"].as_str())
         && server["env"]["FACADE_HOME"]
             .as_str()
-            .is_some_and(|value| Path::new(value) == home))
+            .is_none_or(|value| Path::new(value) == home))
     .then(|| {
         format!(
             "{} names a facade server. Oh My Pi's project relay replies as a Guest. Use {TOOL_PREFIX}send_message for the managed inbox",

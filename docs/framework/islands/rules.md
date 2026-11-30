@@ -619,8 +619,10 @@ session. It also defines the formats of Facade Framework's hooks.
     hand-configured Pi relay joins as a Guest.
   - Oh My Pi can expose a project's `facade` server alongside the run's `facade-managed:facade`
     server. The project reply diagnostic uses the path of a matching Facade entry in the current
-    project's `.omp/mcp.json`, `.omp/.mcp.json`, `.cursor/mcp.json`, `mcp.json` or `.mcp.json`
-    and names the managed command.
+    project's `.omp/mcp.json`, `.omp/.mcp.json`, `.cursor/mcp.json`, `mcp.json`, `.mcp.json` or
+    `.codex/config.toml`, and names the managed command. Oh My Pi reads that Codex file from the
+    folder it starts in, so a run in the home folder exposes the person's own Codex `facade` entry.
+    An entry without `FACADE_HOME` counts, because it uses the run's home.
   - OpenCode gives the managed run's `facade` server priority through `OPENCODE_CONFIG_CONTENT`.
     Its tool allowance follows the user's rules in the run's inline configuration, in `permissions`
     when that configuration uses OpenCode's native list or `permission` for the legacy map.

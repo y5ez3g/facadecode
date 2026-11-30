@@ -51,7 +51,7 @@ pub fn managed_cli_for_project_guest(guest_cli: &str) -> Option<&'static str> {
     }
 }
 
-/// Explains a verified project Guest reply whose original message was not in its inbox.
+/// Explains a project Guest that a managed run started beside its own server.
 pub fn project_guest_reply(cli: &str, cwd: &Path, home: &Path) -> Option<String> {
     match cli {
         "omp" => omp::project_guest_reply(cwd, home),

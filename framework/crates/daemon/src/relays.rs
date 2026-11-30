@@ -706,8 +706,8 @@ impl Daemon {
         Ok(role)
     }
 
-    /// Explains a reply from a project Guest when its relay is descended from a managed run
-    /// in the same project.
+    /// Explains a project Guest, when it joins and when a linked reply misses its inbox, if its
+    /// relay is descended from a managed run in the same project.
     fn log_project_guest_reply(&self, evidence: &RelayEvidence, guest: &str, managed_cli: &str) {
         let (Some(cwd), Some(home)) = (
             evidence.cwd.as_deref(),
@@ -780,6 +780,9 @@ impl Daemon {
             self.records.release_name(&name);
         }
         self.guests.register_join(&id, join);
+        if let Some(managed_cli) = facade_rules::managed_cli_for_project_guest(&info.cli) {
+            blocking_in_place(|| self.log_project_guest_reply(evidence, &id, managed_cli));
+        }
         let _ = self.changes.send(AgentsUpdate::Updated {
             agent: Box::new(info),
         });
