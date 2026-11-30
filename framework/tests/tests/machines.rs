@@ -5198,3 +5198,232 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
         connect(&first).call("agent.screen", json!({ "target": "other" }))["result"].is_object()
     );
 }
+
+/// Whether any process in `home` serves a machine session.
+fn serves_a_session(home: &TestHome) -> bool {
+    home.processes()
+        .into_iter()
+        .any(|pid| command_line_of(pid).contains("machine serve"))
+}
+
+/// Waits until neither machine serves a session, so the next message must open one.
+fn wait_for_idle_close(machines: &OnDemand) {
+    assert!(
+        wait_until(secs(60), || !serves_a_session(&machines.a)
+            && !serves_a_session(&machines.b)),
+        "a session stayed open: {}\n{}",
+        machines.b.daemon_log(),
+        machines.a.daemon_log()
+    );
+}
+
+/// Lets devbox start the fake CLI for an agent on laptop.
+fn configure_remote_fake(home: &TestHome) {
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({ "clis": { "fake": { "command": test_binaries().fakecli, "env": {
+            "FAKECLI_STATUS": "1", "FAKECLI_LOG": home.fake_log,
+        } } } })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+/// A creator on laptop starts `name` on devbox and gets its reference once the child is idle.
+fn start_remote_child(caller: &mut McpTestClient, machines: &OnDemand, name: &str) -> Value {
+    let started = caller.call(
+        "start_agent",
+        json!({ "cli": "fake", "name": name, "machine": machines.a_id, "folder": machines.a.project }),
+    );
+    assert_eq!(started["status"], "success", "{started}");
+    let (agent, _) = started["data"]["id"]
+        .as_str()
+        .and_then(|id| id.split_once('@'))
+        .expect("the child's address");
+    let child = json!({ "machine_id": machines.a_id, "agent_id": agent });
+    let mut person = connect(&machines.a);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            person.call_ok("agent.inspect", json!({ "target": child }))["agent"]["state"] == "idle"
+        }),
+        "the child did not become ready: {}",
+        machines.a.daemon_log()
+    );
+    child
+}
+
+fn submit_to(home: &TestHome, agent: &Value, text: &str) {
+    connect(home).call_ok(
+        "agent.type",
+        json!({ "target": agent, "input": { "kind": "text", "text": text, "enter": true } }),
+    );
+}
+
+fn block_for_permission(home: &TestHome, agent: &Value) {
+    submit_to(home, agent, "/fake block permission May I run it?");
+}
+
+fn facade_notices(caller: &mut McpTestClient) -> Vec<String> {
+    let read = caller.call("read_messages", json!({ "last": 10 }));
+    assert_eq!(read["status"], "success", "{read}");
+    read["data"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["from"] == "facade")
+        .map(|row| row["text"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// With connections saved both ways, notices sent after the idle session closed open a new one,
+/// as a send does, and arrive.
+#[test]
+fn background_notices_open_a_saved_connection_after_the_idle_close() {
+    let machines = OnDemand::open("notice-dial");
+    add_saved(&machines.a, "laptop", &machines.b);
+    configure_remote_fake(&machines.a);
+    let creator = machines.b.start_fake("creator");
+    let mut caller = McpTestClient::open_configured(&machines.b, &creator.id);
+    let child = start_remote_child(&mut caller, &machines, "child");
+    let leaver = start_remote_child(&mut caller, &machines, "leaver");
+    wait_for_idle_close(&machines);
+
+    block_for_permission(&machines.a, &child);
+    let mut notices = Vec::new();
+    assert!(
+        wait_until(secs(30) + LOADED_TIMEOUT, || {
+            notices = facade_notices(&mut caller);
+            notices
+                .iter()
+                .any(|text| text.contains("waits for permission"))
+        }),
+        "no wait notice: {notices:?}\n{}",
+        machines.a.daemon_log()
+    );
+
+    wait_for_idle_close(&machines);
+    submit_to(&machines.a, &leaver, "/fake exit 0");
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            notices = facade_notices(&mut caller);
+            notices.len() == 2
+        }),
+        "no end notice: {notices:?}\n{}",
+        machines.a.daemon_log()
+    );
+    assert!(
+        !machines
+            .a
+            .daemon_log()
+            .contains("could not deliver a notice"),
+        "{}",
+        machines.a.daemon_log()
+    );
+}
+
+/// With a connection saved only from laptop, a notice from devbox after the idle close fails once,
+/// with laptop's name in the log, and a request to laptop says why and what to run.
+#[test]
+fn a_one_way_notice_without_a_connection_is_dropped_and_logged_once() {
+    let machines = OnDemand::open("notice-drop");
+    configure_remote_fake(&machines.a);
+    let creator = machines.b.start_fake("creator");
+    let mut caller = McpTestClient::open_configured(&machines.b, &creator.id);
+    let child = start_remote_child(&mut caller, &machines, "child");
+    wait_for_idle_close(&machines);
+
+    block_for_permission(&machines.a, &child);
+    let reach = "Could not reach laptop: it is not connected, and this machine has no saved connection to it. The request did not run.";
+    let logged = format!("could not deliver a notice: {reach}");
+    assert!(
+        wait_until(secs(30) + LOADED_TIMEOUT, || machines
+            .a
+            .daemon_log()
+            .contains(&logged)),
+        "{}",
+        machines.a.daemon_log()
+    );
+    std::thread::sleep(secs(5));
+    assert_eq!(
+        machines
+            .a
+            .daemon_log()
+            .matches("could not deliver a notice")
+            .count(),
+        1,
+        "{}",
+        machines.a.daemon_log()
+    );
+    assert!(!serves_a_session(&machines.b));
+
+    let output = machines.a.run_facade(&["list", "--machine", "laptop"]);
+    assert!(!output.status.success());
+    assert_eq!(
+        stderr(&output).trim_end(),
+        format!(
+            "error: {reach}\nOn laptop, run 'facade machine connect' to this machine, or save a connection to laptop here with 'facade machine add'."
+        )
+    );
+    assert!(facade_notices(&mut caller).is_empty());
+}
+
+/// Over a one-way connection, `send -r` keeps the session open while it waits, so a reply after
+/// the usual idle delay still arrives. The session then closes after the usual idle delay.
+#[test]
+fn a_one_way_send_waiting_for_a_late_reply_keeps_its_session() {
+    let machines = OnDemand::open("late-reply");
+    let worker = machines.a.start_named_fake("worker", &[]);
+    let mut receiver = McpTestClient::open_configured(&machines.a, &worker.id);
+    let target = format!("{}@devbox", worker.id);
+    let mut shell = machines
+        .b
+        .command(&test_binaries().facade)
+        .args([
+            "send",
+            "-r",
+            "-t",
+            "120",
+            &target,
+            "Run the tests and reply",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut inbox = Value::Null;
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            inbox = receiver.call("read_messages", json!({ "last": 1 }));
+            inbox["data"]["messages"] != json!([])
+        }),
+        "the request did not arrive: {inbox}\n{}",
+        machines.b.daemon_log()
+    );
+    let original = inbox["data"]["messages"][0].clone();
+
+    std::thread::sleep(secs(40));
+    assert!(serves_a_session(&machines.a), "{}", machines.b.daemon_log());
+    let sent = receiver.call(
+        "send_message",
+        json!({ "to": original["from"], "reply_to": original["id"], "text": "Tests passed" }),
+    );
+    assert_eq!(sent["status"], "success", "{sent}");
+    assert_eq!(sent["data"]["delivery"], "returned_to_request", "{sent}");
+    let replied = Instant::now();
+    if !wait_until(secs(10), || shell.try_wait().unwrap().is_some()) {
+        let _ = shell.kill();
+    }
+    let output = shell.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(output.stdout, b"Tests passed");
+
+    let [ended] = ended_after(replied, secs(60), &[&|| serves_a_session(&machines.a)])[..] else {
+        unreachable!()
+    };
+    assert!(
+        ended.is_some_and(|end| end >= Duration::from_millis(29_000) && end <= secs(45)),
+        "the session ended {ended:?} after the reply: {}",
+        machines.b.daemon_log()
+    );
+}

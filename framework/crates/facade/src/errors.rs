@@ -259,6 +259,14 @@ pub(crate) fn machine_query_failed(machine: &MachineQuery) -> Problem {
 }
 
 fn connection_failed(machine: &str, detail: &str) -> Problem {
+    // The service names the machine and the cause itself; add what can be run.
+    if detail.starts_with("Could not reach ") {
+        let machine = single_line(machine);
+        return Problem::Operation(format!(
+            "{}\nOn {machine}, run 'facade machine connect' to this machine, or save a connection to {machine} here with 'facade machine add'.",
+            single_line(detail)
+        ));
+    }
     Problem::OperationWithFollowUp {
         message: format!(
             "Could not connect to machine {}: {}",
@@ -801,7 +809,17 @@ pub(crate) fn send_failed(
                     Some(DeliveredVia::TypedIntoInput | DeliveredVia::ReadByRecipient)
                 ))
         {
-            let id = format_message_address(&original.message_id, &original.machine_id);
+            // The service writes the address with the machine's name; the reference has only its ID.
+            let id = body
+                .message
+                .split_once("reply to ")
+                .and_then(|(_, rest)| rest.split(' ').next())
+                .map(|id| id.strip_suffix('.').unwrap_or(id))
+                .filter(|id| id.starts_with(&format!("{}@", original.message_id)))
+                .map_or_else(
+                    || format_message_address(&original.message_id, &original.machine_id),
+                    str::to_owned,
+                );
             let message = if reason == "reply_timeout" {
                 format!("No reply to {id} within {timeout} seconds. The message was delivered.")
             } else {

@@ -832,6 +832,7 @@ impl Daemon {
                     None
                 };
             let call = api::call::<wire::AgentStart>(args);
+            let owed = start_result.clone();
             let result = match effect_time_left(deadline) {
                 Ok(time_left) => {
                     self.forward_call(&machine, caller, call, name, start_result, time_left)
@@ -841,6 +842,16 @@ impl Daemon {
                 Err(error) => return Err(error),
             };
             let mut result: wire::StartResult = decode_arguments(result)?;
+            // Over a one-way connection, the start result can arrive only while it stays open.
+            if let Some(owed) = owed
+                && let Some(hold) = self.network.hold_route(&machine)
+            {
+                self.result_waits.keep(
+                    crate::result_waits::start_key(&owed.machine_id, &owed.message_id),
+                    hold,
+                    crate::result_waits::START_RESULT_WAIT,
+                );
+            }
             result.agent.address =
                 self.agent_address(&api::agent_ref(result.agent.reference.clone()))?;
             return Ok(result);
@@ -852,6 +863,16 @@ impl Daemon {
             return Err(ErrorBody::invalid_argument(
                 "the start result is not reserved on the creator's machine",
             ));
+        }
+        // The creator waits for this start's result over the connection the start came on.
+        if let Some(result) = &start_result
+            && let Some(hold) = self.network.hold_route(&result.machine_id)
+        {
+            self.result_waits.keep(
+                crate::result_waits::start_key(&result.machine_id, &result.message_id),
+                hold,
+                crate::result_waits::START_RESULT_WAIT,
+            );
         }
         if incoming.is_some() {
             args.env = None;

@@ -139,13 +139,9 @@ impl Network {
                 return Ok(());
             }
             let identity = state.identity(machine_id);
-            let route = state.wake_path(machine_id).ok_or_else(|| {
-                wire::unavailable(
-                    identity.clone(),
-                    ExecutionOutcome::NotExecuted,
-                    "There is no saved route to this machine.",
-                )
-            })?;
+            let route = state
+                .wake_path(machine_id)
+                .ok_or_else(|| no_saved_connection(identity.clone()))?;
             (route, identity)
         };
         let first = &route[0];
@@ -193,4 +189,16 @@ impl Network {
             ))
         }
     }
+}
+
+/// The error for a machine that is not connected and that this machine has no saved
+/// connection to. A model reads only this sentence; the command line adds what to run.
+pub(crate) fn no_saved_connection(machine: MachineIdentity) -> ErrorBody {
+    let message = format!(
+        "Could not reach {}: it is not connected, and this machine has no saved connection to it. The request did not run.",
+        machine.name
+    );
+    let mut error = wire::unavailable(machine, ExecutionOutcome::NotExecuted, "");
+    error.message = message;
+    error
 }

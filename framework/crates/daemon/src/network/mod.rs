@@ -41,6 +41,7 @@ use crate::{SavedConnection, SavedSsh};
 
 pub(crate) use self::routes::is_uuid_v4;
 pub(crate) use self::session::{Subscription, WatchRoute};
+pub(crate) use self::wake::no_saved_connection;
 
 /// The transport budget for reading an expired start's existing receipt.
 pub(crate) const START_RECEIPT_WAIT: Duration = Duration::from_secs(3);
@@ -91,6 +92,9 @@ impl From<RequestFailure> for ErrorBody {
 pub(crate) struct Network(Arc<Inner>);
 
 pub(crate) type SessionHold = Box<dyn Send>;
+
+/// Keeps the session that reaches a machine open while a result is still owed over it.
+pub(crate) struct RouteHold(#[allow(dead_code)] activity::SessionActivity);
 
 #[derive(Clone, Copy)]
 pub(crate) enum SessionWork {
@@ -159,6 +163,16 @@ pub(crate) enum TargetReply {
 }
 
 impl Network {
+    /// Holds the session that currently reaches `machine_id`, if there is one. While held, this
+    /// side does not close it for being idle.
+    pub(crate) fn hold_route(&self, machine_id: &str) -> Option<RouteHold> {
+        let peer = {
+            let state = self.0.state.lock().unwrap();
+            state.route(machine_id)?.0.clone()
+        };
+        peer.hold_open().map(RouteHold)
+    }
+
     pub(crate) fn new(
         local: ConnectedMachine,
         control_dir: Option<PathBuf>,

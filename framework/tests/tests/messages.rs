@@ -1127,7 +1127,7 @@ fn a_guest_can_answer_shell_and_a_late_reply_exceeds_the_same_delivery_and_reply
     assert!(output.stdout.is_empty(), "{}", stdout(&output));
     assert_eq!(
         stderr(&output),
-        format!("error: No reply to m3@{machine} within 6 seconds. The message was delivered.\n")
+        "error: No reply to m3@desk within 6 seconds. The message was delivered.\n"
     );
     let late = guest.call(
         "send_message",

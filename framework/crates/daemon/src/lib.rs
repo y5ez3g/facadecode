@@ -47,6 +47,7 @@ mod presence;
 mod recovery;
 mod relays;
 mod remote_agents;
+mod result_waits;
 mod resume;
 mod service;
 mod store;
@@ -318,6 +319,7 @@ pub(crate) struct Daemon {
     messages: Arc<Messages>,
     relay_send_store: tokio::sync::Mutex<()>,
     command_replies: command_replies::CommandReplies,
+    result_waits: result_waits::ResultWaits,
     runs: Runs,
     records: Records,
     windows: Windows,
@@ -587,6 +589,7 @@ async fn start_and_serve(
         messages,
         relay_send_store: tokio::sync::Mutex::default(),
         command_replies: command_replies::CommandReplies::default(),
+        result_waits: result_waits::ResultWaits::default(),
         runs,
         records,
         machine_id: opened.machine_id,
