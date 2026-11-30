@@ -12,7 +12,7 @@
 		"narrow_below": 44,
 		"placeholder": "^Ask anything… \"",
 		"interaction_footer": "^Shell$",
-		"menus": [{ "selected": "^ *┃ {2}△ Permission required *$" }, { "selected": "^ +\\S.*? {2,}esc *$" }]
+		"menus": [{ "selected": "^ *┃ {2}△ Permission required *$" }, { "selected": "^ +\\S.*? {2,}esc(?: *$| {2,}\\S)" }]
 	},
 	"paste": {
 		"bracketed": true,

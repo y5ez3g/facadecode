@@ -680,6 +680,33 @@ fn opencode_screens_read_as_recorded() {
     reads_as_recorded("opencode");
 }
 
+/// The input state after each of `frames`, `cli`'s output recorded in order on a screen of `size`.
+fn replayed(cli: &str, frames: &str, (cols, rows): (u16, u16)) -> Vec<InputState> {
+    let input = &find(cli).unwrap().unwrap().input;
+    let frames: Vec<String> = serde_json::from_str(frames).unwrap();
+    let mut screen = Screen::new(cols, rows, 0);
+    frames
+        .iter()
+        .map(|frame| {
+            screen.feed(frame.as_bytes());
+            read_input(input, &screen.view()).state
+        })
+        .collect()
+}
+
+#[test]
+fn opencode_model_dialog_over_the_conversation_is_an_interaction() {
+    // OpenCode 2.1.4 in a Facade run: the model command typed into the input box, its dialog
+    // drawn over the conversation, then a typed "g" filtering it. Each frame after the first is
+    // one synchronized update.
+    let dialog = include_str!("input/opencode-model-dialog-2.1.4.json");
+    use InputState::{Draft, Interaction};
+    assert_eq!(
+        replayed("opencode", dialog, (120, 30)),
+        [Draft, Interaction, Interaction]
+    );
+}
+
 #[test]
 fn pi_screens_read_as_recorded() {
     reads_as_recorded("pi");
