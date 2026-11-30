@@ -569,7 +569,9 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     The first complete composer redraw after startup consent can also authorize a probe,
     including a prompt row that still may hold a hint or draft.
     After Space and before its echo, consecutive complete redraws can move that input between
-    rows. The whole line and the cursor column must match at each redraw. A complete frame where
+    rows, at startup or as a turn's output pushes it down. The cursor's place in the input must
+    match at each redraw, and the whole line too unless both rows show a hint the rule names (its
+    placeholder or submission hint), as Kiro's working hint counts its seconds. A complete frame where
     the input disappears, changes or becomes an interaction ends that evidence. The Space echo
     and Backspace restoration still need their own evidence.
     When a person dismisses a menu during the run, a fresh complete redraw of an ambiguous

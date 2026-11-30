@@ -31,7 +31,7 @@ pub use paste::{
     settle_time, shows_original_text, shows_paste_end, shows_paste_placeholder, shows_whole,
     with_paste_text,
 };
-pub use probe::{ProbeVerdict, restored, shape_of, space_taken, verdict_of};
+pub use probe::{ProbeVerdict, moved_input, restored, shape_of, space_taken, verdict_of};
 
 /// Canonical composition of terminal text. A cell can hold a base character and combining marks.
 pub fn canonical_text(text: &str) -> Cow<'_, str> {

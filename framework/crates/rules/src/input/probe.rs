@@ -5,6 +5,7 @@
 use facade_base::model::terminal::InputState;
 
 use super::{BoxReading, InputLine, LineCell};
+use crate::InputRule;
 
 /// What a probe found an input's first row to be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +49,42 @@ pub fn space_taken(before: &InputLine, after: &BoxReading) -> bool {
     }
     let now = text(line);
     now == spaced(before) || now.trim().is_empty()
+}
+
+/// `before` where `after`, a complete frame, draws the same input on another row, or on its own
+/// row again: the same start and the cursor at the same place in it, with the same text, or a
+/// hint the rule knows in both, as Kiro's working hint, whose seconds count on.
+pub fn moved_input(rule: &InputRule, before: &InputLine, after: &BoxReading) -> Option<InputLine> {
+    let line = after.line.as_ref().filter(|_| after.unsure)?;
+    if before.cursor.1 != before.row {
+        return None;
+    }
+    let mut shifted = before.clone();
+    shifted.row = line.row;
+    shifted.cursor.1 = line.row;
+    let same = &shifted == line
+        || (line.start, line.cursor, line.rest, line.cut)
+            == (shifted.start, shifted.cursor, shifted.rest, shifted.cut)
+            && known_hint(rule, before)
+            && known_hint(rule, line);
+    same.then_some(shifted)
+}
+
+/// Whether `line` shows a hint the rule names: its placeholder or its submission hint.
+fn known_hint(rule: &InputRule, line: &InputLine) -> bool {
+    let InputRule::PromptRow {
+        placeholder,
+        submission_hint,
+        ..
+    } = rule
+    else {
+        return false;
+    };
+    let text = text(line);
+    [placeholder, submission_hint]
+        .into_iter()
+        .flatten()
+        .any(|pattern| pattern.is_match(text.trim()))
 }
 
 /// What the row was, once the space went in, by the text alone: gone, a hint; moved on by the
