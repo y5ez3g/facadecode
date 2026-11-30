@@ -862,7 +862,7 @@ impl Daemon {
     }
 
     /// The environment agent `id`'s CLI started with, less what its rule added, for a start its
-    /// Facade server asks for. A guest's is the one its hooks or server gave.
+    /// Facade Framework server asks for. A guest's is the one its hooks or server gave.
     pub(crate) async fn environment_of(
         &self,
         id: &str,

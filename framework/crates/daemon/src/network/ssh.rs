@@ -1,4 +1,4 @@
-//! Opens one saved SSH session and negotiates the remote Facade entry point.
+//! Opens one saved SSH session and negotiates the remote Facade Framework entry point.
 
 use std::io;
 use std::path::Path;
@@ -140,7 +140,7 @@ impl Pipes {
         };
         let action = bootstrap_action(&probe, build, may_install).map_err(|error| {
             ErrorBody::invalid_argument(format!(
-                "Invalid Facade build reported by {}. {error}.",
+                "Invalid Facade Framework build reported by {}. {error}.",
                 ssh.config.ssh_destination,
             ))
         })?;
@@ -150,14 +150,14 @@ impl Pipes {
             BootstrapAction::NeedsInstall => {
                 return Err(wire::error(
                     "not_found",
-                    "Facade is not installed on the remote machine. Connect to it explicitly to install Facade.",
+                    "Facade Framework is not installed on the remote machine. Connect to it explicitly to install Facade Framework.",
                 ).into());
             }
             BootstrapAction::UpgradeLocal => {
                 return Err(wire::error(
                     "unavailable",
                     format!(
-                        "Facade on {} is newer than local build {build}. Upgrade local Facade and retry.",
+                        "Facade Framework on {} is newer than local build {build}. Upgrade local Facade Framework and retry.",
                         ssh.config.ssh_destination,
                     ),
                 ).into());
@@ -175,7 +175,7 @@ impl Pipes {
                     && let Ok(command) = remote_install_command(shell.system(), build, &remote_home)
                 {
                     failure.error.message.push_str(&format!(
-                        "\nTo install Facade {build} manually on {}, run:\n{command}\n\
+                        "\nTo install Facade Framework {build} manually on {}, run:\n{command}\n\
                          For offline installation, use the matching release archive and SHA256SUMS with the installer's package option.",
                         ssh.config.ssh_destination,
                     ));
@@ -249,11 +249,12 @@ impl Pipes {
         let line = read_control(&mut self.read).await?.ok_or_else(|| {
             wire::error(
                 "unavailable",
-                "SSH closed before reporting the remote Facade version.",
+                "SSH closed before reporting the remote Facade Framework version.",
             )
         })?;
-        let line = std::str::from_utf8(&line)
-            .map_err(|_| ErrorBody::invalid_argument("Expected a UTF-8 Facade version line."))?;
+        let line = std::str::from_utf8(&line).map_err(|_| {
+            ErrorBody::invalid_argument("Expected a UTF-8 Facade Framework version line.")
+        })?;
         let probe = parse_remote_probe(line)
             .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
         Ok((shell, home, probe))

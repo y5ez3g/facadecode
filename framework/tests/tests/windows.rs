@@ -36,7 +36,7 @@ fn repository(folder: &Path) {
         folder,
         &[
             "-c",
-            "user.name=Facade",
+            "user.name=Facade Framework",
             "-c",
             "user.email=facade@example.invalid",
             "commit",
@@ -48,7 +48,7 @@ fn repository(folder: &Path) {
     );
 }
 
-/// `path` with symbolic links resolved, as Facade lists locations.
+/// `path` with symbolic links resolved, as Facade Framework lists locations.
 fn real(path: &Path) -> String {
     facade_base::files::real_path(path)
         .unwrap()

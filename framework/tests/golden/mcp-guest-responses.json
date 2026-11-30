@@ -62,7 +62,7 @@
             "short_id": "<short machine ID>",
             "name": "golden-host",
             "selector": "golden-host",
-            "build": "<version>",
+            "build": "<version>+framework.dev",
             "state": "online",
             "status": "answered",
             "clis": [
@@ -136,7 +136,7 @@
             "short_id": "<short machine ID>",
             "name": "golden-host",
             "selector": "golden-host",
-            "build": "<version>",
+            "build": "<version>+framework.dev",
             "state": "online",
             "status": "answered",
             "clis": [
@@ -270,7 +270,7 @@
             "short_id": "<short machine ID>",
             "name": "golden-host",
             "selector": "golden-host",
-            "build": "<version>",
+            "build": "<version>+framework.dev",
             "state": "online",
             "status": "answered",
             "clis": [
@@ -344,7 +344,7 @@
             "short_id": "<short machine ID>",
             "name": "golden-host",
             "selector": "golden-host",
-            "build": "<version>",
+            "build": "<version>+framework.dev",
             "state": "online",
             "status": "answered",
             "clis": [
@@ -418,7 +418,7 @@
             "short_id": "<short machine ID>",
             "name": "golden-host",
             "selector": "golden-host",
-            "build": "<version>",
+            "build": "<version>+framework.dev",
             "state": "online",
             "status": "answered",
             "clis": [
@@ -489,7 +489,7 @@
             "short_id": "<short machine ID>",
             "name": "golden-host",
             "selector": "golden-host",
-            "build": "<version>",
+            "build": "<version>+framework.dev",
             "state": "online",
             "status": "answered",
             "clis": [

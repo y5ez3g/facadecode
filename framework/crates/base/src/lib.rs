@@ -1,4 +1,4 @@
-//! What Facade's programs share.
+//! What Facade Framework's programs share.
 //!
 //! - Daemon and keeper messages, framing and the blocking daemon client ([`api_v1`]).
 //! - Agent, machine, message, terminal and error data ([`model`]).
@@ -27,8 +27,9 @@ pub mod stop_receipt;
 pub mod time;
 
 pub use build::{
-    TEST_BUILD_SUFFIX, VERSION, build_id, build_version, compare_builds, take_test_build,
-    takes_over, this_program, version, version_of,
+    TEST_BUILD_SUFFIX, VERSION, build_id, build_time, build_version, compare_builds,
+    is_framework_build, legacy_handover_build, take_test_build, takes_over, this_program, version,
+    version_of,
 };
 pub use platform::modules::*;
 pub use protocol::{address, api_v1, base64, jsonrpc, operations};

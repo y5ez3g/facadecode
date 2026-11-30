@@ -1,6 +1,6 @@
-//! Guests: the agents Facade did not start but lists.
+//! Guests: the agents Facade Framework did not start but lists.
 //!
-//! - An MCP client that reaches Facade's server joins as a member: Facade knows it by its relay
+//! - An MCP client that reaches Facade Framework's server joins as a member: Facade Framework knows it by its relay
 //!   process, the `facade-mcp` it started, which lasts as long as the client is there.
 //! - A CLI session that joined through its CLI's hooks is listed again from the store until it ends.
 //!
@@ -73,7 +73,7 @@ pub(crate) struct Guests {
     table: GuestTable,
 }
 
-/// The client name a member takes where its own is missing or not a name Facade lists.
+/// The client name a member takes where its own is missing or not a name Facade Framework lists.
 const ANY_CLIENT: &str = "mcp";
 
 impl Guests {
@@ -178,7 +178,7 @@ impl Guests {
         Ok(listed)
     }
 
-    /// The hook sessions Facade has not heard from since `before`.
+    /// The hook sessions Facade Framework has not heard from since `before`.
     pub(crate) fn unheard(&self, before: &str) -> Vec<(String, String)> {
         let records = match blocking_in_place(|| self.table.guests_heard_before(before)) {
             Ok(records) => records,
@@ -325,7 +325,7 @@ fn member_process(session: &str) -> Option<ProcessIdentity> {
     })
 }
 
-/// Why a kept guest Facade last heard from at `heard_at` ends as the daemon starts, if it does: it
+/// Why a kept guest Facade Framework last heard from at `heard_at` ends as the daemon starts, if it does: it
 /// was before `started`, the machine's last start, which ended its CLI without its session-end
 /// hook; or before `kept_since`, as long ago as messages are kept. Times are UTC ISO 8601 with
 /// milliseconds; with no `started` known, only the 30 days count.

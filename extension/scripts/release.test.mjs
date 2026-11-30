@@ -5,17 +5,70 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import mirrorWorker from '../../.github/release-mirror/worker.mjs';
-import { sourceBuild } from './framework.mjs';
+import { compareFrameworkBuilds, withWorkspaceVersion } from './framework.mjs';
 import { frameworkArchive, frameworkPrograms } from '../../framework/scripts/package-framework.mjs';
 import {
-	candidateNeedsBuild, checksumsText, fileFor, marketplaceFile, parseChecksums, releaseNotes,
+	SUMS, candidateNeedsBuild, checksumsText, fileFor, marketplaceFile, parseChecksums, releaseNotes,
 	requiredReleaseFiles, sha256, storeOrder, targetsFor,
 	validateCatalog, versionOfTag
 } from './release.mjs';
 import { publishMirror, pruneMirror } from './release-mirror.mjs';
+import { nativeTargets } from './release-assets.mjs';
 import { captureNativePackage, evidenceFile, verifyNativePackages } from './native-package-evidence.mjs';
+import { acceptedNotarization, takeMacSigningCredentials } from './sign-macos.mjs';
 
 const catalog = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../archive/catalog.json'), 'utf8'));
+const macSigningFixture = {
+	APPLE_SIGNING_CERTIFICATE_P12_BASE64: Buffer.from('fixture pkcs12').toString('base64'),
+	APPLE_SIGNING_CERTIFICATE_PASSWORD: 'fixture password',
+	APPLE_NOTARY_KEY_P8_BASE64: Buffer.from('-----BEGIN PRIVATE KEY-----\nfixture\n').toString('base64'),
+	APPLE_NOTARY_KEY_ID: 'TESTKEY123',
+	APPLE_NOTARY_ISSUER_ID: '660ae410-e4ea-43df-aeb3-81a52dd9db55',
+};
+
+test('macOS release preflight names missing credentials and keeps provided secrets out of child environments', () => {
+	const keys = Object.keys(macSigningFixture);
+	assert.throws(() => takeMacSigningCredentials({}), error => keys.every(key => error.message.includes(key)));
+	const env = { ...macSigningFixture, PATH: 'fixture path' };
+	const inputs = takeMacSigningCredentials(env);
+	assert.equal(inputs.issuer, macSigningFixture.APPLE_NOTARY_ISSUER_ID);
+	assert.equal(inputs.certificate.toString(), 'fixture pkcs12');
+	assert.deepStrictEqual(env, { PATH: 'fixture path' });
+});
+
+test('malformed Apple credentials are omitted from signed package diagnostics', t => {
+	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'facade-invalid-apple-credentials-'));
+	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+	const receipt = path.join(directory, 'receipt.json');
+	const entries = [['sign-macos.mjs', '--bin-dir', directory, '--receipt', receipt]];
+	if (process.platform === 'darwin') {
+		entries.push(['package.mjs', '--target', `darwin-${process.arch}`, '--sign-macos', receipt]);
+	}
+	for (const [script, ...args] of entries) {
+		for (const field of ['APPLE_NOTARY_KEY_ID', 'APPLE_NOTARY_ISSUER_ID']) {
+			const invalid = `malformed fixture ${field.toLowerCase()}`;
+			const result = spawnSync(process.execPath, [path.join(import.meta.dirname, script), ...args], {
+				cwd: path.join(import.meta.dirname, '..'),
+				env: { ...macSigningFixture, [field]: invalid },
+				encoding: 'utf8',
+			});
+			assert.equal(result.status, 1);
+			assert.ok(result.stderr.includes(`${field} is invalid.`));
+			assert.ok(!`${result.stdout}${result.stderr}`.includes(invalid), `${script} exposed the ${field} fixture value`);
+			assert.ok(!fs.existsSync(receipt));
+		}
+	}
+});
+
+test('macOS release accepts only a completed Apple notarization submission', () => {
+	const id = '660ae410-e4ea-43df-aeb3-81a52dd9db55';
+	assert.deepStrictEqual(acceptedNotarization(JSON.stringify({ id, status: 'Accepted' })), { id, status: 'Accepted' });
+	for (const status of ['Invalid', 'Rejected', 'In Progress']) {
+		assert.throws(() => acceptedNotarization(JSON.stringify({ id, status })), /Apple did not accept/);
+	}
+	assert.throws(() => acceptedNotarization('{'), /valid JSON receipt/);
+	assert.throws(() => acceptedNotarization('{"status":"Accepted"}'), /submission ID/);
+});
 
 test('the published BUILD marker is committed by the release tag', t => {
 	const git = fs.mkdtempSync(path.join(os.tmpdir(), 'facade-release-tag-'));
@@ -26,8 +79,8 @@ test('the published BUILD marker is committed by the release tag', t => {
 	const date = `${time} +0000`;
 	const env = {
 		...process.env, GIT_DIR: git,
-		GIT_AUTHOR_NAME: 'Facade QA', GIT_AUTHOR_EMAIL: 'qa@example.invalid', GIT_AUTHOR_DATE: date,
-		GIT_COMMITTER_NAME: 'Facade QA', GIT_COMMITTER_EMAIL: 'qa@example.invalid', GIT_COMMITTER_DATE: date,
+		GIT_AUTHOR_NAME: 'Facade Extension QA', GIT_AUTHOR_EMAIL: 'qa@example.invalid', GIT_AUTHOR_DATE: date,
+		GIT_COMMITTER_NAME: 'Facade Extension QA', GIT_COMMITTER_EMAIL: 'qa@example.invalid', GIT_COMMITTER_DATE: date,
 	};
 	const read = (...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8', input: '' }).trim();
 	const tree = read('mktree');
@@ -52,9 +105,9 @@ test('the published BUILD marker is committed by the release tag', t => {
 });
 
 /** A stored (uncompressed) ZIP with the manifests a VSIX carries. */
-function vsix(file, { name, version, target, programs = [], legacy = false }) {
+function vsix(file, { name, version, target, programs = [], legacy = false, frameworkVersion }) {
 	writeZip(file, [
-		['extension/package.json', JSON.stringify({ publisher: 'facade', name, version })],
+		['extension/package.json', JSON.stringify({ publisher: 'facade', name, version, facadeFrameworkVersion: frameworkVersion })],
 		['extension.vsixmanifest', `<Identity Id="${name}" Version="${version}" Publisher="facade"${target ? ` TargetPlatform="${target}"` : ''} />`],
 		...programs.map(([program, bytes]) => ['extension/bin/' + program, bytes]),
 		...(legacy ? [['extension/dist/ptyd.js', 'historical supervisor fixture']] : []),
@@ -109,28 +162,29 @@ test('releases from 0.1.1 carry six native packages, earlier ones their original
 	assert.equal(fileFor('0.1.2', 'linux-arm64'), 'facadecode-linux-arm64-0.1.2.vsix');
 });
 
-test('only extension/<major.minor.patch> tags release', () => {
+test('each product has its own numeric release tag', () => {
 	assert.equal(versionOfTag('extension/0.1.12'), '0.1.12');
+	assert.equal(versionOfTag('framework/0.0.1'), '0.0.1');
 	for (const tag of ['facade/0.1.2', 'extension/0.1', 'extension/v0.1.2', 'extension/0.1.2-rc1', undefined]) assert.throws(() => versionOfTag(tag));
 });
 
 test('a standalone release requires its complete native, editor and installation asset set', () => {
-	const assets = requiredReleaseFiles('0.1.6');
+	const assets = requiredReleaseFiles({ version: '0.1.6', product: 'extension', standalone: true });
 	assert.equal(assets.length, 17);
 	assert.equal(new Set(assets).size, 17);
 	assert.equal(assets.filter(asset => asset.endsWith('.vsix')).length, 7);
 	assert.equal(assets.filter(asset => asset.startsWith('facade-framework-') && !asset.endsWith('.txt')).length, 6);
 	for (const name of ['install.sh', 'install.ps1', 'facade-framework-version.txt', 'SHA256SUMS']) assert.ok(assets.includes(name));
-	assert.equal(requiredReleaseFiles('0.1.5').length, 8);
+	assert.equal(requiredReleaseFiles({ version: '0.1.5', product: 'extension' }).length, 8);
 });
 
 test('a partial draft resumes with its original signatures instead of signing a new package', () => {
-	const version = '0.1.6';
-	const assets = requiredReleaseFiles(version).map(name => ({ name }));
-	assert.equal(candidateNeedsBuild(version), true);
-	assert.equal(candidateNeedsBuild(version, { isDraft: true, assets: [] }), true);
-	assert.equal(candidateNeedsBuild(version, { isDraft: true, assets }), false);
-	assert.throws(() => candidateNeedsBuild(version, { isDraft: true, assets: assets.slice(0, -1) }),
+	const spec = { tag: 'framework/0.0.1', product: 'framework', version: '0.0.1', standalone: true };
+	const assets = requiredReleaseFiles(spec).map(name => ({ name }));
+	assert.equal(candidateNeedsBuild(spec), true);
+	assert.equal(candidateNeedsBuild(spec, { isDraft: true, assets: [] }), true);
+	assert.equal(candidateNeedsBuild(spec, { isDraft: true, assets }), false);
+	assert.throws(() => candidateNeedsBuild(spec, { isDraft: true, assets: assets.slice(0, -1) }),
 		/reuse its signed artifacts/);
 });
 
@@ -233,8 +287,8 @@ test('release notes are the changelog section of that version alone', () => {
 
 const programsFor = target => frameworkPrograms(target).map(program => [program, 'test fixture ' + target + ' ' + program]);
 
-function writeArchive(directory, target, build, programs, license = 'fixture license') {
-	const framework = path.join(directory, 'extension-' + target, 'framework');
+function writeArchive(directory, target, build, programs, license = 'fixture license', product = 'extension') {
+	const framework = path.join(directory, product + '-' + target, 'framework');
 	fs.mkdirSync(framework, { recursive: true });
 	const name = frameworkArchive(target);
 	const archive = path.join(framework, name);
@@ -253,21 +307,32 @@ function writeArchive(directory, target, build, programs, license = 'fixture lic
 	fs.writeFileSync(path.join(framework, 'SHA256SUMS'), sha256(fs.readFileSync(archive)) + '  ' + name + '\n');
 }
 
-function writeNativePackages(directory, version, build, source, { mockSigning = false, legacy = false } = {}) {
-	const targets = targetsFor(version).filter(target => target !== 'universal');
+function writeNativePackages(directory, version, build, source, {
+	mockSigning = false, legacy = false, product = 'extension', frameworkVersion,
+} = {}) {
+	const targets = product === 'framework' ? nativeTargets : targetsFor(version).filter(target => target !== 'universal');
 	for (const target of targets) {
-		const root = path.join(directory, 'extension-' + target);
+		const root = path.join(directory, product + '-' + target);
 		const programs = programsFor(target);
-		vsix(path.join(root, 'vsix', fileFor(version, target)), {
-			name: 'facadecode', version, target, programs: [...programs, ['VERSION', build + '\n']], legacy,
-		});
-		vsix(path.join(root, 'vsix', fileFor(version, 'universal')), { name: 'facadecode-window', version, programs: [['fixture', target]] });
-		writeArchive(directory, target, build, programs);
-		const evidence = captureNativePackage(root, target, version, source);
+		if (product === 'extension') {
+			vsix(path.join(root, 'vsix', fileFor(version, target)), {
+				name: 'facadecode', version, frameworkVersion, target, programs: [...programs, ['VERSION', build + '\n']], legacy,
+			});
+			vsix(path.join(root, 'vsix', fileFor(version, 'universal')), { name: 'facadecode-window', version, programs: [['fixture', target]] });
+		}
+		writeArchive(directory, target, build, programs, undefined, product);
+		const evidence = captureNativePackage(root, target, version, source, { product, frameworkVersion });
 		if (mockSigning && target.startsWith('win32-')) {
 			// The named programs contain fixture text. This models the trusted runner record without exercising SignTool.
 			evidence.signing = {
 				method: 'windows-authenticode-timestamp',
+				programs: Object.fromEntries(programs.map(([name, bytes]) => [name, sha256(bytes)])),
+			};
+		}
+		if (mockSigning && target.startsWith('darwin-')) {
+			evidence.macSigning = {
+				method: 'macos-developer-id-notarization', team: 'ZTFPV7DVHN',
+				notarization: { id: '660ae410-e4ea-43df-aeb3-81a52dd9db55', status: 'Accepted', archiveSha256: sha256('fixture image') },
 				programs: Object.fromEntries(programs.map(([name, bytes]) => [name, sha256(bytes)])),
 			};
 		}
@@ -284,7 +349,7 @@ test('the candidate verifier requires every native target and the tested bytes f
 	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
 	const targets = writeNativePackages(directory, version, build, source);
 	assert.deepStrictEqual(verifyNativePackages(directory, version, source).map(record => [record.target, record.build]), targets.map(target => [target, build]));
-	assert.throws(() => verifyNativePackages(directory, version, source, { requireSigning: true }), /missing trusted signing evidence/);
+	assert.throws(() => verifyNativePackages(directory, version, source, { requireSigning: true }), /darwin-x64 is missing macOS signature and notarization evidence/);
 	assert.throws(() => verifyNativePackages(directory, version, { ...source, tree: 'c'.repeat(40) }), /stale candidate/);
 	assert.throws(() => verifyNativePackages(directory, version, { ...source, attempt: '2' }), /stale candidate/);
 
@@ -304,7 +369,7 @@ test('the candidate verifier requires every native target and the tested bytes f
 	writeArchive(directory, 'linux-x64', build, programsFor('linux-arm64'));
 	assert.throws(() => captureNativePackage(root, 'linux-x64', version, source), /facade differs from the paired VSIX/);
 	writeArchive(directory, 'linux-x64', `${version}+1700000001.${source.revision}`, programsFor('linux-x64'));
-	assert.throws(() => captureNativePackage(root, 'linux-x64', version, source), /Framework archive BUILD differs from the paired VSIX/);
+	assert.throws(() => captureNativePackage(root, 'linux-x64', version, source), /Facade Framework archive BUILD differs from the paired VSIX/);
 	fs.writeFileSync(archive, original);
 	fs.writeFileSync(path.join(root, 'framework', 'SHA256SUMS'), sha256(original) + '  ' + filename + '\n');
 
@@ -318,18 +383,17 @@ test('the candidate verifier requires every native target and the tested bytes f
 	assert.throws(() => verifyNativePackages(directory, version, source), /wrong version/);
 });
 
-function disposableRelease(t, { legacy = false } = {}) {
+function disposableRelease(t, { legacy = false, split = false, product = 'extension', companion = '0.0.1', cargoVersion } = {}) {
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'facade-release-rehearsal-'));
 	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
 	const gitDir = path.join(directory, 'git');
 	const script = path.join(import.meta.dirname, 'release.mjs');
 	const transport = new URL('./test-fixtures/release-transport.mjs', import.meta.url).href;
 	const git = (...args) => execFileSync('git', args, { cwd: import.meta.dirname, encoding: 'utf8' }).trim();
-	const source = { revision: git('rev-parse', 'HEAD'), tree: git('rev-parse', 'HEAD^{tree}'), run: '1234', attempt: '1' };
-	const version = JSON.parse(git('show', 'HEAD:extension/package.json')).version;
-	const build = sourceBuild(version, source.revision);
-	const tag = 'extension/' + version;
-	const oldVersion = '0.0.1';
+	const version = product === 'extension' ? '0.1.6' : companion;
+	const frameworkVersion = split ? companion : '0.1.6';
+	const tag = product + '/' + version;
+	const oldVersion = split ? '0.1.5' : '0.0.1';
 	const inputs = path.join(directory, 'inputs');
 	const mirror = path.join(directory, 'mirror');
 	const release = path.join(directory, 'release');
@@ -340,12 +404,38 @@ function disposableRelease(t, { legacy = false } = {}) {
 	git('init', '--bare', '--quiet', gitDir);
 	const objects = git('rev-parse', '--path-format=absolute', '--git-path', 'objects');
 	fs.writeFileSync(path.join(gitDir, 'objects', 'info', 'alternates'), objects + '\n');
-	git('--git-dir', gitDir, 'update-ref', 'refs/tags/' + tag, source.revision);
+	const gitEnv = {
+		...process.env, GIT_DIR: gitDir, GIT_INDEX_FILE: path.join(directory, 'index'),
+		GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+		GIT_AUTHOR_NAME: 'Facade QA', GIT_AUTHOR_EMAIL: 'qa@example.invalid',
+		GIT_COMMITTER_NAME: 'Facade QA', GIT_COMMITTER_EMAIL: 'qa@example.invalid',
+		GIT_AUTHOR_DATE: '1700000000 +0000', GIT_COMMITTER_DATE: '1700000000 +0000',
+	};
+	const pinned = (args, input) => execFileSync('git', args, { cwd: import.meta.dirname, env: gitEnv, encoding: 'utf8', input }).trim();
+	pinned(['read-tree', git('rev-parse', 'HEAD^{tree}')]);
+	const record = (file, contents) => {
+		const object = pinned(['hash-object', '-w', '--stdin'], contents);
+		pinned(['update-index', '--add', '--cacheinfo', `100644,${object},${file}`]);
+	};
+	const manifest = JSON.parse(git('show', 'HEAD:extension/package.json'));
+	manifest.version = '0.1.6';
+	if (split) manifest.facadeFrameworkVersion = companion;
+	else delete manifest.facadeFrameworkVersion;
+	record('extension/package.json', JSON.stringify(manifest));
+	record('framework/Cargo.toml', withWorkspaceVersion(git('show', 'HEAD:framework/Cargo.toml'), cargoVersion ?? frameworkVersion));
+	const tree = pinned(['write-tree']);
+	const revision = pinned(['commit-tree', tree, '-m', 'Disposable release source']);
+	pinned(['update-ref', 'refs/tags/' + tag, revision]);
+	const source = { revision, tree, run: '1234', attempt: '1' };
+	const build = `${frameworkVersion}+${split ? 'framework.' : ''}1700000000.${revision}`;
 	fs.writeFileSync(github, JSON.stringify({ created: false, latest: 'extension/' + oldVersion }));
 	fs.mkdirSync(mirror);
 	fs.writeFileSync(marker, oldVersion + '\n');
 	fs.writeFileSync(logFile, '');
-	writeNativePackages(inputs, version, build, source, { mockSigning: true, legacy });
+	writeNativePackages(inputs, version, build, source, {
+		mockSigning: true, legacy, product,
+		frameworkVersion: split && product === 'extension' ? companion : undefined,
+	});
 	const command = (mode, args = [], { fault = '', attempt = source.attempt } = {}) => {
 		const result = spawnSync(process.execPath, ['--import', transport, script, mode, '--tag', tag, ...args], {
 			encoding: 'utf8',
@@ -370,15 +460,87 @@ function disposableRelease(t, { legacy = false } = {}) {
 		return result;
 	};
 	const prepare = () => command('github', ['--input-dir', inputs]);
-	const latest = () => JSON.parse(fs.readFileSync(github, 'utf8')).latest;
+	const state = () => JSON.parse(fs.readFileSync(github, 'utf8'));
+	const latest = () => state().latest;
 	const log = () => fs.readFileSync(logFile, 'utf8');
-	return { source, version, build, tag, oldVersion, inputs, mirror, release, marker, output, command, prepare, latest, log };
+	const taggedContents = file => execFileSync('git', ['show', `${revision}:${file}`], { cwd: import.meta.dirname, env: gitEnv });
+	return { source, version, build, tag, oldVersion, inputs, mirror, release, marker, output, command, prepare, latest, log, state, taggedContents };
 }
 
 function checkExit(result, status, message) {
 	assert.equal(result.status, status, result.stdout + result.stderr);
 	if (message) assert.match(result.stderr, message);
 }
+
+test('the marked Framework line sorts after any legacy build and keeps date ordering within a version', () => {
+	const a = 'a'.repeat(40), b = 'b'.repeat(40);
+	assert.equal(compareFrameworkBuilds(`0.0.1+framework.1.${a}`, `0.1.99+999999.${a}`), 1);
+	assert.equal(compareFrameworkBuilds(`0.1.6+framework.1.${a}`, `0.1.6+999999.${a}`), 1);
+	assert.equal(compareFrameworkBuilds('0.0.1+framework.dev', '0.1.6+framework'), 1);
+	assert.equal(compareFrameworkBuilds(`0.0.2+framework.1.${a}`, `0.0.1+framework.999999.${a}`), 1);
+	assert.equal(compareFrameworkBuilds(`0.0.1+framework.10.${a}`, `0.0.1+framework.10.${b}`), 0);
+	assert.equal(compareFrameworkBuilds(`0.1.6+${a}`, '0.1.6'), 0);
+	assert.equal(compareFrameworkBuilds('0.1.6', `0.1.6+1.${a}`), -1);
+	assert.throws(() => compareFrameworkBuilds('0.0.1-rc.1', '0.0.1'), /Cannot compare invalid Framework builds/);
+});
+
+test('each product prepares, mirrors and promotes only its own verified assets', t => {
+	const framework = disposableRelease(t, { split: true, product: 'framework' });
+	const editor = disposableRelease(t, { split: true });
+	for (const fixture of [framework, editor]) {
+		checkExit(fixture.prepare(), 0);
+		const attached = JSON.parse(fs.readFileSync(path.join(fixture.release, 'release-candidate.json'), 'utf8'));
+		assert.equal(attached.tag, fixture.tag);
+		assert.deepStrictEqual(attached.source, fixture.source);
+		assert.deepStrictEqual(Object.keys(attached.windowsSignatures).sort(), ['win32-arm64', 'win32-x64']);
+		assert.deepStrictEqual(Object.keys(attached.macosSignatures).sort(), ['darwin-arm64', 'darwin-x64']);
+		assert.ok(Object.values(attached.macosSignatures).every(record => record.notarization.status === 'Accepted'));
+		assert.equal(fixture.state().prerelease, true);
+		assert.equal(fixture.state().draft, false);
+		assert.equal(fixture.latest(), 'extension/' + fixture.oldVersion);
+		assert.equal(fs.readFileSync(fixture.marker, 'utf8'), fixture.oldVersion + '\n');
+		assert.doesNotMatch(fixture.log(), /^r2 put|^store read|^github release edit --latest$/m);
+		t.diagnostic(`${fixture.tag} prepare: source=${fixture.source.revision}, prerelease=true, R2 writes=0, store calls=0, stable marker unchanged`);
+		checkExit(fixture.command('verify', ['--release-dir', fixture.release]), 0);
+		checkExit(fixture.command('mirror'), 0);
+		const sumFile = path.join(fixture.release, SUMS);
+		const pin = ['--manifest-digest', sha256(fs.readFileSync(sumFile))];
+		if (fixture === framework) {
+			assert.equal(attached.assets.length, 9);
+			assert.ok(attached.assets.every(asset => !asset.file.endsWith('.vsix')));
+			checkExit(fixture.command('stores', pin), 1, /Only an Extension release/);
+		} else {
+			assert.equal(attached.assets.length, 7);
+			assert.ok(attached.assets.every(asset => asset.file.endsWith('.vsix')));
+			checkExit(fixture.command('stores', pin, { fault: 'stores-matching' }), 0);
+		}
+		checkExit(fixture.command('promote', pin), 0);
+		assert.equal(fixture.state().prerelease, false);
+		const product = fixture.tag.split('/')[0];
+		const staged = path.join(fixture.mirror, 'releases', product, fixture.version);
+		for (const file of fs.readdirSync(fixture.release)) {
+			assert.deepStrictEqual(fs.readFileSync(path.join(staged, file)), fs.readFileSync(path.join(fixture.release, file)));
+		}
+	}
+	assert.equal(framework.latest(), framework.tag);
+	assert.equal(fs.readFileSync(framework.marker, 'utf8'), framework.build + '\n');
+	assert.equal(editor.latest(), 'extension/' + editor.oldVersion);
+	assert.equal(fs.readFileSync(editor.marker, 'utf8'), editor.oldVersion + '\n');
+	assert.doesNotMatch(editor.log(), /^r2 put facade-framework-version\.txt|^github release edit --latest$/m);
+});
+
+test('an Extension release refuses a different embedded Framework declaration and a Framework tag requires its own Cargo version', t => {
+	const editor = disposableRelease(t, { split: true });
+	const target = 'linux-x64';
+	const file = path.join(editor.inputs, 'extension-' + target, 'vsix', fileFor(editor.version, target));
+	vsix(file, { name: 'facadecode', version: editor.version, target, frameworkVersion: '0.0.2',
+		programs: [...programsFor(target), ['VERSION', editor.build + '\n']] });
+	checkExit(editor.prepare(), 1, /wrong companion Framework version/);
+	assert.doesNotMatch(editor.log(), /^github release create$/m);
+	const framework = disposableRelease(t, { split: true, product: 'framework', cargoVersion: '0.0.2' });
+	checkExit(framework.prepare(), 1, /is not the tagged Framework version 0\.0\.2/);
+	assert.doesNotMatch(framework.log(), /^github release create$/m);
+});
 
 function withArtifactChange(file, bytes, action) {
 	const original = fs.readFileSync(file);
@@ -414,7 +576,11 @@ function nativeReplay(fixture, implementation = 'framework') {
 			fs.writeFileSync(logPath(target, check), bytes);
 			return { source, target, inputs, exitCode: 0, sha256: sha256(bytes) };
 		};
-		const install = log('framework-install', inputs(frameworkArchive(target), win ? 'install.ps1' : 'install.sh'), [
+		const archive = frameworkArchive(target);
+		const installer = win ? 'install.ps1' : 'install.sh';
+		const archiveDigest = sums.get(archive) ?? sha256(fs.readFileSync(path.join(packages, 'extension-' + target, 'framework', archive)));
+		const installerDigest = sums.get(installer) ?? sha256(fixture.taggedContents('framework/' + installer));
+		const install = log('framework-install', { [archive]: archiveDigest, [installer]: installerDigest }, [
 			`Installed Facade ${build} in disposable-bin.`, `facade ${build}`,
 		]);
 		const pair = inputs(fileFor(version, target), fileFor(version, 'universal'));
@@ -441,7 +607,7 @@ test('read-only release replay binds every native install and editor result to t
 	checkExit(fixture.prepare(), 0);
 	const standard = fixture.command('verify', ['--prepare']);
 	checkExit(standard, 0);
-	assert.equal(standard.stdout, `${fixture.tag}: verified ${requiredReleaseFiles(fixture.version).length + 1} Release files.\n`);
+	assert.equal(standard.stdout, `${fixture.tag}: verified ${requiredReleaseFiles({ version: fixture.version, product: 'extension', standalone: true }).length + 1} Release files.\n`);
 	const replay = nativeReplay(fixture);
 	const before = fixture.log();
 	const consulted = replay.verify();
@@ -452,7 +618,8 @@ test('read-only release replay binds every native install and editor result to t
 	assert.deepStrictEqual(JSON.parse(consulted.stdout), {
 		schemaVersion: 1, kind: 'release-evidence-replay', tag: fixture.tag, source: fixture.source,
 		candidateSha256: sha256(candidateBytes), manifestSha256: replay.evidence.manifestSha256, evidenceSha256: replay.digest,
-		assets: candidate.assets, windowsSignatures: candidate.windowsSignatures, targets: replay.evidence.targets,
+		assets: candidate.assets, windowsSignatures: candidate.windowsSignatures, macosSignatures: candidate.macosSignatures,
+		targets: replay.evidence.targets,
 	});
 	const readLog = fixture.log();
 	const archived = replay.verify(replay.digest, ['--release-dir', fixture.release]);
@@ -467,7 +634,35 @@ test('read-only release replay binds every native install and editor result to t
 test('read-only release replay retains the legacy receipt for packages with the earlier supervisor', t => {
 	const fixture = disposableRelease(t, { legacy: true });
 	checkExit(fixture.prepare(), 0);
-	checkExit(nativeReplay(fixture, 'legacy').verify(), 0);
+	const candidateFile = path.join(fixture.release, 'release-candidate.json');
+	const candidate = JSON.parse(fs.readFileSync(candidateFile, 'utf8'));
+	delete candidate.macosSignatures;
+	const candidateBytes = JSON.stringify(candidate, null, 2) + '\n';
+	fs.writeFileSync(candidateFile, candidateBytes);
+	const sumsFile = path.join(fixture.release, SUMS);
+	const sums = parseChecksums(fs.readFileSync(sumsFile, 'utf8'));
+	sums.set(path.basename(candidateFile), sha256(candidateBytes));
+	fs.writeFileSync(sumsFile, checksumsText([...sums].map(([file, sha256]) => ({ file, sha256 }))));
+	for (const target of nativeTargets.filter(target => target.startsWith('darwin-'))) {
+		const file = path.join(fixture.inputs, 'extension-' + target, evidenceFile);
+		const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+		delete record.macSigning;
+		fs.writeFileSync(file, JSON.stringify(record));
+	}
+	const result = nativeReplay(fixture, 'legacy').verify();
+	checkExit(result, 0);
+	assert.deepStrictEqual(JSON.parse(result.stdout).windowsSignatures, candidate.windowsSignatures);
+	checkExit(fixture.command('verify', ['--prepare']), 1, /Missing Developer ID signing evidence/);
+});
+
+test('split Extension replay binds the native install to retained packages and tagged installers', t => {
+	const editor = disposableRelease(t, { split: true });
+	checkExit(editor.prepare(), 0);
+	const replay = nativeReplay(editor);
+	const result = replay.verify(replay.digest, ['--release-dir', editor.release]);
+	checkExit(result, 0);
+	assert.equal(JSON.parse(result.stdout).targets.length, nativeTargets.length);
+	assert.ok(JSON.parse(result.stdout).assets.every(asset => asset.file.endsWith('.vsix')));
 });
 
 test('read-only release replay refuses missing or conflicting native artifacts and results', t => {
@@ -567,21 +762,31 @@ test('read-only release replay refuses missing or conflicting native artifacts a
 test('release preparation refuses invalid native inputs before writing the GitHub draft', t => {
 	const fixture = disposableRelease(t);
 	const win = path.join(fixture.inputs, 'extension-win32-x64', evidenceFile);
+	const mac = path.join(fixture.inputs, 'extension-darwin-arm64', evidenceFile);
 	const linux = path.join(fixture.inputs, 'extension-linux-x64');
 	const linuxArchive = path.join(linux, 'framework', frameworkArchive('linux-x64'));
 	const linuxVsix = path.join(linux, 'vsix', fileFor(fixture.version, 'linux-x64'));
-	const inspectWin = action => {
-		const record = JSON.parse(fs.readFileSync(win, 'utf8'));
+	const changedRecord = (file, action) => {
+		const record = JSON.parse(fs.readFileSync(file, 'utf8'));
 		action(record);
 		return JSON.stringify(record);
 	};
-	withArtifactChange(win, inspectWin(record => { delete record.signing; }), () => {
+	withArtifactChange(win, changedRecord(win, record => { delete record.signing; }), () => {
 		checkExit(fixture.prepare(), 1, /win32-x64 is missing trusted signing evidence/);
 	});
-	withArtifactChange(win, inspectWin(record => { record.signing.programs['facade.exe'] = '0'.repeat(64); }), () => {
+	withArtifactChange(win, changedRecord(win, record => { record.signing.programs['facade.exe'] = '0'.repeat(64); }), () => {
 		checkExit(fixture.prepare(), 1, /signing evidence differs from the packaged programs/);
 	});
-	withArtifactChange(win, inspectWin(record => { record.source.attempt = '2'; }), () => {
+	withArtifactChange(mac, changedRecord(mac, record => { delete record.macSigning; }), () => {
+		checkExit(fixture.prepare(), 1, /darwin-arm64 is missing macOS signature and notarization evidence/);
+	});
+	withArtifactChange(mac, changedRecord(mac, record => { record.macSigning.notarization.status = 'Invalid'; }), () => {
+		checkExit(fixture.prepare(), 1, /Missing accepted Apple notarization evidence/);
+	});
+	withArtifactChange(mac, changedRecord(mac, record => { record.macSigning.programs.facade = '0'.repeat(64); }), () => {
+		checkExit(fixture.prepare(), 1, /Mac signing evidence differs from the packaged programs/);
+	});
+	withArtifactChange(win, changedRecord(win, record => { record.source.attempt = '2'; }), () => {
 		checkExit(fixture.prepare(), 1, /stale candidate source or run attempt/);
 	});
 	withArtifactChange(linuxArchive, 'corrupt archive', () => {
@@ -627,6 +832,7 @@ test('release promotion checks the accepted source and bytes before switching st
 	const candidate = JSON.parse(fs.readFileSync(sourceRecord, 'utf8'));
 	assert.deepStrictEqual(candidate.source, fixture.source);
 	assert.deepStrictEqual(Object.keys(candidate.windowsSignatures).sort(), ['win32-arm64', 'win32-x64']);
+	assert.deepStrictEqual(Object.keys(candidate.macosSignatures).sort(), ['darwin-arm64', 'darwin-x64']);
 	for (const [target, signing] of Object.entries(candidate.windowsSignatures)) {
 		const packageFile = fileFor(fixture.version, target);
 		assert.deepStrictEqual(candidate.assets.find(asset => asset.target === target), {
@@ -714,7 +920,7 @@ test('partial promotion resumes the same pin and refuses a competing marker', t 
 	const markerWrites = () => fixture.log().match(/^r2 put facade-framework-version\.txt$/gm)?.length ?? 0;
 
 	checkExit(fixture.command('promote', pin, { fault: 'stable-alias-changed' }), 1,
-		/The website accepted the stable marker write.*Stable read-back failed.*install\.ps1 differs/);
+		/The website accepted the stable marker write for Facade Framework .*Stable read-back failed.*install\.ps1 differs/);
 	assert.equal(fs.readFileSync(fixture.marker, 'utf8'), marker);
 	assert.equal(fixture.latest(), oldLatest);
 	assert.equal(markerWrites(), 1);

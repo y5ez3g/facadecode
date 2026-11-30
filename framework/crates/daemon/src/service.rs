@@ -1563,7 +1563,7 @@ impl Daemon {
                 .to_string(),
             settings_file: {
                 let file = facade_base::settings::settings_file().map_err(ErrorBody::internal)?;
-                // Whoever opens the file it names finds the settings Facade writes.
+                // Whoever opens the file it names finds the settings Facade Framework writes.
                 facade_base::settings::create_missing(&file);
                 file.display().to_string()
             },

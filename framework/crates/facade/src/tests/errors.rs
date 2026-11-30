@@ -58,16 +58,16 @@ fn each_catalog_row_prints_its_error_and_tip() {
 }
 
 #[test]
-fn an_unreachable_orchestrator_names_the_log_to_check() {
+fn an_unreachable_framework_names_the_log_to_check() {
     let log = PathBuf::from("/home/you/.facade/framework/logs/keeper.log");
     let problem = Problem::Unreachable {
-        why: given("the Orchestrator keeper exited before it started"),
+        why: given("the Facade keeper exited before it started"),
         log: Some(log.clone()),
     };
     assert_eq!(
         problem.to_string(),
         format!(
-            "error: could not connect to the Orchestrator: the Orchestrator keeper exited before it started\n  \
+            "error: could not connect to Facade: the Facade keeper exited before it started\n  \
              tip: check '{}' for details",
             log.display()
         )
@@ -78,7 +78,7 @@ fn an_unreachable_orchestrator_names_the_log_to_check() {
     };
     assert_eq!(
         problem.to_string(),
-        "error: could not connect to the Orchestrator: permission denied"
+        "error: could not connect to Facade: permission denied"
     );
 }
 
@@ -235,7 +235,7 @@ fn machine_rows_print_their_error_and_tip() {
             Problem::NoFacade {
                 destination: given("gpu"),
             },
-            "error: could not find facade on gpu\n  tip: run the Facade Code installer on gpu and try again",
+            "error: could not find facade on gpu\n  tip: run the Facade Framework installer on gpu and try again",
         ),
         (
             Problem::SshLogin {

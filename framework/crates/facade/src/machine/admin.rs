@@ -742,7 +742,7 @@ fn save_forward(target: &SshTarget, connect: &Connect<'_>) -> anyhow::Result<For
     });
     let installed_key = (inserted && authorization_failure.is_none()).then(|| {
         format!(
-            "Installed Facade SSH key on {} (allows {} on {} to log in to {} without a password).",
+            "Installed Facade Framework SSH key on {} (allows {} on {} to log in to {} without a password).",
             display_name(&connected.machine.name),
             single_line(&local.account),
             display_name(&local.name),
@@ -864,7 +864,7 @@ fn enroll_return(
             destination: confirmed,
         }) if confirmed == destination => {
             let installed_key = change.is_some().then(|| format!(
-                "Installed {remote_name}'s Facade SSH key on {local_name} (allows {} on {remote_name} to log in to {} without a password).",
+                "Installed {remote_name}'s Facade Framework SSH key on {local_name} (allows {} on {remote_name} to log in to {} without a password).",
                 single_line(&admin.machine.account),
                 scope.target(&destination)
             ));
@@ -979,7 +979,7 @@ fn remove_exactly(
         Ok(removed) => {
             ensure!(
                 removed.machine_id == machine_id,
-                "the Orchestrator reported a different removed machine ID"
+                "Facade reported a different removed machine ID"
             );
             Ok(Some(removed))
         }

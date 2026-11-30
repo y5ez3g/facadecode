@@ -66,7 +66,7 @@ It owns no files, processes, sockets, threads or locks shared with anyone.
 
 ## Never does
 
-- Depend on another Facade crate, or know about agents, CLIs, runs, the screen log or the daemon's
+- Depend on another Facade Framework crate, or know about agents, CLIs, runs, the screen log or the daemon's
   states.
 - Touch the disk, start processes or threads, or read the clock. The only time it handles is the
   deadline alacritty puts on a synchronized update.
@@ -227,7 +227,7 @@ limits it sets.
   holds output beyond its opening marker and tracks a partial frame resumed after a tab-stop change.
 - `arrayvec`, for single UTF-8 characters stored inside cells.
 - `base64`, for the words in status reports.
-- No Facade crate.
+- No Facade Framework crate.
 
 ## Inside
 

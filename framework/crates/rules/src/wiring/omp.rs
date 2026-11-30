@@ -43,7 +43,7 @@ pub fn project_guest_reply(cwd: &Path, home: &Path) -> Option<String> {
 pub(super) fn tools(server: &Server<'_>, entry: &Entry<'_>) -> Wiring {
     let manifest = json!({
         "name": PLUGIN_NAME,
-        "description": "Facade Code's managed tools for this run"
+        "description": "Facade's managed tools for this run"
     });
     let mut mcp = claude_entry(entry);
     mcp["timeout"] = json!(CALL_SECONDS * 1000);
@@ -69,7 +69,7 @@ pub(super) fn tools(server: &Server<'_>, entry: &Entry<'_>) -> Wiring {
             (format!("{PLUGIN}/.mcp.json"), mcp.to_string()),
         ],
         // Without its notice about the server's tools, the conversation opens as it does without
-        // Facade.
+        // Facade Framework.
         settings: Some(json!({ "tools": { "approval": approval, "commandNotices": false } })),
         ..Wiring::default()
     }

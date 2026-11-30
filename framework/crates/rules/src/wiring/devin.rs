@@ -295,7 +295,7 @@ fn config_aliases(
     Ok(aliases)
 }
 
-/// Another Facade run gets the original user config root, even if it was unset.
+/// Another Facade Framework run gets the original user config root, even if it was unset.
 pub(super) fn restore_config_home(environment: &mut BTreeMap<String, String>) {
     let Some(original) = environment.remove(ORIGINAL_HOME) else {
         return;

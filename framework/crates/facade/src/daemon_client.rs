@@ -1,4 +1,4 @@
-//! How the command line reaches the Orchestrator and installs a running replacement. Status,
+//! How the command line reaches Facade Framework and installs a running replacement. Status,
 //! installers and passive machine links can check for an existing service without starting it.
 
 use std::io::Write as _;
@@ -64,12 +64,12 @@ fn permanent(error: impl Into<anyhow::Error>) -> ConnectFailure {
     ConnectFailure::Permanent(error.into())
 }
 
-/// Connects to the daemon within one attempt, starting Facade where nothing answers.
+/// Connects to the daemon within one attempt, starting Facade Framework where nothing answers.
 pub(super) fn connect_or_start() -> anyhow::Result<DaemonClient> {
     first_connection(None).map_err(unreachable)
 }
 
-/// Connects or starts Facade within the command's total deadline.
+/// Connects or starts Facade Framework within the command's total deadline.
 pub(super) fn connect_or_start_until(until: Instant) -> anyhow::Result<DaemonClient> {
     first_connection(Some(until)).map_err(unreachable)
 }
@@ -81,7 +81,7 @@ fn first_connection(deadline: Option<Instant>) -> Result<DaemonClient, ConnectFa
     Ok(client)
 }
 
-/// The failure of a command's attempt to reach Facade, for the reader: why, and the log that says
+/// The failure of a command's attempt to reach Facade Framework, for the reader: why, and the log that says
 /// more where one does.
 fn unreachable(failure: ConnectFailure) -> anyhow::Error {
     let error = anyhow::Error::from(failure);
@@ -96,7 +96,7 @@ fn unreachable(failure: ConnectFailure) -> anyhow::Error {
     Problem::Unreachable { why, log }.into()
 }
 
-/// Probes the running Orchestrator without waking or upgrading it.
+/// Probes the running Facade Framework without waking or upgrading it.
 pub(super) fn probe() -> anyhow::Result<Option<DaemonClient>> {
     let socket = facade_base::paths::daemon_socket().map_err(explicit)?;
     let until = Instant::now() + RUNNING_TIMEOUT;
@@ -141,7 +141,7 @@ fn explicit(error: anyhow::Error) -> anyhow::Error {
     .into()
 }
 
-/// Facade did not start: why, the log that says more, the words `facade daemon --detach` has
+/// Facade Framework did not start: why, the log that says more, the words `facade daemon --detach` has
 /// always printed for it, and whether a daemon holds the lock and is still starting.
 #[derive(Debug)]
 struct Unstarted {
@@ -204,15 +204,17 @@ fn connect_with_takeover(
         |socket, until| connect_local(socket, until, opening),
     )?;
     let running = &client.hello_result.build;
+    let selected = programs::current_build();
     if !facade_base::takes_over(&ours, running)
-        || programs::current_build()
-            .is_some_and(|selected| selected != ours && !facade_base::takes_over(&ours, &selected))
+        || selected
+            .as_deref()
+            .is_some_and(|selected| selected != ours && !facade_base::takes_over(&ours, selected))
     {
         return Ok(client);
     }
 
     let asked = Instant::now();
-    let handed = ask_to_take_over(&mut client, &ours, purpose, cancelled)?;
+    let handed = ask_to_take_over(&mut client, &ours, selected.as_deref(), purpose, cancelled)?;
     let timeout = takeover_timeout();
     let until = Instant::now() + timeout;
     let until = purpose
@@ -277,14 +279,25 @@ impl std::error::Error for TakeoverRefusal {}
 fn ask_to_take_over(
     client: &mut DaemonClient,
     ours: &str,
+    selected: Option<&str>,
     purpose: Purpose,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<DaemonUpgradeResult, ConnectFailure> {
     let running = client.hello_result.build.clone();
     let program = facade_base::this_program().map_err(permanent)?;
+    // A pre-split daemon must order the offer before it can drain its runs. Give
+    // it a legacy install name for these same binaries. The next daemon publishes
+    // and reports the real Framework build when it starts.
+    let legacy_floor = selected
+        .filter(|build| {
+            !facade_base::is_framework_build(build) && facade_base::takes_over(build, &running)
+        })
+        .unwrap_or(&running);
+    let build =
+        facade_base::legacy_handover_build(ours, legacy_floor).unwrap_or_else(|| ours.to_owned());
     let upgrade = DaemonUpgradeArgs {
         program: program.display().to_string(),
-        build: ours.to_string(),
+        build,
         daemon_api_versions: takeover_versions(daemon::SUPPORTED_API_VERSIONS),
         keeper_api_versions: takeover_versions(keeper::SUPPORTED_API_VERSIONS),
     };
@@ -792,7 +805,7 @@ fn reach_daemon<T>(
             return Err(startup_timeout(&logs, why));
         }
         if mode.observes() && now >= notice_at {
-            eprintln!("facade: Orchestrator is still starting ({stage})");
+            eprintln!("facade: Facade is still starting ({stage})");
             notice_at = now + Duration::from_secs(10);
         }
         let wait_for_startup = mode.observes() && overall_deadline.is_none();
@@ -913,7 +926,7 @@ pub(super) fn await_startup(words: &[String]) -> anyhow::Result<i32> {
             );
         }
         if Instant::now() >= notice_at {
-            eprintln!("facade: Orchestrator is still starting ({stage})");
+            eprintln!("facade: Facade is still starting ({stage})");
             notice_at = Instant::now() + Duration::from_secs(10);
         }
         std::thread::sleep(
@@ -981,7 +994,7 @@ fn await_unreported_startup() -> anyhow::Result<i32> {
 fn startup_ready(pid: u32, deadline: u64) -> anyhow::Result<i32> {
     anyhow::ensure!(
         startup::now() < deadline,
-        "the Orchestrator startup deadline elapsed before editor hello"
+        "Facade startup deadline elapsed before editor hello"
     );
     println!(
         "facade-startup-ready {}",
@@ -1028,7 +1041,7 @@ fn repair_legacy_launchers() -> anyhow::Result<()> {
     match upgrade.status {
         programs::LegacyStatus::Migrated => {
             eprintln!(
-                "Updated the previous Facade launchers in {}. If VS Code still has the Facade Code extension \
+                "Updated the previous Facade launchers in {}. If VS Code still has the Facade Extension \
                  that starts Core, update the extension in VS Code.",
                 upgrade.bin.display()
             );
@@ -1045,7 +1058,7 @@ fn repair_legacy_launchers() -> anyhow::Result<()> {
         }
     }
     eprintln!(
-        "Configurations that point into {} still use Core. Update the Facade Code extension in \
+        "Configurations that point into {} still use Core. Update the Facade Extension in \
          VS Code. Let the Core agents finish or stop them, then rerun the installer.",
         upgrade.bin.display()
     );
@@ -1068,7 +1081,7 @@ fn report_editor_startup(error: anyhow::Error) -> anyhow::Error {
             if body.code == -32602 && body.data.reason == "invalid_argument" {
                 body.data.reason = "protocol_incompatible".into();
                 body.message = format!(
-                    "The running Framework did not accept daemon API v1. Use compatible Framework builds for the editor, Shell and participating SSH endpoints. {}",
+                    "The running Facade Framework did not accept daemon API v1. Use compatible Facade Framework builds for the editor, Shell and participating SSH endpoints. {}",
                     body.message
                 );
             }

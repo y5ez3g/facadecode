@@ -1,4 +1,4 @@
-//! Which build of Facade this is, and which build takes over from which.
+//! Which build of Facade Framework this is, and which build takes over from which.
 //!
 //! A test of a debug build can have a program play another build: it runs the program through a
 //! script of its own and names the build in `FACADE_TEST_BUILD`, the script in
@@ -6,34 +6,77 @@
 
 use std::{cmp::Ordering, path::PathBuf};
 
-/// The package version of every Facade program in this build.
+use sha2::{Digest, Sha256};
+
+/// The package version of every Facade Framework program in this build.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Orders stable builds by version and then source commit time. Legacy builds without a time
-/// sort first at their version. The source hash identifies a build without affecting its rank.
+/// Orders stable builds by version line, version and source commit time. The Framework line
+/// starts again at 0.0.1 and sorts after the builds from before the split, including 0.1.x.
+/// Build hashes identify sources without affecting their rank.
 pub fn compare_builds(left: &str, right: &str) -> Option<Ordering> {
     Some(build_order(left)?.cmp(&build_order(right)?))
 }
 
-fn build_order(build: &str) -> Option<([u64; 3], Option<u64>)> {
+fn build_order(build: &str) -> Option<(bool, [u64; 3], Option<u64>)> {
     let version = version_of(build)?;
     let Some((_, source)) = build.split_once('+') else {
-        return Some((version, None));
+        return Some((false, version, None));
     };
+    if source == "framework.dev" {
+        return Some((true, version, None));
+    }
+    let (framework, source) = source
+        .strip_prefix("framework.")
+        .map_or((false, source), |source| (true, source));
     let (time, hash) = match source.split_once('.') {
         Some((time, hash)) if time.bytes().all(|byte| byte.is_ascii_digit()) => {
             (Some(time.parse().ok()?), hash)
         }
-        Some(_) => return None,
-        None => (None, source),
+        None if !framework => (None, source),
+        _ => return None,
     };
     if hash.is_empty() || !hash.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
         return None;
     }
-    Some((version, time))
+    Some((framework, version, time))
 }
 
-/// Whether a running Facade of build `running` can hand over to the newer build.
+/// Whether this is a valid build of the Framework line after the product versions split.
+pub fn is_framework_build(build: &str) -> bool {
+    build_order(build).is_some_and(|(framework, _, _)| framework)
+}
+
+/// The source commit time in a valid dated build, regardless of its version line.
+pub fn build_time(build: &str) -> Option<u64> {
+    build_order(build)?.2
+}
+
+/// A name a pre-split 0.1.x installation can order ahead of its current build. Use it only
+/// to hand the actual Framework binaries to pre-split code for installation or takeover.
+/// The replacement daemon installs and reports its marked Framework identity.
+pub fn legacy_handover_build(framework: &str, legacy: &str) -> Option<String> {
+    if !is_framework_build(framework) {
+        return None;
+    }
+    let (false, [0, 1, _], time) = build_order(legacy)? else {
+        return None;
+    };
+    let hash = format!(
+        "frameworkhandover{:x}",
+        Sha256::digest(framework.as_bytes())
+    );
+    if legacy
+        .rsplit_once('.')
+        .is_some_and(|(_, suffix)| suffix == hash)
+    {
+        return Some(legacy.to_owned());
+    }
+    let time = time.map_or(Some(0), |time| time.checked_add(1))?;
+    Some(format!("{}+{time}.{hash}", build_version(legacy)))
+}
+
+/// Whether a running Facade Framework of build `running` can hand over to the newer build.
 pub fn takes_over(newer: &str, running: &str) -> bool {
     compare_builds(newer, running) == Some(Ordering::Greater)
 }
@@ -49,17 +92,17 @@ pub fn version_of(build: &str) -> Option<[u64; 3]> {
     numbers.try_into().ok()
 }
 
-/// This build's identity: [`VERSION`], then `+` and the source commit time and hash from
-/// `FACADE_BUILD`, if any. In a test, the build the test has it play.
+/// This build's identity: [`VERSION`] and the Framework marker, followed by the source commit
+/// time and hash from `FACADE_BUILD` or `dev`. In a test, the build the test has it play.
 pub fn build_id() -> String {
     if let Some(played) = played() {
         return played.build.clone();
     }
     let commit = option_env!("FACADE_BUILD").unwrap_or_default();
     if commit.is_empty() {
-        VERSION.to_string()
+        format!("{VERSION}+framework.dev")
     } else {
-        format!("{VERSION}+{commit}")
+        format!("{VERSION}+framework.{commit}")
     }
 }
 
@@ -193,5 +236,48 @@ mod tests {
         ] {
             assert!(!takes_over(newer, running), "{newer} over {running}");
         }
+    }
+
+    #[test]
+    fn framework_restarts_its_version_numbers_ahead_of_the_legacy_line() {
+        for (new, old) in [
+            ("0.0.1+framework.1.a", "0.1.99+999999.old"),
+            ("0.0.1+framework.dev", "0.1.6+framework"),
+            ("0.0.2+framework.1.a", "0.0.1+framework.999999.old"),
+            ("0.1.0+framework.1.a", "0.1.6+999999.28030b7d7"),
+            ("0.1.6+framework.1.a", "0.1.6+999999.e677786f"),
+            ("0.1.6+framework.1.a", "0.1.0+framework.999999.old"),
+            ("0.1.7", "0.1.6+999999.old"),
+        ] {
+            assert_eq!(compare_builds(new, old), Some(Ordering::Greater));
+            assert_eq!(compare_builds(old, new), Some(Ordering::Less));
+        }
+        assert_eq!(
+            compare_builds("0.0.1+framework.1.a", "0.0.1+framework.1.b"),
+            Some(Ordering::Equal)
+        );
+        assert!(takes_over("0.0.1+framework.1.a", "0.0.1+framework.dev"));
+        assert!(is_framework_build("0.1.6+framework.dev"));
+        assert!(!is_framework_build("0.1.6+framework"));
+        assert_eq!(build_time("0.0.1+framework.dev"), None);
+        assert_eq!(build_time("0.0.1+framework.42.a"), Some(42));
+        for invalid in ["0.0.1+framework.2", "0.0.1-rc1+framework.1.a"] {
+            assert_eq!(compare_builds(invalid, invalid), None);
+        }
+    }
+
+    #[test]
+    fn the_legacy_install_name_sorts_between_the_old_and_actual_build() {
+        let old = "0.1.6+1795920106.28030b7d7";
+        let new = "0.0.1+framework.1795925000.a";
+        let handover = legacy_handover_build(new, old).unwrap();
+        assert_eq!(version_of(&handover), Some([0, 1, 6]));
+        assert_eq!(build_time(&handover), Some(1795920107));
+        assert!(!is_framework_build(&handover));
+        assert!(takes_over(&handover, old));
+        assert!(takes_over(new, &handover));
+        assert_eq!(legacy_handover_build(new, &handover), Some(handover));
+        assert_eq!(legacy_handover_build(old, old), None);
+        assert_eq!(legacy_handover_build(new, new), None);
     }
 }

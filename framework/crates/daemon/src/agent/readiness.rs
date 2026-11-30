@@ -47,7 +47,7 @@ pub(crate) struct StartStep {
     pub(crate) wake: Option<Instant>,
     /// Readying the tools failed: they stay unavailable until their server connects.
     pub(crate) tools_not_started: bool,
-    /// Facade answered the CLI's trust question.
+    /// Facade Framework answered the CLI's trust question.
     pub(crate) answered: bool,
     /// The CLI closed its trust question after taking Facade's answer.
     pub(crate) trust_confirmed: bool,

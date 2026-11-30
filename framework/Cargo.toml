@@ -1,4 +1,4 @@
-# Facade Code Framework's workspace. Each crate adds its own member line, and its path in
+# Facade Framework's workspace. Each crate adds its own member line, and its path in
 # `[workspace.dependencies]` already names it; see framework/README.md for what each crate is.
 [workspace]
 resolver = "3"
@@ -9,7 +9,7 @@ members = [
 	"crates/daemon",
 	"crates/facade",
 	"tests",
-	# Members so that their own tests run with Facade's (vendor/README.md).
+	# Members so that their own tests run with Facade Framework's (vendor/README.md).
 	"vendor/alacritty_terminal",
 	"vendor/vte",
 	"crates/screen",
@@ -17,7 +17,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.6"
+version = "0.0.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/y5ez3g/facadecode"

@@ -260,6 +260,63 @@ fn copilot_reads_working_editor_footers_with_scaled_sizes_or_executing() {
 }
 
 #[test]
+fn copilot_reads_every_working_pulse_frame_in_the_native_editor() {
+    let input = &find("copilot").unwrap().unwrap().input;
+    for columns in [80, 120] {
+        let border = "─".repeat(usize::from(columns));
+        for icon in ['●', '◉', '◎', '○'] {
+            let footer = format!(" {icon} Working · 193 B ctrl+c interrupt");
+            let mut screen = Screen::new(columns, 24, 0);
+            screen.feed(format!("{border}\r\n❯ \r\n{border}\r\n{footer}\x1b[2;3H").as_bytes());
+            assert_eq!(
+                read_input(input, &screen.view()).state,
+                InputState::Usable,
+                "{columns} columns, {icon}"
+            );
+
+            screen.feed(b"my draft");
+            let reading = read_box(input, &screen.view());
+            assert_eq!(
+                reading.info.state,
+                InputState::Draft,
+                "{columns} columns, {icon}"
+            );
+            assert_eq!(reading.draft.as_deref(), Some("my draft"));
+
+            screen.feed(b"\x1b[?25l");
+            assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+        }
+    }
+}
+
+#[test]
+fn copilot_reads_the_working_editor_after_paste_hides_the_byte_count() {
+    let input = &find("copilot").unwrap().unwrap().input;
+    for columns in [80, 120] {
+        let border = "─".repeat(usize::from(columns));
+        for status in ["Working", "Running"] {
+            let mut screen = Screen::new(columns, 24, 0);
+            screen.feed(
+                format!(
+                    "{border}\r\n❯ Message m1\r\n  A follow-up\r\n  with a wrapped line\r\n  End.\r\n{border}\r\n ◎ {status}  ctrl+c interrupt · ctrl+q enqueue Copilot Fusion\x1b[5;7H"
+                )
+                .as_bytes(),
+            );
+            let reading = read_box(input, &screen.view());
+            assert_eq!(
+                reading.info.state,
+                InputState::Draft,
+                "{columns} columns, {status}"
+            );
+            assert_eq!(
+                reading.draft.as_deref(),
+                Some("Message m1\nA follow-up\nwith a wrapped line\nEnd.")
+            );
+        }
+    }
+}
+
+#[test]
 fn devin_model_selection_uses_the_search_prompt_and_confirmation_footer() {
     let input = &find("devin").unwrap().unwrap().input;
     let mut screen = facade_screen::Screen::new(120, 30, 0);
@@ -2222,7 +2279,7 @@ fn recorded_paste(cli: &str, label: &str) -> (String, Result<String, String>) {
     (text, draft)
 }
 
-/// The installed CLIs draw a paste as a placeholder Facade takes for the draft of that message:
+/// The installed CLIs draw a paste as a placeholder Facade Framework takes for the draft of that message:
 /// Claude Code's `[Pasted text #N]` for one line of over 800 characters, Antigravity's `[Pasted
 /// text #N M chars]` once a line passes about 1000 characters, and OpenCode's `[Pasted ~N lines]`,
 /// which counts the lines of the message trimmed, at 40 columns as at 120.

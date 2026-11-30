@@ -21,7 +21,7 @@ import { withModules } from './withModules';
 
 const build = '0.1.7';
 const machine = '00000000-0000-4000-8000-000000000001';
-type Connect = typeof import('../host/framework/connection').connectOrchestrator;
+type Connect = typeof import('../host/framework/connection').connectFramework;
 type TestRequest = { readonly id?: number; readonly method: string; readonly params: unknown };
 
 /** Drive the actual editor connection over private sockets, numbering each connection in arrival order. */
@@ -63,8 +63,8 @@ async function withDaemon(
 			},
 			startDaemon: () => assert.fail('The isolated hello fixture already answers.'),
 		};
-		const { connectOrchestrator } = load<typeof import('../host/framework/connection')>(require.resolve('../host/framework/connection'));
-		await check(() => connectOrchestrator({ home: home.dir, program: path.join(home.dir, FACADE_PROGRAM), build, log: () => {} }), home.dir);
+		const { connectFramework } = load<typeof import('../host/framework/connection')>(require.resolve('../host/framework/connection'));
+		await check(() => connectFramework({ home: home.dir, program: path.join(home.dir, FACADE_PROGRAM), build, log: () => {} }), home.dir);
 	} finally {
 		for (const socket of sockets) { socket.destroy(); }
 		await new Promise<void>(resolve => server.close(() => resolve()));
@@ -89,7 +89,7 @@ const welcome = {
 	ops: ['agent.inspect', 'future.operation'], topics: ['agents', 'attach', 'machines', 'future.topic'],
 };
 
-suite('Framework connection (ARCHITECTURE-1.4)', () => {
+suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 	test('carries typed startup refusal and planned restart details through the editor adapter', async () => {
 		const home = tempDir('facade-startup-report-');
 		try {
@@ -182,11 +182,11 @@ suite('Framework connection (ARCHITECTURE-1.4)', () => {
 				close() { this.active = false; closed.push(observed); }
 			},
 		};
-		const { connectOrchestrator } = load<typeof import('../host/framework/connection')>(require.resolve('../host/framework/connection'));
+		const { connectFramework } = load<typeof import('../host/framework/connection')>(require.resolve('../host/framework/connection'));
 		const options = { home: 'isolated', program: 'selected', startupObserverProgram: 'bundled', build, log: () => {} };
 		process.hrtime.bigint = () => BigInt(now) * 1_000_000n;
 		try {
-			const link = await connectOrchestrator(options);
+			const link = await connectFramework(options);
 			try {
 				assert.strictEqual(observed, 2, 'the successor needs a fresh native check');
 				assert.deepStrictEqual(hellos, [165000, 165000]);
@@ -215,8 +215,8 @@ suite('Framework connection (ARCHITECTURE-1.4)', () => {
 			},
 			connectDaemonSocket: async () => ({ absent: true, reason: 'recovering' })
 		};
-		const { connectOrchestrator } = load<typeof import('../host/framework/connection')>(require.resolve('../host/framework/connection'));
-		await assert.rejects(connectOrchestrator({
+		const { connectFramework } = load<typeof import('../host/framework/connection')>(require.resolve('../host/framework/connection'));
+		await assert.rejects(connectFramework({
 			home: 'isolated', program: 'selected', startupObserverProgram: 'bundled', build, log: () => {}
 		}), (error: unknown) => error === failure);
 	});
@@ -258,9 +258,9 @@ suite('Framework connection (ARCHITECTURE-1.4)', () => {
 					close() { this.active = false; }
 				},
 			};
-			const { connectOrchestrator } = load<typeof import('../host/framework/connection')>(require.resolve('../host/framework/connection'));
+			const { connectFramework } = load<typeof import('../host/framework/connection')>(require.resolve('../host/framework/connection'));
 			try {
-				const connection = connectOrchestrator({
+				const connection = connectFramework({
 					home: 'isolated', program: 'selected', startupObserverProgram: 'bundled', build, log: () => {}
 				});
 				if (elapsed < 1_000) {
@@ -297,8 +297,8 @@ suite('Framework connection (ARCHITECTURE-1.4)', () => {
 				close() { this.active = false; }
 			}
 		};
-		const { connectOrchestrator } = load<typeof import('../host/framework/connection')>(require.resolve('../host/framework/connection'));
-		const connected = await connectOrchestrator({
+		const { connectFramework } = load<typeof import('../host/framework/connection')>(require.resolve('../host/framework/connection'));
+		const connected = await connectFramework({
 			home: 'isolated', program: 'old-selected', startupObserverProgram: 'bundled', build, log: () => {}
 		});
 		try { assert.ok(observed); } finally { connected.dispose(); }
@@ -412,7 +412,7 @@ suite('Framework connection (ARCHITECTURE-1.4)', () => {
 				settingsPath = 'relative/facade.json';
 				await edit();
 				assert.strictEqual(opened.length, 2);
-				assert.deepStrictEqual(errors, ['The Orchestrator did not return an absolute path to facade.json.']);
+				assert.deepStrictEqual(errors, ['Facade Framework did not return an absolute path to facade.json.']);
 			} finally {
 				registration.dispose();
 				link.dispose();

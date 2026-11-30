@@ -599,7 +599,7 @@ fn a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal() {
 }
 
 /// A CLI stopped with SIGSTOP has not ended: it stays running, and once continued, a stop ends it
-/// as Facade's stop.
+/// as Facade Framework's stop.
 #[cfg(unix)]
 #[test]
 fn a_stopped_cli_is_still_running_and_a_stop_ends_it() {

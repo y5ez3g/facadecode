@@ -391,7 +391,7 @@ struct Actor {
     /// Bytes reserved for the first prompt while later messages wait behind it.
     start_prompt_bytes: Option<usize>,
     prompt_ready: Option<oneshot::Sender<()>>,
-    /// A newer Facade takes over: no reading, no typing.
+    /// A newer Facade Framework takes over: no reading, no typing.
     quiet: bool,
     quieting: Option<oneshot::Sender<()>>,
     settling: Option<oneshot::Sender<()>>,
@@ -3199,7 +3199,7 @@ impl Actor {
         self.state_changed = true;
     }
 
-    /// The person or Facade answers a question of the CLI's own before a new session's
+    /// The person or Facade Framework answers a question of the CLI's own before a new session's
     /// conversation begins: the rows the question pushed off the top of the screen go, as the CLI
     /// cannot erase them when it redraws. More than a screenful can be a conversation that the CLI
     /// goes on with.

@@ -496,7 +496,7 @@ fn bootstrap_ssh(
             return match bootstrap {
                 Bootstrap::Admin(_) => Err(HelperUnavailable(destination).into()),
                 _ => Err(anyhow::anyhow!(
-                    "The installed Facade on {destination} cannot open this verified connection. Update Facade there and try again."
+                    "The installed Facade Framework on {destination} cannot open this verified connection. Update Facade Framework there and try again."
                 )),
             };
         }
@@ -504,7 +504,7 @@ fn bootstrap_ssh(
             session.finish(true)?;
             let destination = display_name(destination);
             anyhow::bail!(
-                "Facade on {destination} is newer than local build {build}. Upgrade local Facade and retry."
+                "Facade Framework on {destination} is newer than local build {build}. Upgrade local Facade Framework and retry."
             );
         }
     };
@@ -548,13 +548,13 @@ fn bootstrap_ssh(
     if action == BootstrapAction::Install {
         let command = ssh::remote_install_command(shell.system(), build, &home)?;
         Err(anyhow::anyhow!(
-            "Could not install Facade {build} on {destination}.\n{reason}\n\
-             To install Facade {build} manually on {destination}, run:\n{command}\n\
+            "Could not install Facade Framework {build} on {destination}.\n{reason}\n\
+             To install Facade Framework {build} manually on {destination}, run:\n{command}\n\
              For offline installation, use the matching release archive and SHA256SUMS with the installer's package option."
         ))
     } else {
         Err(anyhow::anyhow!(
-            "Could not start Facade on {destination}: {reason}"
+            "Could not start Facade Framework on {destination}: {reason}"
         ))
     }
 }
@@ -891,7 +891,7 @@ fn relay_machine(
         if let Some(expected) = &expected_machine_id {
             anyhow::ensure!(
                 authorized.expected_machine_id.as_ref() == Some(expected),
-                "the Orchestrator did not confirm the expected machine ID"
+                "Facade did not confirm the expected machine ID"
             );
         }
         let MachineTransport::Ssh(transport) = authorized.transport else {
@@ -1069,7 +1069,7 @@ impl std::fmt::Display for HelperUnavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{} does not support SSH administration. Update Facade on {} and try again.",
+            "{} does not support SSH administration. Update Facade Framework on {} and try again.",
             self.0, self.0
         )
     }

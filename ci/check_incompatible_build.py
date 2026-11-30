@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay a refused Framework takeover with digest-pinned Linux x64 QA builds."""
+"""Replay a refused Facade Framework takeover with digest-pinned Linux x64 QA builds."""
 
 import argparse
 from contextlib import closing
@@ -23,7 +23,7 @@ from check_native_install import ASSET, PROGRAMS, install_tree, installer_args, 
 from check_real_ssh_route import SSHD, machine, ssh_configs
 from evidence import digest, run_identity
 from native_framework import (
-    ROOT, SYSTEM_PATH, clean_native_scope, hash_file, interrupted, process_identity, query,
+    ROOT, SYSTEM_PATH, build_order, clean_native_scope, hash_file, interrupted, process_identity, query,
     source_identity, verify_native_cleanup, wait_for, write_receipt,
 )
 
@@ -232,7 +232,9 @@ def exercise(scope, output_dir, fake, sockets, processes, receipt):
     receipt["before"] = before
 
     def confirm_refusal(result):
-        assert f"could not upgrade Orchestrator {lower_build} to {higher_build}" in result.stderr, result
+        builds = f"{lower_build} to {higher_build}:"
+        assert any(f"could not upgrade {product} {builds}" in result.stderr
+                   for product in ("Facade Code Framework", "Orchestrator")), result
         assert (f"{higher_build} supports keeper API versions [2], and the running keeper negotiated version 1"
                 in result.stderr
                 and f"Stop the running agents {address} and try again" in result.stderr), result
@@ -299,8 +301,8 @@ def main():
         source = source_identity(run_identity(args.run_id, {}))
         lower = verified_archive(args.lower_archive, args.lower_manifest, args.fake_executable)
         higher = verified_archive(args.higher_archive, args.higher_manifest, args.fake_executable)
-        if tuple(map(int, higher["version"].split("."))) <= tuple(map(int, lower["version"].split("."))):
-            raise AcceptanceError("the incompatible fixture requires a higher numeric build")
+        if build_order(higher["build"]) <= build_order(lower["build"]):
+            raise AcceptanceError("the incompatible fixture requires a higher-ranked build")
         abi_digest = hash_file(ABI_PATCH)
         fake_digest = hash_file(args.fake_executable)
         installer_digest = hash_file(INSTALLER)

@@ -51,6 +51,9 @@ function github(args) {
 		case 'create': {
 			assert.ok(!current.created && parameters.includes('--verify-tag'));
 			assert.ok(parameters.includes('--draft') && parameters.includes('--prerelease'));
+			const [product, version] = tag.split('/');
+			const label = product === 'framework' ? 'Framework' : 'Extension';
+			assert.equal(parameters[parameters.indexOf('--title') + 1], `Facade ${label} ${version}`);
 			const firstFile = parameters.indexOf('--latest=false');
 			assert.ok(firstFile > 0);
 			fs.mkdirSync(release);
@@ -94,6 +97,35 @@ let stableMarkerReads = 0;
 async function request(url, options = {}) {
 	const { hostname, pathname } = new URL(url);
 	const fault = process.env.FACADE_RELEASE_TEST_FAULT;
+	if (fault === 'stores-matching') {
+		const version = tag.split('/')[1];
+		const fileUrl = file => 'https://store-fixture.invalid/' + file;
+		const extensions = ['facadecode-window', 'facadecode'].map(extensionName => ({
+			extensionName,
+			versions: fs.readdirSync(release).flatMap(file => {
+				if (!file.startsWith(extensionName + '-') || !file.endsWith(`-${version}.vsix`)) return [];
+				const targetPlatform = extensionName === 'facadecode-window' ? 'universal'
+					: file.slice('facadecode-'.length, -(`-${version}.vsix`.length));
+				if (extensionName === 'facadecode' && targetPlatform === 'window') return [];
+				return [{ version, targetPlatform,
+					files: [{ assetType: 'Microsoft.VisualStudio.Services.VSIXPackage', source: fileUrl(file) }] }];
+			}),
+		}));
+		if (hostname === 'marketplace.visualstudio.com') {
+			assert.equal(options.method, 'POST');
+			return Response.json({ results: [{ extensions }] });
+		}
+		if (hostname === 'open-vsx.org') {
+			const [component, targetOrVersion, platformVersion] = pathname.slice('/api/facade/'.length).split('/');
+			assert.equal(platformVersion ?? targetOrVersion, version);
+			const target = platformVersion ? '-' + targetOrVersion : '';
+			return Response.json({ files: { download: fileUrl(`${component}${target}-${version}.vsix`) } });
+		}
+		if (hostname === 'store-fixture.invalid') {
+			assert.match(pathname, /^\/facadecode-[a-z0-9.-]+\.vsix$/);
+			return new Response(fs.readFileSync(path.join(release, pathname.slice(1))));
+		}
+	}
 	if (fault === 'marketplace-wrong-bytes' || fault === 'open-vsx-wrong-bytes') {
 		const version = tag.slice('extension/'.length);
 		const download = 'https://store-fixture.invalid/changed.vsix';

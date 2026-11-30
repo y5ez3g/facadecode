@@ -977,7 +977,7 @@ pub(crate) fn sleeping_text(
     machine: &str,
 ) -> String {
     let headline = format!(
-        "Facade {version} is not running on {}.",
+        "Facade Framework {version} is not running on {}.",
         single_line(machine)
     );
     service_text(
@@ -1030,7 +1030,10 @@ pub(crate) fn status_text(
         fallback = default_local_name();
         &fallback
     };
-    let headline = format!("Facade {version} is running on {}.", single_line(name));
+    let headline = format!(
+        "Facade Framework {version} is running on {}.",
+        single_line(name)
+    );
     let names = std::iter::once(name.as_str())
         .chain(connected_machines(status, local_id).map(|machine| machine.name.as_str()));
     let machines: Vec<(String, String)> = names

@@ -154,7 +154,7 @@ pub struct WindowDeliveryFailure {
     pub reason: String,
 }
 
-/// The sender of Facade's own results.
+/// The sender of Facade Framework's own results.
 pub const FACADE: &str = "facade";
 
 pub const COMMAND_LINE_LABEL: &str = "command line";
@@ -176,7 +176,7 @@ pub struct Message {
     /// The full reference for a window notification to the person or a remote send receipt.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_ref: Option<MessageRef>,
-    /// The sender: an agent ID, `human` for the person, or `facade` for a result: Facade's own
+    /// The sender: an agent ID, `human` for the person, or `facade` for a result: Facade Framework's own
     /// words on what became of a start, not an agent's.
     pub from: String,
     /// The sender's machine, when different from the one that stored the message.
@@ -209,7 +209,7 @@ pub struct Message {
     /// A result's facts, which its text words. Omitted for any other message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<StartOutcome>,
-    /// When Facade received it, in UTC ISO 8601 format with milliseconds.
+    /// When Facade Framework received it, in UTC ISO 8601 format with milliseconds.
     pub at: String,
     pub delivery: Delivery,
 }
@@ -229,7 +229,7 @@ pub struct PromptOutcome {
     pub delivery: Delivery,
 }
 
-/// A start result's words, as Facade's editor extension words them: the agent started, whether its
+/// A start result's words, as Facade Framework's editor extension words them: the agent started, whether its
 /// tools are there, and what became of its prompt, with what of it reached the terminal and, where
 /// it was not delivered, why.
 pub fn start_result_text(outcome: &StartOutcome) -> String {
@@ -565,7 +565,7 @@ pub enum DeliveryFailure {
     /// A question or menu appeared after delivery input reached the terminal and before the
     /// CLI showed that it took the message.
     InteractionAfterWrite,
-    /// The recipient's CLI has no rule to read its input by, so Facade types no message into it.
+    /// The recipient's CLI has no rule to read its input by, so Facade Framework types no message into it.
     Unsupported,
     /// A reason this build does not recognize.
     #[serde(other)]

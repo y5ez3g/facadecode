@@ -15,11 +15,11 @@ const SCENARIO = 'a_remote_worktree_is_shared_by_the_shell_and_editor';
 const EDITOR_EVIDENCE = 'remote editor evidence ';
 const EDITOR_STAGE = path.resolve(__dirname, '../../..', 'extension-it');
 
-/** Run the Framework fixture, which keeps its SSH route and Shell Attach clients alive while the editor opens. */
+/** Run the Facade Framework fixture, which keeps its SSH route and Shell Attach clients alive while the editor opens. */
 export function runRemoteWorktree(home: string, executable: string): 'framework' {
 	assert.deepStrictEqual([process.platform, process.arch], ['linux', 'x64']);
 	const framework = path.resolve(__dirname, '../../../../..', 'framework');
-	// Cargo adds the package version to the source stamp.
+	// The Rust build adds its version and Framework marker to the raw source stamp.
 	const [, stamp] = fs.readFileSync(path.join(EDITOR_STAGE, 'bin', 'VERSION'), 'utf8').trim().split('+', 2);
 	assert.ok(stamp, 'The editor stage records its source build.');
 	const gitConfig = path.join(home, 'gitconfig');
@@ -34,7 +34,7 @@ export function runRemoteWorktree(home: string, executable: string): 'framework'
 			HOME: home, CARGO_HOME: process.env.CARGO_HOME ?? path.join(os.homedir(), '.cargo'),
 			RUSTUP_HOME: process.env.RUSTUP_HOME ?? path.join(os.homedir(), '.rustup'),
 			GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: gitConfig, CARGO_INCREMENTAL: '0',
-			FACADE_BUILD: stamp,
+			FACADE_BUILD: stamp.replace(/^framework\./u, ''),
 			FACADE_TEST_REMOTE_WORKTREE_NODE: process.execPath, FACADE_TEST_REMOTE_WORKTREE_BRIDGE: __filename,
 			VSCODE_EXECUTABLE: executable,
 		}
@@ -49,14 +49,14 @@ export function runRemoteWorktree(home: string, executable: string): 'framework'
 	assert.strictEqual(summaries.length, 1);
 	assert.match(summaries[0], /^test result: ok\. 1 passed; 0 failed; 0 ignored;/u);
 	const observations = lines.filter(line => line.startsWith(EDITOR_EVIDENCE));
-	assert.strictEqual(observations.length, 1, 'one real editor observed the Framework fixture');
+	assert.strictEqual(observations.length, 1, 'one real editor observed the Facade Framework fixture');
 	const observed = JSON.parse(observations[0].slice(EDITOR_EVIDENCE.length)) as { implementation: 'framework'; viewers: number[] };
 	assert.strictEqual(observed.implementation, 'framework');
 	assert.deepStrictEqual(observed.viewers, [2, 3, 2]);
 	return observed.implementation;
 }
 
-/** Called inside the Framework fixture's own home and display. The remote agent remains owned by that fixture. */
+/** Called inside the Facade Framework fixture's own home and display. The remote agent remains owned by that fixture. */
 async function observeWorktree(args: readonly string[]): Promise<void> {
 	assert.strictEqual(args.length, 6);
 	const [folder, home, origin, address, expectedJson, marker] = args;

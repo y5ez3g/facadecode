@@ -50,7 +50,7 @@ fn hello_selects_api_version_and_advertises_the_session_catalog() {
         let result = &welcome["result"];
         assert_eq!(welcome["id"], 1, "{welcome}");
         assert_eq!(result["api_version"], 1, "{welcome}");
-        assert_eq!(result["build"], env!("CARGO_PKG_VERSION"), "{welcome}");
+        assert_eq!(result["build"], facade_base::build_id(), "{welcome}");
         assert_eq!(result["agent_count"], 1, "{welcome}");
         assert!(result["machine_id"].is_string(), "{welcome}");
         assert!(

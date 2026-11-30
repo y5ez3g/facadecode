@@ -1,6 +1,6 @@
-//! Why a run is not given Facade's tools: a `facade` server of the person's own in a configuration
-//! its CLI reads, which Facade's would take the place of or stand beside, or, for Muse Code,
-//! anything that has it refuse Facade's server. Facade changes none of these files.
+//! Why a run is not given Facade Framework's tools: a `facade` server of the person's own in a configuration
+//! its CLI reads, which Facade Framework's would take the place of or stand beside, or, for Muse Code,
+//! anything that has it refuse Facade Framework's server. Facade Framework changes none of these files.
 
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
@@ -19,10 +19,10 @@ use crate::formats::parse_jsonc;
 /// What every refusal of a server of the person's own ends with.
 const LEFT_AS_IT_IS: &str = "Facade leaves it as it is, and the run has no Facade tools";
 
-/// Why a run of `cli` in `cwd`, with the CLI's own `environment`, is not given Facade's tools: a
+/// Why a run of `cli` in `cwd`, with the CLI's own `environment`, is not given Facade Framework's tools: a
 /// `facade` server of the person's own that `cli` reads. None where there is none. Muse Code's
 /// refusals are checked by [`muse_config`]. Antigravity has no such check: it names a plugin's
-/// server after the plugin, so Facade's is `facade_facade`, and neither it nor a `facade` server
+/// server after the plugin, so Facade Framework's is `facade_facade`, and neither it nor a `facade` server
 /// of the person's own takes the other's place.
 pub(super) fn persons_server(
     cli: &str,
@@ -130,8 +130,8 @@ fn opencode_server(config: &Value) -> Option<&Value> {
 }
 
 /// An extension Pi loads that registers a `facade` server: Pi does not start at all beside a second
-/// registration of the name, so Facade starts it without its own. The guest extension `facade
-/// integration add pi` writes is not one: it registers Facade's server only where Facade did not
+/// registration of the name, so Facade Framework starts it without its own. The guest extension `facade
+/// integration add pi` writes is not one: it registers Facade Framework's server only where Facade Framework did not
 /// start Pi. Pi loads extensions from `.pi/extensions` of the folder it starts in and from
 /// `extensions` of its agent folder, `$PI_CODING_AGENT_DIR` or `.pi/agent` in the home folder.
 fn pi_registration(cwd: &Path, environment: &BTreeMap<String, String>) -> Option<String> {
@@ -275,7 +275,7 @@ pub(super) struct MuseConfig {
     pub(super) settings: Option<Value>,
 }
 
-/// The configuration that supplies the effective Facade server.
+/// The configuration that supplies the effective Facade Framework server.
 pub(super) fn muse_config(
     cwd: &Path,
     environment: &BTreeMap<String, String>,

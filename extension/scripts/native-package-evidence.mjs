@@ -7,16 +7,18 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { frameworkArchive, frameworkPrograms } from '../../framework/scripts/package-framework.mjs';
-import { FRAMEWORK_BUILD_FILE, parseFrameworkBuild, sourceBuild } from './framework.mjs';
+import { FRAMEWORK, FRAMEWORK_BUILD_FILE, declaredFrameworkVersion, parseFrameworkBuild, sourceBuild, workspaceVersion } from './framework.mjs';
 import { filesOfZip, packageTarget } from './native.mjs';
-import { fileFor, parseChecksums, sha256, targetsFor, verifyVsix } from './release-assets.mjs';
+import { fileFor, nativeTargets, parseChecksums, sha256, targetsFor, verifyVsix } from './release-assets.mjs';
 import { verifyTimestampedSignatures } from './sign.mjs';
+import { verifyMacBinaries, verifyMacSigningRecord } from './sign-macos.mjs';
 
 export const evidenceFile = 'native-package-evidence.json';
 
-function platforms(version) {
+function platforms(product, version) {
+	assert.ok(product === 'extension' || product === 'framework', 'Unknown release product ' + product);
 	assert.ok(/^\d+\.\d+\.\d+$/u.test(version ?? ''), 'Supply a candidate version as major.minor.patch.');
-	return targetsFor(version).filter(target => target !== 'universal');
+	return product === 'framework' ? nativeTargets : targetsFor(version).filter(target => target !== 'universal');
 }
 
 export function validateSource({ revision, tree, run, attempt }) {
@@ -42,36 +44,48 @@ function requireFiles(directory, subdirectory, names) {
 }
 
 export function verifyArchivePrograms(archive, vsix, target, build) {
-	const editor = new Map(filesOfZip(vsix).map(file => [file.name, file.bytes]));
+	const editor = vsix && new Map(filesOfZip(vsix).map(file => [file.name, file.bytes]));
 	const windows = target.startsWith('win32-');
 	const zip = windows ? new Map(filesOfZip(archive).map(file => [file.name, file.bytes])) : null;
 	const member = name => zip ? zip.get(name)
 		: execFileSync('tar', ['-xOf', archive, name], { maxBuffer: 64 * 1024 * 1024 });
 	const programs = frameworkPrograms(target).map(name => {
-		const bytes = editor.get('extension/bin/' + name);
-		assert.ok(bytes?.length && member(name)?.equals(bytes), name + ' differs from the paired VSIX');
+		const bytes = member(name);
+		assert.ok(bytes?.length, 'Framework archive is missing ' + name);
+		if (editor) assert.ok(editor.get('extension/bin/' + name)?.equals(bytes), name + ' differs from the paired VSIX');
 		return [name, bytes];
 	});
 	const marker = member(FRAMEWORK_BUILD_FILE);
 	// Earlier release candidates recorded a numeric archive version before VSIXs carried BUILD.
-	if (build === undefined || parseFrameworkBuild(build)?.revision) {
-		assert.ok(marker && editor.get('extension/bin/' + FRAMEWORK_BUILD_FILE)?.equals(marker), 'Framework archive BUILD differs from the paired VSIX');
+	if (editor && (build === undefined || parseFrameworkBuild(build)?.revision)) {
+		assert.ok(marker && editor.get('extension/bin/' + FRAMEWORK_BUILD_FILE)?.equals(marker), 'Facade Framework archive BUILD differs from the paired VSIX');
 	}
 	const text = marker?.toString('utf8');
-	if (build !== undefined) assert.equal(text, build + '\n', 'Framework archive names a different BUILD');
+	if (build !== undefined) assert.equal(text, build + '\n', 'Facade Framework archive names a different BUILD');
 	return { programs, marker: text };
 }
 
-function verifyPackagedSignatures(programs) {
+/** Check the released VSIX's companion BUILD and give its programs for signature evidence. */
+export function verifyVsixPrograms(vsix, target, build) {
+	const files = new Map(filesOfZip(vsix).map(file => [file.name, file.bytes]));
+	assert.equal(files.get('extension/bin/' + FRAMEWORK_BUILD_FILE)?.toString('utf8'), build + '\n', 'VSIX names a different BUILD');
+	return frameworkPrograms(target).map(name => {
+		const bytes = files.get('extension/bin/' + name);
+		assert.ok(bytes?.length, 'VSIX is missing ' + name);
+		return [name, bytes];
+	});
+}
+
+function verifyPackagedSignatures(programs, verify) {
 	const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'facade-signature-check-'));
 	try {
 		const files = programs.map(([name, bytes]) => {
 			const file = path.join(stage, name);
 			fs.mkdirSync(path.dirname(file), { recursive: true });
-			fs.writeFileSync(file, bytes);
+			fs.writeFileSync(file, bytes, { mode: 0o755 });
 			return file;
 		});
-		verifyTimestampedSignatures(files);
+		verify(files);
 	} finally {
 		fs.rmSync(stage, { recursive: true, force: true });
 	}
@@ -84,9 +98,11 @@ export function signingRecord(programs) {
 	};
 }
 
-export function captureNativePackage(directory, target, version, source, { signing, verifySignatures = false } = {}) {
+export function captureNativePackage(directory, target, version, source, {
+	product = 'extension', frameworkVersion, signing, macSigning, verifySignatures = false, verifyMacSignatures = false,
+} = {}) {
 	validateSource(source);
-	assert.ok(platforms(version).includes(target), 'Unexpected package target ' + target);
+	assert.ok(platforms(product, version).includes(target), 'Unexpected package target ' + target);
 	const vsixName = fileFor(version, target);
 	const componentName = fileFor(version, 'universal');
 	const vsix = 'vsix/' + vsixName;
@@ -94,47 +110,66 @@ export function captureNativePackage(directory, target, version, source, { signi
 	const archiveName = frameworkArchive(target);
 	const archive = 'framework/' + archiveName;
 	const manifest = 'framework/SHA256SUMS';
-	requireFiles(directory, 'vsix', [vsixName, componentName]);
+	const editor = product === 'extension';
+	if (editor) {
+		requireFiles(directory, 'vsix', [vsixName, componentName]);
+		verifyVsix(version, target, path.join(directory, vsix), frameworkVersion);
+		verifyVsix(version, 'universal', path.join(directory, component));
+	}
 	requireFiles(directory, 'framework', [archiveName, 'SHA256SUMS']);
 	const checksumBytes = fileBytes(directory, manifest);
-	const files = Object.fromEntries([vsix, component, archive, manifest].map(file => {
+	const names = editor ? [vsix, component, archive, manifest] : [archive, manifest];
+	const files = Object.fromEntries(names.map(file => {
 		const bytes = file === manifest ? checksumBytes : fileBytes(directory, file);
 		return [file, { size: bytes.length, sha256: sha256(bytes) }];
 	}));
-	verifyVsix(version, target, path.join(directory, vsix));
-	verifyVsix(version, 'universal', path.join(directory, component));
 	const checksums = parseChecksums(checksumBytes.toString('utf8'));
 	assert.deepStrictEqual([...checksums], [[archiveName, files[archive].sha256]],
 		archiveName + ' differs from its candidate SHA256SUMS');
-	const { programs, marker } = verifyArchivePrograms(path.resolve(directory, archive), path.join(directory, vsix), target);
+	const { programs, marker } = verifyArchivePrograms(path.resolve(directory, archive), editor ? path.join(directory, vsix) : undefined, target);
 	const build = marker?.trimEnd();
 	const parsed = parseFrameworkBuild(build);
-	assert.equal(parsed?.version, version, 'VSIX BUILD differs from the release version');
-	assert.equal(parsed?.revision, source.revision, 'VSIX BUILD differs from the source revision');
-	assert.equal(marker, build + '\n', 'Invalid VSIX BUILD marker');
+	const label = editor ? 'VSIX' : 'Framework archive';
+	assert.equal(parsed?.version, frameworkVersion ?? version, label + ' BUILD differs from the Framework version');
+	assert.ok(parsed.time, label + ' has no dated BUILD');
+	if (!editor || frameworkVersion !== undefined) assert.ok(parsed.framework, label + ' BUILD has no Framework release marker');
+	assert.equal(parsed?.revision, source.revision, label + ' BUILD differs from the source revision');
+	assert.equal(marker, build + '\n', 'Invalid ' + label + ' BUILD marker');
 	const record = { target, version, build, source, files };
 	if (verifySignatures || signing !== undefined) {
 		assert.ok(target.startsWith('win32-'), 'Unexpected Windows signing evidence for ' + target);
 		record.signing = signingRecord(programs);
 		if (verifySignatures) {
 			packageTarget(target);
-			verifyPackagedSignatures(programs);
+			verifyPackagedSignatures(programs, verifyTimestampedSignatures);
 		} else {
 			assert.deepStrictEqual(signing, record.signing, target + ' signing evidence differs from the packaged programs');
+		}
+	}
+	if (macSigning !== undefined || verifyMacSignatures) {
+		assert.ok(target.startsWith('darwin-'), 'Unexpected macOS signing evidence for ' + target);
+		record.macSigning = verifyMacSigningRecord(macSigning, programs);
+		if (verifyMacSignatures) {
+			packageTarget(target);
+			verifyPackagedSignatures(programs, verifyMacBinaries);
 		}
 	}
 	return record;
 }
 
-export function verifyNativePackages(directory, version, source, { requireSigning = false, evidenceDigests } = {}) {
+export function verifyNativePackages(directory, version, source, {
+	product = 'extension', frameworkVersion, requireSigning = false, requireMacSigning = requireSigning, evidenceDigests,
+} = {}) {
 	validateSource(source);
-	const expected = platforms(version).map(target => 'extension-' + target);
+	const targets = platforms(product, version);
+	const prefix = product + '-';
+	const expected = targets.map(target => prefix + target);
 	const present = fs.readdirSync(directory, { withFileTypes: true })
-		.filter(entry => entry.isDirectory() && entry.name.startsWith('extension-')).map(entry => entry.name);
+		.filter(entry => entry.isDirectory() && /^(extension|framework)-/.test(entry.name)).map(entry => entry.name);
 	assert.deepStrictEqual(present.sort(), [...expected].sort(), 'Missing or unexpected native package targets');
-	return platforms(version).map(target => {
-		const folder = 'extension-' + target;
-		requireFiles(directory, folder, ['framework', evidenceFile, 'vsix']);
+	return targets.map(target => {
+		const folder = prefix + target;
+		requireFiles(directory, folder, product === 'extension' ? ['framework', evidenceFile, 'vsix'] : ['framework', evidenceFile]);
 		const root = path.join(directory, folder);
 		const bytes = fileBytes(root, evidenceFile);
 		if (evidenceDigests) {
@@ -145,7 +180,12 @@ export function verifyNativePackages(directory, version, source, { requireSignin
 		if (requireSigning && target.startsWith('win32-')) {
 			assert.ok(record.signing, target + ' is missing trusted signing evidence');
 		}
-		const current = captureNativePackage(root, target, version, source, { signing: record.signing });
+		if (requireMacSigning && target.startsWith('darwin-')) {
+			assert.ok(record.macSigning, target + ' is missing macOS signature and notarization evidence');
+		}
+		const current = captureNativePackage(root, target, version, source, {
+			product, frameworkVersion, signing: record.signing, macSigning: record.macSigning,
+		});
 		assert.deepStrictEqual(record, current, target + ' package bytes differ from the tested files');
 		return current;
 	});
@@ -158,26 +198,35 @@ function head(ref) {
 function main(args) {
 	const { values, positionals } = parseArgs({
 		args, allowPositionals: true, options: {
-			target: { type: 'string' }, version: { type: 'string' }, revision: { type: 'string' },
+			target: { type: 'string' }, product: { type: 'string', default: 'extension' }, version: { type: 'string' }, revision: { type: 'string' },
 			tree: { type: 'string' }, run: { type: 'string' }, attempt: { type: 'string' },
 			sign: { type: 'boolean' },
+			'mac-signing': { type: 'string' },
 		}
 	});
 	const [mode, directory] = positionals;
 	assert.equal(positionals.length, 2, 'Supply a stamp or verify command and the artifact directory.');
+	const { product } = values;
+	assert.ok(product === 'extension' || product === 'framework', 'Unknown release product ' + product);
+	const manifest = product === 'extension' ? JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')) : undefined;
+	const frameworkVersion = manifest && declaredFrameworkVersion(manifest);
 	if (mode === 'stamp') {
-		const version = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+		const version = manifest?.version ?? workspaceVersion(fs.readFileSync(path.join(FRAMEWORK, 'Cargo.toml'), 'utf8'));
 		const source = { revision: head('HEAD'), tree: head('HEAD^{tree}'),
 			run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT };
-		const record = captureNativePackage(directory, values.target, version, source, { verifySignatures: values.sign });
-		assert.equal(record.build, sourceBuild(version), 'Native package BUILD differs from its source commit');
+		const macReceipt = values['mac-signing'];
+		const macSigning = macReceipt === undefined ? undefined : JSON.parse(fs.readFileSync(macReceipt, 'utf8'));
+		const record = captureNativePackage(directory, values.target, version, source, {
+			product, frameworkVersion, verifySignatures: values.sign, macSigning, verifyMacSignatures: macReceipt !== undefined,
+		});
+		assert.equal(record.build, sourceBuild(frameworkVersion ?? version), 'Native package BUILD differs from its source commit');
 		fs.writeFileSync(path.join(directory, evidenceFile), JSON.stringify(record, null, 2) + '\n');
 		console.log('Recorded native package evidence for ' + values.target + ' on ' + source.tree);
 		return;
 	}
 	assert.equal(mode, 'verify', 'Supply a stamp or verify command.');
 	const { revision, tree, run, attempt } = values;
-	const packages = verifyNativePackages(directory, values.version, { revision, tree, run, attempt }, { requireSigning: values.sign });
+	const packages = verifyNativePackages(directory, values.version, { revision, tree, run, attempt }, { product, frameworkVersion, requireSigning: values.sign });
 	console.log(packages.length + ' native package sets match candidate tree ' + tree + ' and GitHub attempt ' + run + '/' + attempt);
 }
 

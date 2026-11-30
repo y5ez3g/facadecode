@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rehearse a live upgrade between digest-pinned Linux x64 Framework archives."""
+"""Rehearse a live upgrade between digest-pinned Linux x64 Facade Framework archives."""
 
 import argparse
 from hashlib import sha256
@@ -23,7 +23,7 @@ from check_native_install import (
 from check_prior_build import binary_hashes
 from evidence import digest, run_identity
 from native_framework import (
-    ROOT, SYSTEM_PATH, clean_native_scope, hash_file, interrupted, process_identity, query,
+    ROOT, SYSTEM_PATH, build_order, clean_native_scope, hash_file, interrupted, process_identity, query,
     source_identity, verify_native_cleanup, wait_for, write_receipt,
 )
 
@@ -187,7 +187,7 @@ def exercise(scope, sockets, receipt, fake):
     original_keys = keys.read_bytes()
     assert original_keys.count(ORIGINAL.encode()) == 1, original_keys
 
-    # The CLI's hook reports the selected session at launch. Facade publishes it after
+    # The CLI's hook reports the selected session at launch. Facade Framework publishes it after
     # the CLI writes its transcript, which the first submitted message creates.
     wait_for('the original saved session', lambda: inspect(target).get('session') == SESSION)
     before = receipt['before'] = observe('prior', target)
@@ -259,8 +259,8 @@ def main():
                                  args.prior_sha256, validate_inputs(args.prior_archive, args.prior_checksums, fake, local=True))
         candidate = package_identity('candidate', args.candidate_archive.absolute(), args.candidate_checksums.absolute(),
                                      args.candidate_sha256, archive_metadata(args.candidate_archive, args.candidate_checksums, local=True))
-        if tuple(map(int, candidate['version'].split('.'))) <= tuple(map(int, prior['version'].split('.'))):
-            raise AcceptanceError('live upgrade requires a candidate with a higher numeric version than the prior archive')
+        if build_order(candidate['build']) <= build_order(prior['build']):
+            raise AcceptanceError('live upgrade requires a build that ranks after the prior archive')
         receipt = {'source': source, 'mode': 'local-qa', 'target': 'linux-x64', 'prior': prior, 'candidate': candidate,
                    'installer_sha256': hash_file(INSTALLER), 'harness_sha256': hash_file(Path(__file__)),
                    'fake_sha256': hash_file(fake), 'commands': []}
