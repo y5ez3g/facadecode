@@ -157,9 +157,6 @@ pub(crate) enum Command {
     // Help and version are dispatch results, without subcommands of their own.
     #[command(skip)]
     Help(&'static Page),
-    /// A command that needs arguments, run without any: its help on stderr, as a usage error.
-    #[command(skip)]
-    UsageHelp(&'static Page),
     #[command(skip)]
     PrintVersion,
     #[command(hide = true)]
@@ -284,6 +281,9 @@ pub(crate) struct ServeArgs {
 #[derive(Debug)]
 pub(crate) enum ParseError {
     Usage(String),
+    /// A command that needs arguments, run without any: the path of the help page it shows on
+    /// stderr, as a usage error.
+    UsageHelp(&'static str),
     Internal(clap::Error),
 }
 
@@ -410,7 +410,7 @@ fn selected(command: Command) -> Result<Arguments, ParseError> {
 /// A command that needs arguments, run without any, shows its page as a usage error.
 fn usage_help(words: &[OsString]) -> Result<Arguments, ParseError> {
     match requested_help("", words)?.command {
-        Some(Command::Help(page)) => selected(Command::UsageHelp(page)),
+        Some(Command::Help(page)) => Err(ParseError::UsageHelp(page.path)),
         command => Ok(Arguments { command }),
     }
 }

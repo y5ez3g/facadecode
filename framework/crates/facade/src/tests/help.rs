@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 
-use crate::cli::{Command, parse_from};
+use crate::cli::{Command, ParseError, parse_from};
 use crate::help::{PAGES, Page, page};
 
 const MACHINE: &str = "laptop";
@@ -104,7 +104,7 @@ fn every_page_has_examples_that_parse() {
             assert!(
                 !matches!(
                     parsed.command,
-                    None | Some(Command::Help(_) | Command::UsageHelp(_) | Command::PrintVersion)
+                    None | Some(Command::Help(_) | Command::PrintVersion)
                 ),
                 "{example}: expected a command"
             );
@@ -124,9 +124,9 @@ fn every_way_of_asking_prints_one_page() {
         let args = [&["help"][..], parts.as_slice()].concat();
         assert_eq!(asking_for(&args).render(MACHINE), expected, "{args:?}");
     }
-    let bare = parse_from(&[OsString::from("facade"), OsString::from("stop")]).unwrap();
+    let bare = parse_from(&[OsString::from("facade"), OsString::from("stop")]);
     assert!(
-        matches!(bare.command, Some(Command::UsageHelp(page)) if page.path == "stop"),
+        matches!(bare, Err(ParseError::UsageHelp("stop"))),
         "bare stop is a usage error that shows its page"
     );
     assert_eq!(asking_for(&["machine"]).path, "machine");

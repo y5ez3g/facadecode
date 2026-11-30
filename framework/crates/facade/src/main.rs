@@ -97,6 +97,13 @@ fn main() {
             eprintln!("{message}");
             std::process::exit(2);
         }
+        Err(ParseError::UsageHelp(path)) => {
+            eprint!(
+                "{}",
+                render_help(help::page(path).expect("public help page"))
+            );
+            std::process::exit(2);
+        }
         Err(ParseError::Internal(error)) if error.use_stderr() && is_hook_line() => {
             skip_hook_line(&error);
         }
@@ -501,10 +508,6 @@ fn run(command: Command) -> anyhow::Result<i32> {
         Command::Help(page) => {
             print_help(page);
             Ok(0)
-        }
-        Command::UsageHelp(page) => {
-            eprint!("{}", render_help(page));
-            Ok(2)
         }
         Command::PrintVersion => {
             println_or_end!("facade {}", facade_base::build_id());
