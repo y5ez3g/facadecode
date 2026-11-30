@@ -82,7 +82,9 @@ and session tracking set (2.2, 2.4). Never copy credentials from the client to a
 extension, Claude Code installs that extension and shows a welcome that waits for Enter, past which no message goes.
 Claude Code never runs with `CLAUDE_CODE_DISABLE_TERMINAL_TITLE`, whichever layer sets it: that switch also turns off
 its OSC 7501 reports (2.3), so its run settings clear it as well for the copy its settings files carry.
-An omitted `program` uses the type's command on PATH; `custom` requires one (CONFIGURATION-2.2). A simple name is
+An omitted `program` uses the type's command on PATH; `custom` requires one (CONFIGURATION-2.2). Where PATH has no
+`opencode`, OpenCode is also looked for in `~/.opencode/bin`, where its installer puts it and adds it to PATH only in
+files that a login shell without a terminal may skip. This lookup applies on macOS and Linux only. A simple name is
 searched on that PATH; a relative path is from launch cwd; leading `~` uses that environment's home; an absolute path
 is exact. Empty or whitespace-only is invalid. There is no silent fallback to another CLI.
 Require executable file on POSIX, file plus PATHEXT resolution on Windows. Preserve quoted PATH entries. A Windows

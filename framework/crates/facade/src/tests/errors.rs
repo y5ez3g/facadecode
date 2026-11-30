@@ -8,8 +8,8 @@ use facade_base::api_v1::{ErrorBody, ErrorData};
 use serde_json::{Value, json};
 
 use crate::errors::{
-    AgentCommand, Problem, about_connection, agent_failed, exit_code, send_failed, stop_diagnostic,
-    stop_failed, words,
+    AgentCommand, Problem, about_connection, agent_failed, exit_code, send_failed, start_failed,
+    stop_diagnostic, stop_failed, words,
 };
 
 fn given(text: &str) -> String {
@@ -300,5 +300,37 @@ fn a_name_search_some_machines_did_not_answer_names_them_for_stop() {
     assert_eq!(
         words(&error),
         "error: not every machine answered the search for Pixel"
+    );
+}
+
+/// A machine whose daemon read PATH from the login shell says which file to change, after the
+/// program it could not find; an earlier daemon's words stay as they were.
+#[test]
+fn a_start_s_missing_program_keeps_the_login_shell_s_advice() {
+    let hint = "Facade reads PATH from zsh as a login shell without a terminal, which reads \
+                ~/.zprofile but not ~/.zshrc. Add the CLI's folder to PATH in ~/.zprofile.";
+    let start = |message: &str| {
+        words(&start_failed(
+            "claude",
+            Some("ssh-eu"),
+            None,
+            refused("not_found", message),
+        ))
+    };
+    assert_eq!(
+        start(&format!(
+            "claude was not found on the login shell's PATH in /home/me, and clis.claude does \
+             not name its location. {hint}\nAvailable CLIs: codex."
+        )),
+        format!(
+            "error: Could not start \"claude\" on ssh-eu. claude was not found on PATH. {hint}"
+        )
+    );
+    assert_eq!(
+        start(
+            "claude was not found on the PATH of a terminal in /home/me, and clis.claude does \
+             not name its location\nAvailable CLIs: codex."
+        ),
+        "error: Could not start \"claude\" on ssh-eu. claude was not found on PATH."
     );
 }

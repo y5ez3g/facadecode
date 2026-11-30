@@ -54,8 +54,9 @@ saved before the directory was renamed. While Core has active agents, both launc
 Core and the installer names the agents to finish or stop before rerunning it. When Core is idle,
 the installer checks its service identities, stops the old daemon and lets the old keeper exit.
 It waits up to five seconds to reserve both Core locks, then updates both launchers to a Framework
-build that the old VS Code extension can start. The installer asks the user to update the extension.
-The saved records and programs remain in `core/`.
+build that the old VS Code extension can start, and says nothing about it. When it cannot, it says
+why and that the launchers still start the earlier Facade until its agents end and the installer
+runs again. The saved records and programs remain in `core/`.
 
 **The keeper keeps the CLIs.** The keeper starts and supervises managed CLIs. On macOS and Linux each leads a session
 and process group of its own in a PTY. On Windows each runs in a pseudo console made through ConPTY, in a job of its

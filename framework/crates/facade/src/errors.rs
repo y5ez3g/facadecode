@@ -455,6 +455,16 @@ fn is_worktree_failure(branch: &str, reason: &str, diagnostic: &str) -> bool {
 }
 
 fn start_detail(diagnostic: &str) -> String {
+    // A daemon that read PATH from the login shell says which file to change after the problem.
+    const LOGIN_HINT: &str = ". Facade reads PATH from ";
+    if let Some((problem, hint)) = diagnostic.split_once(LOGIN_HINT) {
+        let problem = problem.replacen(
+            " was not found on the login shell's PATH in ",
+            " was not found on the PATH of a terminal in ",
+            1,
+        );
+        return format!("{} Facade reads PATH from {hint}", start_detail(&problem));
+    }
     if let Some(folder) = diagnostic
         .strip_prefix("the folder ")
         .and_then(|text| text.strip_suffix(" does not exist"))
