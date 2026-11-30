@@ -347,6 +347,9 @@ mod tests {
         let (own, saved) = logins();
         assert_ne!(saved, own);
         assert_eq!(ssh::own_login_args(&saved), own);
+        let returning = ssh::trusted_login_args(&own, None).unwrap();
+        assert_ne!(returning, own);
+        assert_eq!(ssh::own_login_args(&returning), own, "a saved return login");
         assert_eq!(ssh::own_login_args(&own), own, "other arguments stay");
     }
 

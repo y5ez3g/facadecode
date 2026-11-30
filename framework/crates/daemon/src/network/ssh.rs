@@ -400,7 +400,7 @@ fn ssh_failure(
         if let Some(home) = &config.remote_home {
             command.extend(["--home".to_owned(), home.clone()]);
         }
-        command.extend(ssh.argv.iter().cloned());
+        command.extend(facade_base::ssh::own_login_args(&ssh.argv).iter().cloned());
         let interaction = SshInteraction {
             message: diagnostics.stderr,
             command,
