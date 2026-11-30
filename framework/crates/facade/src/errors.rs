@@ -818,8 +818,15 @@ pub(crate) fn send_failed(
                     Some(DeliveredVia::TypedIntoInput | DeliveredVia::ReadByRecipient)
                 ))
         {
-            let machine =
-                machine_part(&original.machine_id).unwrap_or_else(|| original.machine_id.clone());
+            // A machine reached through another one can leave the table once the route idles;
+            // the machine the person wrote then names it.
+            let machine = machine_part(&original.machine_id)
+                .or_else(|| {
+                    input
+                        .rsplit_once('@')
+                        .map(|(_, machine)| single_line(machine))
+                })
+                .unwrap_or_else(|| original.machine_id.clone());
             let id = format_message_address(&original.message_id, &machine);
             let message = if reason == "reply_timeout" {
                 format!("No reply to {id} within {timeout} seconds. The message was delivered.")

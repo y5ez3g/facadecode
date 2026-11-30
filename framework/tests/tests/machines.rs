@@ -5470,4 +5470,12 @@ fn a_failed_first_hop_names_the_machine_and_the_machine_in_between() {
         "{}",
         origin.daemon_log()
     );
+    // A query of every machine says the same, by name.
+    let listed = origin.run_facade(&["list"]);
+    let said = format!("{}{}", stdout(&listed), stderr(&listed));
+    assert!(
+        said.contains("Could not reach provider through middle: ssh: connect to host middle")
+            && !said.contains(&provider_id),
+        "{said}"
+    );
 }

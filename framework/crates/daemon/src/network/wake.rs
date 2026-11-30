@@ -139,15 +139,18 @@ impl Network {
                 return Ok(());
             }
             let identity = state.identity(machine_id);
-            let route = state
-                .wake_path(machine_id)
-                .ok_or_else(|| no_saved_connection(identity.clone()))?;
-            (route, identity)
+            match state.wake_path(machine_id) {
+                Some(route) => (route, identity),
+                None => {
+                    drop(state);
+                    return Err(no_saved_connection(self.named(identity)));
+                }
+            }
         };
         let first = &route[0];
         if let Err(error) = self.open_saved_hop(first, attempt).await {
             return Err(if route.len() > 1 {
-                through_saved_hop(identity, first, error)
+                through_saved_hop(self.named(identity), first, error)
             } else {
                 error
             });

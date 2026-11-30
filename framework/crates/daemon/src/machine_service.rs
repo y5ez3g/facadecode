@@ -442,10 +442,7 @@ impl Daemon {
         if !error.message.contains(machine_id) {
             return error;
         }
-        let Some(name) = blocking_in_place(|| self.store.known_machine_names())
-            .ok()
-            .and_then(|mut names| names.remove(machine_id))
-        else {
+        let Some(name) = self.known_machine_name(machine_id) else {
             return error;
         };
         error.message = error.message.replace(machine_id, &name);
@@ -456,6 +453,12 @@ impl Daemon {
             machine.name = name;
         }
         error
+    }
+
+    fn known_machine_name(&self, machine_id: &str) -> Option<String> {
+        blocking_in_place(|| self.store.known_machine_names())
+            .ok()?
+            .remove(machine_id)
     }
 
     pub(crate) fn machine_failure(&self, machine_id: &str, error: ErrorBody) -> ErrorBody {
@@ -476,7 +479,9 @@ impl Daemon {
                         .cloned()
                         .unwrap_or_else(|| MachineIdentity {
                             machine_id: machine_id.to_owned(),
-                            name: machine_id.to_owned(),
+                            name: self
+                                .known_machine_name(machine_id)
+                                .unwrap_or_else(|| machine_id.to_owned()),
                         });
                     offline_machine(identity)
                 });

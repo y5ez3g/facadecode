@@ -236,7 +236,12 @@ fn a_reply_timeout_names_the_message_by_its_machine() {
         words(&named),
         "error: No reply to m51@ssh-eu within 8 seconds. The message was delivered."
     );
-    let unknown = send_failed(SendWait::Result, "a1@ssh-eu", 8, |_| None, timeout());
+    let written = send_failed(SendWait::Result, "a1@ssh-eu", 8, |_| None, timeout());
+    assert_eq!(
+        words(&written),
+        "error: No reply to m51@ssh-eu within 8 seconds. The message was delivered."
+    );
+    let unknown = send_failed(SendWait::Result, "worker", 8, |_| None, timeout());
     assert_eq!(
         words(&unknown),
         format!("error: No reply to m51@{machine} within 8 seconds. The message was delivered.")

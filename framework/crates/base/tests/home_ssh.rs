@@ -240,7 +240,7 @@ fn check_open_login_stream(
 }
 
 /// The local ssh runs under `LC_ALL=C`, which SendEnv/AcceptEnv can carry to the remote end. The
-/// remote login drops it, and a profile that sets its own LC_ALL still applies.
+/// remote login drops that value only: one the server set and one the profile sets still apply.
 #[cfg(unix)]
 #[test]
 fn the_remote_login_drops_the_local_lc_all_but_keeps_the_profiles() {
@@ -251,7 +251,7 @@ fn the_remote_login_drops_the_local_lc_all_but_keeps_the_profiles() {
     let home =
         std::env::temp_dir().join(format!("facade-ssh-locale-{}", facade_base::random_u64()));
     std::fs::create_dir(&home).unwrap();
-    let locale_after_login = |profile: &str| {
+    let locale_after_login = |arriving: &str, profile: &str| {
         std::fs::write(home.join(".profile"), profile).unwrap();
         let mut child = Command::new("/bin/sh")
             .args(["-c", REMOTE_UNIX_LOGIN_COMMAND])
@@ -260,7 +260,7 @@ fn the_remote_login_drops_the_local_lc_all_but_keeps_the_profiles() {
             .env("SHELL", "/bin/sh")
             .env("PATH", "/usr/bin:/bin")
             .env("LANG", "C.UTF-8")
-            .env("LC_ALL", "C")
+            .env("LC_ALL", arriving)
             .current_dir(&home)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -275,9 +275,11 @@ fn the_remote_login_drops_the_local_lc_all_but_keeps_the_profiles() {
         let output = child.wait_with_output().unwrap();
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     };
-    let dropped = locale_after_login("");
-    let kept = locale_after_login("LC_ALL=en_US.UTF-8; export LC_ALL\n");
+    let dropped = locale_after_login("C", "");
+    let from_server = locale_after_login("en_US.UTF-8", "");
+    let from_profile = locale_after_login("C", "LC_ALL=de_DE.UTF-8; export LC_ALL\n");
     let _ = std::fs::remove_dir_all(&home);
     assert_eq!(dropped, "unset C.UTF-8");
-    assert_eq!(kept, "en_US.UTF-8 C.UTF-8");
+    assert_eq!(from_server, "en_US.UTF-8 C.UTF-8");
+    assert_eq!(from_profile, "de_DE.UTF-8 C.UTF-8");
 }

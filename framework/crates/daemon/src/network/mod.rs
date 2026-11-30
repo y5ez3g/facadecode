@@ -104,6 +104,7 @@ pub(crate) enum SessionWork {
 
 type BeginSessionWork = dyn Fn(SessionWork) -> Option<SessionHold> + Send + Sync;
 type DispatchTarget = dyn Fn(TargetRequest) -> bool + Send + Sync;
+type MachineNames = dyn Fn(&str) -> Option<String> + Send + Sync;
 
 struct Inner {
     state: Mutex<Topology>,
@@ -111,6 +112,7 @@ struct Inner {
     events: mpsc::UnboundedSender<Event>,
     session_work: OnceLock<Arc<BeginSessionWork>>,
     dispatch_target: OnceLock<Box<DispatchTarget>>,
+    machine_names: OnceLock<Box<MachineNames>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -183,6 +185,7 @@ impl Network {
             events,
             session_work: OnceLock::new(),
             dispatch_target: OnceLock::new(),
+            machine_names: OnceLock::new(),
         }))
     }
 
@@ -198,6 +201,29 @@ impl Network {
         dispatch: impl Fn(TargetRequest) -> bool + Send + Sync + 'static,
     ) {
         assert!(self.0.dispatch_target.set(Box::new(dispatch)).is_ok());
+    }
+
+    /// Gives the names kept for machines this one has seen, for errors about a machine that is
+    /// not in the live table.
+    pub(crate) fn set_machine_names(
+        &self,
+        names: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+    ) {
+        assert!(self.0.machine_names.set(Box::new(names)).is_ok());
+    }
+
+    /// `machine` with its kept name where the live table knows only its ID.
+    fn named(&self, mut machine: MachineIdentity) -> MachineIdentity {
+        if machine.name == machine.machine_id
+            && let Some(name) = self
+                .0
+                .machine_names
+                .get()
+                .and_then(|names| names(&machine.machine_id))
+        {
+            machine.name = name;
+        }
+        machine
     }
 
     pub(crate) fn local_hello(&self) -> ConnectedMachine {

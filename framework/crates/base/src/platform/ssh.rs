@@ -281,12 +281,13 @@ pub fn ssh_command_args(
 // login profile and select a reader before the client sends the platform probe.
 // C shells require -l by itself and already read the login stream incrementally.
 // The local ssh runs under LC_ALL=C so its diagnostics stay readable, and a client and server that
-// send and accept LC_* carry that to the remote end. The login starts without it, so the remote
-// daemon and its agents get the account's own locale, including any LC_ALL its profile sets.
+// send and accept LC_* carry that to the remote end. The login drops that one value, so the remote
+// daemon and its agents get the account's own locale. An LC_ALL the server's environment set
+// replaces the sent one and stays, as does one the login profile sets.
 #[doc(hidden)]
 pub const REMOTE_UNIX_LOGIN_COMMAND: &str = concat!(
     "exec /bin/sh -c '",
-    "unset LC_ALL; ",
+    r#"if [ "${LC_ALL-}" = C ]; then unset LC_ALL; fi; "#,
     r#"shell=${SHELL##*/}; if [ "$shell" = csh ]; then exec "$SHELL" -l; "#,
     r#"elif [ "$shell" = tcsh ]; then exec "$SHELL" -l; fi; exec "$SHELL" -l -c "exec /bin/sh"'"#,
 );
