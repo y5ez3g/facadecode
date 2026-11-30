@@ -193,7 +193,8 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
         Some(&agent_label("a5", "laptop", "Cursor", "online", false)),
         refusal("unsupported", "a5@laptop is a guest", Value::Null),
     );
-    let guest_line = "error: Cursor (a5@laptop) is a guest and cannot be stopped by Facade.";
+    let guest_line =
+        "error: Cursor (a5@laptop) is a guest and cannot be stopped by Facade Framework.";
     assert_eq!(
         stop_diagnostic(&guest, false),
         (

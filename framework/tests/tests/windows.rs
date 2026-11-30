@@ -384,7 +384,7 @@ fn two_editors_attach_to_one_running_agent_at_once() {
     check(
         "agent.stop",
         json!({ "error": stopped["items"][0]["error"] }),
-        "is a Guest and cannot be stopped by Facade",
+        "is a Guest and cannot be stopped by Facade Framework",
     );
     let inspected = second.call("agent.inspect", json!({ "target": address }));
     assert_eq!(

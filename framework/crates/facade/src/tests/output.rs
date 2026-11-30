@@ -177,7 +177,7 @@ fn every_state_has_its_words() {
         ),
         (
             ended(json!({ "code": 0, "at": at }), "stopped"),
-            "Ended (stopped by Facade)",
+            "Ended (stopped by Facade Framework)",
         ),
         (
             ended(json!({ "code": 0, "at": at }), "normal"),

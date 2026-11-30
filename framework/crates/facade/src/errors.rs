@@ -728,7 +728,7 @@ fn agent_refusal(
         }
         (AgentCommand::Stop, "unsupported") if agent.kind == AgentKind::Guest => {
             return Some(Problem::OperationWithFollowUp {
-                message: format!("{target} is a guest and cannot be stopped by Facade."),
+                message: format!("{target} is a guest and cannot be stopped by Facade Framework."),
                 follow_up: STOP_GUEST,
             });
         }

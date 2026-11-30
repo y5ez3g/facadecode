@@ -775,7 +775,7 @@ pub(crate) fn state_words(agent: &AgentInfo) -> String {
     let detail = agent.state_detail.as_ref();
     if agent.process == ProcessState::Ended {
         if detail.and_then(|detail| detail.how) == Some(HowEnded::Stopped) {
-            return "Ended (stopped by Facade)".into();
+            return "Ended (stopped by Facade Framework)".into();
         }
         return match &agent.exit {
             Some(exit) if exit.code.is_some() => format!("Ended ({})", ExitText(exit)),

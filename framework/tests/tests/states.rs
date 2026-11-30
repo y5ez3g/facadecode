@@ -196,7 +196,7 @@ fn an_ended_agent_says_whether_it_ended_normally_was_stopped_or_crashed() {
     for (name, said) in [
         ("normal", "Ended (code 0)"),
         ("crashed", "Ended (code 3)"),
-        ("stopped", "Ended (stopped by Facade)"),
+        ("stopped", "Ended (stopped by Facade Framework)"),
     ] {
         let inspected = home.run_facade_ok(&["status", name]);
         assert!(
