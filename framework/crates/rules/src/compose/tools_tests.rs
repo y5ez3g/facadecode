@@ -2241,3 +2241,50 @@ fn notes_do_not_claim_hooks_for_unreadable_settings() {
     assert!(!notes.contains("Configured the CLI to allow Facade's own tools"));
     assert!(notes.contains("could not add native conversation reporting"));
 }
+
+#[test]
+fn oh_my_pi_names_the_codex_facade_entry_it_reads_in_the_home_folder() {
+    let home = scratch("omp-codex-guest");
+    let run_home = home.join(".facade-test");
+    let codex = home.join(".codex/config.toml");
+    let entry = |extra: &str| {
+        format!(
+            "[mcp_servers.node_repl]\ncommand = \"node_repl\"\n\n[mcp_servers.facade]\ncommand = '{}'\n{extra}",
+            home.join(".facade/core/bin/facade-mcp").display()
+        )
+    };
+    write(codex.clone(), &entry("enabled = true\n"));
+    let why = crate::project_guest_reply("omp", &home, &run_home)
+        .expect("a Codex facade entry without FACADE_HOME uses the run's home");
+    assert!(
+        why.starts_with(&format!("{} names a facade server.", codex.display())),
+        "{why}"
+    );
+    assert!(
+        why.contains("mcp__facade_managed_facade_send_message"),
+        "{why}"
+    );
+
+    let same = format!(
+        "[mcp_servers.facade.env]\nFACADE_HOME = '{}'\n",
+        run_home.display()
+    );
+    write(codex.clone(), &entry(&same));
+    assert!(crate::project_guest_reply("omp", &home, &run_home).is_some());
+
+    for other in [
+        "enabled = false\n".to_string(),
+        format!(
+            "[mcp_servers.facade.env]\nFACADE_HOME = '{}'\n",
+            home.join(".facade").display()
+        ),
+    ] {
+        write(codex.clone(), &entry(&other));
+        assert_eq!(
+            crate::project_guest_reply("omp", &home, &run_home),
+            None,
+            "{other}"
+        );
+    }
+    assert_eq!(crate::project_guest_reply("codex", &home, &run_home), None);
+}
