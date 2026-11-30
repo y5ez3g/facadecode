@@ -743,6 +743,11 @@ the private reply receipt. The persisted original remains identifiable after the
 - A start's prompt reserves a result number and settles by the same delivery rules. Start results
   and wait notices follow a creator's stable reference. A reply identifies the original message
   by its machine and number and must name the original sender.
+- Notices, start results and command-line replies to another machine open the route first, as a
+  send does, within the same 30-second budget. Without a usable route they fail once and are
+  logged. A command-line send waiting for its reply and a remote start waiting for its result
+  keep their session from closing for being idle, on both ends, until the result is handed over
+  or the wait ends.
 - A retry uses the stable caller, the originally resolved recipient and the internal request ID.
   The recipient retains the original receipt, including withdrawals and settlements from removed
   inboxes, for one hour. The origin retains the stable target for that hour plus the delivery

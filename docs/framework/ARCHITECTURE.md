@@ -83,6 +83,10 @@ formal API support window for each endpoint.
 probe saved SSH routes without waking a sleeping daemon. An explicit action such as starting an agent on a named
 machine can wake it through a saved route.
 In-flight calls, foreground connects and remote Attach watches keep their routes active, including on forwarding hops.
+A `send -r` that waits for its reply and a remote start that waits for its start result keep their session active on
+both ends until the result arrives or the wait ends.
+Notices, start results and command-line replies open their route first, as a send does, waking the machine where needed.
+Without a usable route they fail once and are logged; nothing keeps or resends them.
 An idle saved session closes after 30 seconds. The machine table keeps the saved settings for the next request.
 
 ### The daemon's threads

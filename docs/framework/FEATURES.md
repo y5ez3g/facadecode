@@ -299,7 +299,9 @@ See [Machine sessions](../../framework/protocol/DAEMON.md#machine-sessions).
 
 - Facade Framework starts on demand and exits after 30 idle seconds. Saved SSH sessions also close after 30 idle
   seconds, each on its own timer. A foreground machine connection, an active Attach or a call in progress keeps its
-  session active. A query or a machine table sync that finishes over a session restarts that session's 30 seconds
+  session active. So does a `send -r` waiting for its reply, or a remote start waiting for its start result, until the
+  result arrives or the wait ends. Notices, start results and replies to `send -r` open a saved route first, as a send
+  does; without a usable route they are dropped and logged. A query or a machine table sync that finishes over a session restarts that session's 30 seconds
   and Facade Framework's; keepalives do not.
 - The keeper holds the CLI terminals during a daemon restart. The daemon keeps the terminals during a keeper restart.
   An API-compatible takeover replaces the daemon. The live keeper retains its CLIs and terminals while clients
