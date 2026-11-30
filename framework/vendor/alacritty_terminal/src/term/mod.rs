@@ -1341,6 +1341,44 @@ impl<T> Dimensions for Term<T> {
     }
 }
 
+// Facade (emoji clusters)
+impl<T> Term<T> {
+    /// Whether `c` continues the emoji in the cell before the cursor, as a skin tone modifier or
+    /// as the emoji after a zero width joiner, so that it joins that cell like a zero-width
+    /// character. The whole sequence then takes the emoji's own columns, as the CLIs measure it.
+    fn joins_emoji(&self, c: char) -> bool {
+        let modifier = ('\u{1F3FB}'..='\u{1F3FF}').contains(&c);
+        if !modifier && !is_emoji(c) {
+            return false;
+        }
+        let cursor = &self.grid.cursor;
+        let line = cursor.point.line;
+        let mut column = cursor.point.column;
+        if !cursor.input_needs_wrap {
+            let Some(before) = column.0.checked_sub(1) else {
+                return false;
+            };
+            column.0 = before;
+        }
+        if self.grid[line][column].flags.contains(Flags::WIDE_CHAR_SPACER) {
+            let Some(before) = column.0.checked_sub(1) else {
+                return false;
+            };
+            column.0 = before;
+        }
+        let cell = &self.grid[line][column];
+        if !is_emoji(cell.c) {
+            return false;
+        }
+        modifier || cell.zerowidth().and_then(<[char]>::last) == Some(&'\u{200D}')
+    }
+}
+
+/// Facade: the emoji blocks, where skin tone modifiers and zero width joiners join characters.
+fn is_emoji(c: char) -> bool {
+    matches!(c, '\u{1F000}'..='\u{1FAFF}' | '\u{2600}'..='\u{27BF}')
+}
+
 impl<T: EventListener> Handler for Term<T> {
     /// A character to be displayed.
     #[inline(never)]
@@ -1352,7 +1390,8 @@ impl<T: EventListener> Handler for Term<T> {
         };
 
         // Handle zero-width characters.
-        if width == 0 {
+        // Facade (emoji clusters): and the characters that continue an emoji.
+        if width == 0 || self.joins_emoji(c) {
             // Get previous column.
             let mut column = self.grid.cursor.point.column;
             if !self.grid.cursor.input_needs_wrap {

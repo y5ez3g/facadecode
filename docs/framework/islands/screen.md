@@ -38,6 +38,12 @@ It owns no files, processes, sockets, threads or locks shared with anyone.
   alacritty would give. Where a row lives (alacritty or the store) never shows.
 - Reads, views and redraws keep a single UTF-8 character inside its cell's text representation.
   A longer combining sequence keeps every character, and a wide cell keeps its first column.
+- An emoji with a skin tone modifier, or emoji joined by zero width joiners, take one cell with the
+  first emoji's width: the modifier and each joined emoji go into that cell like combining
+  characters. For a first emoji two columns wide this matches how the CLIs measure the sequence and
+  how kitty, WezTerm and Ghostty draw it. A first character that is one column wide, such as ❤ or
+  ⚠ followed by U+FE0F, still takes one column, while the CLIs count two. Other widths are
+  alacritty's own.
 - Viewers get whole characters, sequences and strings only, and never a terminal query or an
   OSC 7501 sequence. Eligible OSC 0 and OSC 2 titles get the current glyph and a space unless
   they already begin with them. A blank title has only whitespace or control characters.
@@ -219,7 +225,8 @@ limits it sets.
 ## Depends on
 
 - `alacritty_terminal` 0.26.0 from `framework/vendor/`, whose changes let a grid hand the rows its
-  scrollback lets go of to a `HistoryKeeper` and take rows back (`vendor/README.md`). A clear of
+  scrollback lets go of to a `HistoryKeeper` and take rows back (`vendor/README.md`), and that put
+  an emoji's skin tone modifier and joined emoji in its cell. A clear of
   the main screen erases the page in place, preserving only its earlier scrollback.
   The Screen queries the cursor row's damage as applied by the terminal parser.
 - `vte` 0.15.0, alacritty's parser, from `framework/vendor/`. Complete synchronized frames are
