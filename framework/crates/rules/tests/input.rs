@@ -128,6 +128,16 @@ fn native_login_menus_report_what_the_cli_is_waiting_for() {
             "devin",
             " How would you like to log in?\r\n\r\n ❭ 1 Log in with browser",
         ),
+        (
+            // Claude Code 2.1.332 on first run, as recorded where it was never set up.
+            "claude",
+            concat!(
+                " Select login method:\r\n\r\n",
+                " ❯ 1. Claude account with subscription · Individual, Team, or Enterprise\r\n",
+                "   2. Anthropic Console account · API usage billing\r\n",
+                "   3. 3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI",
+            ),
+        ),
     ] {
         let rule = find(cli).unwrap().unwrap();
         let mut screen = Screen::new(80, 24, 0);
@@ -141,6 +151,26 @@ fn native_login_menus_report_what_the_cli_is_waiting_for() {
         let fragment = read_box(&rule.input, &screen.view());
         assert_eq!(fragment.wait_kind, None, "{cli}");
     }
+}
+
+#[test]
+fn claude_first_run_text_style_waits_for_an_answer() {
+    // Claude Code 2.1.332 on first run, as recorded where it was never set up.
+    let rule = find("claude").unwrap().unwrap();
+    let mut screen = Screen::new(80, 24, 0);
+    screen.feed(
+        concat!(
+            " Choose the text style that looks best with your terminal\r\n",
+            " To change this later, run /theme\r\n\r\n",
+            " ❯ ✔ Auto (match terminal)\r\n",
+            "     Dark mode\r\n",
+            "     Light mode",
+        )
+        .as_bytes(),
+    );
+    let question = read_box(&rule.input, &screen.view());
+    assert_eq!(question.info.state, InputState::Interaction);
+    assert_eq!(question.wait_kind, Some(WaitKind::Question));
 }
 
 #[test]

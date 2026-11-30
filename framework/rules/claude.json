@@ -18,6 +18,14 @@
 		"lower": "^─+$",
 		"scrolled": { "position": "rules", "above": "^─{3} ↑ (\\d+) more ─+$", "below": "^─{3} ↓ (\\d+) more ─+$" },
 		"menus": [
+			{
+				"selected": "^ Select login method:$",
+				"hint": {
+					"pattern": "^ (?:❯| ) [1-3]\\. (?:Claude account with subscription|Anthropic Console account|3rd-party platform) · ",
+					"within": 4
+				},
+				"wait_kind": "auth"
+			},
 			{ "selected": "^ ❯ \\S", "next": "^ {3}\\S" },
 			{
 				"selected": "^ ❯ Yes, I trust this folder$",
@@ -46,7 +54,8 @@
 				"hint": {
 					"pattern": "^ ❯ +(?:✔ +)?(?:Auto \\(match terminal\\)|(?:Dark|Light) mode(?: \\((?:colorblind-friendly|ANSI colors only)\\))?)$",
 					"within": 9
-				}
+				},
+				"wait_kind": "question"
 			},
 			{
 				"selected": "^ {2}Select model$",
