@@ -330,7 +330,12 @@ mod tests {
     /// The login the person gave `machine add`, and what Facade saved after installing its key.
     fn logins() -> (Vec<String>, Vec<String>) {
         let own = words(&["-J", "sshlab@203.0.113.7", "-p", "2222", "qatest1@10.0.0.2"]);
-        let key = Path::new("/srv/facade/ssh/id_ed25519");
+        // Facade passes its key as an absolute path, which on Windows starts with a drive.
+        let key = Path::new(if cfg!(windows) {
+            r"C:\facade\ssh\id_ed25519"
+        } else {
+            "/srv/facade/ssh/id_ed25519"
+        });
         let saved = ssh::dedicated_login_args(&own, key, None).unwrap();
         (own, saved)
     }

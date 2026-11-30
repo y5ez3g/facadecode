@@ -460,7 +460,12 @@ mod tests {
         let own: Vec<String> = ["-J", "sshlab@203.0.113.7", "-p", "2222", "qatest1@10.0.0.2"]
             .map(String::from)
             .to_vec();
-        let key = Path::new("/srv/facade/ssh/id_ed25519");
+        // Facade passes its key as an absolute path, which on Windows starts with a drive.
+        let key = Path::new(if cfg!(windows) {
+            r"C:\facade\ssh\id_ed25519"
+        } else {
+            "/srv/facade/ssh/id_ed25519"
+        });
         for saved in [
             facade_base::ssh::dedicated_login_args(&own, key, None).unwrap(),
             facade_base::ssh::trusted_login_args(&own, None).unwrap(),

@@ -498,7 +498,9 @@ mod tests {
     use super::*;
 
     /// A start from another machine reads PATH from the login shell, which skips the files only
-    /// terminals read; the error names the file that shell reads instead.
+    /// terminals read; the error names the file that shell reads instead. Windows has no login
+    /// shell, so the error there has no such hint.
+    #[cfg(unix)]
     #[test]
     fn a_program_missing_from_the_login_shell_s_path_names_the_file_to_change() {
         let home = crate::test_folder::TestFolder::new("login-path-hint");
