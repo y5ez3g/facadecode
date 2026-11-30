@@ -360,7 +360,9 @@ impl Daemon {
         match call {
             AgentList(args) => {
                 let scope = args.scope.unwrap_or(wire::Scope::Reachable);
-                let result = self.list_scoped_agents(caller, scope).await?;
+                // A caller with a deadline, such as list_agents, gets what answered by then.
+                let until = deadline.map(tokio::time::Instant::from_std);
+                let result = self.list_scoped_agents(caller, scope, until).await?;
                 Ok(CallResult::Listed(result))
             }
             AgentStop(args) => {
@@ -633,7 +635,7 @@ impl Daemon {
                     mut agents,
                     machines,
                     ..
-                } = self.query_scoped_agents(caller, scope, false).await?;
+                } = self.query_scoped_agents(caller, scope, false, None).await?;
                 agents.sort_by(|a, b| {
                     b.info
                         .started_at
@@ -1611,7 +1613,7 @@ impl Daemon {
             machines: if !forwarded && matches!(caller, Caller::Terminal { .. }) {
                 // A person's `facade status` wakes each machine to list what it can start, and
                 // names the ones that could not be reached.
-                self.probe_machine_queries(None, caller, true)
+                self.probe_machine_queries(None, caller, true, None)
                     .await?
                     .into_iter()
                     .map(|mut machine| {

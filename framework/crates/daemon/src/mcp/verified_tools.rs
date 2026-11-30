@@ -213,9 +213,22 @@ async fn start(
     }
 }
 
+/// The part of list_agents' time kept for listing CLIs after the roster has answered.
+const ROSTER_MARGIN: Duration = Duration::from_secs(2);
+
 async fn list(relay: &Relay, actor: &ActorIdentity, deadline: Instant) -> Value {
     let op = DaemonCall::AgentList(AgentListArgs { scope: None });
-    match result!(query(relay, actor, op, deadline).await, Listed) {
+    // A machine that never answers would hold the roster past the call's time and lose every row
+    // that did answer. The daemon answers by this earlier time with what it has, which leaves
+    // time to list the answered machines' CLIs.
+    let answer_by = deadline
+        .checked_sub(ROSTER_MARGIN)
+        .filter(|at| *at > Instant::now())
+        .unwrap_or(deadline);
+    match result!(
+        query(relay, actor, op, deadline, Some(answer_by)).await,
+        Listed
+    ) {
         Ok(listed) => {
             let agents: Vec<_> = listed
                 .agents
@@ -496,7 +509,7 @@ async fn inbox_read(
         .any(|address| address.machine.is_some());
     let machines: Vec<MachineIdentity> = if qualified {
         let op = DaemonCall::MachineList(NoArgs {});
-        result!(query(relay, actor, op, deadline).await, Machines)
+        result!(query(relay, actor, op, deadline, None).await, Machines)
             .map_err(|error| envelope::tool_error(&error))?
             .machines
             .into_iter()
