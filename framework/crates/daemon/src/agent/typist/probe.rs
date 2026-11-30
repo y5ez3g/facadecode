@@ -100,8 +100,11 @@ impl Probe {
         complete: bool,
     ) {
         if !input_written {
-            // A complete frame can erase the composer without printing any input cells.
-            if reading.line.as_ref() != Some(&self.before) {
+            // A complete frame can erase the composer without printing any input cells. One that
+            // repaints only rows above it, as Kiro's spinner does, still shows the same input.
+            if reading.line.as_ref() != Some(&self.before)
+                && moved_input(rule, &self.before, &reading).is_none()
+            {
                 self.interrupt_redraws();
             }
             return;

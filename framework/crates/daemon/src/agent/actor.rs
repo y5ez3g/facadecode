@@ -8357,10 +8357,10 @@ mod tests {
     }
 
     /// Kiro 3.6.2 under a turn, as recorded on a loaded machine on 2026-11-30: the probe types its
-    /// space under the plain working hint, the turn's output pushes the input down in a frame
-    /// that arrives in two parts, the hint counts a second on, and the space shows on the new row.
-    /// The probe follows the input and takes its space back. A person's text drawn there instead
-    /// is not followed.
+    /// space under the plain working hint, its seconds may count on, its spinner may repaint a
+    /// row above alone, the turn's output pushes the input down in a frame that arrives in two
+    /// parts, and the space shows on the new row. The probe follows the input and takes its space
+    /// back. A person's text drawn there instead is not followed.
     #[tokio::test]
     async fn kiro_probe_takes_back_its_space_after_a_turn_moves_the_input() {
         let working = |row, seconds| {
@@ -8368,42 +8368,66 @@ mod tests {
                 "\x1b[{row};1H\x1b[2K› \x1b[7m \x1b[0mKiro is working · {seconds}s · Type to steer · Ctrl+S to queue"
             )
         };
-        for typed in [false, true] {
+        let spinner = "\x1b[?2026h\x1b[4;1H\x1b[2KThinking...\x1b[?2026l\x1b[10;3H";
+        let cases = [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (true, true, false),
+            (true, true, true),
+        ];
+        for (startup, (tick, spin, typed)) in [true, false]
+            .into_iter()
+            .flat_map(|startup| cases.map(|case| (startup, case)))
+        {
+            let case = format!("startup: {startup}, tick: {tick}, spinner: {spin}, typed: {typed}");
             let home = crate::test_folder::TestFolder::new("actor-kiro-probe-moves-down");
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor_for(&home, &messages, "kiro-cli").await;
-            actor.untouched_input = true;
-            actor.before_input_box = true;
+            actor.untouched_input = startup;
+            actor.before_input_box = startup;
             let _settled = queue_a_message(
                 &mut actor,
                 &messages,
                 Instant::now() + Duration::from_secs(15),
             );
-            let menu = synchronized(
-                "\x1b[?25l\x1b[2J\x1b[H ❯ No, exit\r\n   Yes, I accept\r\n  esc to cancel · ↑↓ to navigate · ↵ to select",
-            );
+            // A startup consent menu comes before the first composer; a turn's composer has none.
+            let menu = match startup {
+                true => synchronized(
+                    "\x1b[?25l\x1b[2J\x1b[H ❯ No, exit\r\n   Yes, I accept\r\n  esc to cancel · ↑↓ to navigate · ↵ to select",
+                ),
+                false => "\x1b[?25l".into(),
+            };
             read_output(&mut actor, &mut cli, menu.as_bytes()).await;
-            let first = synchronized(&format!("\x1b[2J{}", working(10, 3)));
+            let first = synchronized(&format!("\x1b[2J{}", working(10, 2)));
             read_output(&mut actor, &mut cli, first.as_bytes()).await;
             actor.type_next();
-            assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b" ");
+            assert_eq!(
+                read_queued_probe_input(&mut actor, &mut cli).await,
+                b" ",
+                "{case}"
+            );
 
+            let seconds = if tick { 3 } else { 2 };
             let moved = match typed {
-                false => working(16, 3),
+                false => working(16, seconds),
                 true => "\x1b[16;1H\x1b[2K› \x1b[7m \x1b[0mKiro, said a person".into(),
             };
-            let tick = match typed {
-                false => working(16, 4),
-                true => moved.clone(),
-            };
-            for part in [
-                "\x1b[?2026h\x1b[4;1H\x1b[2KThinking...".to_string(),
-                format!("\x1b[10;1H\x1b[2K  the turn goes on{moved}\x1b[?2026l"),
-                synchronized(&tick),
-                synchronized("\x1b[16;1H\x1b[2K›  \x1b[7m \x1b[0m"),
-            ] {
+            let mut parts = Vec::new();
+            if tick {
+                parts.push(synchronized(&working(10, 3)));
+            }
+            if spin {
+                parts.push(spinner.to_string());
+            }
+            parts.push("\x1b[?2026h\x1b[4;1H\x1b[2KThinking...".to_string());
+            parts.push(format!(
+                "\x1b[10;1H\x1b[2K  the turn goes on{moved}\x1b[?2026l"
+            ));
+            parts.push(synchronized("\x1b[16;1H\x1b[2K›  \x1b[7m \x1b[0m"));
+            for part in parts {
                 read_output(&mut actor, &mut cli, part.as_bytes()).await;
-                assert_eq!(actor.terminal.queued(), 0);
+                assert_eq!(actor.terminal.queued(), 0, "{case}");
             }
             tokio::time::pause();
             for _ in 0..3 {
@@ -8421,7 +8445,7 @@ mod tests {
                 } else {
                     b"\x7f".as_slice()
                 },
-                "typed: {typed}"
+                "{case}"
             );
         }
     }
