@@ -5428,13 +5428,19 @@ fn a_one_way_send_waiting_for_a_late_reply_keeps_its_session() {
     );
 }
 
-/// Where the saved connection to the machine in between fails, a request to the machine behind it
-/// names both machines and gives the first hop's reason.
-#[test]
-fn a_failed_first_hop_names_the_machine_and_the_machine_in_between() {
-    let origin = TestHome::new("hop-origin");
-    let middle = TestHome::new("hop-middle");
-    let provider = TestHome::new("hop-provider");
+/// Origin saved middle and middle saved provider; origin has used provider through middle once,
+/// and both sessions have since closed with `failure` (an SSH fixture file) now on middle.
+struct RelayedHop {
+    origin: TestHome,
+    provider_id: String,
+    _middle: TestHome,
+    _provider: TestHome,
+}
+
+fn relayed_hop_failing(name: &str, failure: &str) -> RelayedHop {
+    let origin = TestHome::new(&format!("{name}-origin"));
+    let middle = TestHome::new(&format!("{name}-middle"));
+    let provider = TestHome::new(&format!("{name}-provider"));
     install_machine_ssh(
         &[
             ("origin", &origin),
@@ -5452,7 +5458,7 @@ fn a_failed_first_hop_names_the_machine_and_the_machine_in_between() {
     wait_for_route(&origin, &provider_id, &[&middle_id, &provider_id]);
     origin.run_facade_ok(&["list", "--machine", "provider"]);
 
-    std::fs::write(middle.folder().join("ssh-offline"), []).unwrap();
+    std::fs::write(middle.folder().join(failure), []).unwrap();
     assert!(
         wait_until(secs(60), || {
             machine_json(&origin, &provider_id).is_none_or(|row| row.get("route").is_none())
@@ -5461,6 +5467,25 @@ fn a_failed_first_hop_names_the_machine_and_the_machine_in_between() {
         "the idle sessions stayed open: {}",
         origin.daemon_log()
     );
+    RelayedHop {
+        origin,
+        provider_id,
+        _middle: middle,
+        _provider: provider,
+    }
+}
+
+/// Where the saved connection to the machine in between fails, a request to the machine behind it
+/// names both machines and gives the first hop's reason.
+#[test]
+fn a_failed_first_hop_names_the_machine_and_the_machine_in_between() {
+    // The other machines stay up until the test ends.
+    let RelayedHop {
+        origin,
+        provider_id,
+        _middle,
+        _provider,
+    } = relayed_hop_failing("hop", "ssh-offline");
     let output = origin.run_facade(&["list", "--machine", "provider"]);
     assert!(!output.status.success());
     assert_eq!(
@@ -5477,5 +5502,26 @@ fn a_failed_first_hop_names_the_machine_and_the_machine_in_between() {
         said.contains("Could not reach provider through middle: ssh: connect to host middle")
             && !said.contains(&provider_id),
         "{said}"
+    );
+}
+
+/// A first hop that needs an SSH login names the machine behind it, not its ID.
+#[test]
+fn a_first_hop_that_needs_a_login_names_the_machine_behind_it() {
+    // The other machines stay up until the test ends.
+    let RelayedHop {
+        origin,
+        provider_id,
+        _middle,
+        _provider,
+    } = relayed_hop_failing("hop-login", "ssh-needs-login");
+    let output = origin.run_facade(&["list", "--machine", "provider"]);
+    assert!(!output.status.success());
+    let said = stderr(&output);
+    assert!(
+        said.starts_with("error: Could not connect to machine \"provider\": ")
+            && !said.contains(&provider_id),
+        "{said}\n{}",
+        origin.daemon_log()
     );
 }
