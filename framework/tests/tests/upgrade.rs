@@ -3795,10 +3795,11 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
             run(name)
         );
         if *cli == "devin" {
-            let current = run(name);
-            assert_ne!(
-                current["tools_state"], "available",
-                "after reconnect: {current}"
+            // Devin listed its tools before the takeover. Its reconnect keeps them available.
+            assert!(
+                wait_until(secs(30), || run(name)["tools_state"] == "available"),
+                "after reconnect: {}",
+                run(name)
             );
             assert_eq!(takeover_responses(&probe, &[2]).0, devin_relay);
             std::fs::write(probe.join("read-roster"), "").unwrap();
@@ -3818,7 +3819,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
                 "{roster}"
             );
             let current = run(name);
-            assert_ne!(
+            assert_eq!(
                 current["tools_state"], "available",
                 "after list_agents: {current}"
             );
