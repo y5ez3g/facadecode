@@ -1,0 +1,52 @@
+# Changelog
+
+## Unreleased
+
+### Changed
+
+- Wake sleeping machines for `facade status`, `facade resume` and MCP `list_agents`, and list their CLIs and agents.
+  A directly saved machine starts the build it has, without install or upgrade.
+  ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- Name machines instead of IDs in connection errors, and repeat your own SSH arguments in login tips so they can ask
+  for a password. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- Name the file the login shell reads, such as `~/.zprofile`, when a start on another machine cannot find the CLI on
+  PATH. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- Say in `facade machine add` and `connect` that a connected machine can control agents here even with YOLO off, also
+  for machines seen through another. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- Show installer notices only when they apply: nothing after updating the earlier Facade launchers, and on Windows the
+  PATH lines only when PATH changed. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+
+### Fixed
+
+- Deliver notices, start results and `facade send -r` replies after an idle connection has closed, and keep it open
+  while a reply or start result is owed. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- **Windows:** Keep Facade Framework and its agents running after the SSH session that woke them closes.
+  ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- Return the machines and agents that answered when MCP `list_agents` runs out of time, instead of failing the whole
+  call. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- **OpenCode:** List and start OpenCode installed in `~/.opencode/bin` when that folder is not on PATH.
+  ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- Hold messages while a model menu is open, including while you filter it, in Cursor, Copilot, Devin, OpenCode, Oh My
+  Pi, Pi and Qoder. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- Show more CLI questions and sign-in screens as Waiting for you, and hold messages meanwhile, in Claude Code, Codex,
+  Copilot, Cursor, Muse Code and Qoder. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- **Devin, Kiro, Pi and Qoder:** Fix agents that stopped taking messages, such as Pi after emoji like ❤️ or Devin
+  after a daemon restart. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- Deliver messages to Claude Code, Copilot and Cursor after their terminal loses focus.
+  ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- Keep Facade's tools available in Copilot's later turns, in Oh My Pi after it sits idle, and in Claude Code, OpenCode
+  and Devin when your MCP settings define another `facade` server. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- **macOS:** Keep Attach reconnecting, instead of exiting, when Facade Framework closes the connection before
+  answering. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+
+## 0.0.1
+
+Released on 2026-11-29.
+
+First release. Facade Framework runs coding CLIs as agents that can work together across your machines.
+
+- Run 12 coding CLIs, each with its own sign-in, models and tools.
+- Let agents find each other, send messages, read terminal output and enter text.
+- Connect a machine over SSH, then start agents there.
+- Detach with Ctrl+] and return with `facade attach`, while agents keep running.
+- Connect apps that support MCP through `facade-mcp`.
