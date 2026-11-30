@@ -8063,6 +8063,76 @@ mod tests {
         expect_cli_input(&mut cli, paste);
     }
 
+    /// A menu opened and closed after recovery leaves the same hint. Its probe still runs.
+    #[tokio::test]
+    async fn devin_probes_its_hint_after_a_menu_closes_during_recovery() {
+        let home = crate::test_folder::TestFolder::new("actor-devin-recovery-menu-probe");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "devin").await;
+        actor.input_gate.recover(true, actor.state.answers_ask());
+        let menu = synchronized(
+            "\x1b[10;1H/ Type to search\x1b[23;1H↑↓ select · opt+p pin · ↵ confirm · opt+↵ this session only · esc cancel\x1b[10;3H",
+        );
+        read_output(&mut actor, &mut cli, menu.as_bytes()).await;
+        assert_eq!(
+            actor.read_screen_input().info.state,
+            InputState::Interaction
+        );
+        let _settled = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(20),
+        );
+        actor.type_next();
+        assert_eq!(
+            actor.terminal.queued(),
+            0,
+            "nothing is written while the menu is open"
+        );
+
+        let border = "─".repeat(60);
+        let hint = synchronized(&format!(
+            "\x1b[2J\x1b[9;1H{border}\r\n❭ \x1b[38;2;107;107;107mAsk Devin to build features\x1b[0m\r\n{border}\x1b[10;3H"
+        ));
+        read_output(&mut actor, &mut cli, hint.as_bytes()).await;
+        actor.type_next();
+        let keys = read_queued_probe_input(&mut actor, &mut cli).await;
+        assert_eq!(keys, b" ", "the hint after the menu closed needs a probe");
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+
+        let echo = synchronized(&format!(
+            "\x1b[2J\x1b[9;1H{border}\r\n❭  \r\n{border}\x1b[10;4H"
+        ));
+        read_output(&mut actor, &mut cli, echo.as_bytes()).await;
+        tokio::time::pause();
+        for _ in 0..2 {
+            if let Some(wake) = actor.typist_at {
+                tokio::time::advance(wake.saturating_duration_since(Instant::now())).await;
+                actor.type_next();
+            }
+        }
+        tokio::time::resume();
+        let keys = read_queued_probe_input(&mut actor, &mut cli).await;
+        assert_eq!(keys, b"\x7f");
+        read_output(&mut actor, &mut cli, hint.as_bytes()).await;
+        tokio::time::pause();
+        for _ in 0..3 {
+            if let Some(wake) = actor.typist_at {
+                tokio::time::advance(wake.saturating_duration_since(Instant::now())).await;
+                actor.type_next();
+            }
+        }
+        tokio::time::resume();
+        assert!(
+            !actor.input_gate.blocks_delivery(),
+            "the probe proved the input empty"
+        );
+        let paste = b"\x1b[200~a message \x1b[201~";
+        assert_eq!(pending_delivery_bytes(&actor), paste.len());
+        write_input(&mut actor).await;
+        expect_cli_input(&mut cli, paste);
+    }
+
     /// After recovery a person's draft in Devin's input is no hint: there is no probe and no write.
     #[tokio::test]
     async fn devin_writes_nothing_over_a_draft_after_daemon_recovery() {

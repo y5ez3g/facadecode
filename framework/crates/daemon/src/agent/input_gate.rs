@@ -109,8 +109,9 @@ impl InputGate {
         }
     }
 
+    /// A menu closed, also one opened during an input-row recovery, which the same probe settles.
     pub(super) fn waits_for_menu_composer(&self) -> bool {
-        self.menu && !self.needs_composer && self.recovery == RecoveryFrame::None
+        self.menu && !self.needs_composer && self.recovery != RecoveryFrame::Composer
     }
 
     /// A complete redraw replaced the menu. The probe can establish whether the composer is empty.
