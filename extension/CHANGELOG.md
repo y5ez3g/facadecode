@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.6
+
 ### Added
 
 - Run your agents on Facade Framework on macOS, Windows and Linux.
