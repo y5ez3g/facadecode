@@ -74,7 +74,7 @@ by Facade Framework. Persistent Agent, machine and message records belong to Fac
 `daemon_client.rs` opens the socket for the selected `FACADE_HOME`. If the command and a live daemon use spellings
 with the same path components, including redundant separators, Shell can use the daemon's original socket after
 verifying the selected home's daemon lock. For an ordinary command, it starts a keeper when neither service is
-running. The keeper starts the daemon. `status` starts the services like an ordinary command and asks the
+running. The keeper starts the daemon. `status` starts sleeping services but connects to a running daemon of any build without taking it over, and asks the
 daemon to wake each saved machine; it lists CLIs for each machine that answered and the reason for each that did
 not. When the services sleep, start help uses the committed machine name through the daemon's offline reader.
 When a name or number alone matches nothing, the error adds `unsearched_machines`'s sentence for the sleeping
