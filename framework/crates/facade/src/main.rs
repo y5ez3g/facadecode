@@ -629,7 +629,15 @@ fn run(command: Command) -> anyhow::Result<i32> {
         Command::Status { agent: Some(agent) } => {
             commands::inspect(&mut connect_or_start()?, agent).map(done)
         }
-        Command::Status { agent: None } => commands::status(&mut connect_or_start()?).map(done),
+        Command::Status { agent: None } => {
+            // A running daemon of any build only reports; status takes nothing over. A sleeping
+            // home starts its services.
+            let mut client = match daemon_client::probe()? {
+                Some(client) => client,
+                None => connect_or_start()?,
+            };
+            commands::status(&mut client).map(done)
+        }
         Command::Upgrade { version } => upgrade::run(version.as_deref()).map(done),
     }
 }
