@@ -147,7 +147,9 @@ environment. Daemon status gives the home, settings path, build, PIDs and local 
 For a terminal, local status also wakes each saved machine and lists every machine it tried in
 `machines`, with the reason for each that did not answer. A terminal's `cli.list` for another
 machine wakes it the same way. Both start the build a directly saved machine has and never
-install or upgrade it.
+install or upgrade it. Waking has no time limit. Once the machine is awake, a terminal's
+`cli.list` waits up to 10 seconds for its answer and otherwise fails as `unavailable`: the
+request timed out.
 
 ### Agent messages
 

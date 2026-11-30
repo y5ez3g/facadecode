@@ -1520,9 +1520,9 @@ impl Daemon {
                 self.ensure_machine_route(&id, caller).await?;
             }
             args.env = None;
-            // Once the route is open, the query waits as long as list_agents waits for the same
-            // listing. A peer that went silent leaves its session open until the transport gives
-            // up, which can take minutes on the end that did not dial.
+            // Once the route is open, the listing waits LIST_DEADLINE, as a query waits for each
+            // machine's records. A peer that went silent leaves its session open until the
+            // transport gives up, which can take minutes on the end that did not dial.
             let wait = query.then_some(LIST_DEADLINE);
             return self
                 .network_call::<wire::CliList>(&id, caller, args, wait)

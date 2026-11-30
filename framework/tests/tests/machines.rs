@@ -5769,9 +5769,10 @@ fn a_first_hop_that_needs_a_login_names_the_machine_behind_it() {
     );
 }
 
-/// A peer whose daemon stopped answering keeps its session open. `facade status` lists its CLIs
-/// no longer than list_agents waits for the same listing, says why for that machine, and lists
-/// the others.
+/// A peer whose daemon stopped answering keeps its session open. `facade status` waits for its
+/// CLIs no longer than a query waits for an awake machine, 10 seconds, says why for that machine,
+/// and lists the others. SIGSTOP holds the daemon, so the test runs on Unix.
+#[cfg(unix)]
 #[test]
 fn status_lists_other_machines_when_one_session_stops_answering() {
     let origin = TestHome::new("silent-origin");
@@ -5817,5 +5818,7 @@ fn status_lists_other_machines_when_one_session_stops_answering() {
         "{said}"
     );
     assert!(!row("good").contains("could not be listed"), "{said}");
-    assert!(took < secs(15), "status took {took:?}: {said}");
+    // The silent machine's 10 seconds and the other machine's listing. Without the limit, status
+    // would wait for as long as the daemon stays stopped.
+    assert!(took < secs(25), "status took {took:?}: {said}");
 }

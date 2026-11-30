@@ -76,7 +76,8 @@ with the same path components, including redundant separators, Shell can use the
 verifying the selected home's daemon lock. For an ordinary command, it starts a keeper when neither service is
 running. The keeper starts the daemon. `status` starts sleeping services but connects to a running daemon of any build without taking it over, and asks the
 daemon to wake each saved machine; it lists CLIs for each machine that answered and the reason for each that did
-not. When the services sleep, start help uses the committed machine name through the daemon's offline reader.
+not. An awake machine has 10 seconds to list its CLIs, so one that went silent with its session still open shows
+that the request timed out, and the others are listed. When the services sleep, start help uses the committed machine name through the daemon's offline reader.
 When a name or number alone matches nothing, the error adds `unsearched_machines`'s sentence for the sleeping
 and unreachable machines in its `machines` detail. Agent status uses the normal connection and Facade Framework routes that query. The caller can cancel an
 Attach reconnect while the socket opens or while Facade Framework answers hello.
