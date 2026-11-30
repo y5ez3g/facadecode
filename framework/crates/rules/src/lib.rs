@@ -416,6 +416,11 @@ pub enum InputRule {
         /// The CLI hides the terminal cursor and draws its own, one inverse cell in its input box.
         #[serde(default)]
         drawn_cursor: bool,
+        /// The CLI can draw its placeholder and submission hint in the default color, as Kiro 3.6.2
+        /// does when no terminal answers its background query. Its drawn cursor before the text
+        /// still tells a hint from a draft.
+        #[serde(default)]
+        plain_hints: bool,
         /// The complete background-filled composer remains visible after it stops drawing a caret.
         #[serde(default)]
         cursorless_composer: bool,
@@ -1087,14 +1092,22 @@ impl InputRule {
             _ => return false,
         };
         let Some(pattern) = pattern else { return false };
+        let plain = matches!(
+            self,
+            Self::PromptRow {
+                plain_hints: true,
+                ..
+            }
+        );
         reading.unsure
             && reading.line.as_ref().is_some_and(|line| {
                 let mut written = line
                     .cells
                     .iter()
                     .filter(|cell| !cell.text.trim().is_empty());
-                written.clone().any(|cell| cell.colored && !cell.dim)
-                    && written.all(|cell| cell.colored || cell.dim)
+                (plain
+                    || written.clone().any(|cell| cell.colored && !cell.dim)
+                        && written.all(|cell| cell.colored || cell.dim))
                     && pattern.is_match(
                         line.cells
                             .iter()

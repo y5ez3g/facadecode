@@ -989,20 +989,10 @@ impl<'a> Screen<'a> {
             InputRule::Box(input) => self.in_box(input),
             InputRule::PromptRow {
                 prompt,
-                alternate_prompt,
                 placeholder,
-                unready_hint,
-                dim_draft,
                 ..
             } => match placeholder {
-                Some(placeholder) => self.in_prompt_rows(
-                    prompt,
-                    alternate_prompt.as_deref(),
-                    placeholder,
-                    unready_hint.as_deref(),
-                    dim_draft.as_deref(),
-                    untouched_input,
-                ),
+                Some(placeholder) => self.in_prompt_rows(rule, placeholder, untouched_input),
                 None => self.on_prompt_row(prompt),
             },
         }
@@ -2443,15 +2433,29 @@ impl<'a> Screen<'a> {
     }
 
     /// Reads an input box with a prompt row and any wrapped rows under it.
+    /// `rule` is a prompt-row rule with `placeholder`.
     fn in_prompt_rows(
         &self,
-        prompt: &str,
-        alternate: Option<&str>,
+        rule: &InputRule,
         placeholder: &Regex,
-        unready_hint: Option<&Regex>,
-        dim_draft: Option<&Regex>,
         untouched_input: bool,
     ) -> Reading {
+        let InputRule::PromptRow {
+            prompt,
+            alternate_prompt,
+            unready_hint,
+            submission_hint,
+            dim_draft,
+            plain_hints,
+            ..
+        } = rule
+        else {
+            unreachable!("a prompt-row rule");
+        };
+        let (prompt, alternate) = (prompt.as_str(), alternate_prompt.as_deref());
+        let (unready_hint, dim_draft) = (unready_hint.as_deref(), dim_draft.as_deref());
+        // The submission hint, where the CLI can draw its hints plain.
+        let plain_hints = plain_hints.then_some(submission_hint.as_deref()).flatten();
         let Some((y, start)) = self.prompt_row_at(self.cursor, prompt, alternate) else {
             return self.elsewhere("no native prompt around the cursor");
         };
@@ -2487,7 +2491,10 @@ impl<'a> Screen<'a> {
             ));
         }
         let mut probe_unstyled_hint = false;
-        if y + 1 == end && self.cursor_at(start, y) && placeholder.is_match(joined(first).trim()) {
+        let hint_at_cursor = |pattern: &Regex| {
+            y + 1 == end && self.cursor_at(start, y) && pattern.is_match(joined(first).trim())
+        };
+        if hint_at_cursor(placeholder) {
             if first
                 .iter()
                 .filter(|cell| draws(cell))
@@ -2497,6 +2504,15 @@ impl<'a> Screen<'a> {
                     .with_line(line_of(self.row(y), y, start, false, self.cursor));
             }
             probe_unstyled_hint = untouched_input && !self.cursor_inferred;
+        }
+        // A plain hint follows the blank drawn caret, which a draft's first letter would fill.
+        // It then reads as a colored hint does, and a probe tells it from a draft.
+        if let Some(submission) = plain_hints
+            && first.first().is_some_and(|caret| caret.text() == " ")
+            && !self.cursor_inferred
+            && (hint_at_cursor(placeholder) || hint_at_cursor(submission))
+        {
+            probe_unstyled_hint = true;
         }
         let reading = self.after_prompt(y, end, "the prompt", None, probe_unstyled_hint, start);
         if self.cursor_inferred && reading.state == InputState::Usable {
