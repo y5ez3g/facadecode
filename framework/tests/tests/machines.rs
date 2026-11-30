@@ -1016,6 +1016,22 @@ fn status_wakes_saved_machines_without_installing() {
     assert!(row("gpu").contains("could not be listed: "), "{out}");
     assert!(missing.hello_result().is_none() && login.hello_result().is_none());
 
+    // A start without a CLI lists CLIs as a query: it says why staging cannot list them and
+    // installs nothing there.
+    let listing = local.run_facade(&["start", "--machine", "staging"]);
+    let refused = stderr(&listing);
+    // Missing a CLI stays a usage error.
+    assert_eq!(listing.status.code(), Some(2), "{refused}");
+    assert!(
+        refused.starts_with(
+            "error: Could not list the CLIs on \"staging\": Facade Framework is not installed on "
+        ) && refused.contains("Starting an agent there installs it.")
+            && refused
+                .contains("Name the CLI to start, such as 'facade start --machine staging codex'."),
+        "{refused}"
+    );
+    assert!(missing.hello_result().is_none());
+
     // A model's list_agents wakes the machine again to list what it can start.
     older.kill_home_processes();
     assert!(older.hello_result().is_none());

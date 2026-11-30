@@ -16,7 +16,7 @@ use super::topology::{LinkRecheck, Topology};
 use super::{Network, SessionId, wire};
 
 /// Ordered by how far an attempt may go, so a stronger waiter can retry a weaker failure.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum RouteAttempt {
     Passive,
     /// Starts the Facade Framework installed on the first hop and never installs or updates it.

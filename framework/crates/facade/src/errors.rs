@@ -369,6 +369,24 @@ pub(crate) fn query_failed(
     error
 }
 
+/// Why `facade start --machine <MACHINE>` without a CLI could not list that machine's CLIs, and
+/// how to go on: a start that names its CLI can install Facade Framework there.
+pub(crate) fn cli_list_failed(machine: &str, error: anyhow::Error) -> anyhow::Error {
+    let Some(body) = service_error(&error) else {
+        return error;
+    };
+    if let Some(problem) = machine_failure("start", machine, body) {
+        return problem.into();
+    }
+    Problem::Operation(format!(
+        "Could not list the CLIs on {}: {}\nName the CLI to start, such as 'facade start --machine {} codex'.",
+        quoted(machine),
+        single_line(&service_words(&body.message)),
+        single_line(machine)
+    ))
+    .into()
+}
+
 pub(crate) fn start_failed(
     cli: &str,
     machine: Option<&str>,

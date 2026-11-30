@@ -443,17 +443,32 @@ mod tests {
             // SSH needing a person answers everyone.
             (Passive, true, vec![true, true], None),
         ] {
+            let case = format!(
+                "waiters [WakeInstalled, Wake] after a failed {failed:?} attempt, interaction \
+                 {interaction}"
+            );
             let (mut waiting, mut answers) = waiters(&[WakeInstalled, Wake]);
             let retry = answer_failed(&mut waiting, failed, interaction, &error);
-            assert_eq!(answered(&mut answers), expected_answered);
-            assert!(retry == expected_retry, "after a failed attempt");
+            assert_eq!(
+                answered(&mut answers),
+                expected_answered,
+                "answered: {case}"
+            );
+            assert_eq!(retry, expected_retry, "retry: {case}");
         }
         let (mut waiting, mut answers) = waiters(&[WakeInstalled]);
-        assert!(answer_failed(&mut waiting, Passive, false, &error) == Some(WakeInstalled));
+        assert_eq!(
+            answer_failed(&mut waiting, Passive, false, &error),
+            Some(WakeInstalled),
+            "a query waiter after a failed passive probe"
+        );
         assert_eq!(answered(&mut answers), [false]);
-        // A waiter that went away is not retried for.
         let (mut waiting, answers) = waiters(&[Wake]);
         drop(answers);
-        assert!(answer_failed(&mut waiting, WakeInstalled, false, &error).is_none());
+        assert_eq!(
+            answer_failed(&mut waiting, WakeInstalled, false, &error),
+            None,
+            "a waiter that went away is not retried for"
+        );
     }
 }

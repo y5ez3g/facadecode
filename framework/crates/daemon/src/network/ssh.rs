@@ -149,8 +149,12 @@ impl Pipes {
             BootstrapAction::NeedsInstall => {
                 return Err(wire::error(
                     "not_found",
-                    "Facade Framework is not installed on the remote machine. Connect to it explicitly to install Facade Framework.",
-                ).into());
+                    format!(
+                        "Facade Framework is not installed on {}. Starting an agent there installs it.",
+                        ssh.config.ssh_destination,
+                    ),
+                )
+                .into());
             }
             BootstrapAction::UpgradeLocal => {
                 return Err(wire::error(

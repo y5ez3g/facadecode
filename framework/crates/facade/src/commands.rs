@@ -53,7 +53,13 @@ pub(crate) fn start(
         cli_and_args,
     } = options;
     let Some((cli, args)) = cli_and_args.split_first() else {
-        let available = available_clis(client, machine, workdir).unwrap_or_default();
+        let available = match available_clis(client, machine.clone(), workdir) {
+            Ok(available) => available,
+            Err(error) => match machine {
+                Some(machine) => return Err(errors::cli_list_failed(&machine, error)),
+                None => Vec::new(),
+            },
+        };
         return Err(Problem::MissingCli { available }.into());
     };
 
