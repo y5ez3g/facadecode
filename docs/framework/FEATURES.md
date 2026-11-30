@@ -260,7 +260,10 @@ Shell and VS Code launches. See the [product description](../PRODUCT.md) and
 ## Folders and machines
 
 - A start on this machine uses the caller's folder and environment. If no caller folder applies, the running machine
-  uses its login home. A start on another machine uses that machine's login environment.
+  uses its login home. A start on another machine uses that machine's login environment, read from its login shell
+  without a terminal. When the CLI is not on that PATH, the error names the file that shell reads, such as
+  `~/.zprofile` for zsh or `~/.profile` for bash, since that shell does not read `~/.zshrc`, and what `~/.bashrc`
+  sets after its check for a terminal does not apply.
 - `--worktree <BRANCH>` creates a worktree beside the repository from its current `HEAD`. The branch and path must
   be available. `--workdir` may name the repository root or one of its subdirectories. It can also select an existing
   worktree. In VS Code, the local location picker shows workspace folders and worktrees. The picker for another

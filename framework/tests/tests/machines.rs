@@ -2849,6 +2849,25 @@ fn start_folder_uses_the_remote_login_folder_and_requires_absolute_paths() {
     );
     assert_eq!(agent["reference"]["machine_id"], second_id, "{agent}");
 
+    // The remote start reads PATH from the login shell, so its error says which file sets it.
+    std::fs::write(
+        second.path.join("facade.json"),
+        r#"{"clis": {"gone": {"type": "fake", "program": "no-such-cli"}}}"#,
+    )
+    .unwrap();
+    let missing = first.run_facade(&["start", "-d", "--machine", "second", "gone"]);
+    let said = stderr(&missing);
+    assert_eq!(missing.status.code(), Some(1), "{said}");
+    #[cfg(unix)]
+    assert!(
+        said.contains(
+            "Could not start \"gone\" on second. no-such-cli was not found on PATH. Facade reads \
+             PATH from "
+        ) && said.contains(" as a login shell without a terminal"),
+        "{said}"
+    );
+    std::fs::remove_file(second.path.join("facade.json")).unwrap();
+
     let refused = first.run_facade(&[
         "start",
         "-d",
