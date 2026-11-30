@@ -8,8 +8,8 @@ use facade_base::api_v1::{ErrorBody, ErrorData};
 use serde_json::{Value, json};
 
 use crate::errors::{
-    AgentCommand, Problem, about_connection, agent_failed, exit_code, send_failed, start_failed,
-    stop_diagnostic, stop_failed, words,
+    AgentCommand, Problem, about_connection, agent_failed, cli_list_failed, exit_code, send_failed,
+    start_failed, stop_diagnostic, stop_failed, words,
 };
 
 fn given(text: &str) -> String {
@@ -112,6 +112,20 @@ fn agent_label(
         "state": state, "resumable": resumable,
     }))
     .expect("a public agent label")
+}
+
+#[test]
+fn a_start_without_a_cli_says_why_a_machine_s_clis_could_not_be_listed() {
+    let missing = refused(
+        "not_found",
+        "Facade Framework is not installed on sshlab@devbox. Starting an agent there installs it.",
+    );
+    assert_eq!(
+        words(&cli_list_failed("devbox", missing)),
+        "error: Could not list the CLIs on \"devbox\": Facade Framework is not installed on \
+         sshlab@devbox. Starting an agent there installs it.\n\
+         Name the CLI to start, such as 'facade start --machine devbox codex'."
+    );
 }
 
 #[test]
