@@ -64,7 +64,8 @@ const MAX_DRAIN_BYTES: usize = 4 * 1024 * 1024;
 /// How long a run's last output may take to arrive once its exit is known.
 const OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 /// After recovery the terminal is one column narrower for this long, or until the CLI writes, so
-/// that the CLI draws its screen again.
+/// that the CLI draws its screen again. A recovered composer that needs a whole redraw keeps the
+/// narrower width until the CLI writes.
 const REDRAW_NUDGE_TIMEOUT: Duration = Duration::from_millis(200);
 /// How long output settles before the screen is read for the CLI's status.
 const SCREEN_STATUS_DELAY: Duration = Duration::from_millis(200);
@@ -419,7 +420,8 @@ struct Actor {
 }
 
 enum RedrawNudge {
-    Restart(Instant),
+    /// Ends when the CLI writes, or at its deadline if it has one.
+    Restart(Option<Instant>),
     RecoveredCleanup,
 }
 
@@ -593,7 +595,7 @@ impl Actor {
                 TerminalWait::WriteOnly
             };
             let nudge_until = match self.redraw_nudge {
-                Some(RedrawNudge::Restart(until)) => Some(until),
+                Some(RedrawNudge::Restart(until)) => until,
                 _ => None,
             };
             let can_issue = self.delivery_can_issue();
@@ -813,7 +815,12 @@ impl Actor {
         } else {
             self.terminal.set_size(cols.saturating_sub(1).max(1), rows);
             pause_for_test("inside-nudge");
-            self.redraw_nudge = Some(RedrawNudge::Restart(Instant::now() + REDRAW_NUDGE_TIMEOUT));
+            // A recovered composer needs a whole redraw. A CLI that prints only changed cells and
+            // first draws after the deadline finds its old size again and prints nothing, so this
+            // nudge lasts until the CLI draws.
+            let until = (!self.input_gate.needs_recovery_redraw())
+                .then(|| Instant::now() + REDRAW_NUDGE_TIMEOUT);
+            self.redraw_nudge = Some(RedrawNudge::Restart(until));
         }
     }
 
@@ -6356,9 +6363,10 @@ mod tests {
             "the completed report stays done"
         );
         assert!(
-            new.redraw_nudge.is_some(),
-            "native recovery requests fresh paint"
+            matches!(new.redraw_nudge, Some(RedrawNudge::Restart(None))),
+            "native recovery requests fresh paint and keeps the narrower size until the CLI draws"
         );
+        assert_eq!(cli.size(), (79, 24));
         assert!(
             new.pending_delivery.is_none(),
             "the recovered screen is still old evidence"
