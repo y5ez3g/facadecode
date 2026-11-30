@@ -442,7 +442,7 @@ fn start_and_resume_describe_the_native_effects_of_launch_overrides() {
             ),
             (
                 "omp",
-                "apply them when marketplace.autoUpdate is auto",
+                "marketplace plugin updates for this unattended launch",
                 unattended,
             ),
             ("kiro-cli", "migrate existing V2 agent profiles", true),

@@ -172,6 +172,12 @@ fn claude_gets_a_server_file_of_the_run_its_tools_allowed_and_no_project_facade_
     );
     let settings: Value = serde_json::from_str(after(&launch, "--settings")).unwrap();
     assert_eq!(settings["disabledMcpjsonServers"], json!(["facade"]));
+    assert!(
+        launch
+            .launch_notes
+            .iter()
+            .any(|note| note.contains("a same-name entry in the project or a parent folder"))
+    );
     let own = launch_with_settings(r#"{"disabledMcpjsonServers":["mine"],"model":"opus"}"#);
     assert_eq!(
         (own["disabledMcpjsonServers"].clone(), own["model"].clone()),
@@ -234,6 +240,34 @@ fn claude_s_options_that_take_many_values_never_take_the_person_s_words() {
         unread.command
     );
     assert_eq!(unread.command.last().unwrap(), "-a prompt");
+
+    let separate = launch(
+        "claude",
+        &[
+            "--mcp-config=first.json",
+            "--mcp-config",
+            "second.json",
+            "third.json",
+            "--",
+            "-a prompt",
+        ],
+        &[],
+    );
+    assert!(
+        separate.command.ends_with(&words(&[
+            "--mcp-config=first.json",
+            "--mcp-config",
+            "second.json",
+            "third.json",
+            "--mcp-config",
+            &in_run("mcp.json"),
+            "--",
+            "-a prompt",
+        ])),
+        "{:?}",
+        separate.command
+    );
+    assert_eq!(values(&separate, "--allowedTools"), ["mcp__facade"]);
 }
 
 #[test]
@@ -338,6 +372,38 @@ fn opencode_gets_the_server_in_the_person_s_own_inline_configuration_after_their
         serde_json::to_string(&theirs["permission"]).unwrap(),
         r#"{"*":"deny","facade_*":"allow"}"#
     );
+    let native = json!({
+        "permission": {"read": "ask"},
+        "permissions": [{"action": "*", "resource": "*", "effect": "ask"}],
+        "mcp": {"servers": {
+            "facade": {"type": "local", "command": ["mine"], "disabled": true},
+            "other": {"type": "local", "command": ["other"]},
+        }},
+    });
+    let projected = launch(
+        "opencode",
+        &[],
+        &[("OPENCODE_CONFIG_CONTENT", &native.to_string())],
+    );
+    let inline = config(&projected);
+    assert_eq!(projected.tools, Tools::Injected);
+    assert_eq!(inline["permission"], native["permission"]);
+    assert_eq!(
+        inline["permissions"],
+        json!([
+            {"action": "*", "resource": "*", "effect": "ask"},
+            {"action": "facade_*", "resource": "*", "effect": "allow"},
+        ])
+    );
+    assert_eq!(
+        inline["mcp"]["servers"]["facade"]["command"],
+        json!(["/opt/facade-mcp", RUN_CREDENTIAL_ARG, RUN_TOKEN])
+    );
+    assert_eq!(inline["mcp"]["servers"]["facade"]["disabled"], false);
+    assert!(crate::is_wiring_env_value(
+        "OPENCODE_CONFIG_CONTENT",
+        &inline.to_string(),
+    ));
     // Read as OpenCode reads it: comments and trailing commas allowed, and a blank one as none.
     let commented = config(&launch(
         "opencode",
@@ -1137,26 +1203,24 @@ fn a_facade_server_of_the_person_s_own_withholds_tools_only_where_it_conflicts()
     );
     given("codex", &environment);
 
-    // OpenCode: its global configuration, comments and all, a project one, and the person's own
-    // inline configuration.
+    // OpenCode gives the run's inline entry precedence over the user's files.
     let opencode_mine = r#"{ "type": "local", "command": ["mine"] }"#;
     write(
         home.join(".config/opencode/opencode.jsonc"),
         &format!("// mine\n{}", servers("mcp", opencode_mine)),
     );
-    refused("opencode", &environment, "opencode.jsonc");
+    given("opencode", &environment);
     std::fs::remove_file(home.join(".config/opencode/opencode.jsonc")).unwrap();
     write(cwd.join("opencode.json"), &servers("mcp", opencode_mine));
-    refused("opencode", &environment, "app/opencode.json");
+    given("opencode", &environment);
     std::fs::remove_file(cwd.join("opencode.json")).unwrap();
     let inline = servers("mcp", opencode_mine);
-    refused(
+    given(
         "opencode",
         &[
             ("HOME", home.to_str().unwrap()),
             ("OPENCODE_CONFIG_CONTENT", &inline),
         ],
-        "its OPENCODE_CONFIG_CONTENT",
     );
     write(
         home.join(".config/opencode/opencode.json"),
@@ -1610,6 +1674,24 @@ fn copilot_is_given_the_tools_beside_a_selected_plugin_that_is_not_on_the_machin
     assert_eq!(launch.tools, Tools::Injected, "{:?}", launch.tools);
 }
 
+/// Copilot 1.0.116 defers MCP tools behind tool search once a run has more than 30 tools, and a later
+/// turn's search no longer lists the tools an earlier turn loaded. Facade's tools stay loaded.
+#[test]
+fn copilot_keeps_facade_tools_out_of_tool_search() {
+    let root = scratch("copilot-defer");
+    let (home, cwd) = (root.join("home"), root.join("project"));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let launch = launch_in(&cwd, "copilot", &[], &[("HOME", home.to_str().unwrap())]);
+    let (_, text) = launch
+        .files
+        .iter()
+        .find(|(file, _)| file == "copilot-mcp.json")
+        .unwrap();
+    let config = serde_json::from_str::<Value>(text).unwrap();
+    assert_eq!(config["mcpServers"]["facade"]["deferTools"], "never");
+    assert_eq!(launch.tools, Tools::Injected);
+}
+
 #[test]
 fn devin_prefers_the_run_relay_to_a_command_only_cursor_entry() {
     let root = scratch("devin-side-by-side");
@@ -1659,19 +1741,52 @@ fn devin_prefers_the_run_relay_to_a_command_only_cursor_entry() {
 
 #[test]
 fn devin_skips_a_conflicting_import_with_other_servers_and_reports_the_source() {
-    for (source, key, label) in [
-        (".cursor/mcp.json", "cursor", "Cursor"),
-        (".mcp.json", "claude", "Claude"),
-        (".claude/settings.local.json", "claude", "Claude"),
+    let relay = "/legacy/core/bin/facade-mcp";
+    for (source, key, label, servers, entry) in [
+        (
+            ".cursor/mcp.json",
+            "cursor",
+            "Cursor",
+            "mcpServers",
+            json!({"command": relay}),
+        ),
+        (
+            ".mcp.json",
+            "claude",
+            "Claude",
+            "mcpServers",
+            json!({"command": relay}),
+        ),
+        (
+            ".claude/settings.local.json",
+            "claude",
+            "Claude",
+            "mcpServers",
+            json!({"command": relay}),
+        ),
+        (
+            "opencode.json",
+            "opencode",
+            "OpenCode",
+            "mcp",
+            json!({"type": "local", "command": [relay]}),
+        ),
+        (
+            ".zed/settings.json",
+            "zed",
+            "Zed",
+            "context_servers",
+            json!({"command": relay}),
+        ),
     ] {
         let root = scratch("devin-mixed-import");
         let cwd = root.join("project");
         let config = cwd.join(source);
-        let original = r#"{ "mcpServers": {
-            "facade": { "command": "/legacy/core/bin/facade-mcp" },
-            "other": { "command": "/other/echo" }
-        } }"#;
-        write(config.clone(), original);
+        let original = json!({servers: {
+            "facade": entry, "other": { "command": "/other/echo" }
+        }})
+        .to_string();
+        write(config.clone(), &original);
         write(cwd.join(".cursor/rules/example.mdc"), "A project rule");
         let result = launch_in(&cwd, "devin", &[], &[("HOME", cwd.to_str().unwrap())]);
         let (_, settings) = result
@@ -1691,13 +1806,139 @@ fn devin_skips_a_conflicting_import_with_other_servers_and_reports_the_source() 
         assert!(result.launch_notes.contains(note));
         assert!(note.contains(&format!("Devin skipped {label} imports")));
         assert!(note.contains(&format!("{config:?}")));
-        assert!(note.contains("/legacy/core/bin/facade-mcp"));
+        assert!(note.contains(relay));
         assert!(note.contains(&format!(
             "Other {label} MCP servers and rules are unavailable"
         )));
         assert!(note.contains("Update or remove that facade entry"));
         assert_eq!(std::fs::read_to_string(config).unwrap(), original);
     }
+}
+
+#[test]
+fn devin_checks_the_personal_project_server_before_the_shared_one() {
+    let root = scratch("devin-native-mcp-precedence");
+    let (home, project, folder) = (root.join("home"), root.join("project"), root.join("run"));
+    let cwd = project.join("child");
+    let relay = home.join(facade_base::programs::PROGRAMS[1]);
+    let shared = project.join(".devin/mcp_config.json");
+    let personal = project.join(".devin/mcp_config.local.json");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir(project.join(".jj")).unwrap();
+    write(
+        shared.clone(),
+        r#"{"mcpServers":{"facade":{"command":"/other/mcp"}}}"#,
+    );
+    write(relay.clone(), "");
+    let entry = json!({"mcpServers":{"facade":{"command": relay}}}).to_string();
+    write(personal.clone(), &entry);
+    let env = run_variables();
+    let start = || {
+        let server = Server {
+            program: relay.to_str().unwrap(),
+            ..test_server(&cwd, &folder, &env)
+        };
+        launch_with_server("devin", &[], server, &[("HOME", home.to_str().unwrap())])
+    };
+    let launch = start();
+    assert_eq!(launch.tools, Tools::Injected);
+    assert_eq!(launch.tools_config, Some(personal.clone()));
+    assert!(launch.launch_warnings.is_empty());
+    assert_eq!(std::fs::read_to_string(&personal).unwrap(), entry);
+
+    write(personal, r#"{"mcpServers":{"facade":{"disabled":true}}}"#);
+    match start().tools {
+        Tools::NotGiven(why) => {
+            assert!(why.contains("mcp_config.local.json"), "{why}");
+            assert!(why.contains("disables"), "{why}");
+        }
+        other => panic!("used a shadowed server beside an explicit disable: {other:?}"),
+    }
+}
+
+#[test]
+fn devin_rechecks_the_next_source_after_disabling_an_import() {
+    let root = scratch("devin-import-fallback");
+    let (home, cwd, folder) = (root.join("home"), root.join("project"), root.join("run"));
+    let user = root.join("config");
+    let relay = home.join(facade_base::programs::PROGRAMS[1]);
+    let cursor = cwd.join(".cursor/mcp.json");
+    let opencode = cwd.join("opencode.json");
+    let zed = cwd.join(".zed/settings.json");
+    write(relay.clone(), "");
+    write(
+        zed.clone(),
+        r#"{"context_servers":{"facade":{"command":"/other/mcp"}}}"#,
+    );
+    write(
+        opencode.clone(),
+        &json!({"mcp":{"facade":{"command":[relay]}}}).to_string(),
+    );
+    write(
+        cursor.clone(),
+        r#"{"mcpServers":{"facade":{"command":"/legacy/facade-mcp"}}}"#,
+    );
+    let env = run_variables();
+    let start = || {
+        let server = Server {
+            program: relay.to_str().unwrap(),
+            ..test_server(&cwd, &folder, &env)
+        };
+        launch_with_server(
+            "devin",
+            &[],
+            server,
+            &[
+                ("HOME", home.to_str().unwrap()),
+                ("XDG_CONFIG_HOME", user.to_str().unwrap()),
+                ("APPDATA", user.to_str().unwrap()),
+            ],
+        )
+    };
+    let launch = start();
+    assert_eq!(launch.tools, Tools::Injected);
+    assert_eq!(launch.tools_config, Some(opencode.clone()));
+    let [warning] = launch.launch_warnings.as_slice() else {
+        panic!("expected one warning, got {:?}", launch.launch_warnings);
+    };
+    assert!(warning.contains("skipped Cursor"), "{warning}");
+
+    let assert_conflict = |blocker: &str| {
+        let launch = start();
+        let Tools::NotGiven(reason) = launch.tools else {
+            panic!("expected a blocked relay, got {:?}", launch.tools);
+        };
+        assert!(
+            reason.contains("Devin still uses the Cursor import"),
+            "{reason}"
+        );
+        assert!(reason.contains(&format!("{cursor:?}")), "{reason}");
+        assert!(
+            reason.contains("Skipping this import would expose another conflict"),
+            "{reason}"
+        );
+        assert!(reason.contains(blocker), "{reason}");
+        assert!(
+            launch
+                .launch_notes
+                .iter()
+                .all(|note| !note.contains("skipped Cursor"))
+        );
+        assert!(
+            !launch
+                .files
+                .iter()
+                .any(|(file, _)| file.starts_with("devin-config/"))
+        );
+    };
+    std::fs::remove_file(opencode).unwrap();
+    assert_conflict(zed.to_str().unwrap());
+    std::fs::remove_file(zed).unwrap();
+    write(
+        user.join("devin/mcp_config.json"),
+        r#"{"mcpServers":{"facade":{"command":"/other/mcp"}}}"#,
+    );
+    assert_conflict("Devin's user MCP configuration");
 }
 
 /// Devin can use an imported relay from the current Facade installation.
@@ -1985,6 +2226,27 @@ fn resume_describes_its_own_options_without_disclosing_the_session_or_returning_
     assert!(notes.contains("Added --config."));
     assert!(!notes.contains("private-native-session"));
     assert!(!notes.contains(RUN_TOKEN));
+
+    for run in [&launch, &resumed] {
+        let (_, overlay) = run
+            .files
+            .iter()
+            .find(|(name, _)| name == "omp-settings.yaml")
+            .unwrap();
+        let settings: Value = serde_json::from_str(overlay).unwrap();
+        assert_eq!(
+            settings["mcp"],
+            json!({"shared": false, "idleStopMinutes": 0})
+        );
+        let idle_note = run
+            .launch_notes
+            .iter()
+            .find(|note| note.starts_with("Set mcp.idleStopMinutes to 0"))
+            .unwrap();
+        assert!(idle_note.contains("disable MCP idle shutdown for this OMP run only"));
+        assert!(idle_note.contains("All MCP servers in this process stay running while idle"));
+        assert!(idle_note.contains("including servers you configured and servers OMP imported"));
+    }
 }
 
 #[test]
@@ -1996,4 +2258,51 @@ fn notes_do_not_claim_hooks_for_unreadable_settings() {
     assert!(!notes.contains("title command"));
     assert!(!notes.contains("Configured the CLI to allow Facade's own tools"));
     assert!(notes.contains("could not add native conversation reporting"));
+}
+
+#[test]
+fn oh_my_pi_names_the_codex_facade_entry_it_reads_in_the_home_folder() {
+    let home = scratch("omp-codex-guest");
+    let run_home = home.join(".facade-test");
+    let codex = home.join(".codex/config.toml");
+    let entry = |extra: &str| {
+        format!(
+            "[mcp_servers.node_repl]\ncommand = \"node_repl\"\n\n[mcp_servers.facade]\ncommand = '{}'\n{extra}",
+            home.join(".facade/core/bin/facade-mcp").display()
+        )
+    };
+    write(codex.clone(), &entry("enabled = true\n"));
+    let why = crate::project_guest_reply("omp", &home, &run_home)
+        .expect("a Codex facade entry without FACADE_HOME uses the run's home");
+    assert!(
+        why.starts_with(&format!("{} names a facade server.", codex.display())),
+        "{why}"
+    );
+    assert!(
+        why.contains("mcp__facade_managed_facade_send_message"),
+        "{why}"
+    );
+
+    let same = format!(
+        "[mcp_servers.facade.env]\nFACADE_HOME = '{}'\n",
+        run_home.display()
+    );
+    write(codex.clone(), &entry(&same));
+    assert!(crate::project_guest_reply("omp", &home, &run_home).is_some());
+
+    for other in [
+        "enabled = false\n".to_string(),
+        format!(
+            "[mcp_servers.facade.env]\nFACADE_HOME = '{}'\n",
+            home.join(".facade").display()
+        ),
+    ] {
+        write(codex.clone(), &entry(&other));
+        assert_eq!(
+            crate::project_guest_reply("omp", &home, &run_home),
+            None,
+            "{other}"
+        );
+    }
+    assert_eq!(crate::project_guest_reply("codex", &home, &run_home), None);
 }

@@ -40,10 +40,8 @@ const KNOWN_KEYS: &str = "keys are Enter (or Return), Escape (or Esc), Tab, Shif
 pub(crate) struct Modes {
     pub(crate) bracketed_paste: bool,
     pub(crate) application_cursor_keys: bool,
-    /// The CLI drew after earlier writes, with no queued person input
-    /// and room for Tab. An earlier submission can still be awaiting confirmation.
-    pub(crate) reveal_eligible: bool,
-    /// The composer can reveal now, after earlier submissions settled.
+    /// The CLI drew after earlier writes, with no person input waiting, earlier submissions
+    /// confirmed and room for Tab.
     pub(crate) reveal_ready: bool,
 }
 
@@ -903,6 +901,9 @@ pub(crate) struct Typist {
     agent: String,
     /// A probe under way: nothing else is typed until it is done.
     probing: Option<Probe>,
+    /// The last probe, whose space did not show by its deadline: it takes the space back if the
+    /// space shows later. The row is not probed again this run.
+    unechoed: Option<Probe>,
     /// What each row this run's probes tried was found to be: a row is tried once a run.
     probed: HashMap<Vec<LineCell>, ProbeVerdict>,
     /// The run's start waits on an input a probe may tell.
@@ -932,6 +933,7 @@ impl Typist {
             paste_held: false,
             agent: agent.to_string(),
             probing: None,
+            unechoed: None,
             probed: HashMap::new(),
             probe_wanted: false,
         }
@@ -942,6 +944,7 @@ impl Typist {
     pub(crate) fn clear_probes(&mut self) {
         self.probed.clear();
         self.probing = None;
+        self.unechoed = None;
         self.probe_wanted = false;
     }
 
@@ -992,6 +995,15 @@ impl Typist {
         }
     }
 
+    /// Keys other than a probe's go into the input: the person's, or a call's. A probe space that
+    /// has not shown may sit before or after them, so no Backspace goes for it.
+    pub(crate) fn others_write(&mut self) {
+        self.unechoed = None;
+        if let Some(probe) = &mut self.probing {
+            probe.followed();
+        }
+    }
+
     /// The run's start waits on an input that may hold a hint or a draft: it is probed once no call
     /// is typed and no paste is under way.
     pub(crate) fn want_probe(&mut self) {
@@ -1039,6 +1051,7 @@ impl Typist {
         let line = reading.line.clone().expect("an unprobed reading has a row");
         self.probed.insert(line.cells.clone(), ProbeVerdict::Other);
         self.probing = Some(Probe::new(line, now));
+        self.unechoed = None;
         self.record_write(offset, 1);
         Step {
             write: b" ".to_vec(),
@@ -1073,6 +1086,10 @@ impl Typist {
             }
             Next::Done(verdict) => {
                 self.probed.insert(probe.row().to_vec(), verdict);
+                None
+            }
+            Next::Unechoed => {
+                self.unechoed = Some(probe);
                 None
             }
         }
@@ -1151,6 +1168,18 @@ impl Typist {
             }
             BoxWrites::AwaitingEscape => {}
             BoxWrites::Allowed | BoxWrites::ProbeOnly | BoxWrites::ObserveOnly => {
+                if writes != BoxWrites::ObserveOnly
+                    && pause.is_none()
+                    && self.probing.is_none()
+                    && let Some(mut probe) = self.unechoed.take()
+                {
+                    let seen = observe();
+                    if seen.can_probe && probe.echoed_late(now, &seen.current) {
+                        self.probing = Some(probe);
+                    } else {
+                        self.unechoed = Some(probe);
+                    }
+                }
                 if let Some(probe) = self.probing.take()
                     && let Some(mut step) = self.continue_probe(probe, now, queued, &read_screen)
                 {
@@ -1197,7 +1226,7 @@ impl Typist {
 
     /// Stops every call and delivery with its actual write progress; delivery persistence may block.
     pub(crate) fn fail_all(&mut self, written: u64, why: &str) {
-        (self.probing, self.probe_wanted) = (None, false);
+        (self.probing, self.unechoed, self.probe_wanted) = (None, None, false);
         if let Some(mut call) = self.current.take() {
             let mut remaining = call.strokes.len();
             let mut partial = false;
@@ -1578,10 +1607,10 @@ impl Typist {
         &mut self,
         reading: BoxReading,
         input_written: bool,
-        startup_redraw: bool,
+        complete: bool,
     ) {
-        if let Some(probe) = &mut self.probing {
-            probe.saw_frame(reading, input_written, startup_redraw);
+        if let (Some(probe), Some(rule)) = (&mut self.probing, self.rule) {
+            probe.saw_frame(&rule.input, reading, input_written, complete);
         }
     }
 
@@ -1617,13 +1646,17 @@ impl Typist {
             })
     }
 
+    /// Whether this batch's Enter was issued and can be confirmed by an empty frame.
+    pub(super) fn awaiting_submission_confirmation(&self) -> bool {
+        self.batch
+            .as_ref()
+            .is_some_and(|batch| matches!(batch.phase, DeliveryPhase::Submitting))
+    }
+
     /// A redrawn native hint can confirm the Enter already sent for this batch.
     pub(super) fn delivery_frame_state(&self, reading: &BoxReading) -> InputState {
         if reading.unsure
-            && self
-                .batch
-                .as_ref()
-                .is_some_and(|batch| matches!(batch.phase, DeliveryPhase::Submitting))
+            && self.awaiting_submission_confirmation()
             && self
                 .rule
                 .is_some_and(|rule| rule.input.shows_submission_hint(reading))
@@ -1699,7 +1732,7 @@ impl Typist {
 
     pub(super) fn saw_interaction(&mut self) {
         if let Some(probe) = &mut self.probing {
-            probe.interrupt_startup_redraws();
+            probe.interrupt_redraws();
         }
         if let Some(batch) = &mut self.batch {
             batch.interrupted |= matches!(batch.phase, DeliveryPhase::Submitting);
@@ -1883,6 +1916,7 @@ impl Typist {
             let _ = call.answer.send(Err(crate::effect_deadline_passed()));
             return Step::wait(Some(now));
         }
+        self.others_write();
         let paste_rule = self.paste_rule();
         let call = self.current.as_mut().expect("active call");
         let mut receipt = Receipt {
@@ -2109,7 +2143,10 @@ impl Typist {
         {
             return self.begin_probe(&reading, now, offset);
         }
-        if may_write && info.state == InputState::Usable {
+        if may_write
+            && info.state == InputState::Usable
+            && !(reading.cursor_inferred && self.checks_paste_end(rule))
+        {
             let (index, next) = self
                 .inbox
                 .iter()
@@ -2132,8 +2169,9 @@ impl Typist {
                     text.push(' ');
                 }
                 let hold_until = self.holds_keys_until(now, &text);
-                let can_reveal =
-                    modes.bracketed_paste && modes.reveal_eligible && rule.tab_to_expand.is_some();
+                // Look for the drawing after the paste. A focus report before it can move the
+                // cursor without redrawing the empty box.
+                let can_reveal = modes.bracketed_paste && rule.tab_to_expand.is_some();
                 let draft = DraftCheck::new(text, hold_until, can_reveal);
                 let batch = Batch {
                     messages: vec![next],
@@ -2199,6 +2237,7 @@ impl Typist {
         }
         if may_write
             && !self.paste_held
+            && !(seen.current.cursor_inferred && self.checks_paste_end(rule))
             && self.recall(seen.current).info.state == InputState::Usable
         {
             return self.write_delivery_paste(batch, rule, now);
@@ -2578,6 +2617,10 @@ impl Typist {
         now: Instant,
         reading: &BoxReading,
     ) -> Step {
+        if reading.cursor_inferred {
+            // The box can show our paste without proving where a Backspace will act.
+            return self.wait_for_cleanup(batch, cleanup, InputState::Draft, now);
+        }
         if let Some((number, proof)) = self.draft_proof
             && proof.cleanup.is_none()
             && !self.keep_cleanup(number, proof, CleanupProgress::default())
@@ -3062,7 +3105,6 @@ mod tests {
     const ANY: Modes = Modes {
         bracketed_paste: true,
         application_cursor_keys: false,
-        reveal_eligible: true,
         reveal_ready: true,
     };
     const ALIASES: [&str; 6] = [
@@ -3154,7 +3196,7 @@ mod tests {
                 .as_ref()
                 .is_none_or(|receipt| receipt.complete(self.written as u64))
             {
-                typist.observe_probe_frame(reading.clone(), true, false);
+                typist.observe_probe_frame(reading.clone(), true, true);
             }
             let observed_at = self.observed_at.unwrap_or(now);
             let empty_after_write = (self.after_write
@@ -4275,6 +4317,26 @@ mod tests {
         assert!(terminal.write_all().starts_with(b"\x1b[200~"));
         terminal.step(&mut typist, start, ANY);
         (typist, number, told)
+    }
+
+    #[test]
+    fn cleanup_waits_for_a_real_caret_in_the_pasted_draft() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(2);
+        let (mut typist, _, _) = pasted(&post, &mut terminal, "hello", (start, deadline));
+        terminal.reading = BoxReading {
+            draft_cursor: None,
+            cursor_inferred: true,
+            ..input(InputState::Draft, Some("hello"))
+        };
+        terminal.step(&mut typist, deadline, ANY);
+        assert!(terminal.write_all().is_empty());
+
+        terminal.reading = input(InputState::Draft, Some("hello"));
+        terminal.step(&mut typist, deadline + Duration::from_millis(1), ANY);
+        assert_eq!(terminal.write_all(), vec![0x7f; 6]);
     }
 
     #[test]
@@ -5996,13 +6058,19 @@ mod tests {
         }
     }
 
-    /// A probe that runs out of time with an unfinished frame leaves the input as it is.
+    /// A probe that runs out of time with an unfinished frame presses nothing over what an earlier
+    /// frame showed. A later complete frame that shows its space lets it take the space back.
     #[test]
     fn a_probe_presses_no_key_over_what_an_earlier_frame_showed() {
         let space = || row(" ", 3, false);
         let menu = input(InputState::Interaction, None);
         let gone = row("other", 7, false);
-        for last in [space(), menu, gone, unread()] {
+        for (last, key) in [
+            (space(), &b"\x7f"[..]),
+            (menu, b""),
+            (gone, b""),
+            (unread(), b""),
+        ] {
             let post = test_messages();
             let mut terminal = Terminal::default();
             let start = Instant::now();
@@ -6021,9 +6089,197 @@ mod tests {
 
             let later = deadline + Duration::from_millis(40);
             terminal.reading = last;
-            terminal.step(&mut typist, later, ANY);
-            assert!(terminal.write_all().is_empty());
+            let mut written = Vec::new();
+            let mut wake = Some(later);
+            for _ in 0..5 {
+                wake = terminal.step(&mut typist, wake.unwrap_or(later), ANY);
+                written.extend(terminal.write_all());
+            }
+            assert_eq!(written, key);
         }
+    }
+
+    /// A slow CLI draws the probe space after its echo budget, as Qoder did while its
+    /// SessionStart hook ran: the space is taken back, the row is found a hint and the waiting
+    /// message goes in.
+    #[test]
+    fn a_probe_takes_back_a_space_that_shows_after_its_deadline_and_delivers() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let start = Instant::now();
+        let mut typist = probing(&post, &mut terminal, start);
+        let deadline = typist.probing.as_ref().unwrap().echo_deadline();
+        let hint = row("Try it", 2, true);
+        terminal.step(&mut typist, deadline, ANY);
+        assert!(terminal.write_all().is_empty());
+        assert!(!typist.probing());
+
+        let echoed = deadline + Duration::from_secs(5);
+        terminal.reading = row(" ", 3, false);
+        let mut wake = terminal.step(&mut typist, echoed, ANY);
+        let mut written = terminal.write_all();
+        for _ in 0..10 {
+            if !written.is_empty() {
+                break;
+            }
+            wake = terminal.step(&mut typist, wake.expect("it reads again"), ANY);
+            written = terminal.write_all();
+        }
+        assert_eq!(written, b"\x7f", "the late space is taken back");
+
+        terminal.reading = hint.clone();
+        let mut pasted = Vec::new();
+        for _ in 0..20 {
+            let at = wake.unwrap_or(echoed + Duration::from_secs(1));
+            wake = terminal.step(&mut typist, at, ANY);
+            pasted.extend(terminal.write_all());
+            if !pasted.is_empty() {
+                break;
+            }
+        }
+        assert!(!typist.probing());
+        assert_eq!(
+            typist.probed.get(&hint.line.unwrap().cells),
+            Some(&ProbeVerdict::Hint)
+        );
+        assert!(
+            String::from_utf8_lossy(&pasted).contains("hello"),
+            "the message goes in: {:?}",
+            String::from_utf8_lossy(&pasted)
+        );
+    }
+
+    /// Keys that go in after a probe space, the person's or a call's, may sit before or after it
+    /// once it shows: a late space is then left as it is, whether the keys went in while the probe
+    /// waited or after it gave up.
+    #[test]
+    fn a_late_probe_space_after_other_keys_gets_no_backspace() {
+        for during in [true, false] {
+            let post = test_messages();
+            let mut terminal = Terminal::default();
+            let start = Instant::now();
+            let mut typist = probing(&post, &mut terminal, start);
+            let deadline = typist.probing.as_ref().unwrap().echo_deadline();
+            if during {
+                typist.others_write();
+            }
+            terminal.step(&mut typist, deadline, ANY);
+            assert!(!typist.probing());
+            if !during {
+                typist.others_write();
+            }
+            terminal.reading = row(" ", 3, false);
+            let mut wake = Some(deadline + Duration::from_secs(1));
+            for _ in 0..10 {
+                let at = wake.unwrap_or(deadline + Duration::from_secs(2));
+                wake = terminal.step(&mut typist, at, ANY);
+                assert!(
+                    terminal.write_all().is_empty(),
+                    "during the probe: {during}"
+                );
+            }
+            assert!(!typist.probing());
+        }
+    }
+
+    /// `reading` with its input `by` rows further down, as output above it pushes it.
+    fn moved(mut reading: BoxReading, by: usize) -> BoxReading {
+        if let Some(line) = &mut reading.line {
+            line.row += by;
+            line.cursor.1 += by;
+        }
+        reading
+    }
+
+    /// Output above the input pushes it down while a probe waits, as Kiro's turn did: a complete
+    /// frame that draws the same input on its new row is followed, the space shows there and is
+    /// taken back, the hint drawn there again ends the probe and the message goes in. A redraw
+    /// that shows other text there, such as a person's, is not followed, and the space on the new
+    /// row gets no key.
+    #[test]
+    fn a_probe_follows_its_input_down_the_screen() {
+        for typed in [false, true] {
+            let post = test_messages();
+            let mut terminal = Terminal::default();
+            let start = Instant::now();
+            let mut typist = probing(&post, &mut terminal, start);
+            let hint = row("Try it", 2, true);
+            terminal.reading = moved(
+                match typed {
+                    false => hint.clone(),
+                    true => row("Try it, said a person", 2, true),
+                },
+                6,
+            );
+            terminal.step(&mut typist, start + PROBE_READ, ANY);
+            assert!(terminal.write_all().is_empty());
+            terminal.reading = moved(row(" ", 3, false), 6);
+            let mut wake = Some(start + PROBE_READ * 2);
+            let mut written = Vec::new();
+            for _ in 0..80 {
+                let at = wake.unwrap_or(start + Duration::from_secs(10));
+                wake = terminal.step(&mut typist, at, ANY);
+                written.extend(terminal.write_all());
+                if !written.is_empty() {
+                    break;
+                }
+            }
+            if typed {
+                assert!(
+                    written.is_empty(),
+                    "{:?}",
+                    String::from_utf8_lossy(&written)
+                );
+                assert!(!typist.probing());
+                continue;
+            }
+            assert_eq!(written, b"\x7f", "the space is taken back on the new row");
+
+            terminal.reading = moved(hint.clone(), 6);
+            let mut pasted = Vec::new();
+            for _ in 0..40 {
+                let at = wake.unwrap_or(start + Duration::from_secs(5));
+                wake = terminal.step(&mut typist, at, ANY);
+                pasted.extend(terminal.write_all());
+                if !pasted.is_empty() {
+                    break;
+                }
+            }
+            assert_eq!(
+                typist.probed.get(&hint.line.as_ref().unwrap().cells),
+                Some(&ProbeVerdict::Hint)
+            );
+            assert!(
+                String::from_utf8_lossy(&pasted).contains("hello"),
+                "the message goes in: {:?}",
+                String::from_utf8_lossy(&pasted)
+            );
+        }
+    }
+
+    /// A probe space that never shows gets no Backspace, and no later message presses another
+    /// space: the CLI may have taken it without drawing it. The row reads unknown.
+    #[test]
+    fn a_probe_space_that_never_shows_gets_no_key_from_later_messages() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let start = Instant::now();
+        let mut typist = probing(&post, &mut terminal, start);
+        let deadline = typist.probing.as_ref().unwrap().echo_deadline();
+        terminal.step(&mut typist, deadline, ANY);
+        assert!(!typist.probing());
+        let now = deadline + Duration::from_secs(1);
+        let (next, _) = message(&post, "next", now + Duration::from_secs(30));
+        typist.deliver(next);
+        for later in [0, 1, 10, 25] {
+            terminal.step(&mut typist, now + Duration::from_secs(later), ANY);
+            assert!(terminal.write_all().is_empty(), "no second space");
+        }
+        assert!(!typist.probing());
+        assert_eq!(
+            typist.recall(row("Try it", 2, true)).info.state,
+            InputState::Unknown
+        );
     }
 
     /// A run's start prompt goes first, ahead of every waiting message.

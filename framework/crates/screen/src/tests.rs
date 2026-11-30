@@ -241,7 +241,7 @@ fn input_frames_and_reports_keep_their_output_order() {
         InputEvent::Frame(screen, CursorRowWrites::Current) => {
             observed.push(screen.text(1).join("\n"))
         }
-        InputEvent::Frame(_, _) => {}
+        InputEvent::Frame(_, _) | InputEvent::PositionedHiddenCursor(_, _) => {}
     };
     let parsed = screen.feed_observing(
         b"old\x1b]7501;state=idle\x07\x1b[?2026h\r\x1b[2Kdraft\x1b[?2026l\
@@ -261,7 +261,7 @@ fn only_completed_frames_can_follow_a_report() {
         InputEvent::Frame(screen, CursorRowWrites::Current) => {
             observed.push(screen.text(1).join("\n"))
         }
-        InputEvent::Frame(_, _) => {}
+        InputEvent::Frame(_, _) | InputEvent::PositionedHiddenCursor(_, _) => {}
     };
     let parsed = screen.feed_observing(b"old\x1b]7501;state=idle\x07\x1b[1;2H", Some(&mut observe));
     assert!(
@@ -304,6 +304,33 @@ fn a_cursor_restored_after_sync_retains_the_frames_writes_across_reads() {
 }
 
 #[test]
+fn focus_out_keeps_frame_writes_when_the_cursor_is_positioned_after_sync() {
+    // Unfocused Copilot closes the update and positions the caret without issuing DECTCEM.
+    let output = b"\x1b[?2026h\x1b[2;1Heditor\x1b[4;1Hfooter\x1b[?2026l\x1b[2;7H";
+    for split in 0..=output.len() {
+        let mut screen = Screen::new(20, 5, 0);
+        screen.feed(b"\x1b[?25l");
+        let mut positioned = 0;
+        for chunk in [&output[..split], &output[split..]] {
+            screen.feed_observing(
+                chunk,
+                Some(&mut |event| {
+                    if let InputEvent::PositionedHiddenCursor(screen, CursorRowWrites::Current) =
+                        event
+                    {
+                        assert_eq!(screen.cursor(), (6, 1));
+                        assert!(!screen.view().cursor_visible);
+                        assert!(screen.frame_printed_cell(1, 0));
+                        positioned += 1;
+                    }
+                }),
+            );
+        }
+        assert_eq!(positioned, 1, "output split at {split}");
+    }
+}
+
+#[test]
 fn a_cursor_reveal_does_not_reuse_writes_across_output_or_input_boundaries() {
     let frame = b"\x1b[?2026h\x1b[?25l\x1b[2;1Heditor\x1b[4;1H\x1b[?2026l";
     let restore = b"\x1b[2;7H\x1b[?25h";
@@ -314,8 +341,9 @@ fn a_cursor_reveal_does_not_reuse_writes_across_output_or_input_boundaries() {
     ] {
         let mut screen = Screen::new(20, 5, 0);
         let mut observe = |event: InputEvent<'_>| {
-            if let InputEvent::Frame(screen, _) = event
-                && screen.view().cursor_visible
+            if let InputEvent::Frame(screen, _) | InputEvent::PositionedHiddenCursor(screen, _) =
+                event
+                && screen.cursor() == (6, 1)
             {
                 assert!(!screen.frame_printed_cell(1, 0));
             }
@@ -1271,4 +1299,118 @@ fn a_cleared_screen_is_not_kept_as_scrollback() {
     screen.feed(b"one\r\ntwo\r\nthree\r\nfour");
     screen.feed(b"\x1b[2J\x1b[Hnext");
     assert_eq!(screen.text(10), ["one", "next"]);
+}
+
+/// A CLI measures an emoji with a skin tone or a zero width joiner sequence as one glyph two
+/// columns wide, as kitty, WezTerm and Ghostty draw it. The screen keeps the whole sequence in one
+/// wide cell, so the CLI's cursor and its text agree; other widths stay as they were.
+#[test]
+fn an_emoji_sequence_takes_the_columns_of_one_emoji() {
+    let cases = [
+        ("👋🏽", 2, "skin tone"),
+        ("👨\u{200d}👩\u{200d}👧", 2, "zero width joiners"),
+        (
+            "👩\u{200d}❤\u{fe0f}\u{200d}👨",
+            2,
+            "a joined emoji with a presentation selector",
+        ),
+        ("🧪", 2, "a single emoji"),
+        ("🇨🇳", 2, "a flag"),
+        ("中", 2, "a CJK character"),
+        ("e\u{301}", 1, "a combining accent"),
+    ];
+    for (text, width, what) in cases {
+        let mut screen = Screen::new(20, 3, 0);
+        screen.feed(format!("{text}|").as_bytes());
+        assert_eq!(screen.cursor(), (width + 1, 0), "{what}");
+        assert_eq!(screen.text(1), vec![format!("{text}|")], "{what}");
+        let view = screen.selection_view(0);
+        assert_eq!(
+            view.text((1, 1), (20, 1)),
+            format!("{text}|"),
+            "{what}: copy"
+        );
+        let mut copy = Screen::new(20, 3, 0);
+        copy.feed(&screen.redraw(false, true));
+        assert_eq!(copy.text(1), screen.text(1), "{what}: redraw");
+        assert_eq!(copy.cursor(), screen.cursor(), "{what}: redraw");
+    }
+
+    // A joiner after a letter or a modifier after a letter joins nothing.
+    let mut screen = Screen::new(20, 3, 0);
+    screen.feed("a\u{200d}👩|".as_bytes());
+    assert_eq!(screen.cursor(), (4, 0));
+    let mut screen = Screen::new(20, 3, 0);
+    screen.feed("a🏽|".as_bytes());
+    assert_eq!(screen.cursor(), (4, 0));
+}
+
+/// U+FE0F turns a one-column emoji character into a color emoji two columns wide, as the CLIs
+/// measure it and kitty, WezTerm and Ghostty draw it. The screen widens that cell. A skin tone on
+/// a one-column emoji character widens it too, and the joined sequences built on them stay in it.
+#[test]
+fn a_presentation_selector_widens_a_one_column_emoji() {
+    let cases = [
+        ("❤\u{fe0f}", 2, "a heart"),
+        ("⚠\u{fe0f}", 2, "a warning sign"),
+        ("✔\u{fe0f}", 2, "a check mark"),
+        ("➡\u{fe0f}", 2, "an arrow"),
+        ("✌🏽", 2, "a skin tone on a one-column hand"),
+        ("❤\u{fe0f}\u{200d}🔥", 2, "a joined heart"),
+        ("🏳\u{fe0f}\u{200d}🌈", 2, "a joined flag"),
+        ("1\u{fe0f}\u{20e3}", 2, "a keycap"),
+        ("❤", 1, "a heart without the selector"),
+        ("❤\u{fe0e}", 1, "a heart with the text selector"),
+        ("a\u{fe0f}", 1, "a letter with the selector"),
+    ];
+    for (text, width, what) in cases {
+        let mut screen = Screen::new(20, 3, 0);
+        screen.feed(format!("{text}|").as_bytes());
+        assert_eq!(screen.cursor(), (width + 1, 0), "{what}");
+        assert_eq!(screen.text(1), vec![format!("{text}|")], "{what}");
+        let view = screen.selection_view(0);
+        assert_eq!(
+            view.text((1, 1), (20, 1)),
+            format!("{text}|"),
+            "{what}: copy"
+        );
+        let mut copy = Screen::new(20, 3, 0);
+        copy.feed(&screen.redraw(false, true));
+        assert_eq!(copy.text(1), screen.text(1), "{what}: redraw");
+        assert_eq!(copy.cursor(), screen.cursor(), "{what}: redraw");
+    }
+}
+
+/// A widened emoji follows the rules of a wide character at the right margin.
+#[test]
+fn a_widened_emoji_keeps_to_the_margins() {
+    // In the last column, the emoji moves to the next row like a wide character that does not fit.
+    let mut screen = Screen::new(10, 3, 0);
+    screen.feed("123456789❤\u{fe0f}|".as_bytes());
+    assert_eq!(screen.cursor(), (3, 1));
+    assert_eq!(screen.text(2), vec!["123456789❤\u{fe0f}|"]);
+    let view = screen.selection_view(0);
+    assert_eq!(view.text((1, 1), (10, 2)), "123456789❤\u{fe0f}|");
+    let mut copy = Screen::new(10, 3, 0);
+    copy.feed(&screen.redraw(false, true));
+    assert_eq!(copy.text(2), screen.text(2));
+    assert_eq!(copy.cursor(), screen.cursor());
+
+    // In the column before the last, it fills the row and the next character wraps.
+    let mut screen = Screen::new(10, 3, 0);
+    screen.feed("12345678❤\u{fe0f}|".as_bytes());
+    assert_eq!(screen.cursor(), (1, 1));
+    assert_eq!(screen.text(2), vec!["12345678❤\u{fe0f}|"]);
+
+    // Without automatic wrapping, an emoji in the last column stays one column wide.
+    let mut screen = Screen::new(10, 3, 0);
+    screen.feed("\x1b[?7l123456789❤\u{fe0f}".as_bytes());
+    assert_eq!(screen.cursor(), (9, 0));
+    assert_eq!(screen.text(1), vec!["123456789❤\u{fe0f}"]);
+
+    // Its second column clears a wide character it overwrites.
+    let mut screen = Screen::new(10, 3, 0);
+    screen.feed("中中\rx❤\u{fe0f}|".as_bytes());
+    assert_eq!(screen.cursor(), (4, 0));
+    assert_eq!(screen.text(1), vec!["x❤\u{fe0f}|"]);
 }

@@ -280,9 +280,14 @@ pub fn ssh_command_args(
 // Fish buffers a shell request through EOF. An exec request on Unix can load the
 // login profile and select a reader before the client sends the platform probe.
 // C shells require -l by itself and already read the login stream incrementally.
+// The local ssh runs under LC_ALL=C so its diagnostics stay readable, and a client and server that
+// send and accept LC_* carry that to the remote end. The login drops that one value, so the remote
+// daemon and its agents get the account's own locale. An LC_ALL the server's environment set
+// replaces the sent one and stays, as does one the login profile sets.
 #[doc(hidden)]
 pub const REMOTE_UNIX_LOGIN_COMMAND: &str = concat!(
     "exec /bin/sh -c '",
+    r#"if [ "${LC_ALL-}" = C ]; then unset LC_ALL; fi; "#,
     r#"shell=${SHELL##*/}; if [ "$shell" = csh ]; then exec "$SHELL" -l; "#,
     r#"elif [ "$shell" = tcsh ]; then exec "$SHELL" -l; fi; exec "$SHELL" -l -c "exec /bin/sh"'"#,
 );
@@ -334,7 +339,7 @@ pub fn trusted_login_args(
     args: &[String],
     known_hosts: Option<&Path>,
 ) -> anyhow::Result<Vec<String>> {
-    let mut words = ["-o", "BatchMode=yes"].map(String::from).to_vec();
+    let mut words = BATCH_MODE.map(String::from).to_vec();
     words.extend(strict_login_args(args, known_hosts)?);
     Ok(words)
 }
@@ -369,6 +374,28 @@ fn private_login_options(strict: bool) -> Vec<String> {
     args
 }
 
+/// The option a saved return login puts before the strict login options.
+const BATCH_MODE: [&str; 2] = ["-o", "BatchMode=yes"];
+
+/// The options saved logins put before the dedicated key's path.
+const DEDICATED_KEY_OPTIONS: [&str; 15] = [
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "IdentitiesOnly=yes",
+    "-o",
+    "IdentityAgent=none",
+    "-o",
+    "PubkeyAuthentication=yes",
+    "-o",
+    "PreferredAuthentications=publickey",
+    "-o",
+    "PasswordAuthentication=no",
+    "-o",
+    "KbdInteractiveAuthentication=no",
+    "-i",
+];
+
 /// Prepares the persisted login arguments used after dedicated-key enrollment.
 pub fn dedicated_login_args(
     args: &[String],
@@ -376,28 +403,28 @@ pub fn dedicated_login_args(
     known_hosts: Option<&Path>,
 ) -> anyhow::Result<Vec<String>> {
     let args = protected_login_options(args, "iIEy")?;
-    let mut words = [
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "IdentitiesOnly=yes",
-        "-o",
-        "IdentityAgent=none",
-        "-o",
-        "PubkeyAuthentication=yes",
-        "-o",
-        "PreferredAuthentications=publickey",
-        "-o",
-        "PasswordAuthentication=no",
-        "-o",
-        "KbdInteractiveAuthentication=no",
-        "-i",
-    ]
-    .map(String::from)
-    .to_vec();
+    let mut words = DEDICATED_KEY_OPTIONS.map(String::from).to_vec();
     words.push(ssh_literal_path(key_path)?);
     words.extend(strict_login_args(&args, known_hosts)?);
     Ok(words)
+}
+
+/// The person's own arguments in login arguments that [`dedicated_login_args`] or
+/// [`trusted_login_args`] saved, without the options and key Facade put before them, for a command
+/// that can ask for a password again. Arguments saved any other way come back unchanged.
+pub fn own_login_args(saved: &[String]) -> &[String] {
+    let private = private_login_options(true);
+    let after = |prefix: &[&str], key: usize| {
+        let start = prefix.len() + key;
+        let end = start + private.len();
+        (saved.len() > end
+            && saved[..prefix.len()].iter().eq(prefix.iter())
+            && saved[start..end] == private[..])
+            .then(|| &saved[end..])
+    };
+    after(&DEDICATED_KEY_OPTIONS, 1)
+        .or_else(|| after(&BATCH_MODE, 0))
+        .unwrap_or(saved)
 }
 
 fn ssh_literal_path(path: &Path) -> anyhow::Result<String> {
@@ -513,6 +540,12 @@ pub fn parse_remote_platform(line: &[u8]) -> Option<RemoteLoginShell> {
         return Some(RemoteLoginShell::Unix);
     }
     is_windows_absolute_path(pshome).then_some(RemoteLoginShell::PowerShell)
+}
+
+/// Whether `home` is an absolute path on a Unix or a Windows machine. The other machine's shell
+/// expands nothing in it, such as `~`.
+pub fn is_absolute_remote_home(home: &str) -> bool {
+    home.starts_with('/') || is_windows_absolute_path(home.as_bytes())
 }
 
 fn is_windows_absolute_path(path: &[u8]) -> bool {

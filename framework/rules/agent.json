@@ -16,7 +16,16 @@
 		"placeholder": "^(?:Plan, search, build anything|Add a follow-up(?: — /plan to review and build)?)(?: {2,}ctrl\\+c to stop)?$",
 		"dim_draft": "^\\[Pasted text #\\d+ \\+\\d+ lines?\\]$",
 		"drawn_cursor": true,
+		"cursorless_composer": true,
 		"menus": [
+			{
+				"selected": "^ *│ +⚠ MCP Server Approval Required +│ *$",
+				"hint": {
+					"pattern": "^ *│ +Use arrow keys to navigate, Enter to select, or press the key shown *│ *$",
+					"within": 16
+				},
+				"wait_kind": "permission"
+			},
 			{
 				"selected": "^ *│ +▶ \\[(?:a\\] (?:Trust this workspace|Approve all servers)|w\\] Trust this workspace, but don't enable all MCP servers|c\\] Continue without approval|q\\] Quit) *│ *$",
 				"hint": {
@@ -33,13 +42,21 @@
 				}
 			},
 			{
-				"selected": "^ +Cursor Agent$",
-				"hint": { "pattern": "^ +Press any key to log in\\.\\.\\.$", "within": 2 }
+				"selected": "^ +(?:Cursor Agent|v[0-9]{4}\\.[0-9]{2}\\.[0-9]{2}-[a-f0-9]+)$",
+				"hint": { "pattern": "^ +Press any key to log in\\.\\.\\.$", "within": 2 },
+				"wait_kind": "auth"
 			},
 			{
-				"selected": "^ Available models +Max mode:",
+				"selected": "^ *│ +ℹ (?:Command Execution|Network Access Configuration) +│ *$",
+				"hint": {
+					"pattern": "^ *│ +Use arrow keys to navigate, Enter to select, or press the key shown *│ *$",
+					"within": 12
+				}
+			},
+			{
+				"selected": "^ (?:Available models|Models matching \".*\"(?: \\(no matches\\))?) +Max mode:",
 				"below_prompt": true,
-				"hint": { "pattern": "^ Type to filter • Enter to select • Tab to edit$", "within": 9 }
+				"hint": { "pattern": "^ (?:Type|Edit prompt) to filter • Enter to select • Tab to edit$", "within": 9 }
 			}
 		]
 	},

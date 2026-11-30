@@ -9,8 +9,8 @@ use facade_base::programs::{on_path, program_of};
 use facade_base::system::{SYSTEM, System, env_var};
 use serde_json::{Map, Value, json};
 
-use super::config_files::{config_home, folder_named, home, project_files};
-use super::servers::{Entry, SERVER, agy_entry, runs_facade_mcp};
+use super::config_files::{config_home, folder_named, home, project_folders, read_config};
+use super::servers::{Entry, SERVER, agy_entry, is_server_program, runs_facade_mcp};
 use super::{MergedSettings, Server, Wiring};
 use crate::formats::parse_jsonc;
 
@@ -22,13 +22,54 @@ const ORIGINAL_HOME: &str = "FACADE_DEVIN_ORIGINAL_CONFIG_HOME";
 const RUN_CONFIG: &str = "devin-config";
 const USER_SETTINGS: &str = "devin-config/devin/config.json";
 const USER_MCP: &str = "devin-config/devin/mcp_config.json";
-const IMPORTS: &[(&str, &str, &str)] = &[
-    (".cursor/mcp.json", "cursor", "Cursor"),
-    (".mcp.json", "claude", "Claude"),
-    (".claude/settings.json", "claude", "Claude"),
-    (".claude/settings.local.json", "claude", "Claude"),
+const LOCAL_SETTINGS: &str = ".devin/config.local.json";
+const SHARED_SETTINGS: &str = ".devin/config.json";
+const PROJECT_SETTINGS: [&str; 2] = [LOCAL_SETTINGS, SHARED_SETTINGS];
+
+#[derive(Clone, Copy)]
+struct Import {
+    key: &'static str,
+    label: &'static str,
+    servers: &'static str,
+}
+
+const CLAUDE: Import = Import {
+    key: "claude",
+    label: "Claude",
+    servers: "mcpServers",
+};
+const CURSOR: Import = Import {
+    key: "cursor",
+    label: "Cursor",
+    servers: "mcpServers",
+};
+const OPENCODE: Import = Import {
+    key: "opencode",
+    label: "OpenCode",
+    servers: "mcp",
+};
+const ZED: Import = Import {
+    key: "zed",
+    label: "Zed",
+    servers: "context_servers",
+};
+
+// Devin 3000.15.14 takes the nearest project folder first. Within one folder, it
+// prefers native settings, then Claude, Cursor, OpenCode and Zed in this order.
+// Devin migrates legacy project MCP entries at the repository root before reading
+// the dedicated file for that scope.
+const PROJECT_MCP: &[(&str, Option<Import>)] = &[
+    (LOCAL_SETTINGS, None),
+    (".devin/mcp_config.local.json", None),
+    (SHARED_SETTINGS, None),
+    (".devin/mcp_config.json", None),
+    (".claude/settings.local.json", Some(CLAUDE)),
+    (".claude/settings.json", Some(CLAUDE)),
+    (".mcp.json", Some(CLAUDE)),
+    (".cursor/mcp.json", Some(CURSOR)),
+    ("opencode.json", Some(OPENCODE)),
+    (".zed/settings.json", Some(ZED)),
 ];
-const PROJECT_SETTINGS: &[&str] = &[".devin/config.json", ".devin/config.local.json"];
 
 pub(crate) fn user_dir(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
     let root = match SYSTEM {
@@ -71,16 +112,13 @@ pub(super) fn tools(
     environment: &BTreeMap<String, String>,
 ) -> Result<Wiring, String> {
     let (mut settings, mut mcp) = user_settings(server.cwd, environment)?;
-    if mcp["mcpServers"]
-        .get(SERVER)
-        .is_some_and(|entry| !runs_facade_mcp(entry))
-    {
-        return Err(format!(
-            "Devin's user MCP configuration names a {SERVER} server that is not Facade's"
-        ));
-    }
-    let (tools_config, launch_notes) =
-        project_imports(server.cwd, entry, environment, &mut settings)?;
+    let (tools_config, launch_notes) = effective_relay(
+        server.cwd,
+        entry,
+        environment,
+        mcp["mcpServers"].get(SERVER),
+        &mut settings,
+    )?;
     session_start(&mut settings)?;
     let servers = object_at(&mut mcp, "mcpServers", "the user MCP configuration")?;
     servers.insert(SERVER.into(), agy_entry(entry));
@@ -131,87 +169,150 @@ pub(super) fn tools(
     })
 }
 
-fn project_imports(
+fn effective_relay(
     cwd: &Path,
     entry: &Entry<'_>,
     environment: &BTreeMap<String, String>,
+    user_server: Option<&Value>,
     settings: &mut Value,
 ) -> Result<(Option<PathBuf>, Vec<String>), String> {
-    let mut native = Vec::new();
     let mut notes = Vec::new();
-    let mut disabled = Vec::new();
-    let names = PROJECT_SETTINGS
-        .iter()
-        .copied()
-        .chain([".devin/mcp_config.json", ".devin/mcp_config.local.json"])
-        .collect::<Vec<_>>();
-    for file in project_files(cwd, &names) {
-        let config = read_object(&file)?;
-        if PROJECT_SETTINGS.iter().any(|name| file.ends_with(name)) {
-            for (_, key, _) in IMPORTS {
-                if config["read_config_from"][key].as_bool() == Some(false) {
-                    disabled.push(*key);
-                }
+    let mut active_import = None;
+    let projects: Vec<_> = project_folders(cwd, &[".git", ".jj"])
+        .map(|folder| {
+            let settings = PROJECT_SETTINGS.map(|name| read_config(&folder.join(name)));
+            (folder, settings)
+        })
+        .collect();
+    let root = projects.last().map(|(folder, _)| *folder);
+    let project_import_disabled = |key: &str| {
+        // Separate shared and personal settings in one folder can each turn off
+        // an import. A nearer explicit preference replaces the ancestor's.
+        projects.iter().find_map(|(_, settings)| {
+            settings
+                .iter()
+                .flatten()
+                .filter_map(|config| config["read_config_from"][key].as_bool())
+                .reduce(|a, b| a && b)
+        }) == Some(false)
+    };
+    for (folder, _) in &projects {
+        for &(name, import) in PROJECT_MCP {
+            if import.is_some_and(|source| {
+                settings["read_config_from"][source.key].as_bool() == Some(false)
+                    || project_import_disabled(source.key)
+            }) || (Some(*folder) != root && PROJECT_SETTINGS.contains(&name))
+            {
+                continue;
             }
-        }
-        if let Some(configured) = config["mcpServers"].get(SERVER) {
-            check_facade_entry(&file, configured)?;
-            native.push(file);
-        }
-    }
-    let native_project_has_facade = !native.is_empty();
-    let mut conflicting = Vec::new();
-    for &(name, key, label) in IMPORTS {
-        if settings["read_config_from"][key].as_bool() == Some(false) || disabled.contains(&key) {
-            continue;
-        }
-        for file in project_files(cwd, &[name]) {
-            let config = read_object(&file)?;
-            let Some(configured) = config["mcpServers"].get(SERVER) else {
+            let file = folder.join(name);
+            let Some(config) = read_config(&file) else {
                 continue;
             };
-            check_facade_entry(&file, configured)?;
-            if !native_project_has_facade
-                && let Some(target) = foreign_relay(configured, entry, environment, cwd)
-            {
-                conflicting.push(key);
-                notes.push(format!(
-                    "Devin skipped {label} imports for this run because the facade entry in {file:?} points to another Facade relay or home ({target:?}). Other {label} MCP servers and rules are unavailable for this run. Update or remove that facade entry to restore the import."
+            let Some(configured) = ProjectServer::read(&config, import) else {
+                continue;
+            };
+            if configured.disabled {
+                return Err(relay_conflict(
+                    active_import.as_deref(),
+                    format!(
+                        "{} disables the facade MCP server for this project",
+                        file.display()
+                    ),
                 ));
-            } else {
-                native.push(file);
             }
+            let Some(command) = configured
+                .command
+                .filter(|cmd| is_server_program(Some(cmd)))
+            else {
+                return Err(relay_conflict(
+                    active_import.as_deref(),
+                    format!(
+                        "{} names a {SERVER} server that is not Facade's and has project precedence",
+                        file.display()
+                    ),
+                ));
+            };
+            let Some(Import { key, label, .. }) = import else {
+                return Ok((Some(file), notes));
+            };
+            let Some(target) = foreign_relay(command, configured.env, entry, environment, cwd)
+            else {
+                return Ok((Some(file), notes));
+            };
+            // A refused launch keeps the original configuration and this first import.
+            active_import.get_or_insert_with(|| {
+                format!(
+                    "Devin still uses the {label} import in {file:?}, where the facade entry points to another Facade relay or home ({target:?})"
+                )
+            });
+            if settings["read_config_from"].is_null() {
+                settings["read_config_from"] = json!({});
+            }
+            object_at(settings, "read_config_from", "the user configuration")?
+                .insert(key.into(), json!(false));
+            notes.push(format!(
+                "Devin skipped {label} imports for this run because the facade entry in {file:?} points to another Facade relay or home ({target:?}). Other {label} MCP servers and rules are unavailable for this run. Update or remove that facade entry to restore the import."
+            ));
         }
     }
-    if !conflicting.is_empty() {
-        if settings["read_config_from"].is_null() {
-            settings["read_config_from"] = json!({});
-        }
-        let imports = object_at(settings, "read_config_from", "the user configuration")?;
-        for key in conflicting {
-            imports.insert(key.into(), json!(false));
-        }
+    if user_server.is_some_and(|entry| !runs_facade_mcp(entry)) {
+        return Err(relay_conflict(
+            active_import.as_deref(),
+            format!("Devin's user MCP configuration names a {SERVER} server that is not Facade's"),
+        ));
     }
-    let tools_config = match native.as_slice() {
-        [file] => Some(file.clone()),
-        _ => None,
-    };
-    Ok((tools_config, notes))
+    Ok((None, notes))
 }
 
-fn check_facade_entry(file: &Path, configured: &Value) -> Result<(), String> {
-    if runs_facade_mcp(configured) {
-        Ok(())
-    } else {
-        Err(format!(
-            "{} names a {SERVER} server that is not Facade's and has project precedence",
-            file.display()
-        ))
+fn relay_conflict(active_import: Option<&str>, blocker: String) -> String {
+    match active_import {
+        Some(active) => format!(
+            "{active}. Skipping this import would expose another conflict. {blocker}. Point the active facade entry at this installation, or fix the next conflict and then remove the active entry."
+        ),
+        None => blocker,
+    }
+}
+
+struct ProjectServer<'a> {
+    command: Option<&'a str>,
+    env: &'a Value,
+    disabled: bool,
+}
+
+impl<'a> ProjectServer<'a> {
+    fn read(config: &'a Value, import: Option<Import>) -> Option<Self> {
+        let server =
+            config[import.map_or("mcpServers", |source| source.servers)][SERVER].as_object()?;
+        let opencode = import.is_some_and(|source| source.key == OPENCODE.key);
+        let command = match server.get("command") {
+            Some(Value::String(program)) => Some(program.as_str()),
+            Some(Value::Array(words)) if opencode && words.iter().all(Value::is_string) => {
+                words.first().and_then(Value::as_str)
+            }
+            None | Some(Value::Null) => None,
+            _ => return None,
+        };
+        let remote = server.get("url").is_some_and(Value::is_string);
+        let (env, disabled) = if opencode {
+            (
+                "environment",
+                server.get("enabled") == Some(&Value::Bool(false)),
+            )
+        } else {
+            ("env", server.get("disabled") == Some(&Value::Bool(true)))
+        };
+        Some(Self {
+            command: if remote { None } else { command },
+            env: server.get(env).unwrap_or(&Value::Null),
+            disabled,
+        })
     }
 }
 
 fn foreign_relay<'a>(
-    configured: &'a Value,
+    command: &'a str,
+    relay_env: &'a Value,
     entry: &Entry<'_>,
     environment: &BTreeMap<String, String>,
     cwd: &Path,
@@ -220,23 +321,20 @@ fn foreign_relay<'a>(
         .env
         .iter()
         .find_map(|(name, value)| (name == "FACADE_HOME").then(|| Path::new(value)));
-    if let Some(home) = configured["env"]["FACADE_HOME"]
+    if let Some(home) = relay_env["FACADE_HOME"]
         .as_str()
         .filter(|home| !home.is_empty())
         && !run_home.is_some_and(|ours| same_path(ours, Path::new(home)))
     {
         return Some(home);
     }
-    let command = configured["command"]
-        .as_str()
-        .or_else(|| configured["command"].as_array()?.first()?.as_str())?;
     let resolved = program_of(command, environment, &cwd.to_string_lossy());
     let resolved = if resolved == command
         && Path::new(command)
             .file_name()
             .is_some_and(|name| name == command)
     {
-        let path = configured["env"]["PATH"]
+        let path = relay_env["PATH"]
             .as_str()
             .or_else(|| env_var(environment, "PATH"));
         on_path(command, path, cwd).unwrap_or_else(|| PathBuf::from(command))

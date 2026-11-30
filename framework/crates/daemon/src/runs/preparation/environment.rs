@@ -3,17 +3,40 @@
 //! as a CLI draws for the terminal it is shown in.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use facade_base::system::{SYSTEM, System, env_var};
+use facade_rules::Rule;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 /// Travels with a run's environment so a Shell command inside the run can restore its inputs.
 const LAUNCH_ENV: &str = "FACADE_LAUNCH_ENV";
+const WIRING_INPUT: &str = "wiring-input.json";
 
 #[derive(Serialize, Deserialize)]
-struct LaunchValue {
+#[serde(untagged)]
+enum LaunchValue {
+    Setting(LaunchSetting),
+    Wiring(WiringReference),
+}
+
+#[derive(Serialize, Deserialize)]
+struct LaunchSetting {
     generated: String,
+    previous: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WiringReference {
+    run: PathBuf,
+    fingerprint: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WiringInput {
+    name: String,
+    fingerprint: String,
     previous: Option<String>,
 }
 
@@ -120,20 +143,39 @@ pub(super) fn apply(
     env: &mut BTreeMap<String, String>,
     added: Vec<(String, String)>,
     launch_env: BTreeMap<String, String>,
+    run: &Path,
+    contents: &mut Vec<(String, String)>,
 ) -> Option<String> {
-    for (name, value) in added {
-        set(env, name, value);
-    }
     let mut changed = BTreeMap::new();
+    for (name, generated) in added {
+        if facade_rules::is_wiring_env_value(&name, &generated) {
+            let fingerprint = fingerprint(&generated);
+            let input = WiringInput {
+                name: name.clone(),
+                fingerprint: fingerprint.clone(),
+                previous: env_var(env, &name).map(str::to_owned),
+            };
+            contents.push((
+                WIRING_INPUT.into(),
+                serde_json::to_string(&input).expect("the original configuration is text"),
+            ));
+            let reference = WiringReference {
+                run: run.to_owned(),
+                fingerprint,
+            };
+            changed.insert(name.clone(), LaunchValue::Wiring(reference));
+        }
+        set(env, name, generated);
+    }
     for (name, generated) in launch_env {
         let previous = env_var(env, &name);
         if previous != Some(&generated) {
-            let value = LaunchValue {
+            let value = LaunchSetting {
                 generated: generated.clone(),
                 previous: previous.map(str::to_owned),
             };
             set(env, name.clone(), generated);
-            changed.insert(name, value);
+            changed.insert(name, LaunchValue::Setting(value));
         }
     }
     if changed.is_empty() {
@@ -146,13 +188,40 @@ pub(super) fn apply(
     ))
 }
 
-/// Restores inputs before the destination applies its entry. A later change from the invoking
-/// shell, including unsetting a variable, takes precedence over the recorded value.
-pub(crate) fn restore_launch_environment(env: &mut BTreeMap<String, String>) {
-    let changed = env_var(env, LAUNCH_ENV)
-        .and_then(|text| serde_json::from_str::<BTreeMap<String, LaunchValue>>(text).ok());
+/// Restores inputs before the destination applies its entry and removes the source's wiring.
+/// A later change from the invoking shell, including unsetting a variable, takes precedence.
+pub(crate) fn restore_launch_environment(
+    env: &mut BTreeMap<String, String>,
+    source: Option<&Rule>,
+) {
+    let runs = facade_base::paths::framework_dir()
+        .ok()
+        .map(|dir| dir.join("runs"));
+    restore_from(env, source, runs.as_deref());
+}
+
+fn restore_from(env: &mut BTreeMap<String, String>, source: Option<&Rule>, runs: Option<&Path>) {
+    let mut changed = env_var(env, LAUNCH_ENV)
+        .and_then(|text| serde_json::from_str::<BTreeMap<String, LaunchValue>>(text).ok())
+        .unwrap_or_default();
     remove(env, LAUNCH_ENV);
-    for (name, value) in changed.into_iter().flatten() {
+    // Hold tracked wiring aside so a legacy cleanup cannot strip the restored user's entry.
+    let wiring: Vec<_> = changed
+        .extract_if(.., |_, value| matches!(value, LaunchValue::Wiring(_)))
+        .filter_map(|(name, value)| {
+            let LaunchValue::Wiring(reference) = value else {
+                return None;
+            };
+            restore_wiring(env, runs, name, reference)
+        })
+        .collect();
+    if let Some(rule) = source {
+        rule.remove_wiring_environment(env);
+    }
+    for (name, value) in changed {
+        let LaunchValue::Setting(value) = value else {
+            continue;
+        };
         if env_var(env, &name) == Some(&value.generated)
             && facade_rules::is_launch_env_value(&name, &value.generated)
         {
@@ -162,6 +231,51 @@ pub(crate) fn restore_launch_environment(env: &mut BTreeMap<String, String>) {
             }
         }
     }
+    for (name, value) in wiring {
+        set(env, name, value);
+    }
+}
+
+fn restore_wiring(
+    env: &mut BTreeMap<String, String>,
+    runs: Option<&Path>,
+    name: String,
+    reference: WiringReference,
+) -> Option<(String, String)> {
+    let inherited = env_var(env, &name);
+    let from_run = inherited.is_some_and(|value| {
+        facade_rules::is_wiring_env_value(&name, value)
+            && fingerprint(value) == reference.fingerprint
+    });
+    let saved = runs
+        .and_then(|runs| read_wiring_input(runs, &reference))
+        .filter(|input| input.name == name);
+    let original = if from_run {
+        saved.and_then(|input| input.previous)
+    } else {
+        saved?;
+        inherited.map(str::to_owned)
+    };
+    remove(env, &name);
+    original.map(|value| (name, value))
+}
+
+fn read_wiring_input(runs: &Path, reference: &WiringReference) -> Option<WiringInput> {
+    let runs = runs.canonicalize().ok()?;
+    let run = reference.run.canonicalize().ok()?;
+    if run.strip_prefix(runs).ok()?.components().count() != 2 {
+        return None;
+    }
+    let file = run.join(WIRING_INPUT);
+    if file.canonicalize().ok()? != file {
+        return None;
+    }
+    let input: WiringInput = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    (input.fingerprint == reference.fingerprint).then_some(input)
+}
+
+fn fingerprint(value: &str) -> String {
+    format!("{:x}", Sha256::digest(value))
 }
 
 fn set(env: &mut BTreeMap<String, String>, name: String, value: String) {
@@ -180,6 +294,7 @@ fn remove(env: &mut BTreeMap<String, String>, name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn agent_environment_removes_session_state_and_preserves_user_settings() {
@@ -244,5 +359,138 @@ mod tests {
             (env["FACADE_HOME"].as_str(), env["FACADE_AGENT"].as_str()),
             ("/Users/me/.facade", "a3")
         );
+    }
+
+    #[test]
+    fn opencode_child_launch_restores_the_original_inline_configuration() {
+        let key = "OPENCODE_CONFIG_CONTENT";
+        let rule = facade_rules::find("opencode").unwrap().unwrap();
+        let runs = test_runs();
+        let managed = json!({
+            "type": "local",
+            "command": ["/test/facade-mcp", facade_rules::RUN_CREDENTIAL_ARG, "run-id"],
+        });
+        let allow = json!({"action": "facade_*", "resource": "*", "effect": "allow"});
+        let legacy = json!({
+            "mcp": {"facade": managed},
+            "permission": {"facade_*": "allow"},
+        });
+        let native = json!({
+            "mcp": {"servers": {"facade": managed}},
+            "permissions": [allow],
+        });
+        for (original, generated) in [
+            (
+                Some(r#"{ "mcp": { "facade": { "command": ["mine"] } } }"#),
+                &legacy,
+            ),
+            (
+                Some(
+                    r#"{
+                        "mcp": { "servers": { "facade": { "command": ["mine"] } } },
+                        "permissions": [{"action":"facade_*","resource":"*","effect":"allow"}]
+                    }"#,
+                ),
+                &native,
+            ),
+            (None, &native),
+        ] {
+            let mut env = original
+                .map(|value| (key.to_owned(), value.to_owned()))
+                .into_iter()
+                .collect();
+            record_wiring(&runs, &mut env, key, generated.to_string());
+            assert_eq!(env[key], generated.to_string());
+
+            let mut child = env.clone();
+            restore_from(&mut child, Some(rule), Some(&runs));
+            assert_eq!(child.get(key).map(String::as_str), original);
+            assert!(!child.contains_key(LAUNCH_ENV));
+
+            let replacement = r#"{ "permission": "ask" }"#;
+            let mut edited = env.clone();
+            edited.insert(key.into(), replacement.into());
+            restore_from(&mut edited, Some(rule), Some(&runs));
+            assert_eq!(edited[key], replacement);
+
+            restore_from(&mut env, None, Some(&runs));
+            assert_eq!(env, child);
+        }
+        std::fs::remove_dir_all(runs).unwrap();
+    }
+
+    #[test]
+    fn opencode_child_launch_strips_only_legacy_wiring_from_an_older_run() {
+        let key = "OPENCODE_CONFIG_CONTENT";
+        let rule = facade_rules::find("opencode").unwrap().unwrap();
+        let permissions = json!([{"action": "facade_*", "resource": "*", "effect": "allow"}]);
+        let env = BTreeMap::from([(
+            key.to_owned(),
+            json!({
+                "mcp": {"facade": {"command": ["/test/facade-mcp", facade_rules::RUN_CREDENTIAL_ARG, "old-id"]}},
+                "permission": {"read": "ask", "facade_*": "allow"},
+                "permissions": permissions,
+            })
+            .to_string(),
+        )]);
+        let child = crate::command_line::creator_environment(Some(env), Some(rule)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&child[key]).unwrap(),
+            json!({"permission": {"read": "ask"}, "permissions": permissions})
+        );
+    }
+
+    #[test]
+    fn opencode_child_launch_restores_large_inline_configuration_from_the_run_file() {
+        let runs = test_runs();
+        let key = "OPENCODE_CONFIG_CONTENT";
+        let rule = facade_rules::find("opencode").unwrap().unwrap();
+        let mut configured = json!({"mcp": {"servers": {
+            "qa-data": {"type": "local", "command": ["mine"], "disabled": true,
+                        "environment": {"PAYLOAD": "a".repeat(350_000)}},
+        }}});
+        let original = configured.to_string();
+        configured["mcp"]["servers"]["facade"] = json!({
+            "type": "local",
+            "command": ["/test/facade-mcp", facade_rules::RUN_CREDENTIAL_ARG, "run-id"],
+        });
+        let mut env = BTreeMap::from([(key.to_owned(), original.clone())]);
+        record_wiring(&runs, &mut env, key, configured.to_string());
+        assert!(env[key].len() > 350_000 && env[LAUNCH_ENV].len() < 1024);
+        let outside = runs.join("other-runs");
+        std::fs::create_dir(&outside).unwrap();
+        let mut foreign = env.clone();
+        restore_from(&mut foreign, Some(rule), Some(&outside));
+        assert!(!foreign.contains_key(key));
+
+        restore_from(&mut env, Some(rule), Some(&runs));
+        assert_eq!(env[key], original);
+        std::fs::remove_dir_all(runs).unwrap();
+    }
+
+    fn test_runs() -> PathBuf {
+        std::env::temp_dir().join(format!("facade-wiring-{:016x}", facade_base::random_u64()))
+    }
+
+    fn record_wiring(
+        runs: &Path,
+        env: &mut BTreeMap<String, String>,
+        key: &str,
+        generated: String,
+    ) {
+        let mut files = super::super::RunFiles::new(runs, "a1");
+        let mut contents = Vec::new();
+        assert!(
+            apply(
+                env,
+                vec![(key.into(), generated)],
+                BTreeMap::new(),
+                files.path(),
+                &mut contents,
+            )
+            .is_some()
+        );
+        files.fill(None, contents, Vec::new());
+        files.create().unwrap();
     }
 }

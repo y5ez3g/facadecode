@@ -213,7 +213,13 @@ impl Preparation {
             ..
         } = command_line;
         notes.extend(launch_notes);
-        notes.extend(environment::apply(&mut env, added, launch_env));
+        notes.extend(environment::apply(
+            &mut env,
+            added,
+            launch_env,
+            files.path(),
+            &mut contents,
+        ));
         if let facade_rules::Tools::NotGiven(why) = &tools {
             let why = why
                 .replace(credential.as_str(), "<redacted>")

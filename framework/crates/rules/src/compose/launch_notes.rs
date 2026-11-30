@@ -52,6 +52,9 @@ impl<'a> Notes<'a> {
         self.environment_changes(&command);
         if let Some(server) = mcp_server {
             self.push(format!("Configured the {server} MCP server to start and stop agents, send and read messages, and read or type into their terminals."));
+            if self.rule.cli == "claude" {
+                self.push("This run's facade MCP server takes precedence over a same-name entry in the project or a parent folder.");
+            }
             if self.rule.cli == "copilot" {
                 self.push(
                     "Copilot omits Facade's MCP server instructions from its default system prompt.",
@@ -194,10 +197,16 @@ impl<'a> Notes<'a> {
         }
         if settings_applied && cli == "omp" {
             self.push("Set mcp.shared to false so MCP servers run inside this OMP process.");
+            self.push(concat!(
+                "Set mcp.idleStopMinutes to 0 to disable MCP idle shutdown for this OMP run only. ",
+                "All MCP servers in this process stay running while idle, including servers ",
+                "you configured and servers OMP imported."
+            ));
+            self.push("Set paste.largeMenuThreshold to 0 so long pastes go directly into the OMP editor as attachments.");
         }
         if settings_applied && self.policy.unattended {
             match cli {
-                "omp" => self.push("Disabled OMP's own update check and automatic updates in the run settings for this unattended launch. OMP can still check marketplace plugins for updates and apply them when marketplace.autoUpdate is auto."),
+                "omp" => self.push("Disabled OMP's update check, automatic updates, and marketplace plugin updates for this unattended launch."),
                 "devin" | "qoder" => self.push("Disabled the CLI's automatic updates in the run settings for this unattended launch."),
                 _ => (),
             }

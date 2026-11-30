@@ -20,6 +20,7 @@
 		"alternate_prompt": "*",
 		"gap": " ",
 		"probe_unstyled_hint": true,
+		"submission_hint": "^Type your message or @path/to/file$",
 		"hidden_cursor_in_frame": true,
 		"upper": "^[─-]+(?: .+)?$",
 		"lower": "^[─-]+ *$",
@@ -31,6 +32,7 @@
 		"scrolled": { "position": "rows", "above": "^↑ (\\d+) more lines?$", "below": "^↓ (\\d+) more lines?$" },
 		"menus": [
 			{ "selected": "^  ❯ (?:1\\. Yes, use recommended settings|2\\. No, maybe later)$", "hint": { "pattern": "^ ↑↓ navigate · Enter select$", "within": 3 } },
+			{ "selected": "^ Select Model · ", "hint": { "pattern": "^ Tab switch · Enter select · .* · Esc back$" } },
 			{ "selected": "^ *❯ +\\S", "next": "^ +\\S" }
 		]
 	},
@@ -47,7 +49,12 @@
 	"status": {
 		"mechanism": "composer",
 		"working": ["^ *(?:[⠁-⣿] )?(?:Generating|Thinking|正在生成|正在思考)\\.\\.\\.(?: .*)?$", "^ *.*\\(esc to cancel, [^)]+\\)$", "^ *.*（按 esc 取消，[^）]+）$"],
-		"authentication": ["^ *How would you like to authenticate for this project\\?$", "^ *Waiting for authentication\\.\\.\\.$", "^ *Sign in to get started, or exit the application\\.$"],
+		"authentication": [
+			"^ *How would you like to authenticate for this project\\?$",
+			"^ *(?:[⠁-⣿] )?(?:Waiting for authentication\\.\\.\\.|正在等待身份验证……)$",
+			"^ *Sign in to get started, or exit the application\\.$",
+			"^ *登录以开始使用，或退出应用。$"
+		],
 		"permission": ["^ *Do you trust the files in this folder\\?$", "^ *Do you want to proceed\\?$", "^ *(?:⠏ )?Waiting for user confirmation\\.\\.\\.$"]
 	},
 	"yolo": {

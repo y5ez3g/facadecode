@@ -23,6 +23,7 @@ mod omp;
 mod plugin;
 mod qoder;
 mod run_tools;
+pub(crate) use run_tools::is_wiring_env_value;
 mod servers;
 mod session_report;
 mod settings;
@@ -50,7 +51,7 @@ pub fn managed_cli_for_project_guest(guest_cli: &str) -> Option<&'static str> {
     }
 }
 
-/// Explains a verified project Guest reply whose original message was not in its inbox.
+/// Explains a project Guest that a managed run started beside its own server.
 pub fn project_guest_reply(cli: &str, cwd: &Path, home: &Path) -> Option<String> {
     match cli {
         "omp" => omp::project_guest_reply(cwd, home),
@@ -111,7 +112,7 @@ pub(crate) struct Wiring {
     pub(crate) args: Vec<String>,
     pub(crate) env: Vec<(String, String)>,
     pub(crate) tools_config: Option<PathBuf>,
-    /// A warning about a change to the CLI configuration for this run.
+    /// A configuration warning shown with the run's launch notes.
     pub(crate) launch_notes: Vec<String>,
     pub(crate) muse_effort: MuseEffort,
     /// The native name used to register the server for this run.
@@ -170,11 +171,17 @@ pub(crate) fn wire_managed(
     managed: &ManagedServer<'_>,
     environment: &BTreeMap<String, String>,
     profile: Option<&str>,
+    startup_folder: Option<&Path>,
 ) -> Result<Option<ManagedWiring>, String> {
     let cli = rule.cli.as_str();
     let server = &managed.server;
     let pi_configured = cli == "pi" && conflicts::pi_has_server(server.cwd, environment)?;
-    if !pi_configured && let Some(why) = conflicts::persons_server(cli, server.cwd, environment) {
+    let conflict = match cli {
+        "codex" => conflicts::codex_conflict(rule, words, server.cwd, environment, startup_folder),
+        _ if !pi_configured => conflicts::persons_server(cli, server.cwd, environment),
+        _ => None,
+    };
+    if let Some(why) = conflict {
         return Err(why);
     }
     let env: Vec<_> = server
@@ -216,7 +223,10 @@ pub(crate) fn wire_managed(
             (wiring, uses_run_credential)
         }
         "agy" => (run_tools::agy_managed(server, credential), uses_credential),
-        "copilot" => (copilot::tools(&entry), uses_credential),
+        "copilot" => (
+            copilot::tools(rule, words, server.cwd, &entry, environment),
+            uses_credential,
+        ),
         "devin" => (devin::tools(server, &entry, environment)?, uses_credential),
         "agent" => (cursor::tools(server, &entry), uses_credential),
         "kiro-cli" => {

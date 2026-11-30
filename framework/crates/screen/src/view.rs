@@ -22,6 +22,8 @@ pub struct VisibleCell {
     pub colored: bool,
     /// Tells foregrounds apart: the same color has the same number.
     pub foreground: u32,
+    /// The background color, when it differs from the terminal default.
+    pub background: Option<u32>,
 }
 
 impl VisibleCell {
@@ -43,6 +45,7 @@ impl VisibleCell {
             inverse,
             colored,
             foreground: u32::from(colored),
+            background: None,
         }
     }
 
@@ -70,7 +73,7 @@ pub struct ScreenView {
     pub synchronized_update: bool,
 }
 
-fn foreground(color: Color) -> u32 {
+fn color_id(color: Color) -> u32 {
     match color {
         Color::Named(name) => name as u32,
         Color::Indexed(index) => 1 << 24 | u32::from(index),
@@ -94,7 +97,9 @@ fn visible_cells(row: &Row<Cell>, cols: usize, cells: &mut Vec<VisibleCell>) {
             dim: flagged(Flags::DIM),
             inverse: flagged(Flags::INVERSE),
             colored: cell.fg != Color::Named(NamedColor::Foreground),
-            foreground: foreground(cell.fg),
+            foreground: color_id(cell.fg),
+            background: (cell.bg != Color::Named(NamedColor::Background))
+                .then(|| color_id(cell.bg)),
         });
     }
 }

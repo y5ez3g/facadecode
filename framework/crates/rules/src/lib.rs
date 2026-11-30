@@ -39,9 +39,10 @@ pub use input::{
     BoxReading, InputLine, LineCell, PasteDisclosure, PasteDrawing, ProbeVerdict, canonical_text,
     could_be_paste_prefix, draft_backspace_count, is_full_draft, is_legacy_split_paste,
     is_own_draft, is_own_paste_tail, is_own_recovered_draft, is_paste_placeholder, is_same_draft,
-    read_box, read_box_after_paint, read_box_for_screen, read_box_for_typing, read_box_with_redraw,
-    read_draft, read_input, restored, settle_time, shape_of, shows_original_text, shows_paste_end,
-    shows_paste_placeholder, shows_whole, space_taken, verdict_of, with_paste_text,
+    moved_input, read_box, read_box_after_paint, read_box_for_screen, read_box_for_typing,
+    read_box_with_redraw, read_draft, read_input, restored, settle_time, shape_of,
+    shows_original_text, shows_paste_end, shows_paste_placeholder, shows_whole, space_taken,
+    verdict_of, with_paste_text,
 };
 pub use sessions::{
     Reported, SESSION_FILE, SESSION_VARIABLES, SavedSession, SessionFile, WriteFailure,
@@ -339,6 +340,8 @@ pub enum PasteCount {
     Chars,
     /// Its characters, as Unicode scalar values. A differing UTF-16 unit count is rejected.
     UnicodeScalars,
+    /// Its characters as Unicode scalar values, with each tab counted as four spaces.
+    TabExpandedScalars,
     /// Its characters, as UTF-16 units.
     Utf16,
     /// Its characters other than control characters, as UTF-16 units, each tab as four spaces.
@@ -414,6 +417,14 @@ pub enum InputRule {
         /// The CLI hides the terminal cursor and draws its own, one inverse cell in its input box.
         #[serde(default)]
         drawn_cursor: bool,
+        /// The CLI can draw its placeholder and submission hint in the default color, as Kiro 3.6.2
+        /// does when no terminal answers its background query. Its drawn cursor before the text
+        /// still tells a hint from a draft.
+        #[serde(default)]
+        plain_hints: bool,
+        /// The complete background-filled composer remains visible after it stops drawing a caret.
+        #[serde(default)]
+        cursorless_composer: bool,
         #[serde(default)]
         menus: Vec<Menu>,
     },
@@ -451,10 +462,24 @@ pub struct Frame {
     /// A hidden terminal cursor supplies its position inside the complete input frame.
     #[serde(default)]
     pub(crate) hidden_cursor_in_frame: bool,
+    /// A native menu can leave the input frame intact after removing its drawn cursor.
+    #[serde(default)]
+    pub(crate) menus_overlay_frame: bool,
     /// Whole rows immediately above the upper rule while the CLI is preparing the input.
     #[serde(default)]
     pub(crate) waiting_above: Vec<Pattern>,
+    /// Text that ends the row under the lower rule, or the row above the upper rule, while the CLI
+    /// waits for the person.
+    #[serde(default)]
+    pub(crate) notice: Option<FrameNotice>,
     pub menus: Vec<Menu>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FrameNotice {
+    pub(crate) text: String,
+    pub(crate) wait_kind: WaitKind,
 }
 
 #[derive(Debug, Deserialize)]
@@ -482,6 +507,9 @@ pub struct Editor {
     /// An optional one-row status band above the editor's prompt and its styled margin.
     #[serde(default)]
     pub(crate) band: Option<EditorBand>,
+    /// Alternate composer layouts with a status line in the frame or under the editor.
+    #[serde(default)]
+    pub(crate) composer: Option<Box<EditorComposer>>,
     /// An editor with a rail and a plain fallback, both identified by their interactive footer.
     #[serde(default)]
     pub(crate) rail: Option<EditorRail>,
@@ -537,9 +565,20 @@ pub(crate) struct EditorBand {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct EditorComposer {
+    pub(crate) framed_status: Pattern,
+    pub(crate) footer: Pattern,
+    pub(crate) hint: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct EditorRail {
     pub(crate) fallback_prompt: String,
     pub(crate) footer: Pattern,
+    /// The hidden terminal cursor still supplies its position in the complete editor.
+    #[serde(default)]
+    pub(crate) hidden_cursor_in_rail: bool,
     #[serde(default)]
     pub(crate) working_footer: Option<Pattern>,
     #[serde(default)]
@@ -1011,11 +1050,20 @@ impl InputRule {
                 prompt,
                 alternate_prompt,
                 placeholder,
+                submission_hint,
                 drawn_cursor,
+                plain_hints,
+                cursorless_composer,
                 ..
             } => {
                 if *drawn_cursor && placeholder.is_none() {
                     return Err("drawn_cursor requires a placeholder".into());
+                }
+                if *plain_hints && !(*drawn_cursor && submission_hint.is_some()) {
+                    return Err("plain_hints requires drawn_cursor and a submission_hint".into());
+                }
+                if *cursorless_composer && !*drawn_cursor {
+                    return Err("cursorless_composer requires drawn_cursor".into());
                 }
                 let visible = std::iter::once(prompt)
                     .chain(alternate_prompt)
@@ -1051,14 +1099,22 @@ impl InputRule {
             _ => return false,
         };
         let Some(pattern) = pattern else { return false };
+        let plain = matches!(
+            self,
+            Self::PromptRow {
+                plain_hints: true,
+                ..
+            }
+        );
         reading.unsure
             && reading.line.as_ref().is_some_and(|line| {
                 let mut written = line
                     .cells
                     .iter()
                     .filter(|cell| !cell.text.trim().is_empty());
-                written.clone().any(|cell| cell.colored && !cell.dim)
-                    && written.all(|cell| cell.colored || cell.dim)
+                (plain
+                    || written.clone().any(|cell| cell.colored && !cell.dim)
+                        && written.all(|cell| cell.colored || cell.dim))
                     && pattern.is_match(
                         line.cells
                             .iter()
@@ -1111,6 +1167,17 @@ impl Frame {
             .flat_map(|placeholder| &placeholder.texts);
         if texts.into_iter().any(String::is_empty) {
             return Err("a placeholder text is empty".into());
+        }
+        if let Some(notice) = &self.notice {
+            if notice.text.is_empty()
+                || notice.text.trim() != notice.text
+                || notice.text.chars().any(char::is_control)
+            {
+                return Err("a frame notice needs visible text without edge whitespace".into());
+            }
+            if notice.wait_kind == WaitKind::Unrecognized {
+                return Err("a frame notice needs a recognized wait kind".into());
+            }
         }
         Ok(())
     }
@@ -1333,6 +1400,11 @@ pub fn is_launch_env_value(name: &str, value: &str) -> bool {
             .any(|env| env.get(name).is_some_and(|generated| generated == value))
         })
     })
+}
+
+/// Whether this generated wiring value needs the original user value restored on a child launch.
+pub fn is_wiring_env_value(name: &str, value: &str) -> bool {
+    wiring::is_wiring_env_value(name, value)
 }
 
 /// The rule `name` selects: a rule's exact CLI name, such as `claude`. Any other word, a path
@@ -1657,6 +1729,21 @@ mod tests {
             ["--resume", "${session_id}$1"],
             "the ID is filled in once, as text"
         );
+    }
+
+    #[test]
+    fn plain_hints_need_a_drawn_caret_and_a_submission_hint() {
+        let kiro = FILES
+            .iter()
+            .find(|(name, _)| *name == "kiro-cli")
+            .unwrap()
+            .1;
+        assert!(Rule::parse("kiro-cli", kiro).is_ok());
+        let without_hint: Vec<&str> = kiro
+            .lines()
+            .filter(|line| !line.contains("\"submission_hint\""))
+            .collect();
+        assert!(refusal("kiro-cli", &without_hint.join("\n")).contains("plain_hints requires"));
     }
 
     #[test]

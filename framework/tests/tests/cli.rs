@@ -320,7 +320,7 @@ fn detached_start_names_the_running_agent() {
 #[test]
 fn agent_list_inspect_and_status_agree_on_the_record() {
     let home = TestHome::new("agentviews");
-    assert_status_starts_nothing(&home);
+    assert_status_starts_the_service(&home);
     let worker = home.start_fake_with("worker", &[("FAKECLI_STATUS", "1")]);
     assert!(wait_for_screen_text(&home, &worker.id, "❯"));
     assert_status_shows_running(&home);
@@ -677,22 +677,22 @@ fn machine_list_and_remove_on_a_lone_machine() {
 }
 
 #[test]
-fn status_on_an_empty_home_starts_nothing() {
+fn status_on_an_empty_home_starts_the_service() {
     let home = TestHome::new("statusempty");
-    assert_status_starts_nothing(&home);
+    assert_status_starts_the_service(&home);
 }
 
-fn assert_status_starts_nothing(home: &TestHome) {
+/// A sleeping home's status starts its services, as any agent command does, to list what they
+/// see.
+fn assert_status_starts_the_service(home: &TestHome) {
     let version = facade_base::build_id();
     let (out, err, code) = said(&home.run_facade(&["status"]));
-    assert_eq!((err.as_str(), code), ("", Some(0)));
+    assert_eq!((err.as_str(), code), ("", Some(0)), "{out}");
     assert!(
-        out.starts_with(&format!("Facade Framework {version} is not running on ")),
+        out.starts_with(&format!("Facade Framework {version} is running on ")),
         "{out}"
     );
-    for label in ["Active agents", "Daemon PID", "Keeper PID"] {
-        assert_eq!(status_field(&out, label), Some("-"), "{out}");
-    }
+    assert_eq!(status_field(&out, "Active agents"), Some("0"), "{out}");
     assert!(out.contains("\n\nAvailable CLIs\n"), "{out}");
     for (label, path) in [
         ("Home", home.path.clone()),
@@ -700,15 +700,7 @@ fn assert_status_starts_nothing(home: &TestHome) {
     ] {
         assert_eq!(status_field(&out, label), path.to_str(), "{out}");
     }
-    assert_eq!(
-        status_field(&out, "Guest MCP"),
-        Some("Add \"facade-mcp\" as a stdio server."),
-        "{out}"
-    );
-    assert!(
-        !socket_exists(&home.daemon_socket()) && home.processes().is_empty(),
-        "status started Facade Framework"
-    );
+    assert!(home.hello_result().is_some(), "status started no daemon");
 }
 
 #[test]

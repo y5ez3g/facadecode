@@ -396,6 +396,14 @@ impl Peer {
         self.hold(SessionWork::Call).ok()
     }
 
+    /// Keeps this session from closing for being idle, without keeping the daemon awake.
+    pub(super) fn hold_open(&self) -> Option<SessionActivity> {
+        if *self.stopped.borrow() {
+            return None;
+        }
+        self.activity.hold(None)
+    }
+
     pub(super) fn begin_foreground(&self) -> Result<(), ErrorBody> {
         let activity = self
             .hold(SessionWork::Foreground)

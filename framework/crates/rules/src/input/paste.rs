@@ -116,8 +116,10 @@ fn match_remainder<I: Iterator<Item = usize>>(
 }
 
 impl PasteRule {
-    /// Whether the live composer shows the colored disclosure and its cursor. This allows a
-    /// reveal gesture. The label gives no evidence of the draft's contents.
+    /// Whether the live composer shows the disclosure with its cursor after the marker. This allows
+    /// a reveal gesture. The label gives no evidence of the draft's contents. Kiro draws it
+    /// colored, or partly plain when no terminal answered its background query, so the caret
+    /// rather than the color tells it from typed text.
     pub fn shows_tab_to_expand(&self, reading: &BoxReading) -> bool {
         let (Some(pattern), Some(line), Some(draft)) = (
             self.tab_to_expand.as_ref(),
@@ -134,7 +136,7 @@ impl PasteRule {
                 .cells
                 .iter()
                 .filter(|cell| !cell.text.trim().is_empty())
-                .all(|cell| cell.colored && !cell.dim)
+                .all(|cell| !cell.dim)
             && line
                 .cells
                 .iter()
@@ -476,6 +478,12 @@ fn matches_count(count: PasteCount, number: Option<usize>, text: &str) -> bool {
             n == text.chars().count() || n == text.encode_utf16().count()
         }
         (PasteCount::UnicodeScalars, Some(n)) => n == one_ending().chars().count(),
+        (PasteCount::TabExpandedScalars, Some(n)) => {
+            n == one_ending()
+                .chars()
+                .map(|c| if c == '\t' { 4 } else { 1 })
+                .sum::<usize>()
+        }
         (PasteCount::Utf16, Some(n)) => n == one_ending().encode_utf16().count(),
         (PasteCount::VisibleUtf16, Some(n)) => {
             let units = one_ending()
@@ -780,6 +788,26 @@ mod tests {
             Duration::from_millis(80 + 3 * 45)
         );
         assert_eq!(settle_time(rule("muse"), "a"), Duration::from_millis(250));
+    }
+
+    #[test]
+    fn muse_placeholder_counts_tabs_as_four_unicode_scalars() {
+        let muse = rule("muse");
+        let text = "first\tline\t🧪\r\nlast ";
+        let marker = "[Pasted Content 24 chars]";
+        assert!(shows_paste_placeholder(muse, marker, text));
+        assert!(shows_paste_placeholder(
+            muse,
+            &format!("📨{marker}"),
+            &format!("📨{text}"),
+        ));
+        for size in [18, 23, 25] {
+            assert!(!shows_paste_placeholder(
+                muse,
+                &format!("[Pasted Content {size} chars]"),
+                text,
+            ));
+        }
     }
 
     #[test]

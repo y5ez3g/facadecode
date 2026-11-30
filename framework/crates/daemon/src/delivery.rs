@@ -41,6 +41,7 @@ use crate::machine_service::machine_address_part;
 use crate::messages::{self, Due, Earlier, Outcome, Posted, PostedResult, Settled};
 use crate::operations::{check_request_id, request_words};
 use crate::records::{OperationTarget, Reach};
+use crate::result_waits::{reply_key, start_key};
 use crate::service::{Forwarded, sender_from};
 use crate::store::{PasteHeader, SendRoute, SendRouteBinding};
 use crate::{
@@ -802,18 +803,19 @@ impl Daemon {
                     wire::AgentKind::Managed
                 };
             }
+            // Over a one-way connection, the reply can arrive only while this connection stays open.
+            let hold = command_wait
+                .as_ref()
+                .and_then(|_| self.network.hold_route(&recipient.machine_id));
             let message = MessageRef {
                 machine_id: recipient.machine_id,
                 message_id: result.message.message_id.clone(),
             };
             result.id = self.message_address(&message)?;
-            return Ok(Box::pin(finish_command_send(
-                result,
-                message,
-                command_wait,
-                until,
-                cancel,
-            )));
+            return Ok(Box::pin(async move {
+                let _hold = hold;
+                finish_command_send(result, message, command_wait, until, cancel).await
+            }));
         }
         let origin = SendOrigin {
             machine: caller.machine_id(),
@@ -822,11 +824,25 @@ impl Daemon {
             relay: control.relay,
             binding,
         };
+        let owed_reply = (forwarded && command_request)
+            .then(|| args.request_id.clone())
+            .flatten()
+            .map(|request| (caller.machine_id().to_owned(), request));
         let delivery = self
             .send_to_agent(caller, &recipient, args, origin, due, cancel.clone())
             .await?;
         Ok(Box::pin(async move {
             let (sent, candidate, label) = delivery.await?;
+            if let Some((origin, request)) = owed_reply
+                && sent.message.delivery.status == DeliveryStatus::Success
+                && let Some(hold) = self.network.hold_route(&origin)
+            {
+                self.result_waits.keep(
+                    reply_key(&origin, &request),
+                    hold,
+                    crate::MAX_TERMINAL_SEND,
+                );
+            }
             let candidate = candidate.filter(|_| allow_reply_hint);
             let expected_reply_to = if forwarded {
                 candidate
@@ -927,6 +943,7 @@ impl Daemon {
         }
         let reference = self.messages.reserve_result()?;
         let sender = sender_from(caller, self.caller_name(caller));
+        let owed_reply = reply_key(&request.origin_machine, &request.request_id);
         let answer = wire::CommandReplyArgs {
             request_id: request.request_id,
             original: api::wire_message_ref(original.clone()),
@@ -938,17 +955,20 @@ impl Daemon {
         if request.origin_machine == self.machine_id {
             self.accept_command_reply(caller, answer)?;
         } else {
-            let sending = self.network_call::<wire::InternalCommandReply>(
+            send_time_left(until)?;
+            let sending = self.routed_call::<wire::InternalCommandReply>(
                 &request.origin_machine,
                 caller,
                 answer,
-                Some(send_time_left(until)?),
+                until,
             );
-            tokio::select! {
+            let response = tokio::select! {
                 biased;
-                response = sending => { decode_arguments::<facade_base::api_v1::EmptyResult>(response?)?; }
-                () = cancel.requested() => return Err(send_unconfirmed()),
-            }
+                response = sending => response,
+                () = cancel.requested() => Err(send_unconfirmed()),
+            };
+            self.result_waits.release(&owed_reply);
+            decode_arguments::<facade_base::api_v1::EmptyResult>(response?)?;
         }
         let now = facade_base::time::iso_now();
         let message = Message {
@@ -1001,11 +1021,16 @@ impl Daemon {
         check_request_id(&args.request_id)?;
         facade_base::model::message::check_message_text(&args.reply.text)
             .map_err(ErrorBody::invalid_argument)?;
+        let original = api::message_ref(args.original);
+        let address = self.message_address(&original).unwrap_or_else(|_| {
+            addresses::format_message_address(&original.message_id, &original.machine_id)
+        });
         self.command_replies.accept(
             &args.request_id,
             &api::agent_ref(agent.clone()),
+            &address,
             Answer {
-                original: api::message_ref(args.original),
+                original,
                 reference: api::message_ref(args.reply.reference),
                 text: args.reply.text,
             },
@@ -1085,10 +1110,10 @@ impl Daemon {
             .ok_or_else(|| missing_reply_inbox(reply))?;
         match original.from.as_str() {
             "human" | "command_line" => Err(ErrorBody::invalid_argument(
-                "the original message came from the command line, which has no reply address",
+                "the original message came from the command line, which has no reply address; omit reply_to to send a new message",
             )),
             FACADE => Err(ErrorBody::invalid_argument(
-                "the original message is a Facade notice, which takes no reply",
+                "the original message is a Facade notice, which takes no reply; omit reply_to to send a new message",
             )),
             _ => Ok(Some((
                 reference.clone(),
@@ -1734,6 +1759,8 @@ impl Daemon {
                 "the start result does not belong to the forwarding machine and local recipient",
             ));
         }
+        self.result_waits
+            .release(&start_key(&self.machine_id, &args.message.message_id));
         args.message.from_machine_id = Some(caller.machine_id().to_string());
         let due = Due::within(remaining.map(|time| time.as_millis().min(u64::MAX as u128) as u64));
         args.message.delivery.deadline = Some(due.at);
@@ -1860,7 +1887,10 @@ pub(crate) async fn deliver_results(
                 }
                 PostedResult::Remote { args, deadline } => {
                     let target = args.recipient.machine_id.clone();
-                    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    let owed =
+                        args.message.message_ref.as_ref().map(|reference| {
+                            start_key(&reference.machine_id, &reference.message_id)
+                        });
                     let caller = Caller::Terminal {
                         machine_id: daemon.machine_id.clone(),
                     };
@@ -1868,18 +1898,21 @@ pub(crate) async fn deliver_results(
                         Ok(message) => message,
                         Err(error) => {
                             log("warn", &error.message);
+                            if let Some(owed) = owed {
+                                daemon.result_waits.release(&owed);
+                            }
                             return;
                         }
                     };
                     if let Err(error) = daemon
-                        .network_call::<wire::InternalDeliverStartResult>(
+                        .routed_call::<wire::InternalDeliverStartResult>(
                             &target,
                             &caller,
                             wire::InternalDeliverStartResultArgs {
                                 recipient: api::wire_ref(&args.recipient),
                                 message,
                             },
-                            Some(left),
+                            deadline,
                         )
                         .await
                     {
@@ -1887,6 +1920,9 @@ pub(crate) async fn deliver_results(
                             "warn",
                             &format!("could not deliver the start result: {}", error.message),
                         );
+                    }
+                    if let Some(owed) = owed {
+                        daemon.result_waits.release(&owed);
                     }
                 }
             }

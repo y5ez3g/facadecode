@@ -29,9 +29,9 @@ files in `framework/rules/`. It is a library; it starts no program.
 - No `cfg` by system. What differs by system is data, chosen by `facade_base::system::SYSTEM` at
   run time: each CLI's hook form, `${folder_toml}`, console typing and the wrappers. On Unix,
   every command line, hook command, file and path is as it was before Windows.
-- Copilot gets Facade Framework's server through `--additional-mcp-config`, its highest-priority MCP source,
-  so Facade Framework reads none of Copilot's other MCP sources. The launch notes describe Copilot's default
-  filtering of MCP server instructions.
+- Copilot gets Facade Framework's server through `--additional-mcp-config`, its highest-priority MCP definition.
+  The launch notes describe Copilot's default filtering of MCP server instructions. They also report when the native
+  `--disable-mcp-server` option or Copilot's `settings.json` disables this server.
 - Every read of a variable of a CLI's environment goes through `facade_base::system::env_var`
   (names without case on Windows), and the home folder the CLIs use is
   `facade_base::system::home_folder_in` (Unix `HOME`, Windows `USERPROFILE`).
@@ -184,7 +184,8 @@ adds, the model and effort, the session a resume names, and the `clis` entries o
   - Kiro's trust-all-tools question can be recognized by its consent text when the title has
     scrolled out of view. The one-time acceptance must show as selected before confirmation.
   - The rule's updater controls apply to unattended launches in either YOLO mode. They apply to MCP
-    `start_agent`, Shell `start -d` and Shell `resume -d`.
+    `start_agent`, Shell `start -d` and Shell `resume -d`. Muse Code sets
+    `MUSE_LAUNCHER_INSTALL=0` together with `MUSE_NO_AUTO_UPDATE=1` for these launches.
     Reusing a run's environment restores the inputs its launch controls replaced, before the destination's
     entry settings apply. Later changes in the invoking shell take precedence.
   - `${env:NAME}` in an entry is read through `env_var`.
@@ -237,14 +238,17 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - Claude's theme chooser shows its heading, the `/theme` help and a selected native theme.
     Its Select model menu shows the heading and the footer for using the model in this session,
     saving the choice or cancelling.
-    Kiro shows a login question with a selected Yes or No, and Cursor shows its login hint
-    below the Cursor Agent splash title. Those login notices also report authentication waits.
+    Kiro shows a login question with a selected Yes or No. Cursor shows its login hint below the
+    splash title or version. Those login notices also report authentication waits.
     Kiro trust and Devin's `✱` trust question are also interactions. Devin's startup theme choice
     reads as an interaction when its question and confirmation footer are visible.
     Antigravity's Switch Model panel is an interaction when its heading and keyboard footer appear.
     Muse Code's Choose model panel is an interaction while its heading and confirmation footer show.
     Copilot's session model chooser and Oh My Pi's Models chooser match their headings and
-    keyboard footers. Devin's model chooser matches its search prompt and confirmation footer.
+    keyboard footers. Oh My Pi's footer can end with an ellipsis in a narrow terminal.
+    Pi recognizes an empty model chooser by its no-results message and cancel instructions.
+    Its legacy hooks migration waits for a key after the migration warning. Devin's model chooser
+    matches its search prompt and confirmation footer.
     Cursor keeps its composer visible above the Available models pane.
     Its menu sets `below_prompt` so a matching pane below a readable prompt takes input.
     Kiro's option menus read as interactions by the footer below their selected `❯` row, so its
@@ -278,11 +282,12 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - Frames can specify an indent and a second prompt glyph. Cursor and Kiro anchor their prompt
     rows at the cursor and read wrapped rows using that prompt's margin.
   - Cursor's dim placeholder can include a right-aligned `ctrl+c to stop` hint while the
-    composer is empty. The input reader still requires a caret at the start, dim text and
-    no live menu.
+    composer is empty. The input reader checks for dim text at the input start and checks
+    for live menus.
   - Copilot's complete editor can show `Working`, `Executing` or `Running`. Its native pulse rotates
-    through ●, ◉, ◎ and ○. The footer requires `ctrl+c interrupt`. Its size in bytes or a binary unit
-    is optional. Copilot can leave extra spaces before the interrupt hint when the size disappears.
+    through ●, ◉, ◎ and ○. The footer requires `ctrl+c interrupt`. Before that hint Copilot can
+    draw an integer byte count with or without `B`, a size with a binary unit, or no count. It can
+    leave extra spaces before the interrupt hint.
   - Kiro's initialization hint keeps automatic input unavailable. Its colored Working and ready
     hints use the reversible space probe to distinguish a usable composer from a draft. A fresh
     drawing of the native Working hint after Enter can confirm that the CLI cleared the submitted
@@ -291,6 +296,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     the hidden terminal cursor without an inverse cell when its position is inside the complete
     input frame, at or after the input column. Both colored hints still need the reversible
     space probe to distinguish them from a draft.
+    Claude Code uses the same complete-frame check when losing focus removes its inverted cell.
+    Its hardware cursor stays hidden and moves with the input caret. With `menus_overlay_frame`,
+    a recognized menu takes precedence over a frame behind it while the cursor remains hidden.
   - Qoder's terminal setup reads as an interaction for either selected choice when the
     `↑↓ navigate · Enter select` footer follows within three rows.
   - Qoder's `waiting_above` matches its resume spinner, divider and mode strip on consecutive
@@ -302,19 +310,28 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     or several such cells, the rule checks for a menu. A visible terminal cursor supplies its own
     position. Kiro's drawn cursor appears inside the synchronized composer update. The hidden
     terminal cursor moves after the update closes.
+    After focus loss, Cursor can redraw without that inverse cell. `cursorless_composer` reads
+    the prompt in the complete colored box above the two footer rows and uses the dim native
+    hint to recognize an empty input. The box supplies the input start for reading text. A
+    probe or draft cleanup still requires a drawn caret.
     For an input row that may hold a hint or draft, the redraw check covers every drawn cell
     on the input row, including the prompt itself. A framed input must still have both borders.
   - Cursor's live trust question reads `interaction` when the boxed selected option (`[a]`, `[w]`,
     or `[q]`) has the key help within four rows below it. Once answered, the box loses the
     selection marker and key help. The input box below it can then read `usable` or `draft`.
   - Cursor's boxed `MCP Server Approval Required` question on resume reads `interaction` with
-    `[a]`, `[c]`, or `[q]` selected and the same key help within four rows below it.
+    `[a]`, `[c]`, or `[q]` selected. Its title and active key help report a permission wait.
+    Cursor's command execution and sandbox network choices match each heading and the same key help.
   - Cursor's `Run this MCP tool?` question reads `interaction` when the selected `Run (once)`
     option and the `Allowlist MCP Tool` option follow. Its approval caption near the bottom
     reports `Blocked(Permission)` while the composer is absent.
   - Oh My Pi's default Band has a colored status row above its `╰─ ` prompt. With a visible
     terminal cursor in that input, the colored three-column margin bounds the draft, including
-    blank continuation rows. Oh My Pi's Pi layout uses two horizontal rules. Band holds one
+    blank continuation rows. Box frames its input beneath a status row in the top border.
+    Borderless, Rule, Claude, Rail and Field show their status under the editor. Each layout
+    separates the editor's gutter and border from draft text. The right-aligned thinking shortcut
+    is part of the editor chrome when the cursor is at the start of an empty row.
+    Oh My Pi's Pi layout uses two horizontal rules. Band holds one
     more input row than Pi at the same terminal height. A full `unmarked` viewport reads
     `unknown` and can provide the visible end of a paste for verification. The daemon uses
     this evidence only when it started the paste in an empty input box in the same input generation.
@@ -324,16 +341,20 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     Oh My Pi draws what it predicts the person types next from the cursor on, in another color than
     the text before it. The reading leaves that out of the draft.
   - Copilot draws a colored rail or two plain full-width rules around its input. Both layouts
-    require a visible hardware caret and a recognized Interactive or Working footer below the editor.
+    require the hardware caret position and a recognized Interactive, Plan, Autopilot, or working
+    footer below the editor. Copilot parks the caret when it hides it on focus loss.
+    `hidden_cursor_in_rail` can use that position inside the complete editor after checking for a
+    menu. Copilot can clear the editor and switch to a working footer in the same drawing.
     An empty row with the caret at its start shows the composer is clear. Visible text can
     indicate that the draft returned.
     The plain frame additionally has a `❯ ` prompt. A full viewport uses the shared editor
     guard. Its compact `[Paste #N - M lines]` marker supplies the paste's line count.
-    The full styled sign-in notice two rows above a recognized editor reads `interaction`
+    The full bold sign-in notice, with or without color, two rows above a recognized editor reads `interaction`
     with the `auth` wait kind.
     The same styled notice, on one or more rows, also matches directly above one to three
     indented project rows ending in the native `Run on:` context.
     Manual `/login` stays available, and Copilot continues to report its state through OSC.
+    The screen reader confirmation shows the current choice, another answer, and the navigation footer.
   - Pi draws startup tool download notices above its editor before the submit handler is ready.
     The editor reads `unknown` while a styled download notice is newer than that tool's
     installation or failure notice. Pi keeps those notices in the transcript after startup.
@@ -370,6 +391,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - Colored text alone where the input starts could be a hint or a draft. Claude can also draw hints without styling. For automatic delivery to a fresh input that has received no external edits, the reader marks a single unstyled row at the input start as `unknown` and unsure. Ordinary input reads identify that writing as a draft. A dim hint or a mode placeholder shown above its footer counts as empty while the cursor is where the input starts.
     A frame rule's `dim_cursor_hint` gives the full text of a single-row hint with its first glyph inverted by the cursor and its remaining glyphs dim.
     A frame or prompt-row rule's `submission_hint` matches a colored hint in a fresh, complete composer after the submission key. The typist uses the hint to confirm that submission.
+    A prompt-row rule with `plain_hints` (Kiro), which requires `drawn_cursor` and a `submission_hint`, also takes its placeholder, unready hint and submission hint in the default color, which Kiro 3.6.2 draws when no terminal answered its background query. The text must follow the blank drawn caret; it then reads as a colored hint does. Kiro's collapsed-paste cue is told by its caret after the marker, not by its color.
+    A frame rule's `notice` gives text that ends the row under the lower rule, or the row above the upper rule, while the CLI waits for the person, such as Claude's `Not logged in · run /login`; the input then reads `interaction` with the notice's wait kind.
+    Where a `box` has its half-block border, text past the border's last block and parted from the box by a blank column belongs to OpenCode's sidebar and is not read as input.
   - A probe is judged from two readings, before its key and after, never from the time between them: whether its space went in by the cursor and the text, what the row was by the text alone, and whether Backspace put the box back by every cell and the cursor.
   - The evidence names the rows, never the draft's text. The draft's text leaves `read_draft` only as its second value and is never saved.
   - The shape check compares the full text or the CLI's placeholder for a paste of that size.
@@ -390,6 +414,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - OpenCode's `[Pasted ~N lines]` counts the lines after trimming whitespace from both ends of the paste.
     Claude Code's `[Pasted text #N]` matches a paste with no line break.
     Antigravity's `[Pasted text #N M chars]` counts Unicode scalar values, including line breaks.
+    Muse Code's `[Pasted Content N chars]` counts Unicode scalar values after expanding each tab to
+    four spaces.
   - Antigravity's mode placeholders include
     `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)`.
 - **Never does:** decide when to type, write terminal input, read CLI reports, hooks or session files, or keep state between readings.
@@ -569,11 +595,22 @@ session. It also defines the formats of Facade Framework's hooks.
     arguments; a hook when its command is `facade hook …` for that CLI; a whole file when it starts with Facade Framework's
     marker line. An Antigravity workspace plugin has a private ownership record written when Facade Framework creates its files.
   - A server named `facade` that runs a different program takes precedence, and the reason goes
-    back as `Tools::NotGiven`. Antigravity calls the project plugin's server `facade_facade`, so it
+    back as `Tools::NotGiven`. Codex checks its base configuration, the selected profile, and
+    project layers that are trusted or can be loaded by accepting the first trust prompt.
+    Codex's current stack and the stack it may load after accepting trust must each allow the
+    managed server because the session overrides carry over. The Git checkout can supply the
+    trust decision even when the configured project markers
+    limit the project files to a subdirectory. The run can use its managed server in a restricted
+    project when the active configuration allows it. Codex merges overrides field by field, and
+    the diagnostic names the file that supplied the effective conflicting field.
+    Antigravity calls the project plugin's server `facade_facade`, so it
     can load both servers. Muse Code can use a configured relay from this installation and pass the
     CLI's session evidence. Trusted project `.mcp.json` files take precedence over user settings in
     `$XDG_CONFIG_HOME/muse/settings.json`. Without an absolute `XDG_CONFIG_HOME`, the fallback is
     `~/.config/muse/settings.json` on Unix and `%USERPROFILE%\.config\muse\settings.json` on Windows.
+    If a project server specifies both stdio and HTTP transports, Muse Code can open the
+    workspace with MCP disabled. Facade Framework starts it without its own MCP override
+    and reports the file that caused the conflict.
     If a user entry points to another installation, Facade Framework adds its managed relay under an available
     name and uses full registered Facade Framework tool names to approve its tools and reject calls to the
     foreign Facade Framework tools. Muse keeps its own approval flow for other tools.
@@ -585,7 +622,13 @@ session. It also defines the formats of Facade Framework's hooks.
     hand-configured Pi relay joins as a Guest.
   - Oh My Pi can expose a project's `facade` server alongside the run's `facade-managed:facade`
     server. The project reply diagnostic uses the path of a matching Facade entry in the current
-    project's `.cursor/mcp.json`, `mcp.json` or `.mcp.json` and names the managed command.
+    project's `.omp/mcp.json`, `.omp/.mcp.json`, `.cursor/mcp.json`, `mcp.json`, `.mcp.json` or
+    `.codex/config.toml`, and names the managed command. Oh My Pi reads that Codex file from the
+    folder it starts in, so a run in the home folder exposes the person's own Codex `facade` entry.
+    An entry without `FACADE_HOME` counts, because it uses the run's home.
+  - OpenCode gives the managed run's `facade` server priority through `OPENCODE_CONFIG_CONTENT`.
+    Its tool allowance follows the user's rules in the run's inline configuration, in `permissions`
+    when that configuration uses OpenCode's native list or `permission` for the legacy map.
   - OpenCode's `OPENCODE_CLI_CONFIG_CONTENT` for a managed run sets `tabs.enabled` to `false` so the
     terminal shows the run's own session. It also sets `tabs.mode` to `off` if the inline settings,
     `cli.json`, or the `tui.json` used in its absence has a `tabs.mode` key. The overlay keeps the
@@ -604,6 +647,10 @@ session. It also defines the formats of Facade Framework's hooks.
   - `remove_wiring_environment` takes the run's tools and session-reporting entries out of the
     environment Facade Framework uses to start another agent. It also removes Facade Framework's old OpenCode skill
     path from inherited inline configuration.
+  - A run that replaces OpenCode's inline configuration saves the original value in its private
+    run folder. `FACADE_LAUNCH_ENV` carries a short reference and a fingerprint for a child launch.
+    A run without that record uses legacy cleanup, which removes the old tool allowance and
+    leaves the native permission list intact.
   - Codex's session-start hook is trusted under its synthetic session-flags layer: `/<session-flags>/config.toml`
     on Unix and `C:\<session-flags>\config.toml` on Windows, with a literal `C:` regardless of the run's drive.
     Hooks already in `hooks.json` keep Codex's one-time review.
@@ -650,19 +697,25 @@ Qoder can fire `SessionStart` before a person trusts a new folder. The first pro
 session in that case. A single `facade-mcp` entry named `facade` in the project's `.mcp.json`
 provides the path for a startup diagnostic if the managed relay is never verified. Devin uses a private
 configuration root with the native `devin/mcp_config.json` path and an in-process local agent. Its
-other existing config entries are linked into that root. Devin loads a project's `.devin/` files
-and imported MCP entries ahead of that root. The private configuration skips a Cursor or Claude
-import that names a relay from another installation. The run reports the skipped import and its
-source file. An imported relay from the current installation can serve the run through Devin's
-child MCP host.
-A different server using the same name still prevents Facade Framework
-from giving the run its tools, and the daemon's log names the file. Devin 3000 keeps its sessions in
+other existing config entries are linked into that root. Devin looks for project configuration up to
+the nearest Git or Jujutsu root. The launch checks the effective project entry named `facade`,
+following Devin's precedence. When that entry is a Claude, Cursor, OpenCode or Zed import that points
+to another installation or Facade home, the private configuration skips that import for the run.
+Status names the source file and explains how to restore the import. An imported relay from the
+current installation can serve the run through Devin's child MCP host. When skipping an import would
+expose another conflict, the run keeps the original configuration and the diagnostic names the active
+source and the conflict that prevents skipping it. An effective different server or a disabled entry
+prevents Facade Framework from giving the run its tools, and the launch diagnostic names the
+source. Devin 3000 keeps its sessions in
 `devin/cli/sessions.db` under its data folder; the catalog reads it there, else `devin/sessions.db`. A child Facade Framework agent inherits the original
-configuration root. Oh My Pi takes a local plugin, a settings overlay for the managed tools' approvals,
-and an extension that reports session and turn changes. Oh My Pi announces the servers and tools it
-connects. The overlay and the extension leave Facade Framework's own out of those notices, so its conversation
-opens as it does without Facade Framework, and a failure to connect still shows. Oh My Pi selects its input layout
-from its settings. Kiro starts as `kiro-cli chat --v3` and reads a projected workspace profile. Its
+configuration root. Oh My Pi takes a local plugin, a settings overlay for the managed tool approvals,
+and an extension that reports session and turn changes. The extension quiets successful connection
+notices for the managed server. OMP keeps its own tool command notifications and shows connection
+failures. The overlay runs MCP servers inside the managed OMP process with `mcp.shared: false`
+and keeps that run's MCP servers alive while idle with `mcp.idleStopMinutes: 0`. It stages long
+pastes in the editor as attachments and turns off OMP and marketplace updates for unattended
+launches. Oh My Pi selects its input layout from its settings.
+Kiro starts as `kiro-cli chat --v3` and reads a projected workspace profile. Its
 private launcher holds the relay credential. A
 managed profile can be recreated under its saved name when another Facade Framework agent resumes that session.
 A native profile selected at launch, in the workspace or user settings, or in a saved session

@@ -180,8 +180,8 @@ separate evidence. Each target uploads its tested VSIX and the universal Window 
 
 A release starts from a pushed tag `extension/<version>` that names `package.json`'s version. The `Extension release`
 workflow builds and tests that tag on all six native runners, then puts every platform VSIX, the universal Window Component
-and `SHA256SUMS` on the tag's GitHub Release, with the changelog's section as its notes; the newest extension version is
-marked Latest. It downloads the Release again and checks every file. Only then, after approval in the `extension-stores`
+and `SHA256SUMS` on the tag's GitHub Release, with no notes; the owner writes them before publishing. The newest extension
+version is marked Latest. It downloads the Release again and checks every file. Only then, after approval in the `extension-stores`
 environment, it publishes the Release's own files to VS Code Marketplace and Open VSX, the Window Component first, skipping
 files a store already has, and waits until both stores serve the same bytes. Rerunning it for a tag whose Release is
 complete finishes the stores without rebuilding. The environment holds the `VSCE_PAT` and `OVSX_PAT` secrets.

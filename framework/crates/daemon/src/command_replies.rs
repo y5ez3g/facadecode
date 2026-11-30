@@ -64,12 +64,15 @@ impl CommandReplies {
 
     /// Hands off the first reply while the command is waiting. A successful send to the
     /// command's receiver is the acknowledgement returned to the machine that numbered it.
+    /// `original` is the original message's address, as the replying agent knows it.
     pub(super) fn accept(
         &self,
         request_id: &str,
         sender: &AgentRef,
+        original: &str,
         answer: Answer,
     ) -> Result<(), ErrorBody> {
+        let ended = |_: &MessageRef| ended(original);
         if answer.original.machine_id != sender.machine_id
             || answer.reference.machine_id != sender.machine_id
             || answer.reference == answer.original
@@ -99,13 +102,10 @@ impl CommandReplies {
     }
 }
 
-fn ended(original: &MessageRef) -> ErrorBody {
+fn ended(original: &str) -> ErrorBody {
     ErrorBody::new(
         Reason::Ended,
-        format!(
-            "The command line is no longer waiting for a reply to {}@{}.",
-            original.message_id, original.machine_id,
-        ),
+        format!("The command line is no longer waiting for a reply to {original}."),
     )
 }
 

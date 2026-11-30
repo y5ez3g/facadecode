@@ -815,14 +815,17 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
     assert_eq!(ssh_serves(&sleeping), format!("{previous}wake\n"));
     assert!(sleeping.hello_result().is_some());
 
+    // A person's resume list wakes each machine it can reach and lists what can resume there.
     let previous = ssh_serves(&awake);
     local.kill_home_processes();
-    assert!(local.hello_result().is_none() && awake.hello_result().is_some());
+    awake.kill_home_processes();
+    assert!(local.hello_result().is_none() && awake.hello_result().is_none());
     let reachable = local.run_facade(&["resume"]);
     assert_eq!(reachable.status.code(), Some(0), "{}", stderr(&reachable));
     let table = Table::parse(&stdout(&reachable));
     assert!(table.column("REFERENCE").contains(&worker.address.as_str()));
-    assert_eq!(ssh_serves(&awake), format!("{previous}no-start\n"));
+    assert_eq!(ssh_serves(&awake), format!("{previous}wake\n"));
+    assert!(awake.hello_result().is_some());
 
     let resumable = local.run_facade(&["resume", "--machine", "devbox"]);
     assert_eq!(resumable.status.code(), Some(0), "{}", stderr(&resumable));
@@ -888,6 +891,218 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
     assert_ne!(
         awake.started_agent(&stdout(&resumed)).process,
         worker.process
+    );
+}
+
+/// A one-way add warns what the connection allows and how the other machine can reach this one.
+/// A relative remote home is refused before SSH runs.
+#[test]
+fn a_one_way_add_says_how_to_keep_a_connection_open() {
+    let local = TestHome::new("oneway-laptop");
+    let remote = TestHome::new("oneway-devbox");
+    install_machine_ssh(
+        &[("laptop", &local), ("devbox", &remote)],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    name_machine(&remote, "devbox");
+
+    let relative = local.run_facade(&["machine", "add", "--home", "~/.facade-x", "devbox"]);
+    let refused = stderr(&relative);
+    assert_ne!(relative.status.code(), Some(0), "{refused}");
+    assert!(refused.contains("must be an absolute path"), "{refused}");
+    assert!(!refused.contains("over SSH"), "{refused}");
+    assert!(!remote.folder().join("ssh-attempts").exists());
+
+    let home = remote.path.to_str().unwrap();
+    let added = local.run_facade(&["machine", "add", "--home", home, "devbox"]);
+    let notes = stderr(&added);
+    assert_eq!(added.status.code(), Some(0), "{notes}");
+    assert!(
+        notes.contains(
+            "note: while connected, devbox and any machine with a route from it can control agents \
+             on this machine and start new ones, even with YOLO off. Only connect to machines you \
+             trust.\n"
+        ),
+        "{notes}"
+    );
+    assert!(
+        notes.contains(&format!(
+            "note: devbox has no saved connection back to this machine, so its agents can reach \
+             agents here only while a connection is open. To keep one open, run: facade machine \
+             connect --home {home} devbox\n"
+        )),
+        "{notes}"
+    );
+}
+
+/// A machine whose SSH never answers cannot hold list_agents past its time: the machines that
+/// answered are listed, and the silent one says why.
+#[cfg(unix)]
+#[test]
+fn list_agents_answers_in_time_when_a_machine_never_answers() {
+    let local = TestHome::new("partial-local");
+    let awake = TestHome::new("partial-awake");
+    let silent = TestHome::new("partial-silent");
+    install_machine_ssh(
+        &[("laptop", &local), ("devbox", &awake), ("gpu", &silent)],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    name_machine(&awake, "devbox");
+    let silent_id = name_machine(&silent, "gpu");
+    add_saved(&local, "devbox", &awake);
+    add_saved(&local, "gpu", &silent);
+    std::fs::write(silent.folder().join("ssh-hold"), []).unwrap();
+    silent.kill_home_processes();
+    assert!(
+        wait_until(secs(15), || machine_json(&local, &silent_id)
+            .is_some_and(|row| row["state"] != "online")),
+        "gpu still looks connected"
+    );
+
+    let mut guest = McpTestClient::spawn(&local, local.command(&test_binaries().mcp));
+    let asked = Instant::now();
+    let listed = guest.call("list_agents", json!({}));
+    let took = asked.elapsed();
+    std::fs::remove_file(silent.folder().join("ssh-hold")).unwrap();
+    assert_eq!(listed["status"], "success", "{listed}");
+    assert!(took < secs(10), "list_agents took {took:?}");
+    let machines = listed["data"]["machines"].as_array().unwrap();
+    let row = |name: &str| {
+        machines
+            .iter()
+            .find(|machine| machine["name"] == name)
+            .unwrap_or_else(|| panic!("no {name} row: {listed}"))
+    };
+    assert_eq!(row("devbox")["status"], "answered", "{listed}");
+    assert!(row("devbox")["clis"].is_array(), "{listed}");
+    assert_eq!(row("gpu")["status"], "timed_out", "{listed}");
+    assert_eq!(
+        row("gpu")["error"],
+        "the machine did not answer within the call's time",
+        "{listed}"
+    );
+}
+
+/// `facade status` starts this machine's daemon and wakes each saved machine with the Facade
+/// Framework it has: an older build serves as it is, and a machine without one or needing a login
+/// is named with the reason.
+#[cfg(unix)]
+#[test]
+fn status_wakes_saved_machines_without_installing() {
+    let local = TestHome::new("status-wake-local");
+    let older = TestHome::new("status-wake-older");
+    let missing = TestHome::new("status-wake-missing");
+    let login = TestHome::new("status-wake-login");
+    install_machine_ssh(
+        &[
+            ("laptop", &local),
+            ("devbox", &older),
+            ("staging", &missing),
+            ("gpu", &login),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    for (destination, peer) in [("devbox", &older), ("staging", &missing), ("gpu", &login)] {
+        name_machine(peer, destination);
+        add_saved(&local, destination, peer);
+    }
+    for home in [&local, &older, &missing, &login] {
+        home.kill_home_processes();
+    }
+    // The older machine reports an earlier build and then serves with the tested one.
+    let older_build = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+    let older_program = older.path.join("framework/bin/facade");
+    let older_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' 'facade {older_build}'; exit 0; fi\nexec '{}' \"$@\"\n",
+        test_binaries().facade.display()
+    );
+    // The fixture links the home's program to the tested build; replace the link, not its target.
+    std::fs::remove_file(&older_program).unwrap();
+    install_script(older_program.parent().unwrap(), "facade", &older_script);
+    std::fs::remove_file(missing.path.join("framework/bin/facade")).unwrap();
+    std::fs::remove_file(missing.user_home().join(".local/bin/facade")).unwrap();
+    std::fs::write(login.folder().join("ssh-needs-login"), []).unwrap();
+    assert!(local.hello_result().is_none() && older.hello_result().is_none());
+
+    let status = local.run_facade(&["status"]);
+    let out = stdout(&status);
+    assert_eq!(
+        (status.status.code(), stderr(&status).as_str()),
+        (Some(0), ""),
+        "{out}"
+    );
+    assert!(out.starts_with("Facade Framework "), "{out}");
+    assert!(local.hello_result().is_some(), "status started no daemon");
+    assert!(older.hello_result().is_some(), "status did not wake devbox");
+    assert!(
+        ssh_serves(&older).ends_with("wake\n"),
+        "{}",
+        ssh_serves(&older)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&older_program).unwrap(),
+        older_script,
+        "status updated devbox"
+    );
+    let clis = out
+        .split_once("\nAvailable CLIs\n")
+        .expect("status lists CLIs")
+        .1;
+    let row = |name: &str| {
+        clis.lines()
+            .find(|line| line.split_whitespace().next() == Some(name))
+            .unwrap_or_else(|| panic!("no {name} row: {out}"))
+            .to_owned()
+    };
+    assert!(!row("devbox").contains("could not be listed"), "{out}");
+    assert!(
+        row("staging").contains("could not be listed: Facade Framework is not installed"),
+        "{out}"
+    );
+    assert!(row("gpu").contains("could not be listed: "), "{out}");
+    assert!(missing.hello_result().is_none() && login.hello_result().is_none());
+
+    // A start without a CLI lists CLIs as a query: it says why staging cannot list them and
+    // installs nothing there.
+    let listing = local.run_facade(&["start", "--machine", "staging"]);
+    let refused = stderr(&listing);
+    // Missing a CLI stays a usage error.
+    assert_eq!(listing.status.code(), Some(2), "{refused}");
+    assert!(
+        refused.starts_with(
+            "error: Could not list the CLIs on \"staging\": Facade Framework is not installed on "
+        ) && refused.contains("Starting an agent there installs it.")
+            && refused
+                .contains("Name the CLI to start, such as 'facade start --machine staging codex'."),
+        "{refused}"
+    );
+    assert!(missing.hello_result().is_none());
+
+    // A model's list_agents wakes the machine again to list what it can start.
+    older.kill_home_processes();
+    assert!(older.hello_result().is_none());
+    let mut guest = McpTestClient::spawn(&local, local.command(&test_binaries().mcp));
+    let listed = guest.call("list_agents", json!({}));
+    assert_eq!(listed["status"], "success", "{listed}");
+    assert!(
+        older.hello_result().is_some(),
+        "list_agents did not wake devbox"
+    );
+    let devbox = listed["data"]["machines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|machine| machine["name"] == "devbox")
+        .unwrap_or_else(|| panic!("no devbox row: {listed}"))
+        .clone();
+    assert!(devbox["clis"].is_array(), "{listed}");
+    assert_eq!(
+        std::fs::read_to_string(&older_program).unwrap(),
+        older_script,
+        "list_agents updated devbox"
     );
 }
 
@@ -2301,6 +2516,15 @@ mod authorization {
                 && lines[3].ends_with("@192.0.2.1)."),
             "{receipts}"
         );
+        let notes = stderr(&result);
+        assert!(
+            notes.contains(
+                "note: while connected, devbox and any machine with a route from it can control \
+                 agents on this machine and start new ones, even with YOLO off."
+            ),
+            "{notes}"
+        );
+        assert!(!notes.contains("no saved connection back"), "{notes}");
         kept_key(&local, &remote_keys, "laptop", &local_id);
         kept_key(&remote, &local_keys, "devbox", &remote_id);
         let trust = fs::read_to_string(&remote_keys.known_hosts).unwrap();
@@ -2848,6 +3072,25 @@ fn start_folder_uses_the_remote_login_folder_and_requires_absolute_paths() {
         "{agent}"
     );
     assert_eq!(agent["reference"]["machine_id"], second_id, "{agent}");
+
+    // The remote start reads PATH from the login shell, so its error says which file sets it.
+    std::fs::write(
+        second.path.join("facade.json"),
+        r#"{"clis": {"gone": {"type": "fake", "program": "no-such-cli"}}}"#,
+    )
+    .unwrap();
+    let missing = first.run_facade(&["start", "-d", "--machine", "second", "gone"]);
+    let said = stderr(&missing);
+    assert_eq!(missing.status.code(), Some(1), "{said}");
+    #[cfg(unix)]
+    assert!(
+        said.contains(
+            "Could not start \"gone\" on second. no-such-cli was not found on PATH. Facade reads \
+             PATH from "
+        ) && said.contains(" as a login shell without a terminal"),
+        "{said}"
+    );
+    std::fs::remove_file(second.path.join("facade.json")).unwrap();
 
     let refused = first.run_facade(&[
         "start",
@@ -5197,4 +5440,436 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
     assert!(
         connect(&first).call("agent.screen", json!({ "target": "other" }))["result"].is_object()
     );
+}
+
+/// Whether any process in `home` serves a machine session.
+fn serves_a_session(home: &TestHome) -> bool {
+    home.processes()
+        .into_iter()
+        .any(|pid| command_line_of(pid).contains("machine serve"))
+}
+
+/// Waits until neither machine serves a session, so the next message must open one.
+fn wait_for_idle_close(machines: &OnDemand) {
+    assert!(
+        wait_until(secs(60), || !serves_a_session(&machines.a)
+            && !serves_a_session(&machines.b)),
+        "a session stayed open: {}\n{}",
+        machines.b.daemon_log(),
+        machines.a.daemon_log()
+    );
+}
+
+/// Lets devbox start the fake CLI for an agent on laptop.
+fn configure_remote_fake(home: &TestHome) {
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({ "clis": { "fake": { "command": test_binaries().fakecli, "env": {
+            "FAKECLI_STATUS": "1", "FAKECLI_LOG": home.fake_log,
+        } } } })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+/// A creator on laptop starts `name` on devbox and gets its reference once the child is idle.
+fn start_remote_child(caller: &mut McpTestClient, machines: &OnDemand, name: &str) -> Value {
+    let started = caller.call(
+        "start_agent",
+        json!({ "cli": "fake", "name": name, "machine": machines.a_id, "folder": machines.a.project }),
+    );
+    assert_eq!(started["status"], "success", "{started}");
+    let (agent, _) = started["data"]["id"]
+        .as_str()
+        .and_then(|id| id.split_once('@'))
+        .expect("the child's address");
+    let child = json!({ "machine_id": machines.a_id, "agent_id": agent });
+    let mut person = connect(&machines.a);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            person.call_ok("agent.inspect", json!({ "target": child }))["agent"]["state"] == "idle"
+        }),
+        "the child did not become ready: {}",
+        machines.a.daemon_log()
+    );
+    child
+}
+
+fn submit_to(home: &TestHome, agent: &Value, text: &str) {
+    connect(home).call_ok(
+        "agent.type",
+        json!({ "target": agent, "input": { "kind": "text", "text": text, "enter": true } }),
+    );
+}
+
+fn block_for_permission(home: &TestHome, agent: &Value) {
+    submit_to(home, agent, "/fake block permission May I run it?");
+}
+
+fn facade_notices(caller: &mut McpTestClient) -> Vec<String> {
+    let read = caller.call("read_messages", json!({ "last": 10 }));
+    assert_eq!(read["status"], "success", "{read}");
+    read["data"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["from"] == "facade")
+        .map(|row| row["text"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// With connections saved both ways, notices sent after the idle session closed open a new one,
+/// as a send does, and arrive.
+#[test]
+fn background_notices_open_a_saved_connection_after_the_idle_close() {
+    let machines = OnDemand::open("notice-dial");
+    add_saved(&machines.a, "laptop", &machines.b);
+    configure_remote_fake(&machines.a);
+    let creator = machines.b.start_fake("creator");
+    let mut caller = McpTestClient::open_configured(&machines.b, &creator.id);
+    let child = start_remote_child(&mut caller, &machines, "child");
+    let leaver = start_remote_child(&mut caller, &machines, "leaver");
+    wait_for_idle_close(&machines);
+
+    block_for_permission(&machines.a, &child);
+    let mut notices = Vec::new();
+    assert!(
+        wait_until(secs(30) + LOADED_TIMEOUT, || {
+            notices = facade_notices(&mut caller);
+            notices
+                .iter()
+                .any(|text| text.contains("waits for permission"))
+        }),
+        "no wait notice: {notices:?}\n{}",
+        machines.a.daemon_log()
+    );
+
+    wait_for_idle_close(&machines);
+    submit_to(&machines.a, &leaver, "/fake exit 0");
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            notices = facade_notices(&mut caller);
+            notices.len() == 2
+        }),
+        "no end notice: {notices:?}\n{}",
+        machines.a.daemon_log()
+    );
+    assert!(
+        !machines
+            .a
+            .daemon_log()
+            .contains("could not deliver a notice"),
+        "{}",
+        machines.a.daemon_log()
+    );
+}
+
+/// With a connection saved only from laptop, a notice from devbox after the idle close fails once,
+/// with laptop's name in the log, and a request to laptop says why and what to run.
+#[test]
+fn a_one_way_notice_without_a_connection_is_dropped_and_logged_once() {
+    let machines = OnDemand::open("notice-drop");
+    configure_remote_fake(&machines.a);
+    let creator = machines.b.start_fake("creator");
+    let mut caller = McpTestClient::open_configured(&machines.b, &creator.id);
+    let child = start_remote_child(&mut caller, &machines, "child");
+    wait_for_idle_close(&machines);
+
+    block_for_permission(&machines.a, &child);
+    let reach = "Could not reach laptop: it is not connected, and this machine has no saved connection to it. The request did not run.";
+    let logged = format!("could not deliver a notice: {reach}");
+    assert!(
+        wait_until(secs(30) + LOADED_TIMEOUT, || machines
+            .a
+            .daemon_log()
+            .contains(&logged)),
+        "{}",
+        machines.a.daemon_log()
+    );
+    std::thread::sleep(secs(5));
+    assert_eq!(
+        machines
+            .a
+            .daemon_log()
+            .matches("could not deliver a notice")
+            .count(),
+        1,
+        "{}",
+        machines.a.daemon_log()
+    );
+    assert!(!serves_a_session(&machines.b));
+
+    let output = machines.a.run_facade(&["list", "--machine", "laptop"]);
+    assert!(!output.status.success());
+    assert_eq!(
+        stderr(&output).trim_end(),
+        format!(
+            "error: {reach}\nOn laptop, run 'facade machine connect' to this machine, or save a connection to laptop here with 'facade machine add'."
+        )
+    );
+    assert!(facade_notices(&mut caller).is_empty());
+}
+
+/// Over a one-way connection, `send -r` keeps the session open while it waits, so a reply after
+/// the usual idle delay still arrives. The session then closes after the usual idle delay.
+#[test]
+fn a_one_way_send_waiting_for_a_late_reply_keeps_its_session() {
+    let machines = OnDemand::open("late-reply");
+    let worker = machines.a.start_named_fake("worker", &[]);
+    let mut receiver = McpTestClient::open_configured(&machines.a, &worker.id);
+    let target = format!("{}@devbox", worker.id);
+    let mut shell = machines
+        .b
+        .command(&test_binaries().facade)
+        .args([
+            "send",
+            "-r",
+            "-t",
+            "120",
+            &target,
+            "Run the tests and reply",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut inbox = Value::Null;
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            inbox = receiver.call("read_messages", json!({ "last": 1 }));
+            inbox["data"]["messages"] != json!([])
+        }),
+        "the request did not arrive: {inbox}\n{}",
+        machines.b.daemon_log()
+    );
+    let original = inbox["data"]["messages"][0].clone();
+
+    std::thread::sleep(secs(40));
+    assert!(serves_a_session(&machines.a), "{}", machines.b.daemon_log());
+    let sent = receiver.call(
+        "send_message",
+        json!({ "to": original["from"], "reply_to": original["id"], "text": "Tests passed" }),
+    );
+    assert_eq!(sent["status"], "success", "{sent}");
+    assert_eq!(sent["data"]["delivery"], "returned_to_request", "{sent}");
+    let replied = Instant::now();
+    if !wait_until(secs(10), || shell.try_wait().unwrap().is_some()) {
+        let _ = shell.kill();
+    }
+    let output = shell.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(output.stdout, b"Tests passed");
+
+    let [ended] = ended_after(replied, secs(60), &[&|| serves_a_session(&machines.a)])[..] else {
+        unreachable!()
+    };
+    assert!(
+        ended.is_some_and(|end| end >= Duration::from_millis(29_000) && end <= secs(45)),
+        "the session ended {ended:?} after the reply: {}",
+        machines.b.daemon_log()
+    );
+}
+
+/// Origin saved middle and middle saved provider; origin has used provider through middle once,
+/// and both sessions have since closed with `failure` (an SSH fixture file) now on middle.
+struct RelayedHop {
+    origin: TestHome,
+    provider_id: String,
+    _middle: TestHome,
+    _provider: TestHome,
+}
+
+fn relayed_hop_failing(name: &str, failure: &str) -> RelayedHop {
+    let origin = TestHome::new(&format!("{name}-origin"));
+    let middle = TestHome::new(&format!("{name}-middle"));
+    let provider = TestHome::new(&format!("{name}-provider"));
+    install_machine_ssh(
+        &[
+            ("origin", &origin),
+            ("middle", &middle),
+            ("provider", &provider),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let middle_id = name_machine(&middle, "middle");
+    let provider_id = name_machine(&provider, "provider");
+    add_saved(&middle, "provider", &provider);
+    wait_for_route(&middle, &provider_id, &[&provider_id]);
+    add_saved(&origin, "middle", &middle);
+    wait_for_route(&origin, &provider_id, &[&middle_id, &provider_id]);
+    origin.run_facade_ok(&["list", "--machine", "provider"]);
+
+    std::fs::write(middle.folder().join(failure), []).unwrap();
+    assert!(
+        wait_until(secs(60), || {
+            machine_json(&origin, &provider_id).is_none_or(|row| row.get("route").is_none())
+                && machine_json(&origin, &middle_id).is_some_and(|row| row.get("route").is_none())
+        }),
+        "the idle sessions stayed open: {}",
+        origin.daemon_log()
+    );
+    RelayedHop {
+        origin,
+        provider_id,
+        _middle: middle,
+        _provider: provider,
+    }
+}
+
+/// Where the saved connection to the machine in between fails, a request to the machine behind it
+/// names both machines and gives the first hop's reason.
+#[test]
+fn a_failed_first_hop_names_the_machine_and_the_machine_in_between() {
+    // The other machines stay up until the test ends.
+    let RelayedHop {
+        origin,
+        provider_id,
+        _middle,
+        _provider,
+    } = relayed_hop_failing("hop", "ssh-offline");
+    let output = origin.run_facade(&["list", "--machine", "provider"]);
+    assert!(!output.status.success());
+    assert_eq!(
+        stderr(&output).trim_end(),
+        "error: Could not reach provider through middle: ssh: connect to host middle: Connection refused\n\
+         Run 'facade machine list' to check machine status.",
+        "{}",
+        origin.daemon_log()
+    );
+    // A query of every machine says the same, by name.
+    let listed = origin.run_facade(&["list"]);
+    let said = format!("{}{}", stdout(&listed), stderr(&listed));
+    assert!(
+        said.contains("Could not reach provider through middle: ssh: connect to host middle")
+            && !said.contains(&provider_id),
+        "{said}"
+    );
+}
+
+/// A first hop that needs an SSH login names the machine behind it, not its ID.
+#[test]
+fn a_first_hop_that_needs_a_login_names_the_machine_behind_it() {
+    // The other machines stay up until the test ends.
+    let RelayedHop {
+        origin,
+        provider_id,
+        _middle,
+        _provider,
+    } = relayed_hop_failing("hop-login", "ssh-needs-login");
+    let output = origin.run_facade(&["list", "--machine", "provider"]);
+    assert!(!output.status.success());
+    let said = stderr(&output);
+    assert!(
+        said.starts_with("error: Could not connect to machine \"provider\": ")
+            && !said.contains(&provider_id),
+        "{said}\n{}",
+        origin.daemon_log()
+    );
+}
+
+/// A peer whose daemon stopped answering keeps its session open. `facade status` waits for its
+/// CLIs no longer than a query waits for an awake machine, 10 seconds, says why for that machine,
+/// and lists the others. SIGSTOP holds the daemon, so the test runs on Unix.
+#[cfg(unix)]
+#[test]
+fn status_lists_other_machines_when_one_session_stops_answering() {
+    let origin = TestHome::new("silent-origin");
+    let good = TestHome::new("silent-good");
+    let silent = TestHome::new("silent-peer");
+    install_machine_ssh(
+        &[("origin", &origin), ("good", &good), ("silent", &silent)],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let good_id = name_machine(&good, "good");
+    let silent_id = name_machine(&silent, "silent");
+    add_saved(&origin, "good", &good);
+    add_saved(&origin, "silent", &silent);
+    wait_for_route(&origin, &good_id, &[&good_id]);
+    wait_for_route(&origin, &silent_id, &[&silent_id]);
+
+    // The session stays open while the daemon behind it answers nothing.
+    let daemon = silent.lock_record("daemon").unwrap().0.to_string();
+    let signal = |name: &str| {
+        let sent = std::process::Command::new("kill")
+            .args([name, &daemon])
+            .status()
+            .unwrap();
+        assert!(sent.success(), "kill {name} {daemon}");
+    };
+    signal("-STOP");
+    let began = Instant::now();
+    let output = origin.run_facade(&["status"]);
+    let took = began.elapsed();
+    signal("-CONT");
+
+    let said = stdout(&output);
+    assert!(output.status.success(), "{said}{}", stderr(&output));
+    let row = |name: &str| {
+        said.lines()
+            .find(|line| line.starts_with(&format!("{name} ")))
+            .unwrap_or_else(|| panic!("no {name} row: {said}"))
+            .to_owned()
+    };
+    assert!(
+        row("silent").contains("could not be listed: silent: The request timed out."),
+        "{said}"
+    );
+    assert!(!row("good").contains("could not be listed"), "{said}");
+    // The silent machine's 10 seconds and the other machine's listing. Without the limit, status
+    // would wait for as long as the daemon stays stopped.
+    assert!(took < secs(25), "status took {took:?}: {said}");
+}
+
+/// A peer whose daemon stopped answering keeps its session open. A person's `facade resume` waits
+/// for its sessions no longer than a query waits for an awake machine, 10 seconds, names that
+/// machine, and still hears from the others. SIGSTOP holds the daemon, so the test runs on Unix.
+#[cfg(unix)]
+#[test]
+fn resume_lists_other_machines_when_one_session_stops_answering() {
+    let origin = TestHome::new("resume-silent-origin");
+    let good = TestHome::new("resume-silent-good");
+    let silent = TestHome::new("resume-silent-peer");
+    install_machine_ssh(
+        &[("origin", &origin), ("good", &good), ("silent", &silent)],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let good_id = name_machine(&good, "good");
+    let silent_id = name_machine(&silent, "silent");
+    add_saved(&origin, "good", &good);
+    add_saved(&origin, "silent", &silent);
+    wait_for_route(&origin, &good_id, &[&good_id]);
+    wait_for_route(&origin, &silent_id, &[&silent_id]);
+
+    // The session stays open while the daemon behind it answers nothing.
+    let daemon = silent.lock_record("daemon").unwrap().0.to_string();
+    let signal = |name: &str| {
+        let sent = std::process::Command::new("kill")
+            .args([name, &daemon])
+            .status()
+            .unwrap();
+        assert!(sent.success(), "kill {name} {daemon}");
+    };
+    signal("-STOP");
+    let began = Instant::now();
+    let output = origin.run_facade(&["resume"]);
+    let took = began.elapsed();
+    signal("-CONT");
+
+    let said = stderr(&output);
+    assert!(output.status.success(), "{}{said}", stdout(&output));
+    let warning = |name: &str| {
+        said.lines()
+            .find(|line| line.starts_with(&format!("warning: Could not query machine \"{name}\"")))
+            .map(str::to_owned)
+    };
+    let silent_warning = warning("silent").unwrap_or_else(|| panic!("no silent warning: {said}"));
+    assert!(silent_warning.contains("The request timed out."), "{said}");
+    assert_eq!(warning("good"), None, "{said}");
+    // The silent machine's 10 seconds; the machines are asked at once. Without the limit, resume
+    // would wait for as long as the daemon stays stopped.
+    assert!(took < secs(25), "resume took {took:?}: {said}");
 }

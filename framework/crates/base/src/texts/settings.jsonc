@@ -55,8 +55,7 @@
 	// - Tools: Facade Framework gives each agent its MCP server, facade-mcp, for that run alone, allowing
 	//   agents to start other agents, send each other messages, and read each other's terminal
 	//   screens. Where a CLI can approve one server's tools in advance, Facade Framework does. Where the CLI's
-	//   own configuration is in the way, such as a server of yours named facade, Facade Framework changes
-	//   nothing there, and the agent starts without these tools.
+	//   own configuration is in the way, the agent may start without these tools.
 	// - Resume and Pin: Facade Framework adds a hook, plugin or extension so that the CLI writes down which
 	//   conversation the agent is in. It records the conversation's ID, never its text, in the run's
 	//   folder. Resume and Pin then reopen exactly that conversation, not just the latest one.
@@ -248,7 +247,9 @@
 		// OpenCode
 		//
 		// What Facade Framework always adds:
-		// - Facade Framework sets OPENCODE_CONFIG_CONTENT to provide its tools.
+		// - Facade Framework sets OPENCODE_CONFIG_CONTENT with a facade server for this run.
+		//   This entry takes precedence over other servers named facade. OpenCode reads the other
+		//   servers and their permissions as usual.
 		// - Facade Framework sets OPENCODE_CLI_CONFIG_CONTENT with a plugin that writes down which conversation
 		//   the agent is in, beside the plugins you configured.
 		// - Facade Framework passes --standalone so OpenCode starts its own server just for this run.
@@ -419,10 +420,10 @@
 		//
 		// What Facade Framework always adds:
 		// - Facade Framework passes --plugin-dir with a run plugin that gives Oh My Pi Facade Framework's server.
-		// - Facade Framework passes --config with a settings overlay that approves Facade Framework's own tools and keeps
-		//   Facade Framework's notices out of the conversation.
+		// - Facade Framework passes --config with a settings overlay that approves its own tools and lets long
+		//   pastes go directly into the editor as attachments. For unattended launches it disables OMP and marketplace updates.
 		// - Facade Framework passes --extension with one that reports which conversation the agent is in and
-		//   when it works.
+		//   when it works, and quiets connection notices for its own server.
 		// - To resume an existing agent, Facade Framework passes --session <id>.
 		//
 		// Approvals and sandboxing:

@@ -10,6 +10,8 @@ use crate::formats::{inline_toml, toml_string};
 
 /// The server's name in each CLI's configuration.
 pub(super) const SERVER: &str = "facade";
+/// The action pattern OpenCode uses for the server's tools.
+pub(super) const OPENCODE_TOOL_ACTION: &str = "facade_*";
 /// The program of Facade Framework's server. A `facade` server that runs it is Facade Framework's own, a guest's or
 /// another Facade home's; any other `facade` server is the person's own.
 const SERVER_PROGRAM: &str = "facade-mcp";
@@ -105,8 +107,8 @@ pub(super) fn opencode_allow(permission: Value) -> Option<Map<String, Value>> {
         _ => return None,
     };
     // Removed first, so that it goes last.
-    rules.shift_remove("facade_*");
-    rules.insert("facade_*".into(), json!("allow"));
+    rules.shift_remove(OPENCODE_TOOL_ACTION);
+    rules.insert(OPENCODE_TOOL_ACTION.into(), json!("allow"));
     Some(rules)
 }
 

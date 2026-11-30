@@ -31,6 +31,15 @@
 				"hint": { "pattern": "^ {2}Press enter to save$", "within": 12 },
 				"wait_kind": "auth"
 			},
+			{
+				"selected": "^> Set up Amazon Bedrock$",
+				"hint": { "pattern": "^ {2}Press enter to continue$", "within": 18 },
+				"wait_kind": "auth"
+			},
+			{
+				"selected": "^ {2}(?:Update Model Permissions|Select Syntax Theme)$",
+				"hint": { "pattern": "^ {2}enter select · esc back$" }
+			},
 			{ "selected": "^› \\d+\\. \\S", "next": "^ {2}\\d+\\. \\S", "hint": { "pattern": "^ {2}(?:Press )?[Ee]nter\\b", "within": 10 } },
 			{
 				"selected": { "prefix": "^ {2}", "text": "Giving this request a little extra thought", "indent": 2, "stop_at_dim": true },
@@ -39,7 +48,10 @@
 					"within": 30
 				}
 			},
-			{ "selected": "^› 1\\. Update now \\(runs .+$", "hint": { "pattern": "^ {2}enter continue · esc skip *$", "within": 5 } }
+			{
+				"selected": "^ {2}Update available · \\S+ → \\S+$",
+				"hint": { "pattern": "^ {2}enter continue · esc skip$", "within": 16 }
+			}
 		]
 	},
 	"paste": {

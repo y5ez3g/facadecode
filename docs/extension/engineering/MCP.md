@@ -211,6 +211,9 @@ or automatic creator progress report.
 No arguments. There are no filters, details mode or pagination. Ended agents are included, oldest first.
 YOLO permits every agent; otherwise only the creation tree is visible. Window/folder/CLI discovery is not restricted
 to that tree. The execution-time checks of start_agent remain authoritative; a snapshot reserves nothing.
+It wakes each machine it can reach and waits for the answers. A directly saved machine starts the build it has and is
+never installed or upgraded by the query; a machine it cannot reach is listed with the reason. A machine that has not
+answered when the call's time is nearly up is listed as `timed_out`, and the machines that answered are returned.
 
 Return `windows` and `agents` in data. Each window has `id`, `name` and `clis`, the names of CLIs available there.
 Editor windows also have `folders`, with worktrees included and each path listed once. The terminal window omits
@@ -557,7 +560,8 @@ working directory.
 **An unqualified reference searches awake, reachable machines for an eligible agent.**
 
 Use a machine-qualified address such as `a3@devbox` to select its machine and wake it if it is sleeping. `stop_agent`, `type_text` and
-`press_keys` operate on running managed agents. `read_screen` can also read a stopped agent's saved screen.
+`press_keys` operate on running managed agents. When an unqualified reference matches nothing, the error names the
+sleeping and unreachable machines it did not search. `read_screen` can also read a stopped agent's saved screen.
 `stop_agent` explains a stopped target or an unconfirmed stop. An ambiguity reports the usable agent addresses
 the caller can choose from.
 

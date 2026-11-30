@@ -27,8 +27,8 @@ public `run()` entry point.
   `aN@machine` from the same rules it uses to match an address. Bare numbers and names search
   machines that are already connected. A named operation that needs to start or use an Agent can
   follow a saved route and wake the target. Reachable `list` and scoped `stop` wait for parallel
-  no-start probes and collect each machine's result. Explicit reachable resume uses the same
-  probes. An omitted resume scope selects the local machine. Remote stops in those
+  no-start probes and collect each machine's result. A person's reachable resume and `status`, and
+  a model's `list_agents`, wake each machine in parallel instead; the editor's queries still probe. An omitted resume scope selects the local machine. Remote stops in those
   scopes use exact references on live routes. The machine table, local scopes and local removal
   send no SSH.
 - The source establishes the caller. The running machine checks the caller's creation-tree root,
@@ -106,8 +106,9 @@ public `run()` entry point.
 - After a passive probe finds the service sleeping, Shell can call `offline_machine_name()`
   to read the committed local machine name through Store. A read-only connection uses a
   retained WAL and SQLite's shared memory. A checkpointed database is opened as immutable.
-- Shell's `status` calls `offline_clis(environment, folder)` for the CLIs a start there can run. It
-  reads the settings and looks for the programs as `cli.list` does.
+- `unsearched_machines(input, sleeping, unreachable)` is the sentence a lookup of `input` alone
+  adds for the machines it did not search: sleeping ones, and unreachable ones with their reasons.
+  The daemon's not-found error and Shell's both use it.
 
 ## Storage format and migrations
 
@@ -440,6 +441,10 @@ The terminal, as a `PtyIo`, and the input waiting for it.
     whole-composer evidence before delivery. The actor puts replayed paint and any open frame on
     the earlier side of the boundary before consuming live output. A question still awaiting
     composer evidence after recovery requests one redraw. Permission reports keep their own wait.
+  - Another run with native reports needs a live, complete input row after recovery before
+    delivery. When that redrawn row shows only a hint, the probe may prove it empty, as after a
+    menu closes, including a menu opened during the recovery. A draft or a menu on the row keeps
+    delivery waiting without a probe.
   - A start and the tools' connection get 30 seconds each. Time spent in an input interaction or
     a recognized sign-in screen does not count.
   - A CLI configured to reconnect at startup can replace its first MCP catalog connection.
@@ -477,7 +482,8 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
 
 - **Owns.** The calls and messages waiting, the paste in the input until the input holds none of it,
   where its bytes are in the terminal, its pauses, and what it submitted. It also owns the probe
-  under way and the findings for the rows probed in this run (`probed`).
+  under way, the last probe whose space has not shown (`unechoed`), and the findings for the rows
+  probed in this run (`probed`).
 - The actor allows unstyled hint probes for automatic delivery to a freshly launched input. Up,
   Down and a final Enter sent through Attach or a named key call to a recognized startup menu before
   the input box appears keep the probe available. A complete ordinary box drawn over that menu
@@ -510,9 +516,9 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     that time. Submission still requires the whole marker. A readable change restarts the wait.
     Enter submits a checked draft during Working, at rest, at startup and after recovery.
   - For Kiro's collapsed paste, the typist can press Tab once after writing its fresh bracketed
-    paste, with the same person-input generation and the native disclosure visible. The CLI must
-    draw after each write and earlier person input must be settled. A pending confirmation for an
-    earlier submission delays Tab until it settles. The typist applies the normal
+    paste, with the same person-input generation and the native disclosure drawn after the paste.
+    A focus report before the paste can leave the empty input as drawn. Earlier person input and
+    any pending submission confirmation must settle before Tab. The typist applies the normal
     whitespace comparison to the full revealed draft before Enter. On the main screen, the part
     that scrolls above the viewport can be read from the disclosure's original row. The frame
     must still draw the live input after Tab. An unconfirmed reveal leaves the draft to the
@@ -563,7 +569,9 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     The first complete composer redraw after startup consent can also authorize a probe,
     including a prompt row that still may hold a hint or draft.
     After Space and before its echo, consecutive complete redraws can move that input between
-    rows. The whole line and the cursor column must match at each redraw. A complete frame where
+    rows, at startup or as a turn's output pushes it down. The cursor's place in the input must
+    match at each redraw, and the whole line too unless both rows show a hint the rule names (its
+    placeholder or submission hint), as Kiro's working hint counts its seconds. A complete frame where
     the input disappears, changes or becomes an interaction ends that evidence. The Space echo
     and Backspace restoration still need their own evidence.
     When a person dismisses a menu during the run, a fresh complete redraw of an ambiguous
@@ -574,7 +582,12 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     up to two seconds for that key's redraw. Two matching complete readings can establish whether
     the original row was a hint or a draft. The probe settles when the input is restored or the
     key's echo budget expires, releasing the person's queued input. Backspace requires evidence of
-    the space while the probe is active.
+    the space while the probe is active. A Space that shows only after its budget, as a CLI busy
+    with startup hooks draws it, resumes the probe when a complete frame shows it at the original
+    position: Backspace goes and the row gets its verdict. Once the person's edits or a call go
+    into the input after the Space, a late Space is left as it is; terminal reports such as focus
+    or mouse edit nothing and keep it pending. A Space that never shows gets no key, and the row
+    is not probed again that run.
   - An open synchronized update cannot authorize a write. A resize clears pending approval so an
     unissued key uses the new box. An unissued Space that loses its box is withdrawn, and the row
     can still be probed when the ordinary box returns. Backspace needs a complete frame drawn after
@@ -743,6 +756,12 @@ the private reply receipt. The persisted original remains identifiable after the
 - A start's prompt reserves a result number and settles by the same delivery rules. Start results
   and wait notices follow a creator's stable reference. A reply identifies the original message
   by its machine and number and must name the original sender.
+- Notices, start results and command-line replies to another machine open the route first, as a
+  send does, within the same 30-second budget. Without a usable route they fail once and are
+  logged. A command-line send waiting for its reply and a remote start waiting for its result
+  keep their direct sessions from closing for being idle, until the result is handed over or the
+  wait ends. This applies to every connection kind. A machine in between keeps no session for the
+  wait; a route through it needs `machine connect` for late results.
 - A retry uses the stable caller, the originally resolved recipient and the internal request ID.
   The recipient retains the original receipt, including withdrawals and settlements from removed
   inboxes, for one hour. The origin retains the stable target for that hour plus the delivery
@@ -899,8 +918,9 @@ Records owns agent numbers, default names and target lookup within the caller's 
   describe only reachable records. `human`, `@Pixel` and a bare digit are names. A stable
   reference retains its machine ID and still passes the same operation checks.
 - An unqualified number or name and the literal reading of a name containing `@` use the same
-  reachable machines as `list_agents`. The lookup probes saved routes without waking them and
-  includes ended records. A numbered address with a machine goes directly to that machine.
+  reachable machines as a probing `list`. The lookup probes saved routes without waking them and
+  includes ended records. When it finds nothing, the not-found error lists the sleeping and
+  unreachable machines it did not search in its `machines` detail and message. A numbered address with a machine goes directly to that machine.
 - `list_row` projects the shared `AgentListEntry`. Its public row contains the canonical address,
   name, kind, state, CLI, title, folder and latest start time. Shell, MCP and the editor use that row.
 
@@ -921,7 +941,11 @@ The network owns machine handshakes, routes, forwarded calls and saved SSH trans
 the local machine and observes the table from each authenticated session. At startup it restores
 saved connections and remembered routes. An operation dials on demand and concurrent requests for
 the same saved connection share its attempt slot. A passive probe uses `--no-start` at each hop.
-An explicit waking operation can start a remote service along a saved route.
+An explicit waking operation can start a remote service along a saved route and install or upgrade
+the first hop. A query wake starts the first hop's installed build without installing; a missing or
+newer installation fails with the reason. Later hops take the ordinary wake, the only one the machine
+request carries. A waiter that asked for more than a failed attempt retries with the strongest attempt
+still waiting.
 
 A saved connection without a live session or an observed failure is `Disconnected`. Exit 3 from a
 no-start probe or an authenticated idle-exit notice records `Sleeping` in memory. SSH login and
@@ -947,9 +971,9 @@ The relay boundary uses its socket peer PID and process birth. A relay joins as 
 tool call when it cannot establish a current managed run. The daemon commits its ID and this machine's
 YOLO snapshot before publishing it. It keeps the relay's environment for a Guest's starts and uses the
 running machine's login home when that Guest supplies no folder.
-If Oh My Pi's project relay cannot find the original message for a linked reply, the daemon can
-log the project configuration path and the managed reply command. The Guest relay must descend
-from a verified live Oh My Pi run in the same project.
+When Oh My Pi's project relay joins as a Guest, and when it cannot find the original message for a
+linked reply, the daemon can log the project configuration path and the managed reply command. The
+Guest relay must descend from a verified live Oh My Pi run in the same project.
 
 A surviving relay keeps its Guest ID and inbox across takeover. A sufficiently old record that lacks
 the YOLO snapshot takes the machine's migration-time setting once. A Guest's exit closes its online
@@ -1100,10 +1124,15 @@ If the catalog was already served when a tool call verifies the managed run, the
 keeps that run's tools ready until the connection ends.
 When a CLI defers its tool catalog, the holder tracks a live, verified initializer independently of
 the verified catalog response. Both refer to the current installed run and end with their relay connection.
-A reconnect or a tool-call routing connection supplies no catalog evidence for that CLI. After Daemon
-replacement the holder waits for fresh verified evidence and reports tools available after `tools/list`.
+A reconnect or a tool-call routing connection supplies no catalog evidence for that CLI. A verified
+reconnect counts as a live initializer. The run's saved state records whether the CLI listed its
+tools, and such a CLI lists them once per session. After Daemon replacement the reconnect therefore
+reports tools available when the run had listed them, and otherwise waits for `tools/list`.
 The tools use the same targets, machine routing and operation requirements as other daemon clients. `list_agents`
-adds available CLI names on answered, reachable machines within the roster deadline.
+wakes the reachable machines without installing and adds available CLI names on answered ones within the roster
+deadline. The roster answers two seconds before the tool's time with the machines that answered. Waking stops one
+second before that, leaving awake machines time to send their records; a machine still waking is reported as not
+answering in time.
 Local Managed discovery uses the verified run environment and working directory. Guest discovery and remote
 discovery use the target login context. Local Guest start still validates its authenticated relay environment.
 

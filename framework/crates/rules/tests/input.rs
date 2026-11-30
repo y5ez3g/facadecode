@@ -14,8 +14,8 @@ use facade_base::model::{
 };
 use facade_rules::{
     InputRule, PasteDisclosure, PasteDrawing, Pattern, ProbeVerdict, find, is_full_draft,
-    is_own_draft, read_box, read_box_for_screen, read_box_for_typing, read_draft, read_input,
-    restored, shows_paste_end, space_taken, verdict_of,
+    is_own_draft, moved_input, read_box, read_box_for_screen, read_box_for_typing, read_draft,
+    read_input, restored, shows_paste_end, space_taken, verdict_of,
 };
 use facade_screen::{Screen, ScreenView, VisibleCell};
 use recorded::view_of;
@@ -81,6 +81,36 @@ fn claude_screens_read_as_recorded() {
 }
 
 #[test]
+fn claude_focus_out_keeps_the_complete_input_frame_readable() {
+    let input = &find("claude").unwrap().unwrap().input;
+    let mut screen = Screen::new(80, 24, 0);
+    let border = "─".repeat(80);
+    screen.feed(
+        format!(
+            "\x1b[?25l\x1b[21;1H{border}\r\n❯\u{00a0}\x1b[7m \x1b[27m\r\n{border}\r\n  \
+             ⏵⏵ bypass permissions on (shift+tab to cycle)\x1b[22;3H"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+
+    // FocusOut erases the inverted space while keeping the hardware cursor parked in the input.
+    screen.feed(b"\x1b[K\x1b[22;3H");
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+
+    screen.feed(b"\x1b[2mTry asking about this file\x1b[22m\x1b[22;3H");
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+
+    screen.feed(b"\x1b[Kperson's draft");
+    let draft = read_box(input, &screen.view());
+    assert_eq!(draft.info.state, InputState::Draft);
+    assert_eq!(draft.draft.as_deref(), Some("person's draft"));
+
+    screen.feed(b"\x1b[23;1H\x1b[2K\x1b[22;3H");
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+}
+
+#[test]
 fn native_login_menus_report_what_the_cli_is_waiting_for() {
     for (cli, screen_text) in [
         (
@@ -111,6 +141,66 @@ fn native_login_menus_report_what_the_cli_is_waiting_for() {
         let fragment = read_box(&rule.input, &screen.view());
         assert_eq!(fragment.wait_kind, None, "{cli}");
     }
+}
+
+#[test]
+fn claude_reads_sign_in_from_the_notice_by_its_input_frame() {
+    // Claude Code 2.1.332 without a login, as recorded in a QA run.
+    let rule = find("claude").unwrap().unwrap();
+    let rule_line = "─".repeat(120);
+    let footer = |notice: &str| {
+        format!(
+            "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents{notice:>67}\r\n{:>119}",
+            "○ low · /effort"
+        )
+    };
+    let screen_of = |footer: &str| {
+        let mut screen = Screen::new(120, 13, 0);
+        let text = format!(
+            " ▐▛███▛█   Claude Code v2.1.332\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\
+             {rule_line}\r\n❯\u{a0} \r\n{rule_line}\r\n{footer}\x1b[10;3H"
+        );
+        screen.feed(text.as_bytes());
+        screen
+    };
+
+    let signed_out = screen_of(&footer("Not logged in · run /login"));
+    let read = read_box(&rule.input, &signed_out.view());
+    assert_eq!(
+        read.info.state,
+        InputState::Interaction,
+        "{}",
+        read.info.evidence
+    );
+    assert_eq!(read.wait_kind, Some(WaitKind::Auth));
+
+    // With no room in its footer, it ends the row above the frame instead (QA run, 120 by 30).
+    let mut above = Screen::new(120, 30, 0);
+    let mut text = String::from("\r\n ▐▛███▛█   Claude Code v2.1.332\r\n");
+    text.push_str(&"\r\n".repeat(23));
+    text.push_str(&format!(
+        "{:>118}\r\n{rule_line}\r\n❯\u{a0} \r\n{rule_line}\r\n  ⏵⏵ auto mode on (shift+tab to cycle)\x1b[28;3H",
+        "Not logged in · run /login"
+    ));
+    above.feed(text.as_bytes());
+    let read = read_box(&rule.input, &above.view());
+    assert_eq!(
+        read.info.state,
+        InputState::Interaction,
+        "{}",
+        read.info.evidence
+    );
+    assert_eq!(read.wait_kind, Some(WaitKind::Auth));
+
+    let signed_in = screen_of(&footer(""));
+    let read = read_box(&rule.input, &signed_in.view());
+    assert_eq!(
+        read.info.state,
+        InputState::Usable,
+        "{}",
+        read.info.evidence
+    );
+    assert_eq!(read.wait_kind, None);
 }
 
 #[test]
@@ -228,6 +318,117 @@ fn copilot_model_selection_uses_the_session_heading_and_footer() {
 }
 
 #[test]
+fn copilot_focus_out_keeps_the_empty_editor_usable() {
+    let input = &find("copilot").unwrap().unwrap().input;
+    let mut screen = Screen::new(80, 24, 0);
+    let border = "─".repeat(80);
+    screen.feed(
+        format!(
+            "\x1b[21;1H{border}\r\n❯ \r\n{border}\r\n \
+             ← open sidebar · Interactive · Allow All · / commands           Copilot Fusion\x1b[22;3H"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+    // The native FocusOut response consists only of this cursor visibility change.
+    screen.feed(b"\x1b[?25l");
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+
+    screen.feed(b"my draft");
+    let draft = read_box(input, &screen.view());
+    assert_eq!(draft.info.state, InputState::Draft);
+    assert_eq!(draft.draft.as_deref(), Some("my draft"));
+    assert!(draft.cursor_inferred);
+    assert_eq!(draft.draft_cursor, None);
+
+    screen.feed(b"\x1b[22;3H\x1b[K\x1b[19;1H\x1b[1mPlease use /login to sign in to use Copilot\x1b[0m\x1b[22;3H");
+    let auth = read_box(input, &screen.view());
+    assert_eq!(auth.info.state, InputState::Interaction);
+    assert_eq!(auth.wait_kind, Some(WaitKind::Auth));
+
+    screen.feed(
+        concat!(
+            "\x1b[19;1H\x1b[2K\x1b[15;1H Session only. Copilot Fusion chooses a model;",
+            "\x1b[16;1H ctrl+x → m manage · enter to select · esc to cancel\x1b[22;3H"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
+
+    screen.feed(" \x1b[15;1H\x1b[2K\x1b[16;1H\x1b[2K\x1b[24;1H\x1b[2K Interactive · Allow All · Shell\x1b[22;3H".as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+
+    screen.feed(" \x1b[24;1H\x1b[2K ● Working ctrl+c interrupt · Shell\x1b[22;3H".as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+
+    screen.feed(" \x1b[24;1H\x1b[2K Interactive · Allow All\x1b[21;1H\x1b[2K\x1b[22;3H".as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+}
+
+#[test]
+fn cursor_focus_out_keeps_the_empty_composer_usable() {
+    let input = &find("agent").unwrap().unwrap().input;
+    let mut screen = Screen::new(80, 24, 0);
+    let paint = |hint: &str| {
+        format!(
+            "\x1b[17;1H \x1b[48;5;255m{pad:78}\x1b[49m\r\n \
+             \x1b[48;5;255m \x1b[2m→ {hint}{pad:60}\x1b[0m\r\n \
+             \x1b[48;5;255m{pad:78}\x1b[49m\r\n\r\n  \
+             \x1b[2mComposer 2.5 · 5.5%\x1b[22m{pad:42}Run Everything\r\n  \
+             \x1b[2m/private/tmp/qa\x1b[22m\r\n",
+            pad = "",
+        )
+    };
+    screen.feed(b"\x1b[?25l");
+    screen.feed(paint("\x1b[7mA\x1b[27mdd a follow-up").as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+    // Cursor redraws the same composer without the inverse caret, leaving the hardware cursor
+    // parked outside the box both before and after FocusOut.
+    screen.feed(paint("Add a follow-up").as_bytes());
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+
+    // A person's draft can spell the hint exactly, but Cursor renders it with normal weight.
+    screen.feed(paint("\x1b[22mAdd a follow-up").as_bytes());
+    let draft = read_box(input, &screen.view());
+    assert_eq!(draft.info.state, InputState::Draft);
+    assert_eq!(draft.draft.as_deref(), Some("Add a follow-up"));
+    assert!(!draft.unsure);
+    assert!(draft.cursor_inferred);
+    assert_eq!(draft.draft_cursor, None);
+
+    screen.feed(paint("Add a follow-up").as_bytes());
+    screen.feed(
+        concat!(
+            "\x1b[10;1H  Cursor Agent\x1b[11;1H  Press any key to log in...",
+            "\x1b[23;1H"
+        )
+        .as_bytes(),
+    );
+    let auth = read_box(input, &screen.view());
+    assert_eq!(auth.info.state, InputState::Interaction);
+    assert_eq!(auth.wait_kind, Some(WaitKind::Auth));
+
+    screen.feed(
+        concat!(
+            "\x1b[10;1H\x1b[2K Available models        Max mode: OFF",
+            "\x1b[11;1H\x1b[2K Type to filter • Enter to select • Tab to edit\x1b[23;1H"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
+
+    // Text and footer alone cannot replace Cursor's live compositor rectangle.
+    screen.feed(b"\x1b[10;1H\x1b[2K\x1b[11;1H\x1b[2K\x1b[17;1H\x1b[2K\x1b[23;1H");
+    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+}
+
+#[test]
 fn copilot_reads_working_editor_footers_with_scaled_sizes_or_executing() {
     let input = &find("copilot").unwrap().unwrap().input;
     let border = "─".repeat(120);
@@ -284,21 +485,32 @@ fn copilot_reads_every_working_pulse_frame_in_the_native_editor() {
             assert_eq!(reading.draft.as_deref(), Some("my draft"));
 
             screen.feed(b"\x1b[?25l");
-            assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+            let reading = read_box(input, &screen.view());
+            assert_eq!(reading.info.state, InputState::Draft);
+            assert_eq!(reading.draft.as_deref(), Some("my draft"));
+            assert!(reading.cursor_inferred);
+
+            // Enter can clear the editor while Copilot changes its footer to Working.
+            screen.feed(b"\x1b[2;3H\x1b[K");
+            assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
         }
     }
 }
 
 #[test]
-fn copilot_reads_the_working_editor_after_paste_hides_the_byte_count() {
+fn copilot_reads_the_working_editor_when_the_byte_unit_or_count_is_omitted() {
     let input = &find("copilot").unwrap().unwrap().input;
     for columns in [80, 120] {
         let border = "─".repeat(usize::from(columns));
-        for status in ["Working", "Running"] {
+        for footer in [
+            " ◎ Working  ctrl+c interrupt · ctrl+q enqueue Copilot Fusion",
+            " ◎ Running  ctrl+c interrupt · ctrl+q enqueue Copilot Fusion",
+            " ◎ Working · 154  ctrl+c interrupt · ctrl+q enqueue Copilot Fusion → gpt-6-luna",
+        ] {
             let mut screen = Screen::new(columns, 24, 0);
             screen.feed(
                 format!(
-                    "{border}\r\n❯ Message m1\r\n  A follow-up\r\n  with a wrapped line\r\n  End.\r\n{border}\r\n ◎ {status}  ctrl+c interrupt · ctrl+q enqueue Copilot Fusion\x1b[5;7H"
+                    "{border}\r\n❯ Message m1\r\n  A follow-up\r\n  with a wrapped line\r\n  End.\r\n{border}\r\n{footer}\x1b[5;7H"
                 )
                 .as_bytes(),
             );
@@ -306,7 +518,7 @@ fn copilot_reads_the_working_editor_after_paste_hides_the_byte_count() {
             assert_eq!(
                 reading.info.state,
                 InputState::Draft,
-                "{columns} columns, {status}"
+                "{columns} columns, {footer}"
             );
             assert_eq!(
                 reading.draft.as_deref(),
@@ -353,6 +565,50 @@ fn cursor_model_selection_takes_input_below_its_visible_prompt() {
 
     screen.feed(format!("\x1b[2J\x1b[H{panel}\x1b[15;1H{prompt}").as_bytes());
     assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
+}
+
+#[test]
+fn cursor_model_selection_stays_open_while_its_filter_holds_text() {
+    // Cursor 2026.11.22 in Terminal windows. `modal`, recorded at 226d09af7: the screen as the
+    // model menu opened, then Cursor's own frames as a typed "/" and "e" filtered it to no matches
+    // and the window lost and regained focus; a message arrived between the "/" and "e" frames.
+    // `inline`: "/model" typed key by key, then Enter opens the menu under the prompt, a typed
+    // " g" filters it, and Esc closes it with the prompt's text left as a draft.
+    let input = &find("agent").unwrap().unwrap().input;
+    let frames: serde_json::Value =
+        serde_json::from_str(include_str!("input/agent-model-filter-2026.11.22.json")).unwrap();
+    let replay = |name: &str| {
+        let mut screen = Screen::new(80, 24, 0);
+        let frames = frames[name].as_array().unwrap();
+        frames
+            .iter()
+            .map(|frame| {
+                screen.feed(frame.as_str().unwrap().as_bytes());
+                read_input(input, &screen.view())
+            })
+            .collect::<Vec<_>>()
+    };
+    for (index, read) in replay("modal").iter().enumerate() {
+        assert_eq!(
+            read.state,
+            InputState::Interaction,
+            "modal frame {index}: {}",
+            read.evidence
+        );
+    }
+    let inline: Vec<_> = replay("inline").iter().map(|read| read.state).collect();
+    use InputState::{Draft, Interaction};
+    assert_eq!(
+        inline,
+        [
+            Draft,
+            Interaction,
+            Interaction,
+            Interaction,
+            Interaction,
+            Draft
+        ]
+    );
 }
 
 #[test]
@@ -479,9 +735,139 @@ fn muse_reads_choose_model_until_the_composer_returns() {
     assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
 }
 
+/// OpenCode 2.1.4 draws its Getting started sidebar beside the session's input box on a wide
+/// screen. A message that it took was reported unconfirmed on a VM, its empty box unread.
+#[test]
+fn opencode_reads_its_box_beside_the_getting_started_sidebar() {
+    let rule = find("opencode").unwrap().unwrap();
+    let (mut typed, mut empty_beside_sidebar) = (false, 0);
+    replay_screen_log("opencode-2.1.4-sidebar.log", (132, 67), |view| {
+        if view.synchronized_update {
+            return;
+        }
+        let reading = read_box(&rule.input, view);
+        let row: String = view.rows[view.cursor.1]
+            .iter()
+            .map(|cell| cell.text())
+            .collect();
+        if row.contains("1+1=几") {
+            assert_eq!(
+                reading.info.state,
+                InputState::Draft,
+                "{}",
+                reading.info.evidence
+            );
+            typed = true;
+        } else if typed && screen_text(view).contains("Connect provider") {
+            assert_ne!(
+                reading.info.state,
+                InputState::Draft,
+                "{}",
+                reading.info.evidence
+            );
+            empty_beside_sidebar += usize::from(reading.info.state == InputState::Usable);
+        }
+    });
+    assert!(typed && empty_beside_sidebar > 0);
+
+    // Text in the box is a draft beside the sidebar, and the box reads the same without it.
+    let screen = |text: &str, cursor: usize, sidebar: bool| {
+        let side = |words: &str| match sidebar {
+            true => format!("\x1b[50G{words}"),
+            false => String::new(),
+        };
+        let output = format!(
+            "  ┃{}\r\n  ┃  {text}{}\r\n  ┃{}\r\n  ┃  Build auto · Model\r\n  ╹{}\x1b[2;{cursor}H",
+            side("Getting started"),
+            side("Connect provider"),
+            side("/connect"),
+            "▀".repeat(40),
+        );
+        let mut screen = Screen::new(80, 6, 0);
+        screen.feed(output.as_bytes());
+        screen.view()
+    };
+    for sidebar in [true, false] {
+        let draft = read_box(&rule.input, &screen("hello", 11, sidebar));
+        assert_eq!(
+            draft.info.state,
+            InputState::Draft,
+            "{}",
+            draft.info.evidence
+        );
+        assert_eq!(draft.draft.as_deref(), Some("hello"));
+        let empty = read_box(&rule.input, &screen("", 6, sidebar));
+        assert_eq!(
+            empty.info.state,
+            InputState::Usable,
+            "{}",
+            empty.info.evidence
+        );
+    }
+}
+
+/// Qoder shows the same colored placeholder idle and once it takes a message, under its `*` prompt
+/// then. On a VM that was the first frame after Enter, and the delivery was reported unconfirmed.
+/// Facade reads it as a submission hint only after its own Enter.
+#[test]
+fn qoder_confirms_a_submission_by_its_redrawn_placeholder() {
+    let rule = find("qoder").unwrap().unwrap();
+    let (mut typed, mut confirmed) = (false, 0);
+    replay_screen_log("qoder-working-hint.log", (132, 67), |view| {
+        if view.synchronized_update {
+            return;
+        }
+        let reading = read_box(&rule.input, view);
+        let row: String = view.rows[view.cursor.1]
+            .iter()
+            .map(|cell| cell.text())
+            .collect();
+        if row.contains("1+1=几") {
+            assert_eq!(
+                reading.info.state,
+                InputState::Draft,
+                "{}",
+                reading.info.evidence
+            );
+            typed = true;
+        } else if typed && row.contains("Type your message or @path/to/file") {
+            assert!(reading.unsure, "{}", reading.info.evidence);
+            confirmed += usize::from(rule.input.shows_submission_hint(&reading));
+        }
+    });
+    assert!(typed && confirmed > 0);
+}
+
 #[test]
 fn opencode_screens_read_as_recorded() {
     reads_as_recorded("opencode");
+}
+
+/// The input state after each of `frames`, `cli`'s output recorded in order on a screen of `size`.
+fn replayed(cli: &str, frames: &str, (cols, rows): (u16, u16)) -> Vec<InputState> {
+    let input = &find(cli).unwrap().unwrap().input;
+    let frames: Vec<String> = serde_json::from_str(frames).unwrap();
+    let mut screen = Screen::new(cols, rows, 0);
+    frames
+        .iter()
+        .map(|frame| {
+            screen.feed(frame.as_bytes());
+            read_input(input, &screen.view()).state
+        })
+        .collect()
+}
+
+#[test]
+fn opencode_model_dialog_over_the_conversation_is_an_interaction() {
+    // OpenCode 2.1.4 in a Facade run: the model command typed into the input box, its dialog
+    // drawn over the conversation, then a typed "g" filtering it. Each frame after the first is
+    // one synchronized update.
+    let dialog = include_str!("input/opencode-model-dialog-2.1.4.json");
+    use InputState::{Draft, Interaction};
+    assert_eq!(
+        replayed("opencode", dialog, (120, 30)),
+        [Draft, Interaction, Interaction]
+    );
 }
 
 #[test]
@@ -784,6 +1170,55 @@ fn qoder_waits_for_its_resumed_composer() {
     }
 }
 
+/// The output records of a `facade screen log`: `output <length>`, the bytes, then a line break.
+fn screen_log_outputs(log: &[u8]) -> Vec<&[u8]> {
+    let mut rest = log
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .expect("a screen log");
+    let mut outputs = Vec::new();
+    while !rest.is_empty() {
+        let line = rest.iter().position(|&byte| byte == b'\n').unwrap();
+        let length: usize = std::str::from_utf8(&rest[..line])
+            .unwrap()
+            .strip_prefix("output ")
+            .expect("an output record")
+            .parse()
+            .unwrap();
+        let start = line + 1;
+        outputs.push(&rest[start..start + length]);
+        rest = &rest[start + length + 1..];
+    }
+    outputs
+}
+
+/// Qoder 1.1.98 on a loaded machine, recorded on 2026-11-29: the probe space was drawn only after
+/// the SessionStart hook ran, past its echo budget. The later frame still shows the space where
+/// the input started, so the probe can take it back; until then the input never reads empty.
+#[test]
+fn qoder_draws_a_late_probe_space_where_its_input_started() {
+    let rule = find("qoder").unwrap().unwrap();
+    let log = include_bytes!("input/qoder-1.1.98-late-probe-space.log");
+    let mut screen = Screen::new(120, 30, 0);
+    let mut before = None;
+    let mut late = None;
+    for output in screen_log_outputs(log) {
+        screen.feed(output);
+        let reading = read_box_for_typing(&rule.input, &screen.view(), true);
+        match &before {
+            None if reading.unsure => before = reading.line.clone(),
+            Some(line) if late.is_none() && space_taken(line, &reading) => late = Some(reading),
+            _ => {}
+        }
+    }
+    let before = before.expect("the composer reads unsure before the probe");
+    assert_eq!(before.cursor, (3, 13));
+    let late = late.expect("the space shows later where the input started");
+    assert_eq!(verdict_of(&before, &late), ProbeVerdict::Hint);
+    let left = read_box_for_typing(&rule.input, &screen.view(), true);
+    assert_eq!(left.info.state, InputState::Unknown, "{left:?}");
+    assert!(space_taken(&before, &left), "the space stays: {left:?}");
+}
+
 #[test]
 fn devin_reads_its_startup_theme_question_with_the_confirmation_footer() {
     let input = &find("devin").unwrap().unwrap().input;
@@ -826,6 +1261,15 @@ fn qoder_reads_either_terminal_setup_choice_as_interaction() {
             input.evidence
         );
     }
+}
+
+#[test]
+fn qoder_model_menu_is_an_interaction() {
+    // Qoder 1.1.101 in a Facade run: "/model" typed into the input frame, then the model menu as
+    // Qoder drew it, row by row.
+    let menu = include_str!("input/qoder-model-menu-1.1.101.json");
+    use InputState::{Draft, Interaction};
+    assert_eq!(replayed("qoder", menu, (120, 40)), [Draft, Interaction]);
 }
 
 #[test]
@@ -874,11 +1318,12 @@ fn kiro_offers_tab_only_on_the_captured_collapse_cue() {
     assert_eq!(observed.info.state, InputState::Draft);
     assert!(rule.paste.shows_tab_to_expand(&observed), "{observed:?}");
 
+    // Kiro 3.6.2 draws the cue partly plain when no terminal answered its colors.
     let mut plain = view.clone();
     for cell in &mut plain.rows[plain.cursor.1] {
         cell.colored = false;
     }
-    assert!(!rule.paste.shows_tab_to_expand(&read(&plain)));
+    assert!(rule.paste.shows_tab_to_expand(&read(&plain)));
 
     let mut other_caret = observed;
     other_caret.line.as_mut().unwrap().cursor.0 += 1;
@@ -964,12 +1409,28 @@ fn kiro_can_probe_its_working_composer() {
         assert!(!rule.input.shows_submission_hint(&ready));
     }
 
-    let mut draft = working;
-    for cell in &mut draft.rows[draft.cursor.1] {
+    // Kiro 3.6.2 draws this hint plain when no terminal answered its colors, so a plain copy after
+    // the blank caret is a hint or a draft for the probe to tell.
+    let mut plain = working;
+    for cell in &mut plain.rows[plain.cursor.1] {
         cell.colored = false;
     }
-    let draft = read_box(&rule.input, &draft);
-    assert_eq!(draft.info.state, InputState::Draft);
+    let plain = read_box(&rule.input, &plain);
+    assert!(plain.unsure, "{}", plain.info.evidence);
+
+    // With the caret on its first letter, the same text is a draft.
+    let mut screen = Screen::new(80, 6, 0);
+    screen.feed(
+        "\x1b[2;1H› \x1b[7mK\x1b[0miro is working · 4s · Type to steer · Ctrl+S to queue\x1b[?25l"
+            .as_bytes(),
+    );
+    let draft = read_box(&rule.input, &screen.view());
+    assert_eq!(
+        draft.info.state,
+        InputState::Draft,
+        "{}",
+        draft.info.evidence
+    );
     assert!(!rule.input.shows_submission_hint(&draft));
 }
 
@@ -994,6 +1455,113 @@ fn devin_only_accepts_the_colored_working_hint_for_submission() {
         assert_eq!(reading.info.state, InputState::Unknown, "{reading:?}");
         assert_eq!(rule.input.shows_submission_hint(&reading), confirms);
     }
+}
+
+/// Feeds the daemon screen log `name` from `tests/input`, recorded at `cols` by `rows`, and calls
+/// `each` with the screen after every output record.
+fn replay_screen_log(name: &str, (cols, rows): (u16, u16), mut each: impl FnMut(&ScreenView)) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/input")
+        .join(name);
+    let data = std::fs::read(path).unwrap();
+    let mut screen = Screen::new(cols, rows, 0);
+    let mut rest = data
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .unwrap();
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        let head = std::str::from_utf8(&rest[..end]).unwrap();
+        rest = &rest[end + 1..];
+        if let Some(size) = head.strip_prefix("resize ") {
+            let (cols, rows) = size.split_once(' ').unwrap();
+            screen.resize(cols.parse().unwrap(), rows.parse().unwrap());
+        } else if let Some(length) = head.strip_prefix("output ") {
+            let (bytes, after) = rest.split_at(length.parse().unwrap());
+            screen.feed(bytes);
+            rest = after;
+            each(&screen.view());
+        }
+    }
+}
+
+fn screen_text(view: &ScreenView) -> String {
+    view.rows
+        .iter()
+        .map(|cells| cells.iter().map(|cell| cell.text()).collect::<String>() + "\n")
+        .collect()
+}
+
+/// Kiro 3.6.2 draws its placeholder and working hint in the default color when no terminal
+/// answers its background query. Every message after the first then failed on a Linux VM.
+#[test]
+fn kiro_reads_its_plain_hints_where_no_terminal_answered_its_colors() {
+    let rule = find("kiro-cli").unwrap().unwrap();
+    let cursor_row = |view: &ScreenView| -> String {
+        view.rows[view.cursor.1]
+            .iter()
+            .map(|cell| cell.text())
+            .collect::<String>()
+    };
+    let (mut idle, mut working_after_paste, mut typed, mut collapsed, mut last) =
+        (0, 0, 0, 0, None);
+    let (mut pasted, mut initializing) = (false, 0);
+    replay_screen_log("kiro-3.6.2-plain-hints.log", (120, 30), |view| {
+        if view.synchronized_update {
+            return;
+        }
+        let row = cursor_row(view);
+        let reading = read_box_for_typing(&rule.input, view, false);
+        pasted |= screen_text(view).contains("第40行");
+        if row.contains("ask a question or describe a task") && !row.contains("Press Tab") {
+            // As with its colored placeholder, a probe tells it from a draft.
+            assert!(reading.unsure, "{}", reading.info.evidence);
+            assert_ne!(reading.info.state, InputState::Draft);
+            idle += 1;
+            last = Some(reading.unsure);
+        } else if row.contains("Kiro is working") && pasted {
+            assert!(reading.unsure, "{}", reading.info.evidence);
+            assert!(rule.input.shows_submission_hint(&reading));
+            working_after_paste += 1;
+        } else if row.contains("Initializing · type to queue a message") {
+            // The plain startup hint waits like the colored one, never a draft.
+            assert_eq!(
+                reading.info.state,
+                InputState::Unknown,
+                "{}",
+                reading.info.evidence
+            );
+            assert!(!reading.unsure, "{}", reading.info.evidence);
+            initializing += 1;
+        } else if row.contains("lines ▸   Press Tab to expand") {
+            // The pasted message, collapsed: the cue allows the Tab that reveals it.
+            assert!(rule.paste.shows_tab_to_expand(&reading), "{reading:?}");
+            collapsed += 1;
+        } else if row.contains("1+1=几") {
+            // Facade's own pasted message before its Enter, the cursor after its text.
+            assert_eq!(
+                reading.info.state,
+                InputState::Draft,
+                "{}",
+                reading.info.evidence
+            );
+            typed += 1;
+        }
+    });
+    assert!(idle >= 3 && working_after_paste > 0 && typed > 0 && collapsed > 0 && initializing > 0);
+    assert_eq!(last, Some(true));
+
+    // A person's text equal to the placeholder, with the drawn cursor after it, is a draft.
+    let mut screen = Screen::new(80, 6, 0);
+    screen.feed(
+        "\x1b[2;1H\x1b[39m› \x1b[39mask a question or describe a task ↵\x1b[7m \x1b[0m\x1b[?25l"
+            .as_bytes(),
+    );
+    let draft = read_box_for_typing(&rule.input, &screen.view(), false);
+    assert_eq!(
+        draft.info.state,
+        InputState::Draft,
+        "{}",
+        draft.info.evidence
+    );
 }
 
 #[test]
@@ -2072,15 +2640,15 @@ fn a_dim_claude_startup_hint_is_usable_and_a_plain_muse_draft_is_held() {
 
 #[test]
 fn a_hidden_terminal_cursor_reads_unknown_unless_the_cli_draws_its_own_there() {
-    let claude = &find("claude").unwrap().unwrap().input;
-    let typed = recorded("claude")
+    let muse = &find("muse").unwrap().unwrap().input;
+    let typed = recorded("muse")
         .into_iter()
-        .find(|screen| screen["label"] == "claude-2.1.312/typed")
+        .find(|screen| screen["label"] == "muse-1.4.14/typed")
         .unwrap();
     let mut view = view_of(&typed);
-    assert_eq!(read_input(claude, &view).state, InputState::Draft);
+    assert_eq!(read_input(muse, &view).state, InputState::Draft);
     view.cursor_visible = false;
-    let read = read_input(claude, &view);
+    let read = read_input(muse, &view);
     assert_eq!(read.state, InputState::Unknown, "{}", read.evidence);
     assert!(read.evidence.contains("hidden"), "{}", read.evidence);
     let (x, y) = view.cursor;
@@ -2090,7 +2658,7 @@ fn a_hidden_terminal_cursor_reads_unknown_unless_the_cli_draws_its_own_there() {
         .unwrap()
         .inverse = true;
     assert_eq!(
-        read_input(claude, &view).state,
+        read_input(muse, &view).state,
         InputState::Draft,
         "a cursor the CLI draws itself counts"
     );
@@ -2335,4 +2903,154 @@ fn a_placeholder_is_no_other_message_s_draft() {
         &text[..1099],
         None
     ));
+}
+
+/// Reads the model menu screens of `cli` recorded on macOS on 2026-11-29, from the agent's screen
+/// log, in `tests/input/<cli>-model-filter.json`: the menu as it opened, then with a typed "g" in
+/// its filter, and the input after the menu closed. Every screen but the closed one is the menu.
+fn reads_its_model_menu_with_a_filter(cli: &str) {
+    let input = &find(cli).unwrap().unwrap().input;
+    for screen in recorded::screens("input", &format!("{cli}-model-filter")) {
+        let label = screen["label"].as_str().unwrap();
+        let read = read_input(input, &view_of(&screen));
+        let menu = read.state == InputState::Interaction;
+        assert_eq!(
+            menu,
+            !label.ends_with("/closed"),
+            "{label}: {}",
+            read.evidence
+        );
+    }
+}
+
+/// Pi marks the current model with ✓ after the arrow; a filtered selection has a blank there.
+#[test]
+fn pi_reads_its_model_menu_while_the_filter_holds_text() {
+    reads_its_model_menu_with_a_filter("pi");
+}
+
+/// Devin shows the filter text on its search row and adds the cursor keys to its footer.
+#[test]
+fn devin_reads_its_model_menu_while_the_filter_holds_text() {
+    reads_its_model_menu_with_a_filter("devin");
+}
+
+/// Copilot wraps its footer of keys at a different word as its status and filter change.
+#[test]
+fn copilot_reads_its_model_menu_while_the_filter_holds_text() {
+    reads_its_model_menu_with_a_filter("copilot");
+}
+
+/// Oh My Pi moves to its models pane once the filter holds text, with that pane's footer.
+#[test]
+fn oh_my_pi_reads_its_model_menu_while_the_filter_holds_text() {
+    reads_its_model_menu_with_a_filter("omp");
+}
+
+/// Kiro 3.6.2 on a loaded machine, recorded on 2026-11-30: a message came in during a turn and
+/// the probe read the working hint on row 23. The turn's output then pushed the input down to row
+/// 29, its seconds counting on, and the space showed there. Each redraw before the echo draws the
+/// input or a hint the rule knows, so the probe follows it and finds its space and its hint again
+/// on the new row. A person's text drawn there instead is not followed.
+#[test]
+fn kiro_probe_follows_its_input_down_to_its_space() {
+    let rule = find("kiro-cli").unwrap().unwrap();
+    let log = include_bytes!("input/kiro-3.6.2-probe-moves-down.log");
+    let mut screen = Screen::new(120, 30, 0);
+    let mut readings = Vec::new();
+    for output in screen_log_outputs(log) {
+        screen.feed(output);
+        readings.push(read_box_for_typing(&rule.input, &screen.view(), true));
+    }
+    let at = readings
+        .iter()
+        .position(|reading| {
+            reading.unsure && reading.line.as_ref().is_some_and(|line| line.row == 22)
+        })
+        .expect("the probe reads the working hint on row 23");
+    let before = readings[at].line.clone().unwrap();
+    assert_eq!((before.cells.len(), before.cursor), (55, (2, 22)));
+    let mut shown = before.clone();
+    let mut echo = None;
+    for reading in readings[at + 1..]
+        .iter()
+        .filter(|reading| reading.line.is_some())
+    {
+        if space_taken(&shown, reading) {
+            echo = Some(reading.clone());
+            break;
+        }
+        shown = moved_input(&rule.input, &shown, reading)
+            .unwrap_or_else(|| panic!("each redraw draws the input or its hint: {reading:?}"));
+    }
+    assert_eq!(shown.row, 28, "the input moved down");
+    let echo = echo.expect("the space shows on the input's new row");
+    assert!(
+        !space_taken(&before, &echo),
+        "not on the row the probe began"
+    );
+    assert_eq!(verdict_of(&shown, &echo), ProbeVerdict::Hint);
+
+    let mut drawn = |text: &str| {
+        let row = format!(
+            "\x1b[?2026h\r\x1b[2K\x1b[0m\x1b[39m› \x1b[39m\x1b[7m \x1b[0m\x1b[39m{text}\x1b[0m\x1b[?2026l"
+        );
+        screen.feed(row.as_bytes());
+        read_box_for_typing(&rule.input, &screen.view(), true)
+    };
+    // Kiro draws its hint again once Backspace takes the space.
+    let hint = drawn("Kiro is working · 5s · Type to steer · Ctrl+S to queue");
+    assert!(restored(ProbeVerdict::Hint, &shown, &hint), "{hint:?}");
+    // A person's text in the moved input is a draft, no hint the rule knows.
+    let typed = drawn("hello there");
+    assert_eq!(typed.info.state, InputState::Draft, "{typed:?}");
+    assert_eq!(typed.line.as_ref().unwrap().row, 28);
+    assert_eq!(moved_input(&rule.input, &before, &typed), None);
+}
+
+/// Pi 1.5.1 counts an emoji with a skin tone, emoji joined by zero width joiners, and a one-column
+/// emoji character turned into a color emoji by U+FE0F as two columns each, then hides the
+/// terminal cursor and draws its own caret after the text. The screen measures them the same way,
+/// so the message Facade typed reads as its own draft, caret at its end. Before, the caret sat off
+/// the terminal cursor and the box read as unknown: the message stayed unsent in the box and every
+/// later delivery failed. The second recording is the first with 🧪 replaced by ❤️.
+#[test]
+fn pi_reads_its_draft_after_joined_emoji() {
+    let pi = find("pi").unwrap().unwrap();
+    for (log, emoji) in [
+        ("pi-1.5.1-emoji-cursor.log", "🧪"),
+        ("pi-1.5.1-emoji-heart.log", "❤\u{fe0f}"),
+    ] {
+        let message = format!(
+            "📨 Message m66 from command line\n\
+             EMOJI-T 👋🏽 👨\u{200d}👩\u{200d}👧 🇨🇳 {emoji} é ñ 中 （这条不用回复，不要做任何事）"
+        );
+        let mut drafts = 0;
+        replay_screen_log(log, (120, 30), |view| {
+            if view.synchronized_update || !screen_text(view).contains("EMOJI-T") {
+                return;
+            }
+            let reading = read_box_for_typing(&pi.input, view, false);
+            assert_eq!(
+                reading.info.state,
+                InputState::Draft,
+                "{log}: {}",
+                reading.info.evidence
+            );
+            let draft = reading.draft.as_deref().unwrap();
+            assert!(
+                is_own_draft(&pi.paste, draft, &message, reading.draft_hidden()),
+                "{log}: {draft:?}"
+            );
+            assert!(
+                view.cursor.0 < 120
+                    && view.rows[view.cursor.1]
+                        .iter()
+                        .any(|cell| cell.inverse && cell.column == view.cursor.0),
+                "{log}"
+            );
+            drafts += 1;
+        });
+        assert!(drafts > 0, "{log}");
+    }
 }

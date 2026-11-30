@@ -6,7 +6,9 @@ use std::path::Path;
 use std::time::{Instant, SystemTime};
 
 use facade_base::address::default_machine_name;
-use facade_base::address::selector::{exact_machine_selector, parse_machine_selector};
+use facade_base::address::selector::{
+    display_machine_selector, exact_machine_selector, parse_machine_selector,
+};
 use facade_base::api_v1::daemon::{
     AgentCreator, AgentInfo, AgentInspect, AgentKind, AgentList, AgentListArgs, AgentListEntry,
     AgentRename, AgentResume, AgentResumeList, AgentScreen, AgentSend, AgentStart, AgentState,
@@ -53,7 +55,13 @@ pub(crate) fn start(
         cli_and_args,
     } = options;
     let Some((cli, args)) = cli_and_args.split_first() else {
-        let available = available_clis(client, machine, workdir).unwrap_or_default();
+        let available = match available_clis(client, machine.clone(), workdir) {
+            Ok(available) => available,
+            Err(error) => match machine {
+                Some(machine) => return Err(errors::cli_list_failed(&machine, error)),
+                None => Vec::new(),
+            },
+        };
         return Err(Problem::MissingCli { available }.into());
     };
 
@@ -451,6 +459,25 @@ impl TypeAction {
     }
 }
 
+/// The machine part of an address on `machine_id`, written as the service writes it: its name
+/// where the name is unique, else its ID.
+fn machine_address_part(client: &mut DaemonClient, machine_id: &str) -> Option<String> {
+    let visible: Vec<_> = client
+        .call::<MachineList>(NoArgs {})
+        .ok()?
+        .machines
+        .into_iter()
+        .map(|machine| MachineIdentity {
+            machine_id: machine.machine_id,
+            name: machine.name,
+        })
+        .collect();
+    let machine = visible
+        .iter()
+        .find(|machine| machine.machine_id == machine_id)?;
+    display_machine_selector(machine, &visible).ok()
+}
+
 pub(crate) fn send(
     client: &mut DaemonClient,
     to: String,
@@ -506,7 +533,15 @@ pub(crate) fn send(
             );
         }
     }
-    .map_err(|error| errors::send_failed(wait_for, &to, timeout, error))?;
+    .map_err(|error| {
+        errors::send_failed(
+            wait_for,
+            &to,
+            timeout,
+            |machine_id| machine_address_part(client, machine_id),
+            error,
+        )
+    })?;
     match wait_for {
         SendWait::Inbox => {
             let recipient = result.recipient.as_ref().map_or_else(
@@ -659,46 +694,29 @@ fn agent_selector(agent: &str) -> AgentTargetArgs {
     }
 }
 
-pub(crate) fn status(client: Option<&mut DaemonClient>) -> anyhow::Result<()> {
+pub(crate) fn status(client: &mut DaemonClient) -> anyhow::Result<()> {
     let launcher = facade_base::programs::launcher("facade-mcp")
         .ok()
         .filter(|path| path.is_file())
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|| "facade-mcp".into());
     let cli_version = facade_base::build_id();
-    let text = match client {
-        Some(client) => {
-            let result = client.call::<DaemonStatus>(StatusArgs {
-                scope: Some(SingleMachineScope::Local),
-            })?;
-            let local_id = client.hello_result.machine_id.clone();
-            let mut clis = vec![machine_clis(available_clis(client, None, None))];
-            for machine in connected_machines(&result, &local_id) {
-                let listed = available_clis(client, Some(machine.selector.clone()), None);
-                clis.push(machine_clis(listed));
-            }
-            status_text(&result, &clis, &local_id, &cli_version, &launcher)
-        }
-        None => {
-            let home = facade_base::paths::facade_home()?;
-            let settings = facade_base::settings::settings_file()?;
-            let machine = facade_daemon::offline_machine_name().unwrap_or_else(default_local_name);
-            let listed = current_dir()
-                .map_err(anyhow::Error::from)
-                .and_then(|folder| {
-                    facade_daemon::offline_clis(environment(), &folder).map_err(anyhow::Error::msg)
-                });
-            let clis = machine_clis(listed);
-            sleeping_text(
-                &clis,
-                &home.to_string_lossy(),
-                &settings.to_string_lossy(),
-                &cli_version,
-                &launcher,
-                &machine,
+    let result = client.call::<DaemonStatus>(StatusArgs {
+        scope: Some(SingleMachineScope::Local),
+    })?;
+    let local_id = client.hello_result.machine_id.clone();
+    let mut clis = vec![machine_clis(available_clis(client, None, None))];
+    for machine in other_machines(&result, &local_id) {
+        clis.push(if machine.state == MachineState::Online {
+            machine_clis(available_clis(client, Some(machine.selector.clone()), None))
+        } else {
+            format!(
+                "could not be listed: {}",
+                errors::machine_query_detail(machine)
             )
-        }
-    };
+        });
+    }
+    let text = status_text(&result, &clis, &local_id, &cli_version, &launcher);
     println_or_end!("{text}");
     Ok(())
 }
@@ -968,38 +986,15 @@ fn default_local_name() -> String {
     default_machine_name(&facade_base::system::hostname().unwrap_or_default())
 }
 
-pub(crate) fn sleeping_text(
-    clis: &str,
-    home: &str,
-    settings: &str,
-    version: &str,
-    launcher: &str,
-    machine: &str,
-) -> String {
-    let headline = format!(
-        "Facade Framework {version} is not running on {}.",
-        single_line(machine)
-    );
-    service_text(
-        &headline,
-        launcher,
-        ServiceFields {
-            clis: &[(single_line(machine), clis.to_owned())],
-            home,
-            settings,
-            ..ServiceFields::default()
-        },
-    )
-}
-
-/// The online machines other than this one, as `status` lists them.
-fn connected_machines<'a>(
+/// The machines other than this one, as `status` lists them.
+fn other_machines<'a>(
     status: &'a StatusResult,
     local_id: &'a str,
 ) -> impl Iterator<Item = &'a MachineQuery> {
-    status.machines.iter().filter(move |machine| {
-        machine.state == MachineState::Online && machine.machine_id != local_id
-    })
+    status
+        .machines
+        .iter()
+        .filter(move |machine| machine.machine_id != local_id)
 }
 
 /// The CLIs a machine can start, or why they could not be listed.
@@ -1010,7 +1005,7 @@ fn machine_clis(listed: anyhow::Result<Vec<String>>) -> String {
     }
 }
 
-/// `clis` holds what [`machine_clis`] says for this machine, then for each connected one.
+/// `clis` holds what [`machine_clis`] says for this machine, then for each other one.
 pub(crate) fn status_text(
     status: &StatusResult,
     clis: &[String],
@@ -1035,7 +1030,7 @@ pub(crate) fn status_text(
         single_line(name)
     );
     let names = std::iter::once(name.as_str())
-        .chain(connected_machines(status, local_id).map(|machine| machine.name.as_str()));
+        .chain(other_machines(status, local_id).map(|machine| machine.name.as_str()));
     let machines: Vec<(String, String)> = names
         .zip(clis)
         .map(|(name, clis)| (single_line(name), clis.clone()))

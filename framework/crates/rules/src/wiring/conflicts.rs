@@ -3,18 +3,22 @@
 //! anything that has it refuse Facade Framework's server. Facade Framework changes none of these files.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::fmt::Display;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use facade_base::files::real_path;
 use serde_json::Value;
 
-use super::OPENCODE_CONFIG;
 use super::config_files::{
-    MCP_FILE, config_home, folder_named, home, muse_settings_file, project_files, read_config,
+    MCP_FILE, folder_named, home, muse_settings_file, project_files, read_config,
 };
 use super::integration::written_by_facade;
 use super::servers::{SERVER, is_server_program, runs_facade_mcp};
-use crate::formats::parse_jsonc;
+use crate::Rule;
+use crate::args::ChoiceValue;
+use crate::command_line::toml_folder;
 
 /// What every refusal of a server of the person's own ends with.
 const LEFT_AS_IT_IS: &str = "Facade leaves it as it is, and the run has no Facade tools";
@@ -31,17 +35,17 @@ pub(super) fn persons_server(
 ) -> Option<String> {
     let found = match cli {
         "claude" => claude_servers(cwd, environment),
-        "codex" => codex_servers(environment),
-        "opencode" => opencode_servers(cwd, environment),
         "pi" => return pi_registration(cwd, environment),
         _ => Vec::new(),
     };
     let (place, _) = found
         .into_iter()
         .find(|(_, entry)| !runs_facade_mcp(entry))?;
-    Some(format!(
-        "{place} names a {SERVER} server that is not Facade's; {LEFT_AS_IT_IS}"
-    ))
+    Some(foreign_server(place))
+}
+
+fn foreign_server(place: impl Display) -> String {
+    format!("{place} names a {SERVER} server that is not Facade's; {LEFT_AS_IT_IS}")
 }
 
 /// The `facade` server among `servers` of the configuration in `file`, if it names one.
@@ -78,55 +82,201 @@ fn claude_servers(cwd: &Path, environment: &BTreeMap<String, String>) -> Vec<(St
     found
 }
 
-/// Codex's: `[mcp_servers.facade]` in `config.toml` of `$CODEX_HOME`, or of `.codex` in the home
-/// folder.
-fn codex_servers(environment: &BTreeMap<String, String>) -> Vec<(String, Value)> {
+/// Codex merges a named MCP table field by field, including when supplied as one `-c` table.
+/// Keep the effective user entry and the native ability to reload a project on first trust.
+pub(super) fn codex_conflict(
+    rule: &Rule,
+    words: &[String],
+    cwd: &Path,
+    environment: &BTreeMap<String, String>,
+    startup_folder: Option<&Path>,
+) -> Option<String> {
     let folder = folder_named(environment, "CODEX_HOME")
-        .or_else(|| home(environment).map(|home| home.join(".codex")));
-    let found = || {
-        let file = folder?.join("config.toml");
-        let config: toml::Table = std::fs::read_to_string(&file).ok()?.parse().ok()?;
-        let entry = serde_json::to_value(config.get("mcp_servers")?.get(SERVER)?).ok()?;
-        Some((file.display().to_string(), entry))
-    };
-    found().into_iter().collect()
-}
-
-/// A configuration file OpenCode reads besides its own.
-const OPENCODE_CONFIG_FILE: &str = "OPENCODE_CONFIG";
-
-/// OpenCode's: `mcp.facade` in its global configuration, in `$OPENCODE_CONFIG`, in each project
-/// configuration it reads, and in the person's own inline configuration.
-fn opencode_servers(cwd: &Path, environment: &BTreeMap<String, String>) -> Vec<(String, Value)> {
-    let names = ["opencode.json", "opencode.jsonc"];
-    let global = config_home(environment).map(|config| config.join("opencode"));
-    let mut files: Vec<PathBuf> = global
-        .into_iter()
-        .flat_map(|folder| names.map(|name| folder.join(name)))
+        .or_else(|| home(environment).map(|home| home.join(".codex")))?;
+    let profile = rule
+        .arguments
+        .choice_value(words, &["--profile".into(), "-p".into()], None)
+        .and_then(|value| {
+            let ChoiceValue::Option(name) = value else {
+                return None;
+            };
+            (Path::new(&name).file_name()? == OsStr::new(&name))
+                .then(|| folder.join(format!("{name}.config.toml")))
+        });
+    let resolved_home = real_path(&folder).ok();
+    let base_file = folder.join("config.toml");
+    let configs: Vec<_> = std::iter::once(base_file.clone())
+        .chain(profile)
+        .filter_map(|file| Some((read_codex_config(&file)?, file)))
         .collect();
-    files.extend(folder_named(environment, OPENCODE_CONFIG_FILE));
-    files.extend(project_files(cwd, &names));
-    let mut found: Vec<(String, Value)> = files
+    let marker_override =
+        match rule
+            .arguments
+            .choice_value(words, &[], Some("project_root_markers"))
+        {
+            Some(ChoiceValue::Override(value)) => format!("project_root_markers={value}")
+                .parse::<toml::Table>()
+                .ok(),
+            _ => None,
+        };
+    let markers = marker_override
         .iter()
-        .filter_map(|file| {
-            let config = read_config(file)?;
-            let entry = opencode_server(&config)?;
-            Some((file.display().to_string(), entry.clone()))
-        })
-        .collect();
-    let inline = environment
-        .get(OPENCODE_CONFIG)
-        .and_then(|text| parse_jsonc(text).ok());
-    if let Some(entry) = inline.as_ref().and_then(opencode_server) {
-        found.push((format!("its {OPENCODE_CONFIG}"), entry.clone()));
+        .chain(configs.iter().rev().map(|(config, _)| config))
+        .find_map(|config| config.get("project_root_markers"))
+        .and_then(toml::Value::as_array)
+        .map_or_else(
+            || vec![".git"],
+            |array| array.iter().filter_map(toml::Value::as_str).collect(),
+        );
+    let root = cwd
+        .ancestors()
+        .find(|dir| markers.iter().any(|marker| codex_marker(dir, marker)))
+        .unwrap_or(cwd);
+    let trust = |dir: &Path| {
+        if startup_folder == Some(dir) {
+            return Some("trusted");
+        }
+        real_path(dir)
+            .ok()
+            .as_deref()
+            .into_iter()
+            .chain([dir])
+            .find_map(|path| {
+                let key = toml_folder(&path.to_string_lossy());
+                configs.iter().rev().find_map(|(config, _)| {
+                    let projects = config.get("projects")?.as_table()?;
+                    let project = projects.get(&key).or_else(|| {
+                        projects
+                            .iter()
+                            .find_map(|(name, entry)| (toml_folder(name) == key).then_some(entry))
+                    })?;
+                    project.get("trust_level")?.as_str()
+                })
+            })
+    };
+    // A configured project root limits where Codex loads files. An ordinary Git checkout
+    // can still supply the saved trust decision when that root is a subfolder.
+    let root_trust = trust(root).or_else(|| {
+        cwd.ancestors()
+            .find(|dir| codex_marker(dir, ".git"))
+            .filter(|dir| dir.join(".git").is_dir())
+            .and_then(&trust)
+    });
+    // An undecided workspace can load these layers when the person chooses Trust and continue.
+    let can_confirm_trust = trust(cwd).or(root_trust).is_none();
+    let mut projects = Vec::new();
+    for dir in cwd.ancestors().take_while(|dir| dir.starts_with(root)) {
+        let level = trust(dir).or(root_trust);
+        let trusted = level == Some("trusted");
+        let loads = trusted || (can_confirm_trust && level.is_none());
+        if !loads {
+            continue;
+        }
+        let dot_codex = dir.join(".codex");
+        if dot_codex == folder
+            || resolved_home
+                .as_ref()
+                .is_some_and(|home| real_path(&dot_codex).is_ok_and(|path| &path == home))
+        {
+            continue;
+        }
+        let file = dot_codex.join("config.toml");
+        if let Some(config) = read_codex_config(&file) {
+            projects.push((config, file, trusted));
+        }
     }
-    found
+
+    let conflict = |after_trust| {
+        let project_layers = projects
+            .iter()
+            .rev()
+            .filter(|(_, _, trusted)| after_trust || *trusted)
+            .map(|(config, file, _)| (config, file.as_path()));
+        let user_layers = configs
+            .iter()
+            .map(|(config, file)| (config, file.as_path()));
+        codex_mcp_conflict(&base_file, user_layers.chain(project_layers))
+    };
+    // The native CLI keeps the same session overrides when it reloads after first trust.
+    conflict(false).or_else(|| {
+        if projects.iter().any(|(_, _, trusted)| !trusted) {
+            conflict(true)
+        } else {
+            None
+        }
+    })
 }
 
-fn opencode_server(config: &Value) -> Option<&Value> {
-    let mcp = &config["mcp"];
-    // In OpenCode 2, native server definitions take precedence over the legacy map.
-    mcp["servers"].get(SERVER).or_else(|| mcp.get(SERVER))
+fn codex_mcp_conflict<'a>(
+    base_file: &Path,
+    layers: impl Iterator<Item = (&'a toml::Table, &'a Path)>,
+) -> Option<String> {
+    let mut source = None;
+    let mut fields = None::<BTreeMap<_, _>>;
+    for (config, file) in layers {
+        let Some(servers) = config.get("mcp_servers") else {
+            continue;
+        };
+        let Some(servers) = servers.as_table() else {
+            source = None;
+            fields = None;
+            continue;
+        };
+        let Some(entry) = servers.get(SERVER) else {
+            continue;
+        };
+        let Some(table) = entry.as_table() else {
+            source = Some(file);
+            fields = None;
+            continue;
+        };
+        if fields.is_none() {
+            source = Some(file);
+        }
+        // An upper command or enabled flag replaces that field. An omitted URL stays in effect.
+        fields.get_or_insert_with(BTreeMap::new).extend(
+            table
+                .iter()
+                .map(|(key, value)| (key.as_str(), (file, value))),
+        );
+    }
+    let source = source?;
+    let Some(fields) = fields else {
+        return Some(foreign_server(source.display()));
+    };
+    let foreign = fields.get("url").or_else(|| {
+        fields
+            .get("command")
+            .filter(|(_, value)| !is_server_program(value.as_str()))
+    });
+    if let Some((file, _)) = foreign {
+        return Some(foreign_server(file.display()));
+    }
+    if source == base_file && !fields.contains_key("command") {
+        return Some(foreign_server(source.display()));
+    }
+    fields
+        .get("enabled")
+        .filter(|(_, value)| value.as_bool() == Some(false))
+        .map(|(file, _)| {
+            format!(
+                "{} disables the {SERVER} server; {LEFT_AS_IT_IS}",
+                file.display()
+            )
+        })
+}
+
+fn codex_marker(dir: &Path, marker: &str) -> bool {
+    let path = dir.join(marker);
+    if marker == ".git" && path.is_dir() {
+        path.join("HEAD").exists()
+    } else {
+        path.exists()
+    }
+}
+
+fn read_codex_config(file: &Path) -> Option<toml::Table> {
+    std::fs::read_to_string(file).ok()?.parse().ok()
 }
 
 /// An extension Pi loads that registers a `facade` server: Pi does not start at all beside a second
@@ -349,7 +499,7 @@ pub(super) fn muse_config(
 
 /// A project MCP file's `text` as Muse Code loads it, or why it cannot: text that is not plain JSON
 /// (a byte order mark, a comment, a trailing comma, or nothing), no JSON object, an `mcpServers`
-/// that is no object, or a server in it that is no object with a `command` or `url` string.
+/// that is no object, or a server in it with neither or both of the `command` and `url` strings.
 fn muse_project_config(text: &str) -> Result<Value, String> {
     let config: Value = serde_json::from_str(text)
         .map_err(|_| "is not plain JSON, as Muse Code reads it".to_string())?;
@@ -359,12 +509,20 @@ fn muse_project_config(text: &str) -> Result<Value, String> {
     match config.get("mcpServers") {
         None => {}
         Some(Value::Object(servers)) => {
-            let usable =
-                |server: &Value| server["command"].is_string() || server["url"].is_string();
-            if let Some((name, _)) = servers.iter().find(|(_, server)| !usable(server)) {
-                return Err(format!(
-                    "names a server {name:?} with neither a command nor a url"
-                ));
+            for (name, server) in servers {
+                match (server["command"].is_string(), server["url"].is_string()) {
+                    (true, true) => {
+                        return Err(format!(
+                            "names a server {name:?} with both a command and a url"
+                        ));
+                    }
+                    (false, false) => {
+                        return Err(format!(
+                            "names a server {name:?} with neither a command nor a url"
+                        ));
+                    }
+                    _ => {}
+                }
             }
         }
         Some(_) => return Err("has an mcpServers that is not a JSON object".into()),

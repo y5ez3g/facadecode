@@ -18,7 +18,7 @@ use facade_base::programs::{
     direct_command, has_native_executable_header, on_path, program_of, runnable,
 };
 use facade_base::settings::{Json, Member, Node, Settings, is_space};
-use facade_base::system::{SYSTEM, System, env_var};
+use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
 use regex::{Captures, Regex};
 
 use crate::{FILES, Rule, rules};
@@ -237,6 +237,23 @@ fn same_variable(one: &str, other: &str) -> bool {
     }
 }
 
+/// Antigravity checks these options before parsing its other arguments. Its version option
+/// has no value, while --help=... also prints help for a search pattern.
+fn agy_output_options<'a>(
+    rule: &Rule,
+    args: &'a [String],
+) -> impl Iterator<Item = (usize, &'a str)> {
+    let args = if rule.cli == "agy" { args } else { &[] };
+    args.iter().enumerate().filter_map(|(index, arg)| {
+        let option = match arg.as_str() {
+            option @ ("--help" | "-help" | "-h" | "--version" | "-version") => option,
+            arg if arg.starts_with("--help=") => "--help",
+            _ => return None,
+        };
+        Some((index, option))
+    })
+}
+
 impl Entry {
     fn error(&self, reason: Reason, problem: String) -> ErrorBody {
         let mut error = ErrorBody::new(reason, problem);
@@ -288,13 +305,15 @@ impl Entry {
             None => {
                 let rule = self.kind.and_then(|kind| kind.rule());
                 let program = rule.map_or("", |rule| rule.program.as_str());
-                on_path(program, path, folder).ok_or_else(|| {
-                    format!(
-                        "{program} was not found on the PATH of a terminal in {}, and \
-                         {setting} does not name its location",
-                        folder.display()
-                    )
-                })
+                on_path(program, path, folder)
+                    .or_else(|| self.own_install(env))
+                    .ok_or_else(|| {
+                        format!(
+                            "{program} was not found on the PATH of a terminal in {}, and \
+                             {setting} does not name its location",
+                            folder.display()
+                        )
+                    })
             }
         };
         found.map_err(|problem| {
@@ -303,6 +322,17 @@ impl Entry {
                 located(self.program_location.as_deref(), problem),
             )
         })
+    }
+
+    /// OpenCode's own installer puts it in `~/.opencode/bin` and adds that to `PATH` only in a
+    /// shell file that a login shell without a terminal, as Facade reads it, may stop before
+    /// (Ubuntu's `.bashrc`). No other CLI is looked for outside the `PATH`.
+    fn own_install(&self, env: &BTreeMap<String, String>) -> Option<PathBuf> {
+        if !self.kind.is_some_and(|kind| kind.id() == "opencode") {
+            return None;
+        }
+        let file = home_folder_in(env)?.join(".opencode/bin/opencode");
+        runnable(&file).then_some(file)
     }
 
     /// Checks OpenCode's package metadata or returns a version command for the selected program.
@@ -456,8 +486,19 @@ impl Entry {
         let mut words = self.choices(model, effort, args);
         words.extend_from_slice(&self.args);
         words.extend_from_slice(args);
-        let [model, effort] = match self.kind.and_then(|kind| kind.rule()) {
-            Some(rule) => rule.choices.values_in(&rule.arguments, &words),
+        let rule = self.kind.and_then(|kind| kind.rule());
+        if let Some((_, option)) = rule.and_then(|rule| agy_output_options(rule, &words).next()) {
+            return Err(self.error(
+                Reason::InvalidArgument,
+                format!("Antigravity's {option} exits before a managed session can start. Run Antigravity directly for this output."),
+            ));
+        }
+        let [model, effort] = match rule {
+            Some(rule) => {
+                rule.check_managed_options(&words)
+                    .map_err(ErrorBody::invalid_argument)?;
+                rule.choices.values_in(&rule.arguments, &words)
+            }
             None => [None, None],
         };
         Ok(LaunchOptions {
@@ -870,6 +911,12 @@ impl Reader<'_> {
             for (index, problem) in rule.arguments.problems_at(&args, &path) {
                 self.say(Some(items[index].at), problem);
             }
+            for (index, option) in agy_output_options(rule, &args) {
+                self.say(
+                    Some(items[index].at),
+                    format!("{path}[{index}] uses {option}, which exits before a managed session can start"),
+                );
+            }
         }
         args
     }
@@ -1182,6 +1229,52 @@ mod tests {
             let missing_name = select(&defaults, name, &folder, &env).unwrap_err();
             assert_eq!(missing_name.data.reason, Reason::NotFound, "{name}");
         }
+    }
+
+    /// OpenCode's installer leaves it in `~/.opencode/bin`, which a login shell without a terminal
+    /// may never put on the `PATH`; it is found there, and only it.
+    #[cfg(unix)]
+    #[test]
+    fn opencode_is_found_in_its_own_install_folder_when_the_path_lacks_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = crate::test_folder::TestFolder::new("opencode-home");
+        let empty = home.join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        let env = BTreeMap::from([
+            ("HOME".into(), home.to_str().unwrap().into()),
+            ("PATH".into(), empty.to_str().unwrap().into()),
+        ]);
+        let defaults = entries("{}");
+        let opencode = select(&defaults, "opencode", &home, &env).unwrap();
+        let missing = opencode.resolve_program(&home, &env).unwrap_err();
+        assert_eq!(missing.data.reason, Reason::NotFound);
+        assert!(
+            missing
+                .message
+                .contains("opencode was not found on the PATH"),
+            "{}",
+            missing.message
+        );
+
+        let bin = home.join(".opencode/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for name in ["opencode", "codex"] {
+            let file = bin.join(name);
+            std::fs::write(&file, b"#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&file, PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(
+            opencode.resolve_program(&home, &env).unwrap(),
+            bin.join("opencode")
+        );
+        let codex = select(&defaults, "codex", &home, &env).unwrap();
+        let other = codex.resolve_program(&home, &env).unwrap_err();
+        assert_eq!(other.data.reason, Reason::NotFound);
+
+        let on_path = empty.join("opencode");
+        std::fs::write(&on_path, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&on_path, PermissionsExt::from_mode(0o755)).unwrap();
+        assert_eq!(opencode.resolve_program(&home, &env).unwrap(), on_path);
     }
 
     /// Every built-in, by its name, its defaults where the file names it not, in the built-ins'

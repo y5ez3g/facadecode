@@ -4,7 +4,7 @@
 	"program": "omp",
 	"launch": { "args": ["--allow-home"] },
 	"arguments": {
-		"reserved": ["--session", "--continue", "-c", "--resume", "-r", "--restore", "--fork", "--from-claude", "--from-codex", "--no-session", "--approval-mode", "--auto-approve", "--yolo", "--plan-yolo", "--print", "-p", "--mode", "--export", "--model", "--provider", "--thinking", "--no-mcp", "--no-tools", "--tools", "-t", "--no-extensions", "--no-skills", "--no-ui", "--no-pty", "--cwd"],
+		"reserved": ["--session", "--continue", "-c", "--resume", "-r", "--restore", "--fork", "--from-claude", "--from-codex", "--no-session", "--approval-mode", "--auto-approve", "--yolo", "--plan-yolo", "--print", "-p", "--mode", "--export", "--model", "--provider", "--thinking", "--no-mcp", "--no-tools", "--tools", "-t", "--no-extensions", "--trusted-extension", "--no-skills", "--no-ui", "--no-pty", "--cwd"],
 		"required": ["--profile", "--session-dir", "--fork", "--mode", "--export", "--model", "--provider", "--thinking", "--approval-mode", "--config", "--plugin-dir", "--extension", "-e", "--hook", "--trusted-extension", "--api-key", "--system-prompt", "--system-prompt-template", "--append-system-prompt", "--provider-session-id", "--prompt-cache-key", "--tools", "-t", "--models", "--skills", "--theme", "--cwd", "--add-dir"]
 	},
 	"choices": {
@@ -15,6 +15,11 @@
 		"mechanism": "editor",
 		"hardware_cursor": true,
 		"band": { "top": "^(?:)? \\S", "prompt": "╰─ " },
+		"composer": {
+			"framed_status": "^╭─+ π .+─╮$",
+			"footer": "^ π · \\S",
+			"hint": "⇧⇥ to change thinking effort"
+		},
 		"upper": "^(?:─{4,}|-{4,})$",
 		"lower": "^(?:─{4,}|-{4,})$",
 		"most_rows": 16,
@@ -24,7 +29,7 @@
 			{ "selected": "^ ?[❯→] \\S", "next": "^ {2,4}\\S", "hint": { "pattern": "[Ee]sc(?:ape)?\\b", "within": 20 } },
 			{
 				"selected": "^╭─ Models ─+┬─+╮$",
-				"hint": { "pattern": "^│ ⏎/→ models · ↑/↓ providers · type to search · ⌥←/⌥→ kind · ⎋ close +│$", "within": 28 }
+				"hint": { "pattern": "^│ (?:⏎/→ models · ↑/↓ providers|⏎ assign roles · ↑/↓ models · ← providers) · type to search(?: · ⌥←/⌥→ kind · ⎋ close|[^│]*…) +│$", "within": 28 }
 			},
 			{ "selected": "^ *(?:↑/↓ select · ⏎ confirm · ⎋ skip · (?:⌃C|Ctrl\\+C)|Up/Down select · Enter confirm · Esc skip · Ctrl\\+C|↑/↓ select · \\x{F0311} confirm · \\x{F12B7} skip · (?:\\x{F0634} C|Ctrl\\+C)) exit setup *$" }
 		]
