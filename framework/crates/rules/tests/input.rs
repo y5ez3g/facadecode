@@ -144,7 +144,7 @@ fn native_login_menus_report_what_the_cli_is_waiting_for() {
 }
 
 #[test]
-fn claude_reads_sign_in_from_the_notice_under_its_input_frame() {
+fn claude_reads_sign_in_from_the_notice_by_its_input_frame() {
     // Claude Code 2.1.332 without a login, as recorded in a QA run.
     let rule = find("claude").unwrap().unwrap();
     let rule_line = "─".repeat(120);
@@ -166,6 +166,24 @@ fn claude_reads_sign_in_from_the_notice_under_its_input_frame() {
 
     let signed_out = screen_of(&footer("Not logged in · run /login"));
     let read = read_box(&rule.input, &signed_out.view());
+    assert_eq!(
+        read.info.state,
+        InputState::Interaction,
+        "{}",
+        read.info.evidence
+    );
+    assert_eq!(read.wait_kind, Some(WaitKind::Auth));
+
+    // With no room in its footer, it ends the row above the frame instead (QA run, 120 by 30).
+    let mut above = Screen::new(120, 30, 0);
+    let mut text = String::from("\r\n ▐▛███▛█   Claude Code v2.1.332\r\n");
+    text.push_str(&"\r\n".repeat(23));
+    text.push_str(&format!(
+        "{:>118}\r\n{rule_line}\r\n❯\u{a0} \r\n{rule_line}\r\n  ⏵⏵ auto mode on (shift+tab to cycle)\x1b[28;3H",
+        "Not logged in · run /login"
+    ));
+    above.feed(text.as_bytes());
+    let read = read_box(&rule.input, &above.view());
     assert_eq!(
         read.info.state,
         InputState::Interaction,
@@ -744,10 +762,11 @@ fn opencode_reads_its_box_beside_the_getting_started_sidebar() {
     }
 }
 
-/// Qoder redraws its colored placeholder under its working prompt once it takes a message. On a
-/// VM that was the first frame after Enter, and the delivery was reported unconfirmed.
+/// Qoder shows the same colored placeholder idle and once it takes a message, under its `*` prompt
+/// then. On a VM that was the first frame after Enter, and the delivery was reported unconfirmed.
+/// Facade reads it as a submission hint only after its own Enter.
 #[test]
-fn qoder_confirms_a_submission_by_its_working_placeholder() {
+fn qoder_confirms_a_submission_by_its_redrawn_placeholder() {
     let rule = find("qoder").unwrap().unwrap();
     let (mut typed, mut confirmed) = (false, 0);
     replay_screen_log("qoder-working-hint.log", (132, 67), |view| {
@@ -1355,7 +1374,7 @@ fn kiro_reads_its_plain_hints_where_no_terminal_answered_its_colors() {
     };
     let (mut idle, mut working_after_paste, mut typed, mut collapsed, mut last) =
         (0, 0, 0, 0, None);
-    let mut pasted = false;
+    let (mut pasted, mut initializing) = (false, 0);
     replay_screen_log("kiro-3.6.2-plain-hints.log", (120, 30), |view| {
         if view.synchronized_update {
             return;
@@ -1373,6 +1392,16 @@ fn kiro_reads_its_plain_hints_where_no_terminal_answered_its_colors() {
             assert!(reading.unsure, "{}", reading.info.evidence);
             assert!(rule.input.shows_submission_hint(&reading));
             working_after_paste += 1;
+        } else if row.contains("Initializing · type to queue a message") {
+            // The plain startup hint waits like the colored one, never a draft.
+            assert_eq!(
+                reading.info.state,
+                InputState::Unknown,
+                "{}",
+                reading.info.evidence
+            );
+            assert!(!reading.unsure, "{}", reading.info.evidence);
+            initializing += 1;
         } else if row.contains("lines ▸   Press Tab to expand") {
             // The pasted message, collapsed: the cue allows the Tab that reveals it.
             assert!(rule.paste.shows_tab_to_expand(&reading), "{reading:?}");
@@ -1388,7 +1417,7 @@ fn kiro_reads_its_plain_hints_where_no_terminal_answered_its_colors() {
             typed += 1;
         }
     });
-    assert!(idle >= 3 && working_after_paste > 0 && typed > 0 && collapsed > 0);
+    assert!(idle >= 3 && working_after_paste > 0 && typed > 0 && collapsed > 0 && initializing > 0);
     assert_eq!(last, Some(true));
 
     // A person's text equal to the placeholder, with the drawn cursor after it, is a draft.

@@ -467,15 +467,16 @@ pub struct Frame {
     /// Whole rows immediately above the upper rule while the CLI is preparing the input.
     #[serde(default)]
     pub(crate) waiting_above: Vec<Pattern>,
-    /// Text at the end of the row under the lower rule while the CLI waits for the person.
+    /// Text that ends the row under the lower rule, or the row above the upper rule, while the CLI
+    /// waits for the person.
     #[serde(default)]
-    pub(crate) footer_notice: Option<FrameFooterNotice>,
+    pub(crate) notice: Option<FrameNotice>,
     pub menus: Vec<Menu>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct FrameFooterNotice {
+pub(crate) struct FrameNotice {
     pub(crate) text: String,
     pub(crate) wait_kind: WaitKind,
 }
@@ -1048,12 +1049,17 @@ impl InputRule {
                 prompt,
                 alternate_prompt,
                 placeholder,
+                submission_hint,
                 drawn_cursor,
+                plain_hints,
                 cursorless_composer,
                 ..
             } => {
                 if *drawn_cursor && placeholder.is_none() {
                     return Err("drawn_cursor requires a placeholder".into());
+                }
+                if *plain_hints && !(*drawn_cursor && submission_hint.is_some()) {
+                    return Err("plain_hints requires drawn_cursor and a submission_hint".into());
                 }
                 if *cursorless_composer && !*drawn_cursor {
                     return Err("cursorless_composer requires drawn_cursor".into());
@@ -1161,15 +1167,15 @@ impl Frame {
         if texts.into_iter().any(String::is_empty) {
             return Err("a placeholder text is empty".into());
         }
-        if let Some(notice) = &self.footer_notice {
+        if let Some(notice) = &self.notice {
             if notice.text.is_empty()
                 || notice.text.trim() != notice.text
                 || notice.text.chars().any(char::is_control)
             {
-                return Err("a footer notice needs visible text without edge whitespace".into());
+                return Err("a frame notice needs visible text without edge whitespace".into());
             }
             if notice.wait_kind == WaitKind::Unrecognized {
-                return Err("a footer notice needs a recognized wait kind".into());
+                return Err("a frame notice needs a recognized wait kind".into());
             }
         }
         Ok(())
@@ -1722,6 +1728,21 @@ mod tests {
             ["--resume", "${session_id}$1"],
             "the ID is filled in once, as text"
         );
+    }
+
+    #[test]
+    fn plain_hints_need_a_drawn_caret_and_a_submission_hint() {
+        let kiro = FILES
+            .iter()
+            .find(|(name, _)| *name == "kiro-cli")
+            .unwrap()
+            .1;
+        assert!(Rule::parse("kiro-cli", kiro).is_ok());
+        let without_hint: Vec<&str> = kiro
+            .lines()
+            .filter(|line| !line.contains("\"submission_hint\""))
+            .collect();
+        assert!(refusal("kiro-cli", &without_hint.join("\n")).contains("plain_hints requires"));
     }
 
     #[test]

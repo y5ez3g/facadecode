@@ -1378,20 +1378,28 @@ impl<'a> Screen<'a> {
         if hidden_hardware_caret && cursor_row >= lower {
             return missing();
         }
-        if let Some(notice) = &frame.footer_notice
-            && self.lines.get(lower + 1).is_some_and(|line| {
+        // Claude Code 2.1.332 ends its footer with the notice, or the row above the frame when the
+        // footer has no room.
+        let ends_with_notice = |text: &str, y: usize| {
+            self.lines.get(y).is_some_and(|line| {
                 line.trim_end_matches(' ')
-                    .strip_suffix(notice.text.as_str())
+                    .strip_suffix(text)
                     .is_some_and(|before| before.is_empty() || before.ends_with(' '))
             })
+        };
+        if let Some(notice) = &frame.notice
+            && let Some(row) = [Some(lower + 1), upper.checked_sub(1)]
+                .into_iter()
+                .flatten()
+                .find(|&y| ends_with_notice(&notice.text, y))
         {
             return Reading {
                 wait_kind: Some(notice.wait_kind),
                 ..reading(
                     InputState::Interaction,
                     format!(
-                        "the CLI shows a notice under the input frame at row {}",
-                        lower + 2
+                        "the CLI shows a notice by the input frame at row {}",
+                        row + 1
                     ),
                 )
             };
@@ -2498,10 +2506,14 @@ impl<'a> Screen<'a> {
             })
             .unwrap_or_else(|| self.height());
         let first = self.from(y, start);
+        // A plain hint follows the blank drawn caret, which a draft's first letter would fill.
+        let plain_caret = plain_hints.is_some()
+            && !self.cursor_inferred
+            && first.first().is_some_and(|caret| caret.text() == " ");
         if y + 1 == end
             && self.cursor_at(start, y)
             && unready_hint.is_some_and(|pattern| pattern.is_match(joined(first).trim()))
-            && hint_like(first)
+            && (plain_caret || hint_like(first))
         {
             return unknown(format!(
                 "the prompt at row {} shows a hint while its input is unavailable",
@@ -2533,11 +2545,9 @@ impl<'a> Screen<'a> {
             }
             probe_unstyled_hint = untouched_input && !self.cursor_inferred;
         }
-        // A plain hint follows the blank drawn caret, which a draft's first letter would fill.
-        // It then reads as a colored hint does, and a probe tells it from a draft.
+        // A plain hint then reads as a colored hint does, and a probe tells it from a draft.
         if let Some(submission) = plain_hints
-            && first.first().is_some_and(|caret| caret.text() == " ")
-            && !self.cursor_inferred
+            && plain_caret
             && (hint_at_cursor(placeholder) || hint_at_cursor(submission))
         {
             probe_unstyled_hint = true;
