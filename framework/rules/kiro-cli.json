@@ -19,6 +19,7 @@
 		"alternate_prompt": "> ",
 		"placeholder": "^ask a question,? or describe a task(?: (?:↩|↵|Enter))?$",
 		"drawn_cursor": true,
+		"plain_hints": true,
 		"unready_hint": "^Initializing · type to queue a message$",
 		"submission_hint": "^Kiro is working(?: · (?:(?:[0-9]+h )?[0-9]+m )?[0-9]+s)? · Type to steer · Ctrl\\+S to queue$",
 		"menus": [

@@ -144,6 +144,66 @@ fn native_login_menus_report_what_the_cli_is_waiting_for() {
 }
 
 #[test]
+fn claude_reads_sign_in_from_the_notice_by_its_input_frame() {
+    // Claude Code 2.1.332 without a login, as recorded in a QA run.
+    let rule = find("claude").unwrap().unwrap();
+    let rule_line = "─".repeat(120);
+    let footer = |notice: &str| {
+        format!(
+            "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents{notice:>67}\r\n{:>119}",
+            "○ low · /effort"
+        )
+    };
+    let screen_of = |footer: &str| {
+        let mut screen = Screen::new(120, 13, 0);
+        let text = format!(
+            " ▐▛███▛█   Claude Code v2.1.332\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\
+             {rule_line}\r\n❯\u{a0} \r\n{rule_line}\r\n{footer}\x1b[10;3H"
+        );
+        screen.feed(text.as_bytes());
+        screen
+    };
+
+    let signed_out = screen_of(&footer("Not logged in · run /login"));
+    let read = read_box(&rule.input, &signed_out.view());
+    assert_eq!(
+        read.info.state,
+        InputState::Interaction,
+        "{}",
+        read.info.evidence
+    );
+    assert_eq!(read.wait_kind, Some(WaitKind::Auth));
+
+    // With no room in its footer, it ends the row above the frame instead (QA run, 120 by 30).
+    let mut above = Screen::new(120, 30, 0);
+    let mut text = String::from("\r\n ▐▛███▛█   Claude Code v2.1.332\r\n");
+    text.push_str(&"\r\n".repeat(23));
+    text.push_str(&format!(
+        "{:>118}\r\n{rule_line}\r\n❯\u{a0} \r\n{rule_line}\r\n  ⏵⏵ auto mode on (shift+tab to cycle)\x1b[28;3H",
+        "Not logged in · run /login"
+    ));
+    above.feed(text.as_bytes());
+    let read = read_box(&rule.input, &above.view());
+    assert_eq!(
+        read.info.state,
+        InputState::Interaction,
+        "{}",
+        read.info.evidence
+    );
+    assert_eq!(read.wait_kind, Some(WaitKind::Auth));
+
+    let signed_in = screen_of(&footer(""));
+    let read = read_box(&rule.input, &signed_in.view());
+    assert_eq!(
+        read.info.state,
+        InputState::Usable,
+        "{}",
+        read.info.evidence
+    );
+    assert_eq!(read.wait_kind, None);
+}
+
+#[test]
 fn codex_reads_browser_sign_in_when_its_url_wraps_through_the_screen() {
     let rule = find("codex").unwrap().unwrap();
     let mut screen = Screen::new(44, 24, 0);
@@ -675,6 +735,109 @@ fn muse_reads_choose_model_until_the_composer_returns() {
     assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
 }
 
+/// OpenCode 2.1.4 draws its Getting started sidebar beside the session's input box on a wide
+/// screen. A message that it took was reported unconfirmed on a VM, its empty box unread.
+#[test]
+fn opencode_reads_its_box_beside_the_getting_started_sidebar() {
+    let rule = find("opencode").unwrap().unwrap();
+    let (mut typed, mut empty_beside_sidebar) = (false, 0);
+    replay_screen_log("opencode-2.1.4-sidebar.log", (132, 67), |view| {
+        if view.synchronized_update {
+            return;
+        }
+        let reading = read_box(&rule.input, view);
+        let row: String = view.rows[view.cursor.1]
+            .iter()
+            .map(|cell| cell.text())
+            .collect();
+        if row.contains("1+1=几") {
+            assert_eq!(
+                reading.info.state,
+                InputState::Draft,
+                "{}",
+                reading.info.evidence
+            );
+            typed = true;
+        } else if typed && screen_text(view).contains("Connect provider") {
+            assert_ne!(
+                reading.info.state,
+                InputState::Draft,
+                "{}",
+                reading.info.evidence
+            );
+            empty_beside_sidebar += usize::from(reading.info.state == InputState::Usable);
+        }
+    });
+    assert!(typed && empty_beside_sidebar > 0);
+
+    // Text in the box is a draft beside the sidebar, and the box reads the same without it.
+    let screen = |text: &str, cursor: usize, sidebar: bool| {
+        let side = |words: &str| match sidebar {
+            true => format!("\x1b[50G{words}"),
+            false => String::new(),
+        };
+        let output = format!(
+            "  ┃{}\r\n  ┃  {text}{}\r\n  ┃{}\r\n  ┃  Build auto · Model\r\n  ╹{}\x1b[2;{cursor}H",
+            side("Getting started"),
+            side("Connect provider"),
+            side("/connect"),
+            "▀".repeat(40),
+        );
+        let mut screen = Screen::new(80, 6, 0);
+        screen.feed(output.as_bytes());
+        screen.view()
+    };
+    for sidebar in [true, false] {
+        let draft = read_box(&rule.input, &screen("hello", 11, sidebar));
+        assert_eq!(
+            draft.info.state,
+            InputState::Draft,
+            "{}",
+            draft.info.evidence
+        );
+        assert_eq!(draft.draft.as_deref(), Some("hello"));
+        let empty = read_box(&rule.input, &screen("", 6, sidebar));
+        assert_eq!(
+            empty.info.state,
+            InputState::Usable,
+            "{}",
+            empty.info.evidence
+        );
+    }
+}
+
+/// Qoder shows the same colored placeholder idle and once it takes a message, under its `*` prompt
+/// then. On a VM that was the first frame after Enter, and the delivery was reported unconfirmed.
+/// Facade reads it as a submission hint only after its own Enter.
+#[test]
+fn qoder_confirms_a_submission_by_its_redrawn_placeholder() {
+    let rule = find("qoder").unwrap().unwrap();
+    let (mut typed, mut confirmed) = (false, 0);
+    replay_screen_log("qoder-working-hint.log", (132, 67), |view| {
+        if view.synchronized_update {
+            return;
+        }
+        let reading = read_box(&rule.input, view);
+        let row: String = view.rows[view.cursor.1]
+            .iter()
+            .map(|cell| cell.text())
+            .collect();
+        if row.contains("1+1=几") {
+            assert_eq!(
+                reading.info.state,
+                InputState::Draft,
+                "{}",
+                reading.info.evidence
+            );
+            typed = true;
+        } else if typed && row.contains("Type your message or @path/to/file") {
+            assert!(reading.unsure, "{}", reading.info.evidence);
+            confirmed += usize::from(rule.input.shows_submission_hint(&reading));
+        }
+    });
+    assert!(typed && confirmed > 0);
+}
+
 #[test]
 fn opencode_screens_read_as_recorded() {
     reads_as_recorded("opencode");
@@ -1155,11 +1318,12 @@ fn kiro_offers_tab_only_on_the_captured_collapse_cue() {
     assert_eq!(observed.info.state, InputState::Draft);
     assert!(rule.paste.shows_tab_to_expand(&observed), "{observed:?}");
 
+    // Kiro 3.6.2 draws the cue partly plain when no terminal answered its colors.
     let mut plain = view.clone();
     for cell in &mut plain.rows[plain.cursor.1] {
         cell.colored = false;
     }
-    assert!(!rule.paste.shows_tab_to_expand(&read(&plain)));
+    assert!(rule.paste.shows_tab_to_expand(&read(&plain)));
 
     let mut other_caret = observed;
     other_caret.line.as_mut().unwrap().cursor.0 += 1;
@@ -1245,12 +1409,28 @@ fn kiro_can_probe_its_working_composer() {
         assert!(!rule.input.shows_submission_hint(&ready));
     }
 
-    let mut draft = working;
-    for cell in &mut draft.rows[draft.cursor.1] {
+    // Kiro 3.6.2 draws this hint plain when no terminal answered its colors, so a plain copy after
+    // the blank caret is a hint or a draft for the probe to tell.
+    let mut plain = working;
+    for cell in &mut plain.rows[plain.cursor.1] {
         cell.colored = false;
     }
-    let draft = read_box(&rule.input, &draft);
-    assert_eq!(draft.info.state, InputState::Draft);
+    let plain = read_box(&rule.input, &plain);
+    assert!(plain.unsure, "{}", plain.info.evidence);
+
+    // With the caret on its first letter, the same text is a draft.
+    let mut screen = Screen::new(80, 6, 0);
+    screen.feed(
+        "\x1b[2;1H› \x1b[7mK\x1b[0miro is working · 4s · Type to steer · Ctrl+S to queue\x1b[?25l"
+            .as_bytes(),
+    );
+    let draft = read_box(&rule.input, &screen.view());
+    assert_eq!(
+        draft.info.state,
+        InputState::Draft,
+        "{}",
+        draft.info.evidence
+    );
     assert!(!rule.input.shows_submission_hint(&draft));
 }
 
@@ -1275,6 +1455,113 @@ fn devin_only_accepts_the_colored_working_hint_for_submission() {
         assert_eq!(reading.info.state, InputState::Unknown, "{reading:?}");
         assert_eq!(rule.input.shows_submission_hint(&reading), confirms);
     }
+}
+
+/// Feeds the daemon screen log `name` from `tests/input`, recorded at `cols` by `rows`, and calls
+/// `each` with the screen after every output record.
+fn replay_screen_log(name: &str, (cols, rows): (u16, u16), mut each: impl FnMut(&ScreenView)) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/input")
+        .join(name);
+    let data = std::fs::read(path).unwrap();
+    let mut screen = Screen::new(cols, rows, 0);
+    let mut rest = data
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .unwrap();
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        let head = std::str::from_utf8(&rest[..end]).unwrap();
+        rest = &rest[end + 1..];
+        if let Some(size) = head.strip_prefix("resize ") {
+            let (cols, rows) = size.split_once(' ').unwrap();
+            screen.resize(cols.parse().unwrap(), rows.parse().unwrap());
+        } else if let Some(length) = head.strip_prefix("output ") {
+            let (bytes, after) = rest.split_at(length.parse().unwrap());
+            screen.feed(bytes);
+            rest = after;
+            each(&screen.view());
+        }
+    }
+}
+
+fn screen_text(view: &ScreenView) -> String {
+    view.rows
+        .iter()
+        .map(|cells| cells.iter().map(|cell| cell.text()).collect::<String>() + "\n")
+        .collect()
+}
+
+/// Kiro 3.6.2 draws its placeholder and working hint in the default color when no terminal
+/// answers its background query. Every message after the first then failed on a Linux VM.
+#[test]
+fn kiro_reads_its_plain_hints_where_no_terminal_answered_its_colors() {
+    let rule = find("kiro-cli").unwrap().unwrap();
+    let cursor_row = |view: &ScreenView| -> String {
+        view.rows[view.cursor.1]
+            .iter()
+            .map(|cell| cell.text())
+            .collect::<String>()
+    };
+    let (mut idle, mut working_after_paste, mut typed, mut collapsed, mut last) =
+        (0, 0, 0, 0, None);
+    let (mut pasted, mut initializing) = (false, 0);
+    replay_screen_log("kiro-3.6.2-plain-hints.log", (120, 30), |view| {
+        if view.synchronized_update {
+            return;
+        }
+        let row = cursor_row(view);
+        let reading = read_box_for_typing(&rule.input, view, false);
+        pasted |= screen_text(view).contains("第40行");
+        if row.contains("ask a question or describe a task") && !row.contains("Press Tab") {
+            // As with its colored placeholder, a probe tells it from a draft.
+            assert!(reading.unsure, "{}", reading.info.evidence);
+            assert_ne!(reading.info.state, InputState::Draft);
+            idle += 1;
+            last = Some(reading.unsure);
+        } else if row.contains("Kiro is working") && pasted {
+            assert!(reading.unsure, "{}", reading.info.evidence);
+            assert!(rule.input.shows_submission_hint(&reading));
+            working_after_paste += 1;
+        } else if row.contains("Initializing · type to queue a message") {
+            // The plain startup hint waits like the colored one, never a draft.
+            assert_eq!(
+                reading.info.state,
+                InputState::Unknown,
+                "{}",
+                reading.info.evidence
+            );
+            assert!(!reading.unsure, "{}", reading.info.evidence);
+            initializing += 1;
+        } else if row.contains("lines ▸   Press Tab to expand") {
+            // The pasted message, collapsed: the cue allows the Tab that reveals it.
+            assert!(rule.paste.shows_tab_to_expand(&reading), "{reading:?}");
+            collapsed += 1;
+        } else if row.contains("1+1=几") {
+            // Facade's own pasted message before its Enter, the cursor after its text.
+            assert_eq!(
+                reading.info.state,
+                InputState::Draft,
+                "{}",
+                reading.info.evidence
+            );
+            typed += 1;
+        }
+    });
+    assert!(idle >= 3 && working_after_paste > 0 && typed > 0 && collapsed > 0 && initializing > 0);
+    assert_eq!(last, Some(true));
+
+    // A person's text equal to the placeholder, with the drawn cursor after it, is a draft.
+    let mut screen = Screen::new(80, 6, 0);
+    screen.feed(
+        "\x1b[2;1H\x1b[39m› \x1b[39mask a question or describe a task ↵\x1b[7m \x1b[0m\x1b[?25l"
+            .as_bytes(),
+    );
+    let draft = read_box_for_typing(&rule.input, &screen.view(), false);
+    assert_eq!(
+        draft.info.state,
+        InputState::Draft,
+        "{}",
+        draft.info.evidence
+    );
 }
 
 #[test]
