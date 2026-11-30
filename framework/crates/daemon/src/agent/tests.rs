@@ -2771,8 +2771,10 @@ fn finish_probe_before_key(harness: &mut Harness, echo: bool) {
     }
     assert_eq!(harness.cli_reads(1), b"x", "Space echoed: {echo}");
     if !echo {
+        // The space draws late, alone, for longer than a probe needs to read it still twice. The
+        // key after it may sit before or after the space, so no Backspace goes for it.
         harness.plain_claude_input(" ", "");
-        harness.nothing_reaches_the_cli(Duration::from_millis(150), "the probe already expired");
+        harness.nothing_reaches_the_cli(Duration::from_secs(1), "the probe already expired");
     }
 }
 

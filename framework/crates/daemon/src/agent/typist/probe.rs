@@ -39,6 +39,8 @@ pub(super) struct Probe {
     /// A complete frame that drew its input after this key's write boundary.
     frame: Option<BoxReading>,
     verdict: ProbeVerdict,
+    /// Other keys went into the input after its space: a late space is not taken back.
+    followed: bool,
 }
 
 /// What a probe does next.
@@ -67,6 +69,7 @@ impl Probe {
             last: None,
             frame: None,
             verdict: ProbeVerdict::Other,
+            followed: false,
         }
     }
 
@@ -128,6 +131,11 @@ impl Probe {
 
     pub(super) fn erasing(&self) -> bool {
         self.pressed == Pressed::Backspace
+    }
+
+    /// Other keys went into the input after its space.
+    pub(super) fn followed(&mut self) {
+        self.followed = true;
     }
 
     /// Resumes an unechoed probe once `reading`, a complete frame, shows its space at the original
@@ -244,7 +252,7 @@ impl Probe {
                 "info",
                 &format!("{pending}; before {before}; after {after}"),
             );
-            return match unechoed {
+            return match unechoed && !self.followed {
                 true => Next::Unechoed,
                 false => Next::Done(ProbeVerdict::Other),
             };

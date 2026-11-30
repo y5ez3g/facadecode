@@ -995,6 +995,15 @@ impl Typist {
         }
     }
 
+    /// Keys other than a probe's go into the input: the person's, or a call's. A probe space that
+    /// has not shown may sit before or after them, so no Backspace goes for it.
+    pub(crate) fn others_write(&mut self) {
+        self.unechoed = None;
+        if let Some(probe) = &mut self.probing {
+            probe.followed();
+        }
+    }
+
     /// The run's start waits on an input that may hold a hint or a draft: it is probed once no call
     /// is typed and no paste is under way.
     pub(crate) fn want_probe(&mut self) {
@@ -1907,6 +1916,7 @@ impl Typist {
             let _ = call.answer.send(Err(crate::effect_deadline_passed()));
             return Step::wait(Some(now));
         }
+        self.others_write();
         let paste_rule = self.paste_rule();
         let call = self.current.as_mut().expect("active call");
         let mut receipt = Receipt {
@@ -6137,6 +6147,39 @@ mod tests {
             "the message goes in: {:?}",
             String::from_utf8_lossy(&pasted)
         );
+    }
+
+    /// Keys that go in after a probe space, the person's or a call's, may sit before or after it
+    /// once it shows: a late space is then left as it is, whether the keys went in while the probe
+    /// waited or after it gave up.
+    #[test]
+    fn a_late_probe_space_after_other_keys_gets_no_backspace() {
+        for during in [true, false] {
+            let post = test_messages();
+            let mut terminal = Terminal::default();
+            let start = Instant::now();
+            let mut typist = probing(&post, &mut terminal, start);
+            let deadline = typist.probing.as_ref().unwrap().echo_deadline();
+            if during {
+                typist.others_write();
+            }
+            terminal.step(&mut typist, deadline, ANY);
+            assert!(!typist.probing());
+            if !during {
+                typist.others_write();
+            }
+            terminal.reading = row(" ", 3, false);
+            let mut wake = Some(deadline + Duration::from_secs(1));
+            for _ in 0..10 {
+                let at = wake.unwrap_or(deadline + Duration::from_secs(2));
+                wake = terminal.step(&mut typist, at, ANY);
+                assert!(
+                    terminal.write_all().is_empty(),
+                    "during the probe: {during}"
+                );
+            }
+            assert!(!typist.probing());
+        }
     }
 
     /// A probe space that never shows gets no Backspace, and no later message presses another

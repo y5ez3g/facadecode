@@ -3102,6 +3102,9 @@ impl Actor {
                 pastes = Some(enter.pastes);
             }
         }
+        if !keys.is_empty() {
+            self.typist.others_write();
+        }
         self.terminal.push(&keys);
         if let Some(pastes) = pastes {
             self.held_enter = Some(HeldEnter::new(came, self.queued_through(), pastes));
