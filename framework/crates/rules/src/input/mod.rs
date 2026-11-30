@@ -2228,6 +2228,8 @@ impl<'a> Screen<'a> {
         let reading = if at_start && hint_like(lines[0]) {
             Reading {
                 unsure: true,
+                // A complete redraw of this row is live evidence, as for a prompt row's hint.
+                redraw_rows: Some(first..first + 1),
                 ..unknown(format!(
                     "{place} shows colored text where its input starts, a hint or a draft"
                 ))

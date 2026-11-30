@@ -3751,8 +3751,18 @@ mod tests {
     }
 
     async fn test_actor_for(folder: &Path, messages: &Messages, rule: &str) -> (Actor, TestCli) {
-        let (master, cli) = test_terminal(80, 24).unwrap();
-        let info = record(ProcessState::Running, None, 80, 24);
+        test_actor_sized(folder, messages, rule, 80, 24).await
+    }
+
+    async fn test_actor_sized(
+        folder: &Path,
+        messages: &Messages,
+        rule: &str,
+        cols: u16,
+        rows: u16,
+    ) -> (Actor, TestCli) {
+        let (master, cli) = test_terminal(cols, rows).unwrap();
+        let info = record(ProcessState::Running, None, cols, rows);
         let (tools, tools_connections) = watch::channel(ToolsConnections::new(FIRST_RUN, true));
         let links = Links {
             shared: Arc::new(Shared::new(info.clone())),
@@ -3784,7 +3794,7 @@ mod tests {
             },
         };
         let mut actor = new_actor(start, links, false).unwrap();
-        actor.screen = Some(LoggedScreen::create(folder.to_owned(), "a1", 80, 24).await);
+        actor.screen = Some(LoggedScreen::create(folder.to_owned(), "a1", cols, rows).await);
         (actor, cli)
     }
 
@@ -8070,6 +8080,100 @@ mod tests {
         assert_eq!(pending_delivery_bytes(&actor), paste.len());
         write_input(&mut actor).await;
         expect_cli_input(&mut cli, paste);
+    }
+
+    /// Oh My Pi's status band and editor rows as it drew them on CentOS after a daemon restart.
+    /// After a turn the editor shows a grey prediction of the next prompt, with the cursor where
+    /// input starts.
+    fn omp_rows(editor: &str, cursor: usize) -> String {
+        let band = format!(
+            "\x1b[29;1H\r\x1b[48;2;15;18;22m\x1b[39m \x1b[38;2;107;114;128mπ\x1b[39m \
+             \x1b[38;2;42;48;56m>\x1b[39m \x1b[38;2;139;117;255m◒ \x1b[39m\x1b[38;2;139;117;255mQwen \
+             3.8 Flash (Token Plan)\x1b[39m \x1b[38;2;42;48;56m>\x1b[39m \x1b[38;2;232;236;244m📁 \
+             \x1b[39m\x1b[38;2;232;236;244m~\x1b[39m \x1b[38;2;42;48;56m>\x1b[39m \
+             \x1b[38;2;212;192;144m$0.00\x1b[39m \x1b[0m\x1b[38;2;15;18;22m▶\x1b[0m\x1b[49m\
+             \x1b[38;2;139;117;255m─1%\x1b[38;2;42;48;56m{}\x1b[38;2;130;119;191m┃\
+             \x1b[38;2;42;48;56m{}\x1b[38;2;130;119;191m984K\x1b[38;2;42;48;56m─\x1b[39m\x1b[0m",
+            "─".repeat(51),
+            "─".repeat(9)
+        );
+        synchronized(&format!(
+            "\x1b[2J{band}\x1b[30;1H\r\x1b[38;2;139;117;255m╰─ \x1b[39m{editor}\x1b[0m\x1b[30;{cursor}H"
+        ))
+    }
+
+    /// Oh My Pi's empty editor shows a grey prediction that only a probe proves empty. After the
+    /// daemon is replaced, a complete live redraw of that row lets the probe run, so delivery
+    /// resumes.
+    #[tokio::test]
+    async fn omp_probes_its_prediction_after_daemon_recovery_and_delivers() {
+        let home = crate::test_folder::TestFolder::new("actor-omp-recovery-probe");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_sized(&home, &messages, "omp", 120, 30).await;
+        assert!(!actor.state.answers_ask());
+        actor.input_gate.recover(true, actor.state.answers_ask());
+        let _settled = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(20),
+        );
+        actor.type_next();
+        assert!(actor.input_gate.blocks_delivery());
+
+        let prediction = omp_rows(
+            &format!(
+                "\x1b[38;2;229;229;231m\x1b[38;2;107;114;128m澳大利亚的首都是哪里？\x1b[39m\
+                 \x1b[38;2;229;229;231m\x1b[39m{}",
+                " ".repeat(95)
+            ),
+            4,
+        );
+        for chunk in prediction.as_bytes().chunks(512) {
+            read_output(&mut actor, &mut cli, chunk).await;
+        }
+        let reading = actor.read_screen_input();
+        assert!(reading.unsure && reading.line.is_some(), "{reading:?}");
+        actor.type_next();
+        let keys = read_queued_probe_input(&mut actor, &mut cli).await;
+        assert_eq!(keys, b" ", "the prediction after recovery needs a probe");
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+
+        let echo = omp_rows(
+            &format!("\x1b[38;2;229;229;231m \x1b[39m{}", " ".repeat(116)),
+            5,
+        );
+        for chunk in echo.as_bytes().chunks(512) {
+            read_output(&mut actor, &mut cli, chunk).await;
+        }
+        tokio::time::pause();
+        for _ in 0..2 {
+            if let Some(wake) = actor.typist_at {
+                tokio::time::advance(wake.saturating_duration_since(Instant::now())).await;
+                actor.type_next();
+            }
+        }
+        tokio::time::resume();
+        let keys = read_queued_probe_input(&mut actor, &mut cli).await;
+        assert_eq!(keys, b"\x7f", "the probe erases its own space");
+        for chunk in prediction.as_bytes().chunks(512) {
+            read_output(&mut actor, &mut cli, chunk).await;
+        }
+        tokio::time::pause();
+        for _ in 0..3 {
+            if let Some(wake) = actor.typist_at {
+                tokio::time::advance(wake.saturating_duration_since(Instant::now())).await;
+                actor.type_next();
+            }
+        }
+        tokio::time::resume();
+        assert!(
+            !actor.input_gate.blocks_delivery(),
+            "the probe proved the editor empty"
+        );
+        assert!(
+            pending_delivery_bytes(&actor) > 0,
+            "the message is written next"
+        );
     }
 
     /// A menu opened and closed after recovery leaves the same hint. Its probe still runs.
