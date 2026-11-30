@@ -147,10 +147,11 @@ impl Network {
                 }
             }
         };
+        let identity = self.named(identity);
         let first = &route[0];
         if let Err(error) = self.open_saved_hop(first, attempt).await {
             return Err(if route.len() > 1 {
-                through_saved_hop(self.named(identity), first, error)
+                through_saved_hop(identity, first, error)
             } else {
                 error
             });

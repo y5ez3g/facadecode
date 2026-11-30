@@ -831,11 +831,7 @@ pub(crate) fn send_failed(
             // A machine reached through another one can leave the table once the route idles;
             // the machine the person wrote then names it.
             let machine = machine_part(&original.machine_id)
-                .or_else(|| {
-                    input
-                        .rsplit_once('@')
-                        .map(|(_, machine)| single_line(machine))
-                })
+                .or_else(|| input.contains('@').then(|| single_line(machine_of(input))))
                 .unwrap_or_else(|| original.machine_id.clone());
             let id = format_message_address(&original.message_id, &machine);
             let message = if reason == "reply_timeout" {
