@@ -414,15 +414,17 @@ impl Daemon {
                     else {
                         return Ok(None);
                     };
-                    // An older relay can reconnect before the CLI has listed its tools.
-                    if deferred_tool_list(&handle) && matches!(event, CatalogEvent::Reconnect) {
-                        return Ok(None);
-                    }
-                    Ok(Some(prepare_tool_presence(
-                        handle,
-                        generation,
-                        ToolsStage::Listed,
-                    )))
+                    // A relay can reconnect before a CLI that defers its catalog has listed its
+                    // tools. Its reconnect is a live initializer; the run's state knows whether
+                    // the CLI listed them.
+                    let stage = if deferred_tool_list(&handle)
+                        && matches!(event, CatalogEvent::Reconnect)
+                    {
+                        ToolsStage::Initialized
+                    } else {
+                        ToolsStage::Listed
+                    };
+                    Ok(Some(prepare_tool_presence(handle, generation, stage)))
                 })
             })
         };

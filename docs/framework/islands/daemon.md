@@ -441,6 +441,10 @@ The terminal, as a `PtyIo`, and the input waiting for it.
     whole-composer evidence before delivery. The actor puts replayed paint and any open frame on
     the earlier side of the boundary before consuming live output. A question still awaiting
     composer evidence after recovery requests one redraw. Permission reports keep their own wait.
+  - Another run with native reports needs a live, complete input row after recovery before
+    delivery. When that redrawn row shows only a hint, the probe may prove it empty, as after a
+    menu closes, including a menu opened during the recovery. A draft or a menu on the row keeps
+    delivery waiting without a probe.
   - A start and the tools' connection get 30 seconds each. Time spent in an input interaction or
     a recognized sign-in screen does not count.
   - A CLI configured to reconnect at startup can replace its first MCP catalog connection.
@@ -1118,8 +1122,10 @@ If the catalog was already served when a tool call verifies the managed run, the
 keeps that run's tools ready until the connection ends.
 When a CLI defers its tool catalog, the holder tracks a live, verified initializer independently of
 the verified catalog response. Both refer to the current installed run and end with their relay connection.
-A reconnect or a tool-call routing connection supplies no catalog evidence for that CLI. After Daemon
-replacement the holder waits for fresh verified evidence and reports tools available after `tools/list`.
+A reconnect or a tool-call routing connection supplies no catalog evidence for that CLI. A verified
+reconnect counts as a live initializer. The run's saved state records whether the CLI listed its
+tools, and such a CLI lists them once per session. After Daemon replacement the reconnect therefore
+reports tools available when the run had listed them, and otherwise waits for `tools/list`.
 The tools use the same targets, machine routing and operation requirements as other daemon clients. `list_agents`
 wakes the reachable machines without installing and adds available CLI names on answered ones within the roster
 deadline.
