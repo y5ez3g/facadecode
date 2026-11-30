@@ -111,8 +111,9 @@ In a Facade-managed OMP run, MCP servers run inside the OMP process and are mana
   the `REFERENCE` column to `facade resume <REFERENCE>` in the same directory. A `Saved` row's `REFERENCE`, its session selector,
   is the first eight characters of its ID when they match no other session in the CLI histories `facade resume`
   searches in that directory, including sessions that managed agents use, and its full ID otherwise.
-- `facade status <AGENT>` shows the same Agent State as `list` while the agent runs, with the reason for
-  `Waiting for you` and `Error`. A CLI that shows a choice of its own in place of its input box, such as a Codex
+- `facade status <AGENT>` shows the same Agent State as `list` while the agent runs. For `Waiting for you` and
+  `Error` it adds the reason when Facade Framework knows it, such as a permission request, a question or the
+  CLI's own message. A CLI that shows a choice of its own in place of its input box, such as a Codex
   update or a Cursor tool approval, is `Waiting for you` until it gets an answer. An answer that ends in a question
   is not. For an ended agent it shows `Ended (stopped by Facade Framework)`, `Ended (code N)`, `Ended (signal <SIGNAL>)`, or
   `Ended` when the way it ended is unknown. Its `Session` line shows the same native name or preview as `list`, and
@@ -337,7 +338,8 @@ See [Machine sessions](../../framework/protocol/DAEMON.md#machine-sessions).
   sleeping and wakes each machine it can reach; a machine it cannot reach shows why. `facade start --help` points there.
 - The logs are `framework/logs/daemon.log` and `framework/logs/keeper.log` inside the home. Each service keeps 30 days. VS Code
   can read recent daemon log lines for diagnostics.
-- `facade` shows the command groups. `facade <COMMAND> --help` shows examples, arguments and options.
+- `facade` shows the command groups. A command that needs arguments shows its help when run without any.
+  `facade <COMMAND> --help` shows examples, arguments and options.
   `facade --version` prints the invoked program's build.
 - Query results and completion receipts go to stdout. Empty-result guidance, diagnostics, warnings and progress go
   to stderr. Command failures return 1 and usage errors return 2.

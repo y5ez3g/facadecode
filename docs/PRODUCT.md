@@ -161,7 +161,7 @@ Ada    a3@laptop   Working   codex    Managed   /work/app          2h ago   Fix 
 ```
 
 `SESSION` shows the CLI's saved session name or its preview for an unnamed session. The list shows `-` when
-the native session history is unavailable and truncates the name or preview at 40 characters.
+the native session history is unavailable and cuts a longer name or preview to 40 display columns.
 
 ### Permissions and YOLO
 
@@ -442,7 +442,8 @@ facade --version
 facade upgrade [--version X.Y.Z]
 ```
 
-Run `facade` to see the command groups. Use `facade <COMMAND> --help` for examples, arguments and options.
+Run `facade` to see the command groups. A command that needs arguments shows its help when run without any.
+Use `facade <COMMAND> --help` for examples, arguments and options.
 Help and `--version` run without starting services. Results and receipts go to stdout. Empty-result guidance,
 diagnostics and progress go to stderr. An operation failure returns 1. Invalid usage returns 2. After a
 foreground `start`, `resume` or `attach` opens a terminal, Ctrl+] detaches and returns 0. If the agent's CLI
