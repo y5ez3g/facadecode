@@ -661,6 +661,12 @@ async fn start_and_serve(
         tokio::spawn(async move { daemon.serve_target(request).await });
         true
     });
+    let store = daemon.store.clone();
+    daemon.network.set_machine_names(move |machine_id| {
+        blocking_in_place(|| store.known_machine_names())
+            .ok()?
+            .remove(machine_id)
+    });
     daemon.restore_machine_connections()?;
     tokio::spawn(machine_service::follow_network(
         daemon.clone(),

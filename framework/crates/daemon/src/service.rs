@@ -864,16 +864,14 @@ impl Daemon {
                 "the start result is not reserved on the creator's machine",
             ));
         }
-        // The creator waits for this start's result over the connection the start came on.
-        if let Some(result) = &start_result
-            && let Some(hold) = self.network.hold_route(&result.machine_id)
-        {
-            self.result_waits.keep(
-                crate::result_waits::start_key(&result.machine_id, &result.message_id),
-                hold,
-                crate::result_waits::START_RESULT_WAIT,
-            );
-        }
+        // The creator waits for this start's result over the connection the start came on. A
+        // failed start owes none, and drops the hold as it returns.
+        let owed = start_result.as_ref().and_then(|result| {
+            let key = crate::result_waits::start_key(&result.machine_id, &result.message_id);
+            self.network
+                .hold_route(&result.machine_id)
+                .map(|hold| (key, hold))
+        });
         if incoming.is_some() {
             args.env = None;
             if args.folder_is_default {
@@ -900,7 +898,9 @@ impl Daemon {
         };
         if effect_time_left(deadline).is_err() {
             // A keyed retry after its deadline can read a receipt without preparing a launch.
-            return self.public_start(self.start(args, origin).await?);
+            let started = self.start(args, origin).await?;
+            self.result_waits.keep_start(owed);
+            return self.public_start(started);
         }
         let caller_folder = if let Caller::Agent { agent, .. } = caller
             && agent.machine_id == self.machine_id
@@ -937,6 +937,7 @@ impl Daemon {
                 Some(env) => crate::command_line::from_login_shell(error, env),
                 None => error,
             })?;
+        self.result_waits.keep_start(owed);
         self.public_start(started)
     }
 

@@ -1021,11 +1021,16 @@ impl Daemon {
         check_request_id(&args.request_id)?;
         facade_base::model::message::check_message_text(&args.reply.text)
             .map_err(ErrorBody::invalid_argument)?;
+        let original = api::message_ref(args.original);
+        let address = self.message_address(&original).unwrap_or_else(|_| {
+            addresses::format_message_address(&original.message_id, &original.machine_id)
+        });
         self.command_replies.accept(
             &args.request_id,
             &api::agent_ref(agent.clone()),
+            &address,
             Answer {
-                original: api::message_ref(args.original),
+                original,
                 reference: api::message_ref(args.reply.reference),
                 text: args.reply.text,
             },
@@ -1893,6 +1898,9 @@ pub(crate) async fn deliver_results(
                         Ok(message) => message,
                         Err(error) => {
                             log("warn", &error.message);
+                            if let Some(owed) = owed {
+                                daemon.result_waits.release(&owed);
+                            }
                             return;
                         }
                     };

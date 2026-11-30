@@ -139,13 +139,22 @@ impl Network {
                 return Ok(());
             }
             let identity = state.identity(machine_id);
-            let route = state
-                .wake_path(machine_id)
-                .ok_or_else(|| no_saved_connection(identity.clone()))?;
-            (route, identity)
+            match state.wake_path(machine_id) {
+                Some(route) => (route, identity),
+                None => {
+                    drop(state);
+                    return Err(no_saved_connection(self.named(identity)));
+                }
+            }
         };
         let first = &route[0];
-        self.open_saved_hop(first, attempt).await?;
+        if let Err(error) = self.open_saved_hop(first, attempt).await {
+            return Err(if route.len() > 1 {
+                through_saved_hop(self.named(identity), first, error)
+            } else {
+                error
+            });
+        }
         if route.len() == 1 {
             return Ok(());
         }
@@ -193,12 +202,35 @@ impl Network {
 
 /// The error for a machine that is not connected and that this machine has no saved
 /// connection to. A model reads only this sentence; the command line adds what to run.
-pub(crate) fn no_saved_connection(machine: MachineIdentity) -> ErrorBody {
+fn no_saved_connection(machine: MachineIdentity) -> ErrorBody {
     let message = format!(
         "Could not reach {}: it is not connected, and this machine has no saved connection to it. The request did not run.",
         machine.name
     );
     let mut error = wire::unavailable(machine, ExecutionOutcome::NotExecuted, "");
     error.message = message;
+    error
+}
+
+/// The error for a machine reached through another machine whose own saved connection failed.
+/// It names both, since only the first hop broke.
+fn through_saved_hop(machine: MachineIdentity, hop: &str, mut error: ErrorBody) -> ErrorBody {
+    if error.data.reason != "unavailable" {
+        return error;
+    }
+    let hop = error
+        .data
+        .details
+        .as_ref()
+        .and_then(|details| details.get("machine"))
+        .and_then(|value| serde_json::from_value::<MachineIdentity>(value.clone()).ok())
+        .filter(|identity| identity.machine_id == hop)
+        .map_or_else(|| hop.to_owned(), |identity| identity.name);
+    error.message = format!(
+        "Could not reach {} through {hop}: {}",
+        machine.name,
+        error.message.trim_end()
+    );
+    wire::detail(&mut error, "machine", json!(machine));
     error
 }

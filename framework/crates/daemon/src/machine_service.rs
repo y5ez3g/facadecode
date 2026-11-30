@@ -433,35 +433,36 @@ impl Daemon {
         self.network
             .ensure_route(machine_id, caller)
             .await
-            .map_err(|error| {
-                let error = self.named_no_connection(machine_id, api::received_error(error));
-                self.machine_failure(machine_id, error)
-            })
+            .map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
     }
 
     /// The network knows names only for machines it can reach; name an unreachable one as it
     /// was last seen.
-    fn named_no_connection(&self, machine_id: &str, error: ErrorBody) -> ErrorBody {
-        let unnamed = MachineIdentity {
-            machine_id: machine_id.to_owned(),
-            name: machine_id.to_owned(),
-        };
-        if error.message != crate::network::no_saved_connection(unnamed).message {
+    fn named_machine(&self, machine_id: &str, mut error: ErrorBody) -> ErrorBody {
+        if !error.message.contains(machine_id) {
             return error;
         }
-        let Some(name) = blocking_in_place(|| self.store.known_machine_names())
-            .ok()
-            .and_then(|mut names| names.remove(machine_id))
-        else {
+        let Some(name) = self.known_machine_name(machine_id) else {
             return error;
         };
-        api::received_error(crate::network::no_saved_connection(MachineIdentity {
-            machine_id: machine_id.to_owned(),
-            name,
-        }))
+        error.message = error.message.replace(machine_id, &name);
+        if let Some(failure) = error.data.unavailable.as_mut()
+            && let Some(machine) = failure.machine.as_mut()
+            && machine.machine_id == machine_id
+        {
+            machine.name = name;
+        }
+        error
     }
 
-    pub(crate) fn machine_failure(&self, machine_id: &str, mut error: ErrorBody) -> ErrorBody {
+    fn known_machine_name(&self, machine_id: &str) -> Option<String> {
+        blocking_in_place(|| self.store.known_machine_names())
+            .ok()?
+            .remove(machine_id)
+    }
+
+    pub(crate) fn machine_failure(&self, machine_id: &str, error: ErrorBody) -> ErrorBody {
+        let mut error = self.named_machine(machine_id, error);
         if error.data.machines.is_empty() {
             let machines = self.network.machines();
             let visible = identities(&machines);
@@ -478,7 +479,9 @@ impl Daemon {
                         .cloned()
                         .unwrap_or_else(|| MachineIdentity {
                             machine_id: machine_id.to_owned(),
-                            name: machine_id.to_owned(),
+                            name: self
+                                .known_machine_name(machine_id)
+                                .unwrap_or_else(|| machine_id.to_owned()),
                         });
                     offline_machine(identity)
                 });
