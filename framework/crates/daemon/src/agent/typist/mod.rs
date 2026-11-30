@@ -1607,10 +1607,10 @@ impl Typist {
         &mut self,
         reading: BoxReading,
         input_written: bool,
-        startup_redraw: bool,
+        complete: bool,
     ) {
-        if let Some(probe) = &mut self.probing {
-            probe.saw_frame(reading, input_written, startup_redraw);
+        if let (Some(probe), Some(rule)) = (&mut self.probing, self.rule) {
+            probe.saw_frame(&rule.input, reading, input_written, complete);
         }
     }
 
@@ -1732,7 +1732,7 @@ impl Typist {
 
     pub(super) fn saw_interaction(&mut self) {
         if let Some(probe) = &mut self.probing {
-            probe.interrupt_startup_redraws();
+            probe.interrupt_redraws();
         }
         if let Some(batch) = &mut self.batch {
             batch.interrupted |= matches!(batch.phase, DeliveryPhase::Submitting);
@@ -3196,7 +3196,7 @@ mod tests {
                 .as_ref()
                 .is_none_or(|receipt| receipt.complete(self.written as u64))
             {
-                typist.observe_probe_frame(reading.clone(), true, false);
+                typist.observe_probe_frame(reading.clone(), true, true);
             }
             let observed_at = self.observed_at.unwrap_or(now);
             let empty_after_write = (self.after_write
@@ -6179,6 +6179,81 @@ mod tests {
                 );
             }
             assert!(!typist.probing());
+        }
+    }
+
+    /// `reading` with its input `by` rows further down, as output above it pushes it.
+    fn moved(mut reading: BoxReading, by: usize) -> BoxReading {
+        if let Some(line) = &mut reading.line {
+            line.row += by;
+            line.cursor.1 += by;
+        }
+        reading
+    }
+
+    /// Output above the input pushes it down while a probe waits, as Kiro's turn did: a complete
+    /// frame that draws the same input on its new row is followed, the space shows there and is
+    /// taken back, the hint drawn there again ends the probe and the message goes in. A redraw
+    /// that shows other text there, such as a person's, is not followed, and the space on the new
+    /// row gets no key.
+    #[test]
+    fn a_probe_follows_its_input_down_the_screen() {
+        for typed in [false, true] {
+            let post = test_messages();
+            let mut terminal = Terminal::default();
+            let start = Instant::now();
+            let mut typist = probing(&post, &mut terminal, start);
+            let hint = row("Try it", 2, true);
+            terminal.reading = moved(
+                match typed {
+                    false => hint.clone(),
+                    true => row("Try it, said a person", 2, true),
+                },
+                6,
+            );
+            terminal.step(&mut typist, start + PROBE_READ, ANY);
+            assert!(terminal.write_all().is_empty());
+            terminal.reading = moved(row(" ", 3, false), 6);
+            let mut wake = Some(start + PROBE_READ * 2);
+            let mut written = Vec::new();
+            for _ in 0..80 {
+                let at = wake.unwrap_or(start + Duration::from_secs(10));
+                wake = terminal.step(&mut typist, at, ANY);
+                written.extend(terminal.write_all());
+                if !written.is_empty() {
+                    break;
+                }
+            }
+            if typed {
+                assert!(
+                    written.is_empty(),
+                    "{:?}",
+                    String::from_utf8_lossy(&written)
+                );
+                assert!(!typist.probing());
+                continue;
+            }
+            assert_eq!(written, b"\x7f", "the space is taken back on the new row");
+
+            terminal.reading = moved(hint.clone(), 6);
+            let mut pasted = Vec::new();
+            for _ in 0..40 {
+                let at = wake.unwrap_or(start + Duration::from_secs(5));
+                wake = terminal.step(&mut typist, at, ANY);
+                pasted.extend(terminal.write_all());
+                if !pasted.is_empty() {
+                    break;
+                }
+            }
+            assert_eq!(
+                typist.probed.get(&hint.line.as_ref().unwrap().cells),
+                Some(&ProbeVerdict::Hint)
+            );
+            assert!(
+                String::from_utf8_lossy(&pasted).contains("hello"),
+                "the message goes in: {:?}",
+                String::from_utf8_lossy(&pasted)
+            );
         }
     }
 

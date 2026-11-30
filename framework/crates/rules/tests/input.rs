@@ -14,8 +14,8 @@ use facade_base::model::{
 };
 use facade_rules::{
     InputRule, PasteDisclosure, PasteDrawing, Pattern, ProbeVerdict, find, is_full_draft,
-    is_own_draft, read_box, read_box_for_screen, read_box_for_typing, read_draft, read_input,
-    restored, shows_paste_end, space_taken, verdict_of,
+    is_own_draft, moved_input, read_box, read_box_for_screen, read_box_for_typing, read_draft,
+    read_input, restored, shows_paste_end, space_taken, verdict_of,
 };
 use facade_screen::{Screen, ScreenView, VisibleCell};
 use recorded::view_of;
@@ -2945,4 +2945,65 @@ fn copilot_reads_its_model_menu_while_the_filter_holds_text() {
 #[test]
 fn oh_my_pi_reads_its_model_menu_while_the_filter_holds_text() {
     reads_its_model_menu_with_a_filter("omp");
+}
+
+/// Kiro 3.6.2 on a loaded machine, recorded on 2026-11-30: a message came in during a turn and
+/// the probe read the working hint on row 23. The turn's output then pushed the input down to row
+/// 29, its seconds counting on, and the space showed there. Each redraw before the echo draws the
+/// input or a hint the rule knows, so the probe follows it and finds its space and its hint again
+/// on the new row. A person's text drawn there instead is not followed.
+#[test]
+fn kiro_probe_follows_its_input_down_to_its_space() {
+    let rule = find("kiro-cli").unwrap().unwrap();
+    let log = include_bytes!("input/kiro-3.6.2-probe-moves-down.log");
+    let mut screen = Screen::new(120, 30, 0);
+    let mut readings = Vec::new();
+    for output in screen_log_outputs(log) {
+        screen.feed(output);
+        readings.push(read_box_for_typing(&rule.input, &screen.view(), true));
+    }
+    let at = readings
+        .iter()
+        .position(|reading| {
+            reading.unsure && reading.line.as_ref().is_some_and(|line| line.row == 22)
+        })
+        .expect("the probe reads the working hint on row 23");
+    let before = readings[at].line.clone().unwrap();
+    assert_eq!((before.cells.len(), before.cursor), (55, (2, 22)));
+    let mut shown = before.clone();
+    let mut echo = None;
+    for reading in readings[at + 1..]
+        .iter()
+        .filter(|reading| reading.line.is_some())
+    {
+        if space_taken(&shown, reading) {
+            echo = Some(reading.clone());
+            break;
+        }
+        shown = moved_input(&rule.input, &shown, reading)
+            .unwrap_or_else(|| panic!("each redraw draws the input or its hint: {reading:?}"));
+    }
+    assert_eq!(shown.row, 28, "the input moved down");
+    let echo = echo.expect("the space shows on the input's new row");
+    assert!(
+        !space_taken(&before, &echo),
+        "not on the row the probe began"
+    );
+    assert_eq!(verdict_of(&shown, &echo), ProbeVerdict::Hint);
+
+    let mut drawn = |text: &str| {
+        let row = format!(
+            "\x1b[?2026h\r\x1b[2K\x1b[0m\x1b[39m› \x1b[39m\x1b[7m \x1b[0m\x1b[39m{text}\x1b[0m\x1b[?2026l"
+        );
+        screen.feed(row.as_bytes());
+        read_box_for_typing(&rule.input, &screen.view(), true)
+    };
+    // Kiro draws its hint again once Backspace takes the space.
+    let hint = drawn("Kiro is working · 5s · Type to steer · Ctrl+S to queue");
+    assert!(restored(ProbeVerdict::Hint, &shown, &hint), "{hint:?}");
+    // A person's text in the moved input is a draft, no hint the rule knows.
+    let typed = drawn("hello there");
+    assert_eq!(typed.info.state, InputState::Draft, "{typed:?}");
+    assert_eq!(typed.line.as_ref().unwrap().row, 28);
+    assert_eq!(moved_input(&rule.input, &before, &typed), None);
 }
