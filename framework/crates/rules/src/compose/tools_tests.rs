@@ -1674,6 +1674,24 @@ fn copilot_is_given_the_tools_beside_a_selected_plugin_that_is_not_on_the_machin
     assert_eq!(launch.tools, Tools::Injected, "{:?}", launch.tools);
 }
 
+/// Copilot 1.0.116 defers MCP tools behind tool search once a run has more than 30 tools, and a later
+/// turn's search no longer lists the tools an earlier turn loaded. Facade's tools stay loaded.
+#[test]
+fn copilot_keeps_facade_tools_out_of_tool_search() {
+    let root = scratch("copilot-defer");
+    let (home, cwd) = (root.join("home"), root.join("project"));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let launch = launch_in(&cwd, "copilot", &[], &[("HOME", home.to_str().unwrap())]);
+    let (_, text) = launch
+        .files
+        .iter()
+        .find(|(file, _)| file == "copilot-mcp.json")
+        .unwrap();
+    let config = serde_json::from_str::<Value>(text).unwrap();
+    assert_eq!(config["mcpServers"]["facade"]["deferTools"], "never");
+    assert_eq!(launch.tools, Tools::Injected);
+}
+
 #[test]
 fn devin_prefers_the_run_relay_to_a_command_only_cursor_entry() {
     let root = scratch("devin-side-by-side");
