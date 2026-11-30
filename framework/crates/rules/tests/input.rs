@@ -2537,3 +2537,45 @@ fn a_placeholder_is_no_other_message_s_draft() {
         None
     ));
 }
+
+/// Reads the model menu screens of `cli` recorded on macOS on 2026-11-29, from the agent's screen
+/// log, in `tests/input/<cli>-model-filter.json`: the menu as it opened, then with a typed "g" in
+/// its filter, and the input after the menu closed. Every screen but the closed one is the menu.
+fn reads_its_model_menu_with_a_filter(cli: &str) {
+    let input = &find(cli).unwrap().unwrap().input;
+    for screen in recorded::screens("input", &format!("{cli}-model-filter")) {
+        let label = screen["label"].as_str().unwrap();
+        let read = read_input(input, &view_of(&screen));
+        let menu = read.state == InputState::Interaction;
+        assert_eq!(
+            menu,
+            !label.ends_with("/closed"),
+            "{label}: {}",
+            read.evidence
+        );
+    }
+}
+
+/// Pi marks the current model with ✓ after the arrow; a filtered selection has a blank there.
+#[test]
+fn pi_reads_its_model_menu_while_the_filter_holds_text() {
+    reads_its_model_menu_with_a_filter("pi");
+}
+
+/// Devin shows the filter text on its search row and adds the cursor keys to its footer.
+#[test]
+fn devin_reads_its_model_menu_while_the_filter_holds_text() {
+    reads_its_model_menu_with_a_filter("devin");
+}
+
+/// Copilot wraps its footer of keys at a different word as its status and filter change.
+#[test]
+fn copilot_reads_its_model_menu_while_the_filter_holds_text() {
+    reads_its_model_menu_with_a_filter("copilot");
+}
+
+/// Oh My Pi moves to its models pane once the filter holds text, with that pane's footer.
+#[test]
+fn oh_my_pi_reads_its_model_menu_while_the_filter_holds_text() {
+    reads_its_model_menu_with_a_filter("omp");
+}
