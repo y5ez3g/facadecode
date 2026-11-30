@@ -34,7 +34,7 @@ pub(super) fn repair(bin: &Bin) -> anyhow::Result<Option<LegacyUpgrade>> {
     } else {
         let Some(daemon) = service::live_holder(&core, Service::Daemon)? else {
             return report(LegacyStatus::Deferred(
-                "Could not check for active agents while the Core daemon is offline.".into(),
+                "Could not check the earlier Facade for running agents, because its daemon is not running.".into(),
             ));
         };
         match active_agents(&home, &core, &daemon) {
@@ -42,13 +42,13 @@ pub(super) fn repair(bin: &Bin) -> anyhow::Result<Option<LegacyUpgrade>> {
             Ok(_) => {}
             Err(error) => {
                 return report(LegacyStatus::Deferred(format!(
-                    "Could not check for active Core agents: {error:#}."
+                    "Could not check the earlier Facade for running agents: {error:#}."
                 )));
             }
         }
         match retire_idle_core(&core, &daemon) {
             Ok(locks) => locks,
-            Err(error) => return report(LegacyStatus::Deferred(error.to_string())),
+            Err(error) => return report(LegacyStatus::Deferred(format!("{error:#}."))),
         }
     };
 
@@ -95,22 +95,24 @@ fn active_agents(
     });
     let socket = legacy_daemon_socket_for(running_home.as_deref().unwrap_or(home));
     let until = Instant::now() + Duration::from_secs(2);
-    let writer = connect_client_until(&socket, until).context("could not reach the Core daemon")?;
+    let writer = connect_client_until(&socket, until).context("could not reach its daemon")?;
     let peer =
         service::authenticate_server(&writer, core, Service::Daemon).map_err(anyhow::Error::msg)?;
-    ensure!(peer == *daemon, "Core's daemon changed while connecting");
+    ensure!(peer == *daemon, "its daemon changed while connecting");
+    // Its words name the old product; the person needs only to know it did not answer.
     core_active_agents(writer, daemon.pid, until)
+        .map_err(|_| anyhow::anyhow!("its daemon did not answer"))
 }
 
 fn retire_idle_core(core: &Path, daemon: &ProcessIdentity) -> anyhow::Result<(CoreLock, CoreLock)> {
     ensure!(
         service::live_holder(core, Service::Daemon)?.as_ref() == Some(daemon),
-        "Core's daemon changed while checking for active agents."
+        "The earlier Facade's daemon restarted while it was checked for running agents"
     );
 
     // An idle Core keeper exits when its daemon exits. If a run started between the roster
     // and shutdown, the keeper can still keep it and recover its daemon.
-    stop_daemon(daemon).context("Could not stop the idle Core daemon")?;
+    stop_daemon(daemon).context("Could not stop the earlier Facade's idle daemon")?;
     reserve_core_until(core, Instant::now() + CORE_SHUTDOWN_TIMEOUT)
 }
 
@@ -124,7 +126,7 @@ fn reserve_core_until(core: &Path, until: Instant) -> anyhow::Result<(CoreLock, 
         let remaining = until.saturating_duration_since(Instant::now());
         ensure!(
             !remaining.is_zero(),
-            "Timed out waiting for the previous Core services to release their locks."
+            "Timed out waiting for the earlier Facade to stop"
         );
         std::thread::park_timeout(remaining.min(CORE_LOCK_CHECK_INTERVAL));
     }
@@ -224,7 +226,11 @@ mod tests {
                 panic!("reserved a lock still held after service shutdown");
             };
             assert!(Instant::now() >= deadline);
-            assert!(error.to_string().contains("release their locks"));
+            assert!(
+                error
+                    .to_string()
+                    .contains("waiting for the earlier Facade to stop")
+            );
             drop(held);
         }
         let locks = reserve_core_until(&core, Instant::now()).unwrap();
