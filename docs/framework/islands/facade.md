@@ -32,8 +32,8 @@ platform's SIGPIPE behavior or handles a failed write.
 
 Facade Framework supplies copyable agent references such as `a5@laptop` and message IDs such as `m42@laptop`.
 An unqualified `list` queries reachable machines on demand and leaves sleeping machines idle. `list --machine`
-waits for the named machine and can wake it. `resume` shows ended agents with resumable sessions and lists
-independent CLI sessions from the current folder. A named `resume --machine` lists managed agents on that
+waits for the named machine and can wake it. `resume` wakes the machines it can reach, shows ended agents with
+resumable sessions and lists independent CLI sessions from the current folder. A named `resume --machine` lists managed agents on that
 machine and provides references that include its selector. `list --local` and `resume --local` stay on this
 machine and open zero SSH connections even if they start the local daemon.
 Both tables show the latest native session name or the existing session preview in `SESSION`. A missing session name
@@ -74,9 +74,11 @@ by Facade Framework. Persistent Agent, machine and message records belong to Fac
 `daemon_client.rs` opens the socket for the selected `FACADE_HOME`. If the command and a live daemon use spellings
 with the same path components, including redundant separators, Shell can use the daemon's original socket after
 verifying the selected home's daemon lock. For an ordinary command, it starts a keeper when neither service is
-running. The keeper starts the daemon. Local `status` probes without starting or upgrading
-services. When they sleep, local status and start help use the committed machine name through the daemon's offline
-reader. Agent status uses the normal connection and Facade Framework routes that query. The caller can cancel an
+running. The keeper starts the daemon. `status` starts the services like an ordinary command and asks the
+daemon to wake each saved machine; it lists CLIs for each machine that answered and the reason for each that did
+not. When the services sleep, start help uses the committed machine name through the daemon's offline reader.
+When a name or number alone matches nothing, the error adds `unsearched_machines`'s sentence for the sleeping
+and unreachable machines in its `machines` detail. Agent status uses the normal connection and Facade Framework routes that query. The caller can cancel an
 Attach reconnect while the socket opens or while Facade Framework answers hello.
 
 The Terminal client offers its supported daemon API versions in `hello` and uses the selected version for
@@ -248,7 +250,10 @@ second add for the same machine ID can update its credentials. Explicit `add --b
 saves a return connection using the source address seen by the remote SSH service. It rolls back authorization
 and host trust added for a return that fails, keeping the confirmed forward connection. A temporary `connect`
 carries traffic in both directions for as long as the foreground command stays open. It also works where only
-one side can initiate SSH.
+one side can initiate SSH. The first `add` or `connect` warns that, while connected, the other machine and any
+machine with a route from it can control agents here, even with YOLO off. An `add` without `--bidirectional`
+adds that the other machine's agents can reach this one only while a connection is open, with the
+`machine connect` command for this target. A relative `--home` is refused before SSH runs.
 
 `remove` deletes the local saved connection and revokes Facade Framework-marked local authorization for the other machine
 with zero SSH. `remove --bidirectional` first uses the saved SSH login to confirm the remote machine ID and

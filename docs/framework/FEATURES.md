@@ -103,7 +103,8 @@ In a Facade-managed OMP run, MCP servers run inside the OMP process and are mana
   Their helpers keep running. Use `--local`, `--machine <MACHINE>` or `--all` to stop running managed agents in one
   scope. Scope stops skip Guests and probe remote machines without waking them. A partial failure returns 1 after
   stopping the other targets. It waits up to 30 seconds for an exit after requesting a stop.
-- `facade resume` lists resumable agents on reachable machines and CLI sessions in the current directory. `--local`
+- `facade resume` lists resumable agents on reachable machines and CLI sessions in the current directory. It wakes
+  each machine it can reach and names the ones it could not. `--local`
   lists this machine's candidates with zero SSH. `--machine <MACHINE>` lists the named machine's resumable managed
   agents. The `SESSION` column uses the same native name or preview as `list`. The state is `Ended` for a managed
   agent whose run ended, however it ended, or `Saved` for a session from the CLI's history. Copy a reference from
@@ -126,7 +127,8 @@ In a Facade-managed OMP run, MCP servers run inside the OMP process and are mana
 Agent numbers are local to a Facade home. Commands accept a reference such as `a3@devbox`, an ID such as `a3`, or a
 name. For duplicate names, an eligible running agent takes priority over stopped records. Multiple eligible matches
 show copyable references. Use the machine name or ID from `facade machine list` to target a specific machine and
-wake it when needed.
+wake it when needed. A name or ID alone searches awake machines only; when nothing matches, the error names the
+sleeping machines it skipped, suggesting `<AGENT>@<MACHINE>` or `facade resume`, and each unreachable one with the reason.
 
 ## Terminals
 
@@ -197,7 +199,7 @@ Facade Framework withdraws undelivered messages at their deadline and retains me
 
 | MCP tool | What it does |
 | --- | --- |
-| `list_agents` | Lists running agents, connected Guests and available CLI names for machines within reach |
+| `list_agents` | Lists running agents, connected Guests and available CLI names for machines within reach, waking sleeping ones |
 | `start_agent` | Starts a CLI with machine, folder, worktree, model, effort and first prompt options |
 | `stop_agent` | Stops one managed agent while its helpers keep running |
 | `send_message` | Saves one message and returns its full address |
@@ -268,11 +270,16 @@ Shell and VS Code launches. See the [product description](../PRODUCT.md) and
 - `facade machine add [--home <PATH>] [--bidirectional] <SSH_ARGS>...` connects and saves the verified SSH
   arguments. Facade Framework options come before SSH arguments. If a password login is required, the command installs
   and verifies a dedicated Facade Framework SSH key for reconnects. `--bidirectional` also authorizes, verifies and saves
-  a return connection when the remote machine can reach the source address on SSH port 22.
+  a return connection when the remote machine can reach the source address on SSH port 22. The first connection
+  warns that, while connected, the other machine and any machine with a route from it can control agents here and
+  start new ones, even with YOLO off. Without `--bidirectional`, Add says that the other machine's agents can reach
+  this one only while a connection is open, and gives the `machine connect` command that keeps one open.
 - `facade machine connect [--home <PATH>] <SSH_ARGS>...` opens a two-way connection while the foreground command
   runs. SSH prompts appear in the command's terminal.
 - Saved connections are opened on demand. A saved machine without running work can sleep. Explicit operations
   such as a named agent start can wake it through a saved route, including any needed intermediate machines.
+  `facade status`, `facade resume` and MCP `list_agents` wake every machine they can reach at once and wait for
+  the answers. They start the build a directly saved machine has and never install or upgrade it.
 - SSH selects the program from the requested remote home. An explicit connection to a missing or lower-ranked
   installation installs the exact local build for the remote platform. An equally ranked installation proceeds
   to the daemon API handshake. A higher remote build requires a local upgrade. Passive probes use
@@ -317,9 +324,9 @@ See [Machine sessions](../../framework/protocol/DAEMON.md#machine-sessions).
   checks pass, keeping agents running.
 - `facade status` reports, in four parts, the state (versions and active agent count), the local home, settings
   file and daemon and keeper process IDs, the Guest MCP launcher, and last the CLIs each machine can start: this
-  machine first, for the current directory, then each connected machine. A CLI is listed where it is installed and
-  its machine's `facade.json` does not turn it off. When the local Facade Framework is sleeping, status says so without
-  starting it and lists this machine alone. `facade start --help` points there.
+  machine first, for the current directory, then each saved or connected machine. A CLI is listed where it is
+  installed and its machine's `facade.json` does not turn it off. Status starts the local Facade Framework when it is
+  sleeping and wakes each machine it can reach; a machine it cannot reach shows why. `facade start --help` points there.
 - The logs are `framework/logs/daemon.log` and `framework/logs/keeper.log` inside the home. Each service keeps 30 days. VS Code
   can read recent daemon log lines for diagnostics.
 - `facade` shows the command groups. `facade <COMMAND> --help` shows examples, arguments and options.

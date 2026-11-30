@@ -515,6 +515,12 @@ pub fn parse_remote_platform(line: &[u8]) -> Option<RemoteLoginShell> {
     is_windows_absolute_path(pshome).then_some(RemoteLoginShell::PowerShell)
 }
 
+/// Whether `home` is an absolute path on a Unix or a Windows machine. The other machine's shell
+/// expands nothing in it, such as `~`.
+pub fn is_absolute_remote_home(home: &str) -> bool {
+    home.starts_with('/') || is_windows_absolute_path(home.as_bytes())
+}
+
 fn is_windows_absolute_path(path: &[u8]) -> bool {
     if path.contains(&b'>') || path.iter().any(u8::is_ascii_control) {
         return false;

@@ -73,7 +73,7 @@ impl Daemon {
                 {
                     return Err(error);
                 }
-                found
+                found.map_err(|error| name_unsearched(error, &input, &machines))
             }
             AgentAddress::Qualified {
                 agent,
@@ -145,7 +145,7 @@ impl Daemon {
         self: &Arc<Self>,
         caller: &Caller,
     ) -> Result<QueriedAgents, ErrorBody> {
-        let rows = self.probe_machine_queries(None, caller).await?;
+        let rows = self.probe_machine_queries(None, caller, false).await?;
         self.read_agent_records(caller, rows, false, false).await
     }
 
@@ -179,11 +179,12 @@ impl Daemon {
             .await
     }
 
-    /// A scope query can wait for saved routes, with no waking call at any hop.
+    /// A scope query can wait for saved routes. Only `wake` wakes the sleeping ones.
     pub(crate) async fn query_scoped_agents(
         self: &Arc<Self>,
         caller: &Caller,
         scope: wire::Scope,
+        wake: bool,
     ) -> Result<QueriedAgents, ErrorBody> {
         let machine = match scope {
             wire::Scope::Reachable => None,
@@ -196,16 +197,18 @@ impl Daemon {
                 .await;
         }
         let rows = self
-            .probe_machine_queries(machine.as_deref(), caller)
+            .probe_machine_queries(machine.as_deref(), caller, wake)
             .await?;
         self.read_agent_records(caller, rows, true, false).await
     }
 
-    /// Establishes the reachable routes without waking a machine and records each probe's result.
+    /// Establishes the reachable routes and records each attempt's result. With `wake`, each
+    /// sleeping machine starts the Facade Framework it has, which is never installed or updated.
     pub(crate) async fn probe_machine_queries(
         &self,
         machine: Option<&str>,
         caller: &Caller,
+        wake: bool,
     ) -> Result<Vec<MachineQueryResult>, ErrorBody> {
         let candidates =
             machine.map_or_else(|| self.network.query_machines(), |id| vec![id.to_owned()]);
@@ -214,10 +217,12 @@ impl Daemon {
             let network = self.network.clone();
             let caller = caller.clone();
             jobs.spawn(async move {
-                let result = network
-                    .probe_route(&id, &caller)
-                    .await
-                    .map_err(api::received_error);
+                let result = if wake {
+                    network.wake_installed_route(&id, &caller).await
+                } else {
+                    network.probe_route(&id, &caller).await
+                };
+                let result = result.map_err(api::received_error);
                 (id, result)
             });
         }
@@ -440,8 +445,11 @@ impl Daemon {
         if let wire::Scope::Machine { machine } = scope {
             return self.list_active_agents(caller, Some(&machine)).await;
         }
+        // A model's list_agents also shows what each machine can start, which needs the machine
+        // awake. A person's or an editor's list shows running agents, and sleeping machines have none.
+        let wake = matches!(caller, Caller::Agent { .. }) && scope == wire::Scope::Reachable;
         Ok(agent_list_result(
-            self.query_scoped_agents(caller, scope).await?,
+            self.query_scoped_agents(caller, scope, wake).await?,
         ))
     }
 
@@ -686,6 +694,52 @@ fn observe_probe_failure(row: &mut MachineQueryResult, error: &ErrorBody) {
     });
 }
 
+/// A lookup by name or number alone does not wake machines. When it finds nothing, it names the
+/// machines it did not search, sleeping or unreachable, in `machines` and in its message.
+fn name_unsearched(
+    mut error: ErrorBody,
+    input: &str,
+    machines: &[MachineQueryResult],
+) -> ErrorBody {
+    if error.data.reason != Reason::NotFound {
+        return error;
+    }
+    let skipped: Vec<_> = machines
+        .iter()
+        .filter(|machine| unsearched(machine).is_some())
+        .collect();
+    let sleeping: Vec<_> = skipped
+        .iter()
+        .filter(|machine| machine.state == MachineState::Sleeping)
+        .map(|machine| machine.name.as_str())
+        .collect();
+    let unreachable: Vec<_> = skipped
+        .iter()
+        .filter_map(|machine| Some((machine.name.as_str(), unsearched(machine)??)))
+        .collect();
+    if let Some(sentence) = crate::unsearched_machines(input, &sleeping, &unreachable) {
+        error.message = format!("{}. {sentence}", error.message);
+        error.data.machines = skipped.into_iter().cloned().collect();
+    }
+    error
+}
+
+/// `Some(None)` for a sleeping machine, `Some(reason)` for one that could not be reached, and `None`
+/// for a machine that was searched.
+fn unsearched(machine: &MachineQueryResult) -> Option<Option<&str>> {
+    match machine.state {
+        MachineState::Online => None,
+        MachineState::Sleeping => Some(None),
+        _ => Some(Some(
+            machine
+                .error
+                .as_deref()
+                .or(machine.ssh_error.as_deref())
+                .unwrap_or("it could not be reached"),
+        )),
+    }
+}
+
 fn unanswered_lookup(machines: &[MachineQueryResult]) -> Option<ErrorBody> {
     let unanswered: Vec<_> = machines
         .iter()
@@ -824,5 +878,68 @@ mod tests {
                 Some(facade_base::time::iso_time(received_at))
             );
         }
+    }
+
+    #[test]
+    fn a_name_not_found_names_the_sleeping_machines_it_skipped() {
+        let row = |name: &str, state| MachineQueryResult {
+            machine_id: format!("{name}-id"),
+            short_id: name.into(),
+            name: name.into(),
+            selector: name.into(),
+            build: None,
+            state,
+            status: MachineQueryStatus::Unavailable,
+            last_seen: None,
+            ssh_error: None,
+            error: None,
+        };
+        let not_found = || ErrorBody::new(Reason::NotFound, "no agent \"Later\" was found");
+        let awake = [row("devbox", MachineState::Online)];
+        let error = name_unsearched(not_found(), "Later", &awake);
+        assert_eq!(error.message, "no agent \"Later\" was found");
+        assert!(error.data.machines.is_empty());
+
+        let one = [
+            row("devbox", MachineState::Online),
+            row("ssh-us", MachineState::Sleeping),
+        ];
+        let error = name_unsearched(not_found(), "Later", &one);
+        assert_eq!(
+            error.message,
+            "no agent \"Later\" was found. ssh-us is sleeping and was not searched; use \
+             Later@ssh-us, or run 'facade resume' to list the agents you can resume there"
+        );
+        assert_eq!(error.data.machines.len(), 1);
+
+        let three = [
+            row("ssh-us", MachineState::Sleeping),
+            row("ssh-eu", MachineState::Sleeping),
+            row("ssh-asia", MachineState::Sleeping),
+        ];
+        let error = name_unsearched(not_found(), "Later", &three);
+        assert!(
+            error.message.ends_with(
+                "ssh-us, ssh-eu and ssh-asia are sleeping and were not searched; use an address \
+                 such as Later@ssh-us, or run 'facade resume' to list the agents you can resume \
+                 there"
+            ),
+            "{}",
+            error.message
+        );
+
+        let mut relayed = row("ssh-us", MachineState::Unreachable);
+        relayed.error = Some("Could not reach laptop: it is not connected.".into());
+        let error = name_unsearched(not_found(), "us-pi", &[relayed]);
+        assert_eq!(
+            error.message,
+            "no agent \"Later\" was found. ssh-us could not be searched: Could not reach \
+             laptop: it is not connected"
+        );
+        assert_eq!(error.data.machines.len(), 1);
+
+        let refused = ErrorBody::new(Reason::Refused, "that agent is outside your creation tree");
+        let error = name_unsearched(refused, "Later", &one);
+        assert_eq!(error.message, "that agent is outside your creation tree");
     }
 }

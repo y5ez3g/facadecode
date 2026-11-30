@@ -116,7 +116,7 @@ impl Network {
             )));
             return;
         };
-        if attempt == RouteAttempt::Wake
+        if attempt != RouteAttempt::Passive
             && !saved.connecting
             && let Some(failure) = &saved.failure
             && failure.interaction.is_some()
@@ -126,7 +126,7 @@ impl Network {
         }
         match attempt {
             RouteAttempt::Passive => saved.passive_waiters.push(waiter),
-            RouteAttempt::Wake => saved.wake_waiters.push(waiter),
+            _ => saved.wake_waiters.push((attempt, waiter)),
         }
         if !saved.connecting {
             self.start_attempt(saved, attempt);
@@ -162,7 +162,8 @@ impl Network {
             return false;
         };
         saved.stop.send_replace(true);
-        for waiter in saved.passive_waiters.into_iter().chain(saved.wake_waiters) {
+        let wake_waiters = saved.wake_waiters.into_iter().map(|(_, waiter)| waiter);
+        for waiter in saved.passive_waiters.into_iter().chain(wake_waiters) {
             let _ = waiter.send(Err(wire::error(
                 "cancelled",
                 "The saved connection was removed.",
@@ -183,12 +184,21 @@ impl Network {
     ) -> Result<(), FailedAttempt> {
         let config = &ssh.config;
         let local = self.local_hello();
-        let wake = attempt == RouteAttempt::Wake;
+        let wake = attempt != RouteAttempt::Passive;
+        // Only an explicit wake on a saved route can install on its peer.
+        let may_install = attempt == RouteAttempt::Wake;
         let Pipes {
             read,
             mut write,
             process,
-        } = Pipes::open(ssh, &local.build, wake, self.0.control_dir.as_deref()).await?;
+        } = Pipes::open(
+            ssh,
+            &local.build,
+            wake,
+            may_install,
+            self.0.control_dir.as_deref(),
+        )
+        .await?;
         let mut read = Reader::new(read);
         let mut introduced = false;
         let handshaken = async {
@@ -285,10 +295,13 @@ impl Network {
         for waiter in saved.passive_waiters.drain(..) {
             let _ = waiter.send(Err(error.clone()));
         }
-        if attempt == RouteAttempt::Wake || failure.interaction.is_some() {
-            for waiter in saved.wake_waiters.drain(..) {
-                let _ = waiter.send(Err(error.clone()));
-            }
+        // A waiter that asked no more than the failed attempt has its answer.
+        let interaction = failure.interaction.is_some();
+        for (_, waiter) in saved
+            .wake_waiters
+            .extract_if(.., |(wanted, _)| interaction || *wanted <= attempt)
+        {
+            let _ = waiter.send(Err(error.clone()));
         }
         if !failure.sleeping {
             let _ = self.0.events.send(Event::ConnectionFailed {
@@ -297,9 +310,9 @@ impl Network {
             });
         }
         saved.failure = Some(failure);
-        saved.wake_waiters.retain(|waiter| !waiter.is_closed());
-        if !saved.wake_waiters.is_empty() {
-            self.start_attempt(saved, RouteAttempt::Wake);
+        saved.wake_waiters.retain(|(_, waiter)| !waiter.is_closed());
+        if let Some(retry) = saved.wake_waiters.iter().map(|(wanted, _)| *wanted).max() {
+            self.start_attempt(saved, retry);
         }
         state.publish(&self.0.events, None);
     }
@@ -317,7 +330,7 @@ impl Saved {
         for waiter in self
             .passive_waiters
             .drain(..)
-            .chain(self.wake_waiters.drain(..))
+            .chain(self.wake_waiters.drain(..).map(|(_, waiter)| waiter))
         {
             let _ = waiter.send(Ok(remote.clone()));
         }

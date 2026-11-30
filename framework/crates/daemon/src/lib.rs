@@ -418,13 +418,35 @@ impl LifecycleActivity for Daemon {
     }
 }
 
-/// The CLIs a start can run in `folder` with `environment`, read while the daemon is sleeping, or
-/// why the settings keep them from being known.
-pub fn offline_clis(
-    environment: std::collections::BTreeMap<String, String>,
-    folder: &str,
-) -> Result<Vec<String>, String> {
-    command_line::available(&Ok(environment), folder)
+/// What a lookup of `input` alone says about the machines it did not search, if any: the sleeping
+/// ones it left asleep and the ones it could not reach, each with its reason.
+pub fn unsearched_machines(
+    input: &str,
+    sleeping: &[&str],
+    unreachable: &[(&str, &str)],
+) -> Option<String> {
+    let mut parts = Vec::new();
+    let skipped = match sleeping {
+        [] => None,
+        [machine] => Some(format!(
+            "{machine} is sleeping and was not searched; use {input}@{machine}"
+        )),
+        [first, .., last] => Some(format!(
+            "{} and {last} are sleeping and were not searched; use an address such as \
+             {input}@{first}",
+            sleeping[..sleeping.len() - 1].join(", ")
+        )),
+    };
+    if let Some(skipped) = skipped {
+        parts.push(format!(
+            "{skipped}, or run 'facade resume' to list the agents you can resume there"
+        ));
+    }
+    for (machine, reason) in unreachable {
+        let reason = reason.trim_end_matches('.');
+        parts.push(format!("{machine} could not be searched: {reason}"));
+    }
+    (!parts.is_empty()).then(|| parts.join(". "))
 }
 
 /// Reads the committed name of the local machine while its daemon is sleeping.

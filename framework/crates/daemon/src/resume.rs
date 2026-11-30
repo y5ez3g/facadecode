@@ -225,7 +225,10 @@ impl Daemon {
         }
 
         let rows = if reachable {
-            self.probe_machine_queries(None, caller).await?
+            // A person's `facade resume` wakes each machine to find its saved sessions. An editor's
+            // list keeps to the machines that are awake.
+            let wake = matches!(caller, Caller::Terminal { .. });
+            self.probe_machine_queries(None, caller, wake).await?
         } else {
             self.public_machines()?
                 .into_iter()

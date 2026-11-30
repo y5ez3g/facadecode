@@ -633,7 +633,7 @@ impl Daemon {
                     mut agents,
                     machines,
                     ..
-                } = self.query_scoped_agents(caller, scope).await?;
+                } = self.query_scoped_agents(caller, scope, false).await?;
                 agents.sort_by(|a, b| {
                     b.info
                         .started_at
@@ -1571,14 +1571,31 @@ impl Daemon {
             daemon_pid: std::process::id(),
             keeper_pid: self.runs.keeper_info().map(|keeper| keeper.pid),
             agent_count: self.active_count() as u64,
-            machines: self
-                .public_machines()?
-                .into_iter()
-                .filter(|machine| machine.state == wire::MachineState::Online)
-                .map(|machine| {
-                    api::machine_query(machine_query_result(machine, MachineQueryStatus::Answered))
-                })
-                .collect(),
+            machines: if !forwarded && matches!(caller, Caller::Terminal { .. }) {
+                // A person's `facade status` wakes each machine to list what it can start, and
+                // names the ones that could not be reached.
+                self.probe_machine_queries(None, caller, true)
+                    .await?
+                    .into_iter()
+                    .map(|mut machine| {
+                        if machine.state == facade_base::model::machine::MachineState::Online {
+                            machine.status = MachineQueryStatus::Answered;
+                        }
+                        api::machine_query(machine)
+                    })
+                    .collect()
+            } else {
+                self.public_machines()?
+                    .into_iter()
+                    .filter(|machine| machine.state == wire::MachineState::Online)
+                    .map(|machine| {
+                        api::machine_query(machine_query_result(
+                            machine,
+                            MachineQueryStatus::Answered,
+                        ))
+                    })
+                    .collect()
+            },
         }))
     }
 
