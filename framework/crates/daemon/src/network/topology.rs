@@ -153,17 +153,26 @@ impl Topology {
 
     /// A reconnect can finish while an earlier SSH process still holds its local pipe open.
     /// The machine table can merge multiple links, so each earlier copy has to answer on its
-    /// own stream before it can supply a route again.
-    pub(super) fn equivalent_foreground_links(&self, link: &Link) -> Vec<SessionId> {
-        let Some(transport) = link.foreground_ssh() else {
-            return Vec::new();
-        };
+    /// own stream before it can supply a route again. A foreground SSH link copies the earlier
+    /// links over its transport. An incoming session copies the earlier incoming sessions from
+    /// the same boot of that machine, whose streams can die without closing on this side.
+    pub(super) fn equivalent_earlier_links(&self, link: &Link) -> Vec<SessionId> {
+        if let Some(transport) = link.foreground_ssh() {
+            return self.earlier_links(link, |old| old.foreground_ssh() == Some(transport));
+        }
+        if matches!(link.origin, Origin::Incoming) {
+            return self.earlier_links(link, |old| matches!(old.origin, Origin::Incoming));
+        }
+        Vec::new()
+    }
+
+    fn earlier_links(&self, link: &Link, equivalent: impl Fn(&Link) -> bool) -> Vec<SessionId> {
         self.links
             .iter()
             .filter(|(_, old)| {
                 old.remote.machine_id == link.remote.machine_id
                     && old.remote.boot_id == link.remote.boot_id
-                    && old.foreground_ssh() == Some(transport)
+                    && equivalent(old)
             })
             .map(|(&id, _)| id)
             .collect()

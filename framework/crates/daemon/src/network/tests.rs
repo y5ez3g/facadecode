@@ -100,6 +100,31 @@ async fn reconnect_does_not_route_to_a_disconnected_stream() {
 }
 
 #[tokio::test]
+async fn a_new_incoming_session_routes_ahead_of_an_earlier_silent_one() {
+    let (local, _) = machine("local", 1);
+    let (remote, _) = machine("remote", 2);
+    // The earlier session stops answering without closing, as after a network cut that also
+    // dropped the peer's goodbye.
+    let (earlier, _silent_stream) = activate(&local, &remote, Origin::Incoming);
+    assert!(Arc::ptr_eq(
+        &direct(&local, &remote).unwrap(),
+        &earlier.peer
+    ));
+
+    let (replacement, _stream) = activate(&local, &remote, Origin::Incoming);
+    let current = direct(&local, &remote).unwrap();
+    assert!(
+        Arc::ptr_eq(&current, &replacement.peer),
+        "the route should use the session that just opened"
+    );
+    drop(replacement);
+    assert!(
+        direct(&local, &remote).is_none(),
+        "the silent session stays out of the routes until it answers"
+    );
+}
+
+#[tokio::test]
 async fn a_parallel_foreground_link_remains_a_fallback_after_its_reply() {
     let (local, mut events) = machine("local", 1);
     let (remote, _) = machine("remote", 2);

@@ -788,9 +788,8 @@ impl Registered {
         } else if let Some(saved) = state.saved.get_mut(&link.remote.machine_id) {
             saved.seen(&link.remote);
         }
-        for id in state.equivalent_foreground_links(&link) {
-            self.network
-                .recheck_foreground_link(&mut state, id, self.id);
+        for id in state.equivalent_earlier_links(&link) {
+            self.network.recheck_earlier_link(&mut state, id, self.id);
         }
         state.clear_sleeping(&link.remote.machine_id);
         let events = &self.network.0.events;

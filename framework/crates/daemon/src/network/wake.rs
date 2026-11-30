@@ -50,7 +50,7 @@ impl Network {
     /// The replacement can route immediately. Only a response on the earlier stream can put
     /// that stream back in the route table. The earlier session owns the check until it answers,
     /// closes, or is checked again on a subsequent reconnect.
-    pub(super) fn recheck_foreground_link(
+    pub(super) fn recheck_earlier_link(
         &self,
         state: &mut Topology,
         id: SessionId,
@@ -59,7 +59,7 @@ impl Network {
         let caller = Caller::Terminal {
             machine_id: state.local.machine_id.clone(),
         };
-        let link = state.links.get_mut(&id).expect("earlier foreground link");
+        let link = state.links.get_mut(&id).expect("earlier link");
         let machine = MachineIdentity {
             machine_id: link.remote.machine_id.clone(),
             name: link.remote.name.clone(),
