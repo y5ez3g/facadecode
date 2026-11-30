@@ -6,7 +6,9 @@ use std::path::Path;
 use std::time::{Instant, SystemTime};
 
 use facade_base::address::default_machine_name;
-use facade_base::address::selector::{exact_machine_selector, parse_machine_selector};
+use facade_base::address::selector::{
+    display_machine_selector, exact_machine_selector, parse_machine_selector,
+};
 use facade_base::api_v1::daemon::{
     AgentCreator, AgentInfo, AgentInspect, AgentKind, AgentList, AgentListArgs, AgentListEntry,
     AgentRename, AgentResume, AgentResumeList, AgentScreen, AgentSend, AgentStart, AgentState,
@@ -451,6 +453,25 @@ impl TypeAction {
     }
 }
 
+/// The machine part of an address on `machine_id`, written as the service writes it: its name
+/// where the name is unique, else its ID.
+fn machine_address_part(client: &mut DaemonClient, machine_id: &str) -> Option<String> {
+    let visible: Vec<_> = client
+        .call::<MachineList>(NoArgs {})
+        .ok()?
+        .machines
+        .into_iter()
+        .map(|machine| MachineIdentity {
+            machine_id: machine.machine_id,
+            name: machine.name,
+        })
+        .collect();
+    let machine = visible
+        .iter()
+        .find(|machine| machine.machine_id == machine_id)?;
+    display_machine_selector(machine, &visible).ok()
+}
+
 pub(crate) fn send(
     client: &mut DaemonClient,
     to: String,
@@ -506,7 +527,15 @@ pub(crate) fn send(
             );
         }
     }
-    .map_err(|error| errors::send_failed(wait_for, &to, timeout, error))?;
+    .map_err(|error| {
+        errors::send_failed(
+            wait_for,
+            &to,
+            timeout,
+            |machine_id| machine_address_part(client, machine_id),
+            error,
+        )
+    })?;
     match wait_for {
         SendWait::Inbox => {
             let recipient = result.recipient.as_ref().map_or_else(

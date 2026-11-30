@@ -785,10 +785,12 @@ fn resume_tip(address: &str, resumable: bool) -> String {
     }
 }
 
+/// `machine_part` gives the address form of a machine ID, as the service writes it.
 pub(crate) fn send_failed(
     wait_for: SendWait,
     input: &str,
     timeout: u16,
+    machine_part: impl FnOnce(&str) -> Option<String>,
     error: anyhow::Error,
 ) -> anyhow::Error {
     let body = service_error(&error);
@@ -809,17 +811,9 @@ pub(crate) fn send_failed(
                     Some(DeliveredVia::TypedIntoInput | DeliveredVia::ReadByRecipient)
                 ))
         {
-            // The service writes the address with the machine's name; the reference has only its ID.
-            let id = body
-                .message
-                .split_once("reply to ")
-                .and_then(|(_, rest)| rest.split(' ').next())
-                .map(|id| id.strip_suffix('.').unwrap_or(id))
-                .filter(|id| id.starts_with(&format!("{}@", original.message_id)))
-                .map_or_else(
-                    || format_message_address(&original.message_id, &original.machine_id),
-                    str::to_owned,
-                );
+            let machine =
+                machine_part(&original.machine_id).unwrap_or_else(|| original.machine_id.clone());
+            let id = format_message_address(&original.message_id, &machine);
             let message = if reason == "reply_timeout" {
                 format!("No reply to {id} within {timeout} seconds. The message was delivered.")
             } else {
