@@ -1,5 +1,6 @@
 //! A probe of an input whose first row may be a hint or a draft: a space typed where the input
-//! starts, the input read once drawn still, then Backspace and the input read again.
+//! starts, the input read once drawn still, then Backspace and the input read again. A space
+//! that shows only after its echo budget is still taken back.
 
 use std::time::Duration;
 
@@ -48,6 +49,9 @@ pub(super) enum Next {
     Backspace,
     /// It found what the row was, and presses nothing more.
     Done(ProbeVerdict),
+    /// Its space did not show by the echo deadline. It presses nothing more unless the space
+    /// shows later at the original position.
+    Unechoed,
 }
 
 impl Probe {
@@ -124,6 +128,23 @@ impl Probe {
 
     pub(super) fn erasing(&self) -> bool {
         self.pressed == Pressed::Backspace
+    }
+
+    /// Resumes an unechoed probe once `reading`, a complete frame, shows its space at the original
+    /// position. The probe then takes the space back as if it had shown in time.
+    pub(super) fn echoed_late(&mut self, now: Instant, reading: &BoxReading) -> bool {
+        let shown = reading.info.state != InputState::Interaction
+            && !reading.is_unread()
+            && space_taken(&self.before, reading);
+        if shown {
+            self.since = now;
+            self.echo_deadline = now + PROBE_STILL;
+            self.space_seen = true;
+            self.follows_startup_redraws = false;
+            self.last = None;
+            self.frame = Some(reading.clone());
+        }
+        shown
     }
 
     /// The space still belongs at the input that prompted the probe.
@@ -211,6 +232,7 @@ impl Probe {
             return Next::Done(verdict);
         }
         if now >= deadline {
+            let unechoed = self.pressed == Pressed::Space && !self.space_seen;
             let pending = match self.pressed {
                 Pressed::Space => "the probe space did not show at its input position",
                 Pressed::Backspace => "the probe backspace did not visibly restore the input",
@@ -222,7 +244,10 @@ impl Probe {
                 "info",
                 &format!("{pending}; before {before}; after {after}"),
             );
-            return Next::Done(ProbeVerdict::Other);
+            return match unechoed {
+                true => Next::Unechoed,
+                false => Next::Done(ProbeVerdict::Other),
+            };
         }
         if empty_after_space && now < due && self.last.is_some() {
             return Next::Wait(due.min(deadline));

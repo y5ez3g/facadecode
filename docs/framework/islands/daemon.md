@@ -477,7 +477,8 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
 
 - **Owns.** The calls and messages waiting, the paste in the input until the input holds none of it,
   where its bytes are in the terminal, its pauses, and what it submitted. It also owns the probe
-  under way and the findings for the rows probed in this run (`probed`).
+  under way, the last probe whose space has not shown (`unechoed`), and the findings for the rows
+  probed in this run (`probed`).
 - The actor allows unstyled hint probes for automatic delivery to a freshly launched input. Up,
   Down and a final Enter sent through Attach or a named key call to a recognized startup menu before
   the input box appears keep the probe available. A complete ordinary box drawn over that menu
@@ -574,7 +575,10 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     up to two seconds for that key's redraw. Two matching complete readings can establish whether
     the original row was a hint or a draft. The probe settles when the input is restored or the
     key's echo budget expires, releasing the person's queued input. Backspace requires evidence of
-    the space while the probe is active.
+    the space while the probe is active. A Space that shows only after its budget, as a CLI busy
+    with startup hooks draws it, resumes the probe when a complete frame shows it at the original
+    position: Backspace goes and the row gets its verdict. A Space that never shows gets no key,
+    and the row is not probed again that run.
   - An open synchronized update cannot authorize a write. A resize clears pending approval so an
     unissued key uses the new box. An unissued Space that loses its box is withdrawn, and the row
     can still be probed when the ordinary box returns. Backspace needs a complete frame drawn after
