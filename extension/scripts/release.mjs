@@ -348,6 +348,8 @@ async function releaseRun(tag, inputDir, work, packageAttempt = process.env.GITH
 	const release = taggedRelease(tag);
 	const { product, version, standalone, revision, tree, declaredFramework, frameworkVersion } = release;
 	assert.ok(frameworkVersion, `${tag} uses the historical archive catalog`);
+	// The VSIX carries the tagged changelog, so it needs this version's section.
+	if (product === 'extension') releaseNotes(releaseSource(revision, 'extension/CHANGELOG.md').toString(), version);
 	const source = { revision, tree, run: process.env.GITHUB_RUN_ID, attempt: packageAttempt };
 	const build = taggedBuild(release);
 	const packages = verifyNativePackages(inputDir, version, source, { product, frameworkVersion: declaredFramework, requireSigning: true });
@@ -365,7 +367,6 @@ async function releaseRun(tag, inputDir, work, packageAttempt = process.env.GITH
 	const recordBytes = JSON.stringify(candidate, null, 2) + '\n';
 	fs.writeFileSync(record, recordBytes);
 	assets.push({ file: candidateFile, path: record, sha256: sha256(recordBytes) });
-	// The owner writes the notes on GitHub before publishing.
 	publishGithubRelease({ releaseSpec: release, assets, latest: false, prerelease: true, work });
 }
 

@@ -396,7 +396,7 @@ addressable at `/releases/<version>/<asset>`. Both modes compare every mirrored 
 GitHub Release. Mirroring leaves the public installer aliases on the selected stable Framework build.
 
 The owner writes the notes on the Pre-release. `publish` first runs `check-notes` and stops, before anything is
-uploaded, while the notes are empty. No release step writes or changes the notes.
+uploaded, while the notes are empty. Neither prepare nor publish writes or changes the notes.
 
 After candidate acceptance, an owner-approved `publish` mirrors again and uses the verified `SHA256SUMS` digest for
 promotion. The Extension publishes the window component first, then the platform VSIXs to VS Code Marketplace and

@@ -383,7 +383,7 @@ test('the candidate verifier requires every native target and the tested bytes f
 	assert.throws(() => verifyNativePackages(directory, version, source), /wrong version/);
 });
 
-function disposableRelease(t, { legacy = false, split = false, product = 'extension', companion = '0.0.1', cargoVersion } = {}) {
+function disposableRelease(t, { legacy = false, split = false, product = 'extension', companion = '0.0.1', cargoVersion, changelog } = {}) {
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'facade-release-rehearsal-'));
 	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
 	const gitDir = path.join(directory, 'git');
@@ -423,6 +423,7 @@ function disposableRelease(t, { legacy = false, split = false, product = 'extens
 	else delete manifest.facadeFrameworkVersion;
 	record('extension/package.json', JSON.stringify(manifest));
 	record('framework/Cargo.toml', withWorkspaceVersion(git('show', 'HEAD:framework/Cargo.toml'), cargoVersion ?? frameworkVersion));
+	if (changelog !== undefined) record('extension/CHANGELOG.md', changelog);
 	const tree = pinned(['write-tree']);
 	const revision = pinned(['commit-tree', tree, '-m', 'Disposable release source']);
 	pinned(['update-ref', 'refs/tags/' + tag, revision]);
@@ -761,8 +762,20 @@ test('read-only release replay refuses missing or conflicting native artifacts a
 });
 
 test('a Pre-release starts without notes, and publishing needs the owner\'s notes and keeps them', t => {
+	// The plan job checks the notes, and every publishing job runs only after plan succeeds.
 	const workflow = fs.readFileSync(path.join(import.meta.dirname, '../../.github/workflows/extension-release.yml'), 'utf8');
-	assert.match(workflow, /if \[\[ "\$MODE" == publish \]\]; then\n\s+node extension\/scripts\/release\.mjs check-notes --tag "\$TAG"/);
+	const jobs = Object.fromEntries(workflow.split(/^jobs:$/m)[1].split(/^  (?=[a-z]+:$)/m).filter(Boolean)
+		.map(block => [block.slice(0, block.indexOf(':')), block]));
+	assert.match(jobs.plan, /if \[\[ "\$MODE" == publish \]\]; then\n\s+node extension\/scripts\/release\.mjs check-notes --tag "\$TAG"/);
+	for (const [name, block] of Object.entries(jobs)) {
+		if (name !== 'plan') assert.doesNotMatch(block, /check-notes/, `${name} checks the notes`);
+	}
+	assert.match(jobs.mirror, /^    needs: plan$/m);
+	assert.doesNotMatch(jobs.mirror, /always\(\)|cancelled\(\)/);
+	for (const name of ['stores', 'promote']) {
+		assert.match(jobs[name], /^    needs: \[plan, mirror[\],]/m, `${name} needs plan and mirror`);
+		assert.match(jobs[name], /needs\.mirror\.result == 'success'/, `${name} runs only after mirror`);
+	}
 	for (const product of ['framework', 'extension']) {
 		const fixture = disposableRelease(t, { split: true, product });
 		checkExit(fixture.prepare(), 0);
@@ -784,6 +797,13 @@ test('a Pre-release starts without notes, and publishing needs the owner\'s note
 		assert.equal(fixture.state().prerelease, false);
 		assert.equal(fixture.state().notes, notes);
 	}
+});
+
+test('an Extension tag without its changelog section prepares nothing', t => {
+	const fixture = disposableRelease(t, { changelog: '# Changelog\n\n## 0.1.5\n\n- Older.\n' });
+	checkExit(fixture.prepare(), 1, /CHANGELOG.md has no section for 0.1.6/);
+	assert.equal(fixture.log(), '');
+	assert.equal(fs.existsSync(fixture.release), false);
 });
 
 test('release preparation refuses invalid native inputs before writing the GitHub draft', t => {
