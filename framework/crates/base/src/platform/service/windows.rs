@@ -164,7 +164,8 @@ pub fn redirect_stderr(file: &Path) -> io::Result<()> {
 }
 
 /// Starts `program`, a `facade.exe`, as `program <service> <words>`: detached, without a window,
-/// its output appended to its log, with a startup channel, inheriting those two handles alone.
+/// out of its starter's job where that job lets it leave, its output appended to its log, with a
+/// startup channel, inheriting those two handles alone.
 pub fn launch(service: Service, program: &Path, words: &[&str]) -> anyhow::Result<Candidate> {
     launch_with_startup(service, program, words, None, None)
 }
@@ -217,11 +218,12 @@ pub fn launch_with_startup(
     })
 }
 
-/// Starts `program` with the command line `line`, this process's environment and the startup
-/// channel `channel`, detached and out of this process's job where it may leave, its output on
+/// Starts `program` with the command line `line` and the environment block `environment`:
+/// detached, out of this process's job where that job lets it leave, its output on
 /// `inherited[0]`, inheriting `inherited` alone.
-/// Starts `program` with the command line `line` in the folder `folder`, which Windows then holds
-/// open for as long as the service runs: the home's `framework/`, never the caller's folder.
+///
+/// It runs in the folder `folder`, which Windows then holds open for as long as the service runs:
+/// the home's `framework/`, never the caller's folder.
 fn spawn(
     program: &Path,
     line: &str,
