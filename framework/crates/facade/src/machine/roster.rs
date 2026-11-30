@@ -10,6 +10,7 @@ use facade_base::api_v1::daemon::{
 use facade_base::api_v1::daemon_client::DaemonClient;
 use facade_base::api_v1::{ErrorBody, NoArgs};
 use facade_base::model::terminal::display_name;
+use facade_base::ssh;
 use facade_base::time::parse_iso_time;
 use serde::Deserialize;
 
@@ -292,12 +293,90 @@ fn login_tip(transport: &SshTransport) -> String {
     if let Some(home) = &transport.remote_home {
         words.extend(["--home".into(), home.clone()]);
     }
-    words.extend(ssh_args(transport).iter().cloned());
+    words.extend(ssh::own_login_args(ssh_args(transport)).iter().cloned());
     match repair_command(&words) {
         Ok(command) => format!("Run '{command}'."),
         Err(words) => format!(
             "Run 'facade machine add' with these arguments, one per line:\n  {}",
             words[prefix.len()..].join("\n  ")
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use facade_base::api_v1::daemon::SshTransport;
+    use facade_base::ssh;
+
+    use super::login_tip;
+    use crate::cli::SshTarget;
+    use crate::machine::{reconnect_tip, ssh_failure};
+
+    const FACADE_OPTIONS: [&str; 6] = [
+        "BatchMode",
+        "PasswordAuthentication",
+        "KbdInteractiveAuthentication",
+        "PreferredAuthentications",
+        "StrictHostKeyChecking",
+        "id_ed25519",
+    ];
+
+    fn words(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    /// The login the person gave `machine add`, and what Facade saved after installing its key.
+    fn logins() -> (Vec<String>, Vec<String>) {
+        let own = words(&["-J", "sshlab@203.0.113.7", "-p", "2222", "qatest1@10.0.0.2"]);
+        let key = Path::new("/srv/facade/ssh/id_ed25519");
+        let saved = ssh::dedicated_login_args(&own, key, None).unwrap();
+        (own, saved)
+    }
+
+    fn assert_own_login(tip: &str, own: &[String]) {
+        for option in FACADE_OPTIONS {
+            assert!(!tip.contains(option), "{option} in {tip}");
+        }
+        assert!(tip.contains(&own.join(" ")), "{tip}");
+    }
+
+    #[test]
+    fn saved_key_logins_give_back_the_person_s_own_arguments() {
+        let (own, saved) = logins();
+        assert_ne!(saved, own);
+        assert_eq!(ssh::own_login_args(&saved), own);
+        let returning = ssh::trusted_login_args(&own, None).unwrap();
+        assert_ne!(returning, own);
+        assert_eq!(ssh::own_login_args(&returning), own, "a saved return login");
+        assert_eq!(ssh::own_login_args(&own), own, "other arguments stay");
+    }
+
+    /// A lost key asks for a login. The tips give the person's own arguments, which can ask for a
+    /// password, not the key-only ones Facade saved.
+    #[test]
+    fn login_tips_after_a_lost_key_leave_out_facade_s_key_options() {
+        let (own, saved) = logins();
+        let transport = SshTransport {
+            ssh_destination: "qatest1@10.0.0.2".into(),
+            ssh_args: saved.clone(),
+            remote_home: Some("/home/qatest1/.facade".into()),
+        };
+        let tip = login_tip(&transport);
+        assert!(
+            tip.starts_with("Run 'facade machine add --home /home/qatest1/.facade -J"),
+            "{tip}"
+        );
+        assert_own_login(&tip, &own);
+
+        let target = SshTarget {
+            home: None,
+            login_system: None,
+            ssh_args: saved.clone(),
+        };
+        assert_own_login(&reconnect_tip(&target), &own);
+        let failure = ssh_failure("qatest1@10.0.0.2", &saved, "Permission denied").to_string();
+        assert_own_login(&failure, &own);
     }
 }

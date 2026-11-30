@@ -334,7 +334,7 @@ pub fn trusted_login_args(
     args: &[String],
     known_hosts: Option<&Path>,
 ) -> anyhow::Result<Vec<String>> {
-    let mut words = ["-o", "BatchMode=yes"].map(String::from).to_vec();
+    let mut words = BATCH_MODE.map(String::from).to_vec();
     words.extend(strict_login_args(args, known_hosts)?);
     Ok(words)
 }
@@ -369,6 +369,28 @@ fn private_login_options(strict: bool) -> Vec<String> {
     args
 }
 
+/// The option a saved return login puts before the strict login options.
+const BATCH_MODE: [&str; 2] = ["-o", "BatchMode=yes"];
+
+/// The options saved logins put before the dedicated key's path.
+const DEDICATED_KEY_OPTIONS: [&str; 15] = [
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "IdentitiesOnly=yes",
+    "-o",
+    "IdentityAgent=none",
+    "-o",
+    "PubkeyAuthentication=yes",
+    "-o",
+    "PreferredAuthentications=publickey",
+    "-o",
+    "PasswordAuthentication=no",
+    "-o",
+    "KbdInteractiveAuthentication=no",
+    "-i",
+];
+
 /// Prepares the persisted login arguments used after dedicated-key enrollment.
 pub fn dedicated_login_args(
     args: &[String],
@@ -376,28 +398,28 @@ pub fn dedicated_login_args(
     known_hosts: Option<&Path>,
 ) -> anyhow::Result<Vec<String>> {
     let args = protected_login_options(args, "iIEy")?;
-    let mut words = [
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "IdentitiesOnly=yes",
-        "-o",
-        "IdentityAgent=none",
-        "-o",
-        "PubkeyAuthentication=yes",
-        "-o",
-        "PreferredAuthentications=publickey",
-        "-o",
-        "PasswordAuthentication=no",
-        "-o",
-        "KbdInteractiveAuthentication=no",
-        "-i",
-    ]
-    .map(String::from)
-    .to_vec();
+    let mut words = DEDICATED_KEY_OPTIONS.map(String::from).to_vec();
     words.push(ssh_literal_path(key_path)?);
     words.extend(strict_login_args(&args, known_hosts)?);
     Ok(words)
+}
+
+/// The person's own arguments in login arguments that [`dedicated_login_args`] or
+/// [`trusted_login_args`] saved, without the options and key Facade put before them, for a command
+/// that can ask for a password again. Arguments saved any other way come back unchanged.
+pub fn own_login_args(saved: &[String]) -> &[String] {
+    let private = private_login_options(true);
+    let after = |prefix: &[&str], key: usize| {
+        let start = prefix.len() + key;
+        let end = start + private.len();
+        (saved.len() > end
+            && saved[..prefix.len()].iter().eq(prefix.iter())
+            && saved[start..end] == private[..])
+            .then(|| &saved[end..])
+    };
+    after(&DEDICATED_KEY_OPTIONS, 1)
+        .or_else(|| after(&BATCH_MODE, 0))
+        .unwrap_or(saved)
 }
 
 fn ssh_literal_path(path: &Path) -> anyhow::Result<String> {

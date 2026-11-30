@@ -1007,6 +1007,55 @@ fn qoder_waits_for_its_resumed_composer() {
     }
 }
 
+/// The output records of a `facade screen log`: `output <length>`, the bytes, then a line break.
+fn screen_log_outputs(log: &[u8]) -> Vec<&[u8]> {
+    let mut rest = log
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .expect("a screen log");
+    let mut outputs = Vec::new();
+    while !rest.is_empty() {
+        let line = rest.iter().position(|&byte| byte == b'\n').unwrap();
+        let length: usize = std::str::from_utf8(&rest[..line])
+            .unwrap()
+            .strip_prefix("output ")
+            .expect("an output record")
+            .parse()
+            .unwrap();
+        let start = line + 1;
+        outputs.push(&rest[start..start + length]);
+        rest = &rest[start + length + 1..];
+    }
+    outputs
+}
+
+/// Qoder 1.1.98 on a loaded machine, recorded on 2026-11-29: the probe space was drawn only after
+/// the SessionStart hook ran, past its echo budget. The later frame still shows the space where
+/// the input started, so the probe can take it back; until then the input never reads empty.
+#[test]
+fn qoder_draws_a_late_probe_space_where_its_input_started() {
+    let rule = find("qoder").unwrap().unwrap();
+    let log = include_bytes!("input/qoder-1.1.98-late-probe-space.log");
+    let mut screen = Screen::new(120, 30, 0);
+    let mut before = None;
+    let mut late = None;
+    for output in screen_log_outputs(log) {
+        screen.feed(output);
+        let reading = read_box_for_typing(&rule.input, &screen.view(), true);
+        match &before {
+            None if reading.unsure => before = reading.line.clone(),
+            Some(line) if late.is_none() && space_taken(line, &reading) => late = Some(reading),
+            _ => {}
+        }
+    }
+    let before = before.expect("the composer reads unsure before the probe");
+    assert_eq!(before.cursor, (3, 13));
+    let late = late.expect("the space shows later where the input started");
+    assert_eq!(verdict_of(&before, &late), ProbeVerdict::Hint);
+    let left = read_box_for_typing(&rule.input, &screen.view(), true);
+    assert_eq!(left.info.state, InputState::Unknown, "{left:?}");
+    assert!(space_taken(&before, &left), "the space stays: {left:?}");
+}
+
 #[test]
 fn devin_reads_its_startup_theme_question_with_the_confirmation_footer() {
     let input = &find("devin").unwrap().unwrap().input;
@@ -2567,4 +2616,46 @@ fn a_placeholder_is_no_other_message_s_draft() {
         &text[..1099],
         None
     ));
+}
+
+/// Reads the model menu screens of `cli` recorded on macOS on 2026-11-29, from the agent's screen
+/// log, in `tests/input/<cli>-model-filter.json`: the menu as it opened, then with a typed "g" in
+/// its filter, and the input after the menu closed. Every screen but the closed one is the menu.
+fn reads_its_model_menu_with_a_filter(cli: &str) {
+    let input = &find(cli).unwrap().unwrap().input;
+    for screen in recorded::screens("input", &format!("{cli}-model-filter")) {
+        let label = screen["label"].as_str().unwrap();
+        let read = read_input(input, &view_of(&screen));
+        let menu = read.state == InputState::Interaction;
+        assert_eq!(
+            menu,
+            !label.ends_with("/closed"),
+            "{label}: {}",
+            read.evidence
+        );
+    }
+}
+
+/// Pi marks the current model with ✓ after the arrow; a filtered selection has a blank there.
+#[test]
+fn pi_reads_its_model_menu_while_the_filter_holds_text() {
+    reads_its_model_menu_with_a_filter("pi");
+}
+
+/// Devin shows the filter text on its search row and adds the cursor keys to its footer.
+#[test]
+fn devin_reads_its_model_menu_while_the_filter_holds_text() {
+    reads_its_model_menu_with_a_filter("devin");
+}
+
+/// Copilot wraps its footer of keys at a different word as its status and filter change.
+#[test]
+fn copilot_reads_its_model_menu_while_the_filter_holds_text() {
+    reads_its_model_menu_with_a_filter("copilot");
+}
+
+/// Oh My Pi moves to its models pane once the filter holds text, with that pane's footer.
+#[test]
+fn oh_my_pi_reads_its_model_menu_while_the_filter_holds_text() {
+    reads_its_model_menu_with_a_filter("omp");
 }

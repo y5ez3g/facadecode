@@ -270,7 +270,8 @@ Shell and VS Code launches. See the [product description](../PRODUCT.md) and
   machine offers its login home, recent folders and manual path entry.
 - `facade machine add [--home <PATH>] [--bidirectional] <SSH_ARGS>...` connects and saves the verified SSH
   arguments. Facade Framework options come before SSH arguments. If a password login is required, the command installs
-  and verifies a dedicated Facade Framework SSH key for reconnects. `--bidirectional` also authorizes, verifies and saves
+  and verifies a dedicated Facade Framework SSH key for reconnects. A jump host (`-J` or `ProxyJump`) must accept key
+  login for Facade Framework to reconnect on its own. `--bidirectional` also authorizes, verifies and saves
   a return connection when the remote machine can reach the source address on SSH port 22.
 - `facade machine connect [--home <PATH>] <SSH_ARGS>...` opens a two-way connection while the foreground command
   runs. SSH prompts appear in the command's terminal.
@@ -284,7 +285,8 @@ Shell and VS Code launches. See the [product description](../PRODUCT.md) and
   `--package <ARCHIVE>` on macOS or Linux or `-Package <ARCHIVE>` on Windows before connecting.
 - `facade machine list` reads the local machine table with zero SSH. It distinguishes a disconnected saved
   connection, a confirmed sleeping machine, a connection failure and a machine that needs SSH login. Login
-  guidance gives the saved `add` command. `facade machine rename` gives a machine a new name.
+  guidance gives the `add` command with the person's own SSH arguments, without the dedicated key's options.
+  `facade machine rename` gives a machine a new name.
 - `facade machine remove [--bidirectional] <MACHINE>` removes the local saved connection and revokes local
   Facade Framework SSH authorization for the remote machine. The default is offline. `--bidirectional` also tries to
   remove the return connection and revoke Facade Framework authorization on the remote machine. A partial failure

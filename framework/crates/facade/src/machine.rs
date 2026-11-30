@@ -699,7 +699,7 @@ fn ssh_failure(destination: &str, ssh_args: &[String], why: &str) -> anyhow::Err
         .and_then(|rest| rest.strip_prefix(": "))
         .unwrap_or(why);
     let words: Vec<_> = std::iter::once("ssh".to_owned())
-        .chain(ssh_args.iter().cloned())
+        .chain(ssh::own_login_args(ssh_args).iter().cloned())
         .collect();
     let tip = match repair_command(&words) {
         Ok(command) => format!("Check your SSH access with '{command}' and try again."),
@@ -720,7 +720,7 @@ fn reconnect_tip(target: &SshTarget) -> String {
     if let Some(home) = &target.home {
         words.extend(["--home".into(), home.clone()]);
     }
-    words.extend(target.ssh_args.iter().cloned());
+    words.extend(ssh::own_login_args(&target.ssh_args).iter().cloned());
     match repair_command(&words) {
         Ok(command) => format!("Reconnect with '{command}'."),
         Err(words) => format!(
