@@ -204,7 +204,7 @@ impl Daemon {
                 .await;
         }
         // Waking stops early enough to leave the answered machines time to send their records.
-        let wake_until = until.map(|until| until - RECORDS_TIME);
+        let wake_until = until.map(|until| until.checked_sub(RECORDS_TIME).unwrap_or(until));
         let rows = self
             .probe_machine_queries(machine.as_deref(), caller, wake, wake_until)
             .await?;
@@ -330,8 +330,8 @@ impl Daemon {
     ) -> Result<QueriedAgents, ErrorBody> {
         let visible = self.machine_identities()?;
         let mut jobs = JoinSet::new();
-        let deadline =
-            (Instant::now() + LIST_DEADLINE).min(until.unwrap_or(Instant::now() + LIST_DEADLINE));
+        let base = Instant::now() + LIST_DEADLINE;
+        let deadline = until.map_or(base, |until| base.min(until));
         let mut agents = Vec::new();
         let mut machines = BTreeMap::new();
         let include_sessions = active && matches!(caller, Caller::Terminal { .. });
