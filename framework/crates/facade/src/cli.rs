@@ -157,6 +157,9 @@ pub(crate) enum Command {
     // Help and version are dispatch results, without subcommands of their own.
     #[command(skip)]
     Help(&'static Page),
+    /// A command that needs arguments, run without any: its help on stderr, as a usage error.
+    #[command(skip)]
+    UsageHelp(&'static Page),
     #[command(skip)]
     PrintVersion,
     #[command(hide = true)]
@@ -296,15 +299,14 @@ pub(crate) fn parse_from(argv: &[OsString]) -> Result<Arguments, ParseError> {
         [machine, help, rest @ ..] if machine == "machine" && help == "help" => {
             return requested_help("machine", rest);
         }
+        [command] if command == "machine" => return requested_help("", words),
         [command]
             if matches!(
                 command.to_str(),
-                Some(
-                    "start" | "attach" | "stop" | "screen" | "rename" | "send" | "type" | "machine"
-                )
+                Some("start" | "attach" | "stop" | "screen" | "rename" | "send" | "type")
             ) =>
         {
-            return requested_help("", words);
+            return usage_help(words);
         }
         [machine, action]
             if machine == "machine"
@@ -313,7 +315,7 @@ pub(crate) fn parse_from(argv: &[OsString]) -> Result<Arguments, ParseError> {
                     Some("add" | "connect" | "remove" | "rename")
                 ) =>
         {
-            return requested_help("", words);
+            return usage_help(words);
         }
         _ => {}
     }
@@ -403,6 +405,14 @@ fn selected(command: Command) -> Result<Arguments, ParseError> {
     Ok(Arguments {
         command: Some(command),
     })
+}
+
+/// A command that needs arguments, run without any, shows its page as a usage error.
+fn usage_help(words: &[OsString]) -> Result<Arguments, ParseError> {
+    match requested_help("", words)?.command {
+        Some(Command::Help(page)) => selected(Command::UsageHelp(page)),
+        command => Ok(Arguments { command }),
+    }
 }
 
 fn requested_help(parent: &'static str, words: &[OsString]) -> Result<Arguments, ParseError> {

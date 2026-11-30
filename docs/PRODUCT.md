@@ -442,7 +442,8 @@ facade --version
 facade upgrade [--version X.Y.Z]
 ```
 
-Run `facade` to see the command groups. A command that needs arguments shows its help when run without any.
+Run `facade` to see the command groups, or `facade machine` for the machine commands. A command that needs
+arguments, run without any, shows its help on stderr and returns 2.
 Use `facade <COMMAND> --help` for examples, arguments and options.
 Help and `--version` run without starting services. Results and receipts go to stdout. Empty-result guidance,
 diagnostics and progress go to stderr. An operation failure returns 1. Invalid usage returns 2. After a

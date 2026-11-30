@@ -341,7 +341,8 @@ See [Machine sessions](../../framework/protocol/DAEMON.md#machine-sessions).
   sleeping and wakes each machine it can reach; a machine it cannot reach shows why. `facade start --help` points there.
 - The logs are `framework/logs/daemon.log` and `framework/logs/keeper.log` inside the home. Each service keeps 30 days. VS Code
   can read recent daemon log lines for diagnostics.
-- `facade` shows the command groups. A command that needs arguments shows its help when run without any.
+- `facade` and `facade machine` show their help. A command that needs arguments, run without any, shows its help on
+  stderr and returns 2.
   `facade <COMMAND> --help` shows examples, arguments and options.
   `facade --version` prints the invoked program's build.
 - Query results and completion receipts go to stdout. Empty-result guidance, diagnostics, warnings and progress go

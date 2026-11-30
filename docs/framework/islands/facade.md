@@ -13,10 +13,11 @@ session during a machine connection.
 | System | `status`, `machine`, `upgrade` |
 
 Help and `--version` run without starting services. `-h`, `--help` and `facade help <command>` show the same
-command page. The root and `machine` show their help when called on their own. Bare `start`, `attach`, `stop`,
-`screen`, `rename`, `send`, `type`, `machine add`, `machine connect`, `machine remove` and `machine rename`
-also show help. Calls with options or operands use the command's normal argument validation. Bare `list`, `status`,
-`resume`, `upgrade` and `machine list` run their default actions.
+command page. The root and `machine` show their help on stdout when called on their own. Bare `start`, `attach`,
+`stop`, `screen`, `rename`, `send`, `type`, `machine add`, `machine connect`, `machine remove` and `machine rename`
+are usage errors: they show their help on stderr and return 2. Calls with options or operands use the command's
+normal argument validation. Bare `list`, `status`, `resume`, `upgrade` and `machine list` run their default
+actions.
 
 Put Facade Framework startup options before the CLI name. Arguments after it go to the selected CLI. Facade Framework validates
 the CLI, target machine, working directory and worktree.

@@ -15,6 +15,8 @@
   for machines seen through another. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
 - Show installer notices only when they apply: nothing after updating the earlier Facade launchers, and on Windows the
   PATH lines only when PATH changed. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- Return 2 and print help on stderr when a command that needs arguments runs without any. `facade` and
+  `facade machine` still print help on stdout. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
 
 ### Fixed
 
