@@ -5746,7 +5746,8 @@ mod tests {
             .wait_for_queued_output(draft.len() + empty.len())
             .await;
         actor.take_keys(Instant::now(), vec![b'\r'], false);
-        assert!(actor.held_enter.is_some());
+        // The hold is wall-clock time: a busy test machine must not let it run out before the reads.
+        actor.held_enter.as_mut().unwrap().release_at = Instant::now() + Duration::from_secs(60);
         read_buffered_frames(&mut actor, draft.len() + empty.len()).await;
         assert!(was_delivered(&settled));
     }
@@ -8140,14 +8141,15 @@ mod tests {
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_for(&home, &messages, "devin").await;
         actor.input_gate.recover(true, actor.state.answers_ask());
-        tokio::time::pause();
-        let deadline = Instant::now() + Duration::from_millis(500);
+        let deadline = Instant::now() + Duration::from_secs(20);
         let settled = queue_a_message(&mut actor, &messages, deadline);
         let border = "─".repeat(60);
         let draft = synchronized(&format!(
             "\x1b[2J\x1b[9;1H{border}\r\n❭ draft from the person\r\n{border}\x1b[10;24H"
         ));
+        // A Linux PTY can make output readable after the write returns; paused time would skip the read's wait.
         read_output(&mut actor, &mut cli, draft.as_bytes()).await;
+        tokio::time::pause();
         assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
         actor.type_next();
         assert_eq!(
