@@ -462,7 +462,17 @@ pub struct Frame {
     /// Whole rows immediately above the upper rule while the CLI is preparing the input.
     #[serde(default)]
     pub(crate) waiting_above: Vec<Pattern>,
+    /// Text at the end of the row under the lower rule while the CLI waits for the person.
+    #[serde(default)]
+    pub(crate) footer_notice: Option<FrameFooterNotice>,
     pub menus: Vec<Menu>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FrameFooterNotice {
+    pub(crate) text: String,
+    pub(crate) wait_kind: WaitKind,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1137,6 +1147,17 @@ impl Frame {
             .flat_map(|placeholder| &placeholder.texts);
         if texts.into_iter().any(String::is_empty) {
             return Err("a placeholder text is empty".into());
+        }
+        if let Some(notice) = &self.footer_notice {
+            if notice.text.is_empty()
+                || notice.text.trim() != notice.text
+                || notice.text.chars().any(char::is_control)
+            {
+                return Err("a footer notice needs visible text without edge whitespace".into());
+            }
+            if notice.wait_kind == WaitKind::Unrecognized {
+                return Err("a footer notice needs a recognized wait kind".into());
+            }
         }
         Ok(())
     }

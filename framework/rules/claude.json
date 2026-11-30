@@ -10,6 +10,7 @@
 		"hidden_cursor_in_frame": true,
 		"menus_overlay_frame": true,
 		"probe_unstyled_hint": true,
+		"footer_notice": { "text": "Not logged in · run /login", "wait_kind": "auth" },
 		"dim_cursor_hint": "Press up to edit queued messages",
 		"prompt": "❯",
 		"gap": "\u00a0",

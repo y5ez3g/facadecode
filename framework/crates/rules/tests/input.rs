@@ -144,6 +144,48 @@ fn native_login_menus_report_what_the_cli_is_waiting_for() {
 }
 
 #[test]
+fn claude_reads_sign_in_from_the_notice_under_its_input_frame() {
+    // Claude Code 2.1.332 without a login, as recorded in a QA run.
+    let rule = find("claude").unwrap().unwrap();
+    let rule_line = "─".repeat(120);
+    let footer = |notice: &str| {
+        format!(
+            "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents{notice:>67}\r\n{:>119}",
+            "○ low · /effort"
+        )
+    };
+    let screen_of = |footer: &str| {
+        let mut screen = Screen::new(120, 13, 0);
+        let text = format!(
+            " ▐▛███▛█   Claude Code v2.1.332\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\
+             {rule_line}\r\n❯\u{a0} \r\n{rule_line}\r\n{footer}\x1b[10;3H"
+        );
+        screen.feed(text.as_bytes());
+        screen
+    };
+
+    let signed_out = screen_of(&footer("Not logged in · run /login"));
+    let read = read_box(&rule.input, &signed_out.view());
+    assert_eq!(
+        read.info.state,
+        InputState::Interaction,
+        "{}",
+        read.info.evidence
+    );
+    assert_eq!(read.wait_kind, Some(WaitKind::Auth));
+
+    let signed_in = screen_of(&footer(""));
+    let read = read_box(&rule.input, &signed_in.view());
+    assert_eq!(
+        read.info.state,
+        InputState::Usable,
+        "{}",
+        read.info.evidence
+    );
+    assert_eq!(read.wait_kind, None);
+}
+
+#[test]
 fn codex_reads_browser_sign_in_when_its_url_wraps_through_the_screen() {
     let rule = find("codex").unwrap().unwrap();
     let mut screen = Screen::new(44, 24, 0);

@@ -1388,6 +1388,24 @@ impl<'a> Screen<'a> {
         if hidden_hardware_caret && cursor_row >= lower {
             return missing();
         }
+        if let Some(notice) = &frame.footer_notice
+            && self.lines.get(lower + 1).is_some_and(|line| {
+                line.trim_end_matches(' ')
+                    .strip_suffix(notice.text.as_str())
+                    .is_some_and(|before| before.is_empty() || before.ends_with(' '))
+            })
+        {
+            return Reading {
+                wait_kind: Some(notice.wait_kind),
+                ..reading(
+                    InputState::Interaction,
+                    format!(
+                        "the CLI shows a notice under the input frame at row {}",
+                        lower + 2
+                    ),
+                )
+            };
+        }
         let below = below_at(lower);
         if above.is_some() || below.is_some() || unmarked {
             let lines: Vec<&Cells> = (first..lower).map(|y| self.from(y, column)).collect();
