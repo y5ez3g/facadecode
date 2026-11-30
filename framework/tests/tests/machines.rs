@@ -2516,11 +2516,15 @@ mod authorization {
                 && lines[3].ends_with("@192.0.2.1)."),
             "{receipts}"
         );
+        let notes = stderr(&result);
         assert!(
-            !stderr(&result).contains("no saved connection back"),
-            "{}",
-            stderr(&result)
+            notes.contains(
+                "note: while connected, devbox and any machine with a route from it can control \
+                 agents on this machine and start new ones, even with YOLO off."
+            ),
+            "{notes}"
         );
+        assert!(!notes.contains("no saved connection back"), "{notes}");
         kept_key(&local, &remote_keys, "laptop", &local_id);
         kept_key(&remote, &local_keys, "devbox", &remote_id);
         let trust = fs::read_to_string(&remote_keys.known_hosts).unwrap();

@@ -89,6 +89,14 @@ impl Store {
         self.transaction(
             || format!("save the SSH connection to {}", config.machine_id),
             |connection| {
+                let existed = connection
+                    .query_row(
+                        "SELECT 1 FROM saved_connections WHERE machine_id = ?1",
+                        [&config.machine_id],
+                        |_| Ok(()),
+                    )
+                    .optional()?
+                    .is_some();
                 connection.execute(
                     "INSERT INTO saved_connections (machine_id, ssh_destination, remote_home, ssh_args)
                      VALUES (?1, ?2, ?3, ?4)
@@ -111,9 +119,14 @@ impl Store {
                     [&config.machine_id],
                     read_saved_ssh,
                 )?;
-                let first = kept.config == *config
-                    && kept.argv == saved.argv
-                    && remember_machine(connection, &config.machine_id, name)?;
+                // A newly saved connection is the first direct one, even to a machine already
+                // seen through another machine's routes.
+                let first = if kept.config == *config && kept.argv == saved.argv {
+                    remember_machine(connection, &config.machine_id, name)?;
+                    !existed
+                } else {
+                    false
+                };
                 Ok((kept, first))
             },
         )
@@ -229,6 +242,27 @@ fn remember_machine(
 mod tests {
     use super::*;
     use crate::test_folder::TestFolder;
+
+    #[test]
+    fn the_first_saved_connection_is_first_for_a_machine_seen_through_routes() {
+        let framework = TestFolder::new("first-saved-connection");
+        let store = Store::open(&framework, &[]).unwrap().store;
+        let machine_id = "5b0f3c2e-8a8e-4c55-9d1b-6f0d3e5a7c11";
+        // Another machine's routes showed this one before it had a connection of its own.
+        assert!(store.remember_machine(machine_id, "ssh-eu").unwrap());
+        let ssh = SavedSsh {
+            config: SavedConnection {
+                machine_id: machine_id.into(),
+                ssh_destination: "sshlab@eu".into(),
+                remote_home: None,
+            },
+            argv: vec!["sshlab@eu".into()],
+        };
+        let (_, first) = store.save_verified_ssh(&ssh, "ssh-eu", None).unwrap();
+        assert!(first, "a newly saved connection is the first direct one");
+        let (_, again) = store.save_verified_ssh(&ssh, "ssh-eu", None).unwrap();
+        assert!(!again, "saving the same connection again is not");
+    }
 
     #[test]
     fn a_saved_connection_changes_only_with_the_expected_machine_id() {
