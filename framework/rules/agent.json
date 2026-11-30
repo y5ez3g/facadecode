@@ -54,9 +54,9 @@
 				}
 			},
 			{
-				"selected": "^ Available models +Max mode:",
+				"selected": "^ (?:Available models|Models matching \".*\"(?: \\(no matches\\))?) +Max mode:",
 				"below_prompt": true,
-				"hint": { "pattern": "^ Type to filter • Enter to select • Tab to edit$", "within": 9 }
+				"hint": { "pattern": "^ (?:Type|Edit prompt) to filter • Enter to select • Tab to edit$", "within": 9 }
 			}
 		]
 	},

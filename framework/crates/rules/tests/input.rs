@@ -508,6 +508,50 @@ fn cursor_model_selection_takes_input_below_its_visible_prompt() {
 }
 
 #[test]
+fn cursor_model_selection_stays_open_while_its_filter_holds_text() {
+    // Cursor 2026.11.22 in Terminal windows. `modal`, recorded at 226d09af7: the screen as the
+    // model menu opened, then Cursor's own frames as a typed "/" and "e" filtered it to no matches
+    // and the window lost and regained focus; a message arrived between the "/" and "e" frames.
+    // `inline`: "/model" typed key by key, then Enter opens the menu under the prompt, a typed
+    // " g" filters it, and Esc closes it with the prompt's text left as a draft.
+    let input = &find("agent").unwrap().unwrap().input;
+    let frames: serde_json::Value =
+        serde_json::from_str(include_str!("input/agent-model-filter-2026.11.22.json")).unwrap();
+    let replay = |name: &str| {
+        let mut screen = Screen::new(80, 24, 0);
+        let frames = frames[name].as_array().unwrap();
+        frames
+            .iter()
+            .map(|frame| {
+                screen.feed(frame.as_str().unwrap().as_bytes());
+                read_input(input, &screen.view())
+            })
+            .collect::<Vec<_>>()
+    };
+    for (index, read) in replay("modal").iter().enumerate() {
+        assert_eq!(
+            read.state,
+            InputState::Interaction,
+            "modal frame {index}: {}",
+            read.evidence
+        );
+    }
+    let inline: Vec<_> = replay("inline").iter().map(|read| read.state).collect();
+    use InputState::{Draft, Interaction};
+    assert_eq!(
+        inline,
+        [
+            Draft,
+            Interaction,
+            Interaction,
+            Interaction,
+            Interaction,
+            Draft
+        ]
+    );
+}
+
+#[test]
 fn cursor_reads_the_dim_working_placeholder_but_keeps_a_draft() {
     let input = &find("agent").unwrap().unwrap().input;
     let mut screen = Screen::new(120, 30, 0);
