@@ -5750,7 +5750,8 @@ mod tests {
             .wait_for_queued_output(draft.len() + empty.len())
             .await;
         actor.take_keys(Instant::now(), vec![b'\r'], false);
-        assert!(actor.held_enter.is_some());
+        // The hold is wall-clock time: a busy test machine must not let it run out before the reads.
+        actor.held_enter.as_mut().unwrap().release_at = Instant::now() + Duration::from_secs(60);
         read_buffered_frames(&mut actor, draft.len() + empty.len()).await;
         assert!(was_delivered(&settled));
     }
