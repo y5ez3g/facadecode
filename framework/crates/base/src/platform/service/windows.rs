@@ -24,15 +24,19 @@ use windows_sys::Win32::System::Console::{
     GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
 };
 use windows_sys::Win32::System::IO::OVERLAPPED;
+use windows_sys::Win32::System::JobObjects::{
+    JOB_OBJECT_LIMIT, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOBOBJECT_BASIC_LIMIT_INFORMATION,
+    JobObjectBasicLimitInformation, QueryInformationJobObject,
+};
 use windows_sys::Win32::System::Pipes::{
     GetNamedPipeClientProcessId, GetNamedPipeServerProcessId, PeekNamedPipe,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, INFINITE,
-    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-    UpdateProcThreadAttribute, WaitForSingleObject,
+    CREATE_BREAKAWAY_FROM_JOB, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+    GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 use super::{Candidate, Locked, STARTUP_CHANNEL, Service, StartupChannel, StartupReport};
@@ -214,7 +218,8 @@ pub fn launch_with_startup(
 }
 
 /// Starts `program` with the command line `line`, this process's environment and the startup
-/// channel `channel`, detached, its output on `inherited[0]`, inheriting `inherited` alone.
+/// channel `channel`, detached and out of this process's job where it may leave, its output on
+/// `inherited[0]`, inheriting `inherited` alone.
 /// Starts `program` with the command line `line` in the folder `folder`, which Windows then holds
 /// open for as long as the service runs: the home's `framework/`, never the caller's folder.
 fn spawn(
@@ -261,7 +266,10 @@ fn spawn(
     let folder: Vec<u16> = folder.as_os_str().encode_wide().chain(Some(0)).collect();
     // SAFETY: an all-zero PROCESS_INFORMATION is valid; CreateProcessW fills it.
     let mut started: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-    let flags = DETACHED_PROCESS | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
+    let flags = DETACHED_PROCESS
+        | CREATE_UNICODE_ENVIRONMENT
+        | EXTENDED_STARTUPINFO_PRESENT
+        | breakaway(own_job_limits());
     // SAFETY: every string is NUL-terminated, the environment block ends with two NULs, and every
     // pointer outlives the call.
     let created = unsafe {
@@ -292,6 +300,34 @@ fn spawn(
         pid: started.dwProcessId,
         process,
     })
+}
+
+/// The limits of the job this process is in; None where it is in none or they cannot be read.
+fn own_job_limits() -> Option<JOB_OBJECT_LIMIT> {
+    // SAFETY: an all-zero JOBOBJECT_BASIC_LIMIT_INFORMATION is valid; the query fills it.
+    let mut limits: JOBOBJECT_BASIC_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: a null job names this process's own; the query writes `limits` alone.
+    let queried = unsafe {
+        QueryInformationJobObject(
+            std::ptr::null_mut(),
+            JobObjectBasicLimitInformation,
+            (&raw mut limits).cast(),
+            size_of::<JOBOBJECT_BASIC_LIMIT_INFORMATION>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    (queried != 0).then_some(limits.LimitFlags)
+}
+
+/// Takes a service out of the job its starter is in, where that job lets it leave. Windows
+/// OpenSSH runs each session in a job that ends every process still in it when the session
+/// closes, and a service woken over SSH must outlive that session. CreateProcessW fails on this
+/// flag in a job that does not let processes leave, so a service started there stays in it.
+fn breakaway(job_limits: Option<JOB_OBJECT_LIMIT>) -> PROCESS_CREATION_FLAGS {
+    match job_limits {
+        Some(limits) if limits & JOB_OBJECT_LIMIT_BREAKAWAY_OK != 0 => CREATE_BREAKAWAY_FROM_JOB,
+        _ => 0,
+    }
 }
 
 /// A process-thread attribute list, deleted when dropped.
@@ -526,7 +562,23 @@ pub(super) fn stop_self() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::System::JobObjects::{
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
+    };
     use windows_sys::Win32::System::Threading::CreateEventW;
+
+    #[test]
+    fn a_service_leaves_a_job_that_lets_it() {
+        // Windows OpenSSH's session job: it ends what is still in it when the session ends.
+        let session = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        assert_eq!(breakaway(Some(session)), CREATE_BREAKAWAY_FROM_JOB);
+        // A job that does not let processes leave would fail the start, so the service stays in it.
+        assert_eq!(breakaway(Some(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)), 0);
+        // In no job, or where the job's limits cannot be read, the service starts without the flag.
+        assert_eq!(breakaway(None), 0);
+        // A silent-breakaway job lets every child leave without the flag.
+        assert_eq!(breakaway(Some(JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK)), 0);
+    }
 
     #[test]
     fn releasing_a_service_closes_its_handle() {
