@@ -1379,6 +1379,101 @@ fn is_emoji(c: char) -> bool {
     matches!(c, '\u{1F000}'..='\u{1FAFF}' | '\u{2600}'..='\u{27BF}')
 }
 
+/// Facade: the characters that U+FE0F turns into a color emoji: the emoji blocks, the keycap
+/// bases, and the other Basic Multilingual Plane characters with the Unicode Emoji property.
+fn has_emoji_presentation(c: char) -> bool {
+    is_emoji(c)
+        || matches!(
+            c,
+            '#' | '*'
+                | '0'..='9'
+                | '\u{A9}'
+                | '\u{AE}'
+                | '\u{203C}'
+                | '\u{2049}'
+                | '\u{2122}'
+                | '\u{2139}'
+                | '\u{2194}'..='\u{2199}'
+                | '\u{21A9}'..='\u{21AA}'
+                | '\u{231A}'..='\u{231B}'
+                | '\u{2328}'
+                | '\u{23CF}'
+                | '\u{23E9}'..='\u{23F3}'
+                | '\u{23F8}'..='\u{23FA}'
+                | '\u{24C2}'
+                | '\u{25AA}'..='\u{25AB}'
+                | '\u{25B6}'
+                | '\u{25C0}'
+                | '\u{25FB}'..='\u{25FE}'
+                | '\u{2934}'..='\u{2935}'
+                | '\u{2B05}'..='\u{2B07}'
+                | '\u{2B1B}'..='\u{2B1C}'
+                | '\u{2B50}'
+                | '\u{2B55}'
+                | '\u{3030}'
+                | '\u{303D}'
+                | '\u{3297}'
+                | '\u{3299}'
+        )
+}
+
+// Facade (emoji clusters)
+impl<T: EventListener> Term<T> {
+    /// Whether `c`, just put in the one-column cell at `column`, makes it a color emoji two
+    /// columns wide: U+FE0F after a character with an emoji presentation, or a skin tone modifier,
+    /// which joins only an emoji.
+    fn shows_as_color_emoji(&self, line: Line, column: Column, c: char) -> bool {
+        let cell = &self.grid[line][column];
+        if cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER) {
+            return false;
+        }
+        match c {
+            '\u{FE0F}' => has_emoji_presentation(cell.c),
+            '\u{1F3FB}'..='\u{1F3FF}' => is_emoji(cell.c),
+            _ => false,
+        }
+    }
+
+    /// Makes the one-column emoji at `column`, the cell before the cursor, two columns wide, as
+    /// `input` writes a wide character: a spacer after it, or at the right margin, a leading
+    /// spacer and the emoji on the next row. Without automatic wrapping it stays in the last column.
+    fn widen_emoji(&mut self, line: Line, column: Column) {
+        let columns = self.columns();
+        if self.grid.cursor.input_needs_wrap {
+            if !self.mode.contains(TermMode::LINE_WRAP) {
+                return;
+            }
+            let emoji = self.grid[line][column].c;
+            let joined = self.grid[line][column].zerowidth().map(<[char]>::to_vec);
+            self.grid.cursor.template.flags.insert(Flags::LEADING_WIDE_CHAR_SPACER);
+            self.write_at_cursor(' ');
+            self.grid.cursor.template.flags.remove(Flags::LEADING_WIDE_CHAR_SPACER);
+            self.wrapline();
+            self.grid.cursor.template.flags.insert(Flags::WIDE_CHAR);
+            self.write_at_cursor(emoji);
+            self.grid.cursor.template.flags.remove(Flags::WIDE_CHAR);
+            for c in joined.into_iter().flatten() {
+                self.grid.cursor_cell().push_zerowidth(c);
+            }
+            self.grid.cursor.point.column += 1;
+        } else {
+            self.grid[line][column].flags.insert(Flags::WIDE_CHAR);
+        }
+        self.grid.cursor.template.flags.insert(Flags::WIDE_CHAR_SPACER);
+        self.write_at_cursor(' ');
+        self.grid.cursor.template.flags.remove(Flags::WIDE_CHAR_SPACER);
+        let line = self.grid.cursor.point.line;
+        let left = self.grid.cursor.point.column.0.saturating_sub(1);
+        self.mark_paint(line, left..left + 2, CellPaint::Changed);
+        self.damage.wrote_cells(line.0 as usize, left, left + 1);
+        if self.grid.cursor.point.column + 1 < columns {
+            self.grid.cursor.point.column += 1;
+        } else {
+            self.grid.cursor.input_needs_wrap = true;
+        }
+    }
+}
+
 impl<T: EventListener> Handler for Term<T> {
     /// A character to be displayed.
     #[inline(never)]
@@ -1404,9 +1499,18 @@ impl<T: EventListener> Handler for Term<T> {
                 column.0 = column.saturating_sub(1);
             }
 
+            // Facade (emoji clusters): a cursor at column 0 that needs no wrap has no cell before it.
+            let before = if self.grid.cursor.input_needs_wrap {
+                column == self.grid.cursor.point.column
+            } else {
+                column + 1 == self.grid.cursor.point.column
+            };
             self.grid[line][column].push_zerowidth(c);
             self.mark_paint(line, column.0..column.0 + 1, CellPaint::Changed);
             self.damage.wrote_cells(line.0 as usize, column.0, column.0);
+            if before && self.shows_as_color_emoji(line, column, c) {
+                self.widen_emoji(line, column);
+            }
             return;
         }
 
