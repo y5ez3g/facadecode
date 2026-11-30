@@ -20,6 +20,7 @@
 		"alternate_prompt": "*",
 		"gap": " ",
 		"probe_unstyled_hint": true,
+		"submission_hint": "^Type your message or @path/to/file$",
 		"hidden_cursor_in_frame": true,
 		"upper": "^[─-]+(?: .+)?$",
 		"lower": "^[─-]+ *$",

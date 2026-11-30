@@ -744,6 +744,37 @@ fn opencode_reads_its_box_beside_the_getting_started_sidebar() {
     }
 }
 
+/// Qoder redraws its colored placeholder under its working prompt once it takes a message. On a
+/// VM that was the first frame after Enter, and the delivery was reported unconfirmed.
+#[test]
+fn qoder_confirms_a_submission_by_its_working_placeholder() {
+    let rule = find("qoder").unwrap().unwrap();
+    let (mut typed, mut confirmed) = (false, 0);
+    replay_screen_log("qoder-working-hint.log", (132, 67), |view| {
+        if view.synchronized_update {
+            return;
+        }
+        let reading = read_box(&rule.input, view);
+        let row: String = view.rows[view.cursor.1]
+            .iter()
+            .map(|cell| cell.text())
+            .collect();
+        if row.contains("1+1=几") {
+            assert_eq!(
+                reading.info.state,
+                InputState::Draft,
+                "{}",
+                reading.info.evidence
+            );
+            typed = true;
+        } else if typed && row.contains("Type your message or @path/to/file") {
+            assert!(reading.unsure, "{}", reading.info.evidence);
+            confirmed += usize::from(rule.input.shows_submission_hint(&reading));
+        }
+    });
+    assert!(typed && confirmed > 0);
+}
+
 #[test]
 fn opencode_screens_read_as_recorded() {
     reads_as_recorded("opencode");
