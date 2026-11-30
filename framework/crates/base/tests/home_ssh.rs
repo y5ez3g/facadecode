@@ -238,3 +238,46 @@ fn check_open_login_stream(
     exit.unwrap();
     assert_eq!(status.code(), Some(3), "{command:?}");
 }
+
+/// The local ssh runs under `LC_ALL=C`, which SendEnv/AcceptEnv can carry to the remote end. The
+/// remote login drops it, and a profile that sets its own LC_ALL still applies.
+#[cfg(unix)]
+#[test]
+fn the_remote_login_drops_the_local_lc_all_but_keeps_the_profiles() {
+    use facade_base::ssh::REMOTE_UNIX_LOGIN_COMMAND;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let home =
+        std::env::temp_dir().join(format!("facade-ssh-locale-{}", facade_base::random_u64()));
+    std::fs::create_dir(&home).unwrap();
+    let locale_after_login = |profile: &str| {
+        std::fs::write(home.join(".profile"), profile).unwrap();
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", REMOTE_UNIX_LOGIN_COMMAND])
+            .env_clear()
+            .env("HOME", &home)
+            .env("SHELL", "/bin/sh")
+            .env("PATH", "/usr/bin:/bin")
+            .env("LANG", "C.UTF-8")
+            .env("LC_ALL", "C")
+            .current_dir(&home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"echo \"${LC_ALL-unset} $LANG\"\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let dropped = locale_after_login("");
+    let kept = locale_after_login("LC_ALL=en_US.UTF-8; export LC_ALL\n");
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(dropped, "unset C.UTF-8");
+    assert_eq!(kept, "en_US.UTF-8 C.UTF-8");
+}
