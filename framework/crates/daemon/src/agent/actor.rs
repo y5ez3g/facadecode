@@ -1791,10 +1791,12 @@ impl Actor {
                 let frame_follows_write = screen.frame_follows_input_boundary();
                 let complete = frame_closed && frame_follows_write;
                 let waiting_for_menu_composer = gate.waits_for_menu_composer();
+                let waiting_for_recovery_composer = gate.waits_for_recovery_composer();
                 let check_composer = complete
                     && (state.watches_question_composer()
                         || gate.needs_recovery_redraw()
-                        || waiting_for_menu_composer);
+                        || waiting_for_menu_composer
+                        || waiting_for_recovery_composer);
                 let (reading, redrawn) = read_gate_box(rule, ended, None, screen, check_composer);
                 let writes = reading.frame_writes(screen, terminal_writes);
                 if reading.info.state == InputState::Interaction || screen.on_alternate_screen() {
@@ -1846,6 +1848,9 @@ impl Actor {
                 );
                 if menu_composer_redrawn && (first_hint || reading.unsure) {
                     gate.menu_composer(&reading);
+                }
+                if waiting_for_recovery_composer && complete && redrawn {
+                    gate.recovery_composer(&reading);
                 }
                 if !gate.blocks_delivery() && (observes_submission || before_next) {
                     Self::observe_submissions(
@@ -7985,6 +7990,111 @@ mod tests {
             assert_eq!(keys, if hint { b" ".as_slice() } else { b"" });
             assert_eq!(pending_delivery_bytes(&actor), 0);
         }
+    }
+
+    /// Devin's empty input shows a hint that only a probe proves empty. After the daemon is
+    /// replaced, a complete live redraw of that hint lets the probe run, so delivery resumes.
+    #[tokio::test]
+    async fn devin_probes_its_hint_after_daemon_recovery_and_delivers() {
+        let home = crate::test_folder::TestFolder::new("actor-devin-recovery-probe");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "devin").await;
+        assert!(!actor.state.answers_ask());
+        actor.input_gate.recover(true, actor.state.answers_ask());
+        let _settled = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(20),
+        );
+        actor.type_next();
+        assert!(actor.input_gate.blocks_delivery());
+        assert_eq!(
+            actor.terminal.queued(),
+            0,
+            "nothing is written before a live frame"
+        );
+
+        let border = "─".repeat(60);
+        let hint = synchronized(&format!(
+            "\x1b[2J\x1b[9;1H{border}\r\n❭ \x1b[38;2;107;107;107mAsk Devin to build features\x1b[0m\r\n{border}\x1b[10;3H"
+        ));
+        read_output(&mut actor, &mut cli, hint.as_bytes()).await;
+        let reading = actor.read_screen_input();
+        assert!(reading.unsure && reading.line.is_some());
+        actor.type_next();
+        let keys = read_queued_probe_input(&mut actor, &mut cli).await;
+        assert_eq!(keys, b" ", "the fresh hint after recovery needs a probe");
+        assert_eq!(
+            pending_delivery_bytes(&actor),
+            0,
+            "a hint is not yet proved empty"
+        );
+
+        let echo = synchronized(&format!(
+            "\x1b[2J\x1b[9;1H{border}\r\n❭  \r\n{border}\x1b[10;4H"
+        ));
+        read_output(&mut actor, &mut cli, echo.as_bytes()).await;
+        tokio::time::pause();
+        for _ in 0..2 {
+            if let Some(wake) = actor.typist_at {
+                tokio::time::advance(wake.saturating_duration_since(Instant::now())).await;
+                actor.type_next();
+            }
+        }
+        tokio::time::resume();
+        let keys = read_queued_probe_input(&mut actor, &mut cli).await;
+        assert_eq!(keys, b"\x7f", "the probe erases its own space");
+        read_output(&mut actor, &mut cli, hint.as_bytes()).await;
+        tokio::time::pause();
+        for _ in 0..3 {
+            if let Some(wake) = actor.typist_at {
+                tokio::time::advance(wake.saturating_duration_since(Instant::now())).await;
+                actor.type_next();
+            }
+        }
+        tokio::time::resume();
+        assert!(
+            !actor.input_gate.blocks_delivery(),
+            "the probe proved the input empty"
+        );
+        let paste = b"\x1b[200~a message \x1b[201~";
+        assert_eq!(pending_delivery_bytes(&actor), paste.len());
+        write_input(&mut actor).await;
+        expect_cli_input(&mut cli, paste);
+    }
+
+    /// After recovery a person's draft in Devin's input is no hint: there is no probe and no write.
+    #[tokio::test]
+    async fn devin_writes_nothing_over_a_draft_after_daemon_recovery() {
+        let home = crate::test_folder::TestFolder::new("actor-devin-recovery-draft");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "devin").await;
+        actor.input_gate.recover(true, actor.state.answers_ask());
+        tokio::time::pause();
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let settled = queue_a_message(&mut actor, &messages, deadline);
+        let border = "─".repeat(60);
+        let draft = synchronized(&format!(
+            "\x1b[2J\x1b[9;1H{border}\r\n❭ draft from the person\r\n{border}\x1b[10;24H"
+        ));
+        read_output(&mut actor, &mut cli, draft.as_bytes()).await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
+        actor.type_next();
+        assert_eq!(
+            actor.terminal.queued(),
+            0,
+            "no probe over the person's draft"
+        );
+        assert!(actor.input_gate.blocks_delivery());
+        tokio::time::advance(deadline.saturating_duration_since(Instant::now())).await;
+        actor.type_next();
+        tokio::time::resume();
+        assert!(matches!(
+            settled.borrow().as_ref(),
+            Some(Settled::Withdrawn(message)) if message.delivery.status != DeliveryStatus::Success
+        ));
+        assert_eq!(actor.terminal.queued(), 0);
+        assert_eq!(pending_delivery_bytes(&actor), 0);
     }
 
     #[tokio::test]

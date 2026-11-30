@@ -440,6 +440,9 @@ The terminal, as a `PtyIo`, and the input waiting for it.
     whole-composer evidence before delivery. The actor puts replayed paint and any open frame on
     the earlier side of the boundary before consuming live output. A question still awaiting
     composer evidence after recovery requests one redraw. Permission reports keep their own wait.
+  - Another run with native reports needs a live, complete input row after recovery before
+    delivery. When that redrawn row shows only a hint, the probe may prove it empty, as after a
+    menu closes. A draft or a menu on the row keeps delivery waiting without a probe.
   - A start and the tools' connection get 30 seconds each. Time spent in an input interaction or
     a recognized sign-in screen does not count.
   - A CLI configured to reconnect at startup can replace its first MCP catalog connection.
