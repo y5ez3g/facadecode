@@ -3102,7 +3102,8 @@ impl Actor {
                 pastes = Some(enter.pastes);
             }
         }
-        if !keys.is_empty() {
+        // Terminal reports, such as focus and mouse, edit nothing: a late probe space stays Facade's.
+        if first_edit.is_some() || partial_start.is_some() {
             self.typist.others_write();
         }
         self.terminal.push(&keys);

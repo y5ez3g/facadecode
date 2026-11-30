@@ -2825,6 +2825,34 @@ async fn a_call_during_a_plain_claude_hint_probe_waits_and_replies() {
     }
 }
 
+/// A terminal's own report during a probe, such as focus, edits nothing: a probe space that then
+/// draws late and alone is still taken back, and the message goes in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_focus_report_during_a_plain_claude_hint_probe_leaves_its_late_space_to_it() {
+    let home = home("claudehintfocus");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", CLAUDE_PLAIN_HINT);
+    let message = harness
+        .queue_probe_message("a message", Duration::from_secs(10))
+        .await;
+    assert_eq!(harness.cli_reads(1), b" ");
+
+    harness.type_bytes(b"\x1b[I").await.unwrap();
+    assert_eq!(harness.cli_reads(3), b"\x1b[I");
+    harness.nothing_reaches_the_cli(Duration::from_millis(2500), "the Space echo is pending");
+    harness.plain_claude_input(" ", "");
+    assert_eq!(
+        harness.cli_reads(1),
+        b"\x7f",
+        "the late space is taken back"
+    );
+    harness.plain_claude_input("", CLAUDE_PLAIN_HINT);
+    harness.cli_reads_paste("a message");
+    drop(message);
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
 /// What a terminal reports with nothing typed: the wheel, a move and a click of the mouse, the older
 /// mouse report, the focus, a key let go and a modifier alone, as win32-input-mode and as the kitty
 /// keyboard encoding report them.

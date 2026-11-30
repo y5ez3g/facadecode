@@ -577,8 +577,10 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     key's echo budget expires, releasing the person's queued input. Backspace requires evidence of
     the space while the probe is active. A Space that shows only after its budget, as a CLI busy
     with startup hooks draws it, resumes the probe when a complete frame shows it at the original
-    position: Backspace goes and the row gets its verdict. A Space that never shows gets no key,
-    and the row is not probed again that run.
+    position: Backspace goes and the row gets its verdict. Once the person's edits or a call go
+    into the input after the Space, a late Space is left as it is; terminal reports such as focus
+    or mouse edit nothing and keep it pending. A Space that never shows gets no key, and the row
+    is not probed again that run.
   - An open synchronized update cannot authorize a write. A resize clears pending approval so an
     unissued key uses the new box. An unissued Space that loses its box is withdrawn, and the row
     can still be probed when the ordinary box returns. Backspace needs a complete frame drawn after
