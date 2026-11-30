@@ -259,8 +259,15 @@ pub(crate) fn machine_query_failed(machine: &MachineQuery) -> Problem {
 }
 
 fn connection_failed(machine: &str, detail: &str) -> Problem {
-    // The service names the machine and the cause itself; add what can be run.
+    // The service names the machine and the cause itself. Where no connection is saved, add
+    // what can be run; through another machine, the usual check applies.
     if detail.starts_with("Could not reach ") {
+        if !detail.contains("this machine has no saved connection to it") {
+            return Problem::OperationWithFollowUp {
+                message: single_line(detail),
+                follow_up: CHECK_MACHINES,
+            };
+        }
         let machine = single_line(machine);
         return Problem::Operation(format!(
             "{}\nOn {machine}, run 'facade machine connect' to this machine, or save a connection to {machine} here with 'facade machine add'.",

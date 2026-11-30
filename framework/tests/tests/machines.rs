@@ -5427,3 +5427,47 @@ fn a_one_way_send_waiting_for_a_late_reply_keeps_its_session() {
         machines.b.daemon_log()
     );
 }
+
+/// Where the saved connection to the machine in between fails, a request to the machine behind it
+/// names both machines and gives the first hop's reason.
+#[test]
+fn a_failed_first_hop_names_the_machine_and_the_machine_in_between() {
+    let origin = TestHome::new("hop-origin");
+    let middle = TestHome::new("hop-middle");
+    let provider = TestHome::new("hop-provider");
+    install_machine_ssh(
+        &[
+            ("origin", &origin),
+            ("middle", &middle),
+            ("provider", &provider),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let middle_id = name_machine(&middle, "middle");
+    let provider_id = name_machine(&provider, "provider");
+    add_saved(&middle, "provider", &provider);
+    wait_for_route(&middle, &provider_id, &[&provider_id]);
+    add_saved(&origin, "middle", &middle);
+    wait_for_route(&origin, &provider_id, &[&middle_id, &provider_id]);
+    origin.run_facade_ok(&["list", "--machine", "provider"]);
+
+    std::fs::write(middle.folder().join("ssh-offline"), []).unwrap();
+    assert!(
+        wait_until(secs(60), || {
+            machine_json(&origin, &provider_id).is_none_or(|row| row.get("route").is_none())
+                && machine_json(&origin, &middle_id).is_some_and(|row| row.get("route").is_none())
+        }),
+        "the idle sessions stayed open: {}",
+        origin.daemon_log()
+    );
+    let output = origin.run_facade(&["list", "--machine", "provider"]);
+    assert!(!output.status.success());
+    assert_eq!(
+        stderr(&output).trim_end(),
+        "error: Could not reach provider through middle: ssh: connect to host middle: Connection refused\n\
+         Run 'facade machine list' to check machine status.",
+        "{}",
+        origin.daemon_log()
+    );
+}

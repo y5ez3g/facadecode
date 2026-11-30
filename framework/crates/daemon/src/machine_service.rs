@@ -441,12 +441,8 @@ impl Daemon {
 
     /// The network knows names only for machines it can reach; name an unreachable one as it
     /// was last seen.
-    fn named_no_connection(&self, machine_id: &str, error: ErrorBody) -> ErrorBody {
-        let unnamed = MachineIdentity {
-            machine_id: machine_id.to_owned(),
-            name: machine_id.to_owned(),
-        };
-        if error.message != crate::network::no_saved_connection(unnamed).message {
+    fn named_no_connection(&self, machine_id: &str, mut error: ErrorBody) -> ErrorBody {
+        if !error.message.contains(machine_id) {
             return error;
         }
         let Some(name) = blocking_in_place(|| self.store.known_machine_names())
@@ -455,10 +451,14 @@ impl Daemon {
         else {
             return error;
         };
-        api::received_error(crate::network::no_saved_connection(MachineIdentity {
-            machine_id: machine_id.to_owned(),
-            name,
-        }))
+        error.message = error.message.replace(machine_id, &name);
+        if let Some(failure) = error.data.unavailable.as_mut()
+            && let Some(machine) = failure.machine.as_mut()
+            && machine.machine_id == machine_id
+        {
+            machine.name = name;
+        }
+        error
     }
 
     pub(crate) fn machine_failure(&self, machine_id: &str, mut error: ErrorBody) -> ErrorBody {

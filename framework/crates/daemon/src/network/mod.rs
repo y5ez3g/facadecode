@@ -41,7 +41,6 @@ use crate::{SavedConnection, SavedSsh};
 
 pub(crate) use self::routes::is_uuid_v4;
 pub(crate) use self::session::{Subscription, WatchRoute};
-pub(crate) use self::wake::no_saved_connection;
 
 /// The transport budget for reading an expired start's existing receipt.
 pub(crate) const START_RECEIPT_WAIT: Duration = Duration::from_secs(3);
