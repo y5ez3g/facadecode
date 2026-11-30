@@ -36,6 +36,8 @@
   ([#124](https://github.com/y5ez3g/facadecode/pull/124))
 - Keep Facade's tools available in Copilot's later turns, in Oh My Pi after it sits idle, and in Claude Code, OpenCode
   and Devin when your MCP settings define another `facade` server. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- **Muse Code:** Deliver messages to an idle agent after a daemon restart or an upgrade, instead of waiting until
+  someone attaches. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
 - Deliver replies from another machine as soon as you reconnect after a network cut, instead of timing out for
   several minutes. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
 - **macOS:** Keep Attach reconnecting, instead of exiting, when Facade Framework closes the connection before
