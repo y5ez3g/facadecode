@@ -32,6 +32,8 @@ use crate::server::{Watch, WatchChange, WhenFull};
 use crate::{Cancel, Daemon, blocking_in_place};
 
 pub(crate) const LIST_DEADLINE: Duration = Duration::from_secs(3);
+/// The part of a query's time kept for reading records from machines that are already awake.
+const RECORDS_TIME: Duration = Duration::from_secs(1);
 
 type SessionNames = BTreeMap<wire::AgentRef, String>;
 
@@ -145,8 +147,11 @@ impl Daemon {
         self: &Arc<Self>,
         caller: &Caller,
     ) -> Result<QueriedAgents, ErrorBody> {
-        let rows = self.probe_machine_queries(None, caller, false).await?;
-        self.read_agent_records(caller, rows, false, false).await
+        let rows = self
+            .probe_machine_queries(None, caller, false, None)
+            .await?;
+        self.read_agent_records(caller, rows, false, false, None)
+            .await
     }
 
     pub(crate) async fn query_agents(
@@ -175,16 +180,18 @@ impl Daemon {
                 ),
             ));
         }
-        self.read_agent_records(caller, rows, active, machine.is_some())
+        self.read_agent_records(caller, rows, active, machine.is_some(), None)
             .await
     }
 
-    /// A scope query can wait for saved routes. Only `wake` wakes the sleeping ones.
+    /// A scope query can wait for saved routes. Only `wake` wakes the sleeping ones. With `until`,
+    /// it answers by then with the machines that answered and names the others.
     pub(crate) async fn query_scoped_agents(
         self: &Arc<Self>,
         caller: &Caller,
         scope: wire::Scope,
         wake: bool,
+        until: Option<Instant>,
     ) -> Result<QueriedAgents, ErrorBody> {
         let machine = match scope {
             wire::Scope::Reachable => None,
@@ -196,25 +203,35 @@ impl Daemon {
                 .query_agents(caller, Some(&self.machine_id), true)
                 .await;
         }
+        // Waking stops early enough to leave the answered machines time to send their records.
+        let wake_until = until.map(|until| until.checked_sub(RECORDS_TIME).unwrap_or(until));
         let rows = self
-            .probe_machine_queries(machine.as_deref(), caller, wake)
+            .probe_machine_queries(machine.as_deref(), caller, wake, wake_until)
             .await?;
-        self.read_agent_records(caller, rows, true, false).await
+        self.read_agent_records(caller, rows, true, false, until)
+            .await
     }
 
     /// Establishes the reachable routes and records each attempt's result. With `wake`, each
     /// sleeping machine starts the Facade Framework it has: a directly saved machine is never
     /// installed or upgraded, and later hops of a forwarded route take the ordinary wake.
+    ///
+    /// With `until`, a machine whose attempt has not finished by then is reported as not answering
+    /// in time, and the others are returned.
     pub(crate) async fn probe_machine_queries(
         &self,
         machine: Option<&str>,
         caller: &Caller,
         wake: bool,
+        until: Option<Instant>,
     ) -> Result<Vec<MachineQueryResult>, ErrorBody> {
-        let candidates =
-            machine.map_or_else(|| self.network.query_machines(), |id| vec![id.to_owned()]);
+        let candidates: Vec<_> = machine
+            .map_or_else(|| self.network.query_machines(), |id| vec![id.to_owned()])
+            .into_iter()
+            .filter(|id| *id != self.machine_id)
+            .collect();
         let mut jobs = JoinSet::new();
-        for id in candidates.into_iter().filter(|id| *id != self.machine_id) {
+        for id in candidates.iter().cloned() {
             let network = self.network.clone();
             let caller = caller.clone();
             jobs.spawn(async move {
@@ -228,9 +245,32 @@ impl Daemon {
             });
         }
         let mut probes = BTreeMap::new();
-        while let Some(job) = jobs.join_next().await {
+        loop {
+            let next = match until {
+                Some(until) => match tokio::time::timeout_at(until, jobs.join_next()).await {
+                    Ok(next) => next,
+                    Err(_) => break,
+                },
+                None => jobs.join_next().await,
+            };
+            let Some(job) = next else { break };
             let (id, result) = job.map_err(ErrorBody::internal)?;
             probes.insert(id, result);
+        }
+        // Dropping the set abandons the unfinished attempts' waits; the attempts end on their own.
+        drop(jobs);
+        let late: Vec<_> = candidates
+            .into_iter()
+            .filter(|id| !probes.contains_key(id))
+            .collect();
+        for id in &late {
+            probes.insert(
+                id.clone(),
+                Err(ErrorBody::new(
+                    Reason::Unavailable,
+                    "the machine did not answer within the call's time",
+                )),
+            );
         }
         let visible = self.machine_identities()?;
         let mut rows = self.public_machines()?;
@@ -266,6 +306,9 @@ impl Daemon {
                     project_machine_query(&mut result, &visible);
                     if let Err(error) = probe {
                         observe_probe_failure(&mut result, error);
+                        if late.contains(&result.machine_id) {
+                            result.status = MachineQueryStatus::TimedOut;
+                        }
                     } else {
                         result.state = MachineState::Unreachable;
                         result.error =
@@ -283,10 +326,12 @@ impl Daemon {
         rows: Vec<MachineQueryResult>,
         active: bool,
         strict: bool,
+        until: Option<Instant>,
     ) -> Result<QueriedAgents, ErrorBody> {
         let visible = self.machine_identities()?;
         let mut jobs = JoinSet::new();
-        let deadline = Instant::now() + LIST_DEADLINE;
+        let base = Instant::now() + LIST_DEADLINE;
+        let deadline = until.map_or(base, |until| base.min(until));
         let mut agents = Vec::new();
         let mut machines = BTreeMap::new();
         let include_sessions = active && matches!(caller, Caller::Terminal { .. });
@@ -442,6 +487,7 @@ impl Daemon {
         self: &Arc<Self>,
         caller: &Caller,
         scope: wire::Scope,
+        until: Option<Instant>,
     ) -> Result<wire::AgentListResult, ErrorBody> {
         if let wire::Scope::Machine { machine } = scope {
             return self.list_active_agents(caller, Some(&machine)).await;
@@ -450,7 +496,7 @@ impl Daemon {
         // awake. A person's or an editor's list shows running agents, and sleeping machines have none.
         let wake = matches!(caller, Caller::Agent { .. }) && scope == wire::Scope::Reachable;
         Ok(agent_list_result(
-            self.query_scoped_agents(caller, scope, wake).await?,
+            self.query_scoped_agents(caller, scope, wake, until).await?,
         ))
     }
 

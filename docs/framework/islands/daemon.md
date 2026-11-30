@@ -1128,7 +1128,9 @@ tools, and such a CLI lists them once per session. After Daemon replacement the 
 reports tools available when the run had listed them, and otherwise waits for `tools/list`.
 The tools use the same targets, machine routing and operation requirements as other daemon clients. `list_agents`
 wakes the reachable machines without installing and adds available CLI names on answered ones within the roster
-deadline.
+deadline. The roster answers two seconds before the tool's time with the machines that answered. Waking stops one
+second before that, leaving awake machines time to send their records; a machine still waking is reported as not
+answering in time.
 Local Managed discovery uses the verified run environment and working directory. Guest discovery and remote
 discovery use the target login context. Local Guest start still validates its authenticated relay environment.
 

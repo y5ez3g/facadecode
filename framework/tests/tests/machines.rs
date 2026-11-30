@@ -936,6 +936,55 @@ fn a_one_way_add_says_how_to_keep_a_connection_open() {
     );
 }
 
+/// A machine whose SSH never answers cannot hold list_agents past its time: the machines that
+/// answered are listed, and the silent one says why.
+#[cfg(unix)]
+#[test]
+fn list_agents_answers_in_time_when_a_machine_never_answers() {
+    let local = TestHome::new("partial-local");
+    let awake = TestHome::new("partial-awake");
+    let silent = TestHome::new("partial-silent");
+    install_machine_ssh(
+        &[("laptop", &local), ("devbox", &awake), ("gpu", &silent)],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    name_machine(&awake, "devbox");
+    let silent_id = name_machine(&silent, "gpu");
+    add_saved(&local, "devbox", &awake);
+    add_saved(&local, "gpu", &silent);
+    std::fs::write(silent.folder().join("ssh-hold"), []).unwrap();
+    silent.kill_home_processes();
+    assert!(
+        wait_until(secs(15), || machine_json(&local, &silent_id)
+            .is_some_and(|row| row["state"] != "online")),
+        "gpu still looks connected"
+    );
+
+    let mut guest = McpTestClient::spawn(&local, local.command(&test_binaries().mcp));
+    let asked = Instant::now();
+    let listed = guest.call("list_agents", json!({}));
+    let took = asked.elapsed();
+    std::fs::remove_file(silent.folder().join("ssh-hold")).unwrap();
+    assert_eq!(listed["status"], "success", "{listed}");
+    assert!(took < secs(10), "list_agents took {took:?}");
+    let machines = listed["data"]["machines"].as_array().unwrap();
+    let row = |name: &str| {
+        machines
+            .iter()
+            .find(|machine| machine["name"] == name)
+            .unwrap_or_else(|| panic!("no {name} row: {listed}"))
+    };
+    assert_eq!(row("devbox")["status"], "answered", "{listed}");
+    assert!(row("devbox")["clis"].is_array(), "{listed}");
+    assert_eq!(row("gpu")["status"], "timed_out", "{listed}");
+    assert_eq!(
+        row("gpu")["error"],
+        "the machine did not answer within the call's time",
+        "{listed}"
+    );
+}
+
 /// `facade status` starts this machine's daemon and wakes each saved machine with the Facade
 /// Framework it has: an older build serves as it is, and a machine without one or needing a login
 /// is named with the reason.
