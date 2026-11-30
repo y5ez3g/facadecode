@@ -271,10 +271,10 @@ fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sende
     assert_eq!(refused["status"], "failure", "{refused}");
     assert_eq!(refused["reason"], "invalid_argument", "{refused}");
     assert!(
-        refused["message"]
-            .as_str()
-            .unwrap()
-            .contains("the original message came from the command line"),
+        refused["message"].as_str().unwrap().contains(
+            "the original message came from the command line, which has no reply address; \
+                 omit reply_to to send a new message"
+        ),
         "{refused}"
     );
 

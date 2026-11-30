@@ -746,8 +746,9 @@ the private reply receipt. The persisted original remains identifiable after the
 - Notices, start results and command-line replies to another machine open the route first, as a
   send does, within the same 30-second budget. Without a usable route they fail once and are
   logged. A command-line send waiting for its reply and a remote start waiting for its result
-  keep their session from closing for being idle, on both ends, until the result is handed over
-  or the wait ends.
+  keep their direct sessions from closing for being idle, until the result is handed over or the
+  wait ends. This applies to every connection kind. A machine in between keeps no session for the
+  wait; a route through it needs `machine connect` for late results.
 - A retry uses the stable caller, the originally resolved recipient and the internal request ID.
   The recipient retains the original receipt, including withdrawals and settlements from removed
   inboxes, for one hour. The origin retains the stable target for that hour plus the delivery

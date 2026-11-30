@@ -433,15 +433,12 @@ impl Daemon {
         self.network
             .ensure_route(machine_id, caller)
             .await
-            .map_err(|error| {
-                let error = self.named_no_connection(machine_id, api::received_error(error));
-                self.machine_failure(machine_id, error)
-            })
+            .map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
     }
 
     /// The network knows names only for machines it can reach; name an unreachable one as it
     /// was last seen.
-    fn named_no_connection(&self, machine_id: &str, mut error: ErrorBody) -> ErrorBody {
+    fn named_machine(&self, machine_id: &str, mut error: ErrorBody) -> ErrorBody {
         if !error.message.contains(machine_id) {
             return error;
         }
@@ -461,7 +458,8 @@ impl Daemon {
         error
     }
 
-    pub(crate) fn machine_failure(&self, machine_id: &str, mut error: ErrorBody) -> ErrorBody {
+    pub(crate) fn machine_failure(&self, machine_id: &str, error: ErrorBody) -> ErrorBody {
+        let mut error = self.named_machine(machine_id, error);
         if error.data.machines.is_empty() {
             let machines = self.network.machines();
             let visible = identities(&machines);

@@ -14,8 +14,9 @@ use tokio::time::Instant;
 
 use crate::network::RouteHold;
 
-/// The longest a start result is waited for. The result normally arrives within the first
-/// message's 30-second delivery; the hold ends as soon as it is handed over.
+/// The longest a start result is waited for after the start returns: the CLI's tools get up to
+/// 30 seconds to connect, and the first message then up to 30 seconds to arrive. The hold ends as
+/// soon as the result is handed over.
 pub(crate) const START_RESULT_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
@@ -38,6 +39,13 @@ impl ResultWaits {
                 () = tokio::time::sleep_until(until) => {}
             }
         });
+    }
+
+    /// Keeps a started agent's hold, where its start owes a result, until the result is sent.
+    pub(crate) fn keep_start(&self, owed: Option<(String, RouteHold)>) {
+        if let Some((key, hold)) = owed {
+            self.keep(key, hold, START_RESULT_WAIT);
+        }
     }
 
     pub(crate) fn release(&self, key: &str) {
