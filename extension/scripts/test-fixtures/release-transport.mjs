@@ -45,6 +45,7 @@ function github(args) {
 				tagName: tag,
 				isDraft: current.draft,
 				isPrerelease: current.prerelease,
+				body: current.notes,
 				assets: fs.readdirSync(release).map(name => ({ name })),
 			});
 			return;
@@ -63,7 +64,8 @@ function github(args) {
 			if (process.env.FACADE_RELEASE_TEST_FAULT === 'extra-draft-asset') {
 				fs.writeFileSync(path.join(release, 'unexpected.txt'), 'unapproved attachment');
 			}
-			Object.assign(current, { created: true, draft: true, prerelease: true });
+			const notes = fs.readFileSync(parameters[parameters.indexOf('--notes-file') + 1], 'utf8');
+			Object.assign(current, { created: true, draft: true, prerelease: true, notes });
 			save();
 			return;
 		}
@@ -83,6 +85,7 @@ function github(args) {
 		}
 		case 'edit':
 			assert.ok(current.created);
+			assert.ok(!parameters.some(value => value.startsWith('--notes')), 'A release edit changed the notes');
 			if (parameters.includes('--draft=false')) current.draft = false;
 			if (parameters.includes('--prerelease=false')) current.prerelease = false;
 			if (parameters.includes('--latest')) current.latest = tag;

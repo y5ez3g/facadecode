@@ -387,13 +387,16 @@ notarization on the programs extracted from the native package.
 
 Both prepares record the tag commit and tree, workflow run and native package attempt, accepted artifact digests,
 Windows signature checks and macOS notarization in `release-candidate.json`. Both attach `SHA256SUMS`. Prepare checks the complete attached
-file set, downloads it, verifies the digests, and then opens the draft as a Pre-release. A retry verifies a complete
-candidate or uses the accepted attempt's original signed bytes.
+file set, downloads it, verifies the digests, and then opens the draft as a Pre-release. The Pre-release has a title and
+its files, and no notes. A retry verifies a complete candidate or uses the accepted attempt's original signed bytes.
 
 The `mirror` mode stages the exact candidate files in the website's R2 bucket. The versioned paths are
 `/releases/framework/<version>/<asset>` and `/releases/extension/<version>/<asset>`. Historical standalone assets remain
 addressable at `/releases/<version>/<asset>`. Both modes compare every mirrored asset's hash against the accepted
 GitHub Release. Mirroring leaves the public installer aliases on the selected stable Framework build.
+
+The owner writes the notes on the Pre-release. `publish` first runs `check-notes` and stops, before anything is
+uploaded, while the notes are empty. No release step writes or changes the notes.
 
 After candidate acceptance, an owner-approved `publish` mirrors again and uses the verified `SHA256SUMS` digest for
 promotion. The Extension publishes the window component first, then the platform VSIXs to VS Code Marketplace and

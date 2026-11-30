@@ -463,8 +463,9 @@ function disposableRelease(t, { legacy = false, split = false, product = 'extens
 	const state = () => JSON.parse(fs.readFileSync(github, 'utf8'));
 	const latest = () => state().latest;
 	const log = () => fs.readFileSync(logFile, 'utf8');
+	const writeNotes = notes => fs.writeFileSync(github, JSON.stringify({ ...state(), notes }));
 	const taggedContents = file => execFileSync('git', ['show', `${revision}:${file}`], { cwd: import.meta.dirname, env: gitEnv });
-	return { source, version, build, tag, oldVersion, inputs, mirror, release, marker, output, command, prepare, latest, log, state, taggedContents };
+	return { source, version, build, tag, oldVersion, inputs, mirror, release, marker, output, command, prepare, latest, log, state, writeNotes, taggedContents };
 }
 
 function checkExit(result, status, message) {
@@ -757,6 +758,32 @@ test('read-only release replay refuses missing or conflicting native artifacts a
 	assert.equal(fixture.log(), before);
 	assert.equal(fixture.latest(), 'extension/' + fixture.oldVersion);
 	assert.equal(fs.existsSync(fixture.output), false);
+});
+
+test('a Pre-release starts without notes, and publishing needs the owner\'s notes and keeps them', t => {
+	const workflow = fs.readFileSync(path.join(import.meta.dirname, '../../.github/workflows/extension-release.yml'), 'utf8');
+	assert.match(workflow, /if \[\[ "\$MODE" == publish \]\]; then\n\s+node extension\/scripts\/release\.mjs check-notes --tag "\$TAG"/);
+	for (const product of ['framework', 'extension']) {
+		const fixture = disposableRelease(t, { split: true, product });
+		checkExit(fixture.prepare(), 0);
+		assert.equal(fixture.state().notes, '');
+		const prepared = fixture.log();
+		for (const blank of ['', ' \n']) {
+			fixture.writeNotes(blank);
+			checkExit(fixture.command('check-notes'), 1, /has no release notes. Write them on the GitHub Release/);
+		}
+		assert.equal(fixture.log().slice(prepared.length), 'github release view\ngithub release view\n');
+		const notes = `## ${fixture.version}\n\n- Written by the owner.\n`;
+		fixture.writeNotes(notes);
+		checkExit(fixture.command('check-notes'), 0);
+		checkExit(fixture.prepare(), 0);
+		checkExit(fixture.command('mirror'), 0);
+		const pin = ['--manifest-digest', sha256(fs.readFileSync(path.join(fixture.release, SUMS)))];
+		if (product === 'extension') checkExit(fixture.command('stores', pin, { fault: 'stores-matching' }), 0);
+		checkExit(fixture.command('promote', pin), 0);
+		assert.equal(fixture.state().prerelease, false);
+		assert.equal(fixture.state().notes, notes);
+	}
 });
 
 test('release preparation refuses invalid native inputs before writing the GitHub draft', t => {

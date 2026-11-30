@@ -6,6 +6,7 @@
 //   node scripts/release.mjs build-needed --tag <product>/<v>               whether the complete candidate is already uploaded
 //   node scripts/release.mjs verify --tag <product>/<v>                     verify an existing GitHub candidate
 //   node scripts/release.mjs verify --tag extension/<v> --evidence-dir <dir> --evidence-digest <sha256> [--release-dir <dir>]
+//   node scripts/release.mjs check-notes --tag <product>/<v>                 stop when the Release has no notes yet
 //   node scripts/release.mjs mirror --tag <product>/<v>                      copy the exact candidate to the versioned mirror
 //   node scripts/release.mjs stores --tag extension/<v> --manifest-digest <sha256>  publish the verified mirror bytes
 //   node scripts/release.mjs promote --tag <product>/<v> --manifest-digest <sha256> [--resume]
@@ -119,7 +120,7 @@ async function download(url) {
 }
 
 function existingRelease(tag) {
-	const result = run('gh', ['release', 'view', tag, '--repo', repository, '--json', 'tagName,assets,isDraft,isPrerelease']);
+	const result = run('gh', ['release', 'view', tag, '--repo', repository, '--json', 'tagName,assets,isDraft,isPrerelease,body']);
 	if (result.status !== 0) {
 		assert.match(result.stderr, /release not found/i, result.stderr || 'Cannot read the release');
 		return undefined;
@@ -198,10 +199,10 @@ function stageRelease({ tag, version, declaredFramework }, dir, files, { archive
 
 /**
  * Puts the files on the Release of `tag`, creating it at `commit` when it is new. An existing Release keeps every file it
- * has: a file of the same name with other bytes stops the release, and only missing files are added. The Release is then
- * downloaded again and checked file by file.
+ * has: a file of the same name with other bytes stops the release, and only missing files are added. Its notes are never
+ * changed. The Release is then downloaded again and checked file by file.
  */
-export function publishGithubRelease({ releaseSpec, assets, notes, latest, prerelease = false, work }) {
+export function publishGithubRelease({ releaseSpec, assets, notes = '', latest, prerelease = false, work }) {
 	const { tag, version, product } = releaseSpec;
 	const display = product === 'framework' ? 'Framework' : 'Extension';
 	const stage = fs.mkdtempSync(path.join(work, `${version}-`));
@@ -364,33 +365,15 @@ async function releaseRun(tag, inputDir, work, packageAttempt = process.env.GITH
 	const recordBytes = JSON.stringify(candidate, null, 2) + '\n';
 	fs.writeFileSync(record, recordBytes);
 	assets.push({ file: candidateFile, path: record, sha256: sha256(recordBytes) });
-	const commit = source.revision;
-	const runUrl = `https://github.com/${repository}/actions/runs/${source.run}/attempts/${source.attempt}`;
-	const downloads = `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}`;
-	const install = standalone ? [
-		'### Install the Shell by version',
-		'',
-		'macOS, Linux and WSL',
-		'',
-		'```sh',
-		`sh -c 'script=$(curl -fsSL "$1") && sh -c "$script" -- --version "$2" --expected-build "$3"' facade-install ${downloads}/install.sh ${version} ${build}`,
-		'```',
-		'',
-		'Windows PowerShell',
-		'',
-		'```powershell',
-		`$response = Invoke-WebRequest -UseBasicParsing '${downloads}/install.ps1'`,
-		`& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray()))) -Version ${version} -ExpectedBuild ${build}`,
-		'```',
-		'',
-	].join('\n') : `This Extension release includes Framework build \`${build}\`.\n`;
-	const heading = product === 'extension'
-		? releaseNotes(releaseSource(commit, 'extension/CHANGELOG.md').toString(), version)
-		: `Facade Framework ${version} includes the Shell and its MCP relay.`;
-	const notes = `${heading}\n\n---\n\n` +
-		`Built and tested on native runners for every platform by ${runUrl}, from ${commit}. ` +
-		`Source, targets and program signing evidence are in ${candidateFile}. SHA-256 values for all assets are in ${SUMS}.\n\n${install}`;
-	publishGithubRelease({ releaseSpec: release, assets, notes, latest: false, prerelease: true, work });
+	// The owner writes the notes on GitHub before publishing.
+	publishGithubRelease({ releaseSpec: release, assets, latest: false, prerelease: true, work });
+}
+
+/** Publishing starts only once the owner has written the Release's notes on GitHub. */
+export function requireReleaseNotes(tag, release) {
+	assert.ok(release, `${tag} has no GitHub Release. Prepare a candidate first.`);
+	assert.ok(release.body?.trim(), `${tag} has no release notes. Write them on the GitHub Release, then publish again.`);
+	console.log(`${tag}: release notes are written.`);
 }
 
 function verifyCandidate(release, build, assets, candidate, requireMacSigning) {
@@ -701,11 +684,12 @@ async function main() {
 			console.log(candidateNeedsBuild(taggedRelease(tag), existingRelease(tag)));
 		}
 		else if (command === 'verify') verifyRun(args, work);
+		else if (command === 'check-notes') requireReleaseNotes(option('--tag'), existingRelease(option('--tag')));
 		else if (command === 'mirror') await mirrorRun(option('--tag'), work);
 		else if (command === 'promote') await promoteRun(option('--tag'), work, option('--manifest-digest'), args.includes('--resume'));
 		else if (command === 'stores') await stores(option('--tag'), work, option('--manifest-digest'));
 		else if (command === 'version') raiseVersion(args[0]);
-		else throw new Error('Usage: release.mjs <github|build-needed|verify|mirror|stores|promote> --tag <product>/<v> | github --backfill | version <product>/<v>');
+		else throw new Error('Usage: release.mjs <github|build-needed|verify|check-notes|mirror|stores|promote> --tag <product>/<v> | github --backfill | version <product>/<v>');
 	} finally {
 		fs.rmSync(work, { recursive: true, force: true });
 	}
