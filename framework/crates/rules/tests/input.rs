@@ -1052,6 +1052,15 @@ fn qoder_reads_either_terminal_setup_choice_as_interaction() {
 }
 
 #[test]
+fn qoder_model_menu_is_an_interaction() {
+    // Qoder 1.1.101 in a Facade run: "/model" typed into the input frame, then the model menu as
+    // Qoder drew it, row by row.
+    let menu = include_str!("input/qoder-model-menu-1.1.101.json");
+    use InputState::{Draft, Interaction};
+    assert_eq!(replayed("qoder", menu, (120, 40)), [Draft, Interaction]);
+}
+
+#[test]
 fn copilot_reads_a_one_line_login_notice_above_wrapped_context() {
     let rule = find("copilot").unwrap().unwrap();
     let screen = recorded("copilot")
