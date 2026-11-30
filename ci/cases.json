@@ -3608,7 +3608,7 @@
     },
     {
       "id": "framework/shell/command/status",
-      "assertion": "Read state and identity for the selected live agent and the daemon-only status when no target is given. An empty home stays idle.",
+      "assertion": "Read state and identity for the selected live agent and, when no target is given, the service status. An empty home starts its services and lists this machine's CLIs.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/cli.rs",

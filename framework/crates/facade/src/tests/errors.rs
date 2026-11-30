@@ -127,6 +127,41 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
         row("a9", "not_found", "no agent a9"),
         "error: No agent or guest matches \"a9\".\nRun 'facade list' to find an agent."
     );
+    let sleeping = refusal(
+        "not_found",
+        "no agent \"Later\" was found. ssh-us is sleeping and was not searched",
+        json!({ "machines": [{
+            "machine_id": "us-id", "short_id": "us", "name": "ssh-us", "selector": "ssh-us",
+            "state": "sleeping", "status": "unavailable",
+        }] }),
+    );
+    assert_eq!(
+        words(&agent_failed(
+            AgentCommand::Screen,
+            "Later",
+            sleeping.into()
+        )),
+        "error: No agent or guest matches \"Later\".\nssh-us is sleeping and was not searched; use \
+         Later@ssh-us, or run 'facade resume' to list the agents you can resume there."
+    );
+    let unreachable = refusal(
+        "not_found",
+        "no agent \"us-pi\" was found. ssh-us could not be searched",
+        json!({ "machines": [{
+            "machine_id": "us-id", "short_id": "us", "name": "ssh-us", "selector": "ssh-us",
+            "state": "unreachable", "status": "unavailable",
+            "error": "Could not reach laptop: it is not connected.",
+        }] }),
+    );
+    assert_eq!(
+        words(&agent_failed(
+            AgentCommand::Send,
+            "us-pi",
+            unreachable.into()
+        )),
+        "error: No active agent or guest matches \"us-pi\".\nssh-us could not be searched: \
+         Could not reach laptop: it is not connected."
+    );
     let missing = agent_failed(
         AgentCommand::Stop,
         "nobody",

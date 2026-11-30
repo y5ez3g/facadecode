@@ -653,8 +653,30 @@ fn agent_failure(
             }
             _ => "",
         };
+        let message = format!("No {scope}agent or guest matches {}.", quoted(input));
+        let machines = detail::<Vec<MachineQuery>>(body, "machines").unwrap_or_default();
+        let sleeping: Vec<_> = machines
+            .iter()
+            .filter(|machine| machine.state == MachineState::Sleeping)
+            .map(|machine| machine.name.as_str())
+            .collect();
+        let reasons: Vec<_> = machines
+            .iter()
+            .filter(|machine| {
+                !matches!(machine.state, MachineState::Sleeping | MachineState::Online)
+            })
+            .map(|machine| (machine.name.as_str(), machine_query_detail(machine)))
+            .collect();
+        let unreachable: Vec<_> = reasons
+            .iter()
+            .map(|(machine, reason)| (*machine, reason.as_str()))
+            .collect();
+        if let Some(sentence) = facade_daemon::unsearched_machines(input, &sleeping, &unreachable) {
+            // The sentence starts with a machine name, which keeps its own spelling.
+            return Problem::Operation(format!("{message}\n{sentence}.")).into();
+        }
         return Problem::OperationWithFollowUp {
-            message: format!("No {scope}agent or guest matches {}.", quoted(input)),
+            message,
             follow_up: FIND_AGENT,
         }
         .into();

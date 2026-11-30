@@ -633,7 +633,7 @@ impl Daemon {
                     mut agents,
                     machines,
                     ..
-                } = self.query_scoped_agents(caller, scope).await?;
+                } = self.query_scoped_agents(caller, scope, false).await?;
                 agents.sort_by(|a, b| {
                     b.info
                         .started_at
@@ -1509,7 +1509,13 @@ impl Daemon {
             && let Some(id) = self.machine_for(api::single_machine(args.scope.take()).as_deref())?
             && id != self.machine_id
         {
-            self.ensure_machine_route(&id, caller).await?;
+            // A person's CLI listing is a query, as in `facade status`; it installs nothing. The
+            // start that follows can.
+            if matches!(caller, Caller::Terminal { .. }) {
+                self.query_machine_route(&id, caller).await?;
+            } else {
+                self.ensure_machine_route(&id, caller).await?;
+            }
             args.env = None;
             return self
                 .network_call::<wire::CliList>(&id, caller, args, None)
@@ -1602,14 +1608,31 @@ impl Daemon {
             daemon_pid: std::process::id(),
             keeper_pid: self.runs.keeper_info().map(|keeper| keeper.pid),
             agent_count: self.active_count() as u64,
-            machines: self
-                .public_machines()?
-                .into_iter()
-                .filter(|machine| machine.state == wire::MachineState::Online)
-                .map(|machine| {
-                    api::machine_query(machine_query_result(machine, MachineQueryStatus::Answered))
-                })
-                .collect(),
+            machines: if !forwarded && matches!(caller, Caller::Terminal { .. }) {
+                // A person's `facade status` wakes each machine to list what it can start, and
+                // names the ones that could not be reached.
+                self.probe_machine_queries(None, caller, true)
+                    .await?
+                    .into_iter()
+                    .map(|mut machine| {
+                        if machine.state == facade_base::model::machine::MachineState::Online {
+                            machine.status = MachineQueryStatus::Answered;
+                        }
+                        api::machine_query(machine)
+                    })
+                    .collect()
+            } else {
+                self.public_machines()?
+                    .into_iter()
+                    .filter(|machine| machine.state == wire::MachineState::Online)
+                    .map(|machine| {
+                        api::machine_query(machine_query_result(
+                            machine,
+                            MachineQueryStatus::Answered,
+                        ))
+                    })
+                    .collect()
+            },
         }))
     }
 

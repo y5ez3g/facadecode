@@ -97,6 +97,7 @@ impl Pipes {
         ssh: &SavedSsh,
         build: &str,
         wake: bool,
+        may_install: bool,
         control_dir: Option<&Path>,
     ) -> Result<Self, FailedAttempt> {
         let home = ssh.config.remote_home.as_deref();
@@ -115,8 +116,6 @@ impl Pipes {
             };
             wire::error(reason, format!("Could not start SSH: {error}"))
         })?;
-        // Only an explicit wake on a saved route can install on its peer.
-        let may_install = wake;
         let (shell, remote_home, probe) = match wire::in_time(pipes.probe(
             system,
             home,

@@ -27,8 +27,8 @@ public `run()` entry point.
   `aN@machine` from the same rules it uses to match an address. Bare numbers and names search
   machines that are already connected. A named operation that needs to start or use an Agent can
   follow a saved route and wake the target. Reachable `list` and scoped `stop` wait for parallel
-  no-start probes and collect each machine's result. Explicit reachable resume uses the same
-  probes. An omitted resume scope selects the local machine. Remote stops in those
+  no-start probes and collect each machine's result. A person's reachable resume and `status`, and
+  a model's `list_agents`, wake each machine in parallel instead; the editor's queries still probe. An omitted resume scope selects the local machine. Remote stops in those
   scopes use exact references on live routes. The machine table, local scopes and local removal
   send no SSH.
 - The source establishes the caller. The running machine checks the caller's creation-tree root,
@@ -106,8 +106,9 @@ public `run()` entry point.
 - After a passive probe finds the service sleeping, Shell can call `offline_machine_name()`
   to read the committed local machine name through Store. A read-only connection uses a
   retained WAL and SQLite's shared memory. A checkpointed database is opened as immutable.
-- Shell's `status` calls `offline_clis(environment, folder)` for the CLIs a start there can run. It
-  reads the settings and looks for the programs as `cli.list` does.
+- `unsearched_machines(input, sleeping, unreachable)` is the sentence a lookup of `input` alone
+  adds for the machines it did not search: sleeping ones, and unreachable ones with their reasons.
+  The daemon's not-found error and Shell's both use it.
 
 ## Storage format and migrations
 
@@ -911,8 +912,9 @@ Records owns agent numbers, default names and target lookup within the caller's 
   describe only reachable records. `human`, `@Pixel` and a bare digit are names. A stable
   reference retains its machine ID and still passes the same operation checks.
 - An unqualified number or name and the literal reading of a name containing `@` use the same
-  reachable machines as `list_agents`. The lookup probes saved routes without waking them and
-  includes ended records. A numbered address with a machine goes directly to that machine.
+  reachable machines as a probing `list`. The lookup probes saved routes without waking them and
+  includes ended records. When it finds nothing, the not-found error lists the sleeping and
+  unreachable machines it did not search in its `machines` detail and message. A numbered address with a machine goes directly to that machine.
 - `list_row` projects the shared `AgentListEntry`. Its public row contains the canonical address,
   name, kind, state, CLI, title, folder and latest start time. Shell, MCP and the editor use that row.
 
@@ -933,7 +935,11 @@ The network owns machine handshakes, routes, forwarded calls and saved SSH trans
 the local machine and observes the table from each authenticated session. At startup it restores
 saved connections and remembered routes. An operation dials on demand and concurrent requests for
 the same saved connection share its attempt slot. A passive probe uses `--no-start` at each hop.
-An explicit waking operation can start a remote service along a saved route.
+An explicit waking operation can start a remote service along a saved route and install or upgrade
+the first hop. A query wake starts the first hop's installed build without installing; a missing or
+newer installation fails with the reason. Later hops take the ordinary wake, the only one the machine
+request carries. A waiter that asked for more than a failed attempt retries with the strongest attempt
+still waiting.
 
 A saved connection without a live session or an observed failure is `Disconnected`. Exit 3 from a
 no-start probe or an authenticated idle-exit notice records `Sleeping` in memory. SSH login and
@@ -1115,7 +1121,8 @@ the verified catalog response. Both refer to the current installed run and end w
 A reconnect or a tool-call routing connection supplies no catalog evidence for that CLI. After Daemon
 replacement the holder waits for fresh verified evidence and reports tools available after `tools/list`.
 The tools use the same targets, machine routing and operation requirements as other daemon clients. `list_agents`
-adds available CLI names on answered, reachable machines within the roster deadline.
+wakes the reachable machines without installing and adds available CLI names on answered ones within the roster
+deadline.
 Local Managed discovery uses the verified run environment and working directory. Guest discovery and remote
 discovery use the target login context. Local Guest start still validates its authenticated relay environment.
 

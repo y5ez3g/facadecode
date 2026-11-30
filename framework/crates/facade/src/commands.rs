@@ -688,46 +688,29 @@ fn agent_selector(agent: &str) -> AgentTargetArgs {
     }
 }
 
-pub(crate) fn status(client: Option<&mut DaemonClient>) -> anyhow::Result<()> {
+pub(crate) fn status(client: &mut DaemonClient) -> anyhow::Result<()> {
     let launcher = facade_base::programs::launcher("facade-mcp")
         .ok()
         .filter(|path| path.is_file())
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|| "facade-mcp".into());
     let cli_version = facade_base::build_id();
-    let text = match client {
-        Some(client) => {
-            let result = client.call::<DaemonStatus>(StatusArgs {
-                scope: Some(SingleMachineScope::Local),
-            })?;
-            let local_id = client.hello_result.machine_id.clone();
-            let mut clis = vec![machine_clis(available_clis(client, None, None))];
-            for machine in connected_machines(&result, &local_id) {
-                let listed = available_clis(client, Some(machine.selector.clone()), None);
-                clis.push(machine_clis(listed));
-            }
-            status_text(&result, &clis, &local_id, &cli_version, &launcher)
-        }
-        None => {
-            let home = facade_base::paths::facade_home()?;
-            let settings = facade_base::settings::settings_file()?;
-            let machine = facade_daemon::offline_machine_name().unwrap_or_else(default_local_name);
-            let listed = current_dir()
-                .map_err(anyhow::Error::from)
-                .and_then(|folder| {
-                    facade_daemon::offline_clis(environment(), &folder).map_err(anyhow::Error::msg)
-                });
-            let clis = machine_clis(listed);
-            sleeping_text(
-                &clis,
-                &home.to_string_lossy(),
-                &settings.to_string_lossy(),
-                &cli_version,
-                &launcher,
-                &machine,
+    let result = client.call::<DaemonStatus>(StatusArgs {
+        scope: Some(SingleMachineScope::Local),
+    })?;
+    let local_id = client.hello_result.machine_id.clone();
+    let mut clis = vec![machine_clis(available_clis(client, None, None))];
+    for machine in other_machines(&result, &local_id) {
+        clis.push(if machine.state == MachineState::Online {
+            machine_clis(available_clis(client, Some(machine.selector.clone()), None))
+        } else {
+            format!(
+                "could not be listed: {}",
+                errors::machine_query_detail(machine)
             )
-        }
-    };
+        });
+    }
+    let text = status_text(&result, &clis, &local_id, &cli_version, &launcher);
     println_or_end!("{text}");
     Ok(())
 }
@@ -997,38 +980,15 @@ fn default_local_name() -> String {
     default_machine_name(&facade_base::system::hostname().unwrap_or_default())
 }
 
-pub(crate) fn sleeping_text(
-    clis: &str,
-    home: &str,
-    settings: &str,
-    version: &str,
-    launcher: &str,
-    machine: &str,
-) -> String {
-    let headline = format!(
-        "Facade Framework {version} is not running on {}.",
-        single_line(machine)
-    );
-    service_text(
-        &headline,
-        launcher,
-        ServiceFields {
-            clis: &[(single_line(machine), clis.to_owned())],
-            home,
-            settings,
-            ..ServiceFields::default()
-        },
-    )
-}
-
-/// The online machines other than this one, as `status` lists them.
-fn connected_machines<'a>(
+/// The machines other than this one, as `status` lists them.
+fn other_machines<'a>(
     status: &'a StatusResult,
     local_id: &'a str,
 ) -> impl Iterator<Item = &'a MachineQuery> {
-    status.machines.iter().filter(move |machine| {
-        machine.state == MachineState::Online && machine.machine_id != local_id
-    })
+    status
+        .machines
+        .iter()
+        .filter(move |machine| machine.machine_id != local_id)
 }
 
 /// The CLIs a machine can start, or why they could not be listed.
@@ -1039,7 +999,7 @@ fn machine_clis(listed: anyhow::Result<Vec<String>>) -> String {
     }
 }
 
-/// `clis` holds what [`machine_clis`] says for this machine, then for each connected one.
+/// `clis` holds what [`machine_clis`] says for this machine, then for each other one.
 pub(crate) fn status_text(
     status: &StatusResult,
     clis: &[String],
@@ -1064,7 +1024,7 @@ pub(crate) fn status_text(
         single_line(name)
     );
     let names = std::iter::once(name.as_str())
-        .chain(connected_machines(status, local_id).map(|machine| machine.name.as_str()));
+        .chain(other_machines(status, local_id).map(|machine| machine.name.as_str()));
     let machines: Vec<(String, String)> = names
         .zip(clis)
         .map(|(name, clis)| (single_line(name), clis.clone()))

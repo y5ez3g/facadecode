@@ -461,6 +461,20 @@ impl Daemon {
             .remove(machine_id)
     }
 
+    /// As [`Self::ensure_machine_route`] for a query: a sleeping machine on a direct route starts
+    /// the build it has, without installing or upgrading it. Later hops of a forwarded route wake
+    /// as before.
+    pub(crate) async fn query_machine_route(
+        &self,
+        machine_id: &str,
+        caller: &wire::Caller,
+    ) -> Result<(), ErrorBody> {
+        self.network
+            .wake_installed_route(machine_id, caller)
+            .await
+            .map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
+    }
+
     pub(crate) fn machine_failure(&self, machine_id: &str, error: ErrorBody) -> ErrorBody {
         let mut error = self.named_machine(machine_id, error);
         if error.data.machines.is_empty() {

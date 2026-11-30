@@ -730,6 +730,28 @@ fn reconnect_tip(target: &SshTarget) -> String {
     }
 }
 
+/// Says that without `--bidirectional` the other machine reaches this one only over an open
+/// connection, and how to keep one open.
+fn one_way_note(target: &SshTarget, machine: &ConnectedMachine) -> String {
+    let prefix = ["facade", "machine", "connect"];
+    let mut words = prefix.map(str::to_owned).to_vec();
+    if let Some(home) = &target.home {
+        words.extend(["--home".into(), home.clone()]);
+    }
+    words.extend(target.ssh_args.iter().cloned());
+    let command = repair_command(&words).unwrap_or_else(|words| {
+        format!(
+            "facade machine connect with these arguments, one per line:\n  {}",
+            words[prefix.len()..].join("\n  ")
+        )
+    });
+    format!(
+        "note: {} has no saved connection back to this machine, so its agents can reach agents \
+         here only while a connection is open. To keep one open, run: {command}",
+        display_name(&machine.name)
+    )
+}
+
 /// Leaves the saved connection with the process that opened it once the daemon confirms it.
 fn add(target: SshTarget, bidirectional: bool) -> anyhow::Result<i32> {
     let mut command = Command::new(std::env::current_exe()?);
@@ -1158,8 +1180,8 @@ fn copy_to_ssh(from_daemon: impl BufRead, to_ssh: impl Write) -> io::Result<()> 
 
 fn print_trust(machine: &ConnectedMachine) {
     eprintln!(
-        "note: with YOLO on, agents on {} and any machine with a route from it can now control the \
-         agents on this machine",
+        "note: while connected, {} and any machine with a route from it can control agents on this \
+         machine and start new ones, even with YOLO off. Only connect to machines you trust.",
         display_name(&machine.name)
     );
 }

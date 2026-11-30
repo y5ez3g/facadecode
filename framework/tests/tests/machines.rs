@@ -815,14 +815,17 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
     assert_eq!(ssh_serves(&sleeping), format!("{previous}wake\n"));
     assert!(sleeping.hello_result().is_some());
 
+    // A person's resume list wakes each machine it can reach and lists what can resume there.
     let previous = ssh_serves(&awake);
     local.kill_home_processes();
-    assert!(local.hello_result().is_none() && awake.hello_result().is_some());
+    awake.kill_home_processes();
+    assert!(local.hello_result().is_none() && awake.hello_result().is_none());
     let reachable = local.run_facade(&["resume"]);
     assert_eq!(reachable.status.code(), Some(0), "{}", stderr(&reachable));
     let table = Table::parse(&stdout(&reachable));
     assert!(table.column("REFERENCE").contains(&worker.address.as_str()));
-    assert_eq!(ssh_serves(&awake), format!("{previous}no-start\n"));
+    assert_eq!(ssh_serves(&awake), format!("{previous}wake\n"));
+    assert!(awake.hello_result().is_some());
 
     let resumable = local.run_facade(&["resume", "--machine", "devbox"]);
     assert_eq!(resumable.status.code(), Some(0), "{}", stderr(&resumable));
@@ -888,6 +891,153 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
     assert_ne!(
         awake.started_agent(&stdout(&resumed)).process,
         worker.process
+    );
+}
+
+/// A one-way add warns what the connection allows and how the other machine can reach this one.
+/// A relative remote home is refused before SSH runs.
+#[test]
+fn a_one_way_add_says_how_to_keep_a_connection_open() {
+    let local = TestHome::new("oneway-laptop");
+    let remote = TestHome::new("oneway-devbox");
+    install_machine_ssh(
+        &[("laptop", &local), ("devbox", &remote)],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    name_machine(&remote, "devbox");
+
+    let relative = local.run_facade(&["machine", "add", "--home", "~/.facade-x", "devbox"]);
+    let refused = stderr(&relative);
+    assert_ne!(relative.status.code(), Some(0), "{refused}");
+    assert!(refused.contains("must be an absolute path"), "{refused}");
+    assert!(!refused.contains("over SSH"), "{refused}");
+    assert!(!remote.folder().join("ssh-attempts").exists());
+
+    let home = remote.path.to_str().unwrap();
+    let added = local.run_facade(&["machine", "add", "--home", home, "devbox"]);
+    let notes = stderr(&added);
+    assert_eq!(added.status.code(), Some(0), "{notes}");
+    assert!(
+        notes.contains(
+            "note: while connected, devbox and any machine with a route from it can control agents \
+             on this machine and start new ones, even with YOLO off. Only connect to machines you \
+             trust.\n"
+        ),
+        "{notes}"
+    );
+    assert!(
+        notes.contains(&format!(
+            "note: devbox has no saved connection back to this machine, so its agents can reach \
+             agents here only while a connection is open. To keep one open, run: facade machine \
+             connect --home {home} devbox\n"
+        )),
+        "{notes}"
+    );
+}
+
+/// `facade status` starts this machine's daemon and wakes each saved machine with the Facade
+/// Framework it has: an older build serves as it is, and a machine without one or needing a login
+/// is named with the reason.
+#[cfg(unix)]
+#[test]
+fn status_wakes_saved_machines_without_installing() {
+    let local = TestHome::new("status-wake-local");
+    let older = TestHome::new("status-wake-older");
+    let missing = TestHome::new("status-wake-missing");
+    let login = TestHome::new("status-wake-login");
+    install_machine_ssh(
+        &[
+            ("laptop", &local),
+            ("devbox", &older),
+            ("staging", &missing),
+            ("gpu", &login),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    for (destination, peer) in [("devbox", &older), ("staging", &missing), ("gpu", &login)] {
+        name_machine(peer, destination);
+        add_saved(&local, destination, peer);
+    }
+    for home in [&local, &older, &missing, &login] {
+        home.kill_home_processes();
+    }
+    // The older machine reports an earlier build and then serves with the tested one.
+    let older_build = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+    let older_program = older.path.join("framework/bin/facade");
+    let older_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' 'facade {older_build}'; exit 0; fi\nexec '{}' \"$@\"\n",
+        test_binaries().facade.display()
+    );
+    // The fixture links the home's program to the tested build; replace the link, not its target.
+    std::fs::remove_file(&older_program).unwrap();
+    install_script(older_program.parent().unwrap(), "facade", &older_script);
+    std::fs::remove_file(missing.path.join("framework/bin/facade")).unwrap();
+    std::fs::remove_file(missing.user_home().join(".local/bin/facade")).unwrap();
+    std::fs::write(login.folder().join("ssh-needs-login"), []).unwrap();
+    assert!(local.hello_result().is_none() && older.hello_result().is_none());
+
+    let status = local.run_facade(&["status"]);
+    let out = stdout(&status);
+    assert_eq!(
+        (status.status.code(), stderr(&status).as_str()),
+        (Some(0), ""),
+        "{out}"
+    );
+    assert!(out.starts_with("Facade Framework "), "{out}");
+    assert!(local.hello_result().is_some(), "status started no daemon");
+    assert!(older.hello_result().is_some(), "status did not wake devbox");
+    assert!(
+        ssh_serves(&older).ends_with("wake\n"),
+        "{}",
+        ssh_serves(&older)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&older_program).unwrap(),
+        older_script,
+        "status updated devbox"
+    );
+    let clis = out
+        .split_once("\nAvailable CLIs\n")
+        .expect("status lists CLIs")
+        .1;
+    let row = |name: &str| {
+        clis.lines()
+            .find(|line| line.split_whitespace().next() == Some(name))
+            .unwrap_or_else(|| panic!("no {name} row: {out}"))
+            .to_owned()
+    };
+    assert!(!row("devbox").contains("could not be listed"), "{out}");
+    assert!(
+        row("staging").contains("could not be listed: Facade Framework is not installed"),
+        "{out}"
+    );
+    assert!(row("gpu").contains("could not be listed: "), "{out}");
+    assert!(missing.hello_result().is_none() && login.hello_result().is_none());
+
+    // A model's list_agents wakes the machine again to list what it can start.
+    older.kill_home_processes();
+    assert!(older.hello_result().is_none());
+    let mut guest = McpTestClient::spawn(&local, local.command(&test_binaries().mcp));
+    let listed = guest.call("list_agents", json!({}));
+    assert_eq!(listed["status"], "success", "{listed}");
+    assert!(
+        older.hello_result().is_some(),
+        "list_agents did not wake devbox"
+    );
+    let devbox = listed["data"]["machines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|machine| machine["name"] == "devbox")
+        .unwrap_or_else(|| panic!("no devbox row: {listed}"))
+        .clone();
+    assert!(devbox["clis"].is_array(), "{listed}");
+    assert_eq!(
+        std::fs::read_to_string(&older_program).unwrap(),
+        older_script,
+        "list_agents updated devbox"
     );
 }
 
@@ -2300,6 +2450,11 @@ mod authorization {
             lines[3].starts_with("Saved return connection from devbox to laptop (")
                 && lines[3].ends_with("@192.0.2.1)."),
             "{receipts}"
+        );
+        assert!(
+            !stderr(&result).contains("no saved connection back"),
+            "{}",
+            stderr(&result)
         );
         kept_key(&local, &remote_keys, "laptop", &local_id);
         kept_key(&remote, &local_keys, "devbox", &remote_id);

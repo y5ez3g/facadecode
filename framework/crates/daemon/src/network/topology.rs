@@ -39,7 +39,10 @@ pub(super) struct Saved {
     pub(super) generation: u64,
     pub(super) stop: watch::Sender<bool>,
     pub(super) passive_waiters: Vec<oneshot::Sender<Result<ConnectedMachine, ErrorBody>>>,
-    pub(super) wake_waiters: Vec<oneshot::Sender<Result<ConnectedMachine, ErrorBody>>>,
+    pub(super) wake_waiters: Vec<(
+        super::wake::RouteAttempt,
+        oneshot::Sender<Result<ConnectedMachine, ErrorBody>>,
+    )>,
     pub(super) connecting: bool,
     pub(super) name: Option<String>,
     pub(super) last_seen: Option<SystemTime>,

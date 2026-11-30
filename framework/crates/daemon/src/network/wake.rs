@@ -15,9 +15,13 @@ use super::session::Reply;
 use super::topology::{LinkRecheck, Topology};
 use super::{Network, SessionId, wire};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Ordered by how far an attempt may go, so a stronger waiter can retry a weaker failure.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum RouteAttempt {
     Passive,
+    /// Starts the Facade Framework installed on the first hop and never installs or updates it.
+    /// Later hops take the ordinary wake, the only one the machine request can ask for.
+    WakeInstalled,
     Wake,
 }
 
@@ -33,7 +37,7 @@ impl RouteAttempt {
             request: ForwardRequest::Call(CallParams {
                 op: InternalEnsureRoute::NAME.to_owned(),
                 args: json!(InternalEnsureRouteArgs {
-                    wake: self == Self::Wake
+                    wake: self != Self::Passive
                 }),
             }),
             time_left_ms: None,
@@ -123,6 +127,16 @@ impl Network {
             .await
     }
 
+    /// Wakes a machine for a query without installing on it.
+    pub(crate) async fn wake_installed_route(
+        &self,
+        machine_id: &str,
+        caller: &Caller,
+    ) -> Result<(), ErrorBody> {
+        self.open_route(machine_id, caller, RouteAttempt::WakeInstalled)
+            .await
+    }
+
     pub(crate) fn query_machines(&self) -> Vec<String> {
         self.0.state.lock().unwrap().query_machines()
     }
@@ -185,7 +199,7 @@ impl Network {
             Reply::Watch { .. } => {
                 return Err(ErrorBody::invalid_argument(match attempt {
                     RouteAttempt::Passive => "Expected a probe response.",
-                    RouteAttempt::Wake => "Expected a wake response.",
+                    RouteAttempt::WakeInstalled | RouteAttempt::Wake => "Expected a wake response.",
                 }));
             }
         };
