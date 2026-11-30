@@ -508,6 +508,50 @@ fn cursor_model_selection_takes_input_below_its_visible_prompt() {
 }
 
 #[test]
+fn cursor_model_selection_stays_open_while_its_filter_holds_text() {
+    // Cursor 2026.11.22 in Terminal windows. `modal`, recorded at 226d09af7: the screen as the
+    // model menu opened, then Cursor's own frames as a typed "/" and "e" filtered it to no matches
+    // and the window lost and regained focus; a message arrived between the "/" and "e" frames.
+    // `inline`: "/model" typed key by key, then Enter opens the menu under the prompt, a typed
+    // " g" filters it, and Esc closes it with the prompt's text left as a draft.
+    let input = &find("agent").unwrap().unwrap().input;
+    let frames: serde_json::Value =
+        serde_json::from_str(include_str!("input/agent-model-filter-2026.11.22.json")).unwrap();
+    let replay = |name: &str| {
+        let mut screen = Screen::new(80, 24, 0);
+        let frames = frames[name].as_array().unwrap();
+        frames
+            .iter()
+            .map(|frame| {
+                screen.feed(frame.as_str().unwrap().as_bytes());
+                read_input(input, &screen.view())
+            })
+            .collect::<Vec<_>>()
+    };
+    for (index, read) in replay("modal").iter().enumerate() {
+        assert_eq!(
+            read.state,
+            InputState::Interaction,
+            "modal frame {index}: {}",
+            read.evidence
+        );
+    }
+    let inline: Vec<_> = replay("inline").iter().map(|read| read.state).collect();
+    use InputState::{Draft, Interaction};
+    assert_eq!(
+        inline,
+        [
+            Draft,
+            Interaction,
+            Interaction,
+            Interaction,
+            Interaction,
+            Draft
+        ]
+    );
+}
+
+#[test]
 fn cursor_reads_the_dim_working_placeholder_but_keeps_a_draft() {
     let input = &find("agent").unwrap().unwrap().input;
     let mut screen = Screen::new(120, 30, 0);
@@ -634,6 +678,33 @@ fn muse_reads_choose_model_until_the_composer_returns() {
 #[test]
 fn opencode_screens_read_as_recorded() {
     reads_as_recorded("opencode");
+}
+
+/// The input state after each of `frames`, `cli`'s output recorded in order on a screen of `size`.
+fn replayed(cli: &str, frames: &str, (cols, rows): (u16, u16)) -> Vec<InputState> {
+    let input = &find(cli).unwrap().unwrap().input;
+    let frames: Vec<String> = serde_json::from_str(frames).unwrap();
+    let mut screen = Screen::new(cols, rows, 0);
+    frames
+        .iter()
+        .map(|frame| {
+            screen.feed(frame.as_bytes());
+            read_input(input, &screen.view()).state
+        })
+        .collect()
+}
+
+#[test]
+fn opencode_model_dialog_over_the_conversation_is_an_interaction() {
+    // OpenCode 2.1.4 in a Facade run: the model command typed into the input box, its dialog
+    // drawn over the conversation, then a typed "g" filtering it. Each frame after the first is
+    // one synchronized update.
+    let dialog = include_str!("input/opencode-model-dialog-2.1.4.json");
+    use InputState::{Draft, Interaction};
+    assert_eq!(
+        replayed("opencode", dialog, (120, 30)),
+        [Draft, Interaction, Interaction]
+    );
 }
 
 #[test]
@@ -978,6 +1049,15 @@ fn qoder_reads_either_terminal_setup_choice_as_interaction() {
             input.evidence
         );
     }
+}
+
+#[test]
+fn qoder_model_menu_is_an_interaction() {
+    // Qoder 1.1.101 in a Facade run: "/model" typed into the input frame, then the model menu as
+    // Qoder drew it, row by row.
+    let menu = include_str!("input/qoder-model-menu-1.1.101.json");
+    use InputState::{Draft, Interaction};
+    assert_eq!(replayed("qoder", menu, (120, 40)), [Draft, Interaction]);
 }
 
 #[test]
