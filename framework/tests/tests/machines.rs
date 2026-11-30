@@ -5768,3 +5768,54 @@ fn a_first_hop_that_needs_a_login_names_the_machine_behind_it() {
         origin.daemon_log()
     );
 }
+
+/// A peer whose daemon stopped answering keeps its session open. `facade status` lists its CLIs
+/// no longer than list_agents waits for the same listing, says why for that machine, and lists
+/// the others.
+#[test]
+fn status_lists_other_machines_when_one_session_stops_answering() {
+    let origin = TestHome::new("silent-origin");
+    let good = TestHome::new("silent-good");
+    let silent = TestHome::new("silent-peer");
+    install_machine_ssh(
+        &[("origin", &origin), ("good", &good), ("silent", &silent)],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let good_id = name_machine(&good, "good");
+    let silent_id = name_machine(&silent, "silent");
+    add_saved(&origin, "good", &good);
+    add_saved(&origin, "silent", &silent);
+    wait_for_route(&origin, &good_id, &[&good_id]);
+    wait_for_route(&origin, &silent_id, &[&silent_id]);
+
+    // The session stays open while the daemon behind it answers nothing.
+    let daemon = silent.lock_record("daemon").unwrap().0.to_string();
+    let signal = |name: &str| {
+        let sent = std::process::Command::new("kill")
+            .args([name, &daemon])
+            .status()
+            .unwrap();
+        assert!(sent.success(), "kill {name} {daemon}");
+    };
+    signal("-STOP");
+    let began = Instant::now();
+    let output = origin.run_facade(&["status"]);
+    let took = began.elapsed();
+    signal("-CONT");
+
+    let said = stdout(&output);
+    assert!(output.status.success(), "{said}{}", stderr(&output));
+    let row = |name: &str| {
+        said.lines()
+            .find(|line| line.starts_with(&format!("{name} ")))
+            .unwrap_or_else(|| panic!("no {name} row: {said}"))
+            .to_owned()
+    };
+    assert!(
+        row("silent").contains("could not be listed: silent: The request timed out."),
+        "{said}"
+    );
+    assert!(!row("good").contains("could not be listed"), "{said}");
+    assert!(took < secs(15), "status took {took:?}: {said}");
+}
