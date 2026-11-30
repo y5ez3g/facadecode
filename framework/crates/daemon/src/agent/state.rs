@@ -47,6 +47,10 @@ pub(crate) struct Kept {
     tools: ToolsGiven,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     tools_not_started: bool,
+    /// The CLI listed this run's tools. A CLI that defers its catalog lists them once per session,
+    /// so a live initializer of this run then counts as listed, as after daemon replacement.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    tools_listed: bool,
 }
 
 impl Kept {
@@ -398,17 +402,19 @@ impl StateTracker {
 
     /// Reads the live stages and the retained proof of a verified connection for this run.
     pub(super) fn tools_connections(&mut self, connections: ToolsConnections) {
-        self.connection = if connections.listed > 0 {
-            Connection::Listed
-        } else if connections.initialized > 0 {
-            Connection::Initialized
-        } else if connections.verified {
-            Connection::Lost {
-                used: connections.used,
-            }
-        } else {
-            Connection::Pending
-        };
+        self.saved.tools_listed |= connections.listed > 0;
+        self.connection =
+            if connections.listed > 0 || (connections.initialized > 0 && self.saved.tools_listed) {
+                Connection::Listed
+            } else if connections.initialized > 0 {
+                Connection::Initialized
+            } else if connections.verified {
+                Connection::Lost {
+                    used: connections.used,
+                }
+            } else {
+                Connection::Pending
+            };
     }
 
     #[cfg(test)]
@@ -1133,6 +1139,69 @@ mod tests {
         muse.evidence.observe(Some(ScreenState::Idle));
         muse.evidence.observe(None);
         assert_eq!(reason(&mut muse), Some(StateReason::Unrecognized));
+    }
+
+    /// Devin lists its tools once per session, so its relay's reconnect to a replacement daemon
+    /// is a live initializer of the run.
+    fn devin_after_replacement(kept: Kept, started: Instant) -> StateTracker {
+        let mut devin = StateTracker::new(
+            facade_rules::find("devin").unwrap(),
+            started,
+            kept,
+            None,
+            None,
+        );
+        devin.evidence.observe(Some(ScreenState::Idle));
+        devin.recovered(started + START_TIMEOUT * 10);
+        devin.tools_connections(ToolsConnections {
+            initialized: 1,
+            verified: true,
+            ..ToolsConnections::new(crate::agent::FIRST_RUN, true)
+        });
+        devin
+    }
+
+    #[test]
+    fn a_deferred_catalog_listed_before_daemon_replacement_is_available_after_the_reconnect() {
+        let started = Instant::now();
+        let mut before = StateTracker::new(
+            facade_rules::find("devin").unwrap(),
+            started,
+            Kept::new_run(ToolsGiven::Injected),
+            None,
+            None,
+        );
+        before.evidence.observe(Some(ScreenState::Idle));
+        before.tools_connection(true);
+        assert_eq!(
+            before.read(started, Viewing::Unwatched).tools,
+            ToolsState::Available
+        );
+
+        // The facts travel through the run's state file to the replacement daemon.
+        let file = serde_json::to_vec(&before.kept()).unwrap();
+        let mut after = devin_after_replacement(serde_json::from_slice(&file).unwrap(), started);
+        let later = started + START_TIMEOUT * 12;
+        let reading = after.read(later, Viewing::Unwatched);
+        assert_eq!(
+            (reading.state, reading.tools, reading.tools_reason),
+            (ManagedAgentState::Idle, ToolsState::Available, None)
+        );
+    }
+
+    #[test]
+    fn a_deferred_catalog_never_listed_keeps_waiting_after_daemon_replacement() {
+        let started = Instant::now();
+        // A state file written before this fact existed has no `tools_listed`.
+        let file = serde_json::to_vec(&Kept::new_run(ToolsGiven::Injected)).unwrap();
+        assert!(!String::from_utf8_lossy(&file).contains("tools_listed"));
+        let mut after = devin_after_replacement(serde_json::from_slice(&file).unwrap(), started);
+        let later = started + START_TIMEOUT * 12;
+        let reading = after.read(later, Viewing::Unwatched);
+        assert_eq!(
+            (reading.tools, reading.tools_reason),
+            (ToolsState::Connecting, None)
+        );
     }
 
     #[test]
