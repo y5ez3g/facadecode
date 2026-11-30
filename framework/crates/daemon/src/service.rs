@@ -376,7 +376,12 @@ impl Daemon {
                 Ok(CallResult::Stopped(result))
             }
             AgentResumeList(args) => self
-                .api_resume_candidates(caller, args, forwarded)
+                .api_resume_candidates(
+                    caller,
+                    args,
+                    forwarded,
+                    deadline.map(tokio::time::Instant::from_std),
+                )
                 .await
                 .map(CallResult::serialized),
             AgentResume(args) => self
@@ -538,6 +543,7 @@ impl Daemon {
                         },
                         false,
                         matches!(caller, Caller::Terminal { .. }),
+                        deadline.map(tokio::time::Instant::from_std),
                     )
                     .await?;
                 Ok(CallResult::serialized(

@@ -284,8 +284,9 @@ Shell and VS Code launches. See the [product description](../PRODUCT.md) and
   such as a named agent start can wake it through a saved route, including any needed intermediate machines.
   `facade status`, `facade resume` and MCP `list_agents` wake every machine they can reach at once and wait for
   the answers. They start the build a directly saved machine has and never install or upgrade it. Once a
-  machine is awake, `facade status` waits up to 10 seconds for its CLIs and names a machine that did not answer
-  in time. `list_agents` answers within its own 10 seconds with the machines that answered.
+  machine is awake, `facade status` waits up to 10 seconds for its CLIs and `facade resume` for its sessions,
+  and both name a machine that did not answer in time. `list_agents` answers within its own 10 seconds with the
+  machines that answered.
 - SSH selects the program from the requested remote home. An explicit connection to a missing or lower-ranked
   installation installs the exact local build for the remote platform. An equally ranked installation proceeds
   to the daemon API handshake. A higher remote build requires a local upgrade. Passive probes use
