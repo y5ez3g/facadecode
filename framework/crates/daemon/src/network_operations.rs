@@ -31,7 +31,10 @@ use crate::records::{self, LookupCandidate, OperationTarget, Reach};
 use crate::server::{Watch, WatchChange, WhenFull};
 use crate::{Cancel, Daemon, blocking_in_place};
 
-pub(crate) const LIST_DEADLINE: Duration = Duration::from_secs(3);
+/// How long a query waits for what an awake machine answers: its agent records and session labels,
+/// and a person's listing of its CLIs. Waking a machine has no such limit. A remote login
+/// environment alone may take 3 seconds, and a relay adds two hops, so 10 seconds leaves room.
+pub(crate) const LIST_DEADLINE: Duration = Duration::from_secs(10);
 /// The part of a query's time kept for reading records from machines that are already awake.
 const RECORDS_TIME: Duration = Duration::from_secs(1);
 

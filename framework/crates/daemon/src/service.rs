@@ -376,7 +376,12 @@ impl Daemon {
                 Ok(CallResult::Stopped(result))
             }
             AgentResumeList(args) => self
-                .api_resume_candidates(caller, args, forwarded)
+                .api_resume_candidates(
+                    caller,
+                    args,
+                    forwarded,
+                    deadline.map(tokio::time::Instant::from_std),
+                )
                 .await
                 .map(CallResult::serialized),
             AgentResume(args) => self
@@ -538,6 +543,7 @@ impl Daemon {
                         },
                         false,
                         matches!(caller, Caller::Terminal { .. }),
+                        deadline.map(tokio::time::Instant::from_std),
                     )
                     .await?;
                 Ok(CallResult::serialized(
@@ -1513,14 +1519,19 @@ impl Daemon {
         {
             // A person's CLI listing is a query, as in `facade status`; it installs nothing. The
             // start that follows can.
-            if matches!(caller, Caller::Terminal { .. }) {
+            let query = matches!(caller, Caller::Terminal { .. });
+            if query {
                 self.query_machine_route(&id, caller).await?;
             } else {
                 self.ensure_machine_route(&id, caller).await?;
             }
             args.env = None;
+            // Once the route is open, the listing waits LIST_DEADLINE, as a query waits for each
+            // machine's records. A peer that went silent leaves its session open until the
+            // transport gives up, which can take minutes on the end that did not dial.
+            let wait = query.then_some(LIST_DEADLINE);
             return self
-                .network_call::<wire::CliList>(&id, caller, args, None)
+                .network_call::<wire::CliList>(&id, caller, args, wait)
                 .await;
         }
         Ok(value_of(

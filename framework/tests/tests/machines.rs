@@ -5768,3 +5768,108 @@ fn a_first_hop_that_needs_a_login_names_the_machine_behind_it() {
         origin.daemon_log()
     );
 }
+
+/// A peer whose daemon stopped answering keeps its session open. `facade status` waits for its
+/// CLIs no longer than a query waits for an awake machine, 10 seconds, says why for that machine,
+/// and lists the others. SIGSTOP holds the daemon, so the test runs on Unix.
+#[cfg(unix)]
+#[test]
+fn status_lists_other_machines_when_one_session_stops_answering() {
+    let origin = TestHome::new("silent-origin");
+    let good = TestHome::new("silent-good");
+    let silent = TestHome::new("silent-peer");
+    install_machine_ssh(
+        &[("origin", &origin), ("good", &good), ("silent", &silent)],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let good_id = name_machine(&good, "good");
+    let silent_id = name_machine(&silent, "silent");
+    add_saved(&origin, "good", &good);
+    add_saved(&origin, "silent", &silent);
+    wait_for_route(&origin, &good_id, &[&good_id]);
+    wait_for_route(&origin, &silent_id, &[&silent_id]);
+
+    // The session stays open while the daemon behind it answers nothing.
+    let daemon = silent.lock_record("daemon").unwrap().0.to_string();
+    let signal = |name: &str| {
+        let sent = std::process::Command::new("kill")
+            .args([name, &daemon])
+            .status()
+            .unwrap();
+        assert!(sent.success(), "kill {name} {daemon}");
+    };
+    signal("-STOP");
+    let began = Instant::now();
+    let output = origin.run_facade(&["status"]);
+    let took = began.elapsed();
+    signal("-CONT");
+
+    let said = stdout(&output);
+    assert!(output.status.success(), "{said}{}", stderr(&output));
+    let row = |name: &str| {
+        said.lines()
+            .find(|line| line.starts_with(&format!("{name} ")))
+            .unwrap_or_else(|| panic!("no {name} row: {said}"))
+            .to_owned()
+    };
+    assert!(
+        row("silent").contains("could not be listed: silent: The request timed out."),
+        "{said}"
+    );
+    assert!(!row("good").contains("could not be listed"), "{said}");
+    // The silent machine's 10 seconds and the other machine's listing. Without the limit, status
+    // would wait for as long as the daemon stays stopped.
+    assert!(took < secs(25), "status took {took:?}: {said}");
+}
+
+/// A peer whose daemon stopped answering keeps its session open. A person's `facade resume` waits
+/// for its sessions no longer than a query waits for an awake machine, 10 seconds, names that
+/// machine, and still hears from the others. SIGSTOP holds the daemon, so the test runs on Unix.
+#[cfg(unix)]
+#[test]
+fn resume_lists_other_machines_when_one_session_stops_answering() {
+    let origin = TestHome::new("resume-silent-origin");
+    let good = TestHome::new("resume-silent-good");
+    let silent = TestHome::new("resume-silent-peer");
+    install_machine_ssh(
+        &[("origin", &origin), ("good", &good), ("silent", &silent)],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let good_id = name_machine(&good, "good");
+    let silent_id = name_machine(&silent, "silent");
+    add_saved(&origin, "good", &good);
+    add_saved(&origin, "silent", &silent);
+    wait_for_route(&origin, &good_id, &[&good_id]);
+    wait_for_route(&origin, &silent_id, &[&silent_id]);
+
+    // The session stays open while the daemon behind it answers nothing.
+    let daemon = silent.lock_record("daemon").unwrap().0.to_string();
+    let signal = |name: &str| {
+        let sent = std::process::Command::new("kill")
+            .args([name, &daemon])
+            .status()
+            .unwrap();
+        assert!(sent.success(), "kill {name} {daemon}");
+    };
+    signal("-STOP");
+    let began = Instant::now();
+    let output = origin.run_facade(&["resume"]);
+    let took = began.elapsed();
+    signal("-CONT");
+
+    let said = stderr(&output);
+    assert!(output.status.success(), "{}{said}", stdout(&output));
+    let warning = |name: &str| {
+        said.lines()
+            .find(|line| line.starts_with(&format!("warning: Could not query machine \"{name}\"")))
+            .map(str::to_owned)
+    };
+    let silent_warning = warning("silent").unwrap_or_else(|| panic!("no silent warning: {said}"));
+    assert!(silent_warning.contains("The request timed out."), "{said}");
+    assert_eq!(warning("good"), None, "{said}");
+    // The silent machine's 10 seconds; the machines are asked at once. Without the limit, resume
+    // would wait for as long as the daemon stays stopped.
+    assert!(took < secs(25), "resume took {took:?}: {said}");
+}

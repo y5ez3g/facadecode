@@ -28,6 +28,7 @@ use tokio::time::Instant;
 
 use crate::agent::AgentHandle;
 use crate::api;
+use crate::messages::RESPONSE_GRACE;
 use crate::network_operations::{LIST_DEADLINE, machine_query_result, require_person};
 use crate::operations::{RestartRequest, StartOrigin, StartRequest};
 use crate::records::{self, OperationTarget, Reach};
@@ -153,6 +154,7 @@ impl Daemon {
         caller: &Caller,
         request: wire::ResumeListArgs,
         forwarded: bool,
+        until: Option<Instant>,
     ) -> Result<wire::ResumeListResult, ErrorBody> {
         require_person(caller)?;
         let scope = request.scope.unwrap_or(wire::Scope::Local);
@@ -176,11 +178,16 @@ impl Daemon {
         } else {
             self.machine_for(machine.as_deref())?
         };
+        // A person's resume list is a query, as in `facade status`: once a machine's route is open,
+        // it waits LIST_DEADLINE for that machine's sessions. A peer that went silent leaves its
+        // session open until the transport gives up, which can take minutes on the end that did
+        // not dial. Waking the machine is not bounded.
+        let wait = matches!(caller, Caller::Terminal { .. }).then_some(LIST_DEADLINE);
         if let Some(id) = selected.as_ref().filter(|id| *id != &self.machine_id) {
             self.ensure_machine_route(id, caller).await?;
             let (mut items, mut machines) = if named_records {
                 let reply = self
-                    .network_call::<wire::InternalResumeRecords>(id, caller, NoArgs {}, None)
+                    .network_call::<wire::InternalResumeRecords>(id, caller, NoArgs {}, wait)
                     .await?;
                 let items = received_candidates(reply)?;
                 let machines = self
@@ -200,7 +207,7 @@ impl Daemon {
                             folder: args.folder,
                             folder_scope: args.all.then_some(wire::FolderScope::All),
                         },
-                        None,
+                        wait,
                     )
                     .await?,
                 )?;
@@ -243,6 +250,7 @@ impl Daemon {
                 &args,
                 !named_records,
                 matches!(caller, Caller::Terminal { .. }),
+                until,
             )
             .await?;
         let mut machines = Vec::new();
@@ -263,7 +271,7 @@ impl Daemon {
                             &row.machine_id,
                             &caller,
                             NoArgs {},
-                            None,
+                            wait,
                         )
                         .await
                         .and_then(received_candidates);
@@ -304,6 +312,7 @@ impl Daemon {
         args: &ResumeFilter,
         include_sessions: bool,
         include_labels: bool,
+        until: Option<Instant>,
     ) -> Result<Vec<ResumeCandidate>, ErrorBody> {
         let login = ResumeLogin::new();
         let folder = match (&args.folder, include_sessions || !args.all) {
@@ -321,7 +330,12 @@ impl Daemon {
         }
         let mut items = Vec::new();
         let mut used = BTreeSet::new();
-        let label_deadline = Instant::now() + LIST_DEADLINE;
+        // A caller with a deadline, such as another machine's resume list, gets the list by then
+        // with the labels read so far, as `internal.agent_records` does with session names.
+        let mut label_deadline = Instant::now() + LIST_DEADLINE;
+        if let Some(until) = until {
+            label_deadline = label_deadline.min(until.checked_sub(RESPONSE_GRACE).unwrap_or(until));
+        }
         for agent in self.agents() {
             let info = agent.info();
             let Some(session) = info.session.clone() else {

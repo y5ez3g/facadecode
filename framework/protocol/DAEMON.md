@@ -135,7 +135,9 @@ the record remains.
 ### Resume, locations and status
 
 `agent.resume_list` defaults to local. Reachable waits for passive queries as in `agent.list`.
-A named machine can be woken. `folder_scope` chooses the current directory or all managed
+A named machine can be woken. For a terminal, the list waits up to 10 seconds for an awake
+machine's sessions, and waking has no time limit; a reachable list names a machine that did
+not answer in time. `folder_scope` chooses the current directory or all managed
 record folders and does not broaden the saved session directory. Pass the returned
 `target` unchanged to `agent.resume` with its runtime `size` and optional environment.
 A full saved-session target includes the machine, CLI, session ID and absolute folder.
@@ -151,7 +153,9 @@ environment. Daemon status gives the home, settings path, build, PIDs and local 
 For a terminal, local status also wakes each saved machine and lists every machine it tried in
 `machines`, with the reason for each that did not answer. A terminal's `cli.list` for another
 machine wakes it the same way. Both start the build a directly saved machine has and never
-install or upgrade it.
+install or upgrade it. Waking has no time limit. Once the machine is awake, a terminal's
+`cli.list` waits up to 10 seconds for its answer and otherwise fails as `unavailable`: the
+request timed out.
 
 ### Agent messages
 
