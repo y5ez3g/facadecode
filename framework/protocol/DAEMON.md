@@ -148,6 +148,10 @@ full ID otherwise.
 `location.list`, `cli.list` and `daemon.status` select one machine and default to local.
 Locations describe known work folders. CLI discovery uses the specified folder and
 environment. Daemon status gives the home, settings path, build, PIDs and local agent count.
+For a terminal, local status also wakes each saved machine and lists every machine it tried in
+`machines`, with the reason for each that did not answer. A terminal's `cli.list` for another
+machine wakes it the same way. Both start the build a directly saved machine has and never
+install or upgrade it.
 
 ### Agent messages
 

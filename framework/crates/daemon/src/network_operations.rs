@@ -203,7 +203,8 @@ impl Daemon {
     }
 
     /// Establishes the reachable routes and records each attempt's result. With `wake`, each
-    /// sleeping machine starts the Facade Framework it has, which is never installed or updated.
+    /// sleeping machine starts the Facade Framework it has: a directly saved machine is never
+    /// installed or upgraded, and later hops of a forwarded route take the ordinary wake.
     pub(crate) async fn probe_machine_queries(
         &self,
         machine: Option<&str>,

@@ -277,8 +277,8 @@ requires `--ignored` and a separately built higher executable in `FACADE_TEST_AP
   path. A relay's process ID and start time only show that its connection is still the same live relay. A machine
   session uses the same operations as a local caller, with its origin and target carried by the protocol. Socket paths
   follow [Daemon API](../../framework/protocol/DAEMON.md). Connected clients, including VS Code, get machine and agent
-  data through the daemon protocol. Offline Shell help and service status use the daemon's read-only local name
-  helper.
+  data through the daemon protocol. Offline Shell help uses the daemon's read-only local name helper; service
+  status starts the daemon.
 
 ## Operations that span islands
 

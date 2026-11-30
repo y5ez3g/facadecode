@@ -815,15 +815,17 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
     assert_eq!(ssh_serves(&sleeping), format!("{previous}wake\n"));
     assert!(sleeping.hello_result().is_some());
 
+    // A person's resume list wakes each machine it can reach and lists what can resume there.
     let previous = ssh_serves(&awake);
     local.kill_home_processes();
-    assert!(local.hello_result().is_none() && awake.hello_result().is_some());
+    awake.kill_home_processes();
+    assert!(local.hello_result().is_none() && awake.hello_result().is_none());
     let reachable = local.run_facade(&["resume"]);
     assert_eq!(reachable.status.code(), Some(0), "{}", stderr(&reachable));
     let table = Table::parse(&stdout(&reachable));
     assert!(table.column("REFERENCE").contains(&worker.address.as_str()));
-    // A person's resume list wakes each machine it can reach.
     assert_eq!(ssh_serves(&awake), format!("{previous}wake\n"));
+    assert!(awake.hello_result().is_some());
 
     let resumable = local.run_facade(&["resume", "--machine", "devbox"]);
     assert_eq!(resumable.status.code(), Some(0), "{}", stderr(&resumable));

@@ -1478,7 +1478,13 @@ impl Daemon {
             && let Some(id) = self.machine_for(api::single_machine(args.scope.take()).as_deref())?
             && id != self.machine_id
         {
-            self.ensure_machine_route(&id, caller).await?;
+            // A person's CLI listing is a query, as in `facade status`; it installs nothing. The
+            // start that follows can.
+            if matches!(caller, Caller::Terminal { .. }) {
+                self.query_machine_route(&id, caller).await?;
+            } else {
+                self.ensure_machine_route(&id, caller).await?;
+            }
             args.env = None;
             return self
                 .network_call::<wire::CliList>(&id, caller, args, None)

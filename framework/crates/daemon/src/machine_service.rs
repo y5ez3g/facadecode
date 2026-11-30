@@ -436,6 +436,19 @@ impl Daemon {
             .map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
     }
 
+    /// As [`Self::ensure_machine_route`] for a query: a sleeping machine starts the build it has,
+    /// which is never installed or upgraded.
+    pub(crate) async fn query_machine_route(
+        &self,
+        machine_id: &str,
+        caller: &wire::Caller,
+    ) -> Result<(), ErrorBody> {
+        self.network
+            .wake_installed_route(machine_id, caller)
+            .await
+            .map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
+    }
+
     pub(crate) fn machine_failure(&self, machine_id: &str, mut error: ErrorBody) -> ErrorBody {
         if error.data.machines.is_empty() {
             let machines = self.network.machines();
