@@ -369,6 +369,25 @@ fn private_login_options(strict: bool) -> Vec<String> {
     args
 }
 
+/// The options saved logins put before the dedicated key's path.
+const DEDICATED_KEY_OPTIONS: [&str; 15] = [
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "IdentitiesOnly=yes",
+    "-o",
+    "IdentityAgent=none",
+    "-o",
+    "PubkeyAuthentication=yes",
+    "-o",
+    "PreferredAuthentications=publickey",
+    "-o",
+    "PasswordAuthentication=no",
+    "-o",
+    "KbdInteractiveAuthentication=no",
+    "-i",
+];
+
 /// Prepares the persisted login arguments used after dedicated-key enrollment.
 pub fn dedicated_login_args(
     args: &[String],
@@ -376,28 +395,25 @@ pub fn dedicated_login_args(
     known_hosts: Option<&Path>,
 ) -> anyhow::Result<Vec<String>> {
     let args = protected_login_options(args, "iIEy")?;
-    let mut words = [
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "IdentitiesOnly=yes",
-        "-o",
-        "IdentityAgent=none",
-        "-o",
-        "PubkeyAuthentication=yes",
-        "-o",
-        "PreferredAuthentications=publickey",
-        "-o",
-        "PasswordAuthentication=no",
-        "-o",
-        "KbdInteractiveAuthentication=no",
-        "-i",
-    ]
-    .map(String::from)
-    .to_vec();
+    let mut words = DEDICATED_KEY_OPTIONS.map(String::from).to_vec();
     words.push(ssh_literal_path(key_path)?);
     words.extend(strict_login_args(&args, known_hosts)?);
     Ok(words)
+}
+
+/// The person's own arguments in login arguments that [`dedicated_login_args`] saved, without the
+/// options and key Facade put before them, for a command that can ask for a password again.
+/// Arguments saved any other way come back unchanged.
+pub fn own_login_args(saved: &[String]) -> &[String] {
+    let fixed = DEDICATED_KEY_OPTIONS.len();
+    let private = private_login_options(true);
+    let dedicated = saved.len() > fixed + 1 + private.len()
+        && saved[..fixed].iter().eq(DEDICATED_KEY_OPTIONS.iter())
+        && saved[fixed + 1..fixed + 1 + private.len()] == private[..];
+    match dedicated {
+        true => &saved[fixed + 1 + private.len()..],
+        false => saved,
+    }
 }
 
 fn ssh_literal_path(path: &Path) -> anyhow::Result<String> {
