@@ -60,7 +60,7 @@ fn up_to_date(current: &str, launcher: &Path) -> anyhow::Result<()> {
     }
     if let Some(bin) = launcher.parent().filter(|_| launcher.is_file()) {
         println_or_end!(
-            "Facade Code Framework {current} is already up to date in {}.",
+            "Facade Framework {current} is already up to date in {}.",
             bin.display()
         );
     } else {

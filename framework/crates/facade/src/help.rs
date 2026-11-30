@@ -393,7 +393,7 @@ specified version, then hands off running services without stopping active
 agents."#,
         usage: r#"Usage: facade upgrade [--version X.Y.Z]"#,
         examples: r#"  facade upgrade
-  facade upgrade --version 0.1.6"#,
+  facade upgrade --version 0.0.2"#,
         details: r#"Options
       --version X.Y.Z  Install this release version
   -h, --help           Show help"#,

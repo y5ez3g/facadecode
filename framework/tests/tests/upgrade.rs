@@ -405,7 +405,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
             assert_eq!(
                 stdout(&output),
                 format!(
-                    "Facade Code Framework {CURRENT_BUILD} is already up to date in {}.\n",
+                    "Facade Framework {CURRENT_BUILD} is already up to date in {}.\n",
                     home.path.join("framework").join("bin").display()
                 )
             );
@@ -555,7 +555,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
         assert_eq!(
             stdout(&output),
             format!(
-                "Facade Code Framework {build} is already up to date in {}.\n",
+                "Facade Framework {build} is already up to date in {}.\n",
                 home.path.join("framework").join("bin").display()
             )
         );

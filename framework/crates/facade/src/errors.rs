@@ -1314,7 +1314,7 @@ pub(crate) fn takeover_silent(ours: &str, seconds: u64) -> String {
 /// Why this build could not take over from the running Facade Framework.
 pub(crate) fn takeover_refused(ours: &str, theirs: &str, error: &anyhow::Error) -> String {
     format!(
-        "could not upgrade Facade Code Framework {theirs} to {ours}: {}",
+        "could not upgrade Facade Framework {theirs} to {ours}: {}",
         cause(error)
     )
 }
