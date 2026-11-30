@@ -673,6 +673,77 @@ fn muse_reads_choose_model_until_the_composer_returns() {
     assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
 }
 
+/// OpenCode 2.1.4 draws its Getting started sidebar beside the session's input box on a wide
+/// screen. A message that it took was reported unconfirmed on a VM, its empty box unread.
+#[test]
+fn opencode_reads_its_box_beside_the_getting_started_sidebar() {
+    let rule = find("opencode").unwrap().unwrap();
+    let (mut typed, mut empty_beside_sidebar) = (false, 0);
+    replay_screen_log("opencode-2.1.4-sidebar.log", (132, 67), |view| {
+        if view.synchronized_update {
+            return;
+        }
+        let reading = read_box(&rule.input, view);
+        let row: String = view.rows[view.cursor.1]
+            .iter()
+            .map(|cell| cell.text())
+            .collect();
+        if row.contains("1+1=几") {
+            assert_eq!(
+                reading.info.state,
+                InputState::Draft,
+                "{}",
+                reading.info.evidence
+            );
+            typed = true;
+        } else if typed && screen_text(view).contains("Connect provider") {
+            assert_ne!(
+                reading.info.state,
+                InputState::Draft,
+                "{}",
+                reading.info.evidence
+            );
+            empty_beside_sidebar += usize::from(reading.info.state == InputState::Usable);
+        }
+    });
+    assert!(typed && empty_beside_sidebar > 0);
+
+    // Text in the box is a draft beside the sidebar, and the box reads the same without it.
+    let screen = |text: &str, cursor: usize, sidebar: bool| {
+        let side = |words: &str| match sidebar {
+            true => format!("\x1b[50G{words}"),
+            false => String::new(),
+        };
+        let output = format!(
+            "  ┃{}\r\n  ┃  {text}{}\r\n  ┃{}\r\n  ┃  Build auto · Model\r\n  ╹{}\x1b[2;{cursor}H",
+            side("Getting started"),
+            side("Connect provider"),
+            side("/connect"),
+            "▀".repeat(40),
+        );
+        let mut screen = Screen::new(80, 6, 0);
+        screen.feed(output.as_bytes());
+        screen.view()
+    };
+    for sidebar in [true, false] {
+        let draft = read_box(&rule.input, &screen("hello", 11, sidebar));
+        assert_eq!(
+            draft.info.state,
+            InputState::Draft,
+            "{}",
+            draft.info.evidence
+        );
+        assert_eq!(draft.draft.as_deref(), Some("hello"));
+        let empty = read_box(&rule.input, &screen("", 6, sidebar));
+        assert_eq!(
+            empty.info.state,
+            InputState::Usable,
+            "{}",
+            empty.info.evidence
+        );
+    }
+}
+
 #[test]
 fn opencode_screens_read_as_recorded() {
     reads_as_recorded("opencode");

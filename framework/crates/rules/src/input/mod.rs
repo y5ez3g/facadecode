@@ -2253,15 +2253,43 @@ impl<'a> Screen<'a> {
         let text_from = bar + 1 + gap_width;
         // A row that starts with the bar.
         let barred = |y: usize| self.char(y, bar) == rule.bar && all_space(&self.row(y)[..bar]);
+        let border = (cursor_row + 1..self.height()).find(|&y| !barred(y));
+        // OpenCode can draw a sidebar beside the box. The border's edge ends where the box does.
+        let right = border
+            .filter(|&border| self.char(border, bar) == rule.corner)
+            .and_then(|border| {
+                let row = self.row(border);
+                let from = row.partition_point(|cell| cell.column <= bar);
+                row[from..]
+                    .iter()
+                    .take_while(|cell| cell.text() == rule.edge)
+                    .last()
+                    .map(|cell| cell.column + 1)
+            })
+            .unwrap_or(self.cols);
+        // The cells of row `y` within the box, from `column`. Text beyond the border counts as
+        // the sidebar's only where a blank column parts it from the box.
+        let within = |y: usize, column: usize| {
+            let cells = self.from(y, column);
+            let blank = |at: usize| {
+                cells
+                    .iter()
+                    .find(|cell| cell.column == at)
+                    .is_none_or(|cell| cell.text() == " ")
+            };
+            match right > 0 && blank(right - 1) && blank(right) {
+                true => &cells[..cells.partition_point(|cell| cell.column < right)],
+                false => cells,
+            }
+        };
         // A row of the box: the bar, then its interior gap.
         let inside =
             |y: usize| barred(y) && (bar + 1..text_from).all(|column| self.char(y, column) == " ");
         // A row of the box with nothing after its bar.
-        let gap = |y: usize| barred(y) && all_space(self.from(y, bar + 1));
+        let gap = |y: usize| barred(y) && all_space(within(y, bar + 1));
         if !inside(cursor_row) || column < text_from {
             return missing();
         }
-        let border = (cursor_row + 1..self.height()).find(|&y| !barred(y));
         // Under the text, a blank box row, then the box's last row over the border. Where the screen
         // ends within the box, the blank row is the last thing looked for.
         let under = cursor_row + 1;
@@ -2272,7 +2300,7 @@ impl<'a> Screen<'a> {
                     && pad > cursor_row
                     && gap(pad)
                     && inside(border - 1)
-                    && !all_space(self.from(border - 1, text_from))
+                    && !all_space(within(border - 1, text_from))
             }),
             None => (under == self.height() || gap(under)).then_some(under),
         };
@@ -2289,7 +2317,7 @@ impl<'a> Screen<'a> {
         };
         if let Some(border) = border
             && let Some(footer) = &rule.interaction_footer
-            && footer.is_match(joined(self.from(border - 1, text_from)).trim_end())
+            && footer.is_match(joined(within(border - 1, text_from)).trim_end())
         {
             return interaction(
                 format!("the input box shows an interactive mode at row {border}"),
@@ -2308,7 +2336,7 @@ impl<'a> Screen<'a> {
                 ),
             };
         }
-        let lines: Vec<&Cells> = (top + 1..pad).map(|y| self.from(y, text_from)).collect();
+        let lines: Vec<&Cells> = (top + 1..pad).map(|y| within(y, text_from)).collect();
         let placeholder = lines.len() == 1 && rule.placeholder.is_match(&joined(lines[0]));
         let drafted = || drafted(&place, (text_from, top + 1), (None, None), &lines);
         if border.is_none() {
