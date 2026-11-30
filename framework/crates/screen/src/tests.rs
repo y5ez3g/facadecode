@@ -1300,3 +1300,47 @@ fn a_cleared_screen_is_not_kept_as_scrollback() {
     screen.feed(b"\x1b[2J\x1b[Hnext");
     assert_eq!(screen.text(10), ["one", "next"]);
 }
+
+/// A CLI measures an emoji with a skin tone or a zero width joiner sequence as one glyph two
+/// columns wide, as kitty, WezTerm and Ghostty draw it. The screen keeps the whole sequence in one
+/// wide cell, so the CLI's cursor and its text agree; other widths stay as they were.
+#[test]
+fn an_emoji_sequence_takes_the_columns_of_one_emoji() {
+    let cases = [
+        ("👋🏽", 2, "skin tone"),
+        ("👨\u{200d}👩\u{200d}👧", 2, "zero width joiners"),
+        (
+            "👩\u{200d}❤\u{fe0f}\u{200d}👨",
+            2,
+            "a joined emoji with a presentation selector",
+        ),
+        ("🧪", 2, "a single emoji"),
+        ("🇨🇳", 2, "a flag"),
+        ("中", 2, "a CJK character"),
+        ("e\u{301}", 1, "a combining accent"),
+    ];
+    for (text, width, what) in cases {
+        let mut screen = Screen::new(20, 3, 0);
+        screen.feed(format!("{text}|").as_bytes());
+        assert_eq!(screen.cursor(), (width + 1, 0), "{what}");
+        assert_eq!(screen.text(1), vec![format!("{text}|")], "{what}");
+        let view = screen.selection_view(0);
+        assert_eq!(
+            view.text((1, 1), (20, 1)),
+            format!("{text}|"),
+            "{what}: copy"
+        );
+        let mut copy = Screen::new(20, 3, 0);
+        copy.feed(&screen.redraw(false, true));
+        assert_eq!(copy.text(1), screen.text(1), "{what}: redraw");
+        assert_eq!(copy.cursor(), screen.cursor(), "{what}: redraw");
+    }
+
+    // A joiner after a letter or a modifier after a letter joins nothing.
+    let mut screen = Screen::new(20, 3, 0);
+    screen.feed("a\u{200d}👩|".as_bytes());
+    assert_eq!(screen.cursor(), (4, 0));
+    let mut screen = Screen::new(20, 3, 0);
+    screen.feed("a🏽|".as_bytes());
+    assert_eq!(screen.cursor(), (4, 0));
+}

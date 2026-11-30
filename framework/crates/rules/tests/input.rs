@@ -2946,3 +2946,41 @@ fn copilot_reads_its_model_menu_while_the_filter_holds_text() {
 fn oh_my_pi_reads_its_model_menu_while_the_filter_holds_text() {
     reads_its_model_menu_with_a_filter("omp");
 }
+
+/// Pi 1.5.1 counts an emoji with a skin tone or joined by zero width joiners as two columns,
+/// then hides the terminal cursor and draws its own caret after the text. The screen measures the
+/// sequence the same way, so the message Facade typed reads as its own draft, caret at its end.
+/// Before, the caret sat six columns right of the terminal cursor and the box read as unknown:
+/// the message stayed unsent in the box and every later delivery failed.
+#[test]
+fn pi_reads_its_draft_after_joined_emoji() {
+    let pi = find("pi").unwrap().unwrap();
+    let message = "📨 Message m66 from command line\n\
+                   EMOJI-T 👋🏽 👨\u{200d}👩\u{200d}👧 🇨🇳 🧪 é ñ 中 （这条不用回复，不要做任何事）";
+    let mut drafts = 0;
+    replay_screen_log("pi-1.5.1-emoji-cursor.log", (120, 30), |view| {
+        if view.synchronized_update || !screen_text(view).contains("EMOJI-T") {
+            return;
+        }
+        let reading = read_box_for_typing(&pi.input, view, false);
+        assert_eq!(
+            reading.info.state,
+            InputState::Draft,
+            "{}",
+            reading.info.evidence
+        );
+        let draft = reading.draft.as_deref().unwrap();
+        assert!(
+            is_own_draft(&pi.paste, draft, message, reading.draft_hidden()),
+            "{draft:?}"
+        );
+        assert!(
+            view.cursor.0 < 120
+                && view.rows[view.cursor.1]
+                    .iter()
+                    .any(|cell| { cell.inverse && cell.column == view.cursor.0 })
+        );
+        drafts += 1;
+    });
+    assert!(drafts > 0);
+}
