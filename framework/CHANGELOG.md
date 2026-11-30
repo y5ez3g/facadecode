@@ -42,6 +42,9 @@
   someone attaches. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
 - **Oh My Pi:** Deliver messages to an idle agent that shows its grey prediction of your next prompt after a daemon
   restart or an upgrade, instead of waiting until it gets a new prompt. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- **Claude Code:** Tell whoever started the agent, and fail its first prompt, when Claude Code waits at its first-run
+  text style or login screen on a machine where it was never set up, instead of waiting without a word.
+  ([#125](https://github.com/y5ez3g/facadecode/pull/125))
 - Deliver replies from another machine as soon as you reconnect after a network cut, instead of timing out for
   several minutes. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
 - **macOS:** Keep Attach reconnecting, instead of exiting, when Facade Framework closes the connection before
