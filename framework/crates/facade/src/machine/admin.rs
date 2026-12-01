@@ -987,7 +987,8 @@ fn remove_exactly(
                 removed.machine_id == machine_id,
                 "Facade reported a different removed machine ID"
             );
-            Ok(Some(removed))
+            // Without a transport the daemon only revoked SSH authorization (SEC-36).
+            Ok(removed.transport.is_some().then_some(removed))
         }
         Err(error)
             if error

@@ -154,7 +154,13 @@ fn ssh_args(transport: &SshTransport) -> &[String] {
 
 fn print_removed(removed: &MachineRemoveResult, given: &str) -> String {
     let name = display_name(removed.name.as_deref().unwrap_or(given));
-    println_or_end!("Removed the saved connection to {name}.");
+    // SEC-36: a machine known here without a saved connection still has its SSH authorization
+    // revoked; the daemon then returns no transport.
+    if removed.transport.is_some() {
+        println_or_end!("Removed the saved connection to {name}.");
+    } else {
+        println_or_end!("No saved connection to {name}.");
+    }
     if let Some(via) = &removed.via {
         println_or_end!("{name} is still reachable via {}.", display_name(via));
     }

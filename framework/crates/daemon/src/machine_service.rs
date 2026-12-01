@@ -507,21 +507,27 @@ impl Daemon {
         error
     }
 
+    /// Removes the saved connection to a machine and, SEC-36, revokes the Facade Framework SSH
+    /// authorization this account gave it: the `# facade:<name>:<ID>` lines of its
+    /// authorized_keys. A machine known here that has no saved connection still has its lines
+    /// revoked, and the result then carries no transport; a machine never seen here is refused.
     pub(crate) async fn remove_machine(
         &self,
         args: wire::MachineRemoveArgs,
     ) -> Result<wire::MachineRemoveResult, ErrorBody> {
         let _changing = self.machine_changes.lock().await;
-        let (id, name) = if let Some(id) = args.expected_machine_id {
+        let (id, name, known) = if let Some(id) = args.expected_machine_id {
             if !is_uuid_v4(&id) {
                 return Err(ErrorBody::invalid_argument(
                     "expected_machine_id must be a full machine ID",
                 ));
             }
-            (id.clone(), id)
+            let known = self.network.kept_name(&id);
+            let name = known.clone().unwrap_or_else(|| id.clone());
+            (id, name, known.is_some())
         } else {
             let target = self.select_machine(machine_selector(&args.machine)?)?;
-            (target.machine_id, target.name)
+            (target.machine_id, target.name, true)
         };
         let machine_id = &id;
         if *machine_id == self.machine_id {
@@ -530,24 +536,28 @@ impl Daemon {
                 ErrorBody::invalid_argument("cannot remove the local machine"),
             ));
         }
-        let name = self
+        let live = self
             .network
             .machines()
             .into_iter()
-            .find(|machine| machine.machine_id == *machine_id)
-            .map_or(name, |machine| machine.name);
+            .find(|machine| machine.machine_id == *machine_id);
+        let known = known || live.is_some();
+        let name = live.map_or(name, |machine| machine.name);
         let saved = blocking_in_place(|| self.store.delete_connection(machine_id))
-            .map_err(ErrorBody::internal)?
-            .ok_or_else(|| {
-                self.machine_failure(
-                    machine_id,
-                    ErrorBody::new(
-                        Reason::NotFound,
-                        "this machine has no saved connection to remove",
-                    ),
-                )
-            })?;
-        self.network.remove_saved(machine_id);
+            .map_err(ErrorBody::internal)?;
+        if saved.is_none() && !known {
+            return Err(self.machine_failure(
+                machine_id,
+                ErrorBody::new(
+                    Reason::NotFound,
+                    "this machine has no saved connection to remove",
+                ),
+            ));
+        }
+        if saved.is_some() {
+            self.network.remove_saved(machine_id);
+        }
+        self.revoke_ssh_authorization(machine_id, &name);
         let route = self
             .network
             .machines()
@@ -560,9 +570,9 @@ impl Daemon {
             .and_then(|route| self.machine_address_part(&route[0]).ok());
         self.publish_machine_table();
         Ok(wire::MachineRemoveResult {
-            machine_id: saved.config.machine_id,
+            machine_id: id.clone(),
             name: Some(name),
-            transport: Some(wire::SshTransport {
+            transport: saved.map(|saved| wire::SshTransport {
                 ssh_destination: saved.config.ssh_destination,
                 ssh_args: saved.argv,
                 remote_home: saved.config.remote_home,
@@ -570,6 +580,34 @@ impl Daemon {
             reachable,
             via,
         })
+    }
+
+    /// SEC-36: revokes the lines this account's authorized_keys keeps for `machine_id`, under the
+    /// file's own lock, replacing the file whole with its permissions kept. Where the daemon
+    /// cannot write it, as a Windows Administrators file it is not elevated for, it logs why; the
+    /// Shell's remove then tries again and says what to do.
+    fn revoke_ssh_authorization(&self, machine_id: &str, name: &str) {
+        let revoked = blocking_in_place(|| {
+            let file = facade_base::ssh::authorization_file()?;
+            let revoked = file.revoke_peer(machine_id)?;
+            Ok::<_, anyhow::Error>((revoked, file.path().to_owned()))
+        });
+        match revoked {
+            Ok((true, path)) => crate::log(
+                "info",
+                &format!(
+                    "revoked the SSH authorization of machine {name} ({machine_id}) in {}",
+                    path.display()
+                ),
+            ),
+            Ok((false, _)) => {}
+            Err(error) => crate::log(
+                "warn",
+                &format!(
+                    "could not revoke the SSH authorization of machine {name} ({machine_id}): {error:#}"
+                ),
+            ),
+        }
     }
 
     pub(crate) async fn rename_local_machine(

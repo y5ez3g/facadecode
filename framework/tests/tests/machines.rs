@@ -3341,34 +3341,80 @@ mod authorization {
         kept_key(&local, &remote_keys, "laptop", &local_id);
     }
 
+    /// SEC-36: a remove through the daemon alone, as Facade Extension or any protocol client
+    /// sends it, revokes the removed machine's key here; the Shell's default remove does the
+    /// same on the other end, without SSH.
     #[test]
-    fn reciprocal_remove_revokes_the_peer_key_when_the_return_route_is_already_absent() {
+    fn a_remove_at_the_daemon_boundary_revokes_the_removed_machine_s_key() {
         let local = TestHome::new("no-return-laptop");
         let remote = TestHome::new("no-return-devbox");
         let (local_id, _, local_keys, remote_keys) = pair(&local, &remote);
         let added = add_pair(&local, &remote);
         assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        kept_key(&local, &remote_keys, "laptop", &local_id);
 
-        // Remove the saved route at the daemon boundary, leaving its SSH grants intact.
-        connect(&remote).call_ok(
+        let removed = connect(&remote).call_ok(
             "machine.remove",
             json!({ "machine": local_id, "expected_machine_id": local_id }),
         );
-        kept_key(&local, &remote_keys, "laptop", &local_id);
+        assert!(removed["transport"].is_object(), "{removed}");
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial,
+            "the daemon revoked laptop's key on devbox"
+        );
 
-        let removed = local.run_facade(&["machine", "remove", "--bidirectional", "devbox"]);
+        let attempts = ssh_attempts(&remote);
+        let removed = local.run_facade(&["machine", "remove", "devbox"]);
         assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
         assert_eq!(
             stdout(&removed),
-            "Removed the saved connection to devbox.\nNo saved return connection from devbox to laptop.\n"
+            "Removed the saved connection to devbox.\n"
         );
         assert!(removed.stderr.is_empty(), "{}", stderr(&removed));
         assert_eq!(
-            fs::read_to_string(local_keys.authorized).unwrap(),
-            local_keys.initial
+            ssh_attempts(&remote),
+            attempts,
+            "the default remove is local"
         );
         assert_eq!(
-            fs::read_to_string(remote_keys.authorized).unwrap(),
+            fs::read_to_string(&local_keys.authorized).unwrap(),
+            local_keys.initial,
+            "devbox's key on laptop went with its saved connection"
+        );
+    }
+
+    /// SEC-36: a machine that added this one with a password keeps no key here once it is
+    /// removed, though this machine never saved a connection to it.
+    #[test]
+    fn removing_a_machine_without_a_saved_connection_revokes_its_key() {
+        let local = TestHome::new("one-way-laptop");
+        let remote = TestHome::new("one-way-devbox");
+        let (local_id, _, _, remote_keys) = pair(&local, &remote);
+        let added = local
+            .command(&test_binaries().facade)
+            .env(
+                "FACADE_TEST_SSH_HOST_KEYS",
+                local.folder().join("ssh-host-keys"),
+            )
+            .args([
+                "machine",
+                "add",
+                "--home",
+                remote.path.to_str().unwrap(),
+                "devbox",
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        kept_key(&local, &remote_keys, "laptop", &local_id);
+
+        let removed = remote.run_facade(&["machine", "remove", "laptop"]);
+        assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+        assert_eq!(stdout(&removed), "No saved connection to laptop.\n");
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
             remote_keys.initial
         );
     }
