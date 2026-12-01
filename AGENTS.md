@@ -23,6 +23,14 @@ Run IDE development commands from `ide/`; open that folder to use its existing e
 Keep GitHub workflows and repository-wide metadata at the repository root. Each product keeps its own package manifest
 and build process. Moving the repository does not authorize integrating or replacing the old built-in agent extension.
 
+## Framework rules
+
+Read [docs/framework/README.md](docs/framework/README.md) first: it lists the Framework specification, the reading
+order and the rule ID prefixes. A change to behavior cites the IDs of the rules it implements or changes, for example
+`NET-12`, in code comments, tests and commit messages. A released ID is never reused.
+`python3 -B -m unittest discover -s ci` checks that every ID cited in `framework/`, `extension/src/` and `ci/` is
+defined under `docs/framework/`, and that relative links in the documentation resolve.
+
 ## Working safely
 
 Follow current user instructions and preserve unrelated tracked, untracked and ignored files. Work on a numbered
