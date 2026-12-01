@@ -56,9 +56,8 @@ fn own_facade_line(test: &TestHome, cli: &str) {
 #[test]
 fn a_run_beside_the_person_s_own_facade_line_gets_facade_s_tools() {
     for cli in [
-        "claude", "codex", "opencode", "pi", "muse", "agy", "devin", "kiro-cli", "qoder",
+        "claude", "codex", "opencode", "pi", "muse", "agy", "devin", "grok", "kiro-cli", "qoder",
         "omp",
-        // STUB(T1a): "grok" joins once its project entry is connected.
     ] {
         let test = TestHome::new(&format!("beside-{cli}"));
         own_facade_line(&test, cli);

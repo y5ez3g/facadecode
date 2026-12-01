@@ -60,7 +60,6 @@ impl Native {
         home: &Path,
         user: &Path,
         cwd: &Path,
-        devin_config_root: Option<&Path>,
     ) -> anyhow::Result<Option<Value>> {
         let given = |option: &str| option_value(arguments, option).map(Path::new);
         let settings = match self {
@@ -92,11 +91,12 @@ impl Native {
                 json_file(&plugin.join(file))?
             }
             Native::Devin => {
-                let Some(config_root) = devin_config_root else {
+                // The entry the Devin runs in the project share, which holds no run's identity.
+                let file = cwd.join(".devin/mcp_config.local.json");
+                if !file.is_file() {
                     return Ok(None);
-                };
-                let file = config_root.join("devin/mcp_config.json");
-                json_file(&in_run_folder(&file, home)?)?
+                }
+                json_file(&file)?
             }
             Native::Qoder => {
                 let Some(file) = given("--mcp-config") else {

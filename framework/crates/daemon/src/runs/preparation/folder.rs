@@ -18,7 +18,6 @@ pub(crate) struct RunFiles {
     folder: Option<PathBuf>,
     session: Option<Option<String>>,
     contents: Vec<(String, String)>,
-    config_links: Vec<(PathBuf, PathBuf)>,
     projection: Option<Projection>,
 }
 
@@ -42,15 +41,9 @@ impl RunFiles {
         self.folder.as_deref().expect("a rule has a run folder")
     }
 
-    pub(super) fn fill(
-        &mut self,
-        session: Option<Option<&str>>,
-        contents: Vec<(String, String)>,
-        config_links: Vec<(PathBuf, PathBuf)>,
-    ) {
+    pub(super) fn fill(&mut self, session: Option<Option<&str>>, contents: Vec<(String, String)>) {
         self.session = session.map(|value| value.map(str::to_owned));
         self.contents = contents;
-        self.config_links = config_links;
     }
 
     pub(super) fn project(&mut self, projection: Projection) {
@@ -91,19 +84,6 @@ impl RunFiles {
             };
             write()
                 .map_err(|error| anyhow::anyhow!("could not write {}: {error}", path.display()))?;
-        }
-        for (relative, original) in &self.config_links {
-            let alias = at.join(relative);
-            let parent = alias
-                .parent()
-                .expect("a run configuration alias has a parent");
-            private_folder(parent)?;
-            facade_base::files::link_config_entry(original, &alias).map_err(|error| {
-                anyhow::anyhow!(
-                    "could not link configuration entry {}: {error}",
-                    original.display()
-                )
-            })?;
         }
         if let Some(projection) = &self.projection {
             projection.create(at)?;
@@ -298,7 +278,6 @@ mod tests {
         first.fill(
             Some(Some("86da4482-2bae-4a45-b193-a5664c19826a")),
             files.to_vec(),
-            vec![],
         );
         first.create().unwrap();
         assert_eq!(find(&runs, "a1"), Some(first.path().to_owned()));
@@ -321,7 +300,7 @@ mod tests {
                 file.display()
             );
         }
-        second.fill(None, vec![], vec![]);
+        second.fill(None, vec![]);
         second.create().unwrap();
         assert!(
             !session_file(second.path()).exists(),

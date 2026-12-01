@@ -110,7 +110,7 @@ fn a_settings_file_that_cannot_be_read_refuses_every_start() {
     let file = home.path.join("facade.json").display().to_string();
     settings(&home, "{\n  \"yolo\": \"false\",\n  \"colour\": 1\n}");
     let said = format!(
-        "{file}:2:3: yolo must be true or false; received string; {file}:3:3: \"colour\" is not a \
+        "{file}:2:3: yolo must be true or false; received \"false\"; {file}:3:3: \"colour\" is not a \
          Facade setting; the settings are yolo, names and clis"
     );
     let mut command = home.command(&test_binaries().facade);
@@ -595,7 +595,7 @@ fn a_resume_reads_yolo_from_the_settings_file_as_a_start_does() {
     let refused = resume().unwrap();
     assert!(
         !refused.status.success()
-            && stderr(&refused).contains(":1:2: yolo must be true or false; received number"),
+            && stderr(&refused).contains(":1:2: yolo must be true or false; received 0"),
         "{}",
         stderr(&refused)
     );

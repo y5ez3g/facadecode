@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use facade_base::programs::program_name;
+use facade_base::system::{SYSTEM, System};
 use serde_json::{Map, Value, json};
 
 use crate::RUN_CREDENTIAL_ARG;
@@ -166,10 +167,34 @@ pub(super) fn is_server_program(program: Option<&str>) -> bool {
     program.is_some_and(|program| program_name(Path::new(program)) == SERVER_PROGRAM)
 }
 
-/// Start the relay with inherited handles so PowerShell never handles its MCP bytes. The relay
-/// takes the run's credential from the CLI's environment; where `required`, a CLI without it, such
-/// as a session the person starts, gets no relay and so no tools.
-pub(super) fn windows_launcher(program: &str, required: bool) -> (String, Vec<String>) {
+/// The command and arguments, on this system, of a launcher of `program`, the relay, for a server
+/// entry that holds no run's identity: it takes the run's credential from [`RUN_TOKEN`] in the
+/// CLI's environment, takes it out of the relay's, and gives it to the relay. Where `required`,
+/// a launcher without a credential of the run's form, as in a session the person starts or from a
+/// CLI that passes a `${…}` reference on as it is, starts no relay, so that session gets no tools.
+pub(super) fn launcher(program: &str, required: bool) -> (String, Vec<String>) {
+    if SYSTEM == System::Windows {
+        return windows_launcher(program, required);
+    }
+    let check = if required {
+        "case $token in ''|*[!0-9a-f]*) exit 1;; esac\n[ ${#token} -eq 64 ] || exit 1\n"
+    } else {
+        ""
+    };
+    let script = format!(
+        r#"token=${RUN_TOKEN}
+unset {RUN_TOKEN}
+{check}if [ -n "$token" ]; then exec "$1" {RUN_CREDENTIAL_ARG} "$token"; fi
+exec "$1""#,
+    );
+    (
+        "/bin/sh".into(),
+        vec!["-c".into(), script, "facade-mcp".into(), program.into()],
+    )
+}
+
+/// Start the relay with inherited handles so PowerShell never handles its MCP bytes.
+fn windows_launcher(program: &str, required: bool) -> (String, Vec<String>) {
     let program = powershell_word(program);
     let required = if required {
         "if (-not $token) { exit 1 }\n"
@@ -196,4 +221,41 @@ exit $child.ExitCode
     let mut words = command.split_ascii_whitespace().map(str::to_owned);
     let launcher = words.next().expect("encoded PowerShell names its program");
     (launcher, words.collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A launcher that requires the run's credential starts the relay only with one of its form:
+    /// not without one, and not with a `${…}` reference a CLI passed on as it is. One that does not
+    /// require it starts the relay without one too.
+    #[test]
+    fn a_required_launcher_starts_no_relay_without_the_run_s_credential() {
+        if SYSTEM != System::Unix {
+            return;
+        }
+        let token = "0123456789abcdef".repeat(4);
+        let run = |required: bool, given: Option<&str>| {
+            let (program, args) = launcher("/bin/echo", required);
+            let mut command = std::process::Command::new(program);
+            command.args(args).env_remove(RUN_TOKEN);
+            if let Some(given) = given {
+                command.env(RUN_TOKEN, given);
+            }
+            let output = command.output().unwrap();
+            (
+                output.status.success(),
+                String::from_utf8_lossy(&output.stdout).trim().to_string(),
+            )
+        };
+        assert_eq!(
+            run(true, Some(&token)),
+            (true, format!("{RUN_CREDENTIAL_ARG} {token}"))
+        );
+        for given in [None, Some(""), Some("${FACADE_RUN_TOKEN}"), Some("abc")] {
+            assert!(!run(true, given).0, "{given:?}");
+        }
+        assert_eq!(run(false, None), (true, String::new()));
+    }
 }

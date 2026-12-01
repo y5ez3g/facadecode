@@ -106,6 +106,10 @@ const SETTINGS: [(&str, &str); 4] = [
     ("$schema", "$schema must be a string"),
 ];
 
+/// The settings whose values are a fixed list, whose problem shows a string received
+/// ([`Json::shown_choice`]).
+const FIXED_CHOICES: [&str; 1] = ["yolo"];
+
 const NAMES_ARE_STRINGS: &str = "names must be a list of strings";
 
 /// The path to the settings file of the Facade home, even before the file exists.
@@ -221,7 +225,7 @@ pub fn parse(text: &str, shown: &str) -> Result<Settings, Vec<String>> {
         Some(other) => {
             return Err(vec![format!(
                 "{shown} must hold one object, such as {{}}; it holds {}",
-                other.json.kind()
+                other.json.shown()
             )]);
         }
     };
@@ -235,7 +239,14 @@ pub fn parse(text: &str, shown: &str) -> Result<Settings, Vec<String>> {
             ("clis", Json::Object(clis)) => settings.clis = clis,
             ("$schema", Json::String(_)) => {}
             (key, other) => problems.push(match SETTINGS.iter().find(|(name, _)| *name == key) {
-                Some((_, must)) => format!("{}: {must}; received {}", place(at), other.kind()),
+                Some((_, must)) => {
+                    let received = if FIXED_CHOICES.contains(&key) {
+                        other.shown_choice()
+                    } else {
+                        other.shown()
+                    };
+                    format!("{}: {must}; received {received}", place(at))
+                }
                 None => format!(
                     "{}: {} is not a Facade setting; the settings are yolo, names and clis",
                     place(at),
@@ -278,7 +289,7 @@ fn read_names<'a>(
             other => problems.push(format!(
                 "{}: {NAMES_ARE_STRINGS}; received {}",
                 place(name.at),
-                other.kind()
+                other.shown()
             )),
         }
     }
@@ -400,21 +411,42 @@ pub enum Json {
     Object(Vec<Member>),
     Array(Vec<Node>),
     String(String),
-    Number,
+    /// A number, as the file writes it.
+    Number(String),
     Bool(bool),
     Null,
 }
 
+/// The longest string, in characters, that a problem shows whole.
+const SHOWN_STRING: usize = 40;
+
 impl Json {
-    /// The value's JSON type, as a problem names it: never its text.
-    pub fn kind(&self) -> &'static str {
+    /// The value as a problem shows what the file holds, so that the person finds it: a number,
+    /// true, false and null as written; a string, an array or an object by its kind. A string can
+    /// be a key or a token, and a problem reaches models through `start_agent`, so no string of
+    /// the file shows but [`Json::shown_choice`]'s.
+    pub fn shown(&self) -> String {
         match self {
-            Json::Object(_) => "object",
-            Json::Array(_) => "array",
-            Json::String(_) => "string",
-            Json::Number => "number",
-            Json::Bool(_) => "boolean",
-            Json::Null => "null",
+            Json::String(_) => "a string".into(),
+            other => other.shown_choice(),
+        }
+    }
+
+    /// The value of a setting whose values are a fixed list, such as a CLI's `type`, as a problem
+    /// shows it: as [`Json::shown`], but a string quoted, cut with an ellipsis past
+    /// [`SHOWN_STRING`] characters, as the person wrote a choice there.
+    pub fn shown_choice(&self) -> String {
+        match self {
+            Json::Object(_) => "an object".into(),
+            Json::Array(_) => "an array".into(),
+            Json::String(text) if text.chars().count() > SHOWN_STRING => {
+                let cut: String = text.chars().take(SHOWN_STRING).collect();
+                quoted(&format!("{cut}…"))
+            }
+            Json::String(text) => quoted(text),
+            Json::Number(written) => written.clone(),
+            Json::Bool(value) => value.to_string(),
+            Json::Null => "null".into(),
         }
     }
 }
@@ -614,7 +646,7 @@ impl Cursor<'_> {
                 return Err(begins);
             }
         }
-        Ok(Json::Number)
+        Ok(Json::Number(self.text[begins..self.at].to_owned()))
     }
 
     /// How many digits come next, which are then read.
@@ -715,14 +747,14 @@ mod tests {
         );
         let settings = read(text).unwrap();
         assert!(!settings.yolo && settings.names.is_none());
-        let members: Vec<(&str, &str)> = settings
+        let members: Vec<(&str, String)> = settings
             .clis
             .iter()
-            .map(|member| (member.key.as_str(), member.value.json.kind()))
+            .map(|member| (member.key.as_str(), member.value.json.shown()))
             .collect();
         assert_eq!(
             members,
-            [("y", "array"), ("x", "number")],
+            [("y", "an array".to_string()), ("x", "42".to_string())],
             "each entry as it is, in the file's order"
         );
         let y = &settings.clis[0];
@@ -749,7 +781,7 @@ mod tests {
         assert_eq!(
             said(r#"{"yolo": "false"}"#),
             [format!(
-                "{FILE}:1:2: yolo must be true or false; received string"
+                r#"{FILE}:1:2: yolo must be true or false; received "false""#
             )]
         );
         assert_eq!(
@@ -761,13 +793,13 @@ mod tests {
         assert_eq!(
             said("[]"),
             [format!(
-                "{FILE} must hold one object, such as {{}}; it holds array"
+                "{FILE} must hold one object, such as {{}}; it holds an array"
             )]
         );
         assert_eq!(
             said("7"),
             [format!(
-                "{FILE} must hold one object, such as {{}}; it holds number"
+                "{FILE} must hold one object, such as {{}}; it holds 7"
             )]
         );
         assert_eq!(
@@ -779,29 +811,55 @@ mod tests {
         assert_eq!(
             said(r#"{"names": "Ada"}"#),
             [format!(
-                "{FILE}:1:2: names must be a list of strings; received string"
+                "{FILE}:1:2: names must be a list of strings; received a string"
             )]
         );
         assert_eq!(
             said(r#"{"names": ["Ada", 3, " "]}"#),
             [
-                format!("{FILE}:1:19: names must be a list of strings; received number"),
+                format!("{FILE}:1:19: names must be a list of strings; received 3"),
                 format!("{FILE}:1:22: the name at position 3 must not be empty or only spaces")
             ]
         );
         assert_eq!(
             said(r#"{"clis": []}"#),
             [format!(
-                "{FILE}:1:2: clis must be an object of CLIs by name; received array"
+                "{FILE}:1:2: clis must be an object of CLIs by name; received an array"
             )]
         );
         assert_eq!(
             said(r#"{"$schema": 1}"#),
-            [format!(
-                "{FILE}:1:2: $schema must be a string; received number"
-            )]
+            [format!("{FILE}:1:2: $schema must be a string; received 1")]
         );
         assert_eq!(said(r#"{"yolo": 1, "x": 2}"#).len(), 2, "every problem");
+        // A value is shown as written, a long string cut, an object by its kind.
+        assert_eq!(
+            said(r#"{"yolo": -1.5e3}"#),
+            [format!(
+                "{FILE}:1:2: yolo must be true or false; received -1.5e3"
+            )]
+        );
+        let long = "y".repeat(60);
+        assert_eq!(
+            said(&format!(r#"{{"yolo": "{long}"}}"#)),
+            [format!(
+                "{FILE}:1:2: yolo must be true or false; received \"{}…\"",
+                "y".repeat(40)
+            )]
+        );
+        assert_eq!(
+            said(r#"{"yolo": {"on": true}}"#),
+            [format!(
+                "{FILE}:1:2: yolo must be true or false; received an object"
+            )]
+        );
+        // A free-form setting's string can be a key: a problem names its kind alone.
+        assert_eq!(
+            said(r#"{"clis": "sk-live-secret"}"#),
+            [format!(
+                "{FILE}:1:2: clis must be an object of CLIs by name; received a string"
+            )]
+        );
     }
 
     /// A key twice in the same object is a problem at its second place, at any depth; the same key
