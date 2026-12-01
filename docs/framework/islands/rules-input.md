@@ -84,6 +84,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     as well, as Pi cuts its footer first, and unknown over a whole footer, never usable. Over a whole
     footer, an extension's rows or a footer of more rows may have taken the keys' place, and Pi's own
     input can stand under such rows too.
+    The question fallback skips a closing rule when `transcript_notice` matches the rows from
+    the previous rule or the viewport's first row. Pi recognizes the full `Package Updates Available`
+    notice and its `Packages:` list when that list starts the viewport (TERM-56, MSG-29).
   - Muse Code's frame also scrolls without a mark (`scrolls_unmarked`), its prompt row with the
     draft's first rows. A frame without its prompt row is then a draft cut above, as Pi's cut editor
     is, where it ends in the cursor's row, behind the text, and no menu shows.

@@ -2239,8 +2239,22 @@ impl<'a> Screen<'a> {
             .rev()
             .find(|&y| question.top.is_match(&self.lines[y]))?;
         let asked = top + 2 < upper - 1 && !shown(top + 1) && shown(top + 2) && !shown(upper - 1);
+        if !asked {
+            return None;
+        }
+        // TERM-56, MSG-29. Pi's package notice can leave its closing rule above a reply
+        // even after the heading scrolls out of view.
+        if let Some(notice) = &question.transcript_notice {
+            let first = (0..top)
+                .rev()
+                .find(|&y| question.top.is_match(&self.lines[y]))
+                .unwrap_or(0);
+            if notice.is_match(&self.lines[first..top].join("\n")) {
+                return None;
+            }
+        }
         let footer = (1..=question.footer_rows).all(|row| shown(lower + row));
-        asked.then_some((top, !footer))
+        Some((top, !footer))
     }
 
     /// A draft in an editor the screen has no room for, otherwise `none`. The CLI keeps the cursor's

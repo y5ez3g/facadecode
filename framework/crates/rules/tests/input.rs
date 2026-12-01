@@ -810,6 +810,35 @@ fn pi_screens_read_as_recorded() {
     reads_as_recorded("pi");
 }
 
+#[test]
+fn pi_package_update_notice_keeps_the_input_usable() {
+    // TERM-56, MSG-29. The release capture shows the full notice above the reply. The live
+    // 1.5.1 capture keeps the package list and its closing rule while the third turn works.
+    let pi = find("pi").unwrap().unwrap();
+    let full = "pi-1.5.1/package-updates-before-second-send";
+    for label in [full, "pi-1.5.1/package-updates-scrolled-while-working"] {
+        let view = view_of(&screen_of("pi", label));
+        let reading = read_box_for_typing(&pi.input, &view, false);
+        assert_eq!(
+            reading.info.state,
+            InputState::Usable,
+            "{label}: {reading:?}"
+        );
+        assert_eq!(reading.line.unwrap().row, 25);
+        assert_eq!(reading.wait_kind, None);
+    }
+
+    // Show just the recorded notice, with a parked terminal cursor and no drawn caret.
+    let mut view = view_of(&screen_of("pi", full));
+    view.rows.truncate(19);
+    view.continues.truncate(19);
+    view.cursor = (119, 18);
+    let reading = read_box_for_typing(&pi.input, &view, false);
+    assert_eq!(reading.info.state, InputState::Unknown, "{reading:?}");
+    assert_eq!(reading.wait_kind, None);
+    assert!(reading.line.is_none());
+}
+
 fn pi_provisioning_view(cols: u16, notices: &[&str]) -> ScreenView {
     let mut screen = Screen::new(cols, 24, 0);
     for notice in notices {

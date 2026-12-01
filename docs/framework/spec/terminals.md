@@ -128,7 +128,7 @@ always use paste markers, while `facade type` and `type_text` bracket only when 
 | Muse Code (`muse`) | Not recorded | No cursor field | Prints only changed cells and answers a resize after about 280 ms, so the recovery nudge lasts until it draws; paced typing on Windows; Theme menu |
 | Oh My Pi (`omp`) | Not recorded | Visible terminal cursor (`hardware_cursor`), band layout | Switching to the alternate screen on resize is not in the code (open question) |
 | OpenCode (`opencode`) | Alternate screen; DEC 2026; mouse; focus; DEC 2027 and 2031 | No cursor field | Asks OSC 10/11, `?2026$p`, `CSI ?u`, XTGETTCAP, `CSI 14t`, OSC 7501; one-space gap below 44 columns (`narrow_below`) |
-| Pi (`pi`) | Alternate screen; DEC 2026; mouse 1000/1002/1003/1006; focus; DEC 2031; autowrap off; kitty flags pushed | Hides the terminal cursor and draws its own inverse caret (no `hardware_cursor`) | Asks OSC 10, 11, the 16 palette colors and OSC 7501; the emoji width patch exists for Pi |
+| Pi (`pi`) | Alternate screen; DEC 2026; mouse 1000/1002/1003/1006; focus; DEC 2031; autowrap off; kitty flags pushed | Hides the terminal cursor and draws its own inverse caret (no `hardware_cursor`) | The caret identifies the input frame below the `Package Updates Available` notice (TERM-56). Asks OSC 10, 11, the 16 palette colors and OSC 7501. Pi uses the emoji width patch. |
 | Qoder (`qoder`) | Main screen; DEC 2026; focus reports | Hidden terminal cursor inside a complete frame (`hidden_cursor_in_frame`) | Asks `CSI ?u`, OSC 11, `CSI >q`, `CSI >4;?m`, DA1, OSC 7501; terminal-setup menu |
 
 ### Scenarios

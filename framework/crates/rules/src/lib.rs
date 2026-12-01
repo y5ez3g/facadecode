@@ -600,6 +600,9 @@ pub struct Editor {
 pub(crate) struct Question {
     /// The rule over the question.
     pub(crate) top: Pattern,
+    /// A transcript notice's visible rows up to its closing rule.
+    #[serde(default)]
+    pub(crate) transcript_notice: Option<Pattern>,
     /// The row of the keys, the first of them where they wrap.
     pub(crate) keys: Pattern,
     /// How many rows the CLI's own footer has, right under its input. The CLI cuts them before the
