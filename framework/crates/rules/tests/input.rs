@@ -3087,6 +3087,28 @@ fn grok_reads_its_input_between_the_sides_of_its_box() {
     }
 }
 
+/// Grok Build's stable build, 1.0.97 on Windows, draws the same input in a square box with a `>`
+/// prompt: its drafts and its empty box read as the unified build's do.
+#[test]
+fn grok_stable_reads_its_square_box() {
+    let rule = &find("grok").unwrap().unwrap().input;
+    let stable = |label: &str| view_of(&screen_of("grok", &format!("grok-1.0.97-windows/{label}")));
+    let typed = read_box(rule, &stable("typed-wrapped"));
+    assert_eq!(typed.info.state, InputState::Draft, "{typed:?}");
+    assert_eq!(
+        typed.draft.as_deref(),
+        Some(concat!(
+            "hello from the stable build and a long tail of words so that the draft wraps past the ",
+            "right side of the square\nbox drawn by the stable build of Grok"
+        ))
+    );
+    for label in ["idle", "cleared", "working", "done"] {
+        let empty = read_box(rule, &stable(label));
+        assert_eq!(empty.info.state, InputState::Usable, "{label}: {empty:?}");
+        assert_eq!(empty.line.as_ref().map(|line| line.cursor), Some((6, 35)));
+    }
+}
+
 /// A paste taller than the box scrolls; the scrollbar's thumb in the box's right margin says the
 /// draft's start is out of sight, so only its end has to match the message.
 #[test]

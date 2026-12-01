@@ -89,8 +89,10 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     is, where it ends in the cursor's row, behind the text, and no menu shows.
   - Frames can specify an indent and a second prompt glyph. Kiro anchors its prompt rows at the
     cursor and reads wrapped rows using that prompt's margin.
-  - Grok Build draws its input in a rounded box with a side glyph at each end of every row between
-    the rules. The frame rule's `sides` names them, `left` in the column where the upper rule starts
+  - Grok Build draws its input in a rounded box with a `❯` prompt in its unified build, and in a
+    square box with a `>` prompt in its stable build (1.0.97); its `upper`, `lower` and
+    `alternate_prompt` take both. Each has a side glyph at each end of every row between the
+    rules. The frame rule's `sides` names them, `left` in the column where the upper rule starts
     and `right` in the one where it ends, and the reader blanks them on every row down to the lower
     rule before it reads the frame; the right end is found from the back of the row. Its
     `waiting_above` matches the `Starting session…` spinner row above the box: while it shows, an

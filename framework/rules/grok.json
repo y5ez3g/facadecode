@@ -14,9 +14,10 @@
 		"indent": 4,
 		"sides": { "left": "│", "right": "│" },
 		"prompt": "❯",
+		"alternate_prompt": ">",
 		"gap": " ",
-		"upper": "^  ╭─+╮ *$",
-		"lower": "^  ╰─+ .+ ─╯ *$",
+		"upper": "^  [╭┌]─+[╮┐] *$",
+		"lower": "^  [╰└]─+ .+ ─[╯┘] *$",
 		"scrolled": { "position": "scrollbar", "thumb": ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"], "inset": 2 },
 		"waiting_above": ["^   [⠁-⣿] Starting session…(?: .*)?$", "^$"],
 		"menus": [
