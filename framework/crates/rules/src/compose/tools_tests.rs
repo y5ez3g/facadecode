@@ -2240,10 +2240,12 @@ fn every_builtin_describes_the_launch_it_composes() {
             }
             let mcp = match cli {
                 "kiro-cli" => {
-                    let (path, content) = launch.workspace_file.as_ref().unwrap();
-                    assert!(notes.contains(&format!("Wrote {} in the workspace", path.display())));
-                    let profile: Value = serde_json::from_str(content).unwrap();
+                    let entry = launch.project_entry.as_ref().unwrap();
+                    assert!(notes.contains("Added the shared Kiro agent"), "{notes}");
+                    let content = entry.add(&entry.file, None).unwrap().unwrap();
+                    let profile: Value = serde_json::from_str(&content).unwrap();
                     let name = profile["name"].as_str().unwrap();
+                    assert_eq!(name, "facade");
                     assert!(profile["mcpServers"][name].is_object());
                     assert!(profile["hooks"].to_string().contains(hook));
                     name.to_owned()

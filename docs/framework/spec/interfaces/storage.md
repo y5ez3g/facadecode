@@ -60,8 +60,9 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 15. **STORE-15** A change to a stored table, encoding, ID or receipt key needs the owner's approval, a migration or
     a defined refusal, and a test that reopens a store written by a supported earlier build.
 16. **STORE-16** Before the daemon writes a project entry, it records in `framework/project-entries/` what the file
-    held and what the write leaves. After the file's last run, across daemon restarts and takeovers, a file that still
-    holds what Facade wrote gets back exactly what it held, and the record is deleted.
+    held, what the write leaves, and how many parent folders Facade made. After the file's last run, including across
+    restarts and takeovers, the daemon restores an unchanged file's earlier state and deletes the record. For a whole
+    JSON file, an equal JSON value counts as unchanged.
 
 ### Home layout
 
@@ -84,22 +85,25 @@ pipes on Windows (DAPI-1).
 
 ### Project entry records
 
-A CLI that reads MCP servers only from its own files and the project's gets Facade Framework's `facade` server as a
-project entry, which the runs in a folder share: Devin's `.devin/mcp_config.local.json` and Grok Build's
-`.grok/config.toml`. Before each write of an entry, the daemon records it in `framework/project-entries/<key>.json`,
-where `<key>` is the SHA-256, in hex, of the file's path under its folder's real path. A record is JSON, written whole by rename, and readable by its user alone:
-`original` may hold keys of the person's.
+Devin, Grok Build and Kiro runs use a shared project entry in their starting folder (SEC-42). Before each
+write, the daemon records it in `framework/project-entries/<key>.json`, where `<key>` is the hex SHA-256 of
+the file's path under its folder's real path. A record is written whole by rename and readable by its user
+alone because `original` may hold the person's keys.
 
 | Field | Holds |
 | --- | --- |
 | `version` | The record's format, now 1 |
 | `file` | The entry file's absolute path |
 | `original` | The file's bytes just before the write, in base64; `null` where the file did not exist |
-| `folder_made` | Whether one of Facade's writes made the file's folder |
+| `folder_made` | Whether Facade made the file's parent folder. Older builds use only this field for folder cleanup |
+| `folder_levels_made` | Number of consecutive parent folders Facade made, starting with the file's immediate parent. An older record without this field uses `folder_made` for the immediate parent |
+| `whole_json` | True for a whole file matched by JSON value. Older records default to false |
 | `written` | The bytes the write left in the file, in base64 |
 
-- **The last run's end.** A file that still holds the `written` bytes gets back `original`, or goes with the folder
-  Facade made. A changed file loses only Facade's entry. The record is then deleted.
+- **The last run's end.** If the file still holds `written` (the same bytes or, for `whole_json`, the same JSON
+  value), it gets back `original`. If Facade made the file, it removes the file and the empty parent folders
+  it made. Edits to a whole file stay in place. In the merge formats, a changed file loses only Facade's
+  unchanged entry. The record is then deleted.
 - **Restart and takeover.** Recovery reads the record of each file a running run uses, so a restarted daemon, or a
   newer build that takes over, puts the file back the same way. By the record it also knows an entry an earlier
   build wrote in other words.
@@ -191,7 +195,7 @@ The steps run in this order in one transaction (`migrate`), which then writes `u
 | STORE-13 | WHILE the daemon runs, IT MUST sweep expired records every hour. | `framework/crates/daemon/src/lib.rs` `sweep_every_hour`, `SWEEP_INTERVAL` | `framework/tests/tests/mcp.rs` `a_starting_daemon_deletes_result_files_no_one_can_use` | implemented |
 | STORE-14 | WHEN Facade Framework creates a file or folder in the home, IT MUST make it readable by its user alone. | `framework/crates/base/src/platform/files.rs` `private_options`, `create_private_folder_all` | `framework/tests/tests/lifecycle.rs` `a_writable_home_is_used_as_it_is_and_a_lock_keeps_its_inode_when_made_private` | implemented |
 | STORE-15 | WHEN a stored format changes, THE change MUST have the owner's approval, a migration or refusal, and a reopen test with a store from a supported earlier build. | process: the compatibility review in [engineering](../../islands/engineering.md) | none | decided |
-| STORE-16 | WHEN the daemon writes a project entry, IT MUST first record the file's earlier bytes or absence, whether it made the folder, and the bytes written; WHEN the file's last run ends, also while no daemon ran, THE daemon MUST put back the earlier bytes or absence where the file holds the bytes written, and delete the record. | `framework/crates/daemon/src/runs/preparation/entry.rs` `Entries::hold`, `recovered`, `unused`, `released` | `framework/crates/daemon/src/runs/preparation/entry.rs` `a_daemon_that_starts_again_puts_back_exactly_what_the_file_held`, `a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts`, `a_toml_file_the_cli_saved_again_loses_only_facade_s_table` | implemented |
+| STORE-16 | WHEN the daemon writes a project entry, IT MUST first record the file's earlier bytes or absence, how many of its parent folders were made, and the bytes written. WHEN the file's last run ends, including while no daemon ran, THE daemon MUST restore the earlier state where the file still holds the written bytes or the same value for a whole JSON file, and delete the record. | `framework/crates/daemon/src/runs/preparation/entry.rs` `Entries::hold`, `recovered`, `unused`, `released`, `Written::left` | `framework/crates/daemon/src/runs/preparation/entry.rs` `a_daemon_that_starts_again_puts_back_exactly_what_the_file_held`, `a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts`, `a_kiro_entry_is_shared_and_retires_after_its_last_run`, `a_project_entry_record_with_only_the_old_folder_flag_still_restores`, `a_toml_file_the_cli_saved_again_loses_only_facade_s_table` | implemented |
 
 ### Invariants
 

@@ -268,6 +268,23 @@ impl Runs {
             let cwd = Path::new(&prepared.launch.folder);
             if !crate::blocking_in_place(|| self.preparation.hold_entry(id, cwd, entry)) {
                 prepared.tools = ToolsGiven::NotGiven;
+                // SEC-42: an entry we refused must not receive a run credential.
+                prepared.env.remove("FACADE_RUN_TOKEN");
+                prepared.credential_digest = None;
+                if entry.format() == facade_rules::EntryFormat::Whole {
+                    // START-36: the file may have changed after composition. Without the entry,
+                    // Kiro should start without selecting a profile or reporting its session.
+                    let args = &mut prepared.launch.args;
+                    if let Some(at) = args
+                        .windows(2)
+                        .position(|pair| pair == ["--agent", "facade"])
+                    {
+                        args.drain(at..at + 2);
+                    }
+                    prepared.captures = false;
+                    prepared.launch_command =
+                        preparation::shown_command(&prepared.launch, &prepared.env, None);
+                }
             }
         }
         let (command, cwd) = prepared.launch.clone().into_words();

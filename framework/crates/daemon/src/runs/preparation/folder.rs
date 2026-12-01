@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use super::projection::{self, Projection};
+use super::projection;
 
 pub(super) const LAUNCH_NOTES: &str = "launch-notes.json";
 const AUTOMATIC_TRUST: &str = "automatic-trust";
@@ -18,7 +18,6 @@ pub(crate) struct RunFiles {
     folder: Option<PathBuf>,
     session: Option<Option<String>>,
     contents: Vec<(String, String)>,
-    projection: Option<Projection>,
 }
 
 impl RunFiles {
@@ -44,10 +43,6 @@ impl RunFiles {
     pub(super) fn fill(&mut self, session: Option<Option<&str>>, contents: Vec<(String, String)>) {
         self.session = session.map(|value| value.map(str::to_owned));
         self.contents = contents;
-    }
-
-    pub(super) fn project(&mut self, projection: Projection) {
-        self.projection = Some(projection);
     }
 
     pub(super) fn create(&self) -> anyhow::Result<()> {
@@ -84,9 +79,6 @@ impl RunFiles {
             };
             write()
                 .map_err(|error| anyhow::anyhow!("could not write {}: {error}", path.display()))?;
-        }
-        if let Some(projection) = &self.projection {
-            projection.create(at)?;
         }
         Ok(())
     }

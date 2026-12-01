@@ -306,15 +306,19 @@ fn grouped_hooks(event: &Value) -> impl Iterator<Item = &Value> {
         .filter(|hook| hook["type"] == "command")
 }
 
-/// The agent of Kiro's session, from the files of the workspace's `.kiro/agents`: the one `--agent`
-/// names, or for a session resumed the one it was saved with, whatever `--agent` says.
+/// The agent from the workspace's `.kiro/agents` that `--agent` selects, or the saved profile
+/// when a resume names none. START-60: Kiro V3 lets a resume select another agent.
 pub fn kiro_agent(arguments: &[String], user: &Path, cwd: &Path) -> anyhow::Result<Option<Value>> {
-    let name = match option_value(arguments, "--resume-id") {
-        Some(id) => {
+    let name = match (
+        option_value(arguments, "--agent"),
+        option_value(arguments, "--resume-id"),
+    ) {
+        (Some(agent), _) => Some(agent.to_string()),
+        (None, Some(id)) => {
             let session = json_file(&kiro_session(user, id).join("session.json"))?;
             session["agentMode"].as_str().map(str::to_string)
         }
-        None => option_value(arguments, "--agent").map(str::to_string),
+        (None, None) => None,
     };
     let Some(name) = name else { return Ok(None) };
     let mut found = Vec::new();

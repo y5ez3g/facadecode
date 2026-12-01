@@ -252,30 +252,29 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   run folders `framework/runs/<agent>/<random>/`, with the session file and tool files; the Antigravity
   project plugins Facade Framework 0.0.1 placed, their ownership
   records under `framework/plugin-claims/`, and the recovered runs using those plugins; the project
-  entries the runs of Devin and Grok Build share in a folder, and the runs using each; one session
+  entries shared by Devin, Grok Build and Kiro runs, and the runs using each. It keeps one session
   follower per running run.
 - **Keeps:** an agent has at most one run folder, and a folder name is never used again; a resume
   removes the earlier folders before it creates its own. Preparation places each Antigravity run's
   plugin in the run's private folder and passes its dedicated root to Antigravity, never writing the
   workspace; where the workspace has a `facade` plugin, the run's plugin takes another name and a
   discovery manifest in that root skips the workspace's.
-  Preparation removes that private plugin on run exit. A Devin or Grok Build run adds Facade
-  Framework's `facade` server to its folder's project file as it starts, after a resume has let go
-  of the previous run, beside the person's content and unless the file already holds it: Devin's
-  `.devin/mcp_config.local.json` as JSON, written back whole, and Grok Build's `.grok/config.toml`
-  as a TOML table appended as a block of text, known by its values however the file lays it out and
-  taken out alone, so the person's other settings stay, also where Grok Build saved its settings to
-  that file meanwhile (`~/.grok/config.toml`, the project file of a run in the home folder). The file's format comes from Rules (`ProjectEntry`), and the entry tests run
-  every behavior in both formats. Runs are counted by the folder's real path,
+  Preparation removes that private plugin on run exit. A Devin, Grok Build or Kiro run holds its
+  shared project entry as it starts, after a resume has let go of the previous run. Devin merges a
+  server into `.devin/mcp_config.local.json`. Grok Build appends a TOML table to `.grok/config.toml`,
+  known by its values however the file lays it out and taken out alone, so the person's other settings
+  stay, also where Grok Build saved its settings to that file meanwhile (`~/.grok/config.toml`, the
+  project file of a run in the home folder). Kiro uses the whole `.kiro/agents/facade.json` file and
+  owns only a write whose JSON value still matches. `projection.rs` retires per-run Kiro files
+  written by earlier builds. Rules defines each format in `ProjectEntry`. Runs are counted by the folder's real path,
   so two spellings of one folder share one entry. An entry that cannot be added then leaves the
   run without Facade's tools, as its launch notes say. Each insertion takes the file's bytes just
   before it as what the file gets back, so after the last run there that uses it, a file unchanged
   since Facade's latest write gets back what it held just before that write, including what a person
   saved without the entry while a run used it; a changed one loses only Facade's entry, and an entry
   someone changed stays. Only a file that did not exist just before Facade's latest write goes, and
-  its folder where one of Facade's writes made it. A file that cannot be read at release is logged
-  with its path; a missing one needs nothing. A run still running when a daemon recovers keeps its entry
-  until it ends, but what the file held before is then unknown, so only Facade's entry comes out.
+  any empty parent folders Facade made. The daemon logs an unreadable file at release.
+  Recovery reads the write records (STORE-16), keeping a running agent's entry until it ends.
   An entry whose last run ended while no daemon ran stays until a later run in that folder ends;
   it holds no identity, and its launcher starts no relay without a run's credential. A workspace
   plugin Facade Framework 0.0.1

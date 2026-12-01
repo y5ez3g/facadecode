@@ -128,22 +128,7 @@ pub fn quoted_command(
     {
         return Err(format!("part {at} of the command holds a NUL character"));
     }
-    let program = if named.contains(['/', '\\']) {
-        let path = cwd.join(named);
-        let pathext = env_var(env, "PATHEXT");
-        candidates(&path, pathext)
-            .into_iter()
-            .find(|candidate| candidate.is_file())
-            .unwrap_or(path)
-    } else {
-        let path = env_var(env, "PATH").unwrap_or_default();
-        which(named, path, env_var(env, "PATHEXT"), cwd).ok_or_else(|| {
-            format!(
-                "{named} was not found on the PATH of a terminal in {}",
-                cwd.display()
-            )
-        })?
-    };
+    let program = command_program(named, env, cwd)?;
     let shown = program.display();
     match extension(&program).as_str() {
         "exe" | "com" => {
@@ -165,15 +150,17 @@ pub fn quoted_command(
                      as its own; move it to a folder whose path has none"
                 ));
             }
-            for argument in arguments {
+            for (index, argument) in arguments.iter().enumerate() {
                 if let Some(special) = argument
                     .chars()
                     .find(|c| CMD_SPECIAL.contains(c) || *c == '\r')
                 {
+                    // SEC-23: an argument can hold credentials. Report its position only.
                     return Err(format!(
                         "{shown} runs through cmd.exe, which would read the {special:?} in the \
-                         argument {argument:?} as its own; leave that argument out, or start the \
-                         program the batch file runs"
+                         argument at position {} as its own. Leave that argument out or start the \
+                         program the batch file runs",
+                        index + 1
                     ));
                 }
             }
@@ -194,6 +181,34 @@ pub fn quoted_command(
             "{shown} is not a program Windows can start: it must be a .exe, .com, .cmd or .bat file"
         )),
     }
+}
+
+/// Whether the keeper would run this resolved program through cmd.exe.
+pub fn is_batch_command(named: &str, env: &BTreeMap<String, String>, cwd: &Path) -> bool {
+    command_program(named, env, cwd)
+        .is_ok_and(|program| matches!(extension(&program).as_str(), "cmd" | "bat"))
+}
+
+fn command_program(
+    named: &str,
+    env: &BTreeMap<String, String>,
+    cwd: &Path,
+) -> Result<PathBuf, String> {
+    let pathext = env_var(env, "PATHEXT");
+    if named.contains(['/', '\\']) {
+        let path = cwd.join(named);
+        return Ok(candidates(&path, pathext)
+            .into_iter()
+            .find(|candidate| candidate.is_file())
+            .unwrap_or(path));
+    }
+    let path = env_var(env, "PATH").unwrap_or_default();
+    which(named, path, pathext, cwd).ok_or_else(|| {
+        format!(
+            "{named} was not found on the PATH of a terminal in {}",
+            cwd.display()
+        )
+    })
 }
 
 /// The system's own folder, where its cmd.exe is.

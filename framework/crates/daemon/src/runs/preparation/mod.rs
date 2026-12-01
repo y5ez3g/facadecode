@@ -62,7 +62,9 @@ impl Preparation {
         self.sessions.starting(request.id);
         let start = request.kind == RunKind::Start;
         let id = request.id.to_owned();
-        let prepared = self.compose(request, managed_instructions).await;
+        let prepared = self
+            .compose(request, managed_instructions, new_credential)
+            .await;
         if start && prepared.is_err() {
             self.remove_folders(&id);
         }
@@ -73,6 +75,7 @@ impl Preparation {
         &self,
         request: RunRequest<'_>,
         managed_instructions: String,
+        run_credential: impl FnOnce() -> String,
     ) -> Result<PreparedRun, ErrorBody> {
         let home = facade_base::paths::facade_home().map_err(ErrorBody::internal)?;
         let (mut env, built) =
@@ -110,7 +113,7 @@ impl Preparation {
         let captures =
             request.session.is_some() || rule.session.capture != facade_rules::Capture::None;
         let report = captures.then_some(&report);
-        let credential_args = [RUN_CREDENTIAL_ARG.to_owned(), new_credential()];
+        let credential_args = [RUN_CREDENTIAL_ARG.to_owned(), run_credential()];
         let [_, credential] = &credential_args;
         let mcp = self.held.facade_mcp();
         let server_env = [
@@ -154,12 +157,13 @@ impl Preparation {
                 )),
             }
         };
-        let mut command_line = with_tools(&mcp, compose(true)).ok_or_else(|| {
-            ErrorBody::new(
-                Reason::Unavailable,
-                format!("{} sessions cannot be resumed", rule.cli),
-            )
-        })?;
+        let mut command_line =
+            with_tools(&mcp, compose(true), || compose(false)).ok_or_else(|| {
+                ErrorBody::new(
+                    Reason::Unavailable,
+                    format!("{} sessions cannot be resumed", rule.cli),
+                )
+            })?;
         let muse_effort = command_line.muse_effort;
         if matches!(
             muse_effort,
@@ -187,7 +191,6 @@ impl Preparation {
             captures,
             new_session,
             files: mut contents,
-            workspace_file,
             project_entry,
             tools,
             tools_config,
@@ -213,6 +216,11 @@ impl Preparation {
         if let Some(program) = request.program {
             launch.program = program.to_owned();
         }
+        let launch = started_directly(Some(rule), launch, &env).await;
+        #[cfg(windows)]
+        if rule.cli == "muse" {
+            check_muse_launch(&launch, &env, muse_effort, request.policy.origin)?;
+        }
         // A chosen saved session belongs to this run until the CLI reports a change, as does the
         // new session Facade picked for a CLI whose session is captured at launch.
         let session = match request.session {
@@ -222,41 +230,15 @@ impl Preparation {
         if session.is_some() {
             notes.push(format!("Wrote {} in the run's private folder to track the native conversation. Facade removes it when the agent resumes or is removed.", facade_rules::SESSION_FILE));
         }
-        if workspace_file.is_some() {
-            notes.push("Recorded the workspace projection in workspace-file.json so Facade can remove its own copy when the run ends.".into());
-        }
         notes.push(format!("Wrote {} in the run's private folder for status. Facade removes it when the agent resumes or is removed.", folder::LAUNCH_NOTES));
         contents.push((
             folder::LAUNCH_NOTES.into(),
             serde_json::to_string(&notes).expect("launch notes are strings"),
         ));
         files.fill(session, contents);
-        if let Some((relative, contents)) = workspace_file {
-            files.project(projection::Projection {
-                workspace: PathBuf::from(request.cwd),
-                relative,
-                contents,
-            });
-        }
         if request.kind == RunKind::Start {
             let created = files.clone();
             file_work(move || created.create()).await?;
-        }
-        let launch = started_directly(Some(rule), launch, &env).await;
-        #[cfg(windows)]
-        if muse_effort == facade_rules::MuseEffort::Applied
-            && facade_base::programs::quoted_command(
-                &launch.program,
-                &launch.args,
-                &env,
-                Path::new(&launch.folder),
-            )
-            .is_err()
-        {
-            return Err(muse_effort_error(
-                facade_rules::MuseEffort::Unavailable,
-                request.policy.origin,
-            ));
         }
         let launch_command = shown_command(&launch, &env, Some(credential));
         for note in &launch_warnings {
@@ -312,10 +294,17 @@ impl Preparation {
         {
             self.plugins.used(id, cwd);
         }
-        let program = self.held.facade_mcp();
-        if let Some(entry) =
-            rule.and_then(|rule| facade_rules::project_entry(rule, &program.to_string_lossy()))
+        // START-39: an older Kiro run still holds its private projection, not the shared entry.
+        if rule == Some("kiro-cli")
+            && folder::find(&self.folders, id).is_some_and(|run| projection::has_record(&run))
         {
+            return;
+        }
+        let program = self.held.facade_mcp();
+        let facade = self.held.facade_launcher();
+        if let Some(entry) = rule.and_then(|rule| {
+            facade_rules::project_entry(rule, &program.to_string_lossy(), &facade.to_string_lossy())
+        }) {
             self.entries.recovered(id, cwd, &entry);
         }
     }
@@ -470,7 +459,7 @@ impl Preparation {
     }
 }
 
-fn shown_command(
+pub(super) fn shown_command(
     launch: &StartCommand<String>,
     env: &BTreeMap<String, String>,
     credential: Option<&str>,
@@ -506,9 +495,21 @@ fn new_credential() -> String {
     )
 }
 
-fn with_tools(program: &Path, composed: Option<CommandLine>) -> Option<CommandLine> {
+fn with_tools(
+    program: &Path,
+    composed: Option<CommandLine>,
+    without_tools: impl FnOnce() -> Option<CommandLine>,
+) -> Option<CommandLine> {
     let mut command_line = composed?;
     if command_line.tools == facade_rules::Tools::Injected && !program.is_file() {
+        // START-36: Kiro can select the managed profile only when we can supply its entry.
+        if command_line
+            .project_entry
+            .as_ref()
+            .is_some_and(|entry| entry.format() == facade_rules::EntryFormat::Whole)
+        {
+            command_line = without_tools()?;
+        }
         command_line.tools_config = None;
         command_line.project_entry = None;
         command_line.tools = facade_rules::Tools::NotGiven(format!(
@@ -517,6 +518,35 @@ fn with_tools(program: &Path, composed: Option<CommandLine>) -> Option<CommandLi
         ));
     }
     Some(command_line)
+}
+
+/// START-21, START-30, SEC-23: a Muse batch wrapper cannot carry its per-run JSON. Refuse before
+/// writing launch notes or sending the command to the keeper. The refusal needs no argument text.
+#[cfg(windows)]
+fn check_muse_launch(
+    launch: &StartCommand<String>,
+    env: &BTreeMap<String, String>,
+    effort: facade_rules::MuseEffort,
+    origin: facade_rules::LaunchOrigin,
+) -> Result<(), ErrorBody> {
+    use facade_base::programs::{is_batch_command, quoted_command};
+
+    let cwd = Path::new(&launch.folder);
+    if quoted_command(&launch.program, &launch.args, env, cwd).is_err() {
+        if is_batch_command(&launch.program, env, cwd) {
+            return Err(ErrorBody::new(
+                Reason::Unsupported,
+                "Muse's Windows batch wrapper runs through cmd.exe, which cannot pass Facade's per-run settings. Reinstall Muse with its installer or put muse-bin-<version>.exe on PATH.",
+            ));
+        }
+        if effort == facade_rules::MuseEffort::Applied {
+            return Err(muse_effort_error(
+                facade_rules::MuseEffort::Unavailable,
+                origin,
+            ));
+        }
+    }
+    Ok(())
 }
 
 async fn file_work<T: Send + 'static>(
@@ -600,6 +630,112 @@ mod tests {
         );
     }
 
+    /// SEC-42, START-39: a person's own Kiro agent stays in place and the refusal is recorded.
+    #[test]
+    fn a_person_s_kiro_agent_file_is_refused_with_a_launch_note() {
+        let home = crate::test_folder::TestFolder::new("preparation-kiro-entry");
+        let source = home.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("facade"), "facade").unwrap();
+        let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
+        let runs = home.join("framework/runs");
+        let preparation = Preparation::new(runs.clone(), held, mpsc::unbounded_channel().0);
+        let run = runs.join("a1/run");
+        std::fs::create_dir_all(&run).unwrap();
+        let cwd = home.join("project");
+        let entry = facade_rules::project_entry("kiro-cli", "facade-mcp", "facade").unwrap();
+        let file = cwd.join(&entry.file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let theirs = "{ \"name\": \"facade\", \"prompt\": \"Check the build\" }\n";
+        std::fs::write(&file, theirs).unwrap();
+        assert!(!preparation.hold_entry("a1", &cwd, &entry));
+        let notes = folder::launch_notes(&run).join("\n");
+        assert!(
+            notes.contains("Could not give this run Facade's tools"),
+            "{notes}"
+        );
+        assert!(
+            notes.contains("facade.json is the person's own Kiro agent file"),
+            "{notes}"
+        );
+        assert_eq!(std::fs::read_to_string(file).unwrap(), theirs);
+    }
+
+    /// START-21, SEC-23: the known credential is in Muse's actual `-c` argument. The Windows
+    /// refusal carries none of it in the caller error, launch notes, or the daemon's stderr.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn muse_batch_refusal_keeps_the_run_credential_out_of_diagnostics() {
+        const CREDENTIAL: &str = "abcdef0112345678abcdef0112345678abcdef0112345678abcdef0112345678";
+        const CHILD_HOME: &str = "FACADE_TEST_MUSE_REFUSAL_HOME";
+        let Some(home) = std::env::var_os(CHILD_HOME).map(PathBuf::from) else {
+            let home = crate::test_folder::TestFolder::new("preparation-muse-refusal");
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["runs::preparation::tests::muse_batch_refusal_keeps_the_run_credential_out_of_diagnostics", "--exact", "--nocapture"])
+                .env(CHILD_HOME, home.as_os_str())
+                .env("FACADE_HOME", home.as_os_str())
+                .env_remove("FACADE_AGENT")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}\n{stderr}"
+            );
+            assert!(!stdout.contains(CREDENTIAL) && !stderr.contains(CREDENTIAL));
+            return;
+        };
+
+        let bin = home.join("framework/bin");
+        std::fs::create_dir_all(bin.join("test")).unwrap();
+        for program in facade_base::programs::PROGRAMS {
+            std::fs::write(bin.join(program), "program").unwrap();
+            std::fs::write(bin.join("test").join(program), "program").unwrap();
+        }
+        let held = Arc::new(Held::open(&bin.join("test/facade.exe"), "test").unwrap());
+        let runs = home.join("framework/runs");
+        let preparation = Preparation::new(runs.clone(), held, mpsc::unbounded_channel().0);
+        let project = home.join("project");
+        std::fs::create_dir(&project).unwrap();
+        let wrapper = project.join("muse.cmd");
+        std::fs::write(&wrapper, "@exit /b 1\r\n").unwrap();
+        let cwd = project.to_str().unwrap();
+        let rule = facade_rules::find("muse").unwrap().unwrap();
+        let request = RunRequest {
+            id: "a1",
+            rule: Some(rule),
+            words: &[],
+            program: Some(wrapper.to_str().unwrap()),
+            plain_program: "muse",
+            inherited: BTreeMap::from([("PATH".into(), cwd.into())]),
+            cwd,
+            policy: facade_rules::LaunchPolicy {
+                origin: facade_rules::LaunchOrigin::Person,
+                unattended: true,
+                yolo: None,
+            },
+            session: None,
+            kind: RunKind::Start,
+            notes: Vec::new(),
+        };
+        let Err(error) = preparation
+            .compose(request, String::new(), || CREDENTIAL.into())
+            .await
+        else {
+            panic!("the daemon prepared a start for the batch wrapper");
+        };
+        assert_eq!(error.data.reason, Reason::Unsupported);
+        assert!(
+            error.message.contains("cmd.exe") && error.message.contains("muse-bin-<version>.exe")
+        );
+        assert!(!error.message.contains(CREDENTIAL));
+        assert!(
+            folder::find(&runs, "a1").is_none(),
+            "no launch notes were written"
+        );
+    }
+
     /// A run whose project entry file is a symbolic link starts without Facade's tools, and its
     /// launch notes say why.
     #[cfg(unix)]
@@ -615,7 +751,7 @@ mod tests {
         let run = runs.join("a1").join("run");
         std::fs::create_dir_all(&run).unwrap();
         let cwd = home.join("project");
-        let entry = facade_rules::project_entry("devin", "facade-mcp").unwrap();
+        let entry = facade_rules::project_entry("devin", "facade-mcp", "facade").unwrap();
         let file = cwd.join(&entry.file);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(home.join("their-config.json"), &file).unwrap();

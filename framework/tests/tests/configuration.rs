@@ -739,6 +739,53 @@ fn a_muse_effort_without_a_saved_choice_leaves_its_cli_unstarted() {
     );
 }
 
+/// START-21, SEC-23: the Windows batch refusal reaches the caller before the keeper and leaves
+/// neither a launch note nor a credential in either service's log.
+#[cfg(windows)]
+#[test]
+fn a_muse_batch_refusal_keeps_credentials_out_of_errors_notes_and_logs() {
+    let home = TestHome::new("muse-batch-refusal");
+    let wrapper = home.folder().join("muse.cmd");
+    std::fs::write(&wrapper, "@exit /b 1\r\n").unwrap();
+    settings(
+        &home,
+        &json!({"clis": {"muse-check": { "type": "muse", "command": wrapper }}}),
+    );
+    let refused = facade(&home, &["start", "-d", "muse-check"], &[]);
+    let message = stderr(&refused);
+    assert!(!refused.status.success(), "{message}");
+    assert!(
+        message.contains("cmd.exe") && message.contains("muse-bin-<version>.exe"),
+        "{message}"
+    );
+    assert!(home.agents().is_empty());
+    let runs = home.path.join("framework/runs");
+    assert_eq!(
+        std::fs::read_dir(runs).map_or(0, |entries| entries.count()),
+        0
+    );
+
+    for text in [
+        stdout(&refused),
+        message,
+        home.daemon_log(),
+        home.keeper_log(),
+    ] {
+        for line in text.lines() {
+            assert!(
+                !line.contains("--run-credential"),
+                "a diagnostic echoed a launch argument"
+            );
+            assert!(
+                !line.as_bytes().windows(64).any(|word| word
+                    .iter()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())),
+                "a diagnostic contained a run credential"
+            );
+        }
+    }
+}
+
 /// An entry's `args` are read as its CLI reads them where Facade Framework merges them with its own
 /// (CLIS-3.1, 3.4): Antigravity's `-settings` is its `--settings`, merged into the one the run
 /// gets, and Claude Code's `--append-system-prompt` keeps its text, which looks like `--settings`.

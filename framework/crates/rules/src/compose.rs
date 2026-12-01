@@ -58,9 +58,7 @@ pub struct CommandLine {
     /// Antigravity's plugin files, each name and its text, which [`crate::isolate_agy_plugin`] puts
     /// in the run's private folder.
     pub plugin: Vec<(String, String)>,
-    /// A native configuration file named relative to the workspace and owned by this run.
-    pub workspace_file: Option<(PathBuf, String)>,
-    /// The `facade` server the runs in the folder the CLI starts in share in a project MCP file,
+    /// The `facade` server the runs in the folder the CLI starts in share in a project file,
     /// which holds no run's identity.
     pub project_entry: Option<wiring::ProjectEntry>,
     /// How the CLI was given Facade Framework's tools.
@@ -110,7 +108,7 @@ pub fn start_managed_launch_command(
 ) -> CommandLine {
     let mut notes = Notes::new(rule, environment, policy);
     let (mut wiring, launch_env, tools, uses_run_credential) =
-        wire(rule, words, session, server, environment, policy, None);
+        wire(rule, words, server, environment, policy, None);
     let reports = wiring::report_session(&rule.cli, &mut wiring, session, server);
     let hooked = hook(rule, words, session, &wiring, environment);
     let mut command = rule_args(rule, policy.yolo);
@@ -172,7 +170,6 @@ pub fn start_managed_launch_command(
         new_session: new_session.map(|(id, _)| id),
         files: [wiring.files, hooked.files, settings_files].concat(),
         plugin: wiring.plugin,
-        workspace_file: wiring.workspace_file,
         project_entry: wiring.project_entry,
         tools,
         tools_config: wiring.tools_config,
@@ -207,7 +204,7 @@ pub fn resume_managed_launch_command(
     let resume = rule.resume_args(id)?;
     let mut notes = Notes::new(rule, environment, policy);
     let (mut wiring, launch_env, tools, uses_run_credential) =
-        wire(rule, words, session, server, environment, policy, Some(id));
+        wire(rule, words, server, environment, policy, Some(id));
     let reports = wiring::report_session(&rule.cli, &mut wiring, session, server);
     let mut command = vec![rule.program.clone()];
     command.extend(resume);
@@ -256,7 +253,6 @@ pub fn resume_managed_launch_command(
         new_session: None,
         files: [wiring.files, hooked.files, settings_files].concat(),
         plugin: wiring.plugin,
-        workspace_file: wiring.workspace_file,
         project_entry: wiring.project_entry,
         tools,
         tools_config: wiring.tools_config,
@@ -278,7 +274,6 @@ pub fn resume_managed_launch_command(
 fn wire(
     rule: &Rule,
     words: &[String],
-    session: Option<&SessionReport<'_>>,
     server: Option<&ManagedServer<'_>>,
     environment: &BTreeMap<String, String>,
     policy: LaunchPolicy<'_>,
@@ -286,33 +281,27 @@ fn wire(
 ) -> (Wiring, BTreeMap<String, String>, Tools, bool) {
     // The profile a CLI saved with a session comes from its history, which wiring does not read:
     // compose reads it, where wiring asks for it.
-    let cwd = server
-        .map(|managed| managed.server.cwd)
-        .or(session.map(|session| session.cwd));
-    let saved = || {
-        resume
-            .zip(cwd)
-            .and_then(|(id, cwd)| crate::sessions::saved_profile(rule, cwd, environment, id))
-    };
-    let profile = wiring::native_profile(rule, words, session, server, environment, resume, &saved);
-    let given = match (server, &profile) {
-        (Some(server), Ok(profile)) => wiring::wire_managed(
+    let given = server.map_or(Ok(None), |server| {
+        let saved = || {
+            resume.and_then(|id| {
+                crate::sessions::saved_profile(rule, server.server.cwd, environment, id)
+            })
+        };
+        wiring::wire_managed(
             rule,
             words,
             server,
             environment,
-            profile.as_deref(),
+            resume,
+            &saved,
             policy.startup_folder(),
-        ),
-        (Some(_), Err(reason)) => Err(reason.clone()),
-        (None, _) => Ok(None),
-    };
+        )
+    });
     let (mut wiring, tools, uses_run_credential) = match given {
         Ok(Some(output)) => (output.wiring, output.tools, output.uses_run_credential),
         Err(reason) => (Wiring::default(), Tools::NotGiven(reason), false),
         Ok(None) => (Wiring::default(), Tools::NotInjected, false),
     };
-    wiring.profile_name = profile.unwrap_or_default();
     wiring.unattended = policy.unattended;
     let mut launch_env = rule.launch.env.clone();
     if policy.unattended {

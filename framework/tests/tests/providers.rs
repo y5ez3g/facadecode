@@ -80,33 +80,10 @@ impl Given<'_> {
         let server = self.server(provider);
         let words = server["args"].to_string();
         match provider.native {
-            Native::Kiro => {
-                let args = server["args"].as_array().unwrap();
-                #[cfg(unix)]
-                let script = args.last().unwrap().as_str().unwrap();
-                #[cfg(windows)]
-                let script = {
-                    let args: Vec<_> = args.iter().map(|word| word.as_str().unwrap()).collect();
-                    let program = server["command"].as_str().unwrap();
-                    let command = format!("{program} {}", args.join(" "));
-                    let decoded = powershell_script(&command).expect("Kiro's encoded launcher");
-                    decoded
-                        .strip_prefix("& ([scriptblock]::Create([IO.File]::ReadAllText('")
-                        .and_then(|path| path.strip_suffix("'))); exit $LASTEXITCODE"))
-                        .expect("the launcher reads the private relay script")
-                        .replace("''", "'")
-                };
-                #[cfg(windows)]
-                let script = script.as_str();
-                let script = in_run_folder(Path::new(script), self.home).unwrap();
-                #[cfg(windows)]
-                assert_eq!(script.file_name().unwrap(), "kiro-relay.ps1");
-                std::fs::read_to_string(script).unwrap()
-            }
             // On Windows the launcher of an entry the runs in a project share is an encoded
             // PowerShell script, which names the credential argument.
             #[cfg(windows)]
-            Native::Devin | Native::Grok => {
+            Native::Devin | Native::Grok | Native::Kiro => {
                 let args: Vec<_> = server["args"]
                     .as_array()
                     .unwrap()
@@ -361,17 +338,14 @@ const KIRO: Provider = Provider {
         let agent = kiro_agent(given.args, given.user, given.project)
             .unwrap()
             .unwrap();
-        let name = agent["name"].as_str().unwrap();
+        assert_eq!(agent["name"], "facade");
         assert_eq!(
             agent["permissions"],
             json!({ "rules": [
-                { "capability": "mcp", "match": [format!("{name}/*")], "effect": "allow" },
+                { "capability": "mcp", "match": ["facade/*"], "effect": "allow" },
             ] })
         );
-        assert!(
-            !agent.to_string().contains("--run-credential"),
-            "the workspace's file holds no credential"
-        );
+        assert!(agent.get("prompt").is_none(), "{agent}");
     },
     own_settings: &[
         (
@@ -623,9 +597,9 @@ impl Stand {
             provider.cli
         );
         let server = given.server(provider);
-        if provider.native == Native::Devin {
+        if matches!(provider.native, Native::Devin | Native::Kiro) {
             // The entry the runs in the project share holds no run's identity: Devin's
-            // environment carries the run's home and credential to its launcher.
+            // and Kiro's environment carries the run's home and credential to its launcher.
             assert!(server.get("env").is_none(), "{server}");
         } else {
             assert!(server["env"]["FACADE_HOME"].is_string());
@@ -649,7 +623,7 @@ impl Stand {
         }
         if provider.native == Native::Kiro {
             assert!(
-                describes("in the workspace. Facade removes its copy when the run ends."),
+                describes("Added the shared Kiro agent in .kiro/agents/facade.json"),
                 "{inspection}"
             );
         }
@@ -943,8 +917,7 @@ fn resume_external_session(provider: &'static Provider, profile: Option<&str>) {
     let resume = provider.native.resume_option();
     assert_eq!(words_found(&args, &[resume, &session]), 1, "{args:?}");
     if provider.native == Native::Kiro && profile.is_none() {
-        // The vendor's own limit: a session keeps the agent it was started with, so one started
-        // outside Facade Framework has none of Facade Framework's tools, and its record says so.
+        // START-60: Facade leaves an unmanaged session's profile to Kiro.
         assert!(
             wait_until(secs(10), || stand.row_of(agent)["tools_state"]
                 == "unavailable"),
@@ -953,8 +926,8 @@ fn resume_external_session(provider: &'static Provider, profile: Option<&str>) {
         );
         assert_eq!(words_found(&args, &["--agent"]), 0, "{args:?}");
     } else {
-        if let Some(profile) = profile {
-            assert_eq!(option_value(&args, "--agent"), Some(profile));
+        if profile.is_some() {
+            assert_eq!(option_value(&args, "--agent"), Some("facade"));
         }
         assert!(
             wait_until(secs(30), || stand.row_of(agent)["tools_state"]
@@ -1279,6 +1252,83 @@ fn kiro_starts_takes_messages_and_resumes_its_session() {
 #[test]
 fn a_kiro_session_can_recreate_its_facade_profile_under_a_new_agent() {
     resume_external_session(&KIRO, Some("facade-0123456789abcdef"));
+}
+
+/// START-36, START-39, SEC-42, SEC-43: two runs share a file and authenticate separately.
+#[test]
+fn two_kiro_runs_in_one_folder_share_one_facade_agent() {
+    let stand = Stand::new(&KIRO, "shared-agent");
+    let own = stand.place.project.join("notes.txt");
+    let contents = b"The person's project file.\n";
+    std::fs::write(&own, contents).unwrap();
+    let kiro = stand.place.project.join(".kiro");
+    let entry = kiro.join("agents/facade.json");
+    let mut shared = Vec::new();
+    for (name, id) in [("ada", FIRST), ("bryn", OUTSIDE)] {
+        let session = (KIRO.id)(id);
+        let initialize = stand.home.folder().join(format!("{name}.initialize"));
+        let start = stand.facade(
+            &["start", "-d", "--name", name, "kiro-cli"],
+            &[
+                ("FAKECLI_SESSION", &session),
+                ("FAKECLI_MCP_INITIALIZE", initialize.to_str().unwrap()),
+            ],
+        );
+        let args = stand.arguments();
+        assert_eq!(option_value(&args, "--agent"), Some("facade"));
+        stand.reads(name, "session", &session);
+        stand.reads(name, "tools_state", "available");
+        assert!(wait_until(secs(5), || initialize.is_file()));
+        let reply = std::fs::read_to_string(initialize).unwrap();
+        let address = started_ref(&start);
+        assert!(
+            reply.contains(&format!("Your address is {address}.")),
+            "{reply}"
+        );
+        let current = std::fs::read(&entry).unwrap();
+        if shared.is_empty() {
+            shared = current;
+        } else {
+            assert_eq!(current, shared);
+        }
+        assert_eq!(files_in(&kiro), std::slice::from_ref(&entry));
+    }
+    stand.send("ada", "for Ada");
+    stand.send("bryn", "for Bryn");
+    stand.facade(&["stop", "ada"], &[]);
+    assert_eq!(std::fs::read(&entry).unwrap(), shared);
+    stand.facade(&["stop", "bryn"], &[]);
+    assert!(wait_until(secs(30), || !kiro.exists()));
+    assert_eq!(std::fs::read(own).unwrap(), contents);
+}
+
+/// SEC-42: the person's own facade.json keeps its bytes and the launch note names it.
+#[test]
+fn a_person_s_kiro_facade_agent_keeps_the_shared_entry_out() {
+    let stand = Stand::new(&KIRO, "foreign-agent");
+    let file = stand.place.project.join(".kiro/agents/facade.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let theirs = "{ \"name\": \"facade\", \"prompt\": \"Check the build\" }\n";
+    std::fs::write(&file, theirs).unwrap();
+    stand.start(None, None, (120, 30));
+    let args = stand.arguments();
+    assert_eq!(option_value(&args, "--agent"), None, "{args:?}");
+    stand.reads("ada", "tools_state", "unavailable");
+    let status = stand.home.inspect_agent("ada");
+    assert!(
+        status["launch_notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| {
+                note.as_str().is_some_and(|note| {
+                    note.contains("facade.json is the person's own Kiro agent file")
+                })
+            }),
+        "{status}"
+    );
+    stand.facade(&["stop", "ada"], &[]);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), theirs);
 }
 
 #[test]

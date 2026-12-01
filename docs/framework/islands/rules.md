@@ -104,8 +104,9 @@ command line together. The children never use each other. They may use the layer
   (`arguments.clusters`).
 - `config_dirs.rs`: the folders where CLIs keep their own configuration, for the children that
   read it there: Copilot's, Qoder's, Kiro's and Devin's, where sessions finds their history and
-  wiring their settings, and the user configuration folder (`config_home`). A resume of Kiro has
-  the profile Kiro saved with the session, which compose reads through sessions
+  wiring their settings, and the user configuration folder (`config_home`). A Kiro resume uses
+  the profile saved with the session to decide whether to select the shared `facade` agent.
+  Compose reads that profile through sessions
   (`saved_profile`) and gives to wiring, so that wiring never reads a CLI's history. Compose reads
   it only when wiring asks for it: a resume with the person's own `--agent`, `--profile` or
   `--mode` reads no session history.
@@ -172,8 +173,8 @@ read every rule file, so a release never carries one that fails its checks.
   needs the person's original value restored when a child agent launches.
 - `start_managed_launch_command(rule, words, session, server, environment, policy) -> CommandLine`
   builds the run's command line, environment, private files and plugin files. Its optional
-  `workspace_file` gives the daemon a path relative to the launch folder and the contents
-  of one run-owned native configuration. It may reference the private files.
+  `project_entry` gives the daemon the configuration the CLI's runs share in the launch folder.
+  `project_entry(cli, program, facade)` reconstructs that entry for daemon recovery.
   `resume_managed_launch_command(rule, id, words, session, server, environment, policy)` also
   names the session to resume and returns `None` for a CLI without session resume. `Tools` records
   whether the CLI has Facade Framework's tools or why they could not be given. `uses_run_credential` lets
@@ -381,7 +382,7 @@ session. It also defines the formats of Facade Framework's hooks.
 
 - **Owns:** the knowledge of each CLI's entry points, chosen by rule name: how it takes an MCP server (a file or `-c`
   overrides for the run alone, inline settings, an extension, for Antigravity a plugin in an
-  additional workspace root of the run's own folder, or for Devin and Grok Build an entry the runs in
+  additional workspace root of the run's own folder, or for Devin, Grok Build and Kiro an entry the runs in
   a folder share in a project file); how it approves one server's tools; where it
   reads its user and project settings; how it reports its session (a session-start hook, a title command, a
   plugin, an extension, or for the test CLI a variable); the files a run's folder holds for it (the server
@@ -450,7 +451,7 @@ session. It also defines the formats of Facade Framework's hooks.
     `facaderun_facade` server and the run's `facade_facade` permission rules applied to it, and that
     root also holds a discovery manifest that excludes the workspace's.
   - Two kinds of server entry hold no run's identity, Antigravity's plugin and the project entry of
-    Devin and Grok Build; their launcher and its credential follow SEC-21, SEC-42 and SEC-43 in
+    Devin, Grok Build and Kiro. Their launcher and its credential follow SEC-21, SEC-42 and SEC-43 in
     [security](../spec/security.md). A process that inherits `FACADE_RUN_TOKEN` and starts the entry,
     as a CLI started from the run's own shell would, attaches to that run; Facade Framework takes the
     variable out of the environment it uses to start another agent.
@@ -557,19 +558,19 @@ and keeps that run's MCP servers alive while idle with `mcp.idleStopMinutes: 0`.
 pastes in the editor as attachments, turns off OMP and marketplace updates for unattended
 launches, and disables the `facade` server imported from `.codex/config.toml` as described above.
 Oh My Pi selects its input layout from its settings.
-Kiro starts as `kiro-cli chat --v3` and reads a projected workspace profile. Its
-private launcher holds the relay credential. A
-managed profile can be recreated under its saved name when another Facade Framework agent resumes that session.
-A native profile selected at launch, in the workspace or user settings, or in a saved session
-keeps its own configuration and tools.
+Kiro starts as `kiro-cli chat --v3`. Managed runs select `--agent facade` and share
+`.kiro/agents/facade.json` in the starting folder. The relay's MCP instructions reach the model,
+and `facade hook session-start` reports the session using `FACADE_AGENT`. A saved `facade` or
+legacy `facade-<16 hex>` session can resume with the shared agent (START-60). A native profile
+chosen by the person keeps its own configuration and tools.
 
 `mod.rs` selects the wiring for each CLI. `servers` and `run_tools` build the run's server entry
 and tool configuration; `servers` also builds, on every system, the launcher of a server entry that
 holds no run's identity, which takes the run's credential from `FACADE_RUN_TOKEN` in the CLI's
 environment and, where the credential is required, starts no relay without one of the run's form:
 Antigravity's plugin, which each run loads from its own private folder, and the project entry the
-runs in a folder share. `project_entry` is that entry for every CLI that needs one: its JSON and TOML
-formats, its server (`shared_server`) and the check of the project's file as a launch is composed
+runs in a folder share. `project_entry` defines the JSON and TOML merge formats, Kiro's whole JSON
+file, the common server (`shared_server`) and the project's file check as a launch is composed
 (`ProjectEntry::checked_in`). `conflicts` checks for the
 person's own `facade` server. `settings` merges the person's Antigravity `--settings` and Muse
 Code `-c hooks=` with the run's settings. `session_report` builds session-reporting hooks,
