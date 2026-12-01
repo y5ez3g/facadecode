@@ -27,6 +27,23 @@
 - Say why another machine's CLIs could not be listed when `facade start --machine` names no CLI.
   ([#124](https://github.com/y5ez3g/facadecode/pull/124))
 
+- **Antigravity:** Keep Facade's plugin in the agent's private folder instead of writing `.agents/plugins/facade` into
+  your project, and remove the one Facade Framework 0.0.1 left there after its last agent ends. The server is still
+  called `facade_facade`, because Antigravity reads MCP servers only from plugins and its global configuration.
+  ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- **Devin (Windows):** Give Devin agents Facade's tools through an entry in the project's
+  `.devin/mcp_config.local.json` while they run, removed after the last one ends. A Devin session you start yourself
+  there sees a `facade` server that does not start. When the entry cannot be added, the agent starts without tools
+  and its launch notes say why. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- **Codex:** Read only your base settings, the selected profile and trusted projects when checking for another
+  `facade` server. `project_root_markers` and projects not yet trusted are no longer read.
+  ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- **Qoder:** Stop refusing the tools up front for an `--allowed-mcp-server-names` list without `facade`, and drop the
+  launch note about a `facade` entry in `QODER_MCP_CONFIG`. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- Add optional fields to daemon errors in `error.data.details`: `machines` and `program_not_on_path` on `not_found`,
+  `unreached` on `unavailable`, and `message_address` when a reply wait fails.
+  ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+
 ### Fixed
 
 - Deliver notices, start results and `facade send -r` replies after an idle connection has closed, and keep it open
@@ -58,6 +75,22 @@
   several minutes. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
 - **macOS:** Keep Attach reconnecting, instead of exiting, when Facade Framework closes the connection before
   answering. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- **Oh My Pi:** Stop the `facade` entry in your Codex settings from joining as a Guest when Oh My Pi starts in your
+  home folder. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- Say which machine could not be searched and why when `facade send`, `attach` or another command finds no agent by
+  name, such as a machine with a newer build (upgrade this machine first) or a sleeping one.
+  ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- Resume the ended agent itself for `facade resume <session ID>`, instead of starting a second agent.
+  ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- Say once that a release does not exist for `facade upgrade --version`, and suggest checking the version.
+  ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- End `facade screen` and `facade send -r` output with a line break, so the shell prompt starts on its own line.
+  ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- **OpenCode:** Keep your `OPENCODE_CONFIG_CONTENT` for an agent started from an OpenCode agent when the saved copy
+  cannot be read, and log it. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- **Pi and Oh My Pi:** Say that `--no-extensions`, `-ne` or `--trusted-extension` in an entry's `args` is for a
+  standalone launch and that a managed run needs its built-in extension.
+  ([#125](https://github.com/y5ez3g/facadecode/pull/125))
 
 ## 0.0.1
 

@@ -49,6 +49,8 @@ files in `framework/rules/`. It is a library; it starts no program.
 - `Rule`: the rule file as typed fields; `Rule::resume_args`, `Rule::remove_wiring_environment`.
   `Rule::check_managed_options` refuses a start's words, or the saved words a resume replays,
   that hold an option of the rule's `arguments.standalone`.
+- `is_wiring_env_value(name, value) -> bool` says whether an environment value the wiring generated
+  needs the person's original value restored when a child agent launches.
 - `start_managed_launch_command(rule, words, session, server, environment, policy) -> CommandLine`
   builds the run's command line, environment, private files and plugin files. Its optional
   `workspace_file` gives the daemon a path relative to the launch folder and the contents
@@ -463,6 +465,12 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     screen cut the input without a mark (`InputLine::cut`).
     `BoxReading::is_unread() -> bool` reports an `Unknown` reading with no first row, as in the
     middle of a frame. An unsure reading has its first row, which a probe compares.
+    `BoxReading::cursor_inferred` is set when the reader placed the input from a complete box while
+    its caret was absent; the daemon's typist checks it before it relies on the caret.
+    `moved_input(rule, before, after) -> Option<InputLine>` gives `before` where the complete frame
+    `after` draws the same input on another row, or on its own row again: the same start, the caret
+    at the same place and the same text, or a hint the rule knows in both, as Kiro's working hint.
+    The daemon's probe uses it to follow an input that moved.
     A full unmarked editor viewport may also return `paste_tail`, the displayed text ending at
     its caret. It retains the unknown input state. The daemon can use the tail only to verify
     an active paste that began in an observed empty box.
