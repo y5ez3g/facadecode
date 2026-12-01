@@ -1565,19 +1565,12 @@ fn configured_server(
 ) -> anyhow::Result<Option<Command>> {
     if let Some(native) = native {
         // The server the run's own configuration names, and no other.
-        let devin_config = std::env::var_os(if cfg!(windows) {
-            "APPDATA"
-        } else {
-            "XDG_CONFIG_HOME"
-        })
-        .map(PathBuf::from);
         return native
             .mcp_settings(
                 arguments,
                 &isolated_home()?,
                 &user_home()?,
                 &std::env::current_dir()?,
-                devin_config.as_deref(),
             )?
             .map(|config| command_from_config(&config))
             .transpose();
