@@ -1,5 +1,5 @@
-//! The performance suites: `--suite core`, `--suite scale`, `--suite stress` (`stress.rs`) and
-//! `--suite quick` (`quick.rs`). Each writes its samples, manifest,
+//! The performance suites: `--suite core`, `--suite scale`, `--suite stress` (`stress.rs`),
+//! `--suite quick` (`quick.rs`) and `--suite ramp` (`ramp.rs`). Each writes its samples, manifest,
 //! summary and table to `--out` (see `facade_scenarios::perf`).
 //!
 //! The CLI is the fake CLI standing in for a real one (`--stand-in`, `grok` by default): installed
@@ -23,8 +23,20 @@ use facade_scenarios::*;
 
 #[path = "quick.rs"]
 mod quick;
+#[path = "ramp.rs"]
+mod ramp;
+#[path = "real.rs"]
+mod real;
 #[path = "stress.rs"]
 mod stress;
+
+/// What `--suite ramp --real` runs: the CLIs (`--clis`), the Facade home it starts them in
+/// (`--home`), and their shared working folder (`--workdir`).
+pub struct RealOptions {
+    pub clis: PathBuf,
+    pub home: PathBuf,
+    pub workdir: PathBuf,
+}
 
 pub struct SuiteOptions {
     pub suite: String,
@@ -56,6 +68,27 @@ pub struct SuiteOptions {
     pub r3_cooldown_seconds: u64,
     /// `--suite core`: the parts to run, of `s1` (with C5), `c2`, `s3` and `s5`; all when empty.
     pub only: Vec<String>,
+    /// `--suite ramp` (`ramp.rs`): the load, whether `--levels` was given, how often a heavy
+    /// agent prints and each gets a message, the budgets of the stop rule, how long a level is
+    /// held, and how long memory is watched after the last.
+    pub ramp_load: String,
+    pub levels_given: bool,
+    pub print_ms: u64,
+    pub message_every_ms: u64,
+    pub echo_budget_ms: f64,
+    pub message_budget_ms: f64,
+    pub hold_seconds: u64,
+    pub cooldown_seconds: u64,
+    /// `--suite ramp --real`: real CLIs, from the operator's own environment.
+    pub real: Option<RealOptions>,
+    pub ready_timeout_seconds: u64,
+    pub busy_timeout_seconds: u64,
+    /// `--suite ramp --real`: hold the first level this long instead (0: the ramp), and leave it
+    /// idle this long after.
+    pub soak_seconds: u64,
+    pub idle_after_seconds: u64,
+    /// `--suite ramp --real`: start a level's agents in waves of this many; 0 for all at once.
+    pub start_wave: usize,
     /// `--suite quick`: an earlier run's `summary.json` to check against.
     pub baseline: Option<PathBuf>,
 }
@@ -100,7 +133,9 @@ pub fn run(options: SuiteOptions) {
         "scale" => scale(&options, &mut recorder),
         "stress" => stress::stress(&options, &mut recorder),
         "quick" => quick::quick(&options, &mut recorder),
-        other => panic!("unknown suite {other}: core, scale, stress or quick"),
+        "ramp" if options.real.is_some() => real::ramp(&options, &mut recorder),
+        "ramp" => ramp::ramp(&options, &mut recorder),
+        other => panic!("unknown suite {other}: core, scale, stress, quick or ramp"),
     }
     let summary = recorder.finish().expect("the summary is written");
     print!("\n{}", perf::table(&summary));
@@ -271,8 +306,14 @@ impl<'a> Bench<'a> {
 
     /// `facade start -d --name <name> <stand-in>`: the agent, and how long the command took.
     fn start(&self, name: &str) -> Result<(Agent, f64), String> {
+        self.start_with(name, &[])
+    }
+
+    /// [`Bench::start`] with more variables for the stand-in.
+    fn start_with(&self, name: &str, env: &[(&str, String)]) -> Result<(Agent, f64), String> {
         let mut command = self.facade(&["start", "-d", "--name", name, &self.options.stand_in]);
         command.envs(self.stand_in_env(name));
+        command.envs(env.iter().map(|(key, value)| (*key, value.as_str())));
         let began = Instant::now();
         let output = command.output().expect("facade runs");
         let took = ms_since(began);
@@ -352,6 +393,13 @@ fn look(cli: &str) -> &str {
         "kiro-cli" => "kiro",
         other => other,
     }
+}
+
+/// The machine's load average as a batch begins, in the manifest: the paired controls carry the
+/// comparison, and the load says how busy the machine was meanwhile.
+fn note_load(recorder: &mut Recorder, batch: u32) {
+    let key = format!("load_{}_batch{batch}", now_ns());
+    let _ = recorder.note(&key, json!(perf::load()));
 }
 
 fn record(recorder: &mut Recorder, sample: Sample) {
@@ -464,16 +512,21 @@ impl Wire {
     /// Connects to `home`'s daemon and says hello. A daemon just started may not listen yet, on
     /// Windows a while after `daemon --detach` returns: it tries again for up to a minute.
     fn open(home: &TestHome) -> Wire {
+        Wire::open_socket(&home.daemon_socket()).unwrap_or_else(|err| {
+            panic!(
+                "the test daemon does not listen: {err}\n{}",
+                home.daemon_log()
+            )
+        })
+    }
+
+    /// [`Wire::open`] for the daemon socket `socket`.
+    fn open_socket(socket: &Path) -> std::io::Result<Wire> {
         let until = Instant::now() + secs(60);
         let input = loop {
-            match facade_base::paths::ClientSocket::connect(home.daemon_socket()) {
+            match facade_base::paths::ClientSocket::connect(socket) {
                 Ok(input) => break input,
-                Err(err) if Instant::now() >= until => {
-                    panic!(
-                        "the test daemon does not listen: {err}\n{}",
-                        home.daemon_log()
-                    )
-                }
+                Err(err) if Instant::now() >= until => return Err(err),
                 Err(_) => std::thread::sleep(Duration::from_millis(50)),
             }
         };
@@ -488,7 +541,7 @@ impl Wire {
             json!({ "api_versions": DAEMON_API_VERSIONS, "build": "test", "kind": "terminal" }),
         );
         assert!(hello["result"].is_object(), "the daemon's hello: {hello}");
-        wire
+        Ok(wire)
     }
 
     /// Sends a request and reads lines until its answer: notifications are skipped.
@@ -520,6 +573,34 @@ impl Wire {
 
     fn call(&mut self, op: &str, args: Value) -> Value {
         self.request("call", json!({ "op": op, "args": args }))
+    }
+
+    /// Writes a call without waiting for its answer: its request ID.
+    fn send_call(&mut self, op: &str, args: Value) -> u64 {
+        self.next += 1;
+        let line = json!({
+            "jsonrpc": "2.0", "id": self.next, "method": "call",
+            "params": { "op": op, "args": args },
+        });
+        let _ = self.input.write_all(format!("{line}\n").as_bytes());
+        self.next
+    }
+
+    /// The next answer to arrive, notifications skipped; None once the connection closes.
+    fn next_answer(&mut self) -> Option<Value> {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if self.output.read_line(&mut line).unwrap_or(0) == 0 {
+                return None;
+            }
+            let Ok(frame) = facade_scenarios::serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if frame.get("id").is_some() && frame.get("method").is_none() {
+                return Some(frame);
+            }
+        }
     }
 }
 
@@ -587,6 +668,20 @@ fn watch_start(wire: &mut Wire, id: &str, began: Instant, timeout: Duration) -> 
         seen.idle_ms.is_some()
     });
     seen
+}
+
+/// A reply's two hops: the question in, until the CLI's frame after its Enter, and the reply
+/// out, the rest of the round trip; only the first types into a CLI.
+trait Hops {
+    fn parts_of_hops(self, since: u64, cleared_ns: u64, t_ms: f64) -> Self;
+}
+
+impl Hops for Sample {
+    fn parts_of_hops(self, since: u64, cleared_ns: u64, t_ms: f64) -> Self {
+        let hop_in = cleared_ns.saturating_sub(since) as f64 / 1e6;
+        self.part("hop_in_ms", hop_in)
+            .part("hop_out_ms", (t_ms - hop_in).max(0.0))
+    }
 }
 
 /// The key log: `(kind, ns)` for each read of input (`in`, `paste`, `enter`) and frame (`out`).
@@ -721,6 +816,7 @@ fn s1_and_c5(
     let suite = &bench.options.suite;
     let cli = format!("{}-standin", bench.options.stand_in);
     for batch in 1..=BATCHES {
+        note_load(recorder, batch);
         for i in 0..bench.per_batch() {
             // S1 through the Shell, `send -w`: until the CLI took it.
             let (version_ms, hello_ms) = bench.control(recorder, batch, i);
@@ -826,6 +922,7 @@ fn c2(bench: &Bench, recorder: &mut Recorder, guest: &mut Guest, agent: &Agent) 
     let cli = format!("{}-standin", bench.options.stand_in);
     let need = bench.options.enter_need_ms;
     for batch in 1..=BATCHES {
+        note_load(recorder, batch);
         for i in 0..bench.per_batch() {
             let (version_ms, hello_ms) = bench.control(recorder, batch, i);
             let ask = format!("perf-ask r{batch}x{i}");
@@ -835,13 +932,15 @@ fn c2(bench: &Bench, recorder: &mut Recorder, guest: &mut Guest, agent: &Agent) 
                 Sample::new(suite, &format!("c2.send-r.local.{cli}"), batch, i).total(t);
             sample.at_ns = since;
             if let Some(seen) = delivery(&key_log(&agent.keylog), since) {
-                sample = sample.unavoidable_parts(&[
-                    ("cli_ms", seen.cli_ms),
-                    ("enter_need_ms", need),
-                    ("version_ms", version_ms),
-                    ("hello_ms", hello_ms),
-                    ("reply_hello_ms", hello_ms),
-                ]);
+                sample = sample
+                    .unavoidable_parts(&[
+                        ("cli_ms", seen.cli_ms),
+                        ("enter_need_ms", need),
+                        ("version_ms", version_ms),
+                        ("hello_ms", hello_ms),
+                        ("reply_hello_ms", hello_ms),
+                    ])
+                    .parts_of_hops(since, seen.cleared_ns, t);
             }
             let wanted = format!("perf-reply r{batch}x{i}");
             if !output.status.success() || !stdout(&output).contains(&wanted) {
@@ -869,12 +968,14 @@ fn c2(bench: &Bench, recorder: &mut Recorder, guest: &mut Guest, agent: &Agent) 
                 Sample::new(suite, &format!("c2.send_message.local.{cli}"), batch, i).total(t);
             sample.at_ns = since;
             if let Some(seen) = delivery(&key_log(&agent.keylog), since) {
-                sample = sample.unavoidable_parts(&[
-                    ("cli_ms", seen.cli_ms),
-                    ("enter_need_ms", need),
-                    ("hello_ms", hello_ms),
-                    ("reply_hello_ms", hello_ms),
-                ]);
+                sample = sample
+                    .unavoidable_parts(&[
+                        ("cli_ms", seen.cli_ms),
+                        ("enter_need_ms", need),
+                        ("hello_ms", hello_ms),
+                        ("reply_hello_ms", hello_ms),
+                    ])
+                    .parts_of_hops(since, seen.cleared_ns, t);
             }
             if sent["status"] != "success" || !answered {
                 sample = sample.failed(format!("no reply: {sent}"));
@@ -911,44 +1012,44 @@ fn direct_terminal(bench: &Bench, keylog: &Path) -> TestTerminal {
     TestTerminal::spawn(&mut command, 100, 30)
 }
 
-/// Waits until `term`'s screen passes `check`: whether it did within `timeout`. It looks again
-/// as soon as any output arrives, watching the output's length without sleeping: a terminal may
-/// send what changed in pieces, and a wait for one particular byte, or one woken by a timer,
-/// would add its timeout or the system's timer tick to what is measured.
-fn until_screen(term: &TestTerminal, timeout: Duration, check: impl Fn(&str) -> bool) -> bool {
+/// Waits until `term`'s screen passes `check`: whether it did within `timeout`. First it blocks,
+/// without using the CPU, until `wake` is in the output after its first `from` bytes (taken before
+/// the action, so a byte already there counts); then, since the terminal's reader keeps output
+/// before it draws it on the screen, it looks every 0.2 ms, taking no lock in between. On Windows
+/// the block is skipped: ConPTY may send a change in pieces without the byte, and the looks spin
+/// instead of sleeping the 15.6 ms timer tick.
+fn until_screen(
+    term: &TestTerminal,
+    timeout: Duration,
+    from: usize,
+    wake: &[u8],
+    check: impl Fn(&str) -> bool,
+) -> bool {
     let end = Instant::now() + timeout;
+    if !cfg!(windows) && !check(&term.text()) && !term.wait_for_bytes(from, wake, timeout) {
+        return check(&term.text());
+    }
     loop {
-        let from = term.output_len();
         if check(&term.text()) {
             return true;
         }
-        // The reader keeps the output before it draws it on the screen, so output that came just
-        // before the look above may not be on it yet: look again every 0.2 ms as well as at new
-        // output, and for 10 ms after it.
-        let mut look_at = Instant::now() + Duration::from_micros(200);
-        loop {
-            let now = Instant::now();
-            if now >= end {
-                return false;
-            }
-            if term.output_len() != from {
-                break;
-            }
-            if now >= look_at {
-                if check(&term.text()) {
-                    return true;
-                }
-                look_at = now + Duration::from_micros(200);
-            }
+        if Instant::now() >= end {
+            return false;
+        }
+        nap(Duration::from_micros(200));
+    }
+}
+
+/// A short pause: a sleep where the system's timer is fine-grained, a spin of yields on
+/// Windows, whose sleeps last its 15.6 ms tick.
+fn nap(pause: Duration) {
+    if cfg!(windows) {
+        let until = Instant::now() + pause;
+        while Instant::now() < until {
             std::thread::yield_now();
         }
-        let drawn = Instant::now() + Duration::from_millis(10);
-        while Instant::now() < drawn {
-            if check(&term.text()) {
-                return true;
-            }
-            std::thread::yield_now();
-        }
+    } else {
+        std::thread::sleep(pause);
     }
 }
 
@@ -959,7 +1060,8 @@ fn screen_wait(
     check: impl Fn(&str) -> bool,
 ) -> Option<f64> {
     let began = Instant::now();
-    until_screen(term, timeout, check).then(|| ms_since(began))
+    // Every frame carries a control sequence.
+    until_screen(term, timeout, 0, b"\x1b[", check).then(|| ms_since(began))
 }
 
 /// The draft in the input row the stand-in's looks draw, `│ ❯ <draft>  │`.
@@ -980,10 +1082,11 @@ fn input_row(text: &str) -> Option<String> {
 /// time and the key's start.
 fn echo(term: &TestTerminal, draft: &mut String, key: u8) -> (Option<f64>, u64) {
     draft.push(key as char);
+    let from = term.output_len();
     let since = now_ns();
     let began = Instant::now();
     term.send(&[key]);
-    let shown = until_screen(term, secs(2), |text| {
+    let shown = until_screen(term, secs(2), from, &[key], |text| {
         input_row(text).as_deref() == Some(draft.as_str())
     });
     (shown.then(|| ms_since(began)), since)
@@ -1009,6 +1112,7 @@ fn s3(bench: &Bench, recorder: &mut Recorder, agent: &Agent) {
     let cli = format!("{}-standin", bench.options.stand_in);
     let control_log = bench.keylogs.join("direct-echo.keys");
     for batch in 1..=BATCHES {
+        note_load(recorder, batch);
         let attach = attach_terminal(bench, agent);
         let direct = direct_terminal(bench, &control_log);
         screen_wait(&direct, secs(10), input_drawn);
@@ -1061,6 +1165,7 @@ fn s5(bench: &Bench, recorder: &mut Recorder, wire: &mut Wire) {
     let cli = format!("{}-standin", bench.options.stand_in);
     let control_log = bench.keylogs.join("direct-start.keys");
     for batch in 1..=BATCHES {
+        note_load(recorder, batch);
         for i in 0..bench.per_batch() {
             let began = Instant::now();
             let direct = direct_terminal(bench, &control_log);
@@ -1186,11 +1291,16 @@ fn resource_sample(
 }
 
 fn scale(options: &SuiteOptions, recorder: &mut Recorder) {
-    println!("== R1 idle, one agent");
-    r1(options, recorder);
-    println!("== R2 agents");
-    r2(options, recorder);
-    if options.flooders > 0 {
+    let runs = |part: &str| options.only.is_empty() || options.only.iter().any(|only| only == part);
+    if runs("r1") {
+        println!("== R1 idle, one agent");
+        r1(options, recorder);
+    }
+    if runs("r2") {
+        println!("== R2 agents");
+        r2(options, recorder);
+    }
+    if options.flooders > 0 && runs("r3") {
         println!("== R3 {} flooding agents", options.flooders);
         r3(options, recorder);
     }
@@ -1242,6 +1352,7 @@ fn r1(options: &SuiteOptions, recorder: &mut Recorder) {
     // The start's timers settle first.
     std::thread::sleep(secs(10));
     for batch in 1..=BATCHES {
+        note_load(recorder, batch);
         sample_idle(
             &bench,
             recorder,
@@ -1252,6 +1363,7 @@ fn r1(options: &SuiteOptions, recorder: &mut Recorder) {
     }
     let _ = bench.timed(&["stop", &agent.id]);
     for batch in 1..=BATCHES {
+        note_load(recorder, batch);
         // A command wakes the daemon; it sleeps 30 s after, with no agent.
         let _ = bench.timed(&["list"]);
         std::thread::sleep(secs(2));

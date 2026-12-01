@@ -22,11 +22,15 @@
 //! The program exits 1 when a target or the comparison fails, naming what failed, and 2 when the
 //! baseline is of another shape.
 //!
-//! Performance suites: `--suite core|scale|stress|quick --out <folder> [--samples 150] [--role <machine role>]
+//! Performance suites: `--suite core|scale|stress|quick|ramp --out <folder> [--samples 150] [--role <machine role>]
 //! [--bin-dir <folder>] [--perf] [--stand-in grok] [--levels 1,10,50,100] [--flooders 100]
-//! [--only s1,c2,s3,s5] [--flood-seconds 600] [--r3-cooldown 0] [--idle-seconds 60] [--enter-need-ms 0] [--load-agents 20]
+//! [--only s1,c2,s3,s5|r1,r2,r3] [--flood-seconds 600] [--r3-cooldown 0] [--idle-seconds 60] [--enter-need-ms 0] [--load-agents 20]
 //! [--load-seconds 3600] [--rest-seconds 1200] [--warmup-seconds 300] [--sample-seconds 30]
-//! [--baseline <summary.json>]` write
+//! [--baseline <summary.json>] [--load heavy|flood --levels ... --hold-seconds 180 --print-ms 500
+//! --message-every-ms 3000 --echo-budget-ms 16 --message-budget-ms 1000 --cooldown-seconds 300]`
+//! [--real --clis <file> --home <folder> --workdir <folder> --ready-timeout 180 --busy-timeout 600
+//! --start-wave 0 [--soak-seconds 0 --idle-after-seconds 1200]]`
+//! write
 //! samples, a manifest, a summary and a table to
 //! `--out` (see `suites.rs`). `--bin-dir` runs the installed build there, its `facade` and
 //! `facade-mcp`, with this workspace's fake CLI; `--perf` marks a measurement build, whose
@@ -127,7 +131,22 @@ fn options() -> Options {
         baseline: None,
         r3_cooldown_seconds: 0,
         only: Vec::new(),
+        start_wave: 0,
+        ramp_load: "heavy".into(),
+        levels_given: false,
+        print_ms: 500,
+        message_every_ms: 3000,
+        echo_budget_ms: 16.0,
+        message_budget_ms: 1000.0,
+        hold_seconds: 180,
+        cooldown_seconds: 300,
+        real: None,
+        ready_timeout_seconds: 180,
+        busy_timeout_seconds: 600,
+        soak_seconds: 0,
+        idle_after_seconds: 1200,
     };
+    let (mut real, mut clis, mut real_home, mut workdir) = (false, None, None, None);
     let mut args = std::env::args_os()
         .skip(1)
         .map(|arg| arg.to_string_lossy().into_owned());
@@ -152,7 +171,26 @@ fn options() -> Options {
             "--bin-dir" => suite.bin_dir = args.next().map(Into::into),
             "--perf" => suite.perf = true,
             "--stand-in" => suite.stand_in = args.next().expect("--stand-in takes a CLI"),
+            "--real" => real = true,
+            "--start-wave" => suite.start_wave = number("--start-wave"),
+            "--clis" => clis = args.next(),
+            "--home" => real_home = args.next(),
+            "--workdir" => workdir = args.next(),
+            "--ready-timeout" => suite.ready_timeout_seconds = number("--ready-timeout") as u64,
+            "--busy-timeout" => suite.busy_timeout_seconds = number("--busy-timeout") as u64,
+            "--soak-seconds" => suite.soak_seconds = number("--soak-seconds") as u64,
+            "--idle-after-seconds" => {
+                suite.idle_after_seconds = number("--idle-after-seconds") as u64
+            }
+            "--load" => suite.ramp_load = args.next().expect("--load takes heavy or flood"),
+            "--print-ms" => suite.print_ms = number("--print-ms") as u64,
+            "--message-every-ms" => suite.message_every_ms = number("--message-every-ms") as u64,
+            "--echo-budget-ms" => suite.echo_budget_ms = number("--echo-budget-ms") as f64,
+            "--message-budget-ms" => suite.message_budget_ms = number("--message-budget-ms") as f64,
+            "--hold-seconds" => suite.hold_seconds = number("--hold-seconds") as u64,
+            "--cooldown-seconds" => suite.cooldown_seconds = number("--cooldown-seconds") as u64,
             "--levels" => {
+                suite.levels_given = true;
                 suite.levels = args
                     .next()
                     .expect("--levels takes numbers")
@@ -168,14 +206,14 @@ fn options() -> Options {
             "--only" => {
                 suite.only = args
                     .next()
-                    .expect("--only takes parts: s1,c2,s3,s5")
+                    .expect("--only takes parts: s1,c2,s3,s5 or r1,r2,r3")
                     .split(',')
                     .map(|part| part.trim().to_string())
                     .collect();
                 for part in &suite.only {
                     assert!(
-                        ["s1", "c2", "s3", "s5"].contains(&part.as_str()),
-                        "--only takes s1, c2, s3 and s5, not {part}"
+                        ["s1", "c2", "s3", "s5", "r1", "r2", "r3"].contains(&part.as_str()),
+                        "--only takes s1, c2, s3 and s5 (core) or r1, r2 and r3 (scale), not {part}"
                     );
                 }
             }
@@ -198,6 +236,15 @@ fn options() -> Options {
                 panic!("unknown option {other}; see the comment at the top of facade-stress.rs")
             }
         }
+    }
+    if real {
+        suite.real = Some(suites::RealOptions {
+            clis: clis.expect("--real needs --clis <file>").into(),
+            home: real_home
+                .expect("--real needs --home <ramp Facade home>")
+                .into(),
+            workdir: workdir.expect("--real needs --workdir <folder>").into(),
+        });
     }
     if !suite.suite.is_empty() {
         suite.baseline = options.baseline.clone().map(Into::into);
@@ -578,6 +625,16 @@ fn main() {
         return;
     }
     if let Some(suite) = options.suite.take() {
+        if suite.real.is_some() {
+            // A real-CLI ramp names its home with --home and sets it on every command it runs;
+            // the operator's own FACADE_HOME, if set, is never used, and the test-home guard
+            // would refuse it.
+            // SAFETY: no other thread runs yet to read the environment meanwhile.
+            unsafe {
+                std::env::remove_var("FACADE_HOME");
+                std::env::remove_var("FACADE_AGENT");
+            }
+        }
         if let Some(folder) = &suite.bin_dir {
             let programs =
                 std::env::temp_dir().join(format!("facade-perf-programs-{}", std::process::id()));

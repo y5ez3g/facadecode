@@ -53,6 +53,7 @@ pub fn use_installed_build(folder: &Path, programs: &Path) -> &'static TestBinar
         let status = build.status().expect("could not run cargo");
         assert!(status.success(), "building facade-fakecli failed");
     }
+    let folder = &build_folder(folder);
     let installed = |name: &str| {
         let program = folder.join(format!("{name}{EXE_SUFFIX}"));
         assert!(program.exists(), "{} is missing", program.display());
@@ -84,6 +85,36 @@ pub fn use_installed_build(folder: &Path, programs: &Path) -> &'static TestBinar
         "the programs under test were already chosen"
     );
     test_binaries()
+}
+
+/// The folder of the build itself. On Windows a home's `framework/bin` holds the launchers, and
+/// the build, with the `conpty` package the test terminals load, in a folder of its own below it:
+/// given the launchers' folder, that one.
+fn build_folder(folder: &Path) -> PathBuf {
+    let has_conpty = |dir: &Path| dir.join("conpty").join("conpty.dll").exists();
+    if !cfg!(windows) || has_conpty(folder) {
+        return folder.to_path_buf();
+    }
+    let mut builds: Vec<PathBuf> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|dir| has_conpty(dir) && dir.join(format!("facade{EXE_SUFFIX}")).exists())
+        .collect();
+    builds.sort();
+    match builds.as_slice() {
+        [build] => build.clone(),
+        [] => panic!(
+            "{} has no conpty\\conpty.dll beside facade.exe, nor a build folder that has: give \
+             the build's own folder",
+            folder.display()
+        ),
+        _ => panic!(
+            "{} holds several builds; give one of them: {builds:?}",
+            folder.display()
+        ),
+    }
 }
 
 #[cfg(unix)]

@@ -24,7 +24,8 @@
 //! `FAKECLI_GROK_START_MS` (500 by default) after its start and after that answer, and keeps what is
 //! typed then as a draft on Enter: Grok Build queues it, and a delivery the readers let through too
 //! early stays in sight.
-//! For the stress test, `--flood` writes a line every 10 milliseconds until the agent stops. A
+//! For the stress test, `--flood` writes a line every 10 milliseconds until the agent stops, and
+//! `FAKECLI_PRINT_MS=<ms>` adds a line above the input that often while it takes input. A
 //! message with a line `perf-ask <n>` is answered with `perf-reply <n>` through its MCP server, to
 //! the sender its header names (`auto_reply`).
 //! For the Attach exit test, `--attach-exit` waits for the exact line `finish` and exits with 23.
@@ -510,8 +511,11 @@ impl FakeCli {
             .split_whitespace()
             .skip_while(|word| *word != "Message")
             .nth(1);
+        // The first parentheses after " from ": the header may go on to name a call with its
+        // own parentheses, `answer with send_message(to=…)`.
         let sender = header
-            .rsplit_once('(')
+            .split_once(" from ")
+            .and_then(|(_, rest)| rest.split_once('('))
             .and_then(|(_, rest)| rest.split_once(')'))
             .map(|(address, _)| address);
         let (Some(message), Some(sender), Some(server)) = (message, sender, self.server.as_mut())
@@ -2129,6 +2133,10 @@ fn run() -> anyhow::Result<()> {
     };
     let draw_interval = milliseconds("FAKECLI_DRAW_INTERVAL_MS");
     let mut draw_at = Instant::now();
+    let mut printing = milliseconds("FAKECLI_PRINT_MS")
+        .filter(|every| !every.is_zero())
+        .map(|every| (every, Instant::now() + every));
+    let mut printed: u64 = 0;
     loop {
         let mut dirty = false;
         // Nothing came for a while: an Escape that may begin a paste's start is the key alone, as a
@@ -2284,6 +2292,17 @@ fn run() -> anyhow::Result<()> {
             std::process::exit(code);
         }
         dirty |= app.tick();
+        // `FAKECLI_PRINT_MS`: a line of output that often, above the input, as a CLI at work.
+        if let Some((every, next)) = printing.as_mut()
+            && Instant::now() >= *next
+        {
+            *next += *every;
+            printed += 1;
+            app.transcript.push(format!(
+                "output {printed} 0123456789 abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            ));
+            dirty = true;
+        }
         if app.composer_gate.as_ref().is_some_and(|gate| gate.exists()) {
             app.composer_gate = None;
             dirty = true;

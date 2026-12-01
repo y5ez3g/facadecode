@@ -237,6 +237,7 @@ impl Recorder {
     pub fn finish(mut self) -> std::io::Result<Value> {
         self.note("ended_ns", json!(now_ns()))?;
         self.note("ended_unix_s", json!(unix_seconds()))?;
+        self.note("clock_after", clock_anchor())?;
         summarize_folder(&self.out)
     }
 
@@ -299,11 +300,28 @@ pub fn manifest(role: &str, fields: Map<String, Value>) -> Value {
         "load_at_start": load_average(),
         "started_ns": now_ns(),
         "started_unix_s": unix_seconds(),
+        "clock_before": clock_anchor(),
     });
     for (key, value) in fields {
         manifest[key] = value;
     }
     manifest
+}
+
+/// The monotonic clock of [`now_ns`] and the wall clock read together, so that times on one can
+/// be placed on the other: file times against samples.
+pub fn clock_anchor() -> Value {
+    let before = now_ns();
+    let unix_ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos() as u64);
+    let after = now_ns();
+    json!({ "monotonic_ns": before / 2 + after / 2, "unix_ns": unix_ns, "spread_ns": after - before })
+}
+
+/// The machine's load averages over 1, 5 and 15 minutes; None on Windows, which has none.
+pub fn load() -> Option<[f64; 3]> {
+    load_average()
 }
 
 /// Wall-clock seconds since 1970, for the manifest's start and end.
@@ -738,6 +756,99 @@ pub fn cpu_seconds(pid: i32) -> f64 {
     platform::cpu_seconds(pid)
 }
 
+/// Every running process's parent, by process ID.
+pub fn process_parents() -> HashMap<i32, i32> {
+    platform::process_parents()
+}
+
+/// The CPU time the calling thread has used so far, in seconds: a sampler's own cost.
+pub fn thread_cpu_seconds() -> f64 {
+    #[cfg(unix)]
+    {
+        // SAFETY: plain data, written by the call.
+        let mut time: libc::timespec = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid timespec for the calling thread's clock.
+        if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) } == 0 {
+            return time.tv_sec as f64 + time.tv_nsec as f64 / 1e9;
+        }
+        f64::NAN
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+        let ticks =
+            |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+        // SAFETY: FILETIMEs are plain data, written by the call.
+        let mut times: [FILETIME; 4] = unsafe { std::mem::zeroed() };
+        let [created, exited, kernel, user] = &mut times;
+        // SAFETY: the pseudo handle of the calling thread, and valid FILETIMEs.
+        let ok = unsafe { GetThreadTimes(GetCurrentThread(), created, exited, kernel, user) };
+        if ok != 0 {
+            return (ticks(times[2]) + ticks(times[3])) as f64 / 1e7;
+        }
+        f64::NAN
+    }
+}
+
+/// Every running process at one moment: its parent and the CPU time it has used so far, in seconds.
+pub fn process_table() -> HashMap<i32, (i32, f64)> {
+    platform::process_table()
+}
+
+/// The machine's paging counters so far, for differences between looks: Linux's swap-ins,
+/// swap-outs and major faults (pages), macOS's page-ins, page-outs and swap-outs (pages),
+/// Windows' commit charge and limit (MB).
+pub fn paging() -> Map<String, Value> {
+    platform::paging()
+}
+
+/// `pid` and all the processes below it, from a [`process_parents`] snapshot.
+pub fn process_tree(parents: &HashMap<i32, i32>, pid: i32) -> Vec<i32> {
+    let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
+    for (child, parent) in parents {
+        children.entry(*parent).or_default().push(*child);
+    }
+    let mut tree = vec![pid];
+    let mut i = 0;
+    while i < tree.len() {
+        if let Some(below) = children.get(&tree[i]) {
+            for child in below {
+                if !tree.contains(child) {
+                    tree.push(*child);
+                }
+            }
+        }
+        i += 1;
+    }
+    tree
+}
+
+/// The whole machine: CPU time used and available so far (seconds over all cores), and memory
+/// in use and installed (MB).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Machine {
+    pub cpu_busy_s: f64,
+    pub cpu_total_s: f64,
+    pub mem_used_mb: f64,
+    pub mem_total_mb: f64,
+}
+
+impl Machine {
+    /// The share of all cores busy between `before` and `self`, in percent.
+    pub fn cpu_percent_since(&self, before: &Machine) -> f64 {
+        let total = self.cpu_total_s - before.cpu_total_s;
+        if total <= 0.0 {
+            return f64::NAN;
+        }
+        100.0 * (self.cpu_busy_s - before.cpu_busy_s) / total
+    }
+}
+
+pub fn machine() -> Machine {
+    platform::machine()
+}
+
 /// The file name of a process's program, such as `facade-mcp` or `OpenConsole.exe`.
 pub fn process_name(pid: i32) -> Option<String> {
     platform::process_name(pid)
@@ -774,7 +885,7 @@ fn os_version() -> Option<String> {
 
 #[cfg(target_os = "macos")]
 fn cpu_model() -> Option<String> {
-    run_text("sysctl", &["-n", "machdep.cpu.brand_string"])
+    run_text("/usr/sbin/sysctl", &["-n", "machdep.cpu.brand_string"])
 }
 
 #[cfg(target_os = "linux")]
@@ -793,7 +904,7 @@ fn cpu_model() -> Option<String> {
 
 #[cfg(target_os = "macos")]
 fn memory_total_gb() -> Option<f64> {
-    run_text("sysctl", &["-n", "hw.memsize"])?
+    run_text("/usr/sbin/sysctl", &["-n", "hw.memsize"])?
         .parse::<f64>()
         .ok()
         .map(|bytes| bytes / 1e9)
@@ -879,6 +990,92 @@ mod platform {
         task_info(pid).map_or(0, |info| info.pti_threadnum.max(0) as usize)
     }
 
+    pub fn process_parents() -> std::collections::HashMap<i32, i32> {
+        super::ps_parents()
+    }
+
+    pub fn process_table() -> std::collections::HashMap<i32, (i32, f64)> {
+        super::ps_table()
+    }
+
+    pub fn paging() -> super::Map<String, super::Value> {
+        let stat = super::run_text("vm_stat", &[]).unwrap_or_default();
+        let mut counters = super::Map::new();
+        for (label, key) in [
+            ("Pageins", "pageins"),
+            ("Pageouts", "pageouts"),
+            ("Swapouts", "swapouts"),
+        ] {
+            if let Some(n) = stat
+                .lines()
+                .find(|line| line.starts_with(label))
+                .and_then(|line| line.split(':').nth(1))
+                .and_then(|n| n.trim().trim_end_matches('.').parse::<f64>().ok())
+            {
+                counters.insert(key.into(), super::json!(n));
+            }
+        }
+        counters
+    }
+
+    /// CPU: the host's tick counters (all but idle, of all), from `host_statistics`. Memory:
+    /// `vm_stat`'s active, wired and compressed pages.
+    pub fn machine() -> super::Machine {
+        // SAFETY: plain data, written by the call within the count given.
+        let mut load: libc::host_cpu_load_info = unsafe { std::mem::zeroed() };
+        let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
+        // SAFETY: the buffer holds HOST_CPU_LOAD_INFO_COUNT integers, as the flavor writes.
+        // libc points to the mach2 crate for mach_host_self; it is not a dependency here.
+        #[allow(deprecated)]
+        let ok = unsafe {
+            libc::host_statistics(
+                libc::mach_host_self(),
+                libc::HOST_CPU_LOAD_INFO,
+                (&raw mut load).cast(),
+                &mut count,
+            )
+        } == 0;
+        // Ticks of 1/100 s, the kernel's CLK_TCK.
+        let ticks: Vec<f64> = load
+            .cpu_ticks
+            .iter()
+            .map(|t| f64::from(*t) / 100.0)
+            .collect();
+        let total: f64 = ticks.iter().sum();
+        let idle = ticks
+            .get(libc::CPU_STATE_IDLE as usize)
+            .copied()
+            .unwrap_or(0.0);
+        let (busy, total) = if ok {
+            (total - idle, total)
+        } else {
+            (0.0, 0.0)
+        };
+        let stat = super::run_text("vm_stat", &[]).unwrap_or_default();
+        let page = stat
+            .split("page size of ")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|n| n.parse::<f64>().ok())
+            .unwrap_or(16384.0);
+        let pages = |label: &str| {
+            stat.lines()
+                .find(|line| line.starts_with(label))
+                .and_then(|line| line.split(':').nth(1))
+                .and_then(|n| n.trim().trim_end_matches('.').parse::<f64>().ok())
+                .unwrap_or(0.0)
+        };
+        let used = pages("Pages active")
+            + pages("Pages wired down")
+            + pages("Pages occupied by compressor");
+        super::Machine {
+            cpu_busy_s: busy,
+            cpu_total_s: total,
+            mem_used_mb: used * page / (1024.0 * 1024.0),
+            mem_total_mb: super::memory_total_gb().unwrap_or(0.0) * 1e9 / (1024.0 * 1024.0),
+        }
+    }
+
     pub fn process_name(pid: i32) -> Option<String> {
         let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
         // SAFETY: the buffer has the size given.
@@ -934,6 +1131,74 @@ mod platform {
         std::fs::read_dir(format!("/proc/{pid}/fd")).map_or(0, |dir| dir.count())
     }
 
+    pub fn process_parents() -> std::collections::HashMap<i32, i32> {
+        let mut parents = std::collections::HashMap::new();
+        for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+            let Some(pid) = entry
+                .file_name()
+                .to_str()
+                .and_then(|n| n.parse::<i32>().ok())
+            else {
+                continue;
+            };
+            let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+                continue;
+            };
+            // `pid (comm) state ppid ...`, where comm may hold spaces and parentheses.
+            if let Some(ppid) = stat
+                .rsplit_once(')')
+                .and_then(|(_, rest)| rest.split_whitespace().nth(1))
+                .and_then(|n| n.parse::<i32>().ok())
+            {
+                parents.insert(pid, ppid);
+            }
+        }
+        parents
+    }
+
+    /// CPU from /proc/stat (all but idle and iowait), memory as MemTotal less MemAvailable.
+    pub fn machine() -> super::Machine {
+        let ticks = 100.0;
+        let stat = std::fs::read_to_string("/proc/stat").unwrap_or_default();
+        let times: Vec<f64> = stat
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .split_whitespace()
+            .skip(1)
+            .filter_map(|n| n.parse().ok())
+            .collect();
+        let total: f64 = times.iter().sum();
+        let idle = times.get(3).copied().unwrap_or(0.0) + times.get(4).copied().unwrap_or(0.0);
+        let total_mb = kb_field("/proc/meminfo", "MemTotal:").unwrap_or(0.0) / 1024.0;
+        let available_mb = kb_field("/proc/meminfo", "MemAvailable:").unwrap_or(0.0) / 1024.0;
+        super::Machine {
+            cpu_busy_s: (total - idle) / ticks,
+            cpu_total_s: total / ticks,
+            mem_used_mb: total_mb - available_mb,
+            mem_total_mb: total_mb,
+        }
+    }
+
+    pub fn process_table() -> std::collections::HashMap<i32, (i32, f64)> {
+        super::ps_table()
+    }
+
+    pub fn paging() -> super::Map<String, super::Value> {
+        let vmstat = std::fs::read_to_string("/proc/vmstat").unwrap_or_default();
+        let mut counters = super::Map::new();
+        for key in ["pswpin", "pswpout", "pgmajfault"] {
+            if let Some(n) = vmstat
+                .lines()
+                .find_map(|line| line.strip_prefix(&format!("{key} ")))
+                .and_then(|n| n.trim().parse::<f64>().ok())
+            {
+                counters.insert(key.into(), super::json!(n));
+            }
+        }
+        counters
+    }
+
     pub fn process_name(pid: i32) -> Option<String> {
         let program = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
         Some(program.file_name()?.to_string_lossy().into_owned())
@@ -946,10 +1211,45 @@ fn ps_cpu_seconds(pid: i32) -> f64 {
     let Some(out) = run_text("ps", &["-o", "time=", "-p", &pid.to_string()]) else {
         return f64::NAN;
     };
-    // [[dd-]hh:]mm:ss[.xx]
-    out.replace('-', ":").split(':').fold(0.0, |total, part| {
-        total * 60.0 + part.parse::<f64>().unwrap_or(0.0)
-    })
+    cpu_time_seconds(&out)
+}
+
+/// `ps`'s CPU time, `[[dd-]hh:]mm:ss[.xx]`, in seconds.
+#[cfg(unix)]
+fn cpu_time_seconds(time: &str) -> f64 {
+    time.trim()
+        .replace('-', ":")
+        .split(':')
+        .fold(0.0, |total, part| {
+            total * 60.0 + part.parse::<f64>().unwrap_or(0.0)
+        })
+}
+
+/// Every process's parent and CPU time from one `ps`.
+#[cfg(unix)]
+fn ps_table() -> HashMap<i32, (i32, f64)> {
+    run_text("ps", &["-A", "-o", "pid=,ppid=,time="])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let pid = words.next()?.parse().ok()?;
+            let ppid = words.next()?.parse().ok()?;
+            Some((pid, (ppid, cpu_time_seconds(words.next()?))))
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn ps_parents() -> HashMap<i32, i32> {
+    run_text("ps", &["-A", "-o", "pid=,ppid="])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            Some((words.next()?.parse().ok()?, words.next()?.parse().ok()?))
+        })
+        .collect()
 }
 
 #[cfg(windows)]
@@ -1065,6 +1365,90 @@ mod platform {
                 path.rsplit('\\').next().unwrap_or(&path).to_string()
             })
         })
+    }
+
+    pub fn process_table() -> std::collections::HashMap<i32, (i32, f64)> {
+        process_parents()
+            .into_iter()
+            .map(|(pid, ppid)| (pid, (ppid, cpu_seconds(pid))))
+            .collect()
+    }
+
+    pub fn paging() -> super::Map<String, super::Value> {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut counters = super::Map::new();
+        // SAFETY: plain data, its length set as the call requires.
+        let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        // SAFETY: the structure is valid and sized.
+        if unsafe { GlobalMemoryStatusEx(&mut status) } != 0 {
+            let commit = (status.ullTotalPageFile - status.ullAvailPageFile) as f64 / MB;
+            counters.insert("commit_mb".into(), super::json!(commit));
+            counters.insert(
+                "commit_limit_mb".into(),
+                super::json!(status.ullTotalPageFile as f64 / MB),
+            );
+        }
+        counters
+    }
+
+    pub fn process_parents() -> std::collections::HashMap<i32, i32> {
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
+        };
+        let mut parents = std::collections::HashMap::new();
+        // SAFETY: the snapshot is checked and closed; each entry has its size set.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot == INVALID_HANDLE_VALUE {
+                return parents;
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+            while more {
+                parents.insert(entry.th32ProcessID as i32, entry.th32ParentProcessID as i32);
+                more = Process32NextW(snapshot, &mut entry) != 0;
+            }
+            CloseHandle(snapshot);
+        }
+        parents
+    }
+
+    /// CPU from GetSystemTimes (kernel time includes idle), memory from GlobalMemoryStatusEx.
+    pub fn machine() -> super::Machine {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        use windows_sys::Win32::System::Threading::GetSystemTimes;
+        let seconds = |t: FILETIME| {
+            ((u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)) as f64 / 1e7
+        };
+        // SAFETY: plain data, written by the calls.
+        let mut times: [FILETIME; 3] = unsafe { std::mem::zeroed() };
+        let [idle, kernel, user] = &mut times;
+        // SAFETY: three valid FILETIMEs.
+        let ok = unsafe { GetSystemTimes(idle, kernel, user) } != 0;
+        let (idle, kernel, user) = (seconds(times[0]), seconds(times[1]), seconds(times[2]));
+        // SAFETY: plain data, its length set as the call requires.
+        let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        // SAFETY: the structure is valid and sized.
+        let memory = unsafe { GlobalMemoryStatusEx(&mut status) } != 0;
+        super::Machine {
+            cpu_busy_s: if ok { kernel + user - idle } else { 0.0 },
+            cpu_total_s: if ok { kernel + user } else { 0.0 },
+            mem_used_mb: if memory {
+                (status.ullTotalPhys - status.ullAvailPhys) as f64 / MB
+            } else {
+                0.0
+            },
+            mem_total_mb: if memory {
+                status.ullTotalPhys as f64 / MB
+            } else {
+                0.0
+            },
+        }
     }
 
     pub fn handles(pid: i32) -> usize {
@@ -1226,5 +1610,22 @@ mod tests {
         assert!(me.handles >= 1, "{me:?}");
         let name = process_name(std::process::id() as i32).unwrap();
         assert!(name.starts_with("facade_scenarios"), "{name}");
+        let parents = process_parents();
+        let me = std::process::id() as i32;
+        assert!(parents.contains_key(&me), "{} processes", parents.len());
+        let tree = process_tree(&parents, parents[&me]);
+        assert!(tree.contains(&me));
+        assert!(process_table().get(&me).is_some_and(|(_, cpu)| *cpu >= 0.0));
+        let _ = paging();
+        let (before, after) = (machine(), {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            machine()
+        });
+        assert!(
+            after.mem_used_mb > 0.0 && after.mem_total_mb >= after.mem_used_mb,
+            "{after:?}"
+        );
+        let cpu = after.cpu_percent_since(&before);
+        assert!((0.0..=100.0).contains(&cpu), "{cpu} {before:?} {after:?}");
     }
 }
