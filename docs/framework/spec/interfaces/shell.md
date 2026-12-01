@@ -60,8 +60,8 @@ reach Facade Framework. A command then connects to the daemon of its Facade home
     it prints the name and reference, and the worktree's path when one was made. Without a CLI it lists the CLIs
     it can start and exits 2. `--workdir` cannot be empty.
 12. **SHELL-12** `list`, `stop` and `resume` take at most one scope. `--local` uses no SSH; `--machine MACHINE`
-    asks that machine; `stop --all` stops every running managed agent on the reachable machines. Two scopes, or a
-    scope with agents, is a usage error.
+    asks that machine; `stop --all` stops every running managed agent on the reachable machines. Two scopes, a
+    scope with agents, or a `resume` scope with a reference or `-d`, is a usage error.
 13. **SHELL-13** `stop AGENT...` stops each target once and keeps every receipt; if any target fails, the command
     exits 1 after stopping the others. Each stop waits up to 30 seconds for the CLI to exit.
 14. **SHELL-14** `resume` with no reference lists the resumable agents and saved sessions; `resume [-d] REFERENCE`
@@ -86,8 +86,8 @@ reach Facade Framework. A command then connects to the daemon of its Facade home
 21. **SHELL-21** `upgrade [--version X.Y.Z]` takes three decimal numbers. It checks the stable release before it
     downloads anything.
 22. **SHELL-22** The hidden commands `daemon`, `keeper`, `hook`, `machine link`, `machine serve` and
-    `machine ssh-admin` are for Facade Framework itself. They print errors as `facade: <error>` without tips; a
-    hook always exits 0.
+    `machine ssh-admin` are for Facade Framework itself. All but `machine link` print errors as
+    `facade: <error>` without tips; a hook always exits 0.
 
 ### Commands
 
@@ -214,7 +214,7 @@ instead.
 | SHELL-9 | IF `FACADE_HOME` is relative, THEN THE Shell MUST refuse it; WHEN it is unset or empty, THE installed Shell MUST use its installation's home. | `framework/crates/base/src/paths.rs` `home_from`; `framework/crates/facade/src/main.rs` `main` | `framework/tests/tests/guests.rs` `the_installed_shell_and_relay_select_their_own_facade_home`; `framework/tests/tests/configuration.rs` `facade_home_selects_only_its_own_settings_and_agents` | implemented |
 | SHELL-10 | WHEN `start` or `resume` runs, THE Shell MUST carry its UTF-8 environment and folder, and MUST name the variables it left out. | `framework/crates/facade/src/main.rs` `launch_environment` | `framework/tests/tests/commands.rs` `start_reports_non_utf8_environment_variables` | implemented |
 | SHELL-11 | WHEN `start -d` succeeds, THE Shell MUST print the agent's name and reference; IF no CLI is given, THEN THE Shell MUST list the CLIs it can start and exit 2; IF `--workdir` is empty, THEN THE Shell MUST refuse it. | `framework/crates/facade/src/commands.rs`; `framework/crates/facade/src/errors.rs` `Problem::MissingCli` | `framework/tests/tests/cli.rs` `detached_start_names_the_running_agent`, `start_refuses_old_options_and_an_empty_workdir`; `framework/crates/facade/src/tests/errors.rs` `a_start_without_a_cli_says_why_a_machine_s_clis_could_not_be_listed` | implemented |
-| SHELL-12 | IF `list`, `stop` or `resume` gets two scopes, or a scope with agents, THEN THE Shell MUST exit 2 without starting Facade Framework. | `framework/crates/facade/src/cli.rs` `Command` | `framework/tests/tests/cli.rs` `conflicting_list_resume_and_stop_scopes_are_usage_errors_without_starting_facade` | implemented |
+| SHELL-12 | IF `list`, `stop` or `resume` gets two scopes, a scope with agents, or a resume scope with a reference or `-d`, THEN THE Shell MUST exit 2 without starting Facade Framework. | `framework/crates/facade/src/cli.rs` `validate` | `framework/tests/tests/cli.rs` `conflicting_list_resume_and_stop_scopes_are_usage_errors_without_starting_facade` | implemented |
 | SHELL-13 | WHEN some targets of `stop` fail, THE Shell MUST print the other targets' receipts and exit 1. | `framework/crates/facade/src/commands.rs`; `framework/crates/daemon/src/operations.rs` `STOP_TIMEOUT` | `framework/tests/tests/cli.rs` `stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests`, `stop_confirms_each_explicit_target_once` | implemented |
 | SHELL-14 | WHEN `resume` gets a reference, THE Shell MUST resume that ended agent or saved session, accepting a session ID alone or as `<CLI>:<ID>`. | `framework/crates/facade/src/commands.rs`; `framework/crates/daemon/src/operations.rs` `resume` | `framework/tests/tests/resume.rs` `resume_lists_a_stopped_agent_and_reuses_its_launch_choices`; `framework/crates/facade/src/tests/output.rs` `a_narrow_resume_table_fits_wide_session_names_and_keeps_the_full_session_ref` | implemented |
 | SHELL-15 | IF `screen -n` is outside 1–2,000, THEN THE Shell MUST refuse it; THE Shell MUST end the printed text with a line break. | `framework/crates/facade/src/cli.rs` `Command::Screen` | `framework/tests/tests/commands.rs` `commands_start_list_read_and_stop_agents` | implemented |
@@ -224,7 +224,7 @@ instead.
 | SHELL-19 | IF `--home` of `machine add` or `machine connect` is not absolute, THEN THE Shell MUST refuse it before running SSH. | `framework/crates/facade/src/cli.rs` `remote_home` | `framework/tests/tests/cli.rs` `misplaced_machine_add_options_never_reach_ssh` | implemented |
 | SHELL-20 | IF a new machine name holds anything but lowercase letters, digits and hyphens, THEN THE Shell MUST refuse it before contacting Facade Framework, and THE daemon MUST refuse it too. | `framework/crates/facade/src/cli.rs` `validate`; `framework/crates/base/src/protocol/address.rs` `is_machine_name`; `framework/crates/daemon/src/machine_service.rs` `rename_local_machine` | none | implemented |
 | SHELL-21 | IF `upgrade --version` is not three decimal numbers, THEN THE Shell MUST exit 2 before any download. | `framework/crates/facade/src/cli.rs` `upgrade_version` | `framework/tests/tests/upgrade.rs` `a_fixed_upgrade_to_a_missing_version_says_so_once` | implemented |
-| SHELL-22 | WHEN a hidden command fails, THE Shell MUST print `facade: <error>`; WHEN a hook runs, THE Shell MUST exit 0 and MUST NOT start Facade Framework. | `framework/crates/facade/src/main.rs` `main`; `framework/crates/facade/src/hooks.rs` `run` | `framework/tests/tests/hooks.rs` `hooks_never_start_facade_and_always_exit_0` | implemented |
+| SHELL-22 | WHEN `daemon`, `keeper`, `hook`, `machine serve` or `machine ssh-admin` fails, THE Shell MUST print `facade: <error>`; WHEN a hook runs, THE Shell MUST exit 0 and MUST NOT start Facade Framework. | `framework/crates/facade/src/main.rs` `main`; `framework/crates/facade/src/hooks.rs` `run` | `framework/tests/tests/hooks.rs` `hooks_never_start_facade_and_always_exit_0` | implemented |
 
 ### Invariants
 
