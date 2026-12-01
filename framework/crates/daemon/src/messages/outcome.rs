@@ -7,8 +7,7 @@ use facade_base::model::message::{
 };
 use tokio::time::Instant;
 
-use super::RESPONSE_GRACE;
-use crate::{DELIVERY_TIME, delivery_limit};
+use crate::delivery_limit;
 
 /// How a delivery ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,7 +130,7 @@ pub(crate) struct Due {
 impl Due {
     /// Caps an inbox wait at the same whole call budget as a send, including its answer grace.
     pub(super) fn inbox_wait(until: Instant) -> Instant {
-        until.min(Instant::now() + DELIVERY_TIME + RESPONSE_GRACE * 2)
+        until.min(Instant::now() + super::SEND_TIME)
     }
 
     /// A whole delivery's time from now.

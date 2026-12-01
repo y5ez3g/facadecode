@@ -14,10 +14,11 @@ use tokio::time::Instant;
 
 use crate::network::RouteHold;
 
-/// The longest a start result is waited for after the start returns: the CLI's tools get up to
-/// 30 seconds to connect, and the first message then up to 30 seconds to arrive. The hold ends as
-/// soon as the result is handed over.
-pub(crate) const START_RESULT_WAIT: Duration = Duration::from_secs(60);
+/// The longest a start result is waited for after the start returns: the CLI's tools get as long
+/// to connect as a start may take, and the first message then a send's whole time to arrive. The
+/// hold ends as soon as the result is handed over.
+pub(crate) const START_RESULT_WAIT: Duration =
+    crate::agent::START_TIMEOUT.saturating_add(crate::messages::SEND_TIME);
 
 #[derive(Default)]
 pub(crate) struct ResultWaits(Mutex<HashMap<String, oneshot::Sender<()>>>);
@@ -59,4 +60,15 @@ pub(crate) fn reply_key(origin_machine: &str, request_id: &str) -> String {
 
 pub(crate) fn start_key(machine_id: &str, message_id: &str) -> String {
     format!("start {machine_id} {message_id}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tools' 30 seconds and the first message's 30 seconds, as before they were derived.
+    #[test]
+    fn a_start_result_is_waited_for_a_start_and_a_send() {
+        assert_eq!(START_RESULT_WAIT, Duration::from_secs(60));
+    }
 }

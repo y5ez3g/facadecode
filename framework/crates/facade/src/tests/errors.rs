@@ -274,7 +274,7 @@ fn a_send_to_an_ended_agent_names_the_agent_the_service_gives() {
         "a2@gpu has ended",
         json!({ "agents": [agent_label("a2", "gpu", "Bob", "ended", true)] }),
     );
-    let error = send_failed(SendWait::Delivery, "bob", 30, |_| None, ended.into());
+    let error = send_failed(SendWait::Delivery, "bob", 30, ended.into());
     assert_eq!(
         words(&error),
         "error: Bob (a2@gpu) has stopped and cannot receive messages.\n\
@@ -286,31 +286,31 @@ fn a_send_to_an_ended_agent_names_the_agent_the_service_gives() {
 #[test]
 fn a_reply_timeout_names_the_message_by_its_machine() {
     let machine = "2fd90b5c-4dde-4f33-bb78-3a42d5bf679e";
+    let message_ref = json!({ "machine_id": machine, "message_id": "m51" });
     let timeout = || -> anyhow::Error {
         refusal(
             "reply_timeout",
             "No reply before the deadline. The message was delivered.",
-            json!({ "message_ref": { "machine_id": machine, "message_id": "m51" } }),
+            json!({ "message_ref": message_ref }),
         )
         .into()
     };
-    let named = send_failed(
-        SendWait::Result,
-        "a1@ssh-eu",
-        8,
-        |id| (id == machine).then(|| "ssh-eu".to_owned()),
-        timeout(),
+    let addressed = refusal(
+        "reply_timeout",
+        "No reply to m51@ssh-eu before the deadline. The message was delivered.",
+        json!({ "message_ref": message_ref, "message_address": "m51@ssh-eu" }),
     );
+    let named = send_failed(SendWait::Result, "worker", 8, addressed.into());
     assert_eq!(
         words(&named),
         "error: No reply to m51@ssh-eu within 8 seconds. The message was delivered."
     );
-    let written = send_failed(SendWait::Result, "a1@ssh-eu", 8, |_| None, timeout());
+    let written = send_failed(SendWait::Result, "a1@ssh-eu", 8, timeout());
     assert_eq!(
         words(&written),
         "error: No reply to m51@ssh-eu within 8 seconds. The message was delivered."
     );
-    let unknown = send_failed(SendWait::Result, "worker", 8, |_| None, timeout());
+    let unknown = send_failed(SendWait::Result, "worker", 8, timeout());
     assert_eq!(
         words(&unknown),
         format!("error: No reply to m51@{machine} within 8 seconds. The message was delivered.")

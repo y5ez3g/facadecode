@@ -91,6 +91,7 @@ pub(crate) fn project_error(error: ErrorBody) -> api_v1::ErrorBody {
     fields.retain(|key, _| {
         allowed.contains(&key.as_str())
             || key == "message_ref"
+            || key == "message_address"
             || (key == "delivered_via" && confirmed_delivery)
     });
     // These reasons may report one already-authorized target. A reach refusal has no label.

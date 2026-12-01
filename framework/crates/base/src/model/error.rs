@@ -113,6 +113,10 @@ pub struct ErrorData {
     /// The original assigned message when its identity is known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_ref: Option<MessageRef>,
+    /// With `message_ref` after a reply wait: the message's address as the receipt gave it, such
+    /// as `m42@laptop`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_address: Option<String>,
     /// Delivery confirmed by the original send receipt before a result wait failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_via: Option<DeliveredVia>,
@@ -230,6 +234,7 @@ impl ErrorBody {
             windows: None,
             window_delivery: None,
             message_ref: None,
+            message_address: None,
             delivered_via: None,
             record_removal: None,
             machine_id_conflict: None,

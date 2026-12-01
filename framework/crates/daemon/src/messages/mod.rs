@@ -61,6 +61,10 @@ pub(crate) const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// its paste had begun.
 pub(crate) const RESPONSE_GRACE: Duration = Duration::from_millis(250);
 
+/// A send's whole time: its delivery and the typist's grace to answer on both sides of it.
+pub(crate) const SEND_TIME: Duration =
+    crate::DELIVERY_TIME.saturating_add(RESPONSE_GRACE.saturating_mul(2));
+
 /// How many changes a slow `messages` watcher may fall behind by before it misses some.
 const CHANGES_QUEUED: usize = 1024;
 

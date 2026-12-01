@@ -847,7 +847,6 @@ pub(crate) fn send_failed(
     wait_for: SendWait,
     input: &str,
     timeout: u16,
-    machine_part: impl FnOnce(&str) -> Option<String>,
     error: anyhow::Error,
 ) -> anyhow::Error {
     let body = service_error(&error);
@@ -868,12 +867,16 @@ pub(crate) fn send_failed(
                     Some(DeliveredVia::TypedIntoInput | DeliveredVia::ReadByRecipient)
                 ))
         {
-            // A machine reached through another one can leave the table once the route idles;
-            // the machine the person wrote then names it.
-            let machine = machine_part(&original.machine_id)
-                .or_else(|| input.contains('@').then(|| single_line(machine_of(input))))
-                .unwrap_or_else(|| original.machine_id.clone());
-            let id = format_message_address(&original.message_id, &machine);
+            // The service gives the address its receipt would have; without it, the machine the
+            // person wrote names the message.
+            let id = detail::<String>(body, "message_address").unwrap_or_else(|| {
+                let machine = if input.contains('@') {
+                    single_line(machine_of(input))
+                } else {
+                    original.machine_id.clone()
+                };
+                format_message_address(&original.message_id, &machine)
+            });
             let message = if reason == "reply_timeout" {
                 format!("No reply to {id} within {timeout} seconds. The message was delivered.")
             } else {
