@@ -105,10 +105,6 @@ impl<'a> Notes<'a> {
             let purpose = match name.to_ascii_uppercase().as_str() {
                 "OPENCODE_CONFIG_CONTENT" => "to supply the run's MCP server and tool permissions",
                 "OPENCODE_CLI_CONFIG_CONTENT" => "to load the run's session reporting plugin",
-                "XDG_CONFIG_HOME" | "APPDATA" => "to load the run's private CLI configuration",
-                "FACADE_DEVIN_ORIGINAL_CONFIG_HOME" => {
-                    "to restore the original config directory for a child launch"
-                }
                 "FACADE_RUN_TOKEN" => "to authenticate the run's relay with a private credential",
                 "FAKECLI_SESSION_HOOK" => "to record the test CLI's native session",
                 "GROK_PROMPT_SUGGESTIONS" => {
@@ -186,9 +182,6 @@ impl<'a> Notes<'a> {
         for (name, _) in &command.files {
             self.push(format!("Wrote {name} in the run's private folder. Facade removes it when the agent resumes or is removed."));
         }
-        if !command.config_links.is_empty() {
-            self.push(format!("Linked {} existing configuration entries into the run's private profile. Facade removes these links when the agent resumes or is removed.", command.config_links.len()));
-        }
         if let Some((file, _)) = &command.workspace_file {
             self.push(format!(
                 "Wrote {} in the workspace. Facade removes its copy when the run ends.",
@@ -215,18 +208,8 @@ impl<'a> Notes<'a> {
             }
         }
         if let Some(entry) = &command.project_entry {
-            let (name, why) = match cli {
-                "grok" => (
-                    "Grok Build",
-                    "Grok Build takes no MCP server for one run alone",
-                ),
-                _ => (
-                    "Devin",
-                    "Devin on Windows reads MCP servers only from its own and the project's files",
-                ),
-            };
             self.push(format!(
-                "Added Facade's facade server to {} in the workspace where it is missing. The {name} runs in this folder share it, because {why}. It holds no run's identity, so a {name} session you start there yourself sees a facade server that does not start. Facade takes it out after the last of those runs.",
+                "Added Facade's facade server to {} in the workspace where it is missing. The runs of this CLI in this folder share it, because the CLI reads MCP servers only from its own and the project's files. It holds no run's identity, so a session you start there yourself sees a facade server that does not start. Facade takes it out after the last of those runs, and puts back what the file held.",
                 entry.file.display()
             ));
         }

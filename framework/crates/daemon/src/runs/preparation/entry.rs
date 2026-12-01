@@ -191,15 +191,54 @@ fn remove(file: &Path, folder_made: bool) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::test_folder::TestFolder;
-    use serde_json::{Value, json};
+    use facade_rules::EntryFormat;
+    use serde_json::json;
 
-    const FILE: &str = ".devin/mcp_config.local.json";
+    /// Each format a project entry takes, with the person's content of that format: what a file
+    /// may hold, what it may hold once they changed it beside Facade's entry, a server of their own
+    /// named `facade`, and text Facade cannot add to.
+    struct Format {
+        entry: ProjectEntry,
+        held: [&'static str; 3],
+        another_server: &'static str,
+        their_facade: &'static str,
+        unreadable: &'static str,
+    }
 
-    fn entry() -> ProjectEntry {
-        ProjectEntry::new(
-            FILE,
-            json!({ "command": "powershell.exe", "args": ["launcher"] }),
-        )
+    fn formats() -> [Format; 2] {
+        let server = json!({ "command": "/bin/sh", "args": ["-c", "launcher", "facade-mcp"] });
+        [
+            Format {
+                entry: ProjectEntry::json(".devin/mcp_config.local.json", server.clone()),
+                held: ["{}", "{ \"mcpServers\": {} }", "{\"note\":\"mine\"}"],
+                another_server: "\"db\"",
+                their_facade: r#"{"mcpServers":{"facade":{"command":"their-server"}}}"#,
+                unreadable: "{ // a comment\n}",
+            },
+            Format {
+                entry: ProjectEntry::toml(".grok/config.toml", server),
+                held: [
+                    "",
+                    "# mine\n[mcp_servers]\n",
+                    "model = \"m\" # no final line break",
+                ],
+                another_server: "[mcp_servers.db]",
+                their_facade: "[mcp_servers.facade]\ncommand = \"their-server\"\n",
+                unreadable: "model = ",
+            },
+        ]
+    }
+
+    /// `text` with another server of the person's beside Facade's entry, as they would edit it.
+    fn with_another_server(format: &Format, text: &str) -> String {
+        match format.entry.format() {
+            EntryFormat::Json => {
+                let mut config: serde_json::Value = serde_json::from_str(text).unwrap();
+                config["mcpServers"]["db"] = json!({ "command": "db-mcp" });
+                config.to_string()
+            }
+            EntryFormat::Toml => format!("{text}\n[mcp_servers.db]\ncommand = \"db-mcp\"\n"),
+        }
     }
 
     fn project(test: &str) -> (TestFolder, PathBuf) {
@@ -211,121 +250,133 @@ mod tests {
 
     #[test]
     fn the_entry_is_written_shared_and_removed_with_what_facade_made() {
-        let (_home, cwd) = project("devin-entry-own");
-        let file = cwd.join(FILE);
-        let entries = Entries::default();
-        entries.hold("a1", &cwd, &entry()).unwrap();
-        assert!(entry().is_in(&fs::read(&file).unwrap()));
-        entries.hold("a2", &cwd, &entry()).unwrap();
-        entries.released("a1");
-        assert!(file.is_file(), "a2 still uses it");
-        entries.released("a2");
-        assert!(!file.exists());
-        assert!(!cwd.join(".devin").exists(), "Facade made the folder");
-    }
-
-    #[test]
-    fn the_person_s_file_and_folder_stay_as_they_were() {
-        let (_home, cwd) = project("devin-entry-person");
-        let file = cwd.join(FILE);
-        fs::create_dir_all(cwd.join(".devin")).unwrap();
-        let entries = Entries::default();
-        for theirs in ["{}", "{ \"mcpServers\": {} }", "{\"note\":\"mine\"}"] {
-            fs::write(&file, theirs).unwrap();
-            entries.hold("a1", &cwd, &entry()).unwrap();
+        for format in formats() {
+            let (_home, cwd) = project("entry-own");
+            let (entry, file) = (&format.entry, cwd.join(&format.entry.file));
+            let entries = Entries::default();
+            entries.hold("a1", &cwd, entry).unwrap();
+            assert!(entry.is_in(&fs::read(&file).unwrap()));
+            entries.hold("a2", &cwd, entry).unwrap();
             entries.released("a1");
-            assert_eq!(fs::read_to_string(&file).unwrap(), theirs, "the same bytes");
+            assert!(file.is_file(), "a2 still uses it");
+            entries.released("a2");
+            assert!(!file.exists(), "{:?}", entry.format());
+            assert!(!file.parent().unwrap().exists(), "Facade made the folder");
         }
-        fs::remove_file(&file).unwrap();
-        entries.hold("a1", &cwd, &entry()).unwrap();
-        entries.released("a1");
-        assert!(!file.exists());
-        assert!(
-            cwd.join(".devin").is_dir(),
-            "the person's empty folder stays"
-        );
-
-        // A file the person changed meanwhile loses only Facade's entry.
-        fs::write(&file, "{}").unwrap();
-        entries.hold("a1", &cwd, &entry()).unwrap();
-        let mut changed: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-        changed["mcpServers"]["db"] = json!({ "command": "db-mcp" });
-        fs::write(&file, changed.to_string()).unwrap();
-        entries.released("a1");
-        let left: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-        assert_eq!(
-            left,
-            json!({ "mcpServers": { "db": { "command": "db-mcp" } } })
-        );
-
-        // An entry the person changed stays.
-        entries.hold("a1", &cwd, &entry()).unwrap();
-        let edited = json!({ "mcpServers": { "facade": { "command": "edited" } } });
-        fs::write(&file, edited.to_string()).unwrap();
-        entries.released("a1");
-        assert_eq!(fs::read_to_string(&file).unwrap(), edited.to_string());
     }
 
     /// A file the person saved without Facade's entry while a run used it gets back what they
     /// saved, not what it held before Facade's first write.
     #[test]
     fn a_file_saved_meanwhile_keeps_what_the_person_saved() {
-        let (_home, cwd) = project("devin-entry-saved-meanwhile");
-        let file = cwd.join(FILE);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, "{\"note\":\"before\"}").unwrap();
-        let entries = Entries::default();
-        entries.hold("a1", &cwd, &entry()).unwrap();
-        let saved = "{\n  \"note\": \"saved while a1 ran\"\n}";
-        fs::write(&file, saved).unwrap();
-        entries.hold("a2", &cwd, &entry()).unwrap();
-        assert!(entry().is_in(&fs::read(&file).unwrap()));
-        entries.released("a1");
-        entries.released("a2");
-        assert_eq!(fs::read_to_string(&file).unwrap(), saved);
+        for format in formats() {
+            let (_home, cwd) = project("entry-saved-meanwhile");
+            let (entry, file) = (&format.entry, cwd.join(&format.entry.file));
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, format.held[2]).unwrap();
+            let entries = Entries::default();
+            entries.hold("a1", &cwd, entry).unwrap();
+            let saved = format.held[1];
+            fs::write(&file, saved).unwrap();
+            entries.hold("a2", &cwd, entry).unwrap();
+            assert!(entry.is_in(&fs::read(&file).unwrap()));
+            entries.released("a1");
+            entries.released("a2");
+            assert_eq!(
+                fs::read_to_string(&file).unwrap(),
+                saved,
+                "{:?}",
+                entry.format()
+            );
+        }
+    }
+
+    #[test]
+    fn the_person_s_file_and_folder_stay_as_they_were() {
+        for format in formats() {
+            let (_home, cwd) = project("entry-person");
+            let (entry, file) = (&format.entry, cwd.join(&format.entry.file));
+            let folder = file.parent().unwrap();
+            fs::create_dir_all(folder).unwrap();
+            let entries = Entries::default();
+            for theirs in format.held {
+                fs::write(&file, theirs).unwrap();
+                entries.hold("a1", &cwd, entry).unwrap();
+                entries.released("a1");
+                assert_eq!(fs::read_to_string(&file).unwrap(), theirs, "the same bytes");
+            }
+            fs::remove_file(&file).unwrap();
+            entries.hold("a1", &cwd, entry).unwrap();
+            entries.released("a1");
+            assert!(!file.exists());
+            assert!(folder.is_dir(), "the person's empty folder stays");
+
+            // A file the person changed meanwhile loses only Facade's entry.
+            fs::write(&file, format.held[2]).unwrap();
+            entries.hold("a1", &cwd, entry).unwrap();
+            let changed = with_another_server(&format, &fs::read_to_string(&file).unwrap());
+            fs::write(&file, &changed).unwrap();
+            entries.released("a1");
+            let left = fs::read_to_string(&file).unwrap();
+            assert!(!entry.is_in(left.as_bytes()), "{left}");
+            assert!(left.contains(format.another_server), "{left}");
+
+            // An entry the person changed stays.
+            fs::remove_file(&file).unwrap();
+            entries.hold("a1", &cwd, entry).unwrap();
+            let edited = fs::read_to_string(&file)
+                .unwrap()
+                .replace("launcher", "edited");
+            fs::write(&file, &edited).unwrap();
+            entries.released("a1");
+            assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+        }
     }
 
     #[test]
     fn a_file_facade_cannot_read_or_a_server_of_the_person_s_keeps_the_entry_out() {
-        let (_home, cwd) = project("devin-entry-conflict");
-        let file = cwd.join(FILE);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let entries = Entries::default();
-        for theirs in [
-            r#"{"mcpServers":{"facade":{"command":"their-server"}}}"#,
-            "{ // a comment\n}",
-        ] {
-            fs::write(&file, theirs).unwrap();
-            let why = entries.hold("a1", &cwd, &entry()).unwrap_err();
-            assert!(why.contains("the run has no Facade tools"), "{why}");
-            assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
+        for format in formats() {
+            let (_home, cwd) = project("entry-conflict");
+            let (entry, file) = (&format.entry, cwd.join(&format.entry.file));
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let entries = Entries::default();
+            for theirs in [format.their_facade, format.unreadable] {
+                fs::write(&file, theirs).unwrap();
+                let why = entries.hold("a1", &cwd, entry).unwrap_err();
+                assert!(why.contains("the run has no Facade tools"), "{why}");
+                assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
+            }
+            entries.released("a1");
+            assert!(file.is_file(), "a refused run uses nothing");
         }
-        entries.released("a1");
-        assert!(file.is_file(), "a refused run uses nothing");
     }
 
     #[test]
     fn runs_naming_one_folder_differently_share_one_entry() {
-        let (home, cwd) = project("devin-entry-spelling");
-        let other = home.join("other spelling");
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&cwd, &other).unwrap();
-        #[cfg(windows)]
-        std::os::windows::fs::symlink_dir(&cwd, &other).unwrap();
-        let entries = Entries::default();
-        entries.hold("a1", &cwd, &entry()).unwrap();
-        entries.hold("a2", &other, &entry()).unwrap();
-        entries.released("a1");
-        assert!(cwd.join(FILE).is_file(), "a2 uses the same entry");
-        entries.released("a2");
-        assert!(!cwd.join(FILE).exists());
+        for format in formats() {
+            let (home, cwd) = project("entry-spelling");
+            let entry = &format.entry;
+            let file = cwd.join(&entry.file);
+            let other = home.join("other spelling");
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&cwd, &other).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(&cwd, &other).unwrap();
+            let entries = Entries::default();
+            entries.hold("a1", &cwd, entry).unwrap();
+            entries.hold("a2", &other, entry).unwrap();
+            entries.released("a1");
+            assert!(file.is_file(), "a2 uses the same entry");
+            entries.released("a2");
+            assert!(!file.exists());
 
-        // A run that recovery finds running keeps the entry until it ends. What the file held
-        // before is not known after the restart, so only Facade's entry comes out.
-        entries.hold("a3", &cwd, &entry()).unwrap();
-        let recovered = Entries::default();
-        recovered.recovered("a3", &other, &entry());
-        recovered.released("a3");
-        assert!(!entry().is_in(&fs::read(cwd.join(FILE)).unwrap()));
+            // A run that recovery finds running keeps the entry until it ends. What the file held
+            // before is not known after the restart, so only Facade's entry comes out.
+            entries.hold("a3", &cwd, entry).unwrap();
+            let recovered = Entries::default();
+            recovered.recovered("a3", &other, entry);
+            recovered.released("a3");
+            assert!(!entry.is_in(&fs::read(&file).unwrap()));
+        }
     }
 }

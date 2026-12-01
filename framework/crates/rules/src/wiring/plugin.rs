@@ -6,11 +6,9 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use facade_base::system::{SYSTEM, System};
-
-use super::servers::{Entry, RUN_TOKEN, SERVER, agy_entry, windows_launcher};
+use super::servers::{Entry, SERVER, agy_entry, launcher};
 use crate::formats::{HookArg, facade_hook};
-use crate::{CommandLine, RUN_CREDENTIAL_ARG, Rule};
+use crate::{CommandLine, Rule};
 
 /// Where Antigravity reads a plugin named `facade` in a workspace root: the run's own in its
 /// private root, or a project's, such as the one Facade Framework 0.0.1 placed or the Facade
@@ -133,21 +131,7 @@ fn plugin_description(version: &str) -> String {
 /// finds the daemon's socket from its Facade home. The launcher takes the current run's relay
 /// credential from the CLI's environment, so the files hold no run's identity.
 pub fn plugin_files(program: &str, facade: &str) -> Vec<(String, String)> {
-    let (launcher, args) = match SYSTEM {
-        System::Windows => windows_launcher(program, false),
-        _ => {
-            let script = format!(
-                r#"token=${RUN_TOKEN}
-unset {RUN_TOKEN}
-if [ -n "$token" ]; then exec "$1" {RUN_CREDENTIAL_ARG} "$token"; fi
-exec "$1""#,
-            );
-            (
-                "/bin/sh".into(),
-                vec!["-c".into(), script, "facade-mcp".into(), program.into()],
-            )
-        }
-    };
+    let (launcher, args) = launcher(program, false);
     let entry = Entry {
         program: &launcher,
         args,
@@ -174,6 +158,7 @@ fn pretty(value: Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RUN_CREDENTIAL_ARG;
 
     /// The plugin's manifest names Facade Framework and the version that wrote it, never in the
     /// words the Facade Extension takes for its own plugin's.

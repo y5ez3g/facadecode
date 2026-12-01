@@ -67,11 +67,9 @@ impl Given<'_> {
 
     /// The Facade Framework server, as `mcpServers.facade`.
     fn server(&self, provider: &Provider) -> Value {
-        let devin_config =
-            option_value(self.args, "--config").and_then(|path| Path::new(path).ancestors().nth(2));
         provider
             .native
-            .mcp_settings(self.args, self.home, self.user, self.project, devin_config)
+            .mcp_settings(self.args, self.home, self.user, self.project)
             .unwrap()
             .expect("the run's configuration")["mcpServers"]["facade"]
             .clone()
@@ -200,13 +198,6 @@ const DEVIN: Provider = Provider {
         assert_eq!(
             config["hooks"]["SessionStart"][0]["hooks"][0]["command"],
             "exit 0"
-        );
-        let file = Path::new(option_value(given.args, "--config").unwrap());
-        let servers = std::fs::read_to_string(file.with_file_name("mcp_config.json")).unwrap();
-        assert!(servers.contains("own-server"), "{servers}");
-        assert_eq!(
-            std::fs::read_to_string(file.with_file_name("models-example.json")).unwrap(),
-            "{}"
         );
     },
     save: |place, id, name| {
@@ -617,7 +608,13 @@ impl Stand {
             provider.cli
         );
         let server = given.server(provider);
-        assert!(server["env"]["FACADE_HOME"].is_string());
+        if provider.native == Native::Devin {
+            // The entry the runs in the project share holds no run's identity: Devin's
+            // environment carries the run's home and credential to its launcher.
+            assert!(server.get("env").is_none(), "{server}");
+        } else {
+            assert!(server["env"]["FACADE_HOME"].is_string());
+        }
         let inspection = self.home.inspect_agent(name);
         let notes = inspection["launch_notes"].as_array().unwrap();
         let describes = |fragment: &str| {
@@ -1537,8 +1534,8 @@ fn messages_of_every_size_arrive(provider: &'static Provider) {
     assert!(failed.is_empty(), "{}: {failed:#?}", provider.cli);
 }
 
-/// Devin reads a configuration folder of the run's own, where its commands find the person's other
-/// programs' settings. An agent it starts through Facade Framework's tools gets the person's folder.
+/// Devin reads the person's own configuration folder, where its commands find the person's other
+/// programs' settings, and an agent it starts through Facade Framework's tools gets that folder too.
 #[cfg(unix)]
 #[test]
 fn an_agent_devin_starts_gets_the_person_s_configuration_folder() {
@@ -1559,12 +1556,7 @@ fn an_agent_devin_starts_gets_the_person_s_configuration_folder() {
     let devin = facade_base::unix_process::environment(&process_identity(pid))
         .unwrap()
         .unwrap();
-    let run_config = PathBuf::from(&devin["XDG_CONFIG_HOME"]);
-    assert_ne!(run_config, own);
-    assert_eq!(
-        std::fs::read_to_string(run_config.join("git/config")).unwrap(),
-        "[user]\n\tname = Own\n"
-    );
+    assert_eq!(PathBuf::from(&devin["XDG_CONFIG_HOME"]), own);
     let args = stand.arguments();
     let given = Given {
         args: &args,
@@ -1573,8 +1565,11 @@ fn an_agent_devin_starts_gets_the_person_s_configuration_folder() {
         project: &stand.place.project,
     };
     let config = json!({ "mcpServers": { "facade": given.server(&DEVIN) } });
+    // Devin gives the launcher the run's credential through its environment.
     let relay = mcp_command(&config, &stand.home.path, |program| {
-        stand.home.command(program)
+        let mut command = stand.home.command(program);
+        command.env("FACADE_RUN_TOKEN", &devin["FACADE_RUN_TOKEN"]);
+        command
     });
     let mut tools = McpTestClient::spawn(&stand.home, relay.unwrap());
     let started = tools.call(

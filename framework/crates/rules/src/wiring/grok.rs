@@ -13,13 +13,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use facade_base::system::{SYSTEM, System};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::config_files::{home, project_folders, read_config};
-use super::servers::{RUN_TOKEN, SERVER, windows_launcher};
-use super::{ProjectEntry, Server, Wiring};
-use crate::RUN_CREDENTIAL_ARG;
+use super::project_entry::{ProjectEntry, shared_server};
+use super::servers::{RUN_TOKEN, SERVER};
+use super::{Server, Wiring};
 
 /// The project file that holds the server the runs in a folder share.
 pub(super) const PROJECT_ENTRY_FILE: &str = ".grok/config.toml";
@@ -28,68 +27,21 @@ pub(super) const CLAUDE_IMPORT: &str = "GROK_CLAUDE_MCPS_ENABLED";
 /// Grok Build's switch for the servers it imports from Cursor's `mcp.json`.
 pub(super) const CURSOR_IMPORT: &str = "GROK_CURSOR_MCPS_ENABLED";
 
-/// The variables the entry passes through from Grok Build's environment to its launcher.
-const PASSED: [&str; 2] = [RUN_TOKEN, "FACADE_HOME"];
-
-/// The `[mcp_servers.facade]` table the runs in a folder share, as JSON: a launcher of `program`
-/// that takes the run's credential and Facade home from the variables its `env` passes through.
-pub(super) fn shared_server(program: &str) -> Value {
-    shared_server_on(SYSTEM, program)
+/// The `[mcp_servers.facade]` table the runs of `program` in a folder share.
+pub(super) fn project_entry(program: &str) -> ProjectEntry {
+    ProjectEntry::toml(PROJECT_ENTRY_FILE, shared_server(program))
 }
 
-fn shared_server_on(system: System, program: &str) -> Value {
-    let (command, args) = match system {
-        System::Windows => windows_launcher(program, true),
-        System::Unix => {
-            // A variable Grok Build does not have arrives as the literal `${NAME}` text, which is
-            // no credential and no folder.
-            let script = format!(
-                r#"token=${RUN_TOKEN}
-unset {RUN_TOKEN}
-case $token in ''|*[!0-9a-f]*) exit 1;; esac
-case $FACADE_HOME in '$'*) unset FACADE_HOME;; esac
-exec "$1" {RUN_CREDENTIAL_ARG} "$token""#,
-            );
-            (
-                "/bin/sh".into(),
-                vec!["-c".into(), script, "facade-mcp".into(), program.into()],
-            )
-        }
-    };
-    let env: serde_json::Map<String, Value> = PASSED
-        .iter()
-        .map(|name| ((*name).to_string(), json!(format!("${{{name}}}"))))
-        .collect();
-    json!({ "command": command, "args": args, "env": env })
-}
-
-/// The entry the runs of `program` in a folder share.
-///
-/// STUB(T1a): the shared project entry implementation (TOML tables beside Devin's JSON) lands on
-/// T1a's branch; until then grok asks for none, and its runs have no Facade tools.
-pub(super) fn project_entry(program: &str) -> Option<ProjectEntry> {
-    let _ = (PROJECT_ENTRY_FILE, shared_server(program));
-    None
-}
-
-/// Facade Framework's tools for a Grok Build run: the instructions in `--rules`, the run's credential
-/// in its environment for the shared entry's launcher, and the switches that keep Grok Build from
-/// importing the person's own `facade` server.
+/// Facade Framework's tools for a Grok Build run: the shared entry, where the project's file can
+/// take it, the instructions in `--rules`, the run's credential in its environment for the
+/// entry's launcher, and the switches that keep Grok Build from importing the person's own
+/// `facade` server.
 pub(super) fn tools(
     server: &Server<'_>,
     credential: Option<&str>,
     environment: &BTreeMap<String, String>,
 ) -> Result<Wiring, String> {
-    let entry = project_entry(server.program).ok_or(
-        "Grok Build's project entry is not available in this build (STUB(T1a))".to_string(),
-    )?;
-    let file = server.cwd.join(&entry.file);
-    let bytes = match std::fs::read(&file) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(format!("{} could not be read: {error}", file.display())),
-    };
-    entry.add(&file, bytes.as_deref())?;
+    let entry = project_entry(server.program).checked_in(server.cwd)?;
     Ok(Wiring {
         args: vec!["--rules".into(), server.instructions.into()],
         env: credential
@@ -154,44 +106,55 @@ fn cursor_names_facade(cwd: &Path, environment: &BTreeMap<String, String>) -> bo
 mod tests {
     use super::*;
     use crate::test_folder::TestFolder;
+    use serde_json::json;
 
-    /// The shared server holds no run's identity: it passes the run's credential and Facade home
-    /// through from Grok Build's environment, and its launcher starts no relay without a
-    /// credential, the literal text Grok Build gives for a variable it does not have included.
+    /// A run shares the project entry, whose table passes the run's credential and Facade home
+    /// through, and carries the credential in Grok Build's environment; a `facade` table of the
+    /// person's own in the project's file leaves the run without tools.
     #[test]
-    fn the_shared_server_passes_the_run_s_identity_through_and_needs_it() {
-        let server = shared_server_on(System::Unix, "/opt/facade/bin/facade-mcp");
-        assert_eq!(
-            server["env"],
-            json!({ "FACADE_RUN_TOKEN": "${FACADE_RUN_TOKEN}", "FACADE_HOME": "${FACADE_HOME}" })
-        );
-        assert_eq!(server["command"], "/bin/sh");
-        let script = server["args"][1].as_str().unwrap();
-        let run = |token: Option<&str>| {
-            let mut command = std::process::Command::new("/bin/sh");
-            command
-                .args(["-c", script, "facade-mcp", "/bin/echo"])
-                .env_remove(RUN_TOKEN);
-            if let Some(token) = token {
-                command.env(RUN_TOKEN, token);
-            }
-            command.output().unwrap()
+    fn a_run_shares_the_project_entry_unless_the_person_has_a_facade_table() {
+        let folder = TestFolder::new("rules-grok-entry");
+        let cwd = folder.join("project");
+        let run = folder.join("run");
+        std::fs::create_dir_all(cwd.join(".grok")).unwrap();
+        let env = [("FACADE_HOME".to_string(), "/home/.facade".to_string())];
+        let server = Server {
+            program: "/opt/facade/bin/facade-mcp",
+            env: &env,
+            folder: &run,
+            instructions: "Facade's instructions",
+            cwd: &cwd,
+            facade: "/opt/facade/bin/facade",
         };
-        let token = "ab".repeat(32);
-        let given = run(Some(&token));
-        assert!(given.status.success());
+        let environment = BTreeMap::new();
+        let wiring = tools(&server, Some("run-token"), &environment).unwrap();
+        let entry = wiring.project_entry.unwrap();
+        assert_eq!(entry, project_entry(server.program));
+        let added = entry
+            .add(&cwd.join(PROJECT_ENTRY_FILE), None)
+            .unwrap()
+            .unwrap();
+        let table: toml::Table = added.parse().unwrap();
         assert_eq!(
-            String::from_utf8_lossy(&given.stdout).trim(),
-            format!("{RUN_CREDENTIAL_ARG} {token}")
+            table["mcp_servers"]["facade"]["env"]["FACADE_RUN_TOKEN"].as_str(),
+            Some("${FACADE_RUN_TOKEN}")
         );
-        for missing in [None, Some(""), Some("${FACADE_RUN_TOKEN}")] {
-            let refused = run(missing);
-            assert!(!refused.status.success(), "{missing:?}");
-            assert!(refused.stdout.is_empty(), "{missing:?}");
-        }
-        let windows = shared_server_on(System::Windows, "C:/facade/bin/facade-mcp.exe");
-        assert_eq!(windows["command"], "powershell.exe");
-        assert_eq!(windows["env"], server["env"]);
+        assert_eq!(
+            wiring.env,
+            [(RUN_TOKEN.to_string(), "run-token".to_string())]
+        );
+        assert_eq!(wiring.args, ["--rules", "Facade's instructions"]);
+
+        let theirs = "[mcp_servers.facade]\ncommand = \"their-server\"\n";
+        std::fs::write(cwd.join(PROJECT_ENTRY_FILE), theirs).unwrap();
+        let why = tools(&server, Some("run-token"), &environment)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(why.contains("not Facade's"), "{why}");
+        assert_eq!(
+            std::fs::read_to_string(cwd.join(PROJECT_ENTRY_FILE)).unwrap(),
+            theirs
+        );
     }
 
     /// Only a source that names a `facade` server has its import turned off.
