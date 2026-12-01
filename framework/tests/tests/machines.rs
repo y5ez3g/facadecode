@@ -1129,10 +1129,10 @@ fn a_query_that_names_a_machine_installs_nothing() {
         &test_binaries().facade,
     );
     name_machine(&local, "laptop");
-    for (destination, peer) in [("devbox", &older), ("staging", &missing)] {
-        name_machine(peer, destination);
-        add_saved(&local, destination, peer);
-    }
+    let older_id = name_machine(&older, "devbox");
+    add_saved(&local, "devbox", &older);
+    name_machine(&missing, "staging");
+    add_saved(&local, "staging", &missing);
     for home in [&local, &older, &missing] {
         home.kill_home_processes();
     }
@@ -1155,6 +1155,13 @@ fn a_query_that_names_a_machine_installs_nothing() {
     ] {
         older.kill_home_processes();
         assert!(older.hello_result().is_none());
+        // The next query must open a new session, which checks the build devbox has.
+        assert!(
+            wait_until(secs(30), || machine_json(&local, &older_id)
+                .is_none_or(|row| row.get("route").is_none())),
+            "{}",
+            local.daemon_log()
+        );
         let listed = local.run_facade(&command);
         assert_eq!(
             listed.status.code(),
