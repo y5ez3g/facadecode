@@ -1181,6 +1181,75 @@ mod tests {
         assert_eq!(recover_quietly(&dir, None).screen.text(10), ["FIRST"]);
     }
 
+    #[test]
+    fn soft_checkpoint_slots_are_taken_and_released() {
+        static WRITERS: AtomicUsize = AtomicUsize::new(0);
+        let first = Writing::try_start(&WRITERS, false).unwrap();
+        let second = Writing::try_start(&WRITERS, false).unwrap();
+        assert!(Writing::try_start(&WRITERS, false).is_none(), "TERM-48");
+        drop(first);
+        let next = Writing::try_start(&WRITERS, false).unwrap();
+        assert!(Writing::try_start(&WRITERS, false).is_none());
+        drop((second, next));
+        assert_eq!(WRITERS.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_busy_soft_checkpoint_keeps_logging_until_it_can_rotate() {
+        static WRITERS: AtomicUsize = AtomicUsize::new(0);
+        let first = Writing::try_start(&WRITERS, false).unwrap();
+        let _second = Writing::try_start(&WRITERS, false).unwrap();
+        let (_folder, dir) = temp_dir("deferred-checkpoint");
+        let mut logged = LoggedScreen::create(dir.clone(), "a1", 40, 6).await;
+        logged.feed(b"FIRST\r\n");
+        assert!(logged.screen().at_clean_point());
+        logged.log.as_mut().unwrap().output_since_capture = CHECKPOINT_AFTER_BYTES;
+
+        logged.checkpoint_with_writers(&WRITERS);
+        assert!(!logged.checkpoint_running());
+        assert!(!log_path(&dir, 2).exists(), "TERM-48: journal setup waits");
+        logged.feed(b"SECOND\r\n");
+        assert_eq!(
+            load(&dir, "a1").unwrap().0.text(10),
+            ["FIRST", "SECOND"],
+            "TERM-47: the current journal already contains both writes"
+        );
+
+        drop(first);
+        logged.checkpoint_with_writers(&WRITERS);
+        assert!(logged.checkpoint_running());
+        let written = logged.checkpoint_written().await;
+        assert_eq!(WRITERS.load(Ordering::SeqCst), 1);
+        logged.finish_checkpoint(written);
+        assert_eq!(published_generation(&dir).unwrap(), Some(2));
+        assert_eq!(load(&dir, "a1").unwrap().0.text(10), ["FIRST", "SECOND"]);
+    }
+
+    #[tokio::test]
+    async fn a_log_at_its_cap_checkpoints_while_soft_slots_are_busy() {
+        static WRITERS: AtomicUsize = AtomicUsize::new(0);
+        let _first = Writing::try_start(&WRITERS, false).unwrap();
+        let _second = Writing::try_start(&WRITERS, false).unwrap();
+        let (_folder, dir) = temp_dir("forced-with-busy-slots");
+        let mut logged = LoggedScreen::create(dir.clone(), "a1", 40, 6).await;
+        logged.feed(b"FIRST\r\n");
+        assert!(logged.screen().at_clean_point());
+        let journal = logged.log.as_mut().unwrap();
+        journal.output_since_capture = CHECKPOINT_AFTER_BYTES;
+        journal.log_bytes = MAX_LOG_BYTES;
+
+        logged.checkpoint_with_writers(&WRITERS);
+        assert!(
+            logged.checkpoint_running(),
+            "TERM-48: the cap forces even a clean checkpoint"
+        );
+        let written = logged.checkpoint_written().await;
+        logged.finish_checkpoint(written);
+        assert_eq!(WRITERS.load(Ordering::SeqCst), SOFT_CHECKPOINT_LIMIT);
+        assert_eq!(published_generation(&dir).unwrap(), Some(2));
+        assert_eq!(load(&dir, "a1").unwrap().0.text(10), ["FIRST"]);
+    }
+
     #[tokio::test]
     async fn a_stalled_checkpoint_writer_stops_reading_only_at_the_cap() {
         let (_folder, dir) = temp_dir("stalled");
