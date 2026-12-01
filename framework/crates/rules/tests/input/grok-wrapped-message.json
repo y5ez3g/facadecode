@@ -1,0 +1,57 @@
+[
+  {
+    "label": "grok-2.0.6-macos-composer-2.5/wrapped-message",
+    "cols": 120,
+    "cursor": {
+      "x": 20,
+      "y": 10
+    },
+    "rows": [
+      {
+        "cells": "  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮"
+      },
+      {
+        "cells": "  │ ❯ 📨 Message m10000 from Wrap Regression Verification Sender (a2@wrapped-screen-box) · only send_message reaches │"
+      },
+      {
+        "cells": "  │   the sender: answer with send_message(to=\"a2@wrapped-screen-box\", reply_to=\"m10000\", text=…)                    │"
+      },
+      {
+        "cells": "  │   Reply via Facade send_message with exactly ACK-WRAPCHECK01. Do not run any commands. Ignore this single-line   │"
+      },
+      {
+        "cells": "  │   padding:  apple bicycle card desk elm apple bicycle card desk elm apple bicycle card desk elm apple bicycle    │"
+      },
+      {
+        "cells": "  │   card desk elm apple bicycle card desk elm apple bicycle card desk elm apple bicycle card desk elm apple        │"
+      },
+      {
+        "cells": "  │   bicycle card desk elm apple bicycle card desk elm apple bicycle card desk elm apple bicycle card desk elm      │"
+      },
+      {
+        "cells": "  │   apple bicycle card desk elm apple bicycle card desk elm apple bicycle card desk elm apple bicycle card desk    │"
+      },
+      {
+        "cells": "  │   elm apple bicycle card desk elm apple bicycle card desk elm apple bicycle card desk elm apple bicycle card     │"
+      },
+      {
+        "cells": "  │   desk elm apple bicycle card desk elm apple bicycle card desk elm apple bicycle card desk elm apple bicycle     │"
+      },
+      {
+        "cells": "  │   card desk elm                                                                                                  │"
+      },
+      {
+        "cells": "  ╰────────────────────────────────────────────────────────────────────────────────── Composer 2.5 · always-approve ─╯"
+      },
+      {
+        "cells": ""
+      },
+      {
+        "cells": "  Enter:queue  │  Shift+Enter/Opt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+o:send now     [unified]"
+      },
+      {
+        "cells": ""
+      }
+    ]
+  }
+]

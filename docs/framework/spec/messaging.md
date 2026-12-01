@@ -152,7 +152,7 @@ flowchart TD
 | read (`read_by_recipient`) | `read_messages` returned it | no | no notice | `framework/crates/daemon/src/messages/outcome.rs` `read_delivery()` |
 | `input_draft` | a draft held the input until the deadline | yes, if nothing was typed | "Facade withdrew the message. You can resend it." | `framework/crates/base/src/model/message.rs` `DeliveryFailure` |
 | `input_interaction` | a menu, login or question held the input | yes, if nothing was typed | as above | `framework/crates/daemon/src/agent/typist/mod.rs` `unpasted_reason()` |
-| `input_unknown` | the input was never recognized as empty | yes, if nothing was typed | as above | `framework/crates/daemon/src/agent/typist/mod.rs` `unpasted_reason()` |
+| `input_unknown` | the input was never recognized as empty | yes, if nothing was typed | "Facade withdrew the message. Check the recipient's terminal before resending." | `framework/crates/daemon/src/agent/typist/mod.rs` `unpasted_reason()` |
 | `timeout` | the box was usable, but paste and Enter did not both fit | yes, if nothing was typed | as above | `framework/crates/daemon/src/messages/settle.rs` `settle_by_deadline()` |
 | `submission_unconfirmed` | the paste began, the CLI was not seen taking it | no | "Check the recipient's terminal before retrying." | `framework/crates/daemon/src/messages/outcome.rs` `Outcome::UNCONFIRMED` |
 | `interaction_after_write` | a menu or question opened after the write | no | as above | `framework/crates/daemon/src/agent/typist/mod.rs` `saw_delivery_interaction()` |
@@ -162,6 +162,9 @@ flowchart TD
 The notice text comes from `framework/crates/base/src/model/message.rs` `send_failure_text()`; a withdrawn message with
 a request ID stays as a hidden receipt with its text cleared (`framework/crates/daemon/src/store/messages.rs`
 `hide_withdrawal()`).
+
+A composer that remains unreadable can hold later sends until their deadlines. `facade status AGENT` shows what the
+input reader found. If a later frame identifies the unsubmitted paste as Facade's own, cleanup continues (MSG-37).
 
 ### Notices
 

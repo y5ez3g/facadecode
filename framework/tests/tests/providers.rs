@@ -1244,6 +1244,109 @@ fn messages_of_every_size_reach_grok() {
     messages_of_every_size_arrive(&GROK);
 }
 
+/// MSG-34 and MSG-35. A full transcript must leave room for the composer as it grows. The
+/// recording gives the right margin shared by the real transcript and frame.
+#[test]
+fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
+    use unicode_width::UnicodeWidthStr;
+
+    let real: Value = facade_scenarios::serde_json::from_str(include_str!(
+        "../../crates/rules/tests/input/grok-wrapped-message.json"
+    ))
+    .unwrap();
+    let real = &real[0];
+    let upper = real["rows"][0]["cells"].as_str().unwrap();
+    let margin = real["cols"].as_u64().unwrap() as usize - upper.width();
+    let sender = "Wrap Regression Verification Sender";
+    let machine = "wrapped-screen-regression-host";
+    for cols in [80_u16, 120] {
+        let stand = Stand::new(&GROK, "wrapped-transcript");
+        let mut env = stand.protocol_env();
+        let keys = stand.keys_file();
+        env.insert("FAKECLI_KEYS", keys.display().to_string());
+        env.insert("FAKECLI_GROK_START_MS", "0".into());
+        let started = connect(&stand.home).call(
+            "agent.start",
+            json!({
+                "name": "ada", "cli": "grok", "folder": stand.place.project, "env": env,
+                "size": { "cols": cols, "rows": 30 },
+            }),
+        );
+        assert!(started["result"].is_object(), "{started}");
+        stand.reads("ada", "tools_state", "available");
+        let hello = stand.home.hello_result().unwrap();
+        stand.home.run_facade_ok(&[
+            "machine",
+            "rename",
+            hello["machine_id"].as_str().unwrap(),
+            machine,
+        ]);
+        // Start just before m10000 so the test fills the screen without ten thousand sends.
+        rusqlite::Connection::open(stand.home.path.join("framework/facade.db"))
+            .unwrap()
+            .execute("UPDATE message_numbers SET next = 9988", [])
+            .unwrap();
+        let mut guest = McpTestClient::open_guest(&stand.home, "claude", &[]);
+        let roster = guest.call("list_agents", json!({}));
+        let address = roster["data"]["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["type"] == "guest")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap();
+        stand.home.run_facade_ok(&["rename", address, sender]);
+
+        let mut expected = Vec::new();
+        let mut expected_keys = String::new();
+        for number in 9988..=10001 {
+            let id = format!("m{number}");
+            let body = if number == 10000 {
+                "A single line keeps wrapping inside the composer. ".repeat(14)
+            } else {
+                format!("message {id}")
+            };
+            let body = body.trim_end();
+            let sent = guest.call("send_message", json!({"to": "ada", "text": body}));
+            assert_eq!(sent["status"], "success", "{sent}");
+            assert_eq!(sent["data"]["id"], format!("{id}@{machine}"), "{sent}");
+            let draft = format!(
+                "📨 Message {id} from {sender} ({address}) · only send_message reaches the \
+                 sender: answer with send_message(to=\"{address}\", reply_to=\"{id}\", text=…)\n{body} "
+            );
+            expected_keys.push_str(&format!(
+                "\x1b[200~{}\x1b[201~\r",
+                draft.replace('\n', "\r")
+            ));
+            expected.push(draft);
+            assert!(
+                wait_until(LOADED_TIMEOUT, || stand.home.submitted_messages().len()
+                    >= expected.len()),
+                "{id} at {cols} columns:\n{}",
+                stand.home.screen("ada")
+            );
+        }
+        assert_eq!(stand.home.submitted_messages(), expected, "{cols} columns");
+        assert_eq!(
+            std::fs::read(&keys).unwrap(),
+            expected_keys.as_bytes(),
+            "each draft got exactly one Enter at {cols} columns"
+        );
+        let screen = stand.home.run_facade_ok(&["screen", "-n", "30", "ada"]);
+        let (transcript, frame) = screen.split_once("  ╭").unwrap();
+        let top = frame.lines().next().unwrap().trim_end();
+        let right = usize::from(cols) - margin;
+        assert!(top.ends_with('╮'), "{screen}");
+        assert_eq!(top.width() + 3, right, "{screen}");
+        assert_eq!(
+            transcript.lines().map(|line| line.trim_end().width()).max(),
+            Some(right),
+            "the filled transcript respects the recorded right margin:\n{screen}"
+        );
+    }
+}
+
 #[test]
 fn kiro_starts_takes_messages_and_resumes_its_session() {
     starts_takes_messages_and_resumes_its_session(&KIRO);

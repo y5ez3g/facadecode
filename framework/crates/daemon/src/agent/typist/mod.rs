@@ -3983,6 +3983,154 @@ mod tests {
         (typing, number)
     }
 
+    /// Draws a complete input frame using the pen, margins and caret of each recorded layout.
+    fn bordered_input(cli: &str, screen: &mut facade_screen::Screen, text: &str) -> BoxReading {
+        let cols = usize::from(screen.cols());
+        let rule = facade_rules::find(cli).unwrap().unwrap();
+        let prompt = match cli {
+            "agy" => "> ",
+            "claude" => "❯\u{a0}",
+            "devin" => "❭ ",
+            "grok" => "  │ ❯ ",
+            "opencode" => "  ┃  ",
+            "pi" => "",
+            "qoder" => " > ",
+            _ => "❯ ",
+        };
+        let left = prompt.chars().count();
+        let frame = "─".repeat(cols);
+        let (upper, lower) = match cli {
+            "grok" => (
+                format!("  ╭{}╮", "─".repeat(cols - 6)),
+                format!("  ╰{} Grok 4.7 ─╯", "─".repeat(cols - 17)),
+            ),
+            "opencode" => (
+                "  ┃".into(),
+                format!(
+                    "  ┃\r\n  ┃  Build auto · Model\r\n  ╹{}",
+                    "▀".repeat(cols - 3)
+                ),
+            ),
+            "copilot" => (
+                frame.clone(),
+                format!("{frame}\r\n Interactive · Allow All"),
+            ),
+            "omp" => (
+                frame.clone(),
+                format!("{frame}\r\n \x1b[38;5;75mπ\x1b[39m · Test model"),
+            ),
+            _ => (frame.clone(), frame),
+        };
+        let continuation = match cli {
+            "grok" => "  │   ".into(),
+            "opencode" => prompt.into(),
+            _ => " ".repeat(left),
+        };
+        let mut drawn = format!("\x1b[H\x1b[2J{upper}");
+        let mut row = 1;
+        let mut end = 0;
+        for line in text.split('\n') {
+            let mut wrapped = String::new();
+            let mut width = 0;
+            // The message's only double-width glyph is its envelope.
+            for ch in line.chars().chain(std::iter::once('\n')) {
+                let cells = if ch == '📨' { 2 } else { 1 };
+                if width + cells > cols - left - 6 || ch == '\n' {
+                    let prefix = if row == 1 { prompt } else { &continuation };
+                    drawn.push_str(&format!("\r\n{prefix}{wrapped}"));
+                    if cli == "grok" {
+                        drawn.push_str(&format!("\x1b[{}G│", cols - 2));
+                    }
+                    row += 1;
+                    end = left + width + 1;
+                    wrapped.clear();
+                    width = 0;
+                }
+                if ch != '\n' {
+                    wrapped.push(ch);
+                    width += cells;
+                }
+            }
+        }
+        drawn.push_str(&format!("\r\n{lower}\x1b[{row};{end}H"));
+        if cli == "pi" {
+            drawn.push_str("\x1b[7m \x1b[27m\x1b[D");
+        }
+        screen.feed(drawn.as_bytes());
+        facade_rules::read_box_for_screen(&rule.input, screen, false)
+    }
+
+    /// MSG-34 and MSG-35. All bordered input layouts accept the wrapped draft, and the empty
+    /// frame after the first Enter settles it.
+    #[test]
+    fn a_wrapped_message_is_submitted_once_in_each_bordered_input() {
+        let address = "a123456@wrapped-screen-regression-host";
+        let text = format!(
+            "📨 Message m10000 from Wrap Regression Verification Sender ({address}) · only \
+             send_message reaches the sender: answer with \
+             send_message(to=\"{address}\", reply_to=\"m10000\", text=…)\nWrapped draft test"
+        );
+        for cli in [
+            "agy", "claude", "copilot", "devin", "grok", "muse", "omp", "opencode", "pi", "qoder",
+        ] {
+            for cols in [80, 120] {
+                let post = test_messages();
+                let mut typist = typist_for(cli, &post);
+                let now = Instant::now();
+                let (typing, number) = message(&post, &text, now + Duration::from_secs(30));
+                typist.deliver(typing);
+                let mut screen = facade_screen::Screen::new(cols, 30, 0);
+                let mut terminal = Terminal {
+                    reading: bordered_input(cli, &mut screen, ""),
+                    ..Terminal::default()
+                };
+                assert_eq!(
+                    terminal.reading.info.state,
+                    InputState::Usable,
+                    "{cli} {cols}: {:?}",
+                    terminal.reading
+                );
+                terminal.step(&mut typist, now, ANY);
+                assert!(
+                    terminal.write_all().starts_with(b"\x1b[200~"),
+                    "{cli} {cols}"
+                );
+
+                screen.observe_paint(true);
+                terminal.reading = bordered_input(cli, &mut screen, &format!("{text} "));
+                let rule = facade_rules::find(cli).unwrap().unwrap();
+                assert_eq!(
+                    terminal.reading.info.state,
+                    InputState::Draft,
+                    "{cli} {cols}: {:?}",
+                    terminal.reading
+                );
+                assert!(
+                    facade_rules::is_own_draft(
+                        &rule.paste,
+                        terminal.reading.draft.as_deref().unwrap(),
+                        &text,
+                        terminal.reading.draft_hidden()
+                    ),
+                    "{cli} {cols}: {:?}",
+                    terminal.reading
+                );
+                let pressed = terminal.submit_draft(&mut typist, now + Duration::from_millis(20));
+                terminal.step(&mut typist, pressed, ANY);
+                assert!(terminal.write_all().is_empty(), "{cli} {cols}");
+                terminal.reading = bordered_input(cli, &mut screen, "");
+                terminal.step(&mut typist, pressed + Duration::from_millis(1), ANY);
+                terminal.step(&mut typist, pressed + Duration::from_secs(5), ANY);
+                assert!(terminal.write_all().is_empty(), "{cli} {cols}");
+                assert_eq!(
+                    delivered_via(&post, number),
+                    Some(DeliveredVia::TypedIntoInput),
+                    "{cli} {cols}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn native_delivery_frames_each_first_and_regular_multiline_paste() {
         let mut unframed = Vec::new();
@@ -5474,6 +5622,47 @@ mod tests {
             assert_eq!(written, b"\x1b[200~the next \x1b[201~");
             let told = if post_ends_it { NOT_KNOWN } else { UNCLEARED };
             assert_eq!(overdue.receipt(), Some(told), "its receipt stays");
+        }
+    }
+
+    /// MSG-23, MSG-37 and MSG-39. If the first paste never showed in a readable frame, no
+    /// cleanup keys go while the input is unknown. Once a complete frame returns, a person's
+    /// edits still protect their draft.
+    #[test]
+    fn unreadable_paste_cleanup_waits_for_its_own_draft() {
+        for edited in [false, true] {
+            let mut overdue = overdue_as("wrapped message", unread());
+            let (blocked, number, told) = message_told(
+                &overdue.post,
+                "still blocked",
+                overdue.deadline + Duration::from_secs(1),
+            );
+            overdue.typist.deliver(blocked);
+            assert!(overdue.at(0, unread()).is_empty());
+            assert_eq!(overdue.receipt(), Some(UNCLEARED));
+            assert!(overdue.at(1_001, unread()).is_empty());
+            assert_eq!(
+                withdrawn(&overdue.post, number, &told),
+                failed(DeliveryFailure::InputUnknown, TextWritten::None, false)
+            );
+
+            let draft = if edited {
+                overdue.person_types();
+                "wrapped message and the person's text"
+            } else {
+                "wrapped\nmessage"
+            };
+            let keys = overdue.at(2_000, input(InputState::Draft, Some(draft)));
+            let cleanup = if edited {
+                Vec::new()
+            } else {
+                vec![0x7f; "wrapped message ".len()]
+            };
+            assert_eq!(keys, cleanup, "{draft}");
+
+            let mut later = overdue.at(2_001, input(InputState::Usable, None));
+            later.extend(overdue.at(2_002, input(InputState::Usable, None)));
+            assert_eq!(later, b"\x1b[200~the next \x1b[201~");
         }
     }
 

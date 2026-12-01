@@ -82,7 +82,8 @@
 //! `FAKECLI_SCREEN_FILE=<file>` prints the file's lines before drawing its input. `/fake screen`
 //! reads the same file again and sends its terminal sequences before the next draw.
 //! `FAKECLI_SIZE_LOG=<file>` records the terminal grid measured in the process, at start and on resize.
-//! `FAKECLI_WRAP_TRANSCRIPT=1` writes full transcript lines so the terminal wraps them.
+//! `FAKECLI_WRAP_TRANSCRIPT=1` writes full transcript lines so the terminal wraps them. Grok Build
+//! keeps the transcript inside the same right margin as its composer.
 //! `FAKECLI_IGNORE_KEYS` lists keys it ignores, `space` and `backspace`, comma-separated;
 //! `FAKECLI_NO_LEADING_SPACE=1` draws no space where its input starts; `FAKECLI_SPACE_SUGGESTS=<text>`
 //! draws `<text>` on the row under the input while the input starts with a space, as a CLI that
@@ -856,16 +857,13 @@ impl FakeCli {
             "\x1b[1m{}\x1b[0m \x1b[2m(Facade Framework test CLI)\x1b[0m\r\n",
             self.name
         ));
-        let room = rows.saturating_sub(6);
-        let start = self.transcript.len().saturating_sub(room);
-        for line in &self.transcript[start..] {
-            if self.wrap_transcript {
-                frame.push_str(line);
-            } else {
-                // The transcript's row budget assumes one terminal row per line.
-                frame.push_str(truncate_columns(line, cols));
-            }
-            frame.push_str("\r\n");
+        if self.native != Some(Native::Grok) || self.menu.is_some() {
+            self.draw_transcript(
+                &mut frame,
+                cols,
+                rows.saturating_sub(6),
+                self.wrap_transcript,
+            );
         }
         let input_row = rows.saturating_sub(3);
         if let Some(question) = self.menu.as_ref() {
@@ -996,6 +994,19 @@ impl FakeCli {
 }
 
 impl FakeCli {
+    fn draw_transcript(&self, frame: &mut String, cols: usize, room: usize, wrap: bool) {
+        let start = self.transcript.len().saturating_sub(room);
+        for line in &self.transcript[start..] {
+            // Without terminal wrapping, each transcript line occupies one row of the budget.
+            frame.push_str(if wrap {
+                line
+            } else {
+                truncate_columns(line, cols)
+            });
+            frame.push_str("\r\n");
+        }
+    }
+
     /// Oh My Pi 19.1.1's band has a colored status row, colored gutters and no lower rule.
     fn draw_omp_band(&self, frame: &mut String, cols: usize, rows: usize) {
         let draft = self.displayed_draft();
@@ -1031,12 +1042,24 @@ impl FakeCli {
         let scrolled = shown.len() < lines.len();
         let lower = rows.saturating_sub(2);
         let upper = lower.saturating_sub(shown.len() + 1).max(1);
+        let starting_row = upper.saturating_sub(2).max(1);
+        let transcript_end = if self.grok_starting.is_some() {
+            starting_row
+        } else {
+            upper
+        };
+        // MSG-34. The real Grok Build transcript ends above the composer and at its right margin.
+        self.draw_transcript(
+            frame,
+            cols.saturating_sub(2),
+            transcript_end.saturating_sub(2),
+            false,
+        );
         if let Some(until) = self.grok_starting {
             let left = until.saturating_duration_since(Instant::now());
             let spent = self.grok_start.saturating_sub(left).as_secs_f32();
             frame.push_str(&format!(
-                "\x1b[{};1H   ⠋ Starting session… {spent:.1}s",
-                upper.saturating_sub(2).max(1)
+                "\x1b[{starting_row};1H   ⠋ Starting session… {spent:.1}s"
             ));
         }
         let rule = |count: usize| "─".repeat(count);

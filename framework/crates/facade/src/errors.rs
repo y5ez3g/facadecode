@@ -991,7 +991,10 @@ pub(crate) fn delivery_receipt(
                 "The guest did not read its inbox before the delivery deadline.".into()
             }
         }
-        Some(DeliveryFailure::InputUnknown | DeliveryFailure::Timeout) => {
+        Some(DeliveryFailure::InputUnknown) => {
+            format!("Facade could not recognize its message input.\n{check}, then try again.")
+        }
+        Some(DeliveryFailure::Timeout) => {
             format!(
                 "The delivery deadline passed before its terminal was ready.\n{check}, then try again."
             )

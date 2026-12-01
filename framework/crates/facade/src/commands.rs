@@ -20,7 +20,7 @@ use facade_base::api_v1::daemon::{
 use facade_base::api_v1::daemon_client::{Cut, DaemonClient, upgrading};
 use facade_base::api_v1::{NoArgs, Size};
 use facade_base::model::agent::{HowEnded, StateReason, ToolsReason, WaitKind};
-use facade_base::model::terminal::{display_line, plain};
+use facade_base::model::terminal::{InputState, display_line, plain};
 use facade_base::time::parse_iso_time;
 use unicode_width::UnicodeWidthStr;
 
@@ -964,6 +964,14 @@ pub(crate) fn inspect_text(
             ]
         ),
     );
+    // SHELL-18. A running CLI can still have a composer that holds delivery.
+    if running
+        && inspected.input.mechanism.is_some()
+        && inspected.input.state == InputState::Unknown
+    {
+        status.push_str("\n\n");
+        status.push_str(&fields(19, &[("Message input", &inspected.input.evidence)]));
+    }
     if !inspected.launch_notes.is_empty() {
         status.push_str("\n\nFacade added");
         for note in &inspected.launch_notes {

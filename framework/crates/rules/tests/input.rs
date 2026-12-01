@@ -3137,6 +3137,33 @@ fn grok_reads_its_input_between_the_sides_of_its_box() {
     }
 }
 
+/// MSG-34. Grok Build 2.0.6 on macOS word-wraps a real message's header and body in its frame.
+#[test]
+fn grok_recognizes_the_recorded_wrapped_delivery() {
+    let recording = &recorded("grok-wrapped-message")[0];
+    let rule = find("grok").unwrap().unwrap();
+    let reading = read_box_for_typing(&rule.input, &view_of(recording), false);
+    let address = "a2@wrapped-screen-box";
+    let text = format!(
+        "📨 Message m10000 from Wrap Regression Verification Sender ({address}) · only \
+         send_message reaches the sender: answer with \
+         send_message(to=\"{address}\", reply_to=\"m10000\", text=…)\n\
+         Reply via Facade send_message with exactly ACK-WRAPCHECK01. Do not run any commands. \
+         Ignore this single-line padding: {}",
+        "apple bicycle card desk elm ".repeat(23)
+    );
+    assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
+    assert!(
+        is_own_draft(
+            &rule.paste,
+            reading.draft.as_deref().unwrap(),
+            &text,
+            reading.draft_hidden()
+        ),
+        "{reading:?}"
+    );
+}
+
 /// Grok Build's stable build, 1.0.97 on Windows, draws the same input in a square box with a `>`
 /// prompt: its drafts and its empty box read as the unified build's do. Its approval card, a `│`
 /// band with a `>` before the action, waits for permission.

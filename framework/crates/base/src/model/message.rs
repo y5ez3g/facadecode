@@ -342,7 +342,12 @@ pub fn send_failure_text(
         && delivery.text_written == TextWritten::None
         && delivery.enter_written == Some(false)
     {
-        "Facade withdrew the message. You can resend it."
+        // MSG-23. An unrecognized composer can remain blocked after this send ends.
+        if delivery.reason == Some(DeliveryFailure::InputUnknown) {
+            "Facade withdrew the message. Check the recipient's terminal before resending."
+        } else {
+            "Facade withdrew the message. You can resend it."
+        }
     } else {
         "Check the recipient's terminal before retrying."
     };

@@ -1369,6 +1369,80 @@ fn a_late_paste_is_erased_before_the_next_message() {
     );
 }
 
+/// MSG-23, MSG-29 and SHELL-18. An unreadable composer can hold more than one send. The
+/// sender and the person viewing status can see the cause, and delivery resumes when it opens.
+#[test]
+fn an_unrecognized_composer_reports_why_it_holds_delivery() {
+    let home = TestHome::new("unrecognized-composer");
+    home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "1500")]);
+    let gate = home.folder().join("composer");
+    let keys = home.folder().join("keys");
+    let started = home
+        .command(&test_binaries().facade)
+        .env("FAKECLI_COMPOSER_GATE", &gate)
+        .env("FAKECLI_KEYS", &keys)
+        .args(["start", "-d", "--name", "worker", "fake"])
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{}", stderr(&started));
+    assert!(wait_for_screen_text(&home, "worker", "Starting up"));
+    let input = home.inspect_agent("worker")["input"].clone();
+    assert_eq!(input["state"], "unknown", "{input}");
+    let status = home.run_facade_ok(&["status", "worker"]);
+    assert!(
+        status.contains(&format!(
+            "{:<19}{}",
+            "Message input",
+            input["evidence"].as_str().unwrap()
+        )),
+        "{status}"
+    );
+    let shell = home.run_facade(&["send", "-w", "-t", "2", "worker", "a Shell send"]);
+    assert!(!shell.status.success());
+    assert!(
+        stderr(&shell).contains("Facade could not recognize its message input."),
+        "{}",
+        stderr(&shell)
+    );
+
+    let mut guest = McpTestClient::open_guest(&home, "claude", &[]);
+    let sent = guest.call(
+        "send_message",
+        json!({"to": "worker", "text": "a Guest send"}),
+    );
+    assert_eq!(sent["status"], "success", "{sent}");
+    let mut inbox = Value::Null;
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            inbox = guest.call("read_messages", json!({"last": 10}));
+            inbox["data"]["messages"].as_array().is_some_and(|rows| {
+                rows.iter().any(|row| {
+                    row["text"].as_str().is_some_and(|text| {
+                        text.contains("input was not recognized as empty")
+                            && text.contains("Check the recipient's terminal before resending.")
+                    })
+                })
+            })
+        }),
+        "{inbox}"
+    );
+    assert!(std::fs::read(&keys).unwrap().is_empty());
+
+    type_raw(&mut connect(&home), "worker", "the person's draft");
+    std::fs::write(&gate, []).unwrap();
+    assert!(wait_for_screen_text(&home, "worker", "the person's draft"));
+    assert_eq!(std::fs::read(&keys).unwrap(), b"the person's draft");
+    home.run_facade_ok(&["type", "worker", "-k", "Enter"]);
+    home.run_facade_ok(&["send", "-w", "worker", "after the composer returned"]);
+    let taken = home.submitted_messages();
+    assert_eq!(taken.len(), 2, "{taken:?}");
+    assert_eq!(taken[0], "the person's draft");
+    assert!(
+        taken[1].ends_with("\nafter the composer returned "),
+        "{taken:?}"
+    );
+}
+
 /// A recipient removed while a send waits for its answer takes the message's record with it: the
 /// send still answers, with the message as it was settled.
 #[test]
