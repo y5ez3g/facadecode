@@ -816,7 +816,7 @@ impl Reader<'_> {
                     Some(other.at),
                     format!(
                         "enabled must be true or false; received {}",
-                        other.json.shown()
+                        other.json.shown_choice()
                     ),
                 );
             }
@@ -867,7 +867,7 @@ impl Reader<'_> {
             Some(written.at),
             format!(
                 "type must be one of {allowed}; received {}",
-                written.json.shown()
+                written.json.shown_choice()
             ),
         );
         None
@@ -1021,7 +1021,7 @@ impl Reader<'_> {
             Some(written.at),
             format!(
                 "icon must be one of {allowed}; received {}",
-                written.json.shown()
+                written.json.shown_choice()
             ),
         );
         None
@@ -1690,7 +1690,7 @@ mod tests {
             [
                 at(
                     29,
-                    r#"clis.codex.args must be an array of strings; received "--search""#
+                    "clis.codex.args must be an array of strings; received a string"
                 ),
                 at(
                     48,
@@ -1707,6 +1707,29 @@ mod tests {
                  received an array"
             )]
         );
+    }
+
+    /// A string written where a free-form setting takes another kind of value can be a key or a
+    /// token, and a problem reaches models through `start_agent`: it never shows there. Only a
+    /// setting whose values are a fixed list, such as `type`, shows the string it received.
+    #[test]
+    fn a_problem_never_shows_a_string_of_a_free_form_setting() {
+        let secret = "sk-live-0123456789";
+        for (cli, entry) in [
+            ("codex", format!(r#"{{"args": "--api-key {secret}"}}"#)),
+            ("codex", format!(r#"{{"env": "OPENAI_API_KEY={secret}"}}"#)),
+            (
+                "pi",
+                format!(r#"{{"args": [1], "env": {{"A": 2}}, "model": "{secret}"}}"#),
+            ),
+        ] {
+            let problems = problems(cli, &entry).concat();
+            assert!(!problems.is_empty(), "{entry}");
+            assert!(!problems.contains(secret), "{problems}");
+        }
+        assert!(problems("codex", r#"{"args": "--search"}"#)[0].ends_with("received a string"));
+        let typed = problems("mine", r#"{"type": "cursor"}"#).concat();
+        assert!(typed.ends_with(r#"received "cursor""#), "{typed}");
     }
 
     /// Model and effort are taken by the built-ins that take them; OpenCode sets both in its own

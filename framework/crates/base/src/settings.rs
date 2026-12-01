@@ -106,6 +106,10 @@ const SETTINGS: [(&str, &str); 4] = [
     ("$schema", "$schema must be a string"),
 ];
 
+/// The settings whose values are a fixed list, whose problem shows a string received
+/// ([`Json::shown_choice`]).
+const FIXED_CHOICES: [&str; 1] = ["yolo"];
+
 const NAMES_ARE_STRINGS: &str = "names must be a list of strings";
 
 /// The path to the settings file of the Facade home, even before the file exists.
@@ -235,7 +239,14 @@ pub fn parse(text: &str, shown: &str) -> Result<Settings, Vec<String>> {
             ("clis", Json::Object(clis)) => settings.clis = clis,
             ("$schema", Json::String(_)) => {}
             (key, other) => problems.push(match SETTINGS.iter().find(|(name, _)| *name == key) {
-                Some((_, must)) => format!("{}: {must}; received {}", place(at), other.shown()),
+                Some((_, must)) => {
+                    let received = if FIXED_CHOICES.contains(&key) {
+                        other.shown_choice()
+                    } else {
+                        other.shown()
+                    };
+                    format!("{}: {must}; received {received}", place(at))
+                }
                 None => format!(
                     "{}: {} is not a Facade setting; the settings are yolo, names and clis",
                     place(at),
@@ -410,10 +421,21 @@ pub enum Json {
 const SHOWN_STRING: usize = 40;
 
 impl Json {
-    /// The value as a problem shows what the file holds, so that the person finds it: a string
-    /// quoted, cut with an ellipsis past [`SHOWN_STRING`] characters; a number, true, false and
-    /// null as written; an array or an object by its kind.
+    /// The value as a problem shows what the file holds, so that the person finds it: a number,
+    /// true, false and null as written; a string, an array or an object by its kind. A string can
+    /// be a key or a token, and a problem reaches models through `start_agent`, so no string of
+    /// the file shows but [`Json::shown_choice`]'s.
     pub fn shown(&self) -> String {
+        match self {
+            Json::String(_) => "a string".into(),
+            other => other.shown_choice(),
+        }
+    }
+
+    /// The value of a setting whose values are a fixed list, such as a CLI's `type`, as a problem
+    /// shows it: as [`Json::shown`], but a string quoted, cut with an ellipsis past
+    /// [`SHOWN_STRING`] characters, as the person wrote a choice there.
+    pub fn shown_choice(&self) -> String {
         match self {
             Json::Object(_) => "an object".into(),
             Json::Array(_) => "an array".into(),
@@ -789,7 +811,7 @@ mod tests {
         assert_eq!(
             said(r#"{"names": "Ada"}"#),
             [format!(
-                r#"{FILE}:1:2: names must be a list of strings; received "Ada""#
+                "{FILE}:1:2: names must be a list of strings; received a string"
             )]
         );
         assert_eq!(
@@ -829,6 +851,13 @@ mod tests {
             said(r#"{"yolo": {"on": true}}"#),
             [format!(
                 "{FILE}:1:2: yolo must be true or false; received an object"
+            )]
+        );
+        // A free-form setting's string can be a key: a problem names its kind alone.
+        assert_eq!(
+            said(r#"{"clis": "sk-live-secret"}"#),
+            [format!(
+                "{FILE}:1:2: clis must be an object of CLIs by name; received a string"
             )]
         );
     }

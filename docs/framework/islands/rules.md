@@ -268,7 +268,9 @@ adds, the model and effort, the session a resume names, and the `clis` entries o
     When the person's own words already pick a model or an effort, the entry's choice is not
     added.
   - Each `clis` entry is read on its own and takes nothing from another. A mistake makes only
-    that entry unavailable, and its problem names the setting path, never the value written.
+    that entry unavailable, and its problem names the setting path and the value received. It
+    shows a string only for a setting whose values are a fixed list, such as `type` or `icon`;
+    any other string, which can be a key, shows as "a string".
   - A built-in keeps its `type`. Added entries have names distinct from the built-in IDs and display
     names, ignoring case. An existing entry with a newly added provider's name keeps its explicitly
     selected earlier type, including `custom`.

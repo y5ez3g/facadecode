@@ -44,9 +44,10 @@ read. Nothing rewrites an existing file.
 8. **SET-8** An added CLI's name needs a visible character, no space at either end, no control character, and must
    differ from every built-in's ID and display name, ignoring case.
 9. **SET-9** A problem in an entry disables only that entry, and is said by its setting path, such as
-   `clis["Codex · work"].args[2]`, and the value it received there: a string quoted and cut with an ellipsis after
-   40 characters, a number, `true`, `false` and `null` as written, and an array or an object as "an array" or
-   "an object". Problems come before `enabled`: a disabled
+   `clis["Codex · work"].args[2]`, and the value it received there: a number, `true`, `false` and `null` as
+   written, and a string, an array or an object as "a string", "an array" or "an object". Only a setting whose
+   values are a fixed list (`yolo`, `type`, `icon`, `enabled`) shows the string it received, quoted and cut with an
+   ellipsis after 40 characters. Problems come before `enabled`: a disabled
    entry with a problem is still listed with it; a valid disabled entry is hidden and refuses starts.
 10. **SET-10** In `env`, a string sets a variable, `null` removes it and an absent name inherits it.
     `${env:NAME}` inside a value reads `NAME` from the environment the start comes with; a missing `NAME` makes the
@@ -124,7 +125,8 @@ read. Nothing rewrites an existing file.
 
 - One file per home and machine: a remote start uses the settings of the machine it runs on, where its programs and
   keys are.
-- Problems name the path and show the value received, so a person finds what they wrote; a long string is cut.
+- Problems name the path and show the value received, so a person finds what they wrote, except a string of a
+  free-form setting: values there can be keys and tokens, and problems reach models through `start_agent`.
 - A bad entry disables only itself, so one mistake does not stop every CLI.
 - The file is never rewritten, so comments and formatting a person wrote stay theirs.
 
@@ -149,7 +151,7 @@ read. Nothing rewrites an existing file.
 | SET-6 | WHEN entries are read, THE rules MUST list the built-ins first in their order and the added CLIs in file order; an added CLI MUST NOT read fields of another entry. | `framework/crates/rules/src/command_line/entries.rs` `read`, `Entry::read` | `framework/crates/rules/src/command_line/entries.rs` `every_built_in_in_order_then_the_added_clis_in_the_file_s_order`, `an_added_cli_stands_alone` | implemented |
 | SET-7 | IF an entry holds a field other than the eight, THEN THE rules MUST report it as that entry's problem, listing the fields in order. | `framework/crates/rules/src/command_line/entries.rs` `FIELDS`, `Reader::fill` | `framework/crates/rules/src/command_line/entries.rs` `an_entry_s_fields_as_written`, `a_value_of_the_wrong_kind_is_said_by_its_place_and_kind_in_the_order_read` | implemented |
 | SET-8 | IF an added CLI's name is blank to the eye, has a space at either end or a control character, or equals a built-in's ID or name ignoring case, THEN THE rules MUST report a problem. | `framework/crates/rules/src/command_line/entries.rs` `Reader::check_name` | `framework/crates/rules/src/command_line/entries.rs` `a_name_is_seen_has_no_space_at_either_end_no_control_character_and_is_no_built_in_s`; `framework/tests/tests/configuration.rs` `a_name_of_the_editor_s_spaces_alone_is_blank` | implemented |
-| SET-9 | WHEN an entry has a problem, THE daemon MUST refuse only that entry's starts, name the setting path and the value received, and list it even when `enabled` is false; WHEN a valid entry is disabled, THE daemon MUST hide it and refuse its starts. | `framework/crates/rules/src/command_line/entries.rs` `select`, `Entry::listed` | `framework/tests/tests/configuration.rs` `an_entry_wrong_or_turned_off_refuses_its_own_starts_alone`, `a_turned_off_entry_that_is_wrong_is_listed_with_what_is_wrong`; `framework/crates/rules/src/command_line/entries.rs` `one_entry_wrong_leaves_the_others_and_a_program_s_args_are_its_own` | implemented |
+| SET-9 | WHEN an entry has a problem, THE daemon MUST refuse only that entry's starts, name the setting path and the value received, showing a string only for a fixed-choice setting, and list it even when `enabled` is false; WHEN a valid entry is disabled, THE daemon MUST hide it and refuse its starts. | `framework/crates/rules/src/command_line/entries.rs` `select`, `Entry::listed` | `framework/tests/tests/configuration.rs` `an_entry_wrong_or_turned_off_refuses_its_own_starts_alone`, `a_turned_off_entry_that_is_wrong_is_listed_with_what_is_wrong`; `framework/crates/rules/src/command_line/entries.rs` `one_entry_wrong_leaves_the_others_and_a_program_s_args_are_its_own` | implemented |
 | SET-10 | WHEN a start builds an entry's environment, THE rules MUST set strings, remove `null` names and expand `${env:NAME}` from the start's environment; IF `NAME` is missing, THEN the entry MUST be refused. | `framework/crates/rules/src/command_line/entries.rs` `Reader::env`, `Entry::environment`, `Entry::problems_with` | `framework/crates/rules/src/command_line/entries.rs` `an_entry_s_env_reads_the_environment_it_starts_with` | implemented |
 | SET-11 | IF a built-in entry's `args` replace Facade Framework's choices or exit before a managed session, THEN THE rules MUST report the argument's path. | `framework/crates/rules/src/command_line/entries.rs` `Reader::args` | `framework/crates/rules/src/command_line/entries.rs` `antigravity_s_help_and_version_are_refused_before_a_managed_session`; `framework/tests/tests/configuration.rs` `an_entry_s_args_are_merged_as_their_cli_reads_them` | implemented |
 | SET-12 | IF an entry's or a start's `model` or `effort` is for a type that does not take it, or is blank, THEN THE daemon MUST refuse it; WHEN both give one, the start's MUST win. | `framework/crates/rules/src/command_line/entries.rs` `Reader::choice`, `Entry::choice_refusal`, `Entry::choices` | `framework/crates/rules/src/command_line/entries.rs` `model_and_effort_are_taken_by_the_built_ins_that_take_them`, `a_start_s_choice_wins_and_a_type_without_one_refuses_it`; `framework/tests/tests/configuration.rs` `start_agent_refuses_a_blank_model_or_effort` | implemented |
@@ -162,7 +164,8 @@ read. Nothing rewrites an existing file.
 ### Invariants
 
 - Facade Framework never rewrites an existing settings file.
-- A problem shows at most the first 40 characters of a string the file holds, and no part of an array or object.
+- A problem shows a string of the file only for a fixed-choice setting, at most its first 40 characters, and no part
+  of an array or object.
 - The built-in entries exist whatever `clis` holds.
 - A running agent is never changed by a settings change.
 
@@ -179,8 +182,8 @@ read. Nothing rewrites an existing file.
 ### Pitfalls
 
 - A CLI that becomes built in can take the name of a person's existing entry; SET-15 keeps such entries working.
-- A key or token written where a setting takes another kind of value, such as `args` given as one string, shows in
-  the problem, cut after 40 characters (SET-9). The Shell prints problems, and `start_agent` returns them to the model.
+- A key or token written where a setting takes another kind of value, such as `args` given as one string, would
+  reach the model through `start_agent` if a problem showed it; such a problem says "a string" (SET-9).
 
 ### Inconsistencies and open questions
 
