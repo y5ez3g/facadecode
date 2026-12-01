@@ -8,7 +8,6 @@ pub mod entries;
 mod yolo;
 
 pub use choices::Choices;
-pub(crate) use yolo::toml_folder;
 pub use yolo::{TrustQuestion, YoloRule};
 
 /// Where a rule's `session.resume` takes the session's ID.

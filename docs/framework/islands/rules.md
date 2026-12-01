@@ -104,7 +104,7 @@ files in `framework/rules/`. It is a library; it starts no program.
 
 The layer holds the rule-file format and the one step that needs two children: putting a run's
 command line together. The children never use each other. They may use the layer's rule types,
-`args`, `formats`, `find`, `rules` and `FILES`, read only.
+`args`, `formats`, `config_dirs`, `find`, `rules` and `FILES`, read only.
 
 - `lib.rs`: `Rule` and the type of each section, `parse` and the checks. Each section checks
   itself (`InputRule`, `PasteRule`, `Frame`, `Editor`, `EditorComposer`, `StatusGlyph`, and the state mechanisms
@@ -127,8 +127,11 @@ command line together. The children never use each other. They may use the layer
   the source index of each problem. `choice_value` finds the value of a model or effort option,
   including the short forms its CLI accepts.
   Cursor's `-H` and `-e` take the rest of their short-option run as the header or endpoint value.
+- `config_dirs.rs`: the folders where CLIs keep their own configuration, for the children that
+  read it there: Copilot's, where sessions finds its history and wiring its `settings.json`.
 - `formats.rs`: the CLIs' own text formats in one place: JSON with comments, shell words, TOML
-  strings and inline values, and merging Facade Framework's settings into the person's. Facade Framework writes POSIX
+  strings and inline values, the folder as Codex keys a project (`toml_folder`), and merging
+  Facade Framework's settings into the person's. Facade Framework writes POSIX
   hook commands on Unix and for Claude Code on Windows, whose Git Bash takes `'C:\…'` words as
   they are. On Windows, Antigravity passes its hooks from `hooks.json` verbatim to cmd.exe. Facade Framework
   writes them as `[set "NAME=value" && ]…@"<program>" <word> …`.

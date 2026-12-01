@@ -1,13 +1,11 @@
-//! GitHub Copilot CLI's configuration directory and persisted workspace metadata.
+//! GitHub Copilot CLI's persisted workspace metadata, in its configuration directory.
 
-use std::collections::BTreeMap;
 use std::fs::{File, Metadata};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use facade_base::model::error::ErrorBody;
-use facade_base::system::{env_var, home_folder_in};
 use facade_base::time::parse_iso_time;
 use serde::Deserialize;
 use serde_json::Value;
@@ -17,33 +15,6 @@ use super::{
     Folder, SavedSession, entries, if_present, metadata, read_metadata_bytes, store_error, title,
     uuid,
 };
-use crate::Rule;
-
-pub(crate) fn config_dir(
-    rule: &Rule,
-    launch_cwd: &Path,
-    environment: &BTreeMap<String, String>,
-    words: &[String],
-) -> Option<PathBuf> {
-    let home = || home_folder_in(environment).map(|path| launch_cwd.join(path));
-    if let Some(value) = rule
-        .arguments
-        .found(words, "--config-dir")
-        .into_iter()
-        .next()
-        .and_then(|option| option.value)
-    {
-        let path = Path::new(&value);
-        if let Ok(relative) = path.strip_prefix("~") {
-            return home().map(|home| home.join(relative));
-        }
-        return Some(launch_cwd.join(path));
-    }
-    env_var(environment, "COPILOT_HOME")
-        .filter(|path| !path.is_empty())
-        .map(|path| launch_cwd.join(path))
-        .or_else(|| home().map(|home| home.join(".copilot")))
-}
 
 pub(super) fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
     let store = root.join("session-state");

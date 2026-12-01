@@ -10,6 +10,7 @@
 pub mod args;
 mod command_line;
 mod compose;
+mod config_dirs;
 mod formats;
 mod input;
 mod sessions;

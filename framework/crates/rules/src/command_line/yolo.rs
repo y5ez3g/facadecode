@@ -9,17 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::Pattern;
-use crate::formats::toml_string;
-use facade_base::system::{SYSTEM, System};
-
-/// The folder as `${folder_toml}` writes it: on Windows with `A`-`Z` in lower case, as Codex keys
-/// a project there.
-pub(crate) fn toml_folder(path: &str) -> String {
-    match SYSTEM {
-        System::Windows => path.to_ascii_lowercase(),
-        System::Unix => path.to_string(),
-    }
-}
+use crate::formats::{toml_folder, toml_string};
 
 /// Matches the two ways a rule writes the start's folder: `${folder}` and `${folder_toml}`.
 static FOLDER: LazyLock<Regex> =

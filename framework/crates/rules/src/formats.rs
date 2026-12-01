@@ -282,6 +282,15 @@ fn cmd_words(command: &str) -> Option<Vec<String>> {
     }
 }
 
+/// The folder as `${folder_toml}` writes it: on Windows with `A`-`Z` in lower case, as Codex keys
+/// a project there.
+pub(crate) fn toml_folder(path: &str) -> String {
+    match SYSTEM {
+        System::Windows => path.to_ascii_lowercase(),
+        System::Unix => path.to_string(),
+    }
+}
+
 /// `text` as a TOML basic string, which a key may be too, whatever quotes or control characters it
 /// holds.
 pub(crate) fn toml_string(text: &str) -> String {
