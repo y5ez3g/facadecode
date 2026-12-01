@@ -100,7 +100,8 @@ command line together. The children never use each other. They may use the layer
   `holds` and `end_of_options` serve command_line and wiring. `problems_at` gives the setting reader
   the source index of each problem. `choice_value` finds the value of a model or effort option,
   including the short forms its CLI accepts.
-  Cursor's `-H` and `-e` take the rest of their short-option run as the header or endpoint value.
+  Grok Build's `-m` and `-s` take the rest of their short-option run as the model or session value
+  (`arguments.clusters`).
 - `config_dirs.rs`: the folders where CLIs keep their own configuration, for the children that
   read it there: Copilot's, Qoder's, Kiro's and Devin's, where sessions finds their history and
   wiring their settings, and the user configuration folder (`config_home`). A resume of Kiro has
@@ -141,7 +142,7 @@ Rust regular expressions.
 | `choices` | the arguments that give a model and an effort |
 | `input` | the layout of the input box: `frame`, `prompt`, `editor`, `box` or `prompt_row`, with the glyphs, footer segments and rows its reader looks for |
 | `paste` | the settle time, submission key policy, time to show an empty input after submission, and visible controls and placeholders for a pasted message |
-| `session` | `capture` (`session_start` or `none`) and the `resume` arguments with `${session_id}` |
+| `session` | `capture` (`session_start`, `launch` or `none`), the `resume` arguments with `${session_id}`, and for `launch` the `new` arguments that give a new session the ID Facade Framework picks |
 | `status` | how Facade Framework reads the CLI's state from its screen or a report's words |
 | `status_glyph` | the CLI's glyph for viewer titles once the CLI has reported its state. The `working` list holds one or more glyph frames, each shown for `frame_ms` milliseconds. The `resting` glyph is for Starting after a report, Idle, Just done, Waiting for you and Error. Every glyph must be nonempty, and `frame_ms` must be positive |
 | `ready_tools` | what to type so the CLI starts Facade Framework's tools before its first turn |
@@ -173,8 +174,6 @@ read every rule file, so a release never carries one that fails its checks.
   builds the run's command line, environment, private files and plugin files. Its optional
   `workspace_file` gives the daemon a path relative to the launch folder and the contents
   of one run-owned native configuration. It may reference the private files.
-  `config_links` describes aliases in the private run folder that retain existing configuration
-  entries when a CLI needs a separate configuration root.
   `resume_managed_launch_command(rule, id, words, session, server, environment, policy)` also
   names the session to resume and returns `None` for a CLI without session resume. `Tools` records
   whether the CLI has Facade Framework's tools or why they could not be given. `uses_run_credential` lets
@@ -205,8 +204,9 @@ read every rule file, so a release never carries one that fails its checks.
 - `managed_cli_for_project_guest(guest_cli)` and `project_guest_reply(cli, cwd, home)`: the managed
   CLI whose project relay can join as a Guest beside its run (Oh My Pi), and the diagnostic the
   relays log for such a Guest.
-- `restore_config_environment(env)`: puts back the configuration folder a Devin run replaced, in
-  the environment a child launch from that run uses. Shell uses it too.
+- `restore_config_environment(env)`: puts back the configuration folder that a Devin run an earlier
+  build started replaced, in the environment a child launch from that run uses; runs now leave it
+  as it is. Shell uses it too.
 - `session_meta_keys`: the keys in which CLI tool calls name their sessions.
 - `managed_instructions_from_hook(cli)` identifies the rules whose managed runs get their
   instructions from a hook or extension.
@@ -224,7 +224,7 @@ read every rule file, so a release never carries one that fails its checks.
 ### Invariants
 
 - A rule's `cli` is its file's name, and no two rules share a program.
-- Cursor, Kiro and Qoder use `agent`, `kiro-cli` and `qoder` as their built-in keys and programs.
+- Grok Build, Kiro and Qoder use `grok`, `kiro-cli` and `qoder` as their built-in keys and programs.
 - GitHub Copilot CLI uses `copilot` as its built-in key and program.
 - A rule file is checked as it is read. If any file fails, every rule name fails in `find`. A
   start selects a configured entry. An entry with the `custom` type supplies its own program.
@@ -308,7 +308,7 @@ Reads a CLI's screen for evidence of its state (`state.rs`). A rule can also hav
 - **Interface:**
   - `read_state(rule, view) -> Option<ScreenState>`, where `ScreenState` is `Working`, `Idle`, `Blocked(BlockKind)` or `Error(words)`. The daemon's agent state calls it on each complete frame, but only while the selected evidence calls for a screen reading and never while the CLI is drawing a synchronized update. It is None when the rule has no `status` section, or when the screen shows nothing that section recognizes.
   - The `status` mechanisms:
-    - `composer` (Devin, Cursor, Kiro and Qoder) reads the visible composer and the CLI's nearby working, sign-in and approval cues. Cursor can draw a dim work hint beside the composer. A recognized composer with no work indicator reads as `Idle`. Native reports take precedence once received.
+    - `composer` (Devin, Grok Build, Kiro and Qoder) reads the visible composer and the CLI's nearby working, sign-in and approval cues. Grok Build's spinner row ending in `[stop]` reads as `Working`. A recognized composer with no work indicator reads as `Idle`. Native reports take precedence once received.
     - `turn_error` (OpenCode, over its input box): when a turn's model call failed, the error stands just over that turn's summary. It reads as `Error` with the CLI's words. A turn that produced words shows a rate in its summary, so it never reads as an error.
     - `background_correction` (Codex, around its input prompt): reads `Idle` when, over the prompt, a dim footer counts the commands still running in the background, drawn exactly as the CLI draws it or cut off at the screen's right edge, and over that stands the dim summary of a finished turn. The daemon uses this to correct Codex's `working` report regardless of the installed version.
     - `background_report` (Claude Code, in a report's words) gives the daemon a `background` pattern. A `working` report whose words match the pattern reads as `idle`.
@@ -323,6 +323,10 @@ a folder (`sessions.rs` and `sessions/history/`).
 - **Owns:** the format of a run's session file, `<run folder>/session`. It holds a session ID and a newline. For a CLI that says where it saves the session, a second line follows with that file's absolute path and a newline. An empty file means no session is selected. A file over 4 KiB is unreadable. It also owns the session variables and run-specific environment keys, including `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID` and `PI_SESSION_FILE`.
 - **Keeps:**
   - History readers use the selected CLI's effective configuration, environment and arguments.
+    Grok Build's reader takes its sessions from `GROK_HOME` or `~/.grok` in either of its two layouts:
+    `agent-host/sessions/<id>/` with the folder in `meta.json`, or `sessions/<folder>/<id>/` with the
+    folder percent-encoded in the name. A Grok Build session counts as saved once a prompt was sent in
+    it.
     They return sessions saved in the requested folder and read the CLI's stores without
     writing the session data.
   - `SavedSession.title` uses the saved native name when available and falls back to the existing
@@ -376,8 +380,9 @@ a folder (`sessions.rs` and `sessions/history/`).
 session. It also defines the formats of Facade Framework's hooks.
 
 - **Owns:** the knowledge of each CLI's entry points, chosen by rule name: how it takes an MCP server (a file or `-c`
-  overrides for the run alone, inline settings, an extension, or for Antigravity a plugin in an
-  additional workspace root of the run's own folder); how it approves one server's tools; where it
+  overrides for the run alone, inline settings, an extension, for Antigravity a plugin in an
+  additional workspace root of the run's own folder, or for Devin and Grok Build an entry the runs in
+  a folder share in a project file); how it approves one server's tools; where it
   reads its user and project settings; how it reports its session (a session-start hook, a title command, a
   plugin, an extension, or for the test CLI a variable); the files a run's folder holds for it (the server
   settings and the instructions at `INSTRUCTIONS_FILE`) and each CLI's
@@ -444,8 +449,9 @@ session. It also defines the formats of Facade Framework's hooks.
     Facade Framework 0.0.1 placed or the Facade Extension's, the run's plugin is `facaderun`, with the
     `facaderun_facade` server and the run's `facade_facade` permission rules applied to it, and that
     root also holds a discovery manifest that excludes the workspace's.
-  - Two server entries hold no run's identity: Antigravity's plugin, which each run loads from its
-    own private folder, and Devin's project entry on Windows, which the runs in a folder share.
+  - Two kinds of server entry hold no run's identity: Antigravity's plugin, which each run loads from
+    its own private folder, and the project entry that the runs in a folder share, for Devin and
+    Grok Build.
     Their launcher takes the run's credential from `FACADE_RUN_TOKEN` in the CLI's environment. A
     process that inherits that variable and starts the entry, as a CLI started from the run's own
     shell would, attaches to that run; Facade Framework takes the variable out of the environment it
@@ -496,9 +502,12 @@ session. It also defines the formats of Facade Framework's hooks.
     plugin Facade Framework 0.0.1 placed using `uses_folder_plugin(cli)`, `PLUGIN_FOLDER` and
     `PLUGIN_MEMBERS`.
   - `project_entry(cli, program) -> Option<ProjectEntry>`: the shared `facade` server of a CLI whose
-    runs in a folder share one in a project MCP file, Devin's on Windows, which recovery counts
-    again. `ProjectEntry` names the file and says how the entry goes into and out of its bytes
-    (`add`, `is_in`, `take_out`); the daemon keeps the file.
+    runs in a folder share one in a project MCP file, Devin's and Grok Build's, which recovery
+    counts again. `ProjectEntry` names the file and its format (`EntryFormat`: `Json` for
+    `mcpServers.facade` in a plain JSON object written back whole, `Toml` for a
+    `[mcp_servers.facade]` table appended to a TOML file as a block of text and taken out as it went
+    in, so the person's TOML is never written again) and says how the entry goes into and out of
+    its bytes (`add`, `is_in`, `take_out`); the daemon keeps the file.
   - `runs_start_guest_entry`, `guest_entry_serves_run` and `session_ends_with_process` support
     the older running-session paths.
   - For `facade hook` (the facade crate's hooks): `hook`, pure functions of a hook's input and output:
@@ -507,34 +516,46 @@ session. It also defines the formats of Facade Framework's hooks.
     `BACKGROUND_JOB_VARIABLE`; and `integration::session_status_file`, `INSTRUCTIONS_FILE` and
     `session_ends_with_process`.
 
-Cursor loads its local plugin at startup. The plugin supplies Facade Framework's relay, instructions and session hook.
-Cursor can replace the initial MCP connection after listing tools. Its rule enables startup reconnect tracking.
+Grok Build takes Facade Framework's server from a project entry the runs in a folder share:
+`[mcp_servers.facade]` in the project's `.grok/config.toml`, since it has no option that gives one run
+a server and a private `GROK_HOME` would move its sign-in, sessions, trust and memory with it. Grok
+Build gives a project server none of its environment unless the entry lists it, so the table's `env`
+lists `FACADE_RUN_TOKEN` and `FACADE_HOME` as references to its own (`${FACADE_RUN_TOKEN}`,
+`${FACADE_HOME}`); a variable that is not set reaches the launcher as the literal reference, which it
+takes as none. The run's instructions go in `--rules`. Grok Build also imports MCP servers from
+`~/.claude.json` and Cursor's `mcp.json`; where either names a `facade` server, the run turns that
+import off (`GROK_CLAUDE_MCPS_ENABLED` or `GROK_CURSOR_MCPS_ENABLED` set to `0`), so that the
+person's entry does not start a second server beside the run's. Facade Framework picks a new
+session's ID and gives it with `-s` (`session.capture: launch`); a resume uses `--resume`. Grok Build
+replaces its first MCP connection when it opens the session; its rule enables startup reconnect
+tracking (`reconnects_on_startup`).
 Qoder takes a session MCP file and a settings overlay with `SessionStart` and `UserPromptSubmit` hooks.
 Qoder can fire `SessionStart` before a person trusts a new folder. The first prompt after trust reports the
 session in that case. A single `facade-mcp` entry named `facade` in the project's `.mcp.json`
-provides the path for a startup diagnostic if the managed relay is never verified. Devin uses a private
-configuration root with the native `devin/mcp_config.json` path and an in-process local agent. Its
-other existing config entries are linked into that root. On Windows, where Devin takes that root
-from no variable and its `--config` carries no MCP servers, the run's server is instead an entry
-the runs in a folder share in that folder's `.devin/mcp_config.local.json`. The entry holds no
-identity: a launcher of `facade-mcp` takes the run's credential from `FACADE_RUN_TOKEN` in Devin's
-environment, which Devin passes to the servers it starts in-process, and starts no relay without
-it, so a Devin session the person starts there sees a `facade` server that does not start. Rules
-check the file as they compose the launch and say how the entry goes into and out of it
-(`ProjectEntry`): only a plain JSON object, which Facade can write back keeping all of the
-person's content, takes it, and a `facade` server of the person's own there is a conflict. The
-daemon adds the entry and takes it out after the last run that uses it. Devin looks for project configuration up to
+provides the path for a startup diagnostic if the managed relay is never verified. Devin reads MCP
+servers only from its own user file and the project's files: its `--config` carries none, and on
+Windows no variable selects its configuration folder. On every system the run's server is an entry
+the runs in a folder share in that folder's `.devin/mcp_config.local.json`, and the run's settings,
+with its session hook and tool approval, go in a file of the run's that `--config` names. The entry
+holds no identity: a launcher of `facade-mcp` takes the run's credential from `FACADE_RUN_TOKEN` in
+Devin's environment, which Devin passes to the servers it starts in-process, and starts no relay
+without it, so a Devin session the person starts there sees a `facade` server that does not start.
+Rules check the file as they compose the launch and say how the entry goes into and out of it
+(`ProjectEntry`): only a plain JSON object, which Facade can write back keeping all of the person's
+content, takes it, and a `facade` server of the person's own there is a conflict. The daemon adds the
+entry and takes it out after the last run that uses it. Devin looks for project configuration up to
 the nearest Git or Jujutsu root. The launch checks the effective project entry named `facade`,
 following Devin's precedence. When that entry is a Claude, Cursor, OpenCode or Zed import that points
-to another installation or Facade home, the private configuration skips that import for the run.
+to another installation or Facade home, the run's settings skip that import for the run.
 Status names the source file and explains how to restore the import. An imported relay from the
 current installation can serve the run through Devin's child MCP host. When skipping an import would
 expose another conflict, the run keeps the original configuration and the diagnostic names the active
 source and the conflict that prevents skipping it. An effective different server or a disabled entry
 prevents Facade Framework from giving the run its tools, and the launch diagnostic names the
 source. Devin 3000 keeps its sessions in
-`devin/cli/sessions.db` under its data folder; the catalog reads it there, else `devin/sessions.db`. A child Facade Framework agent inherits the original
-configuration root. Oh My Pi takes a local plugin, a settings overlay for the managed tool approvals,
+`devin/cli/sessions.db` under its data folder; the catalog reads it there, else `devin/sessions.db`. A
+child Facade Framework agent keeps the person's own configuration folder; one started from a run an
+earlier build started gets it back (`restore_config_environment`). Oh My Pi takes a local plugin, a settings overlay for the managed tool approvals,
 and an extension that reports session and turn changes. The extension quiets successful connection
 notices for the managed server. OMP keeps its own tool command notifications and shows connection
 failures. The overlay runs MCP servers inside the managed OMP process with `mcp.shared: false`
@@ -549,15 +570,17 @@ A native profile selected at launch, in the workspace or user settings, or in a 
 keeps its own configuration and tools.
 
 `mod.rs` selects the wiring for each CLI. `servers` and `run_tools` build the run's server entry
-and tool configuration; `servers` also builds the Windows launcher of a server entry that holds no
-run's identity, which takes the run's credential from `FACADE_RUN_TOKEN` in the CLI's environment:
-Antigravity's plugin, which each run loads from its own private folder, and Devin's project entry,
-which the runs in a folder share. `conflicts` checks for the
+and tool configuration; `servers` also builds, on every system, the launcher of a server entry that
+holds no run's identity, which takes the run's credential from `FACADE_RUN_TOKEN` in the CLI's
+environment and, where the credential is required, starts no relay without one of the run's form:
+Antigravity's plugin, which each run loads from its own private folder, and the project entry the
+runs in a folder share. `project_entry` is that entry for every CLI that needs one: its JSON and TOML
+formats, its server (`shared_server`) and the check of the project's file as a launch is composed
+(`ProjectEntry::checked_in`). `conflicts` checks for the
 person's own `facade` server. `settings` merges the person's Antigravity `--settings` and Muse
 Code `-c hooks=` with the run's settings. `session_report` builds session-reporting hooks,
-`plugin` builds the Antigravity run's plugin, `devin` Devin's private configuration and, on
-Windows, its project entry and that entry's file format (`ProjectEntry`), and `config_files`
-locates a CLI's settings. `hook` defines the inputs and outputs of hooks.
+`plugin` builds the Antigravity run's plugin, `devin` and `grok` those CLIs' settings, project
+entries and import checks, and `config_files` locates a CLI's settings. `hook` defines the inputs and outputs of hooks.
 
 ### Change guide
 
@@ -584,7 +607,7 @@ Read the code in this order:
 The [November fixes](../quality/fixes-2026-11.md) list many rule changes per CLI. The kinds that recur:
 
 - **A screen the rule had not seen.** A new footer variant, animation frame or mode (Copilot's Plan and Autopilot,
-  Cursor's dim stop hint) read as unknown or as a draft, so delivery waited
+  Copilot's working labels and binary size units) read as unknown or as a draft, so delivery waited
   ([fixes](../quality/fixes-2026-11.md#delivery-and-input-recognition)).
 - **A menu without a wait kind.** Claude Code's first-run text style picker and login menu read as menus without a
   wait kind, so a start waited with no notice; both now carry one (`eac4a3b4d`). Another CLI that stops at startup on
@@ -593,4 +616,5 @@ The [November fixes](../quality/fixes-2026-11.md) list many rule changes per CLI
   counts, so after a daemon restart every delivery waited for its deadline (`28479902e`).
 - **Configuration that is not the run's own.** Oh My Pi imported the person's `.codex/config.toml` and started a
   second relay that joined as a Guest (`9b25ad53a`); Antigravity's plugin was written into the project
-  (`be5e8d7a2`); Devin on Windows got no tools until a shared project entry carried them (`40bc8d087`).
+  (`be5e8d7a2`); Devin on Windows got no tools until a shared project entry carried them (`40bc8d087`), which
+  Devin on every system and Grok Build now use (`cd3d1f970`).

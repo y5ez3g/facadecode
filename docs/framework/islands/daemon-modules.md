@@ -240,7 +240,8 @@ The keeper connection, the run registry, and starts not yet registered.
 #### preparation
 
 A run's command line, environment, folder, plugin, workspace configuration and session following.
-`runs/preparation/` (`mod.rs`, `environment.rs`, `folder.rs`, `plugin.rs`, `projection.rs`, `session.rs`).
+`runs/preparation/` (`mod.rs`, `entry.rs`, `environment.rs`, `folder.rs`, `plugin.rs`, `projection.rs`,
+`session.rs`).
 
 - **Owns:** composing a run's command line from its rule (`facade_rules::start_managed_launch_command`,
   `resume_managed_launch_command`) with a fresh credential for the private relay and the managed
@@ -248,19 +249,23 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   wrapper (`facade_rules::direct_command`). It builds the run's environment from the client's by the
   rule of `env` in
   [`StartArgs`](../spec/interfaces/daemon-api.md) and `FACADE_HOME`. It owns private
-  run folders `framework/runs/<agent>/<random>/`, with the session file, tool files and aliases to retained
-  configuration entries; the Antigravity project plugins Facade Framework 0.0.1 placed, their ownership
+  run folders `framework/runs/<agent>/<random>/`, with the session file and tool files; the Antigravity
+  project plugins Facade Framework 0.0.1 placed, their ownership
   records under `framework/plugin-claims/`, and the recovered runs using those plugins; the project
-  entry Devin's runs share on Windows and the runs using it; one session follower per running run.
+  entries the runs of Devin and Grok Build share in a folder, and the runs using each; one session
+  follower per running run.
 - **Keeps:** an agent has at most one run folder, and a folder name is never used again; a resume
   removes the earlier folders before it creates its own. Preparation places each Antigravity run's
   plugin in the run's private folder and passes its dedicated root to Antigravity, never writing the
   workspace; where the workspace has a `facade` plugin, the run's plugin takes another name and a
   discovery manifest in that root skips the workspace's.
-  Preparation removes that private plugin on run exit. A Devin run on Windows adds Facade Framework's
-  `facade` server to its folder's `.devin/mcp_config.local.json` as it starts, after a resume has
-  let go of the previous run, beside the person's content and unless the file already holds it,
-  the file's format coming from Rules (`ProjectEntry`). Runs are counted by the folder's real path,
+  Preparation removes that private plugin on run exit. A Devin or Grok Build run adds Facade
+  Framework's `facade` server to its folder's project file as it starts, after a resume has let go
+  of the previous run, beside the person's content and unless the file already holds it: Devin's
+  `.devin/mcp_config.local.json` as JSON, written back whole, and Grok Build's `.grok/config.toml`
+  as a TOML table appended as a block of text and taken out as it went in, so the person's TOML is
+  never written again. The file's format comes from Rules (`ProjectEntry`), and the entry tests run
+  every behavior in both formats. Runs are counted by the folder's real path,
   so two spellings of one folder share one entry. An entry that cannot be added then leaves the
   run without Facade's tools, as its launch notes say. Each insertion takes the file's bytes just
   before it as what the file gets back, so after the last run there that uses it, a file unchanged

@@ -43,8 +43,10 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - Claude's theme chooser shows its heading, the `/theme` help and a selected native theme.
     Its Select model menu shows the heading and the footer for using the model in this session,
     saving the choice or cancelling.
-    Kiro shows a login question with a selected Yes or No. Cursor shows its login hint below the
-    splash title or version. Those login notices also report authentication waits.
+    Kiro shows a login question with a selected Yes or No, which also reports an authentication
+    wait. Grok Build's `Choose a sign-in method` reads as an interaction with an `auth` wait, and its
+    folder trust question, with `Yes, proceed` within ten rows below it, and its tool approval cards
+    read as interactions with a permission wait.
     Kiro trust and Devin's `✱` trust question are also interactions. Devin's startup theme choice
     reads as an interaction when its question and confirmation footer are visible.
     Antigravity's Switch Model panel is an interaction when its heading and keyboard footer appear.
@@ -54,15 +56,16 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     Pi recognizes an empty model chooser by its no-results message and cancel instructions.
     Its legacy hooks migration waits for a key after the migration warning. Devin's model chooser
     matches its search prompt and confirmation footer.
-    Cursor keeps its composer visible above the Available models pane.
-    Its menu sets `below_prompt` so a matching pane below a readable prompt takes input.
     Kiro's option menus read as interactions by the footer below their selected `❯` row, so its
     trust-all-tools warning does at any window height.
     When the workspace trust heading scrolls away, the selected workspace choice and the nearby
     `esc to exit` footer identify the question.
   - Frame, editor and prompt rules use a `scrolled` object that identifies the scroll layout by `position`.
     For `rows` (Muse Code and Antigravity), one capture in each pattern counts the hidden rows
-    from separate marker rows inside the frame. For `rules` (Claude Code and Pi), the patterns
+    from separate marker rows inside the frame. For `scrollbar` (Grok Build), the frame's right side
+    holds a scrollbar: its `thumb` glyphs stand `inset` columns left of the side, and the rows of the
+    bar above and below the thumb stand for the draft out of sight there, counting rows of the bar,
+    not of the draft. For `rules` (Claude Code and Pi), the patterns
     capture counts from the upper and lower border rules. A frame with a marked upper rule can
     start on a continuation row. A mark without a number counts as one: Pi draws its status on the
     upper rule, before the count, and leaves the count out where both do not fit.
@@ -84,11 +87,14 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - Muse Code's frame also scrolls without a mark (`scrolls_unmarked`), its prompt row with the
     draft's first rows. A frame without its prompt row is then a draft cut above, as Pi's cut editor
     is, where it ends in the cursor's row, behind the text, and no menu shows.
-  - Frames can specify an indent and a second prompt glyph. Cursor and Kiro anchor their prompt
-    rows at the cursor and read wrapped rows using that prompt's margin.
-  - Cursor's dim placeholder can include a right-aligned `ctrl+c to stop` hint while the
-    composer is empty. The input reader checks for dim text at the input start and checks
-    for live menus.
+  - Frames can specify an indent and a second prompt glyph. Kiro anchors its prompt rows at the
+    cursor and reads wrapped rows using that prompt's margin.
+  - Grok Build draws its input in a rounded box with a side glyph at each end of every row between
+    the rules. The frame rule's `sides` names them, `left` in the column where the upper rule starts
+    and `right` in the one where it ends, and the reader blanks them on every row down to the lower
+    rule before it reads the frame; the right end is found from the back of the row. Its
+    `waiting_above` matches the `Starting session…` spinner row above the box: while it shows, an
+    empty or uncertain input reads `unknown`, as Qoder's does.
   - Copilot's complete editor can show `Working`, `Executing` or `Running`. Its native pulse rotates
     through ●, ◉, ◎ and ○. The footer requires `ctrl+c interrupt`. Before that hint Copilot can
     draw an integer byte count with or without `B`, a size with a binary unit, or no count. It can
@@ -109,30 +115,14 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - Qoder's `waiting_above` matches its resume spinner, divider and mode strip on consecutive
     physical rows immediately above the input frame. While they show, an empty or uncertain input
     reads `unknown` without a Space probe. A recognized draft still reads `draft`.
-  - Cursor and Kiro set `drawn_cursor` on their prompt-row rules. While the terminal cursor is
+  - Kiro sets `drawn_cursor` on its prompt-row rule. While the terminal cursor is
     hidden, a single inverse cell at or after the input start of a prompt row or one of its
     wrapped rows supplies the cursor position for the input reading and the space probe. With zero
     or several such cells, the rule checks for a menu. A visible terminal cursor supplies its own
     position. Kiro's drawn cursor appears inside the synchronized composer update. The hidden
     terminal cursor moves after the update closes.
-    After focus loss, Cursor can redraw without that inverse cell. `cursorless_composer` reads
-    the prompt in the complete colored box above the footer rows and uses the dim native
-    hint to recognize an empty input. Its `caret_below` counts the rows from the box's last row
-    to the parked caret at the start of a blank row, right under `footer_rows` dim rows whose text
-    starts at `footer_column`; the rows between the box and the footer are blank. Cursor's are 4,
-    2 and 2. The rule needs `drawn_cursor`, and at least one footer row under the box. The box supplies the input start for reading text. A
-    probe or draft cleanup still requires a drawn caret.
     For an input row that may hold a hint or draft, the redraw check covers every drawn cell
     on the input row, including the prompt itself. A framed input must still have both borders.
-  - Cursor's live trust question reads `interaction` when the boxed selected option (`[a]`, `[w]`,
-    or `[q]`) has the key help within four rows below it. Once answered, the box loses the
-    selection marker and key help. The input box below it can then read `usable` or `draft`.
-  - Cursor's boxed `MCP Server Approval Required` question on resume reads `interaction` with
-    `[a]`, `[c]`, or `[q]` selected. Its title and active key help report a permission wait.
-    Cursor's command execution and sandbox network choices match each heading and the same key help.
-  - Cursor's `Run this MCP tool?` question reads `interaction` when the selected `Run (once)`
-    option and the `Allowlist MCP Tool` option follow. Its approval caption near the bottom
-    reports `Blocked(Permission)` while the composer is absent.
   - Oh My Pi's default Band has a colored status row above its `╰─ ` prompt. With a visible
     terminal cursor in that input, the colored three-column margin bounds the draft, including
     blank continuation rows. Box frames its input beneath a status row in the top border.
@@ -231,6 +221,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     confirmation, with the usual whitespace handling. If the prompt scrolls above the viewport,
     the reader can follow the complete draft from the disclosure's original row to its live cursor.
   - OpenCode's `[Pasted ~N lines]` counts the lines after trimming whitespace from both ends of the paste.
+    Grok Build's `[Pasted: N lines]` counts the same way, and its `[Pasted: N KB]` counts the paste's
+    UTF-8 bytes in whole thousands.
     Claude Code's `[Pasted text #N]` matches a paste with no line break.
     Antigravity's `[Pasted text #N M chars]` counts Unicode scalar values, including line breaks.
     Muse Code's `[Pasted Content N chars]` counts Unicode scalar values after expanding each tab to
