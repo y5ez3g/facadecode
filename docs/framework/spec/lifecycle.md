@@ -1,0 +1,430 @@
+# Lifecycle
+
+## Guide
+
+This document covers an agent's life in Facade Framework, from its start to the removal of its record, and the life
+of the two local services that hold the agents. It says how a number such as `a5`, a name, or an address such as
+`a5@laptop` or `Pixel@laptop` finds one agent, and which agent wins when several share a name. It covers
+`facade stop`, the scope stops, a CLI that exits by itself, the Ended state and its reasons, `facade rename`, how long
+records and files are kept, what can be resumed and what a resume restores, agents started by agents, `--workdir`
+and `--worktree`, and the keeper and the daemon: how they start, exit when idle, replace each other after a crash
+and hand over to a newer build. Machine routes, wakes and installs are in `network.md`; message and notice delivery
+in `messaging.md`; screens and Attach in `terminals.md`; service startup progress in `startup.md`.
+The keeper holds every CLI's terminal and the daemon holds the records, so either one can end and come back
+without ending the CLIs.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Running: start (its number aN is committed first)
+    Running --> Ended: the CLI exits (normal or crashed)
+    Running --> Ended: facade stop (stopped)
+    Running --> Ended: no service held its terminal (terminal closed)
+    Ended --> Running: facade resume (same aN, a new run)
+    Ended --> [*]: 30 days after its exit (expired)
+    Running --> [*]: Facade Extension remove (stops it first)
+    Ended --> [*]: Facade Extension remove
+    note right of Running
+        Starting, Working, Waiting for you,
+        Just done, Idle, Error or Unknown
+    end note
+```
+
+### Rules
+
+1. **LIFE-1** Each machine numbers its agents `a1`, `a2`, ... from a counter in its store. A number is saved
+   before the CLI starts, a failed start still uses it up, and no number is ever given twice on that machine.
+2. **LIFE-2** An agent's copyable address is `aN@<machine>`. `<machine>` is the machine's name when that name
+   selects only it, else an ID spelling that does, the 8-digit ID first.
+3. **LIFE-3** `aN` and `#aN` are numbers. Anything else, such as `human`, `@Pixel` or `a5x`, is a name. Digits
+   alone (`5`) are refused. Text with `@` is split at its last `@`; when the part after it is a valid machine
+   selector, the reference names that machine.
+4. **LIFE-4** A number or name without a machine is looked up on this machine and on every machine that is awake
+   and reachable. Sleeping machines are not woken. Ended agents count. When nothing matches, the error names the
+   machines that were not searched and suggests `<input>@<machine>` or `facade resume`.
+5. **LIFE-5** `aN@machine` goes straight to that machine's `aN`, without a search.
+6. **LIFE-6** `Name@machine` looks for agents named `Name` on that machine, waking it if needed but never
+   installing, and also for agents whose name is literally `Name@machine`. When no known machine matches the
+   part after `@`, the whole text is a literal name.
+7. **LIFE-7** Only agents in the caller's reach count, and only those the operation can use: an ended agent
+   cannot be stopped, sent to or typed into; a Guest cannot be stopped or resumed. Exactly one match is the
+   agent. Several matches are refused as ambiguous, with each candidate's address. With no usable match, the
+   error gives the reason a match was rejected (ended before the others), else out of reach, else not found.
+8. **LIFE-8** When a name matches a running agent and an ended one, the running one wins.
+9. **LIFE-9** A start or rename without a name gets one from `names` in `facade.json`, or from the built-in list
+   of 140 names. It prefers a name no running agent uses, ignoring case and surrounding spaces, and repeats one
+   only when all are taken. A name a person gives is only trimmed and may repeat.
+10. **LIFE-10** `facade stop <AGENT>...` stops each named agent once, in order, prints `Stopped <name>
+    (<address>).` for each, then reports the failures. Any failure makes it exit 1.
+11. **LIFE-11** `facade stop --all`, `--local` and `--machine M` stop every running managed agent of the scope,
+    newest first, on machines that are awake. A sleeping machine is not woken: it runs no agent. They skip
+    connected Guests with a note. Only a person can stop by scope. The options exclude each other and agent names.
+12. **LIFE-12** A stop hangs up the CLI: SIGHUP to its process group on macOS and Linux, closing its pseudo
+    console on Windows. Three seconds later the keeper kills what is left. The call waits up to 30 seconds for
+    the exit, then fails as `unavailable` while the stop goes on.
+13. **LIFE-13** Only a running managed agent can be stopped. An ended one fails as `ended`, a Guest as
+    `unsupported`.
+14. **LIFE-14** When a CLI ends for any reason, the daemon saves its exit once, retrying until the store takes it.
+    The agent is then Ended, and its last screen can still be read.
+15. **LIFE-15** An ended agent says how it ended: `stopped` when Facade Framework stopped it, `normal` for exit
+    code 0, `crashed` for another code or a signal, and nothing when no code or signal is known.
+16. **LIFE-16** A CLI that ends by itself leaves the processes it started running. Only a stop signals the rest of
+    its process group.
+17. **LIFE-17** When no service held a CLI's terminal, as when both services ended, the next daemon lists that
+    agent as Ended with the reason `terminal_closed`. It never signals the recorded process ID.
+18. **LIFE-18** A foreground `facade start`, `resume` or `attach` whose agent ends returns the agent's exit code,
+    or 128 plus the signal's number, or 1 when neither is known.
+19. **LIFE-19** `facade rename <AGENT> <NAME>` renames a running or ended managed agent, or a Guest, within the
+    caller's reach. The number, address, folder and session stay. The Shell refuses a blank name; the daemon gives
+    a blank name a default (LIFE-9).
+20. **LIFE-20** An ended agent's record, inbox, screen folder and run folders are kept until 30 days after its
+    exit. The daemon removes expired ones when it starts and every hour. A person who later names the agent by
+    its exact reference gets `not_found` with `record_removal: expired`.
+21. **LIFE-21** A removal, from the Facade Extension, stops a running agent first, then deletes its record with
+    its inbox, then its screen and run folders, and remembers the cause `removed`.
+22. **LIFE-22** Records outlive the services: an idle exit, a crash or a takeover keeps every record, and the next
+    daemon lists them again.
+23. **LIFE-23** `facade resume` lists, newest first, the ended managed agents that have a recorded session, on
+    every reachable machine (the Shell wakes sleeping ones without installing), and the sessions the CLIs saved
+    for the current folder on this machine that no agent's record holds. `--local` stays on this machine;
+    `--machine M` lists M's managed agents. Only a person can list or resume.
+24. **LIFE-24** A managed agent can be resumed when it has ended, was started by a CLI's name (not as a custom
+    program), has a recorded session, its folder still exists, and no running agent uses that session. For
+    Cursor (`agent`) and Copilot (`copilot`) the CLI must also have saved the session in its history.
+25. **LIFE-25** A resume keeps the agent's number, address, name, folder, session, creator, CLI arguments, model
+    and effort. It reads YOLO and the CLI's entry from `facade.json` as it is now, replaces the old run's folders,
+    and starts the new run with an empty screen.
+26. **LIFE-26** A resume reference is an agent reference (LIFE-3), `<cli>:<session ID>`, a full session ID, or the
+    8-character prefix the listing shows. A session that an agent's record holds names that agent. A reference
+    that names an agent and a saved session, or several saved sessions, is refused as ambiguous.
+27. **LIFE-27** Resuming a saved session that no agent holds starts a new agent, with a new number and a default
+    name, in the session's folder, with the CLI's entry from `facade.json` and no arguments of its own.
+28. **LIFE-28** Overlapping resumes of one agent make one run. A resume of an agent on another machine runs there;
+    that route may install Facade Framework (`network.md`).
+29. **LIFE-29** An agent started by an agent records it as its creator and joins its creation tree. An agent
+    started by a person or the Facade Extension heads a tree of its own. On the creator's machine, a model's start
+    takes the creator's environment, and its folder unless one is given. A model cannot pass CLI arguments.
+30. **LIFE-30** A person reaches every agent, and so does a model whose run has YOLO on. A model whose run has
+    YOLO off reaches only its creation tree. Each start and resume reads YOLO from `facade.json` and keeps it for
+    that run.
+31. **LIFE-31** A creator gets one notice when its child has waited 30 seconds for permission, an answer or a
+    sign-in, one when the child has been in Error for 30 seconds, and one when the child ends, saying how and
+    whether it can be resumed. A creator that stopped the child gets no end notice.
+32. **LIFE-32** Children are independent: a creator that ends, is stopped or is removed leaves its children
+    running.
+33. **LIFE-33** `--workdir DIR` sets the CLI's folder. A relative `DIR` is taken from the Shell's current folder
+    when the agent runs on this machine and is refused for another machine. Without it, a start on this machine
+    uses the Shell's current folder, and a start on another machine uses that machine's login home. A model's start
+    on its own machine uses the model's folder, and a relative folder is taken from it.
+34. **LIFE-34** `--worktree BRANCH` makes a new branch at the folder's checkout HEAD and a Git worktree for it at
+    `<main checkout>.worktrees/<BRANCH>` on the machine that runs the CLI, then starts the CLI there. The branch
+    must be new and the path unused. Two creations in one repository take turns.
+35. **LIFE-35** A start that fails after making its worktree keeps it and says which branch and path stay.
+    Facade Framework never removes a worktree.
+36. **LIFE-36** One keeper and one daemon serve a Facade home. Each holds its lock, and a second one that cannot
+    take the lock exits without changing anything.
+37. **LIFE-37** A command that finds no service starts the keeper, and the keeper starts the daemon. The services
+    outlive the terminal that started them.
+38. **LIFE-38** The daemon answers clients only after it has recovered every readable agent and the pending
+    messages.
+39. **LIFE-39** The daemon exits after 30 idle seconds: no running agent, no Guest, no client connected and no
+    work under way. It tells connected machines it is going to sleep, waits for its writers, removes its socket
+    and exits.
+40. **LIFE-40** The keeper exits when the daemon has ended and it holds no CLI, or when it is asked to end. Apart
+    from a CLI whose start failed, it never ends a CLI the daemon did not ask it to stop.
+41. **LIFE-41** When the daemon dies while the keeper holds CLIs, the keeper starts another after 0.5 seconds,
+    doubling up to 30 seconds while daemons keep ending within a minute. It kills a daemon silent for 15 seconds.
+    The CLIs keep running, and the new daemon takes every terminal back.
+42. **LIFE-42** When the keeper dies, the daemon keeps every terminal and client, starts another keeper and hands it
+    the terminals. Starts and stops wait up to 10 seconds for it.
+43. **LIFE-43** A command of a newer build that reaches an older daemon asks it to hand over. The daemon refuses an
+    equal or older build, or one without a shared API version; otherwise it installs the new build, finishes the
+    calls under way, says `closing` and exits, and the keeper starts the new build. The CLIs keep running.
+44. **LIFE-44** The Facade home is `FACADE_HOME` when it is set and absolute, else `.facade` in the user's home.
+45. **LIFE-45** Each service writes its own log in `framework/logs/` and drops lines older than 30 days. A person's
+    client can read the last 200 lines of the daemon's log; a model cannot.
+46. **LIFE-46** Messages are kept 30 days. A Guest not heard from for 30 days ends. Long tool results are deleted
+    with what they hold: a screen's after 30 days, messages' with their first message.
+47. **LIFE-47** At recovery the daemon deletes the screen and run folders of agents that have no record.
+
+### Commands
+
+| Command | What it does | Machines it wakes | Who can |
+| --- | --- | --- | --- |
+| `facade stop <AGENT>...` | Stops each named running managed agent, one after another (LIFE-10) | A machine named in the reference; never installs | A person; a model with `stop_agent`, within its reach |
+| `facade stop --all` | Stops every running managed agent here and on every awake machine; skips Guests | None | A person |
+| `facade stop --local`, `--machine M` | The same, on this machine or on `M` | None | A person |
+| `facade rename <AGENT> <NAME>` | Renames a managed agent, running or ended, or a Guest | A machine named in the reference | A person, the Facade Extension |
+| `facade resume` | Lists ended agents and saved sessions (LIFE-23) | Every sleeping machine with a saved route; never installs | A person |
+| `facade resume --local`, `--machine M` | `--local`: this machine's ended agents and saved sessions; `--machine M`: M's ended managed agents | `M` only | A person |
+| `facade resume [-d] <REFERENCE>` | Resumes an agent or starts one from a saved session | The agent's machine; that route may install | A person |
+| `facade start --workdir D --worktree B` | Chooses the folder, or makes a worktree (LIFE-33, LIFE-34) | The target machine; a start may install | A person; a model with `start_agent` (`folder`, `worktree`, `machine`) |
+
+### How an agent ends
+
+| Cause | `state_detail.how` | `facade status` shows | Creator notice |
+| --- | --- | --- | --- |
+| Stopped by Facade Framework: Shell, `stop_agent`, or the Facade Extension's stop or remove | `stopped` | `Ended (stopped by Facade Framework)` | One, unless the creator stopped it |
+| The CLI exits with code 0 | `normal` | `Ended (code 0)` | One |
+| The CLI exits with another code, or a signal ends it | `crashed` | `Ended (code N)` or `Ended (signal SIGNAME)` | One |
+| No service held its terminal | none; `exit.reason` is `terminal_closed` | `Ended` | One, when the next daemon notices |
+| A CLI a replacement keeper adopted ends (macOS, Linux: no exit code) | none | `Ended` | One |
+
+### Resuming each CLI
+
+Every built-in CLI reports its session through a session-start hook or plugin. The resume arguments come from its
+rule in `framework/rules/<cli>.json`.
+
+| CLI (rule) | Resume arguments | Saved history session required |
+| --- | --- | --- |
+| Claude Code (`claude`) | `--resume <id>` | No |
+| Codex (`codex`) | `resume <id>` | No |
+| Antigravity (`agy`) | `--conversation <id>` | No |
+| Muse Code (`muse`) | `resume <id>` | No |
+| OpenCode (`opencode`) | `--session <id>` | No |
+| Pi (`pi`) | `--session <id>` | No |
+| Devin (`devin`) | `--resume <id>` | No |
+| Cursor (`agent`) | `--resume <id>` | Yes |
+| Kiro (`kiro-cli`) | `--resume-id <id>` | No |
+| Qoder (`qoder`) | `--resume <id>` | No |
+| Oh My Pi (`omp`) | `--session <id>` | No |
+| Copilot (`copilot`) | `--resume=<id>` | Yes |
+
+A custom program from `facade.json` has no rule: it cannot be resumed.
+
+### When a service changes
+
+| Event | Keeper | Daemon | Agents |
+| --- | --- | --- | --- |
+| A command finds no service | Started by the command; starts the daemon | Takes its lock, recovers, then serves | Records come back as they were |
+| 30 idle seconds | Exits once the daemon has ended, holding no CLI | Stops accepting, tells machines it sleeps, exits | None are running |
+| The daemon crashes or stops pinging for 15 s | Starts another daemon after 0.5 s, doubling to 30 s | The new one takes every terminal back | Keep running; input queued in the dead daemon is lost, never sent twice |
+| The keeper dies | A new one is started by the daemon | Keeps every terminal; hands them to the new keeper | Keep running |
+| Both services die | Gone | The next one lists each agent Ended (`terminal_closed`) | Their terminals closed; a CLI that ignores hangup may still run |
+| A newer build's command arrives | Keeps its own build and starts the new daemon; holding no CLI, it exits and the command starts new services | Hands over and exits | Keep running |
+
+### Where things live
+
+Paths are inside the Facade home unless they say otherwise.
+
+| Path | Holds | Written by | Kept |
+| --- | --- | --- | --- |
+| `facade.json` | Settings: `yolo`, `names`, CLI entries | The person; Facade Framework only reads it | Until the person changes it |
+| `framework/facade.db` (with `-wal`, `-shm`) | The store: machine identity, counters, agent records, messages, Guests, saved connections, removal causes | Daemon | Ended records 30 days after exit; messages 30 days; counters and removal causes always |
+| `framework/daemon.lock`, `framework/keeper.lock` | Which process serves this home | Daemon, keeper | Always |
+| `framework/logs/daemon.log`, `framework/logs/keeper.log` | Each service's log, its standard error | Daemon, keeper | Lines from the last 30 days; no size cap |
+| `framework/screens/<aN>/` | The agent's screen log and state file | Daemon | Until its record goes |
+| `framework/runs/<aN>/<random>/` | The current run's session file, tool configuration and aliases | Daemon | Replaced by a resume; deleted with the record |
+| `framework/runs/<aN>/creator-stop` | A creator's stop the keeper accepted | Keeper | Retired with the run folders |
+| `framework/results/` | Tool results too long for an answer | Daemon | Screens 30 days; messages while their first message is kept; agent lists never deleted |
+| `framework/bin/<build>/` and the launchers | Installed builds | Installer, takeover | The current, previous and running builds and those changed in the last 10 minutes |
+| `framework/clean-end` | The departing daemon's note of a clean handover | Daemon | Until the next daemon reads it |
+| `framework/plugin-claims/` | Ownership of Antigravity plugins placed by 0.0.1 | Daemon | Until their last run ends |
+| `framework/startup/`, `framework/ssh/` | Startup attempts; dedicated SSH keys | See `startup.md`, `network.md` | See there |
+| `extension/` | Facade Extension workspace state and Pins | Facade Extension | Not covered here |
+| `/tmp/facade-framework-<uid>/` (macOS, Linux) | `daemon-<key>.sock`, `keeper-<key>.sock` | Daemon, keeper | Removed when the service exits |
+
+### Scenarios
+
+- You run `facade stop worker` while `worker` runs as `a3@laptop` and an ended agent has the same name. Facade
+  Framework stops `a3`, hangs it up and waits for its exit. You see `Stopped worker (a3@laptop).`
+- You run `facade stop worker` while agents on `laptop` and `gpu` are both named `worker` and running. Nothing is
+  stopped. You see an error naming `a3@laptop` and `a1@gpu`; you stop one of them by its address.
+- You run `facade stop --all`. Facade Framework stops each running managed agent on this machine and on awake
+  machines, newest first. A sleeping machine stays asleep. A Guest is skipped and named in a note.
+- You type `/exit` in an agent's CLI. The keeper reports exit code 0. `facade status a3` shows `Ended (code 0)`, and
+  the agent that started it gets a notice that it ended and can be resumed.
+- You run `facade resume` in a project folder. You see the ended agents of every machine you can reach and the
+  CLI sessions saved for this folder. `facade resume a3@laptop` brings back `a3` in its own folder, with its
+  session and an empty screen.
+- You run `facade resume -d 0f3c9a1b`, a saved Codex session from that list. Facade Framework starts a new agent
+  from it. You see `Started Bolt (a7@laptop) in the background from a saved codex session.`
+- You run `facade rename a3 reviewer`. You see `Renamed "worker" to "reviewer" (a3@laptop).` Messages keep
+  reaching `a3`.
+- An agent starts a helper with `start_agent`. The helper works in the agent's folder and joins its tree. When the
+  helper waits 30 seconds for permission, the agent gets a notice; when the helper ends, another.
+- You run `facade start -d --worktree fix/login codex` in a repository. Facade Framework makes branch `fix/login`
+  at HEAD and its worktree in `<repository>.worktrees/fix/login`. You see `Worktree: <path>`.
+- No agent runs and no client is connected. After 30 seconds the daemon exits, then the keeper. Your next command
+  starts both, and every record is listed again.
+- The daemon crashes while three agents run. The keeper starts another, which takes the three terminals back. An
+  attached Shell reconnects; keys typed meanwhile are reported as not sent.
+- You install a newer build and run a command. The running daemon hands over and the keeper starts the new one.
+  You see that the new build took over 3 agents; the CLIs never stopped.
+- 31 days after `a3` ended, it is gone from `facade resume`, and `facade status a3@laptop` finds no agent.
+
+### Why it works this way
+
+- Numbers are never reused, so a receipt, notice or Pin made for an agent stays bound to it, even after another
+  agent takes its name.
+- Names are labels and may repeat; the address is the identity.
+- Scope stops and unqualified lookups leave sleeping machines asleep: a sleeping daemon runs no agent.
+- The keeper holds the terminals in a process of its own, so a daemon crash or a newer build never ends a CLI.
+- The daemon serves no client until recovery ends, so a client never sees part of the list.
+- The idle exit is decided under the same lock that accepts work: work accepted before the decision cancels it,
+  and none is accepted after.
+- A takeover notes a clean end, so the next daemon asks no CLI to redraw.
+- A resume is a new launch: it reads YOLO and the CLI's entry as they are now, and keeps the agent's own
+  arguments, model and effort.
+- Ended records use the messages' 30-day window (`KEPT_FOR`), so an agent's record and its inbox go at the same
+  age.
+
+### Not done
+
+- No automatic restart of a CLI that exits or crashes; a person resumes it.
+- No stop of a creator's children when the creator ends; no stop or resume of a Guest.
+- No removal of worktrees, branches or CLI history sessions.
+- No Shell command removes an agent's record; only the Facade Extension removes one, and expiry does after 30 days.
+- No resume by a model: the MCP tools have none, and the daemon requires a person.
+- No install or upgrade by a lookup, stop, rename or listing (`network.md`).
+- No log size cap; logs are trimmed by age only.
+
+## Reference
+
+### Rules
+
+| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
+| --- | --- | --- | --- | --- |
+| LIFE-1 | WHEN a start reserves an agent, THE daemon MUST commit the next number of its store counter before the run starts, MUST NOT lower the counter, and MUST NOT give a number twice on that machine, even when the start fails. | `framework/crates/daemon/src/records.rs` `Records::next_id`; `framework/crates/daemon/src/store/mod.rs` `NumberTable::allocate_number` | `framework/tests/tests/recovery.rs` `a_start_interrupted_before_its_record_is_undone_and_its_number_never_reused`; `framework/tests/tests/agents.rs` `agent_numbers_continue_after_restart` | implemented |
+| LIFE-2 | WHEN the daemon shows an agent's address, THE daemon MUST write `aN@<machine>`, with the machine's name when it selects only that machine among those it sees, else the first unique ID spelling (8 hex digits, full UUID, compact or uppercase UUID, `id:<hex>`). | `framework/crates/daemon/src/machine_service.rs` `Daemon::agent_address`, `machine_address_part`; `framework/crates/base/src/protocol/address/selector.rs` `display_machine_selector`, `display_machine_id` | `framework/crates/base/src/protocol/address.rs` `id_selectors_are_the_shortest_that_select_one_machine` | implemented |
+| LIFE-3 | WHEN a reference is parsed, THE parser MUST read `aN` and `#aN` as numbers and other text as names, MUST refuse empty text and digits alone, and MUST split at the last `@`, qualifying the reference only when the rest is a valid machine selector; a number with an invalid machine part MUST be refused. | `framework/crates/base/src/protocol/address/selector.rs` `parse_agent_address`, `AgentKey::parse`, `parse_machine_selector` | `framework/crates/base/src/protocol/address.rs` `printed_addresses_are_read_back`, `public_agent_and_message_numbers_accept_the_legacy_hash` | implemented |
+| LIFE-4 | WHEN a reference has no machine, THE daemon MUST search its own records and those of machines that answer a passive probe, including ended records, MUST NOT wake a sleeping machine, and IF nothing matches, THEN MUST name the machines it did not search. | `framework/crates/daemon/src/network_operations.rs` `Daemon::addressed_agent`, `Daemon::reachable_lookup_records`, `name_unsearched`, `unanswered_lookup`; `framework/crates/daemon/src/lib.rs` `unsearched_machines` | `framework/tests/tests/machines.rs` `bare_agent_names_find_peers_over_a_saved_route`; `framework/crates/daemon/src/network_operations.rs` `a_name_not_found_names_the_sleeping_machines_it_skipped` | implemented |
+| LIFE-5 | WHEN a reference is `aN@machine`, THE daemon MUST select the machine among live machines and names seen before and MUST target that machine's `aN` without a search; several matching machines MUST be refused as ambiguous. | `framework/crates/daemon/src/network_operations.rs` `Daemon::addressed_agent`; `framework/crates/daemon/src/machine_service.rs` `Daemon::select_machine` | `framework/tests/tests/machines.rs` `two_machines_start_message_attach_and_stop_the_same_agent` | implemented |
+| LIFE-6 | WHEN a reference is `Name@machine`, THE daemon MUST wake the selected machine without installing and match `Name` there together with agents literally named `Name@machine` on reachable machines; IF no known machine matches, THEN it MUST look the whole text up as a name. | `framework/crates/daemon/src/network_operations.rs` `Daemon::addressed_agent`, `Daemon::query_agents`; `framework/crates/daemon/src/machine_service.rs` `Daemon::ensure_machine_route` | `framework/tests/tests/machines.rs` `bare_agent_names_find_peers_over_a_saved_route`, `operations_on_an_older_machine_s_agent_do_not_upgrade_it` | implemented |
+| LIFE-7 | WHEN matches are chosen, THE daemon MUST drop agents outside the caller's reach and those the operation rejects, MUST return the single remaining agent, MUST refuse several as `ambiguous_reference` with every candidate address, and with none MUST report the first rejected match (an ended one before other reasons), else `refused`, else `not_found`. | `framework/crates/daemon/src/records.rs` `lookup_matches`, `OperationTarget::rejection` | `framework/tests/tests/machines.rs` `a_saved_destination_refuses_a_different_peer_and_keeps_exact_agent_refs`; `framework/tests/tests/yolo.rs` `an_agent_whose_run_has_yolo_off_reaches_only_its_creation_tree`; `framework/tests/tests/agents.rs` `stop_returns_process_exit` | implemented |
+| LIFE-8 | WHEN a name matches usable agents and at least one is running, THE daemon MUST keep only the running ones. | `framework/crates/daemon/src/records.rs` `lookup_matches` | none | implemented |
+| LIFE-9 | WHEN a start or rename gives no name, THE daemon MUST pick from `names` in `facade.json`, else the built-in pool, a name no running agent on this machine or a connected one uses (case and surrounding spaces ignored), at random, and MAY repeat a name only when all are taken; a given name MUST only be trimmed. | `framework/crates/daemon/src/operations.rs` `Daemon::reserve_name`; `framework/crates/daemon/src/records.rs` `Records::reserve_active_name`, `default_name` | `framework/crates/daemon/src/records.rs` `a_name_is_one_no_agent_has_while_one_is_left`; `framework/tests/tests/agents.rs` `concurrent_starts_reserve_unused_default_names`, `blank_names_get_defaults_and_supplied_names_are_trimmed` | implemented |
+| LIFE-10 | WHEN `facade stop` gets agent references, THE daemon MUST resolve each with the stop operation, MUST stop each distinct agent once in order, and THE Shell MUST print each confirmed stop before the failures and exit 1 if any failed. | `framework/crates/daemon/src/service.rs` `Daemon::stop_selection`, `Daemon::stop_selected`; `framework/crates/facade/src/commands.rs` `stop`, `report_stop` | `framework/tests/tests/cli.rs` `stop_confirms_each_explicit_target_once`, `stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests` | implemented |
+| LIFE-11 | WHEN a person stops by scope (`--all`, `--local`, `--machine`), THE daemon MUST stop every running managed agent of the scope that answers a passive probe, newest start first, MUST NOT wake a machine, and MUST report connected Guests as skipped; THE Shell MUST refuse combined scopes or a scope with agents. | `framework/crates/daemon/src/service.rs` `Daemon::stop_selection`; `framework/crates/daemon/src/network_operations.rs` `Daemon::query_scoped_agents`, `require_person`; `framework/crates/facade/src/cli.rs` `validate`; `framework/crates/facade/src/main.rs` `run` | `framework/tests/tests/cli.rs` `conflicting_list_resume_and_stop_scopes_are_usage_errors_without_starting_facade`, `stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests`; `framework/tests/tests/machines.rs` `reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones` | implemented |
+| LIFE-12 | WHEN the daemon stops a run, THE keeper MUST hang it up (SIGHUP to the group, or the pseudo console's hang-up on Windows) and kill what remains after 3 seconds, and THE daemon MUST wait up to 30 seconds for the exit, then fail as `unavailable` while the stop goes on. | `framework/crates/daemon/src/operations.rs` `Daemon::stop_run`; `framework/crates/keeper/src/cli.rs` `Cli::begin_stop`, `Cli::kill_group`; `framework/crates/keeper/src/runtime.rs` `STOP_TIMEOUT` | `framework/tests/tests/agents.rs` `stop_sends_sigkill_after_the_kill_delay`, `a_stop_ends_a_cli_that_holds_its_console_s_closing_up_and_its_children_at_3_seconds`; `framework/tests/tests/mcp.rs` `a_stop_that_runs_out_of_time_says_its_termination_is_unconfirmed` | implemented |
+| LIFE-13 | IF a stop names an ended agent or a Guest, THEN THE daemon MUST refuse it as `ended` or `unsupported` and signal nothing. | `framework/crates/daemon/src/records.rs` `OperationTarget::rejection`; `framework/crates/daemon/src/service.rs` `Daemon::local_target`, `Daemon::stop_selected` | `framework/tests/tests/agents.rs` `stop_returns_process_exit`; `framework/tests/tests/cli.rs` `stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests` | implemented |
+| LIFE-14 | WHEN the keeper reports a run's exit, THE daemon MUST save the first exit once, retrying from 0.5 s doubling to 30 s while the store refuses and delaying its idle exit meanwhile, and MUST keep the agent's last screen readable. | `framework/crates/daemon/src/operations.rs` `Daemon::record_exit`, `Daemon::settle_exit`; `framework/crates/keeper/src/keeper.rs` `Keeper::cli_ended` | `framework/tests/tests/agents.rs` `immediate_exit_is_recorded_with_exit_code`; `framework/tests/tests/recovery.rs` `a_failed_exit_commit_retains_evidence_and_delays_idle_until_it_succeeds`; `framework/tests/tests/memory.rs` `an_ended_agent_s_screen_leaves_memory_and_comes_back_when_read_or_shown` | implemented |
+| LIFE-15 | WHEN a run ends, THE daemon MUST set `how` to `stopped` if Facade Framework stopped it, else `normal` for code 0, else `crashed` for another code or a signal, and MUST omit it when neither is known. | `framework/crates/daemon/src/agent/state.rs` `StateTracker::ended`; `framework/crates/base/src/model/agent.rs` `HowEnded`; `framework/crates/facade/src/commands.rs` `state_words` | `framework/crates/daemon/src/agent/state.rs` `an_ended_run_says_how_and_a_resumed_one_starts_anew_keeping_what_was_said`; `framework/tests/tests/states.rs` `an_ended_agent_says_whether_it_ended_normally_was_stopped_or_crashed` | implemented |
+| LIFE-16 | WHEN a CLI ends without a stop, THE keeper MUST NOT signal its process group; WHEN a stopped CLI ends, THE keeper MUST kill the rest of its group while the unreaped leader proves it. | `framework/crates/keeper/src/keeper.rs` `Keeper::cli_ended`; `framework/crates/keeper/src/cli.rs` `Cli::kill_group` | `framework/tests/tests/agents.rs` `an_ended_cli_s_hangup_ignoring_descendant_runs_on_through_its_release_and_removal` | implemented |
+| LIFE-17 | IF a recovered record has no exit and the keeper holds no run for it, THEN THE daemon MUST save an exit with reason `terminal_closed` at the time it notices and MUST NOT signal the recorded process ID. | `framework/crates/daemon/src/recovery.rs` `ended_or_running`, `Daemon::recover` | `framework/tests/tests/recovery.rs` `when_both_services_end_agents_are_ended_because_their_terminals_closed_and_nothing_is_signalled` | implemented |
+| LIFE-18 | WHEN the agent of a foreground start, resume or attach ends, THE Shell MUST exit with its code, else 128 plus its signal's number, else 1. | `framework/crates/facade/src/attach.rs` `exit_code` | `framework/tests/tests/attach.rs` `foreground_attach_returns_the_selected_process_exit_status` | implemented |
+| LIFE-19 | WHEN an agent is renamed, THE daemon MUST trim the name, give a blank one a default, save it in the record (the Guest table for a Guest) and keep the number, address, folder and session; THE Shell MUST refuse an all-space name. | `framework/crates/daemon/src/operations.rs` `Daemon::rename`; `framework/crates/daemon/src/store/mod.rs` `Store::rename`; `framework/crates/facade/src/commands.rs` `rename`; `framework/crates/facade/src/cli.rs` `validate` | `framework/tests/tests/messages.rs` `rename_trims_a_name_and_gives_a_blank_one_a_default`; `framework/tests/tests/configuration.rs` `a_blank_rename_and_a_guest_are_named_from_names` | implemented |
+| LIFE-20 | WHEN the daemon starts, after recovery, and every hour, THE daemon MUST remove each agent whose exit is older than 30 days with its inbox, screen and run folders, and MUST remember the cause `expired` for a person's later `not_found`. | `framework/crates/daemon/src/operations.rs` `Daemon::expire_agents`, `Daemon::remove_stopped`; `framework/crates/daemon/src/lib.rs` `sweep_every_hour`, `kept_since`; `framework/crates/daemon/src/messages/mod.rs` `KEPT_FOR`; `framework/crates/daemon/src/service.rs` `Daemon::local_target` | `extension/src/test/integration/frameworkMultiWindow.ts` `missingSessionUnpin` | implemented |
+| LIFE-21 | WHEN an agent is removed, THE daemon MUST stop a running one first, MUST delete the record and inbox in one transaction before the roster change, then the screen and run folders, and MUST remember the cause `removed`. | `framework/crates/daemon/src/operations.rs` `Daemon::remove`, `Daemon::remove_stopped`; `framework/crates/daemon/src/store/mod.rs` `Store::delete_listed` | `framework/tests/tests/agents.rs` `remove_ends_a_running_agent_first_and_removes_an_ended_one`; `framework/tests/tests/recovery.rs` `a_removal_interrupted_after_its_record_is_deleted_is_finished_by_the_next_daemon` | implemented |
+| LIFE-22 | WHILE the services are stopped, crashed or handing over, THE store MUST keep every record, and THE next daemon MUST list each readable one. | `framework/crates/daemon/src/recovery.rs` `Daemon::recover` | `framework/tests/tests/lifecycle.rs` `the_services_exit_when_idle_and_the_records_survive` | implemented |
+| LIFE-23 | WHEN a person lists resumable items, THE daemon MUST list ended managed agents with a recorded session on each machine of the scope and this machine's saved sessions for the folder that no record holds, newest first; WHEN the Shell lists a reachable scope, THE daemon MUST wake sleeping machines without installing and MUST name a machine that does not answer within 10 seconds. | `framework/crates/daemon/src/resume.rs` `Daemon::api_resume_candidates`, `Daemon::local_resume_candidates`; `framework/crates/daemon/src/network_operations.rs` `Query::wakes`; `framework/crates/facade/src/commands.rs` `resume_list`, `resume_list_text` | `framework/tests/tests/resume.rs` `resume_lists_a_stopped_agent_and_reuses_its_launch_choices`; `framework/tests/tests/machines.rs` `resume_lists_other_machines_when_one_session_stops_answering` | implemented |
+| LIFE-24 | IF an agent to resume is running, a Guest, a custom program, has no recorded session, has lost its folder, or its session is in use by a running agent, or its rule requires a saved history session that is missing, THEN THE daemon MUST refuse the resume with that reason. | `framework/crates/daemon/src/operations.rs` `Daemon::resume`, `Daemon::claim_session`; `framework/crates/daemon/src/records.rs` `OperationTarget::rejection`; `framework/crates/rules/src/lib.rs` `SessionRule` | `framework/tests/tests/resume.rs` `resume_refuses_a_running_agent_one_without_a_rule_and_one_without_a_session` | implemented |
+| LIFE-25 | WHEN an ended agent is resumed, THE daemon MUST keep its number, name, folder, session, creator and saved launch options, MUST read YOLO and the entry from `facade.json` again, MUST replace the earlier run folders, and MUST start the run with an empty screen. | `framework/crates/daemon/src/operations.rs` `Daemon::resume`; `framework/crates/daemon/src/command_line.rs` `resume_entry`; `framework/crates/daemon/src/runs/mod.rs` `Runs::replace_folders` | `framework/tests/tests/resume.rs` `a_resumed_agent_keeps_its_id_name_and_session_and_starts_with_an_empty_screen`, `resume_lists_a_stopped_agent_and_reuses_its_launch_choices`; `framework/tests/tests/yolo.rs` `a_resume_reads_yolo_from_the_settings_file_as_a_start_does` | implemented |
+| LIFE-26 | WHEN a resume reference is a session ID, `<cli>:<id>` or an 8-character prefix, THE daemon MUST resume the agent whose record holds it, else the saved session in the folder, and MUST refuse a reference that names an agent and a saved session, or several saved sessions, as ambiguous. | `framework/crates/daemon/src/resume.rs` `Daemon::resume_request`, `session_selector`, `saved_session_selector`, `matching_sessions` | `framework/tests/tests/resume.rs` `a_saved_row_s_reference_resumes_its_session_where_managed_sessions_share_its_prefix`, `an_ended_agent_s_session_id_resumes_that_agent` | implemented |
+| LIFE-27 | WHEN a saved session no record holds is resumed, THE daemon MUST start a new agent with a new number and a default name in the session's folder, with the CLI entry's launch choices and no arguments, model or effort of the request's own. | `framework/crates/daemon/src/resume.rs` `Daemon::resume_request`; `framework/crates/daemon/src/operations.rs` `Daemon::start_saved_session`; `framework/crates/facade/src/commands.rs` `resume` | `framework/tests/tests/resume.rs` `resuming_a_saved_session_after_removal_creates_a_new_agent` | implemented |
+| LIFE-28 | WHEN resumes of one agent overlap, THE daemon MUST install one run and answer the others with it; WHEN the agent lives on another machine, THE daemon MUST forward the resume there over the route that may install. | `framework/crates/daemon/src/operations.rs` `Daemon::resume`; `framework/crates/daemon/src/resume.rs` `Daemon::forward_resume`; `framework/crates/daemon/src/machine_service.rs` `Daemon::ensure_route_to_run` | `framework/tests/tests/resume.rs` `two_editor_connections_resume_one_stopped_process`, `a_resume_waits_for_the_ended_run_s_exit_to_be_saved_before_saving_its_own_run` | implemented |
+| LIFE-29 | WHEN an agent starts an agent, THE daemon MUST record the caller as creator and the caller's root as root, and a local child MUST take the creator's environment and, without a folder, its folder; THE daemon MUST refuse CLI arguments from a model; other starts MUST head their own tree. | `framework/crates/daemon/src/operations.rs` `Daemon::start_in`; `framework/crates/daemon/src/service.rs` `Daemon::start_request`; `framework/crates/daemon/src/mcp/verified_tools.rs` `start` | `framework/tests/tests/yolo.rs` `a_child_joins_its_creator_s_tree_and_the_person_s_start_heads_its_own`; `framework/tests/tests/configuration.rs` `an_agent_starts_agents_with_its_own_environment` | implemented |
+| LIFE-30 | WHILE a model's run has YOLO off, THE daemon MUST limit its reach to its creation tree; a person and a YOLO-on run MUST reach every agent; each start and resume MUST read YOLO from `facade.json` and keep it for the run. | `framework/crates/daemon/src/records.rs` `Reach`, `Reach::from`; `framework/crates/daemon/src/operations.rs` `Daemon::start_in`, `Daemon::resume` | `framework/tests/tests/yolo.rs` `an_agent_whose_run_has_yolo_off_reaches_only_its_creation_tree`, `each_launch_reads_yolo_from_the_settings_file_and_keeps_it_for_its_run` | implemented |
+| LIFE-31 | WHEN a child has waited 30 seconds for permission, an answer or a sign-in, or has been in Error 30 seconds, or has ended, THE daemon MUST send its creator one notice; IF the creator stopped it, THEN THE daemon MUST NOT send an end notice; the end notice MUST be committed with the exit. | `framework/crates/daemon/src/waits.rs` `Trouble::observe`, `Daemon::tell_creator`, `Daemon::creator_end_notice`; `framework/crates/daemon/src/operations.rs` `Daemon::settle_exit`; `framework/crates/daemon/src/store/mod.rs` `Store::record_exit` | `framework/tests/tests/notices.rs` `a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice`, `a_continuous_error_reports_again_only_after_recovery_and_30_more_seconds`, `a_creator_stop_is_silent_and_another_agents_stop_reports_the_end_once`, `an_end_notice_is_not_sent_until_its_exit_is_saved` | implemented |
+| LIFE-32 | WHEN a creator ends, is stopped or is removed, THE daemon MUST NOT stop its children. | `framework/crates/daemon/src/operations.rs` `Daemon::stop_run`, `Daemon::remove` | none | implemented |
+| LIFE-33 | WHEN a start names a relative folder, THE Shell MUST resolve it from its current folder for this machine, THE daemon MUST refuse it for another machine and MUST join it to a model caller's folder; WHEN no folder is given, a local Shell start MUST use the current folder and a start elsewhere the target's login home. | `framework/crates/facade/src/commands.rs` `start_folder`; `framework/crates/daemon/src/service.rs` `start_folder`, `Daemon::start_request`; `framework/crates/daemon/src/command_line.rs` `Daemon::launch_context` | `framework/tests/tests/cli.rs` `start_workdir_uses_the_invoking_shell_for_local_paths`; `framework/tests/tests/machines.rs` `start_folder_uses_the_remote_login_folder_and_requires_absolute_paths`; `framework/crates/daemon/src/service.rs` `start_folders_default_only_when_omitted` | implemented |
+| LIFE-34 | WHEN a start asks for a worktree, THE running machine MUST check the CLI's entry and the folder first, MUST refuse an existing branch or a used path, MUST create the branch at the checkout's HEAD in `<main checkout>.worktrees/<branch>` one creation at a time per repository, and MUST start the CLI there. | `framework/crates/daemon/src/windows/locations.rs` `create_worktree`, `preflight`, `Repository::check_available`; `framework/crates/daemon/src/operations.rs` `Daemon::start_once`, `Daemon::check_local_start` | `framework/tests/tests/windows.rs` `two_creations_of_one_branch_never_claim_the_other_s_branch`; `framework/tests/tests/machines.rs` `a_remote_start_opens_a_worktree_at_the_remote_head`; `framework/tests/tests/configuration.rs` `a_start_its_settings_refuse_makes_no_worktree`; `framework/tests/tests/reliability.rs` `a_repeated_start_with_a_worktree_makes_no_second_worktree` | implemented |
+| LIFE-35 | IF a start fails after creating its worktree, THEN THE daemon MUST keep the worktree and MUST name the branch and path in the error (`kept`); THE daemon MUST NOT delete a worktree. | `framework/crates/daemon/src/operations.rs` `Daemon::start_once` | none | implemented |
+| LIFE-36 | WHEN a keeper or daemon starts, IT MUST take its lock in `framework/` before changing anything, and IF the lock is held, THEN it MUST exit without change. | `framework/crates/base/src/platform/service.rs` `lock_home`; `framework/crates/daemon/src/lib.rs` `start_and_serve`; `framework/crates/keeper/src/lib.rs` `serve` | `framework/tests/tests/keeper.rs` `a_second_daemon_loses_the_home_lock_and_changes_nothing`; `framework/tests/tests/lifecycle.rs` `commands_starting_facade_together_start_one_keeper_and_one_daemon` | implemented |
+| LIFE-37 | WHEN a command finds no daemon and no keeper, THE Shell MUST start the keeper, and THE keeper MUST start the daemon unless one holds the daemon lock; the services MUST outlive the starting terminal. | `framework/crates/facade/src/daemon_client.rs` `connect_or_start`, `StartedKeeper::start`; `framework/crates/base/src/platform/programs.rs` `start_keeper`; `framework/crates/keeper/src/keeper.rs` `Keeper::run` | `framework/tests/tests/lifecycle.rs` `a_daemon_outlives_the_terminal_that_launched_it`, `commands_starting_facade_together_start_one_keeper_and_one_daemon` | implemented |
+| LIFE-38 | WHEN the daemon starts, IT MUST take its lock, read the clean-end note, connect to the keeper, open the store, recover agents and pending messages, and expire old records before it accepts clients. | `framework/crates/daemon/src/lib.rs` `start_and_serve`; `framework/crates/daemon/src/recovery.rs` `Daemon::recover` | `framework/tests/tests/recovery.rs` `a_hundred_agents_are_recovered_without_a_stall_kill_and_listed_all_at_once`, `a_killed_daemon_is_replaced_and_takes_back_every_agent` | implemented |
+| LIFE-39 | WHILE no agent runs, no Guest is listed, no client is connected and no work (machine session, call, start, stop, send, handover, exit commit, keeper start, screen write) is under way for 30 seconds, THE daemon MUST stop accepting, announce sleep to machines, wait for writers, remove its socket and exit. | `framework/crates/daemon/src/lifecycle/mod.rs` `Lifecycle::exit_when_idle`, `Lifecycle::busy_with`, `Lifecycle::finish_and_exit`; `framework/crates/daemon/src/lib.rs` `holds_agents` | `framework/tests/tests/lifecycle.rs` `the_services_exit_when_idle_and_the_records_survive`; `framework/crates/daemon/src/lifecycle/mod.rs` `no_work_is_accepted_once_the_daemon_decided_to_exit`, `an_ended_runs_relay_can_close_during_the_idle_interval` | implemented |
+| LIFE-40 | WHEN the daemon has ended and the keeper holds no CLI, THE keeper MUST exit; WHEN it gets SIGTERM or SIGINT, it MUST kill only groups already being stopped and exit; apart from a CLI whose start failed, it MUST NOT end a CLI the daemon did not ask it to stop. | `framework/crates/keeper/src/keeper.rs` `Keeper::daemon_gone`, `Keeper::on_deadlines`, `Keeper::shut_down` | `framework/tests/tests/keeper.rs` `a_keeper_and_daemon_asked_to_end_take_their_sockets_with_them`; `framework/tests/tests/lifecycle.rs` `the_services_exit_when_idle_and_the_records_survive` | implemented |
+| LIFE-41 | WHEN the daemon ends or sends no ping for 15 seconds while the keeper holds CLIs, THE keeper MUST end it if needed and start another after a delay of 0.5 s that doubles up to 30 s and starts over after a daemon that ran 60 s. | `framework/crates/keeper/src/supervisor.rs` `Supervisor::ended`, `Supervisor::due`, `Supervisor::kill`; `framework/crates/keeper/src/runtime.rs` `PING_TIMEOUT`, `MIN_RESTART_DELAY`, `MAX_RESTART_DELAY`, `RESTART_DELAY_RESET` | `framework/tests/tests/recovery.rs` `a_killed_daemon_is_replaced_and_takes_back_every_agent`, `a_daemon_that_stops_answering_is_replaced` | implemented |
+| LIFE-42 | WHEN the keeper connection closes while runs need a keeper, THE daemon MUST keep every terminal, start a keeper through the launcher, and hand it each terminal before it is ready; starts and stops MUST wait up to 10 seconds for a ready keeper. | `framework/crates/daemon/src/runs/keeper_link/mod.rs` `KeeperLink::run`, `KeeperLink::reconnect`, `KeeperLink::connect_or_start`, `READY_WAIT` | `framework/tests/tests/keeper.rs` `a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal` | implemented |
+| LIFE-43 | WHEN a newer build's command reaches the daemon, THE daemon MUST refuse an equal or older build and a build without a shared daemon API (or keeper API while CLIs run), and otherwise MUST stage the build, drain calls up to 3 s, note a clean end, send `closing` and exit while the keeper keeps the CLIs. | `framework/crates/facade/src/daemon_client.rs` `connect_with_takeover`, `ask_to_take_over`; `framework/crates/daemon/src/lifecycle/takeover.rs` `Lifecycle::take_over`, `Lifecycle::prepare_takeover`, `Lifecycle::hand_over`; `framework/crates/base/src/build.rs` `takes_over` | `framework/tests/tests/upgrade.rs` `a_newer_build_s_command_takes_over_while_agents_run`, `the_daemon_refuses_a_takeover_by_an_equal_or_older_build`, `a_start_a_stop_and_a_type_under_way_finish_before_the_takeover_ends` | implemented |
+| LIFE-44 | WHEN a program locates the Facade home, IT MUST use an absolute `FACADE_HOME`, refuse a relative one, treat an empty one as unset, and otherwise use `.facade` in `HOME` or `USERPROFILE`. | `framework/crates/base/src/paths.rs` `facade_home`, `home_from`, `framework_dir` | `framework/tests/tests/configuration.rs` `facade_home_selects_only_its_own_settings_and_agents` | implemented |
+| LIFE-45 | THE daemon and keeper MUST each prune their own log in `framework/logs/` to the last 30 days (the daemon at start and hourly, the keeper on its first turn and hourly), and THE daemon MUST give a person's client at most 200 lines with the home written `~` and refuse a model. | `framework/crates/daemon/src/lifecycle/log_file.rs` `prune`, `last_lines`; `framework/crates/keeper/src/lib.rs` `prune_log_if_due`; `framework/crates/base/src/log.rs` `prune` | `framework/crates/base/src/log.rs` `old_lines_go_with_the_lines_that_follow_them`; `framework/tests/tests/protocol.rs` `the_person_s_client_reads_the_daemon_s_log_and_an_agent_s_tool_is_refused` | implemented |
+| LIFE-46 | WHEN the daemon starts and every hour, THE daemon MUST delete messages older than 30 days, end Guests unheard for 30 days, and delete screen result files older than 30 days and message result files whose first message is gone. | `framework/crates/daemon/src/lib.rs` `Daemon::sweep`, `sweep_every_hour`; `framework/crates/daemon/src/messages/mod.rs` `KEPT_FOR`; `framework/crates/daemon/src/mcp/result_files.rs` `clean_results`; `framework/crates/daemon/src/presence.rs` `Daemon::end_unheard_guests` | `framework/tests/tests/messages.rs` `messages_older_than_30_days_go_with_their_files_as_a_daemon_starts`; `framework/tests/tests/mcp.rs` `a_starting_daemon_deletes_result_files_no_one_can_use`; `framework/crates/daemon/src/guests/mod.rs` `a_kept_guest_ends_at_start_for_a_machine_start_or_30_days_each_on_its_own` | implemented |
+| LIFE-47 | WHEN the daemon recovers, IT MUST delete screen and run folders whose agent has no record, and MUST keep those of unreadable records. | `framework/crates/daemon/src/recovery.rs` `Daemon::recover`; `framework/crates/daemon/src/agent/mod.rs` `Screens::delete_without_records`; `framework/crates/daemon/src/runs/mod.rs` `Runs::delete_folders_without_records` | none | implemented |
+
+### Invariants
+
+- An agent number names one agent on its machine for good. When its record goes, the address finds nothing;
+  it never finds a newer agent.
+- A record exists for as long as its agent runs. Only a removal or the 30-day expiry of an ended record deletes
+  it, and a removal stops a running agent first.
+- A run has at most one exit. The exit is saved before the creator's notice is sent and before the run is let go.
+- Only the keeper signals a CLI, and only for a stop the daemon asked for. A group is signalled only while its
+  unreaped leader proves it is the CLI's group.
+- The daemon serves no client before recovery ends, and it exits idle only with no running agent and no Guest.
+- The keeper never exits while it holds a CLI, except on SIGTERM or SIGINT.
+- A resume keeps the agent's number; a saved-session resume makes a new agent.
+- Facade Framework never writes `facade.json` and never deletes a worktree, a branch or a CLI's history session.
+
+### Change guide
+
+| To change | Touch | Run | Update |
+| --- | --- | --- | --- |
+| References and lookup | `framework/crates/base/src/protocol/address/selector.rs` `parse_agent_address`; `framework/crates/daemon/src/network_operations.rs` `Daemon::addressed_agent`; `framework/crates/daemon/src/records.rs` `lookup_matches`, `OperationTarget::rejection`; `framework/crates/daemon/src/machine_service.rs` `Daemon::select_machine` | Unit `-p facade-base address`, `-p facade-daemon records`; scenarios `machines`, `commands`, `yolo` | This file; `docs/framework/islands/daemon.md` (records); `framework/protocol/DAEMON.md` for wire errors |
+| Stop and ending | `framework/crates/daemon/src/service.rs` `Daemon::stop_selection`, `Daemon::stop_selected`; `framework/crates/daemon/src/operations.rs` `Daemon::stop_run`, `Daemon::record_exit`, `Daemon::settle_exit`; `framework/crates/daemon/src/agent/state.rs` `StateTracker::ended`; `framework/crates/keeper/src/cli.rs` `Cli::begin_stop`; `framework/crates/keeper/src/keeper.rs` `Keeper::cli_ended`; `framework/crates/facade/src/commands.rs` `stop`, `report_stop` | Scenarios `agents`, `cli`, `states`, `endings`, `notices`, `recovery`, `mcp` | This file; `docs/framework/islands/keeper.md`; `docs/framework/islands/facade.md` |
+| Rename | `framework/crates/daemon/src/operations.rs` `Daemon::rename`; `framework/crates/facade/src/commands.rs` `rename`; `framework/crates/facade/src/cli.rs` `validate` | Scenarios `messages`, `configuration` | This file |
+| Retention | `framework/crates/daemon/src/lib.rs` `Daemon::sweep`, `sweep_every_hour`; `framework/crates/daemon/src/operations.rs` `Daemon::expire_agents`; `framework/crates/daemon/src/messages/mod.rs` `KEPT_FOR`; `framework/crates/daemon/src/mcp/result_files.rs` `clean_results`; `framework/crates/daemon/src/lifecycle/log_file.rs` `prune`; `framework/crates/keeper/src/lib.rs` `prune_log_if_due` | Scenarios `messages`, `mcp`; the Facade Extension's `missing-session-unpin` run | This file; `docs/framework/islands/daemon.md` |
+| Resume | `framework/crates/daemon/src/resume.rs` `Daemon::resume_request`; `framework/crates/daemon/src/operations.rs` `Daemon::resume`, `Daemon::claim_session`; `framework/crates/daemon/src/command_line.rs` `resume_entry`; the `session` member of `framework/rules/<cli>.json` | Scenarios `resume`, `machines`, `windows`, `yolo` | This file; `docs/framework/islands/rules.md` for a rule change |
+| Child agents | `framework/crates/daemon/src/operations.rs` `Daemon::start_in`; `framework/crates/daemon/src/service.rs` `Daemon::start_request`; `framework/crates/daemon/src/waits.rs` `Daemon::creator_end_notice`; `framework/crates/daemon/src/records.rs` `Reach` | Scenarios `yolo`, `notices`, `configuration` | This file; `messaging.md` for notice text |
+| Folders and worktrees | `framework/crates/facade/src/commands.rs` `start_folder`; `framework/crates/daemon/src/service.rs` `start_folder`; `framework/crates/daemon/src/windows/locations.rs` `create_worktree`; `framework/crates/daemon/src/operations.rs` `Daemon::start_once` | Scenarios `cli`, `windows`, `machines`, `reliability`, `configuration` | This file |
+| Services | `framework/crates/daemon/src/lifecycle/mod.rs` `Lifecycle::exit_when_idle`; `framework/crates/daemon/src/lifecycle/takeover.rs` `Lifecycle::take_over`; `framework/crates/daemon/src/lib.rs` `start_and_serve`; `framework/crates/keeper/src/supervisor.rs` `Supervisor::ended`; `framework/crates/daemon/src/runs/keeper_link/mod.rs` `KeeperLink::connect_or_start`; `framework/crates/facade/src/daemon_client.rs` `connect_with_takeover` | Scenarios `lifecycle`, `keeper`, `recovery`, `upgrade` | This file; `docs/framework/islands/keeper.md`, `docs/framework/islands/daemon.md`; `framework/protocol/KEEPER.md` |
+
+Run scenarios from `framework/` with `scripts/test-all.sh target/lifecycle.log -- -p facade-scenarios --test <name>`,
+for example `--test lifecycle --test resume`, and unit tests the same way with `-p facade-daemon`,
+`-p facade-keeper` or `-p facade-base`.
+
+### Pitfalls
+
+- Test-only look-alikes. `framework/crates/daemon/src/records.rs` has `resolve`, `normalize_agent_reference` and
+  `id_at_end` under `#[cfg(test)]`; they accept `3`, `#human` and `@Pixel #a3`, which the product refuses or reads
+  as names. In the product `@Pixel` is a name of its own: it finds only an agent literally named `@Pixel`
+  (`framework/crates/daemon/src/records.rs` `LookupCandidate::matches`), not `Pixel`. The older parser
+  `framework/crates/base/src/protocol/address/mcp.rs` `parse_agent_address` has no production caller, yet
+  `framework/crates/base/src/protocol/address.rs` `printed_addresses_are_read_back` tests it beside the current one.
+  `framework/crates/daemon/src/windows/locations.rs` has a test-only `create`, `branch_folder` and
+  `free_destination` that drop a branch prefix and add `-1` suffixes, while `create_worktree` refuses a used path.
+  Read the production path (`parse_agent_address` with `lookup_matches`; `create_worktree`) before trusting a
+  unit test of these files.
+- A normal stop on macOS could record a signal permission error after the CLI had exited, from a group with only
+  exited members (#122 `c27abb6e0`).
+- An ended run whose relay was still closing postponed the idle exit (#122 `bca16c818`); idle time now counts from
+  the run's end (`framework/crates/daemon/src/lifecycle/mod.rs` `Work::EndedRunRelay`).
+- `facade status`, `facade resume` and `list_agents` skipped sleeping machines (#124 `da1c64815`, `4ed90d946`,
+  `f7cad00a9`).
+- Services woken over SSH on Windows ended with the SSH session (#124 `aa9cd5ad0`, `616f849dc`, `f9d225a45`).
+- A first independent Framework build could rank below an installed legacy build and be refused a takeover
+  (#123 `77bb607c2`).
+- `facade status` said `Ended (stopped by Facade)` after the product rename (#125 `fc178a9b9`, `6e4b1e88b`).
+- Sends, Attach, stops, renames and the lookups behind them could install or upgrade Facade Framework on the
+  agent's machine; since `6f5b121e8` only `machine add`, a start there and a resume onto it can.
+
+### Inconsistencies and open questions
+
+1. **A resume by a shared name picks the running agent.** `framework/crates/daemon/src/records.rs`
+   `OperationTarget::rejection` lets a running agent stay a Resume candidate, `lookup_matches` then keeps only the
+   running match (LIFE-8), and `framework/crates/daemon/src/operations.rs` `Daemon::resume` refuses it as "running
+   or already resuming". Effect: `facade resume worker` fails while an ended `worker` exists; the person must use
+   its address. Options: reject running agents for Resume in `rejection`; or prefer ended matches for Resume.
+2. **A name outside reach.** The module comment of `framework/crates/daemon/src/records.rs` says a name outside
+   reach names nothing; `lookup_matches` refuses it as `refused`, as `framework/tests/tests/yolo.rs`
+   `an_agent_whose_run_has_yolo_off_reaches_only_its_creation_tree` asserts. Effect: none for people; the comment
+   misleads. Options: fix the comment; or answer `not_found` for names.
+3. **Blank rename.** `framework/crates/facade/src/cli.rs` `validate` refuses an all-space name, while
+   `framework/crates/daemon/src/operations.rs` `Daemon::rename` gives the Facade Extension a default name. Effect:
+   the Shell cannot ask for a new default name. Options: pass blank names through; or keep the refusal and say so
+   in help.
+4. **Refusal wording.** A scope stop and a resume refuse a model with "only a person can change machine
+   connections" (`framework/crates/daemon/src/network_operations.rs` `require_person`, called by
+   `framework/crates/daemon/src/service.rs` `Daemon::stop_selection` and `framework/crates/daemon/src/resume.rs`
+   `Daemon::api_resume`). The MCP tools never send these calls, so only raw API clients see it. Options: a message
+   per operation.
+5. **"Facade" in error text.** `framework/crates/daemon/src/lifecycle/takeover.rs` `upgrading` ("a newer Facade is
+   taking over ... once Facade answers again") and `framework/crates/daemon/src/operations.rs` `Daemon::resume`
+   ("Facade is exiting", "so Facade cannot resume it") and `Daemon::start_in` ("Facade is exiting") use the old
+   name. Options: say Facade Framework, as #125 did elsewhere.
+6. **Data kept with no end.** `agents-*.json` result files (`framework/crates/daemon/src/mcp/result_files.rs`
+   `clean_results`) and `agent_removals` rows (`framework/crates/daemon/src/store/mod.rs` `Store::delete_listed`)
+   are never deleted. Effect: slow growth of small files and rows. Options: expire them with the 30-day window;
+   or keep, as each is small.
+7. **Exit time of a closed terminal.** `framework/crates/daemon/src/recovery.rs` `ended_or_running` dates a
+   `terminal_closed` exit when the next daemon notices it, which can be long after the CLI's end. Effect: the record
+   is kept 30 days from that later time. Options: keep; or date it from the last known activity.
+8. **No Shell removal.** Only the Facade Extension calls `agent.remove` (`extension/src/host/framework/agents.ts`);
+   the Shell has no command, so from the Shell an ended agent's record stays up to 30 days, listed by
+   `facade resume` when it has a session. Is that the intended product surface?
+9. **Rules without a test:** LIFE-8, LIFE-32, LIFE-35 and LIFE-47. Parts without a test: the session-in-use refusal
+   of LIFE-24 (`framework/crates/daemon/src/operations.rs` `Daemon::claim_session`), the restart delays of
+   LIFE-41, the keeper's prune schedule of LIFE-45, the remote half of LIFE-28 (the forwarded resume) and the end
+   notice after a removal of a running child (`Daemon::remove` stops with no caller, so the creator is told).
+10. **Not confirmed in code here:** how long `framework/startup/` keeps its attempts; `startup.md` owns it.
