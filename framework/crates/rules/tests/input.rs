@@ -15,7 +15,7 @@ use facade_base::model::{
 use facade_rules::{
     InputRule, PasteDisclosure, PasteDrawing, Pattern, ProbeVerdict, find, is_full_draft,
     is_own_draft, moved_input, read_box, read_box_for_screen, read_box_for_typing, read_draft,
-    read_input, restored, shows_paste_end, space_taken, verdict_of,
+    read_input, restored, shows_paste_end, shows_paste_placeholder, space_taken, verdict_of,
 };
 use facade_screen::{Screen, ScreenView, VisibleCell};
 use recorded::view_of;
@@ -64,10 +64,10 @@ fn reads_as_recorded(cli: &str) {
     );
     states.sort();
     states.dedup();
-    // Recorded unknown states include a visible Cursor caret, Codex pickers,
+    // Recorded unknown states include Grok Build starting its session, Codex pickers,
     // Muse's unsure drafts, OpenCode's cut input, and Pi's provisioning and cut dialogs.
     let shown: &[&str] = match cli {
-        "agent" | "codex" | "muse" | "opencode" | "pi" => {
+        "codex" | "grok" | "muse" | "opencode" | "pi" => {
             &["draft", "interaction", "unknown", "usable"]
         }
         _ => &["draft", "interaction", "usable"],
@@ -422,66 +422,6 @@ fn copilot_s_other_modes_keep_messages_out_of_its_editor() {
 }
 
 #[test]
-fn cursor_focus_out_keeps_the_empty_composer_usable() {
-    let input = &find("agent").unwrap().unwrap().input;
-    let mut screen = Screen::new(80, 24, 0);
-    let paint = |hint: &str| {
-        format!(
-            "\x1b[17;1H \x1b[48;5;255m{pad:78}\x1b[49m\r\n \
-             \x1b[48;5;255m \x1b[2m→ {hint}{pad:60}\x1b[0m\r\n \
-             \x1b[48;5;255m{pad:78}\x1b[49m\r\n\r\n  \
-             \x1b[2mComposer 2.5 · 5.5%\x1b[22m{pad:42}Run Everything\r\n  \
-             \x1b[2m/private/tmp/qa\x1b[22m\r\n",
-            pad = "",
-        )
-    };
-    screen.feed(b"\x1b[?25l");
-    screen.feed(paint("\x1b[7mA\x1b[27mdd a follow-up").as_bytes());
-    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
-    // Cursor redraws the same composer without the inverse caret, leaving the hardware cursor
-    // parked outside the box both before and after FocusOut.
-    screen.feed(paint("Add a follow-up").as_bytes());
-    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
-
-    // A person's draft can spell the hint exactly, but Cursor renders it with normal weight.
-    screen.feed(paint("\x1b[22mAdd a follow-up").as_bytes());
-    let draft = read_box(input, &screen.view());
-    assert_eq!(draft.info.state, InputState::Draft);
-    assert_eq!(draft.draft.as_deref(), Some("Add a follow-up"));
-    assert!(!draft.unsure);
-    assert!(draft.cursor_inferred);
-    assert_eq!(draft.draft_cursor, None);
-
-    screen.feed(paint("Add a follow-up").as_bytes());
-    screen.feed(
-        concat!(
-            "\x1b[10;1H  Cursor Agent\x1b[11;1H  Press any key to log in...",
-            "\x1b[23;1H"
-        )
-        .as_bytes(),
-    );
-    let auth = read_box(input, &screen.view());
-    assert_eq!(auth.info.state, InputState::Interaction);
-    assert_eq!(auth.wait_kind, Some(WaitKind::Auth));
-
-    screen.feed(
-        concat!(
-            "\x1b[10;1H\x1b[2K Available models        Max mode: OFF",
-            "\x1b[11;1H\x1b[2K Type to filter • Enter to select • Tab to edit\x1b[23;1H"
-        )
-        .as_bytes(),
-    );
-    assert_eq!(
-        read_input(input, &screen.view()).state,
-        InputState::Interaction
-    );
-
-    // Text and footer alone cannot replace Cursor's live compositor rectangle.
-    screen.feed(b"\x1b[10;1H\x1b[2K\x1b[11;1H\x1b[2K\x1b[17;1H\x1b[2K\x1b[23;1H");
-    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
-}
-
-#[test]
 fn copilot_reads_working_editor_footers_with_scaled_sizes_or_executing() {
     let input = &find("copilot").unwrap().unwrap().input;
     let border = "─".repeat(120);
@@ -595,85 +535,6 @@ fn devin_model_selection_uses_the_search_prompt_and_confirmation_footer() {
         read_input(input, &screen.view()).state,
         InputState::Interaction
     );
-}
-
-#[test]
-fn cursor_model_selection_takes_input_below_its_visible_prompt() {
-    let input = &find("agent").unwrap().unwrap().input;
-    let mut screen = facade_screen::Screen::new(120, 30, 0);
-    let prompt = "  → \x1b[7m \x1b[27;2mPlan, search, build anything\x1b[0m";
-    let panel = concat!(
-        " Available models                     Max mode: OFF\r\n\r\n Filter:\r\n\r\n",
-        "    Grok 4.7\r\n    Grok 4.6\r\n →  Composer 2.5             (Tab to modify)\r\n",
-        "    Grok 4.5\r\n\r\n",
-        " Type to filter • Enter to select • Tab to edit",
-    );
-    screen.feed(format!("\x1b[?25l{prompt}").as_bytes());
-    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
-    screen.feed(format!("\x1b[4;1H{panel}").as_bytes());
-    assert_eq!(
-        read_input(input, &screen.view()).state,
-        InputState::Interaction
-    );
-
-    screen.feed(format!("\x1b[2J\x1b[H{panel}\x1b[15;1H{prompt}").as_bytes());
-    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
-}
-
-#[test]
-fn cursor_model_selection_stays_open_while_its_filter_holds_text() {
-    // Cursor 2026.11.22 in Terminal windows. `modal`, recorded at 226d09af7: the screen as the
-    // model menu opened, then Cursor's own frames as a typed "/" and "e" filtered it to no matches
-    // and the window lost and regained focus; a message arrived between the "/" and "e" frames.
-    // `inline`: "/model" typed key by key, then Enter opens the menu under the prompt, a typed
-    // " g" filters it, and Esc closes it with the prompt's text left as a draft.
-    let input = &find("agent").unwrap().unwrap().input;
-    let frames: serde_json::Value =
-        serde_json::from_str(include_str!("input/agent-model-filter-2026.11.22.json")).unwrap();
-    let replay = |name: &str| {
-        let mut screen = Screen::new(80, 24, 0);
-        let frames = frames[name].as_array().unwrap();
-        frames
-            .iter()
-            .map(|frame| {
-                screen.feed(frame.as_str().unwrap().as_bytes());
-                read_input(input, &screen.view())
-            })
-            .collect::<Vec<_>>()
-    };
-    for (index, read) in replay("modal").iter().enumerate() {
-        assert_eq!(
-            read.state,
-            InputState::Interaction,
-            "modal frame {index}: {}",
-            read.evidence
-        );
-    }
-    let inline: Vec<_> = replay("inline").iter().map(|read| read.state).collect();
-    use InputState::{Draft, Interaction};
-    assert_eq!(
-        inline,
-        [
-            Draft,
-            Interaction,
-            Interaction,
-            Interaction,
-            Interaction,
-            Draft
-        ]
-    );
-}
-
-#[test]
-fn cursor_reads_the_dim_working_placeholder_but_keeps_a_draft() {
-    let input = &find("agent").unwrap().unwrap().input;
-    let mut screen = Screen::new(120, 30, 0);
-    let hint = "    ctrl+c to stop";
-    screen.feed(format!("  → \x1b[7mA\x1b[27;2mdd a follow-up{hint}\x1b[0m\x1b[?25l").as_bytes());
-    assert_eq!(read_input(input, &screen.view()).state, InputState::Usable);
-
-    screen.feed(format!("\r\x1b[2K  → \x1b[7mA\x1b[27mdd a follow-up{hint}").as_bytes());
-    assert_eq!(read_input(input, &screen.view()).state, InputState::Draft);
 }
 
 #[test]
@@ -1340,17 +1201,6 @@ fn copilot_reads_a_one_line_login_notice_above_wrapped_context() {
         read.info.evidence
     );
     assert_eq!(read.wait_kind, Some(WaitKind::Auth));
-}
-
-/// The live question reads as one, by its selected option and key help. Answered, it stays on the
-/// screen above a fresh input, which then reads by itself.
-#[test]
-fn cursor_screens_read_as_recorded() {
-    reads_as_recorded("agent");
-}
-
-fn cursor_screen(label: &str) -> ScreenView {
-    view_of(&screen_of("agent", &format!("cursor-2026.11.22/{label}")))
 }
 
 fn kiro_screen(label: &str) -> ScreenView {
@@ -2224,74 +2074,6 @@ fn a_unicode_paste_tail_is_counted_after_the_last_drawn_grapheme() {
             );
         }
     }
-}
-
-/// Where Cursor hides the terminal cursor, the one inverse cell of its input is the cursor: none
-/// there, or a second one, says nothing.
-#[test]
-fn only_one_drawn_cursor_in_cursor_s_input_reads_it() {
-    let rule = &find("agent").unwrap().unwrap().input;
-    let state = |view: &ScreenView| read_input(rule, view).state;
-    let empty = cursor_screen("empty");
-    assert_eq!(state(&empty), InputState::Usable);
-    let line = read_box(rule, &empty).line.unwrap();
-    assert_eq!(line.cursor, (4, 9), "probes compare the drawn cursor");
-
-    let mut two = empty.clone();
-    mark(&mut two, 9, 8..9, |cell| cell.inverse = true);
-    assert_eq!(state(&two), InputState::Unknown);
-
-    let mut elsewhere = empty.clone();
-    mark(&mut elsewhere, 9, 4..5, |cell| cell.inverse = false);
-    mark(&mut elsewhere, 4, 2..3, |cell| cell.inverse = true);
-    assert_eq!(state(&elsewhere), InputState::Unknown);
-
-    // Inverse text outside the input beside the drawn cursor changes nothing.
-    let mut beside = empty.clone();
-    mark(&mut beside, 4, 2..3, |cell| cell.inverse = true);
-    assert_eq!(state(&beside), InputState::Usable);
-
-    let mut written = empty;
-    mark(&mut written, 9, 5..32, |cell| cell.dim = false);
-    assert_ne!(
-        state(&written),
-        InputState::Usable,
-        "a draft of the hint's words"
-    );
-}
-
-/// Only an opted-in rule with a hidden terminal cursor uses the drawn cursor.
-#[test]
-fn a_drawn_cursor_requires_an_opted_in_rule_with_a_hidden_terminal_cursor() {
-    let cursor = &find("agent").unwrap().unwrap().input;
-    let mut visible = cursor_screen("empty");
-    visible.cursor_visible = true;
-    mark(&mut visible, 9, 4..5, |cell| {
-        cell.inverse = false;
-        cell.dim = true;
-    });
-    assert_eq!(read_input(cursor, &visible).state, InputState::Unknown);
-    visible.cursor = (4, 9);
-    assert_eq!(read_input(cursor, &visible).state, InputState::Usable);
-
-    let rule: InputRule = serde_json::from_value(serde_json::json!({
-        "mechanism": "prompt_row",
-        "prompt": "› ",
-        "placeholder": "^Type here$"
-    }))
-    .unwrap();
-    let mut other = cursor_screen("typed");
-    mark(&mut other, 9, 2..3, |cell| {
-        *cell = VisibleCell::new(
-            "›",
-            cell.column,
-            cell.bold,
-            cell.dim,
-            cell.inverse,
-            cell.colored,
-        );
-    });
-    assert_eq!(read_input(&rule, &other).state, InputState::Unknown);
 }
 
 #[test]
@@ -3259,4 +3041,284 @@ fn pi_reads_its_draft_after_joined_emoji() {
         });
         assert!(drafts > 0, "{log}");
     }
+}
+
+fn grok_screen(label: &str) -> ScreenView {
+    view_of(&screen_of("grok", &format!("grok-2.0.6/{label}")))
+}
+
+/// Grok Build 2.0.6 at 120x40 on macOS: its rounded input box empty, with a draft, a paste's
+/// placeholder or a scrolled long paste; while it starts its session, works, asks to trust the
+/// folder or to allow a tool, and with its model menu open over a draft.
+#[test]
+fn grok_screens_read_as_recorded() {
+    reads_as_recorded("grok");
+}
+
+/// The rounded box's sides are no part of the input: a draft reads without them, and a box with a
+/// side missing is no input box.
+#[test]
+fn grok_reads_its_input_between_the_sides_of_its_box() {
+    let rule = &find("grok").unwrap().unwrap().input;
+    let typed = read_box(rule, &grok_screen("typed-wrapped"));
+    assert_eq!(typed.info.state, InputState::Draft, "{typed:?}");
+    assert_eq!(
+        typed.draft.as_deref(),
+        Some(concat!(
+            "The quick brown fox jumps over the lazy dog while the typist checks how Grok Build ",
+            "wraps a long draft inside\nits rounded input box at width 120 and more words"
+        ))
+    );
+    assert_eq!(typed.info.hidden, None);
+    let empty = read_box(rule, &grok_screen("empty-after-erase"));
+    assert_eq!(empty.info.state, InputState::Usable, "{empty:?}");
+    assert_eq!(empty.line.as_ref().map(|line| line.cursor), Some((6, 35)));
+
+    for (label, side) in [("empty-after-erase", 2), ("typed-wrapped", 117)] {
+        let mut sideless = grok_screen(label);
+        mark(&mut sideless, 35, side..side + 1, |cell| {
+            *cell = VisibleCell::new(" ", cell.column, false, false, false, false);
+        });
+        assert_eq!(
+            read_input(rule, &sideless).state,
+            InputState::Unknown,
+            "{label} without its side at column {side}"
+        );
+    }
+}
+
+/// A paste taller than the box scrolls; the scrollbar's thumb in the box's right margin says the
+/// draft's start is out of sight, so only its end has to match the message.
+#[test]
+fn grok_reads_a_scrolled_paste_by_its_scrollbar() {
+    let rule = find("grok").unwrap().unwrap();
+    let text: String = (1..=667)
+        .map(|n| format!("c{n:04}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(4000)
+        .collect();
+    let view = grok_screen("pasted-4000-chars");
+    let read = read_box(&rule.input, &view);
+    assert_eq!(read.info.state, InputState::Draft, "{read:?}");
+    let hidden = read
+        .info
+        .hidden
+        .expect("the scrollbar shows rows out of sight");
+    assert!(hidden.above > 0 && hidden.below == 0, "{hidden:?}");
+    let draft = read.draft.as_deref().unwrap();
+    assert!(!draft.contains(['│', '█', '▃']), "{draft}");
+    assert!(is_own_draft(&rule.paste, draft, &text, read.draft_hidden()));
+    assert!(!is_own_draft(
+        &rule.paste,
+        draft,
+        &format!("{text} and more"),
+        read.draft_hidden()
+    ));
+
+    // Without its thumb the same rows are a whole draft, which is not the whole message.
+    let mut unscrolled = view.clone();
+    for row in 18..=35 {
+        mark(&mut unscrolled, row, 115..116, |cell| {
+            *cell = VisibleCell::new(" ", cell.column, false, false, false, false);
+        });
+    }
+    let read = read_box(&rule.input, &unscrolled);
+    assert_eq!(read.info.hidden, None);
+    assert!(!is_own_draft(
+        &rule.paste,
+        read.draft.as_deref().unwrap(),
+        &text,
+        read.draft_hidden()
+    ));
+}
+
+/// Grok Build 2.0.6 shows a paste of four lines or more as `[Pasted: N lines]`, not counting a
+/// final line break, and one of more than 10,000 bytes as `[Pasted: N KB]` in whole thousands.
+#[test]
+fn grok_paste_placeholders_count_lines_and_kilobytes() {
+    let rule = find("grok").unwrap().unwrap();
+    let placeholder = |draft: &str, text: &str| shows_paste_placeholder(&rule.paste, draft, text);
+    let five =
+        "Line one of a pasted message\nLine two of it\nLine three\nLine four\nLine five ends here";
+    let pasted = read_box(&rule.input, &grok_screen("pasted-5-lines"));
+    assert_eq!(pasted.draft.as_deref(), Some("[Pasted: 5 lines]"));
+    assert!(is_own_draft(&rule.paste, "[Pasted: 5 lines]", five, None));
+    assert!(placeholder("[Pasted: 4 lines]", "a\rb\rc\rd\r"));
+    assert!(placeholder("[Pasted: 4 lines]", "a\rb\r\rc"));
+    assert!(!placeholder("[Pasted: 5 lines]", "a\nb\nc\nd"));
+    assert!(placeholder("[Pasted: 10 KB]", &"n".repeat(10_200)));
+    assert!(placeholder("[Pasted: 11 KB]", &"p".repeat(11_800)));
+    assert!(placeholder("[Pasted: 12 KB]", &"é".repeat(6_000)));
+    assert!(!placeholder("[Pasted: 12 KB]", &"p".repeat(11_800)));
+    let kb = read_box(&rule.input, &grok_screen("pasted-10-kb"));
+    assert_eq!(kb.draft.as_deref(), Some("[Pasted: 10 KB]"), "{kb:?}");
+}
+
+/// The trust question and the approval cards wait for the person's permission; Grok Build's own
+/// input box is gone while they show.
+#[test]
+fn grok_trust_and_tool_approval_wait_for_permission() {
+    let rule = find("grok").unwrap().unwrap();
+    for label in ["trust", "mcp-approval", "mcp-approval-g2", "edit-approval"] {
+        let view = grok_screen(label);
+        let read = read_box(&rule.input, &view);
+        assert_eq!(
+            (read.info.state, read.wait_kind),
+            (InputState::Interaction, Some(WaitKind::Permission)),
+            "{label}: {}",
+            read.info.evidence
+        );
+    }
+    let card = grok_screen("edit-approval");
+    let mut without_footer = card.clone();
+    without_footer.rows[38].clear();
+    assert_eq!(
+        read_input(&rule.input, &without_footer).state,
+        InputState::Unknown
+    );
+    let trust = grok_screen("trust");
+    let mut without_choice = trust.clone();
+    without_choice.rows[21].clear();
+    assert_eq!(
+        read_input(&rule.input, &without_choice).state,
+        InputState::Unknown
+    );
+}
+
+/// `Starting session…` right above the box: the box takes no message until that row goes, though
+/// it is drawn and empty.
+#[test]
+fn grok_takes_no_message_while_it_starts_its_session() {
+    let rule = find("grok").unwrap().unwrap();
+    for label in ["starting", "starting-after-trust"] {
+        let read = read_input(&rule.input, &grok_screen(label));
+        assert_eq!(read.state, InputState::Unknown, "{label}");
+    }
+    let mut started = grok_screen("starting");
+    let spinner = (0..started.rows.len())
+        .find(|&row| {
+            started.rows[row]
+                .iter()
+                .map(|cell| cell.text())
+                .collect::<String>()
+                .contains("Starting session")
+        })
+        .unwrap();
+    started.rows[spinner].clear();
+    assert_eq!(read_input(&rule.input, &started).state, InputState::Usable);
+    assert_eq!(
+        read_input(&rule.input, &grok_screen("ready")).state,
+        InputState::Usable
+    );
+}
+
+/// The model menu opens over the box, which keeps the person's `/model` command: a draft, so no
+/// message goes in while it shows.
+#[test]
+fn grok_model_menu_holds_messages() {
+    let rule = find("grok").unwrap().unwrap();
+    for label in ["model-menu", "slash-model-typed", "model-menu-closed"] {
+        let read = read_box(&rule.input, &grok_screen(label));
+        assert_eq!(read.info.state, InputState::Draft, "{label}");
+        assert!(read.draft.unwrap().starts_with("/model"), "{label}");
+    }
+}
+
+/// A probe's space and Backspace in Grok Build's empty box, as recorded: the space moves the
+/// cursor on over nothing, so the row was no draft, and Backspace puts the box back.
+#[test]
+fn grok_probe_in_an_empty_box_reads_as_recorded() {
+    let rule = &find("grok").unwrap().unwrap().input;
+    let before = read_box(rule, &grok_screen("empty-after-erase"))
+        .line
+        .unwrap();
+    let space = read_box(rule, &grok_screen("space-in-empty"));
+    assert!(space_taken(&before, &space), "{space:?}");
+    let verdict = verdict_of(&before, &space);
+    assert_eq!(verdict, ProbeVerdict::Hint);
+    let back = read_box(rule, &grok_screen("backspace-in-empty"));
+    assert!(restored(verdict, &before, &back), "{back:?}");
+}
+
+/// A rule with `drawn_cursor` reads the one inverse cell of its input as the cursor while the
+/// terminal cursor is hidden: none there, or a second one, says nothing.
+#[test]
+fn only_one_drawn_cursor_in_a_prompt_row_reads_it() {
+    let rule = drawn_cursor_rule(true);
+    let state = |view: &ScreenView| read_input(&rule, view).state;
+    let empty = drawn_cursor_screen(true);
+    assert_eq!(state(&empty), InputState::Usable);
+    let line = read_box(&rule, &empty).line.unwrap();
+    assert_eq!(line.cursor, (4, 9), "probes compare the drawn cursor");
+
+    let mut two = empty.clone();
+    mark(&mut two, 9, 8..9, |cell| cell.inverse = true);
+    assert_eq!(state(&two), InputState::Unknown);
+
+    let mut elsewhere = empty.clone();
+    mark(&mut elsewhere, 9, 4..5, |cell| cell.inverse = false);
+    mark(&mut elsewhere, 4, 2..3, |cell| cell.inverse = true);
+    assert_eq!(state(&elsewhere), InputState::Unknown);
+
+    // Inverse text outside the input beside the drawn cursor changes nothing.
+    let mut beside = empty.clone();
+    mark(&mut beside, 4, 2..3, |cell| cell.inverse = true);
+    assert_eq!(state(&beside), InputState::Usable);
+
+    let mut written = empty;
+    mark(&mut written, 9, 5..32, |cell| cell.dim = false);
+    assert_ne!(
+        state(&written),
+        InputState::Usable,
+        "a draft of the hint's words"
+    );
+}
+
+/// Only an opted-in rule with a hidden terminal cursor uses the drawn cursor.
+#[test]
+fn a_drawn_cursor_requires_an_opted_in_rule_with_a_hidden_terminal_cursor() {
+    let rule = drawn_cursor_rule(true);
+    let mut visible = drawn_cursor_screen(true);
+    visible.cursor_visible = true;
+    mark(&mut visible, 9, 4..5, |cell| {
+        cell.inverse = false;
+        cell.dim = true;
+    });
+    assert_eq!(read_input(&rule, &visible).state, InputState::Unknown);
+    visible.cursor = (4, 9);
+    assert_eq!(read_input(&rule, &visible).state, InputState::Usable);
+
+    let other = drawn_cursor_rule(false);
+    assert_eq!(
+        read_input(&other, &drawn_cursor_screen(false)).state,
+        InputState::Unknown
+    );
+}
+
+/// A prompt-row rule with a placeholder, drawing its own cursor where `drawn` says so.
+fn drawn_cursor_rule(drawn: bool) -> InputRule {
+    serde_json::from_value(serde_json::json!({
+        "mechanism": "prompt_row",
+        "prompt": "→ ",
+        "placeholder": "^Plan, search, build anything$",
+        "drawn_cursor": drawn
+    }))
+    .unwrap()
+}
+
+/// An empty prompt row at row 10 with its dim placeholder, the first letter under the drawn
+/// cursor, the terminal cursor hidden at the screen's last row; or, not `empty`, a draft `abcd`
+/// under the prompt with the drawn cursor after it.
+fn drawn_cursor_screen(empty: bool) -> ScreenView {
+    let mut screen = Screen::new(80, 16, 0);
+    let input = match empty {
+        true => {
+            "\x1b[10;3H\x1b[2m→ \x1b[0m\x1b[7mP\x1b[0m\x1b[2mlan, search, build anything\x1b[0m"
+        }
+        false => "\x1b[10;3H\x1b[2m→\x1b[0m\x1b[11;5Habcd\x1b[7m \x1b[0m",
+    };
+    screen.feed(format!("\x1b[?25l\x1b[5;3HTip: a line above{input}\x1b[16;1H").as_bytes());
+    screen.view()
 }

@@ -3798,18 +3798,32 @@ mod tests {
         (actor, cli)
     }
 
+    /// Grok Build 2.0.6 at 120x40, as recorded: its rounded box with a side at each end of the
+    /// prompt row and the terminal's own cursor where the input ends. A submission settles once a
+    /// complete frame shows the box empty again, not on the working row drawn over the draft.
     #[tokio::test]
-    async fn cursor_delivery_confirms_the_drawn_composer_after_a_complete_frame() {
-        let home = crate::test_folder::TestFolder::new("cursor-drawn-input-receipt");
+    async fn grok_delivery_confirms_the_empty_box_after_a_complete_frame() {
+        let home = crate::test_folder::TestFolder::new("grok-box-input-receipt");
         let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_for(&home, &messages, "agent").await;
-        // The Cursor recording puts an inverse caret in the composer and parks the hidden
-        // terminal cursor below it. Replay the input row and the parked position.
-        let empty = "\x1b[?25l\x1b[10;1H\x1b[2K  \x1b[2m→ \x1b[22m\x1b[7mP\x1b[27m\x1b[2mlan, search, build anything\x1b[22m\x1b[15;1H";
-        read_output(&mut actor, &mut cli, synchronized(empty).as_bytes()).await;
+        let (mut actor, mut cli) = test_actor_sized(&home, &messages, "grok", 120, 40).await;
+        let rule = "─".repeat(114);
+        let lower = format!("  ╰{} Grok 4.7 ─╯", "─".repeat(103));
+        let row = |text: &str| {
+            format!(
+                "\x1b[36;1H\x1b[2K  │ ❯ {text}\x1b[36;118H│\x1b[36;{}H",
+                7 + text.len()
+            )
+        };
+        let empty = format!(
+            "\x1b[35;1H  ╭{rule}╮{}\x1b[37;1H{lower}\x1b[39;1H  Shift+Tab:mode  │  \
+             Ctrl+x:shortcuts{}",
+            row(""),
+            row("")
+        );
+        read_output(&mut actor, &mut cli, synchronized(&empty).as_bytes()).await;
         let read = actor.read_screen_input();
-        assert_eq!(read.info.state, InputState::Usable);
-        assert_eq!(read.line.unwrap().cursor, (4, 9));
+        assert_eq!(read.info.state, InputState::Usable, "{read:?}");
+        assert_eq!(read.line.unwrap().cursor, (6, 35));
 
         let settled = queue_a_message(
             &mut actor,
@@ -3818,25 +3832,20 @@ mod tests {
         );
         actor.type_next();
         issue_delivery(&mut actor).await;
-        let bracketed = facade_rules::find("agent")
-            .unwrap()
-            .unwrap()
-            .paste
-            .brackets_delivery();
-        expect_cli_input(
-            &mut cli,
-            if bracketed {
-                b"\x1b[200~a message \x1b[201~"
-            } else {
-                b"a message "
-            },
+        assert!(
+            facade_rules::find("grok")
+                .unwrap()
+                .unwrap()
+                .paste
+                .brackets_delivery()
         );
-        let draft = synchronized("\x1b[10;1H\x1b[2K  → a message \x1b[7m \x1b[27m\x1b[15;1H");
+        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+        let draft = synchronized(&row("a message"));
         read_output(&mut actor, &mut cli, draft.as_bytes()).await;
         assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
 
         tokio::time::pause();
-        tokio::time::advance(Duration::from_millis(251)).await;
+        tokio::time::advance(Duration::from_millis(81)).await;
         tokio::time::resume();
         actor.type_next();
         assert!(matches!(
@@ -3846,22 +3855,23 @@ mod tests {
         issue_delivery(&mut actor).await;
         expect_cli_input(&mut cli, b"\r");
 
-        read_output(&mut actor, &mut cli, b"\x1b[15;1H\x1b[2K").await;
+        let working = "\x1b[33;1H   ⠋ Waiting for response… 0.0s\x1b[33;111H0.0s [stop]\x1b[36;16H";
+        read_output(&mut actor, &mut cli, synchronized(working).as_bytes()).await;
         assert!(
             settled.borrow().is_none(),
-            "only the parked cursor's row changed"
+            "the box still shows the message"
         );
 
-        let first = format!("\x1b[?2026h{empty}");
+        let first = format!("\x1b[?2026h{}", row(""));
         read_output(&mut actor, &mut cli, first.as_bytes()).await;
         assert!(
             settled.borrow().is_none(),
-            "the empty composer frame is still open"
+            "the empty box's frame is still open"
         );
         read_output(&mut actor, &mut cli, b"\x1b[?2026l").await;
         assert!(
             was_delivered(&settled),
-            "the completed frame erased the draft at the drawn cursor"
+            "the completed frame shows the box empty"
         );
     }
 

@@ -19,7 +19,11 @@
 //! `FAKECLI_UNANNOUNCED_PASTE=1` accepts bracketed paste without reporting the mode, as seen by
 //! a daemon that lost that output in a crash.
 //! `FAKECLI_COMPOSER_GATE=<file>` lets keys through while keeping the composer hidden until the test
-//! creates the file. `FAKECLI_CURSOR_TRUST=1` shows Cursor's workspace question before its composer.
+//! creates the file. `FAKECLI_GROK_TRUST=1` shows Grok Build's folder trust question before its
+//! input, which `y` or Enter answers. Grok Build's look shows `Starting session…` over its box for
+//! `FAKECLI_GROK_START_MS` (500 by default) after its start and after that answer, and keeps what is
+//! typed then as a draft on Enter: Grok Build queues it, and a delivery the readers let through too
+//! early stays in sight.
 //! For the stress test, `--flood` writes a line every 10 milliseconds until the agent stops.
 //! For the Attach exit test, `--attach-exit` waits for the exact line `finish` and exits with 23.
 //!
@@ -108,7 +112,8 @@
 //! It fails its start when that configuration is not what the CLI reads. `FAKECLI_MCP_INITIALIZE=<file>`
 //! keeps the server's MCP initialize response. `FAKECLI_MCP_TAKEOVER=<folder>` records Devin's
 //! relay PID and catalog and roster replies. Its `read-roster` and `read-catalog` files release the
-//! corresponding requests on the same connection. `/mcp list` opens Cursor's MCP panel, which Escape closes.
+//! corresponding requests on the same connection. In Grok Build's look `/fake menu <tool>` draws its
+//! card asking to allow the tool.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -119,7 +124,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
 use facade_scenarios::{
-    Native, Reporter, mcp_command, option_value, save_cursor_session, save_kiro_session,
+    Native, Reporter, mcp_command, option_value, save_grok_session, save_kiro_session,
 };
 use unicode_width::UnicodeWidthChar;
 
@@ -312,8 +317,12 @@ struct FakeCli {
     cursor_hidden: bool,
     /// A test opens the composer by creating this file.
     composer_gate: Option<PathBuf>,
-    /// Cursor's workspace question, and whether the person has answered it.
-    cursor_trust: Option<bool>,
+    /// Grok Build's folder trust question shows until the person answers it.
+    grok_trust: bool,
+    /// Grok Build starts its session until then.
+    grok_starting: Option<Instant>,
+    /// How long Grok Build starts its session.
+    grok_start: Duration,
     /// When the panel starts the plugin's server: `FAKECLI_PANEL_DELAY_MS` after it opened.
     server_due: Option<Instant>,
     /// The configured server and when it starts, where `FAKECLI_MCP_DELAY_MS` delays it.
@@ -348,11 +357,11 @@ struct FakeCli {
 impl FakeCli {
     /// Selects session `id`, or none, shows it, and reports it through the session-start hook.
     fn select_session(&mut self, id: Option<&str>, source: &str) {
-        if self.native == Some(Native::Cursor)
+        if self.native == Some(Native::Grok)
             && source == "startup"
             && let (Some(id), Ok(user), Ok(cwd)) = (id, user_home(), std::env::current_dir())
         {
-            save_cursor_session(&user, id, &cwd, None, false);
+            save_grok_session(&user, id, &cwd, None, false);
         }
         self.transcript
             .push(format!("session {}", id.unwrap_or("none")));
@@ -377,7 +386,7 @@ impl FakeCli {
                         .collect();
                     save_kiro_session(&user, id, &cwd, "", option_value(&arguments, "--agent"));
                 }
-                Native::Cursor => save_cursor_session(&user, id, &cwd, None, true),
+                Native::Grok => save_grok_session(&user, id, &cwd, None, true),
                 _ => {}
             }
         }
@@ -494,11 +503,6 @@ impl FakeCli {
             return;
         }
         self.queries.extend(console_title_back());
-        // Cursor's panel of MCP servers, which takes no turn.
-        if self.native == Some(Native::Cursor) && text.trim() == "/mcp list" {
-            self.panel = true;
-            return;
-        }
         let mut lines = text.lines();
         let first = lines.next().unwrap_or_default();
         self.transcript.push(format!("> {first}"));
@@ -707,6 +711,13 @@ impl FakeCli {
 
     /// Reports idle once it is ready and once each turn ends. Returns whether it reported.
     fn tick(&mut self) -> bool {
+        if self
+            .grok_starting
+            .is_some_and(|until| until <= Instant::now())
+        {
+            self.grok_starting = None;
+            return true;
+        }
         if self.kiro_space_at.is_some_and(|at| at <= Instant::now()) {
             self.kiro_space_at = None;
             self.push_text(" ");
@@ -763,11 +774,9 @@ impl FakeCli {
         frame.push_str("\x1b[H\x1b[J");
         if self.panel {
             self.panel_drawn_ready = self.server_ready();
-            let server = match (self.native, self.panel_drawn_ready) {
-                (Some(_), true) => "❯ Facade Framework (plugin) - enabled",
-                (Some(_), false) => "❯ Facade Framework (plugin) - connecting",
-                (None, true) => ">  ✓ facade_facade  Tools: list_agents",
-                (None, false) => ">  ⋯ facade_facade",
+            let server = match self.panel_drawn_ready {
+                true => ">  ✓ facade_facade  Tools: list_agents",
+                false => ">  ⋯ facade_facade",
             };
             frame.push_str(&format!(
                 "MCP Servers\r\n\r\n{server}\r\n\r\nesc Exit\x1b[3;1H"
@@ -789,16 +798,15 @@ impl FakeCli {
             let _ = out.flush();
             return;
         }
-        if let Some(answered) = self.cursor_trust {
-            draw_cursor_trust(&mut frame, cols, answered);
-            if !answered {
-                if self.sync {
-                    frame.push_str("\x1b[?2026l");
-                }
-                let _ = out.write_all(frame.as_bytes());
-                let _ = out.flush();
-                return;
+        if self.grok_trust {
+            draw_grok_trust(&mut frame, cols);
+            self.cursor_hidden = true;
+            if self.sync {
+                frame.push_str("\x1b[?2026l");
             }
+            let _ = out.write_all(frame.as_bytes());
+            let _ = out.flush();
+            return;
         }
         frame.push_str(&format!(
             "\x1b[1m{}\x1b[0m \x1b[2m(Facade Framework test CLI)\x1b[0m\r\n",
@@ -824,19 +832,35 @@ impl FakeCli {
             } else {
                 ("❯ 1. Yes", "  2. No", "  Enter to select")
             };
-            for (at, line) in [
-                truncate_chars(question, cols).as_str(),
-                selected,
-                other,
-                hint,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                frame.push_str(&format!(
-                    "\x1b[{};1H{line}",
-                    input_row.saturating_sub(1) + at
-                ));
+            let lines = match self.native {
+                // Grok Build 2.0.6's card asking to allow a tool, its footer on the screen's last
+                // row but one.
+                Some(Native::Grok) => vec![
+                    "  ┃".to_string(),
+                    format!("  ┃  ›  Allow {question}?"),
+                    format!("  ┃  │ {question}"),
+                    "  ┃".to_string(),
+                    format!("  ┃  2 (○) Always allow: {question}"),
+                    "  ┃  3 (●) Yes".to_string(),
+                    "  ┃  4 (○) No, reject (type to add feedback)".to_string(),
+                    "  ┃".to_string(),
+                    String::new(),
+                    "  2/4:select  │  Tab:next option  │  Ctrl+c:cancel  │  Esc:scrollback"
+                        .to_string(),
+                ],
+                _ => vec![
+                    truncate_chars(question, cols),
+                    selected.to_string(),
+                    other.to_string(),
+                    hint.to_string(),
+                ],
+            };
+            let top = match self.native {
+                Some(Native::Grok) => rows.saturating_sub(lines.len()),
+                _ => input_row.saturating_sub(1),
+            };
+            for (at, line) in lines.iter().enumerate() {
+                frame.push_str(&format!("\x1b[{};1H{line}", top + at));
             }
             frame.push_str("\x1b[?25l");
             self.cursor_hidden = true;
@@ -851,8 +875,8 @@ impl FakeCli {
             frame.push_str("\x1b[?25h");
         }
         if let Some(native) = self.native {
-            if native == Native::Cursor {
-                self.draw_cursor_input(&mut frame, cols, rows);
+            if native == Native::Grok {
+                self.draw_grok_input(&mut frame, cols, rows);
             } else if self.omp_band {
                 self.draw_omp_band(&mut frame, cols, rows);
             } else {
@@ -947,48 +971,58 @@ impl FakeCli {
         }
     }
 
-    /// Cursor 2026.11.22 draws an inverse caret and parks the hidden terminal cursor below its
-    /// footer. Its blank composer and an ordinary draft use the recorded prompt and margins.
-    fn draw_cursor_input(&self, frame: &mut String, cols: usize, rows: usize) {
+    /// Grok Build 2.0.6's rounded box: a side at each end of every row, the prompt on the first, a
+    /// model label in the lower border and the footer under it, `Starting session…` over it while it
+    /// starts. Of a draft taller than the box it shows the last rows, the scrollbar's thumb beside
+    /// all but the first. The terminal's own cursor stands where the draft ends.
+    fn draw_grok_input(&self, frame: &mut String, cols: usize, rows: usize) {
+        let width = cols.saturating_sub(12).max(1);
         let draft = self.displayed_draft();
-        let footer = if draft.is_empty() {
-            let first = rows.saturating_sub(5).max(1);
+        let lines: Vec<String> = draft
+            .split('\n')
+            .flat_map(|line| wrapped(line, width))
+            .collect();
+        let most = rows.saturating_sub(12).max(1);
+        let shown = &lines[lines.len().saturating_sub(most)..];
+        let scrolled = shown.len() < lines.len();
+        let lower = rows.saturating_sub(2);
+        let upper = lower.saturating_sub(shown.len() + 1).max(1);
+        if let Some(until) = self.grok_starting {
+            let left = until.saturating_duration_since(Instant::now());
+            let spent = self.grok_start.saturating_sub(left).as_secs_f32();
             frame.push_str(&format!(
-                "\x1b[{first};1H  \x1b[2m→ \x1b[22m\x1b[7mP\x1b[27m\x1b[2mlan, search, build anything\x1b[22m"
-            ));
-            first + 3
-        } else {
-            let starts_below_prompt = !draft.starts_with('/')
-                && !draft.starts_with("[Pasted text #")
-                && !draft.contains('\n');
-            let lines: Vec<_> = draft
-                .split('\n')
-                .flat_map(|line| wrapped(line, cols.saturating_sub(5)))
-                .collect();
-            let gap = usize::from(starts_below_prompt);
-            let first = rows.saturating_sub(4 + gap + lines.len()).max(1);
-            frame.push_str(&format!("\x1b[{first};1H\x1b[K  → "));
-            let mut row = first + gap;
-            for (index, line) in lines.iter().enumerate() {
-                let style = if line.starts_with("[Pasted text #") {
-                    "2;36"
-                } else {
-                    "0"
-                };
-                frame.push_str(&format!("\x1b[{row};5H\x1b[{style}m{line}\x1b[0m"));
-                if index + 1 == lines.len() {
-                    frame.push_str("\x1b[7m \x1b[27m");
-                }
-                row += 1;
-            }
-            row + 2
-        };
-        if footer + 2 <= rows {
-            frame.push_str(&format!(
-                "\x1b[{footer};1H\x1b[2m  Auto\r\n  xxxxxxxxxxxx\x1b[22m\r\n"
+                "\x1b[{};1H   ⠋ Starting session… {spent:.1}s",
+                upper.saturating_sub(2).max(1)
             ));
         }
-        frame.push_str("\x1b[?25l");
+        let rule = |count: usize| "─".repeat(count);
+        frame.push_str(&format!(
+            "\x1b[{upper};1H  ╭{}╮",
+            rule(cols.saturating_sub(6))
+        ));
+        for (at, line) in shown.iter().enumerate() {
+            let row = upper + 1 + at;
+            let before = if at == 0 { "❯ " } else { "  " };
+            frame.push_str(&format!("\x1b[{row};1H  │ {before}{line}"));
+            if scrolled && at > 0 {
+                frame.push_str(&format!("\x1b[{row};{}H█", cols.saturating_sub(4)));
+            }
+            frame.push_str(&format!("\x1b[{row};{}H│", cols.saturating_sub(2)));
+        }
+        frame.push_str(&format!(
+            "\x1b[{lower};1H  ╰{} Grok 4.7 ─╯",
+            rule(cols.saturating_sub(17))
+        ));
+        frame.push_str(&format!(
+            "\x1b[{};1H  Shift+Tab:mode  │  Ctrl+x:shortcuts",
+            lower + 2
+        ));
+        let last = shown.last().map(String::as_str).unwrap_or_default();
+        let column = 7 + last
+            .chars()
+            .map(|ch| ch.width().unwrap_or(0))
+            .sum::<usize>();
+        frame.push_str(&format!("\x1b[{};{column}H", upper + shown.len()));
     }
 
     /// Draws the input of the CLI it stands in for over a status row, and leaves the terminal's own
@@ -1053,39 +1087,26 @@ impl FakeCli {
     }
 }
 
-/// Sanitized Cursor 2026.11.22 trust frame. After the answer, the box stays above the composer.
-fn draw_cursor_trust(frame: &mut String, cols: usize, answered: bool) {
-    let width = cols.saturating_sub(6);
-    let (option, help) = if answered {
-        ("  [a] Trust this workspace", "⏳ Trusting workspace...")
-    } else {
+/// Grok Build 2.0.6's question whether the person trusts the folder, centered, with its logo left
+/// out.
+fn draw_grok_trust(frame: &mut String, cols: usize) {
+    let folder = std::env::current_dir().unwrap_or_default();
+    let folder = folder.display().to_string();
+    for (row, line) in [
+        (15, "Do you trust the contents of this directory?"),
+        (16, folder.as_str()),
         (
-            "▶ [a] Trust this workspace",
-            "Use arrow keys to navigate, Enter to select, or press the key shown",
-        )
-    };
-    let border = "─".repeat(width);
-    frame.push_str(&format!("\x1b[2;1H  ╭{border}╮\r\n"));
-    for row in [
-        "",
-        "  ⚠ Workspace Trust Required",
-        "",
-        "  Cursor Agent can execute code and access files in this directory.",
-        "",
-        "  Do you trust the contents of this directory?",
-        "",
-        "    xxxxxxxxxxxx",
-        "",
-        "",
-        &format!("  {option}"),
-        "    [q] Quit",
-        "",
-        &format!("  {help}"),
-        "",
+            18,
+            "Grok Build may run or modify contents in this directory,",
+        ),
+        (19, "posing security risks."),
+        (21, "Yes, proceed                 y"),
+        (22, "No, quit                     n"),
     ] {
-        frame.push_str(&format!("  │{row:width$}│\r\n"));
+        let column = cols.saturating_sub(line.chars().count()) / 2 + 1;
+        frame.push_str(&format!("\x1b[{row};{column}H{line}"));
     }
-    frame.push_str(&format!("  ╰{border}╯\r\n\x1b[?25l"));
+    frame.push_str("\x1b[?25l");
 }
 
 /// Reports session `id` as the CLI it stands in for does, and waits for what it runs. A hook gets
@@ -1565,19 +1586,12 @@ fn configured_server(
 ) -> anyhow::Result<Option<Command>> {
     if let Some(native) = native {
         // The server the run's own configuration names, and no other.
-        let devin_config = std::env::var_os(if cfg!(windows) {
-            "APPDATA"
-        } else {
-            "XDG_CONFIG_HOME"
-        })
-        .map(PathBuf::from);
         return native
             .mcp_settings(
                 arguments,
                 &isolated_home()?,
                 &user_home()?,
                 &std::env::current_dir()?,
-                devin_config.as_deref(),
             )?
             .map(|config| command_from_config(&config))
             .transpose();
@@ -1884,9 +1898,10 @@ fn run() -> anyhow::Result<()> {
         menu: None,
         cursor_hidden: false,
         composer_gate: std::env::var_os("FAKECLI_COMPOSER_GATE").map(PathBuf::from),
-        cursor_trust: (native == Some(Native::Cursor)
-            && std::env::var_os("FAKECLI_CURSOR_TRUST").is_some())
-        .then_some(false),
+        grok_trust: native == Some(Native::Grok)
+            && std::env::var_os("FAKECLI_GROK_TRUST").is_some(),
+        grok_starting: None,
+        grok_start: milliseconds("FAKECLI_GROK_START_MS").unwrap_or(Duration::from_millis(500)),
         server_due: None,
         delayed_server,
         server_answered,
@@ -1939,7 +1954,17 @@ fn run() -> anyhow::Result<()> {
             })
             .flatten()
     });
-    match (resumed, std::env::var("FAKECLI_SESSION").ok()) {
+    if native == Some(Native::Grok) && !app.grok_trust {
+        app.grok_starting = Some(Instant::now() + app.grok_start);
+    }
+    // Grok Build starts a new session with the ID `-s` gives it.
+    let named = (native == Some(Native::Grok))
+        .then(|| option_value(&arguments, "-s").map(str::to_string))
+        .flatten();
+    match (
+        resumed,
+        named.or_else(|| std::env::var("FAKECLI_SESSION").ok()),
+    ) {
         (Some(id), _) => app.select_session(Some(&id), "resume"),
         (None, Some(id)) => app.select_session(Some(&id), "startup"),
         (None, None) => {}
@@ -2081,9 +2106,13 @@ fn run() -> anyhow::Result<()> {
                 break;
             }
             match pending[i] {
-                b'a' | b'\r' if app.cursor_trust == Some(false) => {
-                    app.cursor_trust = Some(true);
+                b'y' | b'\r' if app.grok_trust => {
+                    app.grok_trust = false;
+                    app.grok_starting = Some(Instant::now() + app.grok_start);
+                    dirty = true;
                 }
+                // Grok Build queues what is sent while it starts its session.
+                b'\r' | b'\n' if app.grok_starting.is_some() => {}
                 b'\r' | b'\n' | 0x1b
                     if app.menu.is_some()
                         && !(pending[i] == 0x1b

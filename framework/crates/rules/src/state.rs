@@ -65,22 +65,6 @@ fn composer_state(
         return None;
     }
     let reading = crate::read_box(input, view);
-    if let (Some(hint), Some(line)) = (&status.working_hint, &reading.line) {
-        let tail = line
-            .cells
-            .iter()
-            .rev()
-            .take_while(|cell| cell.dim || cell.text.trim().is_empty())
-            .collect::<Vec<_>>();
-        let text: String = tail
-            .into_iter()
-            .rev()
-            .map(|cell| cell.text.as_str())
-            .collect();
-        if text.ends_with(hint) {
-            return Some(ScreenState::Working);
-        }
-    }
     let page = Page::of(view);
     let composer = reading.line.as_ref().map(|line| {
         view.continues
@@ -373,20 +357,6 @@ mod tests {
 
     fn state_of(cli: &str, view: &ScreenView) -> Option<ScreenState> {
         read_state(find(cli).unwrap().unwrap(), view)
-    }
-
-    #[test]
-    fn cursor_reads_the_dim_work_hint_and_leaves_identical_draft_text_alone() {
-        let estimate = |input| state_of("agent", &view(80, 20, input));
-        assert_eq!(
-            estimate("→ \x1b[2mPlan, search, build anything\x1b[0m\r\x1b[2C"),
-            Some(ScreenState::Idle)
-        );
-        assert_eq!(
-            estimate("→ \x1b[2mAdd a follow-up                   ctrl+c to stop\x1b[0m\r\x1b[2C"),
-            Some(ScreenState::Working)
-        );
-        assert_eq!(estimate("→ ctrl+c to stop"), Some(ScreenState::Idle));
     }
 
     #[test]

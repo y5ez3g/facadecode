@@ -3,8 +3,8 @@
 mod claude;
 mod codex;
 mod copilot;
-mod cursor;
 mod devin;
+mod grok;
 mod indexes;
 mod kiro;
 mod muse;
@@ -188,9 +188,7 @@ fn read_sessions(
         "devin" => return devin::list(scope, environment),
         "copilot" => copilot_config_dir(rule, folder, environment, args)
             .map(|root| copilot::list(&root, scope)),
-        "agent" => {
-            cursor::config_root(folder, home, environment).map(|root| cursor::list(&root, scope))
-        }
+        "grok" => grok::home_root(folder, home, environment).map(|root| grok::list(&root, scope)),
         "kiro-cli" => crate::config_dirs::kiro_config_root(home, environment)
             .map(|root| kiro::list(&root, scope)),
         "qoder" => crate::config_dirs::qoder_config_dir(rule, folder, environment, args)

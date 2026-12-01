@@ -533,7 +533,7 @@ mod tests {
             )
             .is_some()
         );
-        files.fill(None, contents, Vec::new());
+        files.fill(None, contents);
         files.create().unwrap();
     }
 }

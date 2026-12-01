@@ -794,7 +794,7 @@ fn muse_uses_a_temporary_effort_for_the_requested_or_saved_model() {
             .iter()
             .any(|word| word.starts_with("--model"))
     );
-    assert!(default.env.is_empty() && default.config_links.is_empty());
+    assert!(default.env.is_empty());
     assert_eq!(std::fs::read_to_string(&prefs).unwrap(), saved);
 
     let legacy = launch(
@@ -1002,7 +1002,7 @@ fn muse_code_gives_the_run_its_own_server_when_user_settings_point_elsewhere() {
         note.contains("another Facade installation") && note.contains("settings.json")
     }));
     assert!(!run.launch_notes.join("\n").contains(RUN_TOKEN));
-    assert!(run.env.is_empty() && run.config_links.is_empty());
+    assert!(run.env.is_empty());
     assert_eq!(std::fs::read_to_string(settings).unwrap(), original);
     let occupied = launch(
         "muse",
@@ -1805,7 +1805,7 @@ fn devin_prefers_the_run_relay_to_a_command_only_cursor_entry() {
             ("APPDATA", user_config.to_str().unwrap()),
         ],
     );
-    let setting = "devin-config/devin/config.json";
+    let setting = "devin-settings.json";
     let content = |name| {
         let (_, text) = launch.files.iter().find(|(file, _)| file == name).unwrap();
         serde_json::from_str::<Value>(text).unwrap()
@@ -1816,13 +1816,15 @@ fn devin_prefers_the_run_relay_to_a_command_only_cursor_entry() {
         json!({"claude": false, "cursor": false})
     );
     assert_eq!(content(setting)["theme_mode"], "dark");
-    let mcp = content("devin-config/devin/mcp_config.json");
-    assert_eq!(
-        mcp["mcpServers"]["facade"],
-        json!({
-            "command": "/opt/facade-mcp", "args": [RUN_CREDENTIAL_ARG, RUN_TOKEN],
-            "env": {"FACADE_HOME": "/home/.facade"},
-        })
+    // The run's server is the entry the Devin runs in the folder share, holding no identity.
+    let entry = launch.project_entry.as_ref().unwrap();
+    assert_eq!(entry.file, Path::new(".devin/mcp_config.local.json"));
+    let added = entry.add(Path::new("f"), None).unwrap().unwrap();
+    assert!(added.contains("/opt/facade-mcp") && !added.contains(RUN_TOKEN));
+    assert!(
+        launch
+            .env
+            .contains(&("FACADE_RUN_TOKEN".into(), RUN_TOKEN.into()))
     );
     assert_eq!(launch.tools, Tools::Injected);
     assert_eq!(launch.tools_config, None);
@@ -1883,7 +1885,7 @@ fn devin_skips_a_conflicting_import_with_other_servers_and_reports_the_source() 
         let (_, settings) = result
             .files
             .iter()
-            .find(|(path, _)| path == "devin-config/devin/config.json")
+            .find(|(path, _)| path == "devin-settings.json")
             .unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(settings).unwrap()["read_config_from"],
@@ -2126,12 +2128,6 @@ fn qoder_keeps_the_project_mcp_path_for_an_unverified_connection() {
 #[test]
 fn every_builtin_describes_the_launch_it_composes() {
     let cases = [
-        (
-            "agent",
-            "--plugin-dir",
-            "sessionStart",
-            "cursor-plugin/.mcp.json",
-        ),
         ("agy", "--settings", "title command", "settings.json"),
         ("claude", "--mcp-config", "SessionStart", "mcp.json"),
         ("codex", "--no-daemon", "SessionStart", ""),
@@ -2141,12 +2137,8 @@ fn every_builtin_describes_the_launch_it_composes() {
             "SessionStart",
             "copilot-mcp.json",
         ),
-        (
-            "devin",
-            "--config",
-            "SessionStart",
-            "devin-config/devin/mcp_config.json",
-        ),
+        ("devin", "--config", "SessionStart", "devin-settings.json"),
+        ("grok", "--rules", "an ID Facade picked", ""),
         ("kiro-cli", "--agent", "SessionStart", ""),
         ("muse", "-c", "PermissionRequest", INSTRUCTIONS_FILE),
         ("omp", "--config", "session_switch", "omp-settings.yaml"),

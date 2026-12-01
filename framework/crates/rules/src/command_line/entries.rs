@@ -5,8 +5,8 @@
 //! `type` or, with type `custom`, as a bare program in a terminal with nothing from Facade Framework.
 //!
 //! Entries never borrow from each other: a CLI added with type `codex` ignores the `codex` entry.
-//! A mistake therefore disables only the entry it is in. It is reported by setting path, never
-//! by the value written there, with its place in the settings file.
+//! A mistake therefore disables only the entry it is in. It is reported by setting path and the
+//! value received there, as settings problems show it, with its place in the settings file.
 
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
@@ -630,7 +630,7 @@ impl Entry {
                         "{} must be an object of type, icon, program, args, env, model, effort and \
                      enabled; received {}",
                         reader.setting,
-                        other.kind()
+                        other.shown()
                     ),
                 ),
             }
@@ -816,7 +816,7 @@ impl Reader<'_> {
                     Some(other.at),
                     format!(
                         "enabled must be true or false; received {}",
-                        other.json.kind()
+                        other.json.shown_choice()
                     ),
                 );
             }
@@ -867,7 +867,7 @@ impl Reader<'_> {
             Some(written.at),
             format!(
                 "type must be one of {allowed}; received {}",
-                written.json.kind()
+                written.json.shown_choice()
             ),
         );
         None
@@ -884,7 +884,7 @@ impl Reader<'_> {
                 format!("{key} contains a NUL character, which it cannot hold")
             }
             Json::String(text) => return Some(text.clone()),
-            other => format!("{key} must be a string; received {}", other.kind()),
+            other => format!("{key} must be a string; received {}", other.shown()),
         };
         self.say_at(Some(written.at), problem);
         None
@@ -900,7 +900,7 @@ impl Reader<'_> {
                 Some(written.at),
                 format!(
                     "args must be an array of strings; received {}",
-                    written.json.kind()
+                    written.json.shown()
                 ),
             );
             return Vec::new();
@@ -916,7 +916,7 @@ impl Reader<'_> {
                 other => {
                     self.say_at(Some(item.at), format!(
                         "args[{index}] must be a string; received {}",
-                        other.kind()
+                        other.shown()
                     ));
                 }
             }
@@ -949,7 +949,7 @@ impl Reader<'_> {
                 Some(written.at),
                 format!(
                     "env must be an object of variable names to strings or null; received {}",
-                    written.json.kind()
+                    written.json.shown()
                 ),
             );
             return Vec::new();
@@ -977,7 +977,7 @@ impl Reader<'_> {
                 )),
                 other => self.say_at(Some(variable.value.at), format!(
                     "env.{name} must be a string or null; received {}",
-                    other.kind()
+                    other.shown()
                 )),
             }
         }
@@ -1021,7 +1021,7 @@ impl Reader<'_> {
             Some(written.at),
             format!(
                 "icon must be one of {allowed}; received {}",
-                written.json.kind()
+                written.json.shown_choice()
             ),
         );
         None
@@ -1164,22 +1164,22 @@ mod tests {
 
     #[test]
     fn a_configured_entry_can_keep_its_type_when_a_new_rule_takes_its_name() {
-        let config = r#"{"agent":{"type":"custom","program":"my-cursor","args":["--keep"]},
+        let config = r#"{"grok":{"type":"custom","program":"my-grok","args":["--keep"]},
                         "Kiro":{"type":"claude","program":"my-kiro"},
-                        "my-cursor-native":{"type":"agent"}}"#;
-        let cursor = entry("agent", config);
-        assert_eq!(cursor.kind.map(|kind| kind.id()), Some("custom"));
-        assert_eq!(cursor.program.as_deref(), Some("my-cursor"));
-        assert_eq!(cursor.args, ["--keep"]);
-        assert!(cursor.problems.is_empty());
+                        "my-grok-native":{"type":"grok"}}"#;
+        let grok = entry("grok", config);
+        assert_eq!(grok.kind.map(|kind| kind.id()), Some("custom"));
+        assert_eq!(grok.program.as_deref(), Some("my-grok"));
+        assert_eq!(grok.args, ["--keep"]);
+        assert!(grok.problems.is_empty());
 
         let kiro = entry("Kiro", config);
         assert_eq!(kiro.kind.map(|kind| kind.id()), Some("claude"));
         assert_eq!(kiro.program.as_deref(), Some("my-kiro"));
         assert!(kiro.problems.is_empty());
 
-        let native = entry("my-cursor-native", config);
-        assert_eq!(native.kind.map(|kind| kind.id()), Some("agent"));
+        let native = entry("my-grok-native", config);
+        assert_eq!(native.kind.map(|kind| kind.id()), Some("grok"));
         assert!(native.problems.is_empty());
     }
 
@@ -1187,8 +1187,8 @@ mod tests {
     fn selection_respects_named_entries_and_the_built_in_enabled_setting() {
         let configured = entries(
             r#"{"clis": {
-                "agent": {"type": "custom", "command": "local-agent"},
-                "cursor-agent": {"type": "agent", "program": "cursor-agent"},
+                "grok": {"type": "custom", "command": "local-grok"},
+                "grok-build": {"type": "grok", "program": "grok-build"},
                 "kiro-cli": {"type": "custom", "program": "local-kiro"},
                 "qodercli": {"type": "qoder", "program": "qodercli"}
             }}"#,
@@ -1196,8 +1196,8 @@ mod tests {
         let folder = Path::new(".");
         let env = BTreeMap::new();
         for (name, program) in [
-            ("agent", "local-agent"),
-            ("cursor-agent", "cursor-agent"),
+            ("grok", "local-grok"),
+            ("grok-build", "grok-build"),
             ("kiro-cli", "local-kiro"),
             ("qodercli", "qodercli"),
         ] {
@@ -1205,10 +1205,10 @@ mod tests {
             assert_eq!(exact.name, name);
             assert_eq!(exact.program.as_deref(), Some(program));
         }
-        let without_override = entries(r#"{"clis":{"agent":{"enabled":false}}}"#);
-        let disabled = select(&without_override, "agent", folder, &env).unwrap_err();
+        let without_override = entries(r#"{"clis":{"grok":{"enabled":false}}}"#);
+        let disabled = select(&without_override, "grok", folder, &env).unwrap_err();
         assert_eq!(disabled.data.reason, Reason::Unavailable);
-        assert_eq!(disabled.data.entry.as_deref(), Some("agent"));
+        assert_eq!(disabled.data.entry.as_deref(), Some("grok"));
     }
 
     #[test]
@@ -1217,7 +1217,7 @@ mod tests {
         let executable = |name| folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         let env = BTreeMap::from([("PATH".into(), folder.to_str().unwrap().into())]);
         let defaults = entries("{}");
-        for name in ["agent", "kiro-cli", "qoder"] {
+        for name in ["grok", "kiro-cli", "qoder"] {
             let path = executable(name);
             std::fs::write(&path, []).unwrap();
             #[cfg(unix)]
@@ -1230,19 +1230,18 @@ mod tests {
             assert_eq!(selected.resolve_program(&folder, &env).unwrap(), path);
         }
 
-        for (name, old_program) in [("agent", "cursor-agent"), ("qoder", "qodercli")] {
-            let old_path = executable(old_program);
-            std::fs::rename(executable(name), &old_path).unwrap();
-            let selected = select(&defaults, name, &folder, &env).unwrap();
-            let missing_program = selected.resolve_program(&folder, &env).unwrap_err();
-            assert_eq!(missing_program.data.reason, Reason::NotFound);
+        let (name, old_program) = ("qoder", "qodercli");
+        let old_path = executable(old_program);
+        std::fs::rename(executable(name), &old_path).unwrap();
+        let selected = select(&defaults, name, &folder, &env).unwrap();
+        let missing_program = selected.resolve_program(&folder, &env).unwrap_err();
+        assert_eq!(missing_program.data.reason, Reason::NotFound);
 
-            let configured = entries(&format!(
-                r#"{{"clis":{{"{name}":{{"program":"{old_program}"}}}}}}"#
-            ));
-            let selected = select(&configured, name, &folder, &env).unwrap();
-            assert_eq!(selected.resolve_program(&folder, &env).unwrap(), old_path);
-        }
+        let configured = entries(&format!(
+            r#"{{"clis":{{"{name}":{{"program":"{old_program}"}}}}}}"#
+        ));
+        let selected = select(&configured, name, &folder, &env).unwrap();
+        assert_eq!(selected.resolve_program(&folder, &env).unwrap(), old_path);
         for name in ["cursor", "cursor-agent", "kiro", "qodercli"] {
             let missing_name = select(&defaults, name, &folder, &env).unwrap_err();
             assert_eq!(missing_name.data.reason, Reason::NotFound, "{name}");
@@ -1399,7 +1398,7 @@ mod tests {
                 ("opencode", "clis.opencode", "opencode", true, true),
                 ("pi", "clis.pi", "pi", false, true),
                 ("devin", "clis.devin", "devin", true, true),
-                ("agent", "clis.agent", "agent", true, true),
+                ("grok", "clis.grok", "grok", true, true),
                 ("kiro-cli", "clis.kiro-cli", "kiro-cli", true, true),
                 ("qoder", "clis.qoder", "qoder", true, true),
                 ("omp", "clis.omp", "omp", true, true),
@@ -1559,7 +1558,7 @@ mod tests {
 
     /// An entry's type: a built-in's is its own, which type may repeat but not change; an added one
     /// names a built-in or custom, and custom needs a command. A wrong type is said by the types it
-    /// can be, never by what it holds.
+    /// can be and the value it holds.
     #[test]
     fn an_entry_s_type_is_its_built_in_s_or_one_it_names() {
         let read = entries(
@@ -1570,7 +1569,7 @@ mod tests {
             .filter(|entry| !entry.problems.is_empty())
             .map(|entry| (entry.name.as_str(), &entry.problems[..]))
             .collect();
-        let types = "claude, codex, agy, muse, opencode, pi, devin, agent, kiro-cli, qoder, omp, copilot, custom";
+        let types = "claude, codex, agy, muse, opencode, pi, devin, grok, kiro-cli, qoder, omp, copilot, custom";
         assert_eq!(
             said,
             [
@@ -1592,14 +1591,14 @@ mod tests {
                     "b",
                     &[at(
                         92,
-                        &format!("clis.b.type must be one of {types}; received string")
+                        &format!(r#"clis.b.type must be one of {types}; received "sk-live-1""#)
                     )][..]
                 ),
                 (
                     "c",
                     &[at(
                         120,
-                        &format!("clis.c.type must be one of {types}; received number")
+                        &format!("clis.c.type must be one of {types}; received 7")
                     )][..]
                 ),
                 (
@@ -1616,12 +1615,12 @@ mod tests {
             let invalid = select(&configured, "old", Path::new("."), &BTreeMap::new()).unwrap_err();
             assert_eq!(invalid.data.reason, Reason::InvalidSettings);
             assert!(invalid.message.ends_with(&format!(
-                "clis.old.type must be one of {types}; received string"
+                r#"clis.old.type must be one of {types}; received "{old_type}""#
             )));
         }
     }
 
-    /// A value of the wrong kind is said by its setting path and its JSON type, in the order read,
+    /// A value of the wrong kind is said by its setting path and the value received, in the order read,
     /// and nothing of it is used or replaced by a default.
     #[test]
     fn a_value_of_the_wrong_kind_is_said_by_its_place_and_kind_in_the_order_read() {
@@ -1638,15 +1637,12 @@ mod tests {
                  env, model, effort, enabled"
                 ),
                 at(43, "clis.pi.command is empty; set it, or leave it out"),
-                at(65, "clis.pi.args[1] must be a string; received number"),
+                at(65, "clis.pi.args[1] must be a string; received 2"),
                 at(
                     68,
                     "clis.pi.args[2] contains a NUL character, which is not permitted in arguments"
                 ),
-                at(
-                    110,
-                    "clis.pi.env.BAD must be a string or null; received number"
-                ),
+                at(110, "clis.pi.env.BAD must be a string or null; received 1"),
                 at(
                     113,
                     "clis.pi.env contains invalid environment variable name \"\""
@@ -1660,11 +1656,11 @@ mod tests {
                     "clis.pi.env.NUL contains a NUL character, which is not permitted in \
                  environment variables"
                 ),
-                at(172, "clis.pi.model must be a string; received number"),
+                at(172, "clis.pi.model must be a string; received 7"),
                 at(185, "clis.pi.effort is empty; set it, or leave it out"),
                 at(
                     200,
-                    "clis.pi.enabled must be true or false; received string"
+                    r#"clis.pi.enabled must be true or false; received "yes""#
                 ),
             ]
         );
@@ -1685,7 +1681,7 @@ mod tests {
             [at(
                 20,
                 "clis.codex must be an object of type, icon, program, args, env, model, effort and \
-                 enabled; received array"
+                 enabled; received an array"
             )]
         );
         assert_eq!(
@@ -1693,7 +1689,7 @@ mod tests {
             [
                 at(
                     29,
-                    "clis.codex.args must be an array of strings; received string"
+                    "clis.codex.args must be an array of strings; received a string"
                 ),
                 at(
                     48,
@@ -1707,9 +1703,32 @@ mod tests {
             [at(
                 28,
                 "clis.codex.env must be an object of variable names to strings or null; \
-                 received array"
+                 received an array"
             )]
         );
+    }
+
+    /// A string written where a free-form setting takes another kind of value can be a key or a
+    /// token, and a problem reaches models through `start_agent`: it never shows there. Only a
+    /// setting whose values are a fixed list, such as `type`, shows the string it received.
+    #[test]
+    fn a_problem_never_shows_a_string_of_a_free_form_setting() {
+        let secret = "sk-live-0123456789";
+        for (cli, entry) in [
+            ("codex", format!(r#"{{"args": "--api-key {secret}"}}"#)),
+            ("codex", format!(r#"{{"env": "OPENAI_API_KEY={secret}"}}"#)),
+            (
+                "pi",
+                format!(r#"{{"args": [1], "env": {{"A": 2}}, "model": "{secret}"}}"#),
+            ),
+        ] {
+            let problems = problems(cli, &entry).concat();
+            assert!(!problems.is_empty(), "{entry}");
+            assert!(!problems.contains(secret), "{problems}");
+        }
+        assert!(problems("codex", r#"{"args": "--search"}"#)[0].ends_with("received a string"));
+        let typed = problems("mine", r#"{"type": "cursor"}"#).concat();
+        assert!(typed.ends_with(r#"received "cursor""#), "{typed}");
     }
 
     /// Model and effort are taken by the built-ins that take them; OpenCode sets both in its own
@@ -1764,7 +1783,7 @@ mod tests {
         let clis = r#"{"codex": {"icon": "facade-sky"}, "claude": {"icon": "claude"}, "pi": {"icon": "facade-cyan"}, "muse": {"icon": 7}, "mine": {"type": "custom", "command": "mine", "icon": "codex"}, "other": {"type": "codex"}, "tool": {"type": "custom", "command": "tool"}}"#;
         let icons = [
             &[
-                "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli",
+                "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli",
                 "qoder", "omp", "copilot",
             ][..],
             &ROBOTS,
@@ -1788,14 +1807,14 @@ mod tests {
                     "muse".into(),
                     vec![at(
                         122,
-                        &format!("clis.muse.icon must be one of {icons}; received number")
+                        &format!("clis.muse.icon must be one of {icons}; received 7")
                     )]
                 ),
                 (
                     "pi".into(),
                     vec![at(
                         89,
-                        &format!("clis.pi.icon must be one of {icons}; received string")
+                        &format!(r#"clis.pi.icon must be one of {icons}; received "facade-cyan""#)
                     )]
                 ),
                 ("codex".into(), vec![]),
@@ -1829,7 +1848,7 @@ mod tests {
         assert_eq!(invalid.data.entry.as_deref(), Some("codex"));
         assert_eq!(
             invalid.message,
-            format!("{FILE}:2:47: clis.codex.args[0] must be a string; received number")
+            format!("{FILE}:2:47: clis.codex.args[0] must be a string; received 42")
         );
         assert_eq!(select(&read, "mine", folder, &env).unwrap().name, "mine");
         let clis = r#"{"tool": {"type": "custom", "command": "tool", "args": ["run", "--yolo", "--", "x", ""]}, "mine": {"type": "codex", "args": ["--yolo"]}}"#;
@@ -1929,8 +1948,8 @@ mod tests {
             ]
         );
         assert_eq!(codex.choice_refusal(Some("m"), Some("low"), true), None);
-        let agent = entry("agent", r#"{"agent":{"model":"cursor-model"}}"#);
-        assert_eq!(agent.choices(None, None, &[]), ["--model", "cursor-model"]);
+        let grok = entry("grok", r#"{"grok":{"model":"grok-model"}}"#);
+        assert_eq!(grok.choices(None, None, &[]), ["--model", "grok-model"]);
         let kiro = entry(
             "kiro-cli",
             r#"{"kiro-cli":{"model":"kiro-model","effort":"high"}}"#,

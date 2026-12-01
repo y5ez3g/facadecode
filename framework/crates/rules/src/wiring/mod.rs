@@ -15,8 +15,8 @@
 mod config_files;
 mod conflicts;
 mod copilot;
-mod cursor;
 mod devin;
+mod grok;
 pub mod hook;
 pub mod integration;
 mod muse;
@@ -25,6 +25,7 @@ pub use muse::MuseEffort;
 mod kiro;
 mod omp;
 mod plugin;
+mod project_entry;
 mod qoder;
 mod run_tools;
 pub(crate) use run_tools::is_wiring_env_value;
@@ -39,19 +40,20 @@ use serde_json::Value;
 
 use crate::{ManagedServer, RUN_CREDENTIAL_ARG, Rule};
 
-pub use devin::ProjectEntry;
 pub use plugin::{
     AGY_PLUGIN_ROOT, PLUGIN_FOLDER, PLUGIN_MEMBERS, isolate_agy_plugin, plugin_files,
     uses_folder_plugin,
 };
+pub use project_entry::{EntryFormat, ProjectEntry};
 pub use session_report::SessionReport;
 pub(crate) use session_report::{Hooked, install_hook};
 
 /// The `facade` server of `program` that the runs of `cli` in a folder share in a project MCP
-/// file: Devin's on Windows. None for any other.
+/// file: Devin's on Windows and Grok Build's. None for any other.
 pub fn project_entry(cli: &str, program: &str) -> Option<ProjectEntry> {
     match cli {
-        "devin" => devin::project_entry(facade_base::system::SYSTEM, program),
+        "devin" => Some(devin::project_entry(program)),
+        "grok" => Some(grok::project_entry(program)),
         _ => None,
     }
 }
@@ -124,6 +126,9 @@ pub(crate) struct Wiring {
     pub(crate) unattended: bool,
     pub(crate) args: Vec<String>,
     pub(crate) env: Vec<(String, String)>,
+    /// Variables set for the run alone, which a child launch gets back as they were, as the
+    /// switches that keep Grok Build from importing a `facade` server of another CLI's.
+    pub(crate) launch_env: BTreeMap<String, String>,
     pub(crate) tools_config: Option<PathBuf>,
     /// A configuration warning shown with the run's launch notes.
     pub(crate) launch_notes: Vec<String>,
@@ -132,8 +137,6 @@ pub(crate) struct Wiring {
     pub(crate) mcp_server: Option<String>,
     /// Files in the run's folder: each name and its text.
     pub(crate) files: Vec<(String, String)>,
-    /// A relative alias and the existing user configuration entry it points to.
-    pub(crate) config_links: Vec<(PathBuf, PathBuf)>,
     /// The CLI settings the run supplies as an overlay or a run-scoped replacement.
     pub(crate) settings: Option<Value>,
     /// Its options take every value up to the next option, as Claude Code's `--mcp-config` and
@@ -253,7 +256,10 @@ pub(crate) fn wire_managed(
             devin::tools(server, &entry, credential, environment)?,
             uses_credential,
         ),
-        "agent" => (cursor::tools(server, &entry), uses_credential),
+        "grok" => (
+            grok::tools(server, credential, environment)?,
+            uses_credential,
+        ),
         "kiro-cli" => {
             let name = profile.ok_or("Kiro's managed profile could not be selected")?;
             (kiro::tools(name, server, &entry), uses_credential)
@@ -339,7 +345,6 @@ pub(crate) fn report_session(
             let command = session.hook("devin", []);
             wiring.hooks.push(("SessionStart".into(), command));
         }
-        "agent" => cursor::report(wiring, session, server.map(|server| &server.server)),
         "copilot" => copilot::report(wiring, session),
         _ => return false,
     }
@@ -416,11 +421,17 @@ pub fn restore_config_environment(env: &mut BTreeMap<String, String>) {
     devin::restore_config_home(env);
 }
 
+/// Whether wiring can set this exact variable and value for a run alone ([`Wiring::launch_env`]),
+/// which a child launch then gets back as it was.
+pub(crate) fn is_launch_switch(name: &str, value: &str) -> bool {
+    value == "0" && [grok::CLAUDE_IMPORT, grok::CURSOR_IMPORT].contains(&name)
+}
+
 /// Whether Facade Framework can have `cli` report its session.
 pub(crate) fn reports_sessions(cli: &str) -> bool {
     [
-        "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli", "qoder",
-        "omp", "copilot", "fake",
+        "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "kiro-cli", "qoder", "omp",
+        "copilot", "fake",
     ]
     .contains(&cli)
 }
