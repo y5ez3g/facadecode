@@ -411,7 +411,7 @@ pub fn dedicated_login_args(
 
 /// Whether saved login arguments log in with Facade Framework's own key alone, as
 /// [`dedicated_login_args`] saves them: a refused login then means the other machine no longer
-/// authorizes that key.
+/// accepts that key, or that the key file is gone here.
 pub fn uses_dedicated_key(saved: &[String]) -> bool {
     saved.len() > DEDICATED_KEY_OPTIONS.len()
         && saved

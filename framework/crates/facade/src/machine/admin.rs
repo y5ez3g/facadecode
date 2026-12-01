@@ -1092,8 +1092,10 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
         let mut admin =
             match AdminClient::open(&ssh_target, ssh::SshMode::Saved, ssh::SshAdminMode::Remove) {
                 Ok(admin) => admin,
-                // SEC-37: a machine that refuses the key this one logs in with alone has already
-                // revoked it, as its own remove of this machine does; nothing is left there.
+                // SEC-37: a machine that refuses the key this one logs in with alone no longer
+                // accepts it. Its own remove of this machine revokes it, but so does a line removed
+                // by hand, and a key file gone here refuses alike, so its side cannot be checked;
+                // this machine's side is still removed.
                 Err(error)
                     if ssh::uses_dedicated_key(&ssh_target.ssh_args)
                         && matches!(error.downcast_ref(), Some(LoginChallenge::Credentials)) =>
@@ -1140,9 +1142,14 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
     let mut route_unconfirmed = None;
     let mut authorization_unconfirmed = None;
     match remote {
-        Ok(None) => println_or_end!(
-            "{remote_name} no longer accepts this machine's Facade Framework SSH key, so nothing is left to remove there."
-        ),
+        Ok(None) => {
+            println_or_end!(
+                "{remote_name} no longer accepts this machine's Facade Framework SSH key, so its side could not be checked."
+            );
+            if !failed {
+                println_or_end!("This machine's side was removed.");
+            }
+        }
         Ok(Some((route, authorization))) => {
             match route {
                 RouteOutcome::Removed => println_or_end!(

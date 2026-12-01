@@ -3343,8 +3343,8 @@ mod authorization {
 
     /// SEC-36, SEC-37: a remove through the daemon alone, as Facade Extension or any protocol
     /// client sends it, revokes the removed machine's key here. A `remove --bidirectional` from the
-    /// other end afterwards still succeeds: the machine that already refuses its key has nothing
-    /// left to remove, and its own end is cleaned without logging in again.
+    /// other end afterwards still succeeds: it says that the machine refusing its key could not be
+    /// checked, and cleans its own end without logging in again.
     #[test]
     fn a_remove_at_the_daemon_boundary_revokes_the_removed_machine_s_key() {
         let local = TestHome::new("no-return-laptop");
@@ -3376,7 +3376,8 @@ mod authorization {
         assert_eq!(
             stdout(&removed),
             "Removed the saved connection to devbox.\ndevbox no longer accepts this machine's \
-             Facade Framework SSH key, so nothing is left to remove there.\n"
+             Facade Framework SSH key, so its side could not be checked.\nThis machine's side was \
+             removed.\n"
         );
         assert!(!stderr(&removed).contains("error:"), "{}", stderr(&removed));
         assert_eq!(

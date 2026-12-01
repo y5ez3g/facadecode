@@ -101,8 +101,9 @@ flowchart LR
     connection. It leaves this machine's key on the other machine. Where the daemon cannot write the file, the Shell
     tries again and says what to do.
 37. **SEC-37** `machine remove --bidirectional` also has the other machine's daemon remove its return connection and
-    revoke this machine's key there. It confirms that machine's ID first and reports each side. A machine that already
-    refuses this machine's key, because it removed this machine itself, needs nothing more, and the remove succeeds.
+    revoke this machine's key there. It confirms that machine's ID first and reports each side. When the other machine
+    refuses this machine's own key, as after it removed this machine itself, the Shell says its side could not be
+    checked, removes this machine's side and succeeds.
 38. **SEC-38** Revocation and rollback remove only Facade's own marked lines, never the person's.
 39. **SEC-39** A connected machine can act for any caller from itself or from machines it routes to. The daemon
     checks only the route.
@@ -164,7 +165,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 | `machine add --bidirectional X` | as above. If X cannot log in here with its own credentials, appends X's key `# facade:<X name>:<X ID>` | as above. Saves a return connection to `<account>@<source address>` on the default SSH port, and may trust this machine's host keys for that address | both "Installed ..." lines, "Saved return connection ...". A failed return exits 1 |
 | `machine connect X` | nothing written | nothing written | trust note on the first connection |
 | `machine remove X` | the daemon removes the saved connection and the lines marked with X's ID, also for a removal from Facade Extension or for an X with no saved connection here. No SSH | nothing: this machine's key stays | "Removed the saved connection to X." or "No saved connection to X." |
-| `machine remove --bidirectional X` | as above | X's daemon removes its return connection and the lines marked with this machine's ID | each side's outcome; exit 1 if either is unconfirmed. If X already refuses this machine's key: "X no longer accepts this machine's Facade Framework SSH key, so nothing is left to remove there." and exit 0 |
+| `machine remove --bidirectional X` | as above | X's daemon removes its return connection and the lines marked with this machine's ID | each side's outcome; exit 1 if either is unconfirmed. If X refuses this machine's own key: "X no longer accepts this machine's Facade Framework SSH key, so its side could not be checked." and, once this side is clean, "This machine's side was removed.", exit 0 |
 
 ### Scenarios
 
@@ -226,6 +227,9 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 - On Windows, run files get no access list of their own. They inherit the Facade home's.
 - A default `machine remove` does not touch the other machine. No `remove` deletes known_hosts records that a return
   connection added.
+- A start that reaches a machine still running Facade Framework 0.0.1 through another machine does not upgrade it
+  first (SEC-40), so that machine gives the child its own YOLO setting alone. A start over a direct connection upgrades
+  it first, and SEC-9 then applies.
 
 ## Reference
 
@@ -269,7 +273,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 | SEC-34 | WHEN `--bidirectional` follows a confirmed forward, THE other machine MUST dial `<account>@<source address>` on the default SSH port with its own credentials first, else send its key for this machine to append and prove; IF the return fails, THEN THE Shell MUST roll back the key it appended, THE SSH helper MUST roll back the host trust it added, and THE Shell MUST keep the forward connection and exit 1. | `framework/crates/facade/src/machine/admin.rs` `link`, `enroll_return`, `prepare_return`, `ReturnAttempt::try_batch`, `ReturnAttempt::save`; `framework/crates/base/src/platform/ssh/keys.rs` `trust_host_keys` | `framework/tests/tests/machines.rs` `authorization::bidirectional_add_proves_each_key_then_removes_only_the_paired_authorizations`, `authorization::failed_return_proof_rolls_back_just_the_return_and_leaves_the_forward_saved` | implemented |
 | SEC-35 | WHEN a connection is saved for the first time or a foreground connection meets a new machine, THE Shell MUST print the trust note; WHEN an add is one-way, THE Shell MUST print the one-way note with the `machine connect` command; WHEN a key is installed, THE Shell MUST say which account it lets log in where. | `framework/crates/facade/src/machine.rs` `print_trust`, `one_way_note`, `print_logout_cleanup`; `framework/crates/facade/src/machine/admin.rs` `Receipt::print`, `AuthorizationScope::target`; `framework/crates/daemon/src/machine_service.rs` `Daemon::keep_ssh` | `framework/tests/tests/machines.rs` `a_one_way_add_says_how_to_keep_a_connection_open` | implemented |
 | SEC-36 | WHEN `machine.remove` names a machine known here, THE daemon MUST remove any saved connection to it and revoke this account's authorized_keys lines marked with its ID, also when no connection was saved (answering then without a transport), MUST log a revocation it cannot write, and MUST refuse a machine never seen here; WHEN the Shell removes without `--bidirectional`, THE Shell MUST NOT use SSH, MUST revoke again itself, and WHERE writing needs elevation, MUST print a cleanup note and exit 0. | `framework/crates/daemon/src/machine_service.rs` `Daemon::remove_machine`, `Daemon::revoke_ssh_authorization`; `framework/crates/facade/src/machine/roster.rs` `remove`; `framework/crates/facade/src/machine.rs` `revoke_key`, `print_removed` | `framework/tests/tests/machines.rs` `authorization::a_remove_at_the_daemon_boundary_revokes_the_removed_machine_s_key`, `authorization::removing_a_machine_without_a_saved_connection_revokes_its_key`, `authorization::failed_return_proof_rolls_back_just_the_return_and_leaves_the_forward_saved` | implemented |
-| SEC-37 | WHEN `machine remove --bidirectional` runs, THE Shell MUST log in over the saved connection, confirm the remote machine ID, have the SSH helper ask its own daemon to remove the return connection and revoke this machine's lines (the helper revoking again itself), then clean up locally, and MUST exit 1 if either side is unconfirmed; IF the saved connection logs in with Facade Framework's own key alone and the other machine refuses that login, THEN THE Shell MUST report that nothing is left to remove there, clean up locally and exit 0. | `framework/crates/facade/src/machine/admin.rs` `remove`, `remove_here`, `remove_exactly`, `AdminClient::confirm`; `framework/crates/base/src/platform/ssh.rs` `uses_dedicated_key` | `framework/tests/tests/machines.rs` `authorization::bidirectional_add_proves_each_key_then_removes_only_the_paired_authorizations`, `authorization::a_remove_at_the_daemon_boundary_revokes_the_removed_machine_s_key`, `authorization::bidirectional_remove_confirms_peer_identity_before_revoking_remote_authorization` | implemented |
+| SEC-37 | WHEN `machine remove --bidirectional` runs, THE Shell MUST log in over the saved connection, confirm the remote machine ID, have the SSH helper ask its own daemon to remove the return connection and revoke this machine's lines (the helper revoking again itself), then clean up locally, and MUST exit 1 if either side is unconfirmed; IF the saved connection logs in with Facade Framework's own key alone and the other machine refuses that login, THEN THE Shell MUST report that the other machine's side could not be checked, clean up locally and exit 0. | `framework/crates/facade/src/machine/admin.rs` `remove`, `remove_here`, `remove_exactly`, `AdminClient::confirm`; `framework/crates/base/src/platform/ssh.rs` `uses_dedicated_key` | `framework/tests/tests/machines.rs` `authorization::bidirectional_add_proves_each_key_then_removes_only_the_paired_authorizations`, `authorization::a_remove_at_the_daemon_boundary_revokes_the_removed_machine_s_key`, `authorization::bidirectional_remove_confirms_peer_identity_before_revoking_remote_authorization` | implemented |
 | SEC-38 | WHEN revoking a peer, THE SSH code MUST remove only lines `ssh-ed25519 <key> # facade:<name>:<that ID>` in canonical form, and WHEN rolling back, only the lines that attempt appended. | `framework/crates/base/src/platform/ssh/authorization.rs` `AuthorizationFile::revoke_peer`, `belongs_to`; `framework/crates/base/src/platform/ssh/files.rs` `AppendedLines::remove` | `framework/tests/tests/machines.rs` `authorization::bidirectional_add_proves_each_key_then_removes_only_the_paired_authorizations` | implemented |
 | SEC-39 | WHEN a forwarded call arrives, THE daemon MUST accept it only if the caller's machine is the authenticated peer or one the peer routes to, the route starts here, and its hops are UUIDv4 IDs with no repeat and no return to the origin; THE daemon MUST then serve it as that caller. | `framework/crates/daemon/src/network/mod.rs` `Network::receive` | none | implemented |
 | SEC-40 | THE daemon MUST treat as reachable the machines in its live table (direct sessions and advertised path vectors) and those with a remembered route, MUST open saved hops along a route on demand, and MUST install or upgrade only over a direct connection for `machine add`, a start or a resume onto that machine. | `framework/crates/daemon/src/network/routes.rs` `through`; `framework/crates/daemon/src/network/wake.rs` `RouteAttempt::passing_through`, `Network::remember_route`; `framework/crates/daemon/src/machine_service.rs` `Daemon::ensure_machine_route`, `Daemon::ensure_route_to_run` | `framework/tests/tests/machines.rs` `a_start_through_another_machine_installs_nothing_behind_it`, `ensure_route_reopens_the_intermediates_saved_hop`, `a_query_that_names_a_machine_installs_nothing` | implemented |
@@ -312,7 +316,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 - **authorized_keys:** `framework/crates/base/src/platform/ssh/`, `framework/crates/facade/src/machine/` and
   `framework/crates/daemon/src/machine_service.rs` `Daemon::remove_machine`.
   Run the `authorization` module of `framework/tests/tests/machines.rs`, which is Unix only, and check Windows by
-  hand (open question 10).
+  hand (open question 11).
 - **Safety notes:** `framework/crates/facade/src/machine.rs` and `framework/crates/facade/src/machine/admin.rs`.
   Update the tests that quote them (SEC-35) and "Machines" in `docs/PRODUCT.md`.
 
@@ -376,7 +380,13 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
    machine can open a shell here with that key. Restricting it is a separate change: a forced command would have to
    allow installs, upgrades, login probes, `machine serve`, `ssh-admin` and the Windows bootstrap, and existing lines
    would need migrating. Options: keep it; or restrict the line with a command gate.
-10. **Rules with no test:** SEC-13 (machine list without SSH details), SEC-14 (socket folder and pipe access list),
+10. **A removal through the daemon alone cannot revoke on Windows Administrators accounts (known issue).**
+    `framework/crates/daemon/src/machine_service.rs` `Daemon::revoke_ssh_authorization` runs in the daemon, which is
+    usually not elevated, so it cannot write `administrators_authorized_keys`. A remove from Facade Extension or another
+    protocol client then only logs it, and the removed machine keeps its key there. The Shell's remove tries again and
+    prints the elevation note. Options: report the outcome in `machine.remove`'s result for the client to show; keep
+    it.
+11. **Rules with no test:** SEC-13 (machine list without SSH details), SEC-14 (socket folder and pipe access list),
     SEC-15 (the relay's same-user check), SEC-17 (an unreadable relay process), SEC-20 (restoring a digest after a
     restart), SEC-23 (redaction), SEC-33 and the Windows elevation path of SEC-36 (`administrators_authorized_keys`;
     scenario tests run SSH on Unix only, so a real Windows device checks it) and SEC-39 (checks on forwarded
