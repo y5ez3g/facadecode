@@ -16,7 +16,8 @@ use facade_base::api_v1::daemon::{
     QueryStatus, SendResult, SendWait, SessionMatch,
 };
 use facade_base::api_v1::daemon_client::Cut;
-use facade_base::model::machine::ExecutionOutcome;
+use facade_base::model::error::ProgramNotOnPath;
+use facade_base::model::machine::{ExecutionOutcome, Unreached};
 use facade_base::model::message::{DeliveredVia, DeliveryFailure, DeliveryStatus};
 use facade_base::model::terminal::display_line;
 use serde::de::DeserializeOwned;
@@ -255,32 +256,33 @@ pub(crate) fn machine_query_unanswered(machine: &MachineQuery) -> bool {
 }
 
 pub(crate) fn machine_query_failed(machine: &MachineQuery) -> Problem {
-    connection_failed(&machine.name, &machine_query_detail(machine))
+    connection_failed(&machine.name, &machine_query_detail(machine), None)
 }
 
-fn connection_failed(machine: &str, detail: &str) -> Problem {
-    // The service names the machine and the cause itself. Where no connection is saved, add
-    // what can be run; through another machine, the usual check applies.
-    if detail.starts_with("Could not reach ") {
-        if !detail.contains("this machine has no saved connection to it") {
-            return Problem::OperationWithFollowUp {
-                message: single_line(detail),
-                follow_up: CHECK_MACHINES,
-            };
+fn connection_failed(machine: &str, detail: &str, unreached: Option<Unreached>) -> Problem {
+    // Where the service says why it could not reach the machine, its words name the machine and
+    // the cause. Where no connection is saved, add what can be run; through another machine, the
+    // usual check applies.
+    match unreached {
+        Some(Unreached::SavedHop) => Problem::OperationWithFollowUp {
+            message: single_line(detail),
+            follow_up: CHECK_MACHINES,
+        },
+        Some(Unreached::NoSavedConnection) => {
+            let machine = single_line(machine);
+            Problem::Operation(format!(
+                "{}\nOn {machine}, run 'facade machine connect' to this machine, or save a connection to {machine} here with 'facade machine add'.",
+                single_line(detail)
+            ))
         }
-        let machine = single_line(machine);
-        return Problem::Operation(format!(
-            "{}\nOn {machine}, run 'facade machine connect' to this machine, or save a connection to {machine} here with 'facade machine add'.",
-            single_line(detail)
-        ));
-    }
-    Problem::OperationWithFollowUp {
-        message: format!(
-            "Could not connect to machine {}: {}",
-            quoted(machine),
-            single_line(detail)
-        ),
-        follow_up: CHECK_MACHINES,
+        None => Problem::OperationWithFollowUp {
+            message: format!(
+                "Could not connect to machine {}: {}",
+                quoted(machine),
+                single_line(detail)
+            ),
+            follow_up: CHECK_MACHINES,
+        },
     }
 }
 
@@ -340,6 +342,7 @@ fn machine_failure(command: &str, selector: &str, error: &ErrorBody) -> Option<P
             follow_up: FIND_MACHINE,
         }),
         "unavailable" | "ssh_interaction_required" => {
+            let unreached = detail::<Unreached>(error, "unreached");
             let machines = detail::<Vec<MachineQuery>>(error, "machines").unwrap_or_default();
             if let Some(machine) = machines.first() {
                 let detail = machine
@@ -347,7 +350,7 @@ fn machine_failure(command: &str, selector: &str, error: &ErrorBody) -> Option<P
                     .as_deref()
                     .or(machine.ssh_error.as_deref())
                     .unwrap_or(&diagnostic);
-                return Some(connection_failed(&machine.name, detail));
+                return Some(connection_failed(&machine.name, detail, unreached));
             }
             if detail(error, "execution") != Some(ExecutionOutcome::NotExecuted)
                 || !detail::<Vec<MachineIdentity>>(error, "unanswered")
@@ -357,7 +360,7 @@ fn machine_failure(command: &str, selector: &str, error: &ErrorBody) -> Option<P
                 return None;
             }
             let machine = detail::<MachineIdentity>(error, "machine")?;
-            Some(connection_failed(&machine.name, &diagnostic))
+            Some(connection_failed(&machine.name, &diagnostic, unreached))
         }
         _ => None,
     }
@@ -378,7 +381,8 @@ pub(crate) fn query_failed(
             body.data.reason.as_str(),
             "unavailable" | "ssh_interaction_required"
         ) {
-            return connection_failed(machine, &service_words(&body.message)).into();
+            let unreached = detail(body, "unreached");
+            return connection_failed(machine, &service_words(&body.message), unreached).into();
         }
     }
     error
@@ -463,7 +467,8 @@ pub(crate) fn start_failed(
         }
         _ => (
             format!("Could not start {}", quoted(cli)),
-            start_detail(&diagnostic),
+            body.and_then(|body| detail::<ProgramNotOnPath>(body, "program_not_on_path"))
+                .map_or_else(|| start_detail(&diagnostic), not_on_path),
         ),
     };
     Problem::Operation(format!("{operation} on {name}. {detail}")).into()
@@ -479,37 +484,22 @@ fn is_worktree_failure(branch: &str, reason: &str, diagnostic: &str) -> bool {
                 || diagnostic.ends_with(" must name the new branch directly")))
 }
 
-fn start_detail(diagnostic: &str) -> String {
-    // A daemon that read PATH from the login shell says which file to change after the problem.
-    const LOGIN_HINT: &str = ". Facade reads PATH from ";
-    if let Some((problem, hint)) = diagnostic.split_once(LOGIN_HINT) {
-        let problem = problem.replacen(
-            " was not found on the login shell's PATH in ",
-            " was not found on the PATH of a terminal in ",
-            1,
-        );
-        return format!("{} Facade reads PATH from {hint}", start_detail(&problem));
+/// A start's program missing from the PATH, and where that PATH came from the login shell, which
+/// file to change.
+fn not_on_path(missing: ProgramNotOnPath) -> String {
+    let program = single_line(&missing.program);
+    match missing.login_shell {
+        Some(hint) => format!("{program} was not found on PATH. {}", single_line(&hint)),
+        None => format!("{program} was not found on PATH."),
     }
+}
+
+fn start_detail(diagnostic: &str) -> String {
     if let Some(folder) = diagnostic
         .strip_prefix("the folder ")
         .and_then(|text| text.strip_suffix(" does not exist"))
     {
         return format!("Working directory {} does not exist.", quoted(folder));
-    }
-    if let Some((configured, _)) =
-        diagnostic.split_once(", which was not found on the PATH of a terminal in ")
-        && let Some((_, value)) = configured.rsplit_once(" is ")
-        && let Ok(program) = serde_json::from_str::<String>(value)
-    {
-        return format!("{} was not found on PATH.", single_line(&program));
-    }
-    if let Some((program, _)) =
-        diagnostic.split_once(" was not found on the PATH of a terminal in ")
-    {
-        return format!(
-            "{} was not found on PATH.",
-            program.rsplit(": ").next().unwrap_or(program)
-        );
     }
     if let Some(text) = diagnostic.strip_suffix(" is not a program that can be run")
         && let Some((_, program)) = text.split_once(", and ")

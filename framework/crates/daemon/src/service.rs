@@ -925,11 +925,10 @@ impl Daemon {
             (Some(folder), caller_folder) => Some(start_folder(Some(folder), caller_folder, None)?),
             (None, caller_folder) => caller_folder,
         };
-        let from_login = args.env.is_empty();
+        args.from_login_shell = args.env.is_empty();
         let (env, folder) = self.launch_context(folder, args.env).await?;
         args.folder = Some(folder);
         args.env = env;
-        let login_env = from_login.then(|| args.env.clone());
 
         // Once a start has a run, let it install even if its call is cancelled.
         if cancel.is_requested() {
@@ -938,13 +937,7 @@ impl Daemon {
                 "the start was cancelled before it ran",
             ));
         }
-        let started = self
-            .start(args, origin)
-            .await
-            .map_err(|error| match &login_env {
-                Some(env) => crate::command_line::from_login_shell(error, env),
-                None => error,
-            })?;
+        let started = self.start(args, origin).await?;
         self.result_waits.keep_start(owed);
         self.public_start(started)
     }

@@ -235,7 +235,7 @@ Changes to the stored contract follow the [compatibility review](../ENGINEERING.
 | `machine_service.rs`, `network_operations.rs` | Authorize and register machine streams, track routes and resolve requests to stable targets. |
 | `relays.rs`, `service.rs` | Establish relay actors and serve both local and forwarded operations. `service.rs` takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
 | `recovery.rs` | Reconnects to keeper-held runs, restores screens and recovers pending deliveries. |
-| `command_line.rs` | Resolves launch environment, settings and program. `cli.list` uses the same resolver as start. A program missing from a login shell's PATH takes Base's `system::login_path_hint`. |
+| `command_line.rs` | Resolves launch environment, settings and program. `cli.list` uses the same resolver as start. A start whose environment came from the login shell looks for its program with Rules' `resolve_program_from_login_shell` and Base's `system::login_path_hint`. |
 | `waits.rs` | Reports a managed run's trouble to its live agent creator, including across machines. |
 
 The daemon holds the service lock while it recovers. It reconnects to the keeper, opens and migrates
@@ -945,7 +945,9 @@ the same saved connection share its attempt slot. A passive probe uses `--no-sta
 An explicit waking operation can start a remote service along a saved route and install or upgrade
 the first hop. A query wake starts the first hop's installed build without installing; a missing or
 newer installation fails with the reason. Later hops take the ordinary wake, the only one the machine
-request carries. A waiter that asked for more than a failed attempt retries with the strongest attempt
+request carries. A machine that cannot be reached because this one has no saved connection to it,
+or because the first hop on its saved route failed, gets a sentence naming it, and `unreached`
+says which, for the command line's advice. A waiter that asked for more than a failed attempt retries with the strongest attempt
 still waiting.
 
 A saved connection without a live session or an observed failure is `Disconnected`. Exit 3 from a

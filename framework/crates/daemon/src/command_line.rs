@@ -109,54 +109,43 @@ fn with_available_clis(mut error: ErrorBody, available: &[String]) -> ErrorBody 
     error
 }
 
-/// The CLI's program missing from a PATH that came from the login shell, as on a start from
-/// another machine, rather than from a terminal: says so, and which file that shell reads, since
-/// a CLI set up in `~/.zshrc` or `~/.bashrc` runs in a terminal but not there.
-pub(crate) fn from_login_shell(mut error: ErrorBody, env: &BTreeMap<String, String>) -> ErrorBody {
-    const TERMINAL: &str = " was not found on the PATH of a terminal in ";
-    if error.data.reason != Reason::NotFound {
-        return error;
-    }
-    let Some(shell) = facade_base::system::login_shell() else {
-        return error;
-    };
-    let (first, rest) = error
-        .message
-        .split_once('\n')
-        .map_or((error.message.as_str(), ""), |(first, rest)| (first, rest));
-    if !first.contains(TERMINAL) {
-        return error;
-    }
-    let first = first.replacen(TERMINAL, " was not found on the login shell's PATH in ", 1);
-    let rest = if rest.is_empty() {
-        String::new()
-    } else {
-        format!("\n{rest}")
-    };
-    error.message = format!(
-        "{first}. {}{rest}",
-        facade_base::system::login_path_hint(&shell, env)
-    );
-    error
+/// What this machine's login shell reads for its PATH, where a start's environment came from it,
+/// as on a start from another machine, rather than from a terminal: a CLI set up in `~/.zshrc` or
+/// `~/.bashrc` runs in a terminal but not there. None on Windows, which has no login shell.
+fn login_shell_hint(env: &BTreeMap<String, String>) -> Option<String> {
+    let shell = facade_base::system::login_shell()?;
+    Some(facade_base::system::login_path_hint(&shell, env))
 }
 
 impl Configured {
     /// Finds its entry's own program from `cwd`, the folder it starts in, once that folder is made
     /// (a worktree it asks for: CONFIGURATION-2.2). Refuses the start where the program its entry
     /// or its type names cannot run there (CONFIGURATION-4.1).
+    /// Where `from_login_shell`, `env` came from the login shell, and a program missing from its
+    /// PATH says which file that shell reads.
     pub(crate) fn find_program(
         &mut self,
         cwd: &str,
         settings: &Settings,
         env: &BTreeMap<String, String>,
+        from_login_shell: bool,
     ) -> Result<(), ErrorBody> {
-        let program = blocking_in_place(|| self.entry.resolve_program(Path::new(cwd), &self.env))
-            .map_err(|error| {
-            with_available_clis(
-                error,
-                &available_clis(&entries::read(settings), env, Path::new(cwd)),
+        let folder = Path::new(cwd);
+        let program =
+            blocking_in_place(
+                || match from_login_shell.then(|| login_shell_hint(env)).flatten() {
+                    Some(hint) => self
+                        .entry
+                        .resolve_program_from_login_shell(folder, &self.env, &hint),
+                    None => self.entry.resolve_program(folder, &self.env),
+                },
             )
-        })?;
+            .map_err(|error| {
+                with_available_clis(
+                    error,
+                    &available_clis(&entries::read(settings), env, folder),
+                )
+            })?;
         self.program = Some(program.to_string_lossy().into_owned());
         Ok(())
     }
@@ -461,37 +450,6 @@ fn cli_problem(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A start from another machine reads PATH from the login shell, which skips the files only
-    /// terminals read; the error names the file that shell reads instead. Windows has no login
-    /// shell, so the error there has no such hint.
-    #[cfg(unix)]
-    #[test]
-    fn a_program_missing_from_the_login_shell_s_path_names_the_file_to_change() {
-        let home = crate::test_folder::TestFolder::new("login-path-hint");
-        let env = BTreeMap::from([("HOME".to_string(), home.to_str().unwrap().to_string())]);
-        let Some(shell) = facade_base::system::login_shell() else {
-            return;
-        };
-        let missing = ErrorBody::new(
-            Reason::NotFound,
-            "claude was not found on the PATH of a terminal in /home/me, and clis.claude does \
-             not name its location\nAvailable CLIs: codex.",
-        );
-        assert_eq!(
-            from_login_shell(missing, &env).message,
-            format!(
-                "claude was not found on the login shell's PATH in /home/me, and clis.claude does \
-                 not name its location. {}\nAvailable CLIs: codex.",
-                facade_base::system::login_path_hint(&shell, &env)
-            )
-        );
-        let other = ErrorBody::new(Reason::NotFound, "the folder /work is not available");
-        assert_eq!(
-            from_login_shell(other, &env).message,
-            "the folder /work is not available"
-        );
-    }
 
     /// A verified run supplies its ordinary environment without relay wiring or old identity.
     #[test]

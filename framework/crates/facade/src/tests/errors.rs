@@ -8,8 +8,8 @@ use facade_base::api_v1::{ErrorBody, ErrorData};
 use serde_json::{Value, json};
 
 use crate::errors::{
-    AgentCommand, Problem, about_connection, agent_failed, cli_list_failed, exit_code, send_failed,
-    start_failed, stop_diagnostic, stop_failed, words,
+    AgentCommand, Problem, about_connection, agent_failed, cli_list_failed, exit_code,
+    query_failed, send_failed, start_failed, stop_diagnostic, stop_failed, words,
 };
 
 fn given(text: &str) -> String {
@@ -406,34 +406,86 @@ fn a_name_search_some_machines_did_not_answer_names_them_for_stop() {
     );
 }
 
-/// A machine whose daemon read PATH from the login shell says which file to change, after the
-/// program it could not find; an earlier daemon's words stay as they were.
+/// A start's missing program comes from `program_not_on_path`, not from the words around it; where
+/// the machine read PATH from the login shell, the file to change follows it.
 #[test]
 fn a_start_s_missing_program_keeps_the_login_shell_s_advice() {
     let hint = "Facade reads PATH from zsh as a login shell without a terminal, which reads \
                 ~/.zprofile but not ~/.zshrc. Add the CLI's folder to PATH in ~/.zprofile.";
-    let start = |message: &str| {
+    let start = |message: &str, missing: Value| {
         words(&start_failed(
             "claude",
             Some("ssh-eu"),
             None,
-            refused("not_found", message),
+            refusal(
+                "not_found",
+                message,
+                json!({ "program_not_on_path": missing }),
+            )
+            .into(),
         ))
     };
     assert_eq!(
-        start(&format!(
-            "claude was not found on the login shell's PATH in /home/me, and clis.claude does \
-             not name its location. {hint}\nAvailable CLIs: codex."
-        )),
+        start(
+            &format!(
+                "claude was not found on the login shell's PATH in /home/me, and clis.claude does \
+                 not name its location. {hint}\nAvailable CLIs: codex."
+            ),
+            json!({ "program": "claude", "login_shell": hint }),
+        ),
         format!(
             "error: Could not start \"claude\" on ssh-eu. claude was not found on PATH. {hint}"
         )
     );
     assert_eq!(
         start(
-            "claude was not found on the PATH of a terminal in /home/me, and clis.claude does \
-             not name its location\nAvailable CLIs: codex."
+            "~/.facade/facade.json:3:20: clis.claude.program is \"my claude\", which was not \
+             found on the PATH of a terminal in /home/me\nAvailable CLIs: codex.",
+            json!({ "program": "my claude" }),
         ),
-        "error: Could not start \"claude\" on ssh-eu. claude was not found on PATH."
+        "error: Could not start \"claude\" on ssh-eu. my claude was not found on PATH."
+    );
+}
+
+/// The advice for a machine that could not be reached follows `unreached`, not the words of the
+/// message: where no connection is saved, what to run on either machine; through another machine,
+/// the usual check; otherwise the connection's failure with the machine's name.
+#[test]
+fn an_unreached_machine_gets_the_advice_its_reason_calls_for() {
+    let failed = |message: &str, unreached: Value| {
+        let mut details = json!({
+            "execution": "not_executed",
+            "machine": { "machine_id": "laptop-id", "name": "laptop" },
+        });
+        if !unreached.is_null() {
+            details["unreached"] = unreached;
+        }
+        words(&query_failed(
+            "list",
+            Some("laptop"),
+            refusal("unavailable", message, details).into(),
+        ))
+    };
+    let unsaved = "Could not reach laptop: it is not connected, and this machine has no saved \
+                   connection to it. The request did not run.";
+    assert_eq!(
+        failed(unsaved, json!("no_saved_connection")),
+        format!(
+            "error: {unsaved}\nOn laptop, run 'facade machine connect' to this machine, or save \
+             a connection to laptop here with 'facade machine add'."
+        )
+    );
+    let through = "Could not reach laptop through middle: ssh: connect to host middle: Connection \
+                   refused";
+    assert_eq!(
+        failed(through, json!("saved_hop")),
+        format!("error: {through}\nRun 'facade machine list' to check machine status.")
+    );
+    assert_eq!(
+        failed(unsaved, Value::Null),
+        format!(
+            "error: Could not connect to machine \"laptop\": {unsaved}\nRun 'facade machine \
+             list' to check machine status."
+        )
     );
 }

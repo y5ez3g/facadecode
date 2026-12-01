@@ -565,12 +565,12 @@ Operations available to `call`. Set `op` to the name and `args` to its arguments
 | Reason | When |
 |---|---|
 | `invalid_argument` | A malformed request or invalid parameters. Details may include available_clis. |
-| `not_found` | No matching record. Details may include agents, record_removal (expired or removed) and, for a name or number alone, the machines it could not search. |
+| `not_found` | No matching record. Details may include agents, record_removal (expired or removed), program_not_on_path (a start's program and, where PATH came from the login shell, what to change) and, for a name or number alone, the machines it could not search. |
 | `session_not_found` | No matching saved session. Details may include sessions. |
 | `ambiguous_reference` | Several objects match. Details may include candidates, agents, machines or sessions. |
 | `ended` | The agent ended. Details may include agents. |
 | `partial_input` | Some terminal input was written. Details give text_written and optional enter_written, or keys_sent. |
-| `unavailable` | The operation or route is unavailable. Details can describe the execution state and affected targets. The optional `agents: AgentLabel[]` lists only agents already resolved and authorized. |
+| `unavailable` | The operation or route is unavailable. Details can describe the execution state and affected targets, and `unreached` says why a machine that is not connected could not be reached: `no_saved_connection` or `saved_hop`. The optional `agents: AgentLabel[]` lists only agents already resolved and authorized. |
 | `protocol_incompatible` | No usable API version. Details include supported_api_versions and may include offered_api_versions and agents. |
 | `machine_id_conflict` | The same machine ID is in use at different paths. Details give machine_id and paths. |
 | `machine_id_mismatch` | The authenticated machine ID differs from the expected one. Details give both IDs. |

@@ -65,7 +65,10 @@ files in `framework/rules/`. It is a library; it starts no program.
   These notes carry names and purposes so the Shell can display them without exposing credentials.
   `LaunchPolicy` carries the authenticated launch origin and the folder when YOLO is on.
 - The `entries` module reads `clis` in `facade.json`. `entries::select` checks the exact entry key.
-  `Entry::resolve_program` uses its effective environment and working folder. `Entry::launch_options`
+  `Entry::resolve_program` uses its effective environment and working folder.
+  `Entry::resolve_program_from_login_shell` takes what the login shell reads when that
+  environment came from it, so a program not on its PATH says so and then that hint. Either one
+  names the missing program in the error's `program_not_on_path`. `Entry::launch_options`
   returns the literal arguments to save and replay, with their model and effort when known. Those
   values are separate from what a run adds for YOLO, session reporting and MCP.
   `Entry::choice_refusal` names every unsupported choice in MCP or command-line wording.

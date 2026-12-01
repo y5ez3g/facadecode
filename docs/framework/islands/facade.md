@@ -69,7 +69,8 @@ that paste with Enter.
 `main.rs` parses arguments, opens a connection when the operation needs one, and passes it to the command handler.
 When `start` or `resume` returns an agent for a foreground command, the layer passes the connection and the agent's
 stable reference to Attach. `cli.rs` owns command parsing, `help.rs` owns the examples and groups, and `errors.rs`
-adds Shell guidance to Facade Framework's diagnostics.
+adds Shell guidance to Facade Framework's diagnostics. It takes a start's missing program from the
+error's `program_not_on_path` and the advice for a machine it could not reach from `unreached`.
 
 The layers share the terminal formatters, the selected client's connection and the display name and address returned
 by Facade Framework. Persistent Agent, machine and message records belong to Facade Framework.

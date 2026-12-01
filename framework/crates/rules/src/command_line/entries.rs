@@ -13,7 +13,7 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::model::error::{ErrorBody, ProgramNotOnPath, Reason};
 use facade_base::programs::{
     direct_command, has_native_executable_header, on_path, program_of, runnable,
 };
@@ -255,12 +255,38 @@ impl Entry {
         folder: &Path,
         env: &BTreeMap<String, String>,
     ) -> Result<PathBuf, ErrorBody> {
+        self.find_program(folder, env, None)
+    }
+
+    /// As [`Self::resolve_program`], where `env`'s PATH came from a login shell without a terminal:
+    /// a program not on it says so, and then `login_shell`, what that shell reads.
+    pub fn resolve_program_from_login_shell(
+        &self,
+        folder: &Path,
+        env: &BTreeMap<String, String>,
+        login_shell: &str,
+    ) -> Result<PathBuf, ErrorBody> {
+        self.find_program(folder, env, Some(login_shell))
+    }
+
+    fn find_program(
+        &self,
+        folder: &Path,
+        env: &BTreeMap<String, String>,
+        login_shell: Option<&str>,
+    ) -> Result<PathBuf, ErrorBody> {
         if !folder.is_dir() {
             let message = format!("the folder {} is not available", folder.display());
             return Err(ErrorBody::new(Reason::Unavailable, message));
         }
         let path = env_var(env, "PATH");
         let setting = self.program_setting();
+        let searched = match login_shell {
+            None => format!("the PATH of a terminal in {}", folder.display()),
+            Some(_) => format!("the login shell's PATH in {}", folder.display()),
+        };
+        // The program looked for on the PATH, where it is not there.
+        let mut missing = None;
         let found = match self.program.as_deref() {
             Some(command)
                 if command.contains('/')
@@ -279,10 +305,10 @@ impl Entry {
                 }
             }
             Some(command) => on_path(command, path, folder).ok_or_else(|| {
+                missing = Some(command);
                 format!(
-                    "{setting} is {}, which was not found on the PATH of a terminal in {}",
-                    quoted(command),
-                    folder.display()
+                    "{setting} is {}, which was not found on {searched}",
+                    quoted(command)
                 )
             }),
             None => {
@@ -291,19 +317,25 @@ impl Entry {
                 on_path(program, path, folder)
                     .or_else(|| self.own_install(env))
                     .ok_or_else(|| {
+                        missing = Some(program);
                         format!(
-                            "{program} was not found on the PATH of a terminal in {}, and \
-                             {setting} does not name its location",
-                            folder.display()
+                            "{program} was not found on {searched}, and {setting} does not name \
+                             its location"
                         )
                     })
             }
         };
         found.map_err(|problem| {
-            self.error(
-                Reason::NotFound,
-                located(self.program_location.as_deref(), problem),
-            )
+            let mut problem = located(self.program_location.as_deref(), problem);
+            if let (Some(_), Some(login_shell)) = (missing, login_shell) {
+                problem = format!("{problem}. {login_shell}");
+            }
+            let mut error = self.error(Reason::NotFound, problem);
+            error.data.program_not_on_path = missing.map(|program| ProgramNotOnPath {
+                program: program.to_owned(),
+                login_shell: login_shell.map(str::to_owned),
+            });
+            error
         })
     }
 
@@ -1261,6 +1293,80 @@ mod tests {
         std::fs::write(&on_path, b"#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&on_path, PermissionsExt::from_mode(0o755)).unwrap();
         assert_eq!(opencode.resolve_program(&home, &env).unwrap(), on_path);
+    }
+
+    /// A program not on the PATH names the program in `program_not_on_path`, beside the words,
+    /// and where the PATH came from a login shell, says so and what that shell reads.
+    #[test]
+    fn a_program_not_on_the_path_says_which_path_and_names_the_program() {
+        let folder = crate::test_folder::TestFolder::new("not-on-path");
+        let env = BTreeMap::from([("PATH".into(), folder.to_str().unwrap().into())]);
+        let shown = folder.display();
+        let hint = "Facade reads PATH from zsh as a login shell without a terminal, which reads \
+                    ~/.zprofile but not ~/.zshrc. Add the CLI's folder to PATH in ~/.zprofile.";
+        let read = entries(r#"{"clis": {"gone": {"type": "fake", "program": "no-such-cli"}}}"#);
+        let gone = select(&read, "gone", &folder, &env).unwrap();
+        let terminal = gone.resolve_program(&folder, &env).unwrap_err();
+        assert_eq!(terminal.data.reason, Reason::NotFound);
+        assert_eq!(
+            terminal.message,
+            format!(
+                "{FILE}:1:47: clis.gone.program is \"no-such-cli\", which was not found on the \
+                 PATH of a terminal in {shown}"
+            )
+        );
+        assert_eq!(
+            terminal.data.program_not_on_path,
+            Some(ProgramNotOnPath {
+                program: "no-such-cli".into(),
+                login_shell: None,
+            })
+        );
+        let login = gone
+            .resolve_program_from_login_shell(&folder, &env, hint)
+            .unwrap_err();
+        assert_eq!(
+            login.message,
+            format!(
+                "{FILE}:1:47: clis.gone.program is \"no-such-cli\", which was not found on the \
+                 login shell's PATH in {shown}. {hint}"
+            )
+        );
+        assert_eq!(
+            login
+                .data
+                .program_not_on_path
+                .unwrap()
+                .login_shell
+                .as_deref(),
+            Some(hint)
+        );
+
+        let defaults = entries("{}");
+        let codex = select(&defaults, "codex", &folder, &env).unwrap();
+        let built_in = codex
+            .resolve_program_from_login_shell(&folder, &env, hint)
+            .unwrap_err();
+        assert_eq!(
+            built_in.message,
+            format!(
+                "codex was not found on the login shell's PATH in {shown}, and clis.codex.program \
+                 does not name its location. {hint}"
+            )
+        );
+        assert_eq!(built_in.data.program_not_on_path.unwrap().program, "codex");
+
+        // A program that is there but cannot run is not missing from the PATH.
+        let unrunnable = entries(&format!(
+            r#"{{"clis": {{"bad": {{"type": "fake", "program": "{}/nothing"}}}}}}"#,
+            folder.to_str().unwrap().replace('\\', "\\\\")
+        ));
+        let bad = select(&unrunnable, "bad", &folder, &env).unwrap();
+        let error = bad
+            .resolve_program_from_login_shell(&folder, &env, hint)
+            .unwrap_err();
+        assert!(!error.message.contains(hint), "{}", error.message);
+        assert_eq!(error.data.program_not_on_path, None);
     }
 
     /// Every built-in, by its name, its defaults where the file names it not, in the built-ins'

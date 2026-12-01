@@ -789,6 +789,7 @@ impl Daemon {
                             name: None,
                             prompt: None,
                             env: session_env,
+                            from_login_shell: false,
                             cols: args.cols,
                             rows: args.rows,
                             colors: args

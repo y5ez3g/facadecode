@@ -136,6 +136,8 @@ pub(crate) struct StartRequest {
     pub(crate) name: Option<String>,
     pub(crate) prompt: Option<String>,
     pub(crate) env: BTreeMap<String, String>,
+    /// `env` came from this machine's login shell rather than from a terminal.
+    pub(crate) from_login_shell: bool,
     pub(crate) cols: u16,
     pub(crate) rows: u16,
     pub(crate) colors: facade_screen::TerminalColors,
@@ -412,7 +414,7 @@ impl Daemon {
             .create_local_worktree(Path::new(&destination.cwd), &branch)
             .await?;
         let start = async {
-            configured.find_program(&made.path, &settings, &args.env)?;
+            configured.find_program(&made.path, &settings, &args.env, args.from_login_shell)?;
             let destination = Destination {
                 cwd: made.path.clone(),
                 location_id: made.location_id,
@@ -473,7 +475,12 @@ impl Daemon {
             cwd: folder.to_string(),
             location_id: location_id(folder),
         };
-        configured.find_program(&destination.cwd, &settings, &args.env)?;
+        configured.find_program(
+            &destination.cwd,
+            &settings,
+            &args.env,
+            args.from_login_shell,
+        )?;
         Ok((settings, configured, destination))
     }
 

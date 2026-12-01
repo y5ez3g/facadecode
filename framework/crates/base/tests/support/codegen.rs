@@ -577,8 +577,9 @@ const DAEMON_REASONS: &[(&str, &str)] = &[
     ),
     (
         "not_found",
-        "No matching record. Details may include agents, record_removal (expired or removed) and, for a \
-         name or number alone, the machines it could not search.",
+        "No matching record. Details may include agents, record_removal (expired or removed), \
+         program_not_on_path (a start's program and, where PATH came from the login shell, what to \
+         change) and, for a name or number alone, the machines it could not search.",
     ),
     (
         "session_not_found",
@@ -595,7 +596,9 @@ const DAEMON_REASONS: &[(&str, &str)] = &[
     ),
     (
         "unavailable",
-        "The operation or route is unavailable. Details can describe the execution state and affected targets. \
+        "The operation or route is unavailable. Details can describe the execution state and affected targets, \
+         and `unreached` says why a machine that is not connected could not be reached: \
+         `no_saved_connection` or `saved_hop`. \
          The optional `agents: AgentLabel[]` lists only agents already resolved and authorized.",
     ),
     (
