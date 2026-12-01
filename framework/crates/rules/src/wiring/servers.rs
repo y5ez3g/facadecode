@@ -176,8 +176,14 @@ pub(super) fn launcher(program: &str, required: bool) -> (String, Vec<String>) {
     if SYSTEM == System::Windows {
         return windows_launcher(program, required);
     }
+    // No `${` in the script: a CLI can take it for a reference to its own variables and replace
+    // it before the shell sees it, as Devin does in a server's arguments.
     let check = if required {
-        "case $token in ''|*[!0-9a-f]*) exit 1;; esac\n[ ${#token} -eq 64 ] || exit 1\n"
+        concat!(
+            "case $token in *[!0-9a-f]*) exit 1;; ",
+            "????????????????????????????????????????????????????????????????) ;; ",
+            "*) exit 1;; esac\n"
+        )
     } else {
         ""
     };
@@ -253,9 +259,20 @@ mod tests {
             run(true, Some(&token)),
             (true, format!("{RUN_CREDENTIAL_ARG} {token}"))
         );
-        for given in [None, Some(""), Some("${FACADE_RUN_TOKEN}"), Some("abc")] {
+        for given in [
+            None,
+            Some(""),
+            Some("${FACADE_RUN_TOKEN}"),
+            Some("abc"),
+            Some(&token[1..]),
+            Some(&format!("{token}0")),
+            Some(&token.to_uppercase()),
+        ] {
             assert!(!run(true, given).0, "{given:?}");
         }
         assert_eq!(run(false, None), (true, String::new()));
+        // A CLI that replaces `${…}` in a server's arguments, as Devin does, leaves the script whole.
+        let (_, args) = launcher("/bin/echo", true);
+        assert!(args.iter().all(|arg| !arg.contains("${")), "{args:?}");
     }
 }
