@@ -95,7 +95,7 @@ reach Facade Framework. A command then connects to the daemon of its Facade home
 | --- | --- | --- |
 | `start` | `facade start [OPTIONS] <CLI> [CLI_ARGS]...` | `-n/--name`, `--machine`, `--workdir`, `--worktree`, `-d/--detach` |
 | `list` | `facade list [--local \| --machine <MACHINE>]` | Running managed agents and connected Guests, newest first |
-| `stop` | `facade stop <AGENT>...`, `--local`, `--machine <MACHINE>`, `--all` | Records, screens and inboxes are kept |
+| `stop` | `facade stop <AGENT>...`, `--local`, `--machine <MACHINE>`, `--all` | Records, screens and inboxes are kept; agents it started keep running |
 | `resume` | `facade resume [--local \| --machine <MACHINE>]`; `facade resume [-d] <REFERENCE>` | Lists, or resumes one |
 | `rename` | `facade rename <AGENT> <NAME>` | Running or ended agent, or connected Guest; the reference stays |
 | `attach` | `facade attach <AGENT>` | Running managed agent; Ctrl+] detaches |
@@ -132,8 +132,8 @@ An ended agent reads `Ended (stopped by Facade Framework)`, `Ended (code N)`, `E
 
 #### resume
 
-The list has `Ended` rows for managed agents whose run ended and `Saved` rows for sessions in the CLIs' own
-history in the current folder. Copy the `REFERENCE` column to `facade resume <REFERENCE>` in the same folder. A
+The list wakes each machine it can reach and names those it could not. It has `Ended` rows for managed agents whose
+run ended, however it ended, and `Saved` rows for sessions in the CLIs' own history in the current folder. Copy the `REFERENCE` column to `facade resume <REFERENCE>` in the same folder. A
 `Saved` row's reference is the first eight characters of the session ID when they match no other session the
 command searches there, and the full ID otherwise. Resume waits up to 30 seconds for the previous run to let go.
 
@@ -238,7 +238,7 @@ instead.
   output: `framework/crates/facade/src/main.rs` and `commands.rs`; errors: `errors.rs`.
 - A help change needs the golden pages regenerated:
   `FACADE_REGENERATE=1 cargo test -p facade-scenarios --test help`.
-- Run `cargo test -p facade --lib` and `cargo test -p facade-scenarios --test cli --test commands --test help`.
+- Run `cargo test -p facade` and `cargo test -p facade-scenarios --test cli --test commands --test help`.
 - Update this file and, for behavior, the spec that owns it.
 
 ### Pitfalls
