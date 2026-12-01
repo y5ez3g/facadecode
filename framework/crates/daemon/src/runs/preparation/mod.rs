@@ -75,8 +75,10 @@ impl Preparation {
         managed_instructions: String,
     ) -> Result<PreparedRun, ErrorBody> {
         let home = facade_base::paths::facade_home().map_err(ErrorBody::internal)?;
-        let (mut env, mut notes) =
+        let (mut env, built) =
             environment::build(request.inherited.clone(), request.cwd, &home, request.id);
+        let mut notes = request.notes.clone();
+        notes.extend(built);
         let Some(rule) = request.rule else {
             let launch = StartCommand {
                 program: request.program.unwrap_or(request.plain_program).to_owned(),

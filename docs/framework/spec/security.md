@@ -34,7 +34,7 @@ flowchart LR
 2. **SEC-2** With YOLO on, every launch gets the rule's work options, whoever started it. With YOLO off, the CLI's
    normal approvals and sandbox apply, and Oh My Pi gets its explicit ask mode.
 3. **SEC-3** Startup trust options need YOLO on and an unattended launch: MCP `start_agent`, `facade start -d` or
-   `facade resume -d`. A start forwarded to another machine uses that machine's YOLO.
+   `facade resume -d`. A start forwarded to another machine uses that machine's setting, within SEC-9.
 4. **SEC-4** The daemon answers a CLI's folder trust question only for such a launch. It answers only while the
    question, the trusting answer and its selection are all on screen, and it logs the answer.
 5. **SEC-5** A `clis` entry in `facade.json` cannot set the approval, sandbox, trust or MCP options Facade Framework
@@ -45,8 +45,9 @@ flowchart LR
    restart too. If the settings cannot be read, the Guest gets YOLO off.
 8. **SEC-8** The person and agents with YOLO on reach every agent. An agent with YOLO off reaches only the agents of
    its creation tree. An ID outside its reach is refused, and a name outside it names nothing.
-9. **SEC-9** An agent's start joins its creator's tree, and a person's start begins a new tree. The child does not
-   inherit its creator's YOLO.
+9. **SEC-9** An agent's start joins its creator's tree, and a person's start begins a new tree. A child that an
+   agent starts has YOLO on only when both its machine's setting and its creator's run have it on. Its launch notes
+   say when the creator kept it off. A person's start takes the machine's setting.
 10. **SEC-10** The daemon that holds an agent's record enforces reach, using the caller the call carries.
 11. **SEC-11** Reach limits only finding and acting on existing agents. It does not limit which machine an agent
     starts on, or which machines, CLIs and locations it lists.
@@ -132,9 +133,9 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 | Person in Shell or Facade Extension | `terminal` or `ide` hello on the same-user socket | every agent on every reachable machine | yes, on any reachable machine | people-only operations too (SEC-12) |
 | `facade` typed inside an agent's terminal | a Shell hello, like the person's | every agent | yes | only the CLI's own approvals stand in the way |
 | Managed agent, YOLO on | run token or native proof | every agent on every reachable machine | yes | instructions say "you can reach agents on all reachable machines" |
-| Managed agent, YOLO off | run token or native proof | its creation tree, across machines | yes, on any reachable machine | the child runs with its machine's YOLO (SEC-9) |
+| Managed agent, YOLO off | run token or native proof | its creation tree, across machines | yes, on any reachable machine | its children run with YOLO off (SEC-9) |
 | Guest, YOLO on | relay process, first tool call | every agent | yes, with its relay's environment | YOLO is the snapshot from when it joined |
-| Guest, YOLO off | relay process, first tool call | the tree it heads | yes | a Guest heads its own tree |
+| Guest, YOLO off | relay process, first tool call | the tree it heads | yes | a Guest heads its own tree; its children run with YOLO off |
 | Another machine | SSH-authenticated machine session | as the caller it forwards | as the caller it forwards | SEC-39: trusted as a whole |
 
 ### Where a run's token travels
@@ -172,8 +173,9 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 - You set `"yolo": false`. Later runs get no YOLO options, and their tools reach only their creation tree. A
   `send_message` to a7, outside the tree, returns "a7 is out of reach: with YOLO off you reach only your creation
   tree; nothing was done".
-- An agent with YOLO off starts an agent on machine B, where YOLO is on. The child runs with YOLO on and reaches every
-  agent. The parent still reaches only its tree, which includes the child.
+- An agent with YOLO off starts an agent on machine B, where YOLO is on. The child runs with YOLO off, and its launch
+  notes say "Kept YOLO off for this run, though this machine's setting is on, because the agent that started it has
+  YOLO off." Both reach only their tree.
 - You register `facade-mcp` in an external app. Its first tool call joins it as a Guest with this machine's YOLO at
   that moment. It keeps that value until its relay ends.
 - An agent in a managed Claude Code run starts `claude -p` with a session of its own. That session's relay proves no
@@ -198,7 +200,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 - **Only digests are kept.** The store and launch notes never hold a token that would work.
 - **Shared entries carry no token.** Devin's Windows project entry serves every run in the folder, so each run's
   token comes from its own environment, and a person's own session there gets no tools. Antigravity's plugin works
-  the same way, though each run now loads its own copy (open question 11).
+  the same way, though each run now loads its own copy (open question 10).
 - **Machines trust each other fully.** A saved connection is an SSH login to the account, which can already run any
   command there. A limit inside Facade Framework would not stop it, so the trust note says "even with YOLO off".
 - **One marked key per Facade home.** The marker names the machine ID, so removal and rollback touch only Facade's
@@ -206,8 +208,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 
 ### Not done
 
-- YOLO off is not a sandbox. A `facade` command typed in an agent's terminal acts as the person, and an agent with
-  YOLO off can start agents on a machine where YOLO is on.
+- YOLO off is not a sandbox. A `facade` command typed in an agent's terminal acts as the person.
 - Installed authorized_keys lines carry no `command=`, `from=` or `restrict` options. The key allows a full login.
 - No per-machine or per-agent permissions exist between connected machines. A forwarded caller is not checked beyond
   its route.
@@ -231,7 +232,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 | SEC-6 | WHEN the rules give a run Facade's tools, THE rules MUST write the CLI's allowance for those tools in either YOLO mode, where the wiring has one. | `framework/crates/rules/src/wiring/run_tools.rs` `claude_run`, `agy_managed`; `framework/crates/rules/src/wiring/servers.rs` `codex_entry`, `opencode_allow`; `framework/crates/rules/src/wiring/hook.rs` `approval_output` | `framework/crates/rules/src/compose/tools_tests.rs` `claude_gets_a_server_file_of_the_run_its_tools_allowed_and_no_project_facade_server`, `codex_gets_overrides_with_its_tools_approved_and_a_longer_wait_for_the_server` | implemented |
 | SEC-7 | WHEN a relay joins as a Guest, THE daemon MUST commit this machine's YOLO as the Guest's snapshot (false when the settings cannot be read) and MUST keep an existing snapshot for that Guest. | `framework/crates/daemon/src/guests/mod.rs` `guest_yolo`, `Guests::keep_member`; `framework/crates/daemon/src/store/guests.rs` `GuestTable::keep_snapshot` | `framework/tests/tests/yolo.rs` `a_guest_takes_yolo_from_the_settings_file_as_it_joins_for_its_reach`, `yolo_is_captured_at_each_launch_and_at_the_guests_first_tool_call` | implemented |
 | SEC-8 | WHEN a caller names an agent, THE daemon MUST resolve it within reach (person or YOLO on: all; YOLO off: same root agent and root machine), MUST refuse an ID outside reach with "<id> is out of reach: with YOLO off you reach only your creation tree; nothing was done", and MUST NOT match a name outside reach. | `framework/crates/daemon/src/records.rs` `Reach::from`, `Reach::reaches`, `Reach::refusal`, `lookup` | `framework/crates/daemon/src/records.rs` `yolo_off_reaches_the_creation_tree_and_yolo_on_and_the_person_reach_every_agent`, `a_reference_resolves_within_reach`; `framework/tests/tests/yolo.rs` `an_agent_whose_run_has_yolo_off_reaches_only_its_creation_tree` | implemented |
-| SEC-9 | WHEN an agent starts an agent, THE daemon MUST record the caller as creator and its root as the new root; WHEN a person starts one, THE daemon MUST make it its own root; THE daemon MUST take the child's YOLO from the executing home only. | `framework/crates/daemon/src/operations.rs` `Daemon::start_in` | `framework/tests/tests/yolo.rs` `a_child_joins_its_creator_s_tree_and_the_person_s_start_heads_its_own`; `framework/crates/daemon/src/records.rs` `yolo_off_reaches_the_creation_tree_and_yolo_on_and_the_person_reach_every_agent` | implemented |
+| SEC-9 | WHEN an agent starts an agent, THE daemon MUST record the caller as creator and its root as the new root, and MUST give the child YOLO on only if both the executing home's setting and the caller's YOLO are on, adding a launch note when the caller kept it off; WHEN a person starts one, THE daemon MUST make it its own root and take the setting. | `framework/crates/daemon/src/operations.rs` `Daemon::start_in`; `framework/crates/daemon/src/runs/preparation/mod.rs` `Preparation::compose` | `framework/tests/tests/yolo.rs` `a_run_with_yolo_off_starts_its_children_with_yolo_off`, `a_child_joins_its_creator_s_tree_and_the_person_s_start_heads_its_own`; `framework/tests/tests/yolo/launch.rs` `a_forwarded_mcp_start_keeps_agent_policy_and_uses_the_destination_yolo` | implemented |
 | SEC-10 | WHEN a call about an existing agent arrives, local or forwarded, THE holding daemon MUST apply the reach of the call's caller; WHILE the caller is an agent with YOLO off, THE daemon MUST NOT stream other machines' agent changes to it. | `framework/crates/daemon/src/service.rs` `Daemon::local_target`; `framework/crates/daemon/src/network_operations.rs` `Daemon::local_agent_records`; `framework/crates/daemon/src/topics.rs` `Daemon::watch_agent_records`; `framework/crates/daemon/src/delivery.rs` `Daemon::send_to_agent` | `framework/tests/tests/yolo.rs` `a_refused_peer_action_preserves_the_run_inbox_files_and_saved_route` | implemented |
 | SEC-11 | THE daemon MUST NOT apply reach to starts, machine lists, CLI lists or locations. | `framework/crates/daemon/src/records.rs` (module rule); `framework/crates/daemon/src/service.rs` `Daemon::start_request` | `framework/tests/tests/guests.rs` `a_guest_with_yolo_off_sees_the_agent_it_started` | implemented |
 | SEC-12 | WHEN a relay calls the daemon, THE daemon MUST admit only operations open to client kind `mcp`; IF an agent caller, local or forwarded, asks for a people-only operation, THEN THE daemon MUST refuse it (an operation closed to `mcp` is refused as "<operation> is unavailable to this client"; a people-only operation checked by `require_person` is refused as "only a person can change machine connections", whatever the operation). | `framework/crates/daemon/src/relays.rs` `Daemon::relay` (`authorize(ClientKind::Mcp)`); `framework/crates/base/src/protocol/api_v1/daemon/registry.rs` `require_access`; `framework/crates/daemon/src/network_operations.rs` `require_person`; `framework/crates/daemon/src/mcp/verified_tools.rs` `dispatch` | `framework/crates/base/src/protocol/api_v1/daemon/registry.rs` `typed_calls_have_the_same_access_and_decoded_argument_checks`; `framework/tests/tests/machines.rs` `authenticated_peer_lists_exact_holder_records_and_local_access_is_refused` | implemented |
@@ -301,7 +302,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
   (SEC-25).
 - **authorized_keys:** `framework/crates/base/src/platform/ssh/` and `framework/crates/facade/src/machine/`.
   Run the `authorization` module of `framework/tests/tests/machines.rs`, which is Unix only, and check Windows by
-  hand (open question 12).
+  hand (open question 11).
 - **Safety notes:** `framework/crates/facade/src/machine.rs` and `framework/crates/facade/src/machine/admin.rs`.
   Update the tests that quote them (SEC-35) and "Machines" in `docs/PRODUCT.md`.
 
@@ -328,50 +329,46 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
    `docs/PRODUCT.md` says Facade's tool prompts are waived in both modes. With YOLO off, these CLIs may ask the person
    before each Facade tool call, but the code cannot confirm it. Options: write an allowance, or document the
    exception.
-2. **YOLO off can be widened by a child.** `Daemon::start_in` reads YOLO from the executing home, and starts are not
-   checked against reach (SEC-9, SEC-11). An agent with YOLO off can start a child on a machine where YOLO is on, and
-   the child reaches every agent. Options: give the child the stricter of the two settings; require YOLO on for remote
-   starts; keep it and document it.
-3. **The Shell acts as the person inside an agent's terminal.**
+2. **The Shell acts as the person inside an agent's terminal.**
    `framework/crates/base/src/protocol/api_v1/daemon_client.rs` `DaemonClient::connect` always says hello as
    `terminal`, and `framework/crates/daemon/src/server/connection.rs` `Connection::hello` accepts any declared
    kind. YOLO off therefore binds only the MCP tools. A CLI that may run commands can bypass it. This is documented in
    `docs/PRODUCT.md`. Options: keep it; or mark Shell calls made with `FACADE_AGENT` set.
-4. **A default remove leaves this machine's key on the other machine.**
+3. **A default remove leaves this machine's key on the other machine.**
    `framework/crates/facade/src/machine/roster.rs` `remove` revokes only local lines, and
    `framework/tests/tests/machines.rs` `authorization::failed_return_proof_rolls_back_just_the_return_and_leaves_the_forward_saved`
    asserts it. A person may believe the access is gone. Options: print a note naming the remaining authorization;
    keep it as it is.
-5. **Exit codes differ on an elevation failure.** On a Windows Administrators account without elevation, the default
+4. **Exit codes differ on an elevation failure.** On a Windows Administrators account without elevation, the default
    remove prints a note and exits 0 (`framework/crates/facade/src/machine/roster.rs` `remove`). `--bidirectional`
    exits 1 for the same failure (`framework/crates/facade/src/machine/admin.rs` `remove`). Options: make both exit
    1; or keep 0 for the default.
-6. **The daemon's `machine.remove` revokes no keys.** Revocation runs in the Shell
+5. **The daemon's `machine.remove` revokes no keys.** Revocation runs in the Shell
    (`framework/crates/facade/src/machine.rs` `revoke_key`), and `framework/tests/tests/machines.rs`
    `authorization::reciprocal_remove_revokes_the_peer_key_when_the_return_route_is_already_absent` removes a route at
    the daemon boundary "leaving its SSH grants intact". Whether a removal from Facade Extension revokes keys cannot
    be confirmed in framework code. Options: move revocation into the daemon; or have the Extension call the Shell.
-7. **Tokens appear on command lines.** Every relay's arguments hold `--run-credential <token>`, and so do Codex's and
+6. **Tokens appear on command lines.** Every relay's arguments hold `--run-credential <token>`, and so do Codex's and
    Muse Code's `-c` arguments. On systems that show other users' arguments, other users can read the token. It is
    useless without access to the same-user socket (SEC-14). Options: keep it; or move the token into files or the
    environment for every CLI.
-8. **Windows run files have no access list of their own.** In `framework/crates/base/src/platform/files.rs`,
+7. **Windows run files have no access list of their own.** In `framework/crates/base/src/platform/files.rs`,
    `private_options` and `make_private` do nothing on Windows, and `is_private` is always true there. Run files and
    the store inherit the Facade home's access list. Options: set an owner-only access list, as the SSH files already
    get.
-9. **An unknown token joins as a Guest.** `framework/crates/daemon/src/relays.rs` `Daemon::relay_run` maps a token
+8. **An unknown token joins as a Guest.** `framework/crates/daemon/src/relays.rs` `Daemon::relay_run` maps a token
    that no run holds to a Guest. A stale entry with an old token shows a Guest instead of the agent, and gives no
    error. Options: refuse with a clear error; keep it.
-10. **One log line is not redacted.** `framework/crates/daemon/src/runs/preparation/mod.rs` `Preparation::compose`
+9. **One log line is not redacted.** `framework/crates/daemon/src/runs/preparation/mod.rs` `Preparation::compose`
     redacts the token in the tools-not-given launch note, but logs the same reason unredacted in "#<id>'s CLI was not
     given Facade's tools: …". No current reason is known to contain the token. Options: redact the log line too; keep
     it.
-11. **Antigravity's plugin is no longer shared.** Since `be5e8d7a2` every run loads its plugin from its private folder,
+10. **Antigravity's plugin is no longer shared.** Since `be5e8d7a2` every run loads its plugin from its private folder,
     but `framework/crates/rules/src/wiring/servers.rs` `RUN_TOKEN` still calls it an entry "that the runs in a folder
     share", and the token still travels in `FACADE_RUN_TOKEN`. The CLI's child processes inherit that variable,
     as OpenCode's inherit `OPENCODE_CONFIG_CONTENT`. Options: keep the environment route; or write the token into
     the run's own plugin files.
-12. **Rules with no test:** SEC-13 (machine list without SSH details), SEC-14 (socket folder and pipe access list),
+11. **Rules with no test:** SEC-13 (machine list without SSH details), SEC-14 (socket folder and pipe access list),
     SEC-15 (the relay's same-user check), SEC-17 (an unreadable relay process), SEC-20 (restoring a digest after a
     restart), SEC-23 (redaction), SEC-33 (Windows `administrators_authorized_keys`; scenario tests run SSH on Unix
     only) and SEC-39 (checks on forwarded routes). Options: add tests where a change would otherwise go

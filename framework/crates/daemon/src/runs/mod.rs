@@ -109,6 +109,8 @@ pub(crate) struct RunRequest<'a> {
     pub(crate) session: Option<&'a str>,
     /// Whether this is the agent's first run or a resume of it.
     pub(crate) kind: RunKind,
+    /// Launch notes the daemon adds for this run, such as why its YOLO is off (SEC-9).
+    pub(crate) notes: Vec<String>,
 }
 
 /// A run ready for the keeper.

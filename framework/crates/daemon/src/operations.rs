@@ -39,6 +39,9 @@ use crate::{
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a resume waits for the ended run's exit to be saved and its session read.
 const PREVIOUS_RUN_TIMEOUT: Duration = Duration::from_secs(30);
+/// The launch note of a child kept at YOLO off by the agent that started it (SEC-9).
+const YOLO_OFF_FOR_CREATOR: &str = "Kept YOLO off for this run, though this machine's \
+    setting is on, because the agent that started it has YOLO off.";
 struct RunInstructions<'a> {
     address: String,
     folder: &'a str,
@@ -509,7 +512,15 @@ impl Daemon {
                 .await?;
             effect_time_left(origin.deadline)?;
         }
-        let yolo = settings.yolo;
+        // SEC-9: an agent's child has YOLO on only where this machine's setting and the agent's
+        // own run both have it on, so a run with YOLO off cannot widen its reach through a child.
+        // A person's start takes the setting.
+        let creator_yolo = !matches!(origin.caller, Caller::Agent { yolo: false, .. });
+        let yolo = settings.yolo && creator_yolo;
+        let notes = (settings.yolo && !creator_yolo)
+            .then(|| YOLO_OFF_FOR_CREATOR.to_owned())
+            .into_iter()
+            .collect();
         let policy = LaunchPolicy {
             origin: origin.launch,
             unattended: origin.unattended,
@@ -574,6 +585,7 @@ impl Daemon {
             policy,
             session: session.as_deref(),
             kind: RunKind::Start,
+            notes,
         };
         let prepared = self
             .prepare_run(
@@ -1312,6 +1324,7 @@ impl Daemon {
             },
             session: Some(&session),
             kind: RunKind::Resume,
+            notes: Vec::new(),
         };
         let mut prepared = self
             .prepare_run(
