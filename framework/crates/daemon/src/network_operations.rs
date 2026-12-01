@@ -585,7 +585,8 @@ impl Daemon {
     ) -> Result<Value, ErrorBody> {
         let deadline = Instant::now() + START_RECEIPT_WAIT;
         let receipt = async {
-            self.ensure_route_to_run(target, caller).await?;
+            // An expired start only reads its receipt there and starts nothing, so it only wakes.
+            self.ensure_machine_route(target, caller).await?;
             self.call_peer(
                 target,
                 wire::ForwardParams {
