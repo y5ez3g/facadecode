@@ -3187,6 +3187,26 @@ fn grok_trust_and_tool_approval_wait_for_permission() {
     );
 }
 
+/// The sign-in screen of a home with no account, whichever choice is selected, waits for the
+/// person to sign in. Focus out redraws nothing: the box stays usable.
+#[test]
+fn grok_sign_in_waits_for_the_person_and_focus_out_changes_nothing() {
+    let rule = find("grok").unwrap().unwrap();
+    for label in ["sign-in", "sign-in-second-choice"] {
+        let read = read_box(&rule.input, &grok_screen(label));
+        assert_eq!(
+            (read.info.state, read.wait_kind),
+            (InputState::Interaction, Some(WaitKind::Auth)),
+            "{label}: {}",
+            read.info.evidence
+        );
+    }
+    assert_eq!(
+        read_input(&rule.input, &grok_screen("focus-out")).state,
+        InputState::Usable
+    );
+}
+
 /// `Starting session…` right above the box: the box takes no message until that row goes, though
 /// it is drawn and empty.
 #[test]

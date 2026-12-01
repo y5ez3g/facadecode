@@ -46,7 +46,7 @@
 	"status": {
 		"mechanism": "composer",
 		"working": ["^   \\S .+ \\[stop\\]$"],
-		"authentication": ["^ *Choose a sign-in method$"],
+		"authentication": ["^ +Select ↑/↓ \\| Continue Enter \\| Continue signed out Esc \\| Quit Ctrl\\+q$"],
 		"permission": ["^ +Do you trust the contents of this directory\\?$", "^  [0-9]+/[0-9]+:select  │ "]
 	},
 	"yolo": {

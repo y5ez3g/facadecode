@@ -847,7 +847,7 @@ mod tests {
     use facade_screen::Screen;
 
     /// Grok Build's rule: its MCP client replaces its first connection as it opens the session,
-    /// and its sign-in screen asks how to sign in, which these tests use.
+    /// and its sign-in screen offers to continue signed out, which these tests use.
     fn grok_rule() -> &'static facade_rules::Rule {
         facade_rules::find("grok").unwrap().unwrap()
     }
@@ -1630,7 +1630,9 @@ mod tests {
             None,
         );
         let mut screen = Screen::new(80, 24, 0);
-        screen.feed(b"  Choose a sign-in method");
+        screen.feed(
+            "    Select ↑/↓ | Continue Enter | Continue signed out Esc | Quit Ctrl+q".as_bytes(),
+        );
         agent.observe(&screen);
         agent.asks(None, now);
 
