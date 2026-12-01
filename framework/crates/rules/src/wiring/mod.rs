@@ -279,7 +279,8 @@ pub(crate) fn wire_managed(
 }
 
 /// The native profile a run of `rule`'s CLI uses, for a CLI that keeps one: Kiro's. A resume of
-/// session `resume` has the profile the CLI saved with it, `saved`.
+/// session `resume` has the profile the CLI saved with it, which `saved` reads from the CLI's
+/// history where the profile is not the person's own choice.
 pub(crate) fn native_profile(
     rule: &Rule,
     words: &[String],
@@ -287,7 +288,7 @@ pub(crate) fn native_profile(
     server: Option<&ManagedServer<'_>>,
     environment: &BTreeMap<String, String>,
     resume: Option<&str>,
-    saved: Option<&str>,
+    saved: &dyn Fn() -> Option<String>,
 ) -> Result<Option<String>, String> {
     if rule.cli != "kiro-cli" {
         return Ok(None);

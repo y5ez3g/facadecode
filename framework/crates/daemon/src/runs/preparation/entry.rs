@@ -28,9 +28,9 @@ struct State {
 }
 
 struct Written {
-    /// The file's bytes before Facade's first write; None where it did not exist.
+    /// The file's bytes just before Facade's latest write; None where it did not exist.
     original: Option<Vec<u8>>,
-    /// Facade made the file's folder.
+    /// One of Facade's writes made the file's folder.
     folder_made: bool,
     /// What Facade's latest write left in the file.
     bytes: Vec<u8>,
@@ -47,11 +47,15 @@ impl Entries {
             let folder_made = file.parent().is_some_and(|folder| !folder.exists());
             write(&file, text.as_bytes())
                 .map_err(|error| format!("{} could not be written: {error}", file.display()))?;
+            // What the file held just before this write is what it gets back: someone who saved it
+            // without the entry while a run used it made that theirs.
             let written = state.written.entry(file.clone()).or_insert(Written {
-                original: before,
-                folder_made,
+                original: None,
+                folder_made: false,
                 bytes: Vec::new(),
             });
+            written.original = before;
+            written.folder_made |= folder_made;
             written.bytes = text.into_bytes();
         }
         state.users.insert(id.into(), (file, entry.clone()));
@@ -63,6 +67,7 @@ impl Entries {
         let Ok(file) = file_of(cwd, entry) else {
             return;
         };
+        // An identical entry is this home's (`ProjectEntry::is_in`), which the run started with.
         if fs::read(&file).is_ok_and(|bytes| entry.is_in(&bytes)) {
             let mut state = self.state.lock().unwrap();
             state.users.insert(id.into(), (file, entry.clone()));
@@ -259,6 +264,25 @@ mod tests {
         fs::write(&file, edited.to_string()).unwrap();
         entries.released("a1");
         assert_eq!(fs::read_to_string(&file).unwrap(), edited.to_string());
+    }
+
+    /// A file the person saved without Facade's entry while a run used it gets back what they
+    /// saved, not what it held before Facade's first write.
+    #[test]
+    fn a_file_saved_meanwhile_keeps_what_the_person_saved() {
+        let (_home, cwd) = project("devin-entry-saved-meanwhile");
+        let file = cwd.join(FILE);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "{\"note\":\"before\"}").unwrap();
+        let entries = Entries::default();
+        entries.hold("a1", &cwd, &entry()).unwrap();
+        let saved = "{\n  \"note\": \"saved while a1 ran\"\n}";
+        fs::write(&file, saved).unwrap();
+        entries.hold("a2", &cwd, &entry()).unwrap();
+        assert!(entry().is_in(&fs::read(&file).unwrap()));
+        entries.released("a1");
+        entries.released("a2");
+        assert_eq!(fs::read_to_string(&file).unwrap(), saved);
     }
 
     #[test]

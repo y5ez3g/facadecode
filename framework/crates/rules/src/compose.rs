@@ -276,22 +276,17 @@ fn wire(
     policy: LaunchPolicy<'_>,
     resume: Option<&str>,
 ) -> (Wiring, BTreeMap<String, String>, Tools, bool) {
-    // The profile a CLI saved with a session comes from its history, which wiring does not read.
+    // The profile a CLI saved with a session comes from its history, which wiring does not read:
+    // compose reads it, where wiring asks for it.
     let cwd = server
         .map(|managed| managed.server.cwd)
         .or(session.map(|session| session.cwd));
-    let saved = resume
-        .zip(cwd)
-        .and_then(|(id, cwd)| crate::sessions::saved_profile(rule, cwd, environment, id));
-    let profile = wiring::native_profile(
-        rule,
-        words,
-        session,
-        server,
-        environment,
-        resume,
-        saved.as_deref(),
-    );
+    let saved = || {
+        resume
+            .zip(cwd)
+            .and_then(|(id, cwd)| crate::sessions::saved_profile(rule, cwd, environment, id))
+    };
+    let profile = wiring::native_profile(rule, words, session, server, environment, resume, &saved);
     let given = match (server, &profile) {
         (Some(server), Ok(profile)) => wiring::wire_managed(
             rule,

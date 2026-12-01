@@ -159,6 +159,9 @@ impl ProjectEntry {
             .as_object_mut()
             .ok_or_else(|| refused("has an mcpServers that is not an object"))?;
         match servers.get(SERVER) {
+            // An identical entry is one this Facade home wrote for an earlier run here: its
+            // launcher names this home's facade-mcp and starts no relay without a run's token,
+            // so no entry of the person's own is ever the same.
             Some(theirs) if *theirs == self.server => Ok(None),
             Some(_) => Err(refused(&format!(
                 "names a {SERVER} server that is not Facade's"
@@ -170,7 +173,9 @@ impl ProjectEntry {
         }
     }
 
-    /// Whether `bytes` hold the entry.
+    /// Whether `bytes` hold the entry, which then this Facade home wrote: its launcher names this
+    /// home's facade-mcp and starts no relay without a run's token, so no entry of the person's own
+    /// is ever the same.
     pub fn is_in(&self, bytes: &[u8]) -> bool {
         plain_object(bytes).is_ok_and(|config| config["mcpServers"][SERVER] == self.server)
     }
