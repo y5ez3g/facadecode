@@ -31,7 +31,7 @@ LOGOS = {
     "opencode": "opencode-dark.svg",
     "pi": "pi.svg",
     "devin": "devin-dark.svg",
-    "agent": "cursor-dark.svg",
+    "grok": "grok-dark.svg",
     "kiro-cli": "kiro.svg",
     "qoder": "qoder.svg",
     "omp": "omp.png",
@@ -39,7 +39,7 @@ LOGOS = {
 }
 ICONS = list(LOGOS)
 # The one-color logos, drawn in the theme's foreground.
-MONOCHROME = ("codex", "devin", "agent", "copilot")
+MONOCHROME = ("codex", "devin", "grok", "copilot")
 # A color that each logo draws in the theme's foreground instead.
 FOREGROUND = {"opencode": "#FFFFFF"}
 GLYPHS = {".notdef": TTGlyphPen(None).glyph()}
@@ -129,7 +129,7 @@ font.setupCharacterMap({0xe001 + i: glyph(icon) for i, icon in enumerate(ICONS)}
 font.setupGlyf(GLYPHS)
 font.setupHorizontalMetrics({name: (1024, getattr(glyph, "xMin", 0)) for name, glyph in GLYPHS.items()})
 font.setupHorizontalHeader(ascent=896, descent=-128)
-    font.setupNameTable({"familyName": "Facade Agent Icons", "styleName": "Regular", "uniqueFontIdentifier": "FacadeAgentIcons-1", "fullName": "Facade Agent Icons", "psName": "FacadeAgentIcons"})
+font.setupNameTable({"familyName": "Facade Agent Icons", "styleName": "Regular", "uniqueFontIdentifier": "FacadeAgentIcons-1", "fullName": "Facade Agent Icons", "psName": "FacadeAgentIcons"})
 font.setupOS2(sTypoAscender=896, sTypoDescender=-128, usWinAscent=896, usWinDescent=128)
 font.setupPost()
 font.font["COLR"] = buildCOLR({glyph(icon): layers for icon, layers in LAYERS.items()}, version=0, glyphMap=font.font.getReverseGlyphMap())

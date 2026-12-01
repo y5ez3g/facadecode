@@ -375,8 +375,8 @@
 					"fontCharacter": "\\E007"
 				}
 			},
-			"facade-cli-agent": {
-				"description": "%config.cursor.title%",
+			"facade-cli-grok": {
+				"description": "%config.grok.title%",
 				"default": {
 					"fontPath": "./media/agent-icons.woff",
 					"fontCharacter": "\\E008"
