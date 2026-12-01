@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 
 use facade_base::system::{SYSTEM, System};
 
-use super::servers::{Entry, SERVER, agy_entry};
-use crate::formats::{HookArg, encoded_powershell, facade_hook, powershell_word};
+use super::servers::{Entry, RUN_TOKEN, SERVER, agy_entry, windows_launcher};
+use crate::formats::{HookArg, facade_hook};
 use crate::{CommandLine, RUN_CREDENTIAL_ARG, Rule};
 
 /// Where Antigravity reads a plugin named `facade` in a workspace root: the run's own in its
@@ -28,9 +28,6 @@ pub const PLUGIN_MEMBERS: &[&str] = &["plugin.json", "mcp_config.json", "hooks.j
 /// The permission rule that lets every tool of the run's plugin's server run without asking:
 /// Antigravity names a plugin's server `<plugin>_<server>`.
 pub(super) const ALLOW_TOOLS: &str = "mcp(facade_facade/*)";
-
-/// The managed CLI's launcher reads this variable and removes it from the relay environment.
-pub(super) const AGY_RUN_TOKEN: &str = "FACADE_RUN_TOKEN";
 
 /// Whether a run of `cli` is given Facade Framework's tools by a plugin, which Facade Framework
 /// 0.0.1 placed in the folder the run starts in: Antigravity's.
@@ -140,8 +137,8 @@ pub fn plugin_files(program: &str, facade: &str) -> Vec<(String, String)> {
         System::Windows => windows_launcher(program, false),
         _ => {
             let script = format!(
-                r#"token=${AGY_RUN_TOKEN}
-unset {AGY_RUN_TOKEN}
+                r#"token=${RUN_TOKEN}
+unset {RUN_TOKEN}
 if [ -n "$token" ]; then exec "$1" {RUN_CREDENTIAL_ARG} "$token"; fi
 exec "$1""#,
             );
@@ -172,38 +169,6 @@ exec "$1""#,
 
 fn pretty(value: Value) -> String {
     format!("{value:#}\n")
-}
-
-/// Start the relay with inherited handles so PowerShell never handles its MCP bytes. The relay
-/// takes the run's credential from the CLI's environment; where `required`, a CLI without it, such
-/// as a session the person starts, gets no relay and so no tools.
-pub(super) fn windows_launcher(program: &str, required: bool) -> (String, Vec<String>) {
-    let program = powershell_word(program);
-    let required = if required {
-        "if (-not $token) { exit 1 }\n"
-    } else {
-        ""
-    };
-    let script = format!(
-        r#"$ErrorActionPreference = 'Stop'
-$token = $env:{AGY_RUN_TOKEN}
-{required}$start = [System.Diagnostics.ProcessStartInfo]::new()
-$start.FileName = {program}
-$start.UseShellExecute = $false
-$start.EnvironmentVariables.Remove('{AGY_RUN_TOKEN}')
-if ($token) {{
-    if ($token -cnotmatch '^[0-9a-f]{{64}}$') {{ exit 1 }}
-    $start.Arguments = "{RUN_CREDENTIAL_ARG} $token"
-}}
-$child = [System.Diagnostics.Process]::Start($start)
-$child.WaitForExit()
-exit $child.ExitCode
-"#,
-    );
-    let command = encoded_powershell(&script);
-    let mut words = command.split_ascii_whitespace().map(str::to_owned);
-    let launcher = words.next().expect("encoded PowerShell names its program");
-    (launcher, words.collect())
 }
 
 #[cfg(test)]

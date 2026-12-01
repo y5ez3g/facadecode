@@ -194,14 +194,6 @@ impl Preparation {
             ..
         } = command_line;
         notes.extend(launch_notes);
-        let project_entry =
-            project_entry.map(|(relative, entry)| (Path::new(request.cwd).join(relative), entry));
-        if let Some((file, _)) = &project_entry {
-            notes.push(format!(
-                "Uses the facade server in {} that the Devin runs in this folder share, because Devin on Windows reads MCP servers only from its own and the project's files. It holds no run's identity, so a Devin session you start there yourself gets no Facade tools. Facade adds it where it is missing and removes it after the last of those runs.",
-                file.display()
-            ));
-        }
         notes.extend(environment::apply(
             &mut env,
             added,
@@ -316,19 +308,37 @@ impl Preparation {
             self.plugins.used(id, cwd);
         }
         let program = self.held.facade_mcp();
-        if let Some((relative, entry)) =
+        if let Some(entry) =
             rule.and_then(|rule| facade_rules::project_entry(rule, &program.to_string_lossy()))
         {
-            self.entries.recovered(id, &cwd.join(relative), &entry);
+            self.entries.recovered(id, cwd, &entry);
         }
     }
 
-    /// Has run `id` use the project entry in `file`, adding it where it is missing. A failure is
-    /// logged: the run then has no Facade tools, which its readiness reports. Blocking.
-    pub(crate) fn hold_entry(&self, id: &str, file: &Path, entry: &serde_json::Value) {
-        if let Err(why) = self.entries.hold(id, file, entry) {
-            facade_base::log::write("daemon", "warn", &format!("#{id}: {why}"));
+    /// Has run `id` in `cwd` use its project entry, adding it where it is missing. Rules checked
+    /// the file as they composed the launch; where it changed since, or cannot be written, the run
+    /// has no Facade tools, which its launch notes and the daemon log say. Returns whether the
+    /// run has the entry. Blocking.
+    pub(crate) fn hold_entry(
+        &self,
+        id: &str,
+        cwd: &Path,
+        entry: &facade_rules::ProjectEntry,
+    ) -> bool {
+        let Err(why) = self.entries.hold(id, cwd, entry) else {
+            return true;
+        };
+        facade_base::log::write("daemon", "warn", &format!("#{id}: {why}"));
+        if let Some(run) = folder::find(&self.folders, id)
+            && let Err(error) = folder::note_entry_refused(&run, &why)
+        {
+            facade_base::log::write(
+                "daemon",
+                "warn",
+                &format!("#{id}: could not note the refused entry: {error}"),
+            );
         }
+        false
     }
 
     /// Drops a run's plugin and project entry references, and removes an unused plugin or entry

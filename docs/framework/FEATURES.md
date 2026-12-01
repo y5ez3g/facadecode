@@ -72,6 +72,13 @@ and `facade start copilot` for GitHub Copilot CLI. Kiro uses its V3 terminal.
 A Kiro session saved with a native profile retains that profile's tools when resumed. Facade Framework's
 managed relay and session-start hook use a Facade Framework profile.
 
+On Windows, a managed Devin run gets Facade Framework's tools from a `facade` server that Facade
+Framework writes into the project's `.devin/mcp_config.local.json` while Devin runs there are
+active, beside what the file already holds, and takes out after the last of them. A Devin session
+you start in that folder yourself sees that `facade` server, which does not start. A file Facade
+Framework could not write back whole, such as one with comments, or a `facade` server of your own
+there, leaves the run without the tools, and `facade status <AGENT>` says why.
+
 When a Cursor or Claude project import points `facade` at another installation, a managed Devin
 run skips that source and uses its own relay. The **Facade added** section in `facade status <AGENT>`
 and the daemon log name the conflicting file and explain that the source's other MCP servers and

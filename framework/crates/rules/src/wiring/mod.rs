@@ -35,6 +35,7 @@ use serde_json::Value;
 
 use crate::{ManagedServer, RUN_CREDENTIAL_ARG, Rule};
 
+pub use devin::ProjectEntry;
 pub(crate) use devin::user_dir as devin_config_dir;
 pub use plugin::{
     AGY_PLUGIN_ROOT, PLUGIN_FOLDER, PLUGIN_MEMBERS, isolate_agy_plugin, plugin_files,
@@ -43,17 +44,13 @@ pub use plugin::{
 pub use session_report::SessionReport;
 pub(crate) use session_report::{Hooked, install_hook};
 
-/// The project MCP file, relative to the folder a run of `cli` starts in, and the `facade` server
-/// of `program` that the runs there share in it: Devin's on Windows. None for any other.
-pub fn project_entry(cli: &str, program: &str) -> Option<(PathBuf, Value)> {
-    (cli == "devin" && facade_base::system::SYSTEM == facade_base::system::System::Windows).then(
-        || {
-            (
-                PathBuf::from(devin::PROJECT_ENTRY_FILE),
-                devin::shared_entry(program),
-            )
-        },
-    )
+/// The `facade` server of `program` that the runs of `cli` in a folder share in a project MCP
+/// file: Devin's on Windows. None for any other.
+pub fn project_entry(cli: &str, program: &str) -> Option<ProjectEntry> {
+    match cli {
+        "devin" => devin::project_entry(facade_base::system::SYSTEM, program),
+        _ => None,
+    }
 }
 
 /// A managed CLI that can run its project's relay under a separate Guest identity.
@@ -156,9 +153,9 @@ pub(crate) struct Wiring {
     pub(crate) profile_name: Option<String>,
     /// One native configuration file read from the workspace, named relative to its root.
     pub(crate) workspace_file: Option<(PathBuf, String)>,
-    /// A project MCP file, named relative to the folder the CLI starts in, and the `facade` server
-    /// the runs there share in it. It holds no run's identity. Devin's on Windows.
-    pub(crate) project_entry: Option<(PathBuf, Value)>,
+    /// The `facade` server the runs in the folder the CLI starts in share in a project MCP file.
+    /// It holds no run's identity. Devin's on Windows.
+    pub(crate) project_entry: Option<ProjectEntry>,
 }
 
 /// The managed run's wiring and how it gets Facade Framework's tools.

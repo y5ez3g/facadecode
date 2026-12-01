@@ -195,6 +195,12 @@ impl<'a> Notes<'a> {
                 self.push("Configured the CLI to allow Facade's own tools for this run.");
             }
         }
+        if let Some(entry) = &command.project_entry {
+            self.push(format!(
+                "Added Facade's facade server to {} in the workspace where it is missing. The Devin runs in this folder share it, because Devin on Windows reads MCP servers only from its own and the project's files. It holds no run's identity, so a Devin session you start there yourself sees a facade server that does not start. Facade takes it out after the last of those runs.",
+                entry.file.display()
+            ));
+        }
         if settings_applied && cli == "omp" {
             self.push("Set mcp.shared to false so MCP servers run inside this OMP process.");
             self.push(concat!(

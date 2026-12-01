@@ -888,9 +888,17 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   discovery manifest in that root skips the workspace's.
   Preparation removes that private plugin on run exit. A Devin run on Windows adds Facade Framework's
   `facade` server to its folder's `.devin/mcp_config.local.json` as it starts, after a resume has
-  let go of the previous run, beside the person's content and unless the file already holds it.
-  The entry goes after the last run there that uses it, recovered runs included; one someone
-  changed stays. A workspace plugin Facade Framework 0.0.1
+  let go of the previous run, beside the person's content and unless the file already holds it,
+  the file's format coming from Rules (`ProjectEntry`). Runs are counted by the folder's real path,
+  so two spellings of one folder share one entry. An entry that cannot be added then leaves the
+  run without Facade's tools, as its launch notes say. After the last run there that uses it, a
+  file unchanged since Facade wrote it gets back the bytes it had before; a changed one loses only
+  Facade's entry, and an entry someone changed stays. Only a file or folder that did not exist
+  before Facade's first write goes. A run still running when a daemon recovers keeps its entry
+  until it ends, but what the file held before is then unknown, so only Facade's entry comes out.
+  An entry whose last run ended while no daemon ran stays until a later run in that folder ends;
+  it holds no identity, and its launcher starts no relay without a run's credential. A workspace
+  plugin Facade Framework 0.0.1
   placed goes only after the last recovered run using it ends, and only when its ownership record
   and current files still match.
   A run-owned workspace file has

@@ -9,6 +9,8 @@ use super::projection::{self, Projection};
 
 pub(super) const LAUNCH_NOTES: &str = "launch-notes.json";
 const AUTOMATIC_TRUST: &str = "automatic-trust";
+/// Why the run's project entry could not be added as it started.
+const ENTRY_REFUSED: &str = "entry-refused";
 
 /// The private file plan carried by a prepared run. Only preparation interprets it.
 #[derive(Clone, Default)]
@@ -167,6 +169,16 @@ pub(crate) fn note_automatic_trust(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Records why the run's project entry could not be added as it started, for its launch notes.
+pub(super) fn note_entry_refused(run: &Path, why: &str) -> io::Result<()> {
+    let mut file = facade_base::files::private_options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(run.join(ENTRY_REFUSED))?;
+    file.write_all(why.as_bytes())
+}
+
 pub(super) fn launch_notes(run: &Path) -> Vec<String> {
     let mut notes: Vec<String> = std::fs::read(run.join(LAUNCH_NOTES))
         .ok()
@@ -177,6 +189,11 @@ pub(super) fn launch_notes(run: &Path) -> Vec<String> {
             "Answered the workspace trust prompt because YOLO was on for this unattended launch."
                 .into(),
         );
+    }
+    if let Ok(why) = std::fs::read_to_string(run.join(ENTRY_REFUSED)) {
+        notes.push(format!(
+            "Could not give this run Facade's tools because {why}."
+        ));
     }
     notes
 }
@@ -233,6 +250,22 @@ mod tests {
         assert!(!is_run_folder(runs, &runs.join("a1")));
         assert!(!is_run_folder(runs, &folder.join("plugin")));
         assert!(!is_run_folder(&runs.join("a1"), &folder));
+    }
+
+    /// A project entry refused as the run started shows in its launch notes, with why.
+    #[test]
+    fn a_refused_entry_shows_in_the_launch_notes() {
+        let run = crate::test_folder::TestFolder::new("run-entry-refused");
+        std::fs::write(run.join(LAUNCH_NOTES), r#"["Uses the facade server."]"#).unwrap();
+        assert_eq!(launch_notes(&run), ["Uses the facade server."]);
+        note_entry_refused(&run, "the file is not a JSON object Facade can read").unwrap();
+        assert_eq!(
+            launch_notes(&run),
+            [
+                "Uses the facade server.",
+                "Could not give this run Facade's tools because the file is not a JSON object Facade can read."
+            ]
+        );
     }
 
     /// The run folders of agents without records go. Those of agents with records stay.

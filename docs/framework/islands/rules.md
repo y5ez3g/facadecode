@@ -721,8 +721,10 @@ session. It also defines the formats of Facade Framework's hooks.
     Antigravity's run plugin in the run's folder with `isolate_agy_plugin`, and removes a workspace
     plugin Facade Framework 0.0.1 placed using `uses_folder_plugin(cli)`, `PLUGIN_FOLDER` and
     `PLUGIN_MEMBERS`.
-  - `project_entry(cli, program)`: the project MCP file and the shared `facade` server of a CLI
-    whose runs in a folder share one, Devin's on Windows, which recovery counts again.
+  - `project_entry(cli, program) -> Option<ProjectEntry>`: the shared `facade` server of a CLI whose
+    runs in a folder share one in a project MCP file, Devin's on Windows, which recovery counts
+    again. `ProjectEntry` names the file and says how the entry goes into and out of its bytes
+    (`add`, `is_in`, `take_out`); the daemon keeps the file.
   - `runs_start_guest_entry`, `guest_entry_serves_run` and `session_ends_with_process` support
     the older running-session paths.
   - For `facade hook` (the facade crate's hooks): `hook`, pure functions of a hook's input and output:
@@ -743,9 +745,11 @@ from no variable and its `--config` carries no MCP servers, the run's server is 
 the runs in a folder share in that folder's `.devin/mcp_config.local.json`. The entry holds no
 identity: a launcher of `facade-mcp` takes the run's credential from `FACADE_RUN_TOKEN` in Devin's
 environment, which Devin passes to the servers it starts in-process, and starts no relay without
-it, so a Devin session the person starts there gets no tools. The daemon adds the entry beside the
-person's content and takes it out after the last run that uses it; a `facade` server of the
-person's own there is a conflict. Devin looks for project configuration up to
+it, so a Devin session the person starts there sees a `facade` server that does not start. Rules
+check the file as they compose the launch and say how the entry goes into and out of it
+(`ProjectEntry`): only a plain JSON object, which Facade can write back keeping all of the
+person's content, takes it, and a `facade` server of the person's own there is a conflict. The
+daemon adds the entry and takes it out after the last run that uses it. Devin looks for project configuration up to
 the nearest Git or Jujutsu root. The launch checks the effective project entry named `facade`,
 following Devin's precedence. When that entry is a Claude, Cursor, OpenCode or Zed import that points
 to another installation or Facade home, the private configuration skips that import for the run.
@@ -771,10 +775,14 @@ A native profile selected at launch, in the workspace or user settings, or in a 
 keeps its own configuration and tools.
 
 `mod.rs` selects the wiring for each CLI. `servers` and `run_tools` build the run's server entry
-and tool configuration. `conflicts` checks for the person's own `facade` server. `settings`
-merges the person's Antigravity `--settings` and Muse Code `-c hooks=` with the run's settings.
-`session_report` builds session-reporting hooks, `plugin` builds the Antigravity run's plugin,
-and `config_files` locates a CLI's settings. `hook` defines the inputs and outputs of hooks.
+and tool configuration; `servers` also builds the Windows launcher of a server entry that the runs
+in a folder share, which takes the run's credential from `FACADE_RUN_TOKEN` in the CLI's
+environment, for Antigravity's plugin and Devin's project entry. `conflicts` checks for the
+person's own `facade` server. `settings` merges the person's Antigravity `--settings` and Muse
+Code `-c hooks=` with the run's settings. `session_report` builds session-reporting hooks,
+`plugin` builds the Antigravity run's plugin, `devin` Devin's private configuration and, on
+Windows, its project entry and that entry's file format (`ProjectEntry`), and `config_files`
+locates a CLI's settings. `hook` defines the inputs and outputs of hooks.
 
 ## Reading the code
 

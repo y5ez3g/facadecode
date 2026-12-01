@@ -59,9 +59,9 @@ pub struct CommandLine {
     pub plugin: Vec<(String, String)>,
     /// A native configuration file named relative to the workspace and owned by this run.
     pub workspace_file: Option<(PathBuf, String)>,
-    /// A project MCP file named relative to the folder the CLI starts in, and the `facade` server
-    /// the runs there share in it, which holds no run's identity: Devin's on Windows.
-    pub project_entry: Option<(PathBuf, serde_json::Value)>,
+    /// The `facade` server the runs in the folder the CLI starts in share in a project MCP file,
+    /// which holds no run's identity: Devin's on Windows.
+    pub project_entry: Option<wiring::ProjectEntry>,
     /// How the CLI was given Facade Framework's tools.
     pub tools: Tools,
     /// A configuration file that names a Facade server, for connection diagnostics.

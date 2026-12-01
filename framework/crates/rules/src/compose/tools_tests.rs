@@ -553,6 +553,7 @@ fn what_a_launch_added_to_the_environment_comes_out_again() {
         ("pi", vec![("PATH", "/bin")], false),
         ("muse", vec![("PATH", "/bin")], false),
         ("agy", vec![("PATH", "/bin")], true),
+        ("devin", vec![("PATH", "/bin")], true),
         ("fake", vec![("PATH", "/bin")], true),
     ] {
         let mut set: BTreeMap<String, String> = person
@@ -570,6 +571,23 @@ fn what_a_launch_added_to_the_environment_comes_out_again() {
         );
         rule.remove_wiring_environment(&mut started);
         assert_eq!(started, set, "{cli}");
+    }
+}
+
+/// A child launch from a run's environment does not carry the run's credential, which an
+/// Antigravity run, and a Devin run on Windows, hold in FACADE_RUN_TOKEN for a server entry that
+/// the runs in a folder share.
+#[test]
+fn a_child_launch_does_not_carry_the_run_s_token() {
+    for cli in ["agy", "devin"] {
+        let mut env: BTreeMap<String, String> = run_variables().into_iter().collect();
+        let kept = env.clone();
+        env.insert("FACADE_RUN_TOKEN".into(), RUN_TOKEN.into());
+        find(cli)
+            .unwrap()
+            .unwrap()
+            .remove_wiring_environment(&mut env);
+        assert_eq!(env, kept, "{cli}");
     }
 }
 

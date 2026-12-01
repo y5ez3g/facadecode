@@ -1,7 +1,9 @@
 //! A project shared entry: Facade Framework's `facade` server in a project MCP file of the CLI's, which
 //! the runs in that folder share while any of them runs (Devin's on Windows). The entry holds no
-//! run's identity. The person's own content in the file stays as it is, the entry goes after the
-//! last run that uses it, and an entry that someone changed stays.
+//! run's identity. Rules say what the entry looks like in the file; this keeps the file. The
+//! person's own content stays: after the last run that uses the entry, a file unchanged since
+//! Facade wrote it gets back what it held before, and a changed one loses only Facade's entry.
+//! Only a file or folder that did not exist before Facade's first write goes.
 
 use std::collections::HashMap;
 use std::fs;
@@ -9,101 +11,116 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use serde_json::{Map, Value};
+use facade_base::files::real_path;
+use facade_rules::ProjectEntry;
 
-const SERVERS: &str = "mcpServers";
-const SERVER: &str = "facade";
-
-/// The entry each run uses, by agent.
 #[derive(Default)]
 pub(super) struct Entries {
-    users: Mutex<HashMap<String, (PathBuf, Value)>>,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    /// The file each run's entry is in, by agent, with the entry.
+    users: HashMap<String, (PathBuf, ProjectEntry)>,
+    /// What Facade's first write changed in each file while runs use it.
+    written: HashMap<PathBuf, Written>,
+}
+
+struct Written {
+    /// The file's bytes before Facade's first write; None where it did not exist.
+    original: Option<Vec<u8>>,
+    /// Facade made the file's folder.
+    folder_made: bool,
+    /// What Facade's latest write left in the file.
+    bytes: Vec<u8>,
 }
 
 impl Entries {
-    /// Has run `id` use `entry` in `file`, adding it where the file names no `facade` server.
-    /// Returns why the run cannot have it.
-    pub(super) fn hold(&self, id: &str, file: &Path, entry: &Value) -> Result<(), String> {
-        let mut users = self.users.lock().unwrap();
-        let mut config = read(file)?;
-        let servers = config
-            .entry(SERVERS)
-            .or_insert_with(|| Value::Object(Map::new()))
-            .as_object_mut()
-            .ok_or_else(|| format!("{} has an {SERVERS} that is not an object", file.display()))?;
-        match servers.get(SERVER) {
-            Some(theirs) if theirs == entry => {}
-            Some(_) => {
-                return Err(format!(
-                    "{} names a {SERVER} server that is not Facade's; Facade leaves it as it is, and the run has no Facade tools",
-                    file.display()
-                ));
-            }
-            None => {
-                servers.insert(SERVER.into(), entry.clone());
-                write(file, &config)
-                    .map_err(|error| format!("{} could not be written: {error}", file.display()))?;
-            }
+    /// Has run `id` in `cwd` use `entry`, adding it where its file does not hold it. Returns why
+    /// the run cannot have it.
+    pub(super) fn hold(&self, id: &str, cwd: &Path, entry: &ProjectEntry) -> Result<(), String> {
+        let file = file_of(cwd, entry)?;
+        let mut state = self.state.lock().unwrap();
+        let (before, text) = added(&file, entry)?;
+        if let Some(text) = text {
+            let folder_made = file.parent().is_some_and(|folder| !folder.exists());
+            write(&file, text.as_bytes())
+                .map_err(|error| format!("{} could not be written: {error}", file.display()))?;
+            let written = state.written.entry(file.clone()).or_insert(Written {
+                original: before,
+                folder_made,
+                bytes: Vec::new(),
+            });
+            written.bytes = text.into_bytes();
         }
-        users.insert(id.into(), (file.into(), entry.clone()));
+        state.users.insert(id.into(), (file, entry.clone()));
         Ok(())
     }
 
-    /// A recovered run `id` uses `entry` where `file` holds it.
-    pub(super) fn recovered(&self, id: &str, file: &Path, entry: &Value) {
-        if read(file).is_ok_and(|config| config[SERVERS][SERVER] == *entry) {
-            let mut users = self.users.lock().unwrap();
-            users.insert(id.into(), (file.into(), entry.clone()));
+    /// A run `id` in `cwd` that recovery found running uses `entry` where its file holds it.
+    pub(super) fn recovered(&self, id: &str, cwd: &Path, entry: &ProjectEntry) {
+        let Ok(file) = file_of(cwd, entry) else {
+            return;
+        };
+        if fs::read(&file).is_ok_and(|bytes| entry.is_in(&bytes)) {
+            let mut state = self.state.lock().unwrap();
+            state.users.insert(id.into(), (file, entry.clone()));
         }
     }
 
-    /// Run `id` is done with its entry. After the last run using it, the entry goes, with what
-    /// only it filled: an empty server table, and a file and folder Facade alone left.
+    /// Run `id` is done with its entry. After the last run using it, the file gets back what it
+    /// held before Facade's first write where nobody changed it since; otherwise only Facade's
+    /// entry comes out. A file and folder go only where Facade made them.
     pub(super) fn released(&self, id: &str) {
-        let mut users = self.users.lock().unwrap();
-        let Some((file, entry)) = users.remove(id) else {
+        let mut state = self.state.lock().unwrap();
+        let Some((file, entry)) = state.users.remove(id) else {
             return;
         };
-        if users.values().any(|(other, _)| *other == file) {
+        if state.users.values().any(|(other, _)| *other == file) {
             return;
         }
-        let Ok(mut config) = read(&file) else {
+        let written = state.written.remove(&file);
+        let Ok(current) = fs::read(&file) else {
             return;
         };
-        let Some(servers) = config.get_mut(SERVERS).and_then(Value::as_object_mut) else {
-            return;
-        };
-        if servers.get(SERVER) != Some(&entry) {
-            facade_base::log::write(
-                "daemon",
-                "info",
-                &format!(
-                    "the facade server in {} was changed since Facade added it. Facade kept it.",
-                    file.display()
-                ),
-            );
-            return;
-        }
-        servers.shift_remove(SERVER);
-        if servers.is_empty() {
-            config.shift_remove(SERVERS);
-        }
-        let removed = if config.is_empty() {
-            fs::remove_file(&file).map(|()| {
-                if let Some(folder) = file.parent() {
-                    // Another file keeps its folder.
-                    let _ = fs::remove_dir(folder);
+        let done = match written {
+            Some(Written {
+                original,
+                folder_made,
+                bytes,
+            }) if current == bytes => match original {
+                Some(original) => write(&file, &original),
+                None => remove(&file, folder_made),
+            },
+            written => {
+                let Some((rest, empty)) = entry.take_out(&current) else {
+                    facade_base::log::write(
+                        "daemon",
+                        "info",
+                        &format!(
+                            "the facade server in {} was changed since Facade added it. Facade kept it.",
+                            file.display()
+                        ),
+                    );
+                    return;
+                };
+                match written {
+                    Some(Written {
+                        original: None,
+                        folder_made,
+                        ..
+                    }) if empty => remove(&file, folder_made),
+                    _ => write(&file, rest.as_bytes()),
                 }
-            })
-        } else {
-            write(&file, &config)
+            }
         };
-        if let Err(error) = removed {
+        if let Err(error) = done {
             facade_base::log::write(
                 "daemon",
                 "warn",
                 &format!(
-                    "could not remove the facade server from {}: {error}",
+                    "could not take the facade server out of {}: {error}",
                     file.display()
                 ),
             );
@@ -111,106 +128,167 @@ impl Entries {
     }
 }
 
-/// The file's JSON object, an empty one where it does not exist. Devin's files are plain JSON;
-/// one that is not stays as it is.
-fn read(file: &Path) -> Result<Map<String, Value>, String> {
-    let text = match fs::read_to_string(file) {
-        Ok(text) => text,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Map::new()),
-        Err(error) => return Err(format!("{} could not be read: {error}", file.display())),
-    };
-    match serde_json::from_str(&text) {
-        Ok(Value::Object(config)) => Ok(config),
-        _ => Err(format!(
-            "{} is not a JSON object Facade can read; Facade leaves it as it is, and the run has no Facade tools",
-            file.display()
-        )),
-    }
+/// The entry's file for runs in `cwd`, under the folder's real path, so that runs naming one
+/// folder differently share one entry.
+fn file_of(cwd: &Path, entry: &ProjectEntry) -> Result<PathBuf, String> {
+    let folder = real_path(cwd).map_err(|error| format!("{}: {error}", cwd.display()))?;
+    Ok(folder.join(&entry.file))
 }
 
-/// Replaces the file with `config` whole, so that a reader never sees part of it.
-fn write(file: &Path, config: &Map<String, Value>) -> io::Result<()> {
+/// The file's bytes, None where it does not exist, and its text with the entry added, None where
+/// it holds the entry already; or why it cannot have the entry, which rules say.
+fn added(file: &Path, entry: &ProjectEntry) -> Result<(Option<Vec<u8>>, Option<String>), String> {
+    let before = match fs::read(file) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("{} could not be read: {error}", file.display())),
+    };
+    let text = entry.add(file, before.as_deref())?;
+    Ok((before, text))
+}
+
+/// Replaces the file with `bytes` whole, so that a reader never sees part of it.
+fn write(file: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder)?;
     }
     let staged = file.with_extension("json.facade-tmp");
-    let text = format!("{:#}\n", Value::Object(config.clone()));
-    fs::write(&staged, text)?;
+    fs::write(&staged, bytes)?;
     fs::rename(&staged, file).inspect_err(|_| {
         let _ = fs::remove_file(&staged);
     })
+}
+
+/// Removes a file Facade made, and its folder where Facade made that too and nothing else is in it.
+fn remove(file: &Path, folder_made: bool) -> io::Result<()> {
+    fs::remove_file(file)?;
+    if folder_made && let Some(folder) = file.parent() {
+        // Another file keeps its folder.
+        let _ = fs::remove_dir(folder);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_folder::TestFolder;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
-    fn entry() -> Value {
-        json!({ "command": "powershell.exe", "args": ["-EncodedCommand", "Facade's launcher"] })
+    const FILE: &str = ".devin/mcp_config.local.json";
+
+    fn entry() -> ProjectEntry {
+        ProjectEntry::new(
+            FILE,
+            json!({ "command": "powershell.exe", "args": ["launcher"] }),
+        )
+    }
+
+    fn project(test: &str) -> (TestFolder, PathBuf) {
+        let home = TestFolder::new(test);
+        let cwd = home.join("project");
+        fs::create_dir_all(&cwd).unwrap();
+        (home, cwd)
     }
 
     #[test]
-    fn the_entry_is_written_shared_and_removed_after_the_last_run() {
-        let home = TestFolder::new("devin-entry-own");
-        let file = home.join("project/.devin/mcp_config.local.json");
+    fn the_entry_is_written_shared_and_removed_with_what_facade_made() {
+        let (_home, cwd) = project("devin-entry-own");
+        let file = cwd.join(FILE);
         let entries = Entries::default();
-        entries.hold("a1", &file, &entry()).unwrap();
-        let written: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-        assert_eq!(written, json!({ "mcpServers": { "facade": entry() } }));
-        entries.hold("a2", &file, &entry()).unwrap();
+        entries.hold("a1", &cwd, &entry()).unwrap();
+        assert!(entry().is_in(&fs::read(&file).unwrap()));
+        entries.hold("a2", &cwd, &entry()).unwrap();
         entries.released("a1");
         assert!(file.is_file(), "a2 still uses it");
         entries.released("a2");
         assert!(!file.exists());
-        assert!(!home.join("project/.devin").exists());
-        assert!(home.join("project").is_dir());
+        assert!(!cwd.join(".devin").exists(), "Facade made the folder");
     }
 
     #[test]
-    fn the_person_s_content_stays_and_their_own_facade_server_is_a_conflict() {
-        let home = TestFolder::new("devin-entry-person");
-        let file = home.join("project/.devin/mcp_config.local.json");
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let theirs = json!({ "mcpServers": { "db": { "command": "db-mcp" } }, "note": "mine" });
-        fs::write(&file, theirs.to_string()).unwrap();
+    fn the_person_s_file_and_folder_stay_as_they_were() {
+        let (_home, cwd) = project("devin-entry-person");
+        let file = cwd.join(FILE);
+        fs::create_dir_all(cwd.join(".devin")).unwrap();
         let entries = Entries::default();
-        entries.hold("a1", &file, &entry()).unwrap();
-        let written: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-        assert_eq!(written["mcpServers"]["db"], theirs["mcpServers"]["db"]);
-        assert_eq!(written["note"], "mine");
+        for theirs in ["{}", "{ \"mcpServers\": {} }", "{\"note\":\"mine\"}"] {
+            fs::write(&file, theirs).unwrap();
+            entries.hold("a1", &cwd, &entry()).unwrap();
+            entries.released("a1");
+            assert_eq!(fs::read_to_string(&file).unwrap(), theirs, "the same bytes");
+        }
+        fs::remove_file(&file).unwrap();
+        entries.hold("a1", &cwd, &entry()).unwrap();
+        entries.released("a1");
+        assert!(!file.exists());
+        assert!(
+            cwd.join(".devin").is_dir(),
+            "the person's empty folder stays"
+        );
+
+        // A file the person changed meanwhile loses only Facade's entry.
+        fs::write(&file, "{}").unwrap();
+        entries.hold("a1", &cwd, &entry()).unwrap();
+        let mut changed: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        changed["mcpServers"]["db"] = json!({ "command": "db-mcp" });
+        fs::write(&file, changed.to_string()).unwrap();
         entries.released("a1");
         let left: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-        assert_eq!(left, theirs);
+        assert_eq!(
+            left,
+            json!({ "mcpServers": { "db": { "command": "db-mcp" } } })
+        );
 
-        let own = json!({ "mcpServers": { "facade": { "command": "their-server" } } });
-        fs::write(&file, own.to_string()).unwrap();
-        let why = entries.hold("a2", &file, &entry()).unwrap_err();
-        assert!(why.contains("not Facade's"), "{why}");
-        fs::write(&file, "{ // a comment\n}").unwrap();
-        let why = entries.hold("a3", &file, &entry()).unwrap_err();
-        assert!(why.contains("not a JSON object"), "{why}");
-        assert_eq!(fs::read_to_string(&file).unwrap(), "{ // a comment\n}");
-    }
-
-    #[test]
-    fn a_changed_entry_stays_and_a_recovered_run_keeps_its_entry() {
-        let home = TestFolder::new("devin-entry-changed");
-        let file = home.join("project/.devin/mcp_config.local.json");
-        let entries = Entries::default();
-        entries.hold("a1", &file, &entry()).unwrap();
-        let recovered = Entries::default();
-        recovered.recovered("a1", &file, &entry());
-        recovered.released("a1");
-        assert!(!file.exists(), "the recovered run was its last user");
-
-        entries.released("a1");
-        entries.hold("a2", &file, &entry()).unwrap();
+        // An entry the person changed stays.
+        entries.hold("a1", &cwd, &entry()).unwrap();
         let edited = json!({ "mcpServers": { "facade": { "command": "edited" } } });
         fs::write(&file, edited.to_string()).unwrap();
+        entries.released("a1");
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited.to_string());
+    }
+
+    #[test]
+    fn a_file_facade_cannot_read_or_a_server_of_the_person_s_keeps_the_entry_out() {
+        let (_home, cwd) = project("devin-entry-conflict");
+        let file = cwd.join(FILE);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let entries = Entries::default();
+        for theirs in [
+            r#"{"mcpServers":{"facade":{"command":"their-server"}}}"#,
+            "{ // a comment\n}",
+        ] {
+            fs::write(&file, theirs).unwrap();
+            let why = entries.hold("a1", &cwd, &entry()).unwrap_err();
+            assert!(why.contains("the run has no Facade tools"), "{why}");
+            assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
+        }
+        entries.released("a1");
+        assert!(file.is_file(), "a refused run uses nothing");
+    }
+
+    #[test]
+    fn runs_naming_one_folder_differently_share_one_entry() {
+        let (home, cwd) = project("devin-entry-spelling");
+        let other = home.join("other spelling");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&cwd, &other).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&cwd, &other).unwrap();
+        let entries = Entries::default();
+        entries.hold("a1", &cwd, &entry()).unwrap();
+        entries.hold("a2", &other, &entry()).unwrap();
+        entries.released("a1");
+        assert!(cwd.join(FILE).is_file(), "a2 uses the same entry");
         entries.released("a2");
-        let left: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-        assert_eq!(left, edited);
+        assert!(!cwd.join(FILE).exists());
+
+        // A run that recovery finds running keeps the entry until it ends. What the file held
+        // before is not known after the restart, so only Facade's entry comes out.
+        entries.hold("a3", &cwd, &entry()).unwrap();
+        let recovered = Entries::default();
+        recovered.recovered("a3", &other, &entry());
+        recovered.released("a3");
+        assert!(!entry().is_in(&fs::read(cwd.join(FILE)).unwrap()));
     }
 }

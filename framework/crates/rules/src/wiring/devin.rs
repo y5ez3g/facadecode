@@ -12,8 +12,9 @@ use facade_base::system::{SYSTEM, System, env_var};
 use serde_json::{Map, Value, json};
 
 use super::config_files::{config_home, folder_named, home, project_folders, read_config};
-use super::plugin::{AGY_RUN_TOKEN, windows_launcher};
-use super::servers::{Entry, SERVER, agy_entry, is_server_program, runs_facade_mcp};
+use super::servers::{
+    Entry, RUN_TOKEN, SERVER, agy_entry, is_server_program, runs_facade_mcp, windows_launcher,
+};
 use super::{MergedSettings, Server, Wiring};
 use crate::RUN_CREDENTIAL_ARG;
 use crate::formats::parse_jsonc;
@@ -120,6 +121,92 @@ pub(super) fn shared_entry(program: &str) -> Value {
     json!({ "command": command, "args": args })
 }
 
+/// The entry the runs of `program` in a folder share on `system`: on Windows, where Devin takes its
+/// configuration folder from no variable and its `--config` carries no MCP servers. None elsewhere,
+/// where each run has its own configuration folder.
+pub(super) fn project_entry(system: System, program: &str) -> Option<ProjectEntry> {
+    (system == System::Windows)
+        .then(|| ProjectEntry::new(PROJECT_ENTRY_FILE, shared_entry(program)))
+}
+
+/// A `facade` server the runs in a folder share in a project MCP file of plain JSON, under
+/// `mcpServers`: Devin's [`PROJECT_ENTRY_FILE`] on Windows. It holds no run's identity. The daemon
+/// keeps the file; this says what the entry looks like in its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectEntry {
+    /// The file, relative to the folder the runs start in.
+    pub file: PathBuf,
+    server: Value,
+}
+
+impl ProjectEntry {
+    pub fn new(file: impl Into<PathBuf>, server: Value) -> ProjectEntry {
+        ProjectEntry {
+            file: file.into(),
+            server,
+        }
+    }
+
+    /// The `bytes` of `file` with the entry added, None where they hold the entry already, or why
+    /// the run cannot have it: a `facade` server of the person's own, or a file that is not a plain
+    /// JSON object, which Facade cannot change without losing what the person wrote in it. No
+    /// bytes are a file that does not exist.
+    pub fn add(&self, file: &Path, bytes: Option<&[u8]>) -> Result<Option<String>, String> {
+        let refused = |why: &str| {
+            format!(
+                "{} {why}; Facade leaves it as it is, and the run has no Facade tools",
+                file.display()
+            )
+        };
+        let mut config = match bytes {
+            None => Map::new(),
+            Some(bytes) => plain_object(bytes).map_err(|why| refused(&why))?,
+        };
+        let servers = config
+            .entry("mcpServers")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or_else(|| refused("has an mcpServers that is not an object"))?;
+        match servers.get(SERVER) {
+            Some(theirs) if *theirs == self.server => Ok(None),
+            Some(_) => Err(refused(&format!(
+                "names a {SERVER} server that is not Facade's"
+            ))),
+            None => {
+                servers.insert(SERVER.into(), self.server.clone());
+                Ok(Some(format!("{:#}\n", Value::Object(config))))
+            }
+        }
+    }
+
+    /// Whether `bytes` hold the entry.
+    pub fn is_in(&self, bytes: &[u8]) -> bool {
+        plain_object(bytes).is_ok_and(|config| config["mcpServers"][SERVER] == self.server)
+    }
+
+    /// `bytes` without the entry, and whether nothing else is left in them but an empty
+    /// `mcpServers`. None where they do not hold the entry, as someone changed it.
+    pub fn take_out(&self, bytes: &[u8]) -> Option<(String, bool)> {
+        let mut config = plain_object(bytes).ok()?;
+        let servers = config.get_mut("mcpServers")?.as_object_mut()?;
+        if servers.get(SERVER) != Some(&self.server) {
+            return None;
+        }
+        servers.shift_remove(SERVER);
+        let empty = servers.is_empty() && config.len() == 1;
+        Some((format!("{:#}\n", Value::Object(config)), empty))
+    }
+}
+
+/// `bytes` as a JSON object without comments or trailing commas, the one form Facade can write
+/// back keeping all of the person's content.
+fn plain_object(bytes: &[u8]) -> Result<Map<String, Value>, String> {
+    match serde_json::from_slice(bytes) {
+        Ok(Value::Object(config)) => Ok(config),
+        _ => Err("is not a plain JSON object, which Facade could change without losing what is written in it".into()),
+    }
+}
+
 pub(super) fn tools(
     server: &Server<'_>,
     entry: &Entry<'_>,
@@ -152,23 +239,32 @@ fn tools_on(
     if !allow.contains(&grant) {
         allow.push(grant);
     }
-    if system == System::Windows {
+    if let Some(shared) = project_entry(system, entry.program) {
         let credential = match entry.args.as_slice() {
             [flag, value] if flag == RUN_CREDENTIAL_ARG => Some(value.clone()),
             _ => None,
         };
         // A Facade server the project already gives the run serves it through Devin's child MCP
-        // host; otherwise the runs here share the project entry.
-        let project_entry = tools_config.is_none().then(|| {
-            (
-                PathBuf::from(PROJECT_ENTRY_FILE),
-                shared_entry(entry.program),
-            )
-        });
+        // host; otherwise the runs here share the project entry, which has to fit in its file.
+        let project_entry = match tools_config {
+            Some(_) => None,
+            None => {
+                let file = server.cwd.join(&shared.file);
+                let bytes = match std::fs::read(&file) {
+                    Ok(bytes) => Some(bytes),
+                    Err(error) if error.kind() == ErrorKind::NotFound => None,
+                    Err(error) => {
+                        return Err(format!("{} could not be read: {error}", file.display()));
+                    }
+                };
+                shared.add(&file, bytes.as_deref())?;
+                Some(shared)
+            }
+        };
         return Ok(Wiring {
             settings: Some(settings),
             env: credential
-                .map(|value| vec![(AGY_RUN_TOKEN.into(), value)])
+                .map(|value| vec![(RUN_TOKEN.into(), value)])
                 .unwrap_or_default(),
             project_entry,
             tools_config,
@@ -602,7 +698,7 @@ mod tests {
         let shared = shared_entry(server.program);
         assert_eq!(
             wiring.project_entry,
-            Some((PathBuf::from(PROJECT_ENTRY_FILE), shared.clone()))
+            Some(ProjectEntry::new(PROJECT_ENTRY_FILE, shared.clone()))
         );
         assert_eq!(shared["command"], "powershell.exe");
         assert!(shared.get("env").is_none(), "{shared}");
@@ -618,7 +714,7 @@ mod tests {
         assert!(!shared.to_string().contains("run-token-1"));
         assert_eq!(
             wiring.env,
-            [(AGY_RUN_TOKEN.to_string(), "run-token-1".to_string())]
+            [(RUN_TOKEN.to_string(), "run-token-1".to_string())]
         );
         assert!(wiring.files.is_empty() && wiring.config_links.is_empty());
         assert_eq!(
@@ -638,8 +734,8 @@ mod tests {
         std::fs::write(&file, config.to_string()).unwrap();
         assert_eq!(
             windows().unwrap().project_entry,
-            Some((
-                PathBuf::from(PROJECT_ENTRY_FILE),
+            Some(ProjectEntry::new(
+                PROJECT_ENTRY_FILE,
                 shared_entry(server.program)
             ))
         );
@@ -649,5 +745,54 @@ mod tests {
         std::fs::write(&file, config.to_string()).unwrap();
         let why = windows().map(|_| ()).unwrap_err();
         assert!(why.contains("not Facade's"), "{why}");
+
+        // A file Devin reads but Facade could not write back whole, as it has a comment, is left
+        // as it is, and the run has no tools; Facade does not find out only as it writes.
+        let commented = "{\n  // the person's note\n  \"mcpServers\": {}\n}";
+        std::fs::write(&file, commented).unwrap();
+        let why = windows().map(|_| ()).unwrap_err();
+        assert!(why.contains("not a plain JSON object"), "{why}");
+        assert!(why.contains("the run has no Facade tools"), "{why}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), commented);
+    }
+
+    /// The entry goes into a file beside the person's content and comes out of it as it went in;
+    /// a server of the person's own, or a file Facade could not write back whole, keeps it out.
+    #[test]
+    fn a_project_entry_goes_in_and_out_of_the_file_s_text() {
+        let entry = ProjectEntry::new(PROJECT_ENTRY_FILE, json!({ "command": "launcher" }));
+        let file = Path::new("project").join(PROJECT_ENTRY_FILE);
+        let added = entry.add(&file, None).unwrap().unwrap();
+        assert!(entry.is_in(added.as_bytes()));
+        assert_eq!(entry.add(&file, Some(added.as_bytes())), Ok(None));
+        assert!(entry.take_out(added.as_bytes()).unwrap().1);
+
+        let theirs = r#"{"mcpServers":{"db":{"command":"db-mcp"}},"note":"mine"}"#;
+        let added = entry.add(&file, Some(theirs.as_bytes())).unwrap().unwrap();
+        let (rest, empty) = entry.take_out(added.as_bytes()).unwrap();
+        assert!(!empty);
+        assert_eq!(
+            serde_json::from_str::<Value>(&rest).unwrap(),
+            serde_json::from_str::<Value>(theirs).unwrap()
+        );
+
+        let changed = added.replace("launcher", "edited");
+        assert!(!entry.is_in(changed.as_bytes()));
+        assert!(entry.take_out(changed.as_bytes()).is_none());
+        let own = r#"{"mcpServers":{"facade":{"command":"their-server"}}}"#;
+        let why = entry.add(&file, Some(own.as_bytes())).unwrap_err();
+        assert!(
+            why.contains("not Facade's") && why.contains("no Facade tools"),
+            "{why}"
+        );
+        for unread in [
+            "{ // a comment\n}",
+            "[]",
+            "{\"mcpServers\": []}",
+            "{\"a\": 1,}",
+        ] {
+            let why = entry.add(&file, Some(unread.as_bytes())).unwrap_err();
+            assert!(why.starts_with(&file.display().to_string()), "{why}");
+        }
     }
 }

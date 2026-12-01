@@ -6,10 +6,10 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use super::plugin::{AGY_RUN_TOKEN, ALLOW_TOOLS, plugin_files};
+use super::plugin::{ALLOW_TOOLS, plugin_files};
 use super::servers::{
-    Entry, OPENCODE_TOOL_ACTION, SERVER, claude_entry, codex_entry, opencode_allow, opencode_entry,
-    opencode_native_entry, pi_entry, runs_facade_mcp,
+    Entry, OPENCODE_TOOL_ACTION, RUN_TOKEN, SERVER, claude_entry, codex_entry, opencode_allow,
+    opencode_entry, opencode_native_entry, pi_entry, runs_facade_mcp,
 };
 use super::{INSTRUCTIONS_FILE, OPENCODE_CONFIG, SKILL_FILE, Server, Wiring};
 use crate::RUN_CREDENTIAL_ARG;
@@ -162,7 +162,7 @@ pub(super) fn agy_managed(server: &Server, credential: Option<&str>) -> Wiring {
         settings: Some(json!({ "permissions": { "allow": [ALLOW_TOOLS] } })),
         plugin: plugin_files(server.program, server.facade),
         env: credential
-            .map(|value| vec![(AGY_RUN_TOKEN.into(), value.into())])
+            .map(|value| vec![(RUN_TOKEN.into(), value.into())])
             .unwrap_or_default(),
         files: vec![(INSTRUCTIONS_FILE.into(), server.instructions.into())],
         ..Wiring::default()
@@ -195,7 +195,7 @@ fn mcp_config(entry: Value) -> (String, String) {
 pub(super) fn unwire(cli: &str, env: &mut BTreeMap<String, String>) {
     match cli {
         "fake" => drop(env.remove(FAKE_SERVER)),
-        "agy" | "devin" => drop(env.remove(AGY_RUN_TOKEN)),
+        "agy" | "devin" => drop(env.remove(RUN_TOKEN)),
         "opencode" => {
             let config = env
                 .get(OPENCODE_CONFIG)

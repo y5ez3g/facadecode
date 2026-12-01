@@ -6,10 +6,16 @@ use std::path::Path;
 use facade_base::programs::program_name;
 use serde_json::{Map, Value, json};
 
-use crate::formats::{inline_toml, toml_string};
+use crate::RUN_CREDENTIAL_ARG;
+use crate::formats::{encoded_powershell, inline_toml, powershell_word, toml_string};
 
 /// The server's name in each CLI's configuration.
 pub(super) const SERVER: &str = "facade";
+/// The variable in which a CLI's environment carries the run's credential to a launcher of the
+/// server, for a server entry that the runs in a folder share and so holds no run's identity:
+/// Antigravity's plugin and Devin's project entry on Windows. The launcher removes it from the
+/// relay's environment.
+pub(super) const RUN_TOKEN: &str = "FACADE_RUN_TOKEN";
 /// The action pattern OpenCode uses for the server's tools.
 pub(super) const OPENCODE_TOOL_ACTION: &str = "facade_*";
 /// The program of Facade Framework's server. A `facade` server that runs it is Facade Framework's own, a guest's or
@@ -157,4 +163,36 @@ pub(super) fn runs_facade_mcp(entry: &Value) -> bool {
 /// `facade-mcp.exe` on Windows.
 pub(super) fn is_server_program(program: Option<&str>) -> bool {
     program.is_some_and(|program| program_name(Path::new(program)) == SERVER_PROGRAM)
+}
+
+/// Start the relay with inherited handles so PowerShell never handles its MCP bytes. The relay
+/// takes the run's credential from the CLI's environment; where `required`, a CLI without it, such
+/// as a session the person starts, gets no relay and so no tools.
+pub(super) fn windows_launcher(program: &str, required: bool) -> (String, Vec<String>) {
+    let program = powershell_word(program);
+    let required = if required {
+        "if (-not $token) { exit 1 }\n"
+    } else {
+        ""
+    };
+    let script = format!(
+        r#"$ErrorActionPreference = 'Stop'
+$token = $env:{RUN_TOKEN}
+{required}$start = [System.Diagnostics.ProcessStartInfo]::new()
+$start.FileName = {program}
+$start.UseShellExecute = $false
+$start.EnvironmentVariables.Remove('{RUN_TOKEN}')
+if ($token) {{
+    if ($token -cnotmatch '^[0-9a-f]{{64}}$') {{ exit 1 }}
+    $start.Arguments = "{RUN_CREDENTIAL_ARG} $token"
+}}
+$child = [System.Diagnostics.Process]::Start($start)
+$child.WaitForExit()
+exit $child.ExitCode
+"#,
+    );
+    let command = encoded_powershell(&script);
+    let mut words = command.split_ascii_whitespace().map(str::to_owned);
+    let launcher = words.next().expect("encoded PowerShell names its program");
+    (launcher, words.collect())
 }
