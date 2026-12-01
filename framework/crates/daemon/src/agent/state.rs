@@ -124,8 +124,7 @@ impl StateTracker {
         let turn = Turn::from(current);
         let held_until = self.progress.advance(turn, now, viewing, &mut self.saved);
         let start_deadline = self.question.deadline(self.started);
-        let tools_pending =
-            tools == ToolsState::Connecting && !matches!(self.connection, Connection::Initialized);
+        let tools_pending = self.tools_hold_start(tools);
         let starting = now < start_deadline && (!self.evidence.shown || tools_pending);
         reading.wake = [
             held_until,
@@ -254,6 +253,19 @@ impl StateTracker {
     /// Whether the selected evidence calls for a screen reading now.
     pub(crate) fn reads_screen(&self) -> bool {
         self.evidence.reads_screen()
+    }
+
+    /// START-44, START-45, START-46: the first screen reading can settle startup now.
+    pub(super) fn can_read_initial_screen(&self, now: Instant) -> bool {
+        if self.evidence.shown
+            || !self.reads_screen()
+            || self.question.kind.is_some()
+            || now >= self.question.deadline(self.started)
+        {
+            return false;
+        }
+        let (tools, _) = self.tool_reading(now);
+        tools != ToolsState::Unavailable && !self.tools_hold_start(tools)
     }
 
     /// Whether the current evidence comes from a report that is still in effect.
@@ -460,6 +472,10 @@ impl StateTracker {
             None => (ToolsState::Connecting, None),
             reason => (ToolsState::Unavailable, reason),
         }
+    }
+
+    fn tools_hold_start(&self, tools: ToolsState) -> bool {
+        tools == ToolsState::Connecting && !matches!(self.connection, Connection::Initialized)
     }
 }
 

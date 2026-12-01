@@ -236,6 +236,9 @@ The terminal, as a `PtyIo`, and the input waiting for it.
     delivery waiting without a probe.
   - A start and the tools' connection get 30 seconds each. Time spent in an input interaction or
     a recognized sign-in screen does not count.
+  - At startup the actor reads the first complete screen with a usable composer as soon as the
+    input and tool gates are open (START-42, START-44, START-45, START-46). Other screen status reads
+    are scheduled 200 ms after the first pending output.
   - A CLI configured to reconnect at startup can replace its first MCP catalog connection.
     After that connection closes, the tools read `Connecting` during the original startup
     window before the run's first verified tool call. A verified tool call or an expired

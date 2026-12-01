@@ -67,7 +67,7 @@ const OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 /// that the CLI draws its screen again. A recovered composer that needs a whole redraw keeps the
 /// narrower width until the CLI writes.
 const REDRAW_NUDGE_TIMEOUT: Duration = Duration::from_millis(200);
-/// How long output settles before the screen is read for the CLI's status.
+/// The interval for coalescing output before reading the CLI's screen status.
 const SCREEN_STATUS_DELAY: Duration = Duration::from_millis(200);
 const ERASE_SAVED_LINES: &[u8] = b"\x1b[3J";
 /// The batching delay, which a debug build lets a test set through `FACADE_TEST_PUBLISH_AFTER_MS`.
@@ -1982,11 +1982,15 @@ impl Actor {
         }
         self.queue_replies(fed.query_replies);
         self.state_changed |= !fed.status.is_empty();
-        if self.state.reads_screen() || self.input_rule.is_some() {
+        let reads_screen = self.state.reads_screen();
+        if reads_screen || self.input_rule.is_some() {
             self.screen_status_at.get_or_insert_with(|| {
                 facade_base::perf_mark!("c4.status.armed", self.id);
                 Instant::now() + SCREEN_STATUS_DELAY
             });
+            // The tools watch requests this same state read when the tools arrive later.
+            self.state_changed |=
+                self.before_input_box && self.state.can_read_initial_screen(Instant::now());
         }
     }
 
@@ -3468,6 +3472,22 @@ impl Actor {
         self.submitting.push_back(submission);
     }
 
+    /// Reads the first usable startup frame once the input and the tools are ready (START-42).
+    fn read_initial_screen_status(&mut self) {
+        if self.before_input_box
+            && self.screen_status_at.is_some()
+            && !self.quiet
+            && !self.ended()
+            && self.state.can_read_initial_screen(Instant::now())
+            && !self.readiness.is_under_way()
+            && !self.input_gate.blocks_delivery()
+            && self.screen().screen().output_frame_complete()
+            && self.read_input_box(self.untouched_input).info.state == InputState::Usable
+        {
+            self.read_screen_status();
+        }
+    }
+
     /// Reads the CLI's status from its screen, once no frame is being drawn. An ended run's
     /// screen says nothing.
     fn read_screen_status(&mut self) {
@@ -3511,11 +3531,14 @@ impl Actor {
     /// `Some(true)` where the change goes out at once: the CLI waits for the person or reports an
     /// error.
     fn record_state(&mut self) -> Option<bool> {
-        self.state_changed = false;
         let connections = *self.links.tools_connections.borrow_and_update();
         if connections.run == self.run {
             self.state.tools_connections(connections);
+            if connections.accepting {
+                self.read_initial_screen_status();
+            }
         }
+        self.state_changed = false;
         let viewing = if self.viewers.is_watched() {
             Viewing::Watched
         } else {
@@ -3859,6 +3882,86 @@ mod tests {
         let mut actor = new_actor(start, links, false).unwrap();
         actor.screen = Some(LoggedScreen::create(folder.to_owned(), "a1", cols, rows).await);
         (actor, cli)
+    }
+
+    async fn starting_grok(folder: &Path, messages: &Messages) -> (Actor, TestCli) {
+        let (mut actor, cli) = test_actor_sized(folder, messages, "grok", 120, 40).await;
+        actor
+            .state
+            .restarted(Instant::now(), crate::ToolsGiven::Injected);
+        actor.untouched_input = true;
+        actor.before_input_box = true;
+        actor.state_changed = true;
+        (actor, cli)
+    }
+
+    fn grok_startup_frame(status: &str) -> String {
+        synchronized(&format!(
+            "\x1b[33;1H\x1b[2K{status}\x1b[35;1H  ╭{}╮\x1b[36;1H  │ ❯ \
+             \x1b[36;118H│\x1b[37;1H  ╰{} Grok 4.7 ─╯\x1b[36;7H",
+            "─".repeat(114),
+            "─".repeat(103),
+        ))
+    }
+
+    #[tokio::test]
+    async fn startup_reads_the_usable_screen_when_verified_tools_arrive() {
+        let home = crate::test_folder::TestFolder::new("grok-ready-screen");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = starting_grok(&home, &messages).await;
+        let frame = grok_startup_frame("");
+        read_output(&mut actor, &mut cli, frame.as_bytes()).await;
+        actor.end_turn().await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        assert_eq!(
+            actor.links.shared.record.lock().unwrap().info.state,
+            ManagedAgentState::Starting,
+        );
+        assert!(actor.screen_status_at.is_some());
+
+        actor.links.tools.send_modify(|connections| {
+            connections.verified = true;
+            connections.listed = 1;
+        });
+        // START-42, START-46: the tools watch wakes the actor before the screen timer.
+        actor.links.tools_connections.changed().await.unwrap();
+        actor.state_changed = true;
+        actor.end_turn().await;
+        assert_eq!(
+            actor.links.shared.record.lock().unwrap().info.state,
+            ManagedAgentState::Idle,
+        );
+        assert!(actor.screen_status_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn startup_leaves_the_screen_timer_armed_until_grok_input_is_usable() {
+        let home = crate::test_folder::TestFolder::new("grok-preparing-screen");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = starting_grok(&home, &messages).await;
+        actor.links.tools.send_modify(|connections| {
+            connections.verified = true;
+            connections.listed = 1;
+        });
+        let frame = grok_startup_frame("   ⠋ Starting session… 0.1s");
+        read_output(&mut actor, &mut cli, frame.as_bytes()).await;
+        actor.end_turn().await;
+        // START-44: a visible composer with the startup indicator is still preparing.
+        assert_eq!(actor.read_screen_input().info.state, InputState::Unknown);
+        assert_eq!(
+            actor.links.shared.record.lock().unwrap().info.state,
+            ManagedAgentState::Starting,
+        );
+        assert!(actor.screen_status_at.is_some());
+
+        let frame = grok_startup_frame("");
+        read_output(&mut actor, &mut cli, frame.as_bytes()).await;
+        actor.end_turn().await;
+        assert_eq!(
+            actor.links.shared.record.lock().unwrap().info.state,
+            ManagedAgentState::Idle,
+        );
+        assert!(actor.screen_status_at.is_none());
     }
 
     /// Grok Build 2.0.6 at 120x40, as recorded: its rounded box with a side at each end of the
