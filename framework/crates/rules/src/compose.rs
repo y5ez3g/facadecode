@@ -416,8 +416,8 @@ fn merge(
 }
 
 /// Puts the tools' arguments in `command` or after the person's options, before their `--`.
-/// Claude Code's run MCP file goes after the person's MCP files when they give any, because the
-/// last file wins for the same server name.
+/// The wiring's option whose last occurrence wins ([`Wiring::last_wins`]) goes after the person's
+/// own of it when they give any.
 fn place_tool_args(
     rule: &Rule,
     command: &mut Vec<String>,
@@ -428,9 +428,11 @@ fn place_tool_args(
     let mut tool_args = std::mem::take(&mut wiring.args);
     let late = if after_words {
         Some(0..tool_args.len())
-    } else if rule.cli == "claude" && !rule.arguments.found(rest, "--mcp-config").is_empty() {
+    } else if let Some(option) = wiring.last_wins
+        && !rule.arguments.found(rest, option).is_empty()
+    {
         rule.arguments
-            .found(&tool_args, "--mcp-config")
+            .found(&tool_args, option)
             .into_iter()
             .next()
             .map(|option| option.index..option.index + option.span)

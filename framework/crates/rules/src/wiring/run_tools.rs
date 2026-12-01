@@ -27,9 +27,10 @@ fn argument(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// Claude Code: a `--mcp-config` file of the run's, which adds the server to the person's own; its
-/// tools allowed without asking; and run settings that turn off a project's own `facade` server,
-/// which would otherwise ask about itself at the start.
+/// Claude Code: a `--mcp-config` file of the run's, which adds the server to the person's own and
+/// goes after their files, as the last file wins for the same server name; its tools allowed
+/// without asking; and run settings that turn off a project's own `facade` server, which would
+/// otherwise ask about itself at the start.
 pub(super) fn claude_run(server: &Server, entry: &Entry) -> Wiring {
     let config = mcp_config(claude_entry(entry));
     Wiring {
@@ -42,6 +43,7 @@ pub(super) fn claude_run(server: &Server, entry: &Entry) -> Wiring {
         files: vec![config],
         settings: Some(json!({ "disabledMcpjsonServers": [SERVER] })),
         takes_values_to_next_option: true,
+        last_wins: Some("--mcp-config"),
         ..Wiring::default()
     }
 }

@@ -147,7 +147,9 @@ command line together. The children never use each other. They may use the layer
   4. wiring merges the tools' and YOLO's settings with the person's own (`merged_settings`);
   5. the tools' arguments, the merged settings, the hook's arguments (a resume puts them right
      after YOLO's), then the person's words. An option that takes every value up to the next option never comes right before the person's
-     words: then it goes after them, before their `--`.
+     words: then it goes after them, before their `--`. The wiring names an option of its whose
+     last occurrence wins (`last_wins`, Claude Code's `--mcp-config`); where the person's words
+     give it too, the run's goes after theirs.
 
 **Rule files.** `framework/rules/<cli>.json`, one per CLI. Unknown fields are refused. Patterns are
 Rust regular expressions.

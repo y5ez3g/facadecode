@@ -126,6 +126,10 @@ pub(crate) struct Wiring {
     /// Its options take every value up to the next option, as Claude Code's `--mcp-config` and
     /// `--allowedTools` do, so the person's words never come right after them.
     pub(crate) takes_values_to_next_option: bool,
+    /// An option of its that the CLI also takes from the person, the last one winning for the same
+    /// server, as Claude Code's `--mcp-config` does: where the person's words give it, the run's
+    /// goes after theirs.
+    pub(crate) last_wins: Option<&'static str>,
     /// The run's own hook commands, keyed by event.
     pub(crate) hooks: Vec<(String, String)>,
     /// The files of the plugin the CLI reads in [`PLUGIN_FOLDER`] of the folder it starts in,
