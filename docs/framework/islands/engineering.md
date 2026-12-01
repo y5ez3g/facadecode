@@ -271,8 +271,8 @@ git grep -nE 'cfg!?\(.*(target_os|target_family|unix|windows)' -- 'framework/cra
 
 - **Wire.** Compare the proposed schema and behavior with the frozen released endpoint contract.
   Update the owning [Rust definitions](../../../framework/crates/base/src/protocol/api_v1/mod.rs) or
-  [daemon guide](../../../framework/crates/base/src/protocol/guide.md) and
-  [Keeper guide](../../../framework/crates/base/src/protocol/keeper-guide.md), then regenerate together.
+  [daemon API](../spec/interfaces/daemon-api.md) and
+  [keeper API](../spec/interfaces/keeper-api.md), then regenerate together.
   Check normal calls, permissions, errors and replay as well as JSON shapes. A generation match
   verifies parity. Real old/new calls verify interoperability within the published support window.
 - **Storage.** Reopen an isolated store written by a supported prior build. Check machine and agent
