@@ -1,0 +1,133 @@
+# Overview
+
+## Guide
+
+Facade Framework runs coding CLIs such as Claude Code and Codex as agents across your machines. It starts each CLI
+in a terminal it keeps, reads what the CLI shows, types into it, delivers messages between agents, and gives every
+CLI its tools over MCP. People use it from Shell (`facade`), agents and external applications from the MCP entry
+point (`facade-mcp`), and VS Code through Facade Extension. This page says what the product is, the principles
+that decide its behavior, and who owns what; the other spec documents specify each area.
+
+```mermaid
+flowchart LR
+    P["person"] -->|Shell: facade| F["Facade Framework<br/>one per Facade home:<br/>keeper and daemon"]
+    V["VS Code with<br/>Facade Extension"] -->|daemon protocol| F
+    X["agents and external apps"] -->|MCP: facade-mcp| F
+    F -->|starts, reads, types| C["coding CLIs"]
+    F <-->|SSH| G["Facade Framework<br/>on another machine"]
+```
+
+### Rules
+
+1. **OVR-1** People and agents have the same actions. Agents can inspect waiting terminals and respond with
+   `press_keys` or `type_text`.
+2. **OVR-2** Background failures earn a 🔔 notice. Calls return after their synchronous work. A background failure
+   tells the calling agent what happened and how to continue. Successful background work is silent. An explicit wait
+   reports its outcome in the return value.
+3. **OVR-3** The watchdog reports one notice for each observed incident. The serving daemon measures a continuous
+   30-second wait or Error state and tells the live creator. A replacement daemon starts a fresh interval. The
+   creator also receives an immediate notice when the agent ends without that creator stopping it.
+4. **OVR-4** YOLO controls native work prompts. Facade Framework handles the prompts it causes in either mode. YOLO
+   bypasses native work approvals where supported and clears supported startup trust prompts on unattended launches.
+5. **OVR-5** The initiating operation determines the start policy. MCP `start_agent` and Shell `start -d` and
+   `resume -d` run unattended. Facade Framework disables updates for these launches where the CLI offers a per-run
+   control. Foreground Shell and VS Code leave startup trust prompts and updates to the CLI. MCP `start_agent` has
+   agent origin. Shell and VS Code have person origin, including Shell commands typed by agents.
+6. **OVR-6** A Facade home is one installation. Its programs, data and services belong to that home. Its installed
+   Shell and relay select that home by default. Set `FACADE_HOME` to select a different home.
+7. **OVR-7** Newer builds replace older builds. Compare the numeric version first, then the source commit time. Equal
+   ranks keep the selected build. Install, upgrade, VS Code and SSH share this order. Over SSH, only
+   `facade machine add`, the foreground `facade machine connect`, a start on a machine and a resume onto it install
+   on a machine or upgrade its older build, over the direct connection; every other operation works with the build
+   the remote machine has. Only the person upgrades the local machine, with the installer, `facade upgrade` or the
+   Facade Extension. When the remote home ranks higher, SSH reports that the local installation needs an upgrade.
+8. **OVR-8** Product waits use 30 seconds. This applies to startup, stop, resume, messages and the watchdog. Shell
+   defaults to 30 seconds for `facade send --timeout` and lets you choose up to 300 seconds.
+
+### Who owns what
+
+| Responsibility | Who owns it |
+| --- | --- |
+| Models, reasoning, tools, sign-in and session contents | The CLI |
+| Delegation, reporting, review and when to commit | Your prompts and skills |
+| CLI installation, accounts and project files | You |
+| An external application's processes and interface | The application |
+| Commits, merges, reviews and worktree removal | Your Git tools. Facade Framework can create a worktree when starting an agent. |
+| SSH configuration and account access | You. Connect the machines you control. |
+| The CLI processes and their terminals | Facade Framework's keeper, one per Facade home |
+| Agents, records, messages, screens, machine routes and the store | Facade Framework's daemon, one per Facade home |
+| MCP lines between a CLI and the daemon | The relay, `facade-mcp` |
+| Commands, output and exit codes for people and scripts | Shell, the `facade` program |
+| The VS Code panel, workspace membership and Pins | Facade Extension |
+
+The [architecture](../islands/architecture.md) maps these parts in detail.
+
+The [Framework docs index](../README.md) lists the other spec documents, the interfaces and the rule ID prefixes.
+
+### Scenarios
+
+- You run `facade start -d codex` in a project folder. Facade Framework starts Codex unattended in a terminal its
+  keeper holds and gives it the MCP tools. You see the agent's reference, and the agent appears in `facade list`, in
+  VS Code and in every agent's `list_agents`.
+- An agent you started waits for a permission answer for 30 seconds. Facade Framework sends its creator one 🔔 notice.
+  The creator reads the agent's screen and answers with `press_keys`, as you would.
+- You run `facade start --machine devbox codex` over a direct connection to a machine without Facade Framework.
+  Facade Framework installs its own build there, then starts the agent. A later send to that agent wakes devbox with
+  the build it has and installs nothing.
+
+### Why it works this way
+
+- **The same actions for people and agents** let an agent unblock another agent without a person.
+- **One notice per incident, not per poll,** keeps an agent's terminal readable while it waits on helpers.
+- **The operation decides the start policy** because only a person in front of a foreground terminal can answer a
+  trust prompt.
+- **One home is one installation,** so separate homes on one computer run independently and connect like separate
+  computers.
+
+### Not done
+
+- Facade Framework does not choose models, run tools, sign in to accounts or manage project files: the CLI and the
+  person do.
+- It does not commit, merge, review or remove worktrees.
+- It does not configure SSH or accounts; it uses the SSH connections you set up.
+- It does not upgrade the local machine on its own.
+
+## Reference
+
+### Rules
+
+| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
+| --- | --- | --- | --- | --- |
+| OVR-1 | THE MCP entry point MUST offer agents the terminal actions a person has, including `press_keys` and `type_text`. | `framework/crates/base/src/texts/tools.json`; `framework/crates/daemon/src/mcp/mod.rs` `TOOLS` | `framework/tests/tests/mcp.rs` `each_tool_responds_as_recorded` | implemented |
+| OVR-2 | WHEN background work fails after a call returned, THE daemon MUST send the calling agent one 🔔 notice that says what happened and how to continue, AND MUST NOT notify on success. | `framework/crates/daemon/src/delivery.rs` `Daemon::route_send`; `framework/crates/daemon/src/waits.rs` | `framework/tests/tests/notices.rs` `an_inbox_send_failure_reaches_the_managed_senders_inbox` | implemented |
+| OVR-3 | WHEN a managed agent waits or is in Error continuously for 30 seconds, or ends without its creator stopping it, THE serving daemon MUST send the live creator one notice for that incident. | `framework/crates/daemon/src/waits.rs` `WAIT_REPORT_DELAY` | `framework/tests/tests/notices.rs` `a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice`, `a_creator_stop_is_silent_and_another_agents_stop_reports_the_end_once` | implemented |
+| OVR-4 | WHERE YOLO is on, THE daemon MUST bypass the CLI's native work approvals where the CLI supports it AND clear supported startup trust prompts on unattended launches. | `framework/crates/rules/src/command_line/` `YoloRule` | `framework/tests/tests/yolo.rs` `each_launch_reads_yolo_from_the_settings_file_and_keeps_it_for_its_run` | implemented |
+| OVR-5 | WHEN MCP `start_agent`, Shell `start -d` or `resume -d` starts an agent, THE daemon MUST run it unattended; foreground Shell and VS Code starts MUST leave startup trust prompts and updates to the CLI. | `framework/crates/daemon/src/service.rs` `shell_unattended` | none | implemented |
+| OVR-6 | THE Shell and relay MUST select their installation's Facade home by default, and `FACADE_HOME` WHEN set. | `framework/crates/base/src/paths.rs` `facade_home` | none | implemented |
+| OVR-7 | WHEN two builds meet, THE newer by numeric version and then commit time MUST be kept; IF a remote home ranks higher, THEN SSH MUST refuse and report that the local installation needs an upgrade. | `framework/crates/base/src/build.rs` `compare_builds`, `takes_over`; `framework/crates/base/src/platform/ssh.rs` `bootstrap_action` | `framework/tests/tests/machines.rs` `ssh_refuses_a_newer_remote_home_before_serving`, `operations_on_an_older_machine_s_agent_do_not_upgrade_it`, `a_start_through_another_machine_installs_nothing_behind_it`, `a_query_that_names_a_machine_installs_nothing` | implemented |
+| OVR-8 | THE product waits for startup, stop, resume, messages and the watchdog MUST be 30 seconds; Shell `send --timeout` MUST default to 30 and accept 1 to 300 seconds. | `framework/crates/daemon/src/waits.rs` `WAIT_REPORT_DELAY`; `framework/crates/facade/src/cli.rs` | none | implemented |
+
+### Invariants
+
+- A Facade home has one keeper and one daemon (ARCH-17), and its programs, data and services belong to it (OVR-6).
+- No operation downgrades a machine, and only a direct connection installs on one (OVR-7).
+
+### Change guide
+
+A change to a principle changes the product: it needs the owner's decision first ([ENG-30](../islands/engineering.md#while-the-owner-is-away)).
+Then update the rule here, the spec document that applies it, and the code and tests its row names.
+
+### Pitfalls
+
+- **Naming three installers where the code has four.** The install rule was stated as `machine add`, a start and a
+  resume; the foreground `machine connect` installs too (see the open question below).
+
+### Inconsistencies and open questions
+
+- **OVR-7 and `machine connect`.** The rule recorded with commit `6f5b121e8` names `machine add`, `start --machine`
+  and a resume onto a machine as the only operations that install. `framework/crates/facade/src/machine.rs`
+  `foreground`, behind `machine connect`, bootstraps with `Bootstrap::Serve`, which permits installation, and its help
+  page says it installs or upgrades. Effect: `machine connect` to a machine with an older build upgrades it. Options:
+  name `machine connect` in the rule, or have it bootstrap with `Bootstrap::InstalledServe`.
+- **OVR-5, OVR-6 and OVR-8 have no test** that checks the rule as a whole; the scenario tests cover parts of them.
+  Options: add a scenario per rule, or accept the partial coverage.
