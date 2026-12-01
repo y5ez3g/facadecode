@@ -81,8 +81,21 @@ impl Entries {
             return;
         }
         let written = state.written.remove(&file);
-        let Ok(current) = fs::read(&file) else {
-            return;
+        let current = match fs::read(&file) {
+            Ok(current) => current,
+            // The file is gone, and Facade's entry with it.
+            Err(error) if error.kind() == ErrorKind::NotFound => return,
+            Err(error) => {
+                facade_base::log::write(
+                    "daemon",
+                    "warn",
+                    &format!(
+                        "could not read {} to take the facade server out of it: {error}",
+                        file.display()
+                    ),
+                );
+                return;
+            }
         };
         let done = match written {
             Some(Written {
