@@ -3533,7 +3533,9 @@ impl Actor {
     fn record_state(&mut self) -> Option<bool> {
         let connections = *self.links.tools_connections.borrow_and_update();
         if connections.run == self.run {
-            self.state.tools_connections(connections);
+            for line in self.state.tools_connections(connections) {
+                log("info", &format!("#{}: {line}", self.id));
+            }
             if connections.accepting {
                 self.read_initial_screen_status();
             }
@@ -3600,6 +3602,9 @@ impl Actor {
             } else {
                 facade_base::perf_mark!("c4.idle.screen", self.id, self.run);
             }
+        }
+        if let Some(words) = super::state::entered_error(info.state, &reading) {
+            log("warn", &format!("#{} {words}", self.id));
         }
         (info.state, info.state_detail, info.said) = (reading.state, reading.detail, said);
         (info.tools_state, info.tools_reason) = (reading.tools, reading.tools_reason);

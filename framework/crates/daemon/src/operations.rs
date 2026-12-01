@@ -948,6 +948,17 @@ impl Daemon {
             _ => None,
         };
         let result = self.stop_run(agent, stopped_by).await?;
+        if !result.already_ended {
+            // LIFE-12: the log says who stopped a run, as it says who started it.
+            log(
+                "info",
+                &format!(
+                    "#{} stopped #{}",
+                    crate::service::sender_from(caller, None).from,
+                    agent.id()
+                ),
+            );
+        }
         Ok((result, self.agent_label(agent)?))
     }
 

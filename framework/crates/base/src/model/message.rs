@@ -963,8 +963,8 @@ mod tests {
         assert_eq!(
             words(&unavailable, typed.clone()).lines().nth(1),
             Some(
-                "Its Facade tools are unavailable: its Facade server did not connect within \
-                 30 seconds."
+                "Its Facade tools are unavailable: its Facade tools did not connect within \
+                 30 seconds of its start."
             )
         );
         let result = Message {

@@ -586,6 +586,9 @@ impl AgentHandle {
                 }
                 *connections.count(stage) += 1;
                 connections.verified = true;
+                if matches!(stage, ToolsStage::Listed) {
+                    connections.listed_at.get_or_insert_with(Instant::now);
+                }
                 true
             })
             .then(|| ToolsConnection {
@@ -599,6 +602,21 @@ impl AgentHandle {
     pub(crate) fn tools_connected(&self) -> ToolsConnection {
         self.hold_tools_connection(self.run(), ToolsStage::Listed)
             .expect("the test's run accepts tool connections")
+    }
+
+    /// Records when the live run's first relay connected, which a verified relay learns once it
+    /// is bound to the run; later relays of the same run keep the first time.
+    pub(crate) fn note_relay_connected(&self, run: u64, at: Instant) {
+        self.tools.send_if_modified(|connections| {
+            if connections.run != run
+                || !connections.accepting
+                || connections.connected_at.is_some()
+            {
+                return false;
+            }
+            connections.connected_at = Some(at);
+            true
+        });
     }
 
     /// Records a verified tool request on the live run.
@@ -653,6 +671,10 @@ struct ToolsConnections {
     verified: bool,
     /// A verified tool request has used this run's MCP connection.
     used: bool,
+    /// When this run's first Facade Framework relay connected to the daemon.
+    connected_at: Option<Instant>,
+    /// When this run's tools were first listed: verified and usable.
+    listed_at: Option<Instant>,
 }
 
 impl ToolsConnections {
@@ -664,6 +686,8 @@ impl ToolsConnections {
             listed: 0,
             verified: false,
             used: false,
+            connected_at: None,
+            listed_at: None,
         }
     }
 

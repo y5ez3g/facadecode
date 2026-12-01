@@ -181,6 +181,16 @@ fn every_state_has_its_words() {
         ),
         (
             json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable", "tools_reason": "disconnected" }),
+            "Error (its Facade server's connection closed)",
+        ),
+        // START-46: an OpenCode run on a busy host showed its input and reported Idle, and its
+        // Facade tools had not connected 30 seconds after its start.
+        (
+            json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable", "tools_reason": "not_connected" }),
+            "Error (its Facade tools did not connect within 30 seconds of its start)",
+        ),
+        (
+            json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable" }),
             "Error (its CLI cannot use the Facade tools it was given)",
         ),
         (

@@ -397,13 +397,16 @@ fn the_person_s_client_reads_the_daemon_s_log_and_an_agent_s_tool_is_refused() {
     home.run_facade_ok(&["send", "ada", "hello ada", "-w"]);
     let mut wire = DaemonTestClient::open(&home);
     hello_v1(&mut wire);
-    let read = wire.call("daemon.log", json!({}));
-    let lines: Vec<String> = read["result"]["lines"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{read}"))
-        .iter()
-        .map(|line| line.as_str().unwrap().to_string())
-        .collect();
+    let mut log = || {
+        let read = wire.call("daemon.log", json!({}));
+        read["result"]["lines"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{read}"))
+            .iter()
+            .map(|line| line.as_str().unwrap().to_string())
+            .collect::<Vec<String>>()
+    };
+    let lines = log();
     let at = |what: &str| lines.iter().position(|line| line.contains(what));
     let started = at(&format!("started #{}", ada.id));
     let sent = at(&format!("to #{}", ada.id));
@@ -426,4 +429,25 @@ fn the_person_s_client_reads_the_daemon_s_log_and_an_agent_s_tool_is_refused() {
     );
     let roster = relay.call("list_agents", json!({}));
     assert_eq!(roster["status"], "success", "{roster}");
+
+    // START-46, LIFE-12: once for the run, though a second relay connected, the log says when its
+    // first relay connected and when its tools were listed; then who stopped it.
+    home.run_facade_ok(&["stop", "ada"]);
+    let lines = log();
+    let count = |what: &str| lines.iter().filter(|line| line.contains(what)).count();
+    let connected = format!("#{}: its Facade server connected ", ada.id);
+    let listed = format!("#{}: its Facade tools were listed, ready to use, ", ada.id);
+    assert_eq!((count(&connected), count(&listed)), (1, 1), "{lines:#?}");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains(&connected)
+                && line.ends_with(" seconds after its CLI started")),
+        "{lines:#?}"
+    );
+    assert_eq!(
+        count(&format!("#command_line stopped #{}", ada.id)),
+        1,
+        "{lines:#?}"
+    );
 }

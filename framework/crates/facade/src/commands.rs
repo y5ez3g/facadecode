@@ -795,9 +795,12 @@ pub(crate) fn state_words(agent: &AgentInfo) -> String {
             detail
                 .reason
                 .map(|reason| match (reason, agent.tools_reason) {
-                    // A run Facade gave no tools on purpose says so, not that its tools fail.
-                    (StateReason::ToolsUnavailable, Some(ToolsReason::NotGiven)) => {
-                        ToolsReason::NotGiven.words().to_owned()
+                    // START-46: unavailable tools say why, such as a server that never connected,
+                    // or a run Facade gave no tools on purpose.
+                    (StateReason::ToolsUnavailable, Some(tools))
+                        if tools != ToolsReason::Unknown =>
+                    {
+                        tools.words().to_owned()
                     }
                     _ => reason.words().to_owned(),
                 })
