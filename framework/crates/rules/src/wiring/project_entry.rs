@@ -14,8 +14,15 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use super::servers::SERVER;
+use super::servers::{RUN_TOKEN, SERVER};
 use crate::formats::toml_string;
+
+/// The variables of the CLI's environment the launcher and the relay read: the run's credential,
+/// and the Facade home whose daemon the relay finds, which every run's environment holds. A CLI
+/// that gives a project server none of its environment unless the entry lists it, as Grok Build,
+/// gets them listed as references to its own; one that passes its environment on, as Devin, needs
+/// none.
+const PASSED: [&str; 2] = [RUN_TOKEN, "FACADE_HOME"];
 
 /// How a project MCP file holds the entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,7 +56,9 @@ impl ProjectEntry {
     }
 
     /// The entry of `server`, `{ "command": …, "args": [ … ] }`, as a `[mcp_servers.facade]` table
-    /// appended to the TOML file `file`.
+    /// appended to the TOML file `file`, for a CLI that gives a project server only the variables
+    /// its table lists: the table lists the launcher's and the relay's ([`PASSED`]) as references
+    /// to the CLI's own, `${NAME}`.
     pub fn toml(file: impl Into<PathBuf>, server: Value) -> ProjectEntry {
         ProjectEntry {
             file: file.into(),
@@ -187,10 +196,15 @@ impl ProjectEntry {
             .filter_map(Value::as_str)
             .map(toml_string)
             .collect();
+        let env: Vec<String> = PASSED
+            .iter()
+            .map(|name| format!("{name} = {}", toml_string(&format!("${{{name}}}"))))
+            .collect();
         format!(
-            "[mcp_servers.{SERVER}]\ncommand = {}\nargs = [{}]\n",
+            "[mcp_servers.{SERVER}]\ncommand = {}\nargs = [{}]\nenv = {{ {} }}\n",
             toml_string(command),
-            args.join(", ")
+            args.join(", "),
+            env.join(", ")
         )
     }
 }
@@ -329,6 +343,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The TOML entry lists the variables its launcher and relay read as references to the CLI's
+    /// own, which a CLI that passes a project server nothing else expands; the JSON entry, for a CLI
+    /// that passes its environment on, holds no variables. Neither holds a value of the run's.
+    #[test]
+    fn a_toml_entry_lists_the_variables_its_launcher_reads() {
+        let toml = entry(EntryFormat::Toml, ".grok/config.toml");
+        let text = toml.add(Path::new("f"), None).unwrap().unwrap();
+        let table: toml::Table = text.parse().unwrap();
+        let env = &table["mcp_servers"]["facade"]["env"];
+        assert_eq!(
+            env["FACADE_RUN_TOKEN"].as_str(),
+            Some("${FACADE_RUN_TOKEN}"),
+            "{text}"
+        );
+        assert_eq!(
+            env["FACADE_HOME"].as_str(),
+            Some("${FACADE_HOME}"),
+            "{text}"
+        );
+        assert_eq!(env.as_table().unwrap().len(), PASSED.len());
+        let json = entry(EntryFormat::Json, ".devin/mcp_config.local.json");
+        let text = json.add(Path::new("f"), None).unwrap().unwrap();
+        let config: Value = serde_json::from_str(&text).unwrap();
+        assert!(
+            config["mcpServers"]["facade"].get("env").is_none(),
+            "{text}"
+        );
     }
 
     /// A TOML file without a final line break keeps its last line as it was when the entry goes.
