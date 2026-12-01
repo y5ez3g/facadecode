@@ -8,7 +8,26 @@ use tokio::time::Instant;
 
 use super::{SessionHold, session};
 
-const IDLE_DELAY: Duration = Duration::from_secs(30);
+/// How long a machine session stays open once its last work ends, on each end: ten minutes, so a
+/// reply from the other machine still comes back over a connection only this one can open.
+const IDLE_DELAY: Duration = Duration::from_secs(10 * 60);
+
+/// The idle delay, which a debug build lets a test set through `FACADE_TEST_SESSION_IDLE_MS`.
+fn idle_delay() -> Duration {
+    #[cfg(debug_assertions)]
+    {
+        static SET: std::sync::LazyLock<Option<Duration>> = std::sync::LazyLock::new(|| {
+            std::env::var("FACADE_TEST_SESSION_IDLE_MS")
+                .ok()
+                .and_then(|ms| ms.parse().ok())
+                .map(Duration::from_millis)
+        });
+        if let Some(set) = *SET {
+            return set;
+        }
+    }
+    IDLE_DELAY
+}
 
 #[derive(Default)]
 pub(super) struct Activity {
@@ -32,7 +51,7 @@ impl Activity {
     pub(super) fn start(&self) {
         let mut head = self.head.lock().unwrap();
         if head.count == 0 {
-            head.deadline = Some(Instant::now() + IDLE_DELAY);
+            head.deadline = Some(Instant::now() + idle_delay());
             self.changed.notify_one();
         }
     }
@@ -78,8 +97,20 @@ impl Drop for SessionActivity {
         let mut head = self.activity.head.lock().unwrap();
         head.count -= 1;
         if head.count == 0 {
-            head.deadline = Some(Instant::now() + IDLE_DELAY);
+            head.deadline = Some(Instant::now() + idle_delay());
             self.activity.changed.notify_one();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A session outlives the daemon's own 30 idle seconds by far, so a reply over a one-way
+    /// connection has ten minutes to come back.
+    #[test]
+    fn a_session_stays_open_ten_minutes_after_its_last_work() {
+        assert_eq!(IDLE_DELAY, Duration::from_secs(600));
     }
 }

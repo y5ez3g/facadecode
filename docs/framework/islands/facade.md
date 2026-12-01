@@ -258,7 +258,8 @@ and host trust added for a return that fails, keeping the confirmed forward conn
 carries traffic in both directions for as long as the foreground command stays open. It also works where only
 one side can initiate SSH. The first `add` or `connect` warns that, while connected, the other machine and any
 machine with a route from it can control agents here, even with YOLO off. An `add` without `--bidirectional`
-adds that the other machine's agents can reach this one only while a connection is open, with the
+adds that the other machine's agents can reach this one only while a connection is open, which a saved
+session keeps for 10 idle minutes, with the
 `machine connect` command for this target. A relative `--home` is refused before SSH runs.
 
 `remove` deletes the local saved connection and revokes Facade Framework-marked local authorization for the other machine

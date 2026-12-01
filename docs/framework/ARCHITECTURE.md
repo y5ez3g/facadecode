@@ -92,7 +92,9 @@ active until the result arrives or the wait ends, whether the connection is one-
 `machine connect`. A machine in between does not keep its own sessions for that wait; through it, use `machine connect`.
 Notices, start results and command-line replies open their route first, as a send does, waking the machine where needed.
 Without a usable route they fail once and are logged; nothing keeps or resends them.
-An idle saved session closes after 30 seconds. The machine table keeps the saved settings for the next request.
+An idle saved session closes after 10 minutes, so within that time a reply from the other machine comes back even over a
+one-way connection; after that it needs `machine add --bidirectional` or `machine connect`. The machine table keeps the
+saved settings for the next request.
 
 ### The daemon's threads
 

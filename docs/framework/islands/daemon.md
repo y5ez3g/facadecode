@@ -978,8 +978,9 @@ failed. An idle session can close while its saved connection remains available f
 Explicit temporary SSH connect keeps work on both daemons. Calls and live terminal watches hold each
 participating session, including the forwarding hops. Machine table sync over an open session
 counts as work on each end. The sender holds the session while queuing the sync, and the receiver
-holds it while processing the table. At each end, the session and daemon restart their own
-30-second idle timers when their last work ends. SSH keepalives, roster sync and local `daemon.ping`
+holds it while processing the table. At each end, the session restarts its 10-minute idle timer
+and the daemon its own 30-second one when their last work ends, so a reply over a one-way
+connection can still come back for 10 minutes. SSH keepalives, roster sync and local `daemon.ping`
 let the timers keep running.
 
 On a foreground SSH reconnect, publish the newly authenticated route immediately. Remove older

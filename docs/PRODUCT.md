@@ -263,8 +263,10 @@ facade machine rename devbox build-box
 - **Machine names and IDs.** The default name is the lowercased first part of the host name. Rename with
   lowercase letters, digits and hyphens. Facade Framework generates the stable machine ID on first run. For a selector,
   use the name, an unambiguous eight-character ID prefix or the full ID.
-- **On-demand connections.** A saved SSH session closes after 30 idle seconds. Foreground connections, active
-  Attach views and requests in progress keep it active. A named start or exact remote resume can wake the
+- **On-demand connections.** A saved SSH session closes after 10 idle minutes. Within that time a reply from the
+  other machine comes back even over a one-way connection; after that it needs `facade machine add
+  --bidirectional` or `facade machine connect`. Foreground connections, active Attach views and requests in
+  progress keep it active. A named start or exact remote resume can wake the
   destination and any intermediate machines. `facade status`, the `facade resume` list and `list_agents` wake
   every machine they can reach. The default list and scoped remote stop leave sleeping daemons idle.
 - **Machine list.** `facade machine list` reads the saved table with zero SSH. It distinguishes a disconnected

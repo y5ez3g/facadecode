@@ -324,8 +324,9 @@ See [Machine sessions](../../framework/protocol/DAEMON.md#machine-sessions).
 
 ## Restarts and diagnostics
 
-- Facade Framework starts on demand and exits after 30 idle seconds. Saved SSH sessions also close after 30 idle
-  seconds, each on its own timer. A foreground machine connection, an active Attach or a call in progress keeps its
+- Facade Framework starts on demand and exits after 30 idle seconds. Saved SSH sessions close after 10 idle
+  minutes, each on its own timer. Within those 10 minutes a reply from the other machine comes back even over a
+  one-way connection; after that it needs `machine add --bidirectional` or `facade machine connect`. A foreground machine connection, an active Attach or a call in progress keeps its
   session active. So does a `send -r` waiting for its reply, or a remote start waiting for its start result, until the
   result arrives or the wait ends; this keeps the direct sessions only. Through a machine in between, keep the route
   open with `facade machine connect`. Notices, start results and replies to `send -r` open a saved route first, as a send

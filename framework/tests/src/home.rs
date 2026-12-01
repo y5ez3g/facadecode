@@ -355,6 +355,9 @@ impl TestHome {
             ("XDG_CONFIG_HOME", under(".config")),
             ("CLAUDE_CONFIG_DIR", under(".claude")),
             ("CODEX_HOME", under(".codex")),
+            // Machine sessions close after 30 idle seconds here, not the shipped ten minutes, so
+            // the tests of the idle close stay quick.
+            ("FACADE_TEST_SESSION_IDLE_MS", "30000".into()),
         ];
         env.extend(home_variables(&user));
         env
