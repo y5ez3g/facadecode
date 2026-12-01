@@ -73,8 +73,7 @@ the text is still empty, and it never changes the text.
 **Keep the page short.** Aim for 150 words outside code blocks, and never go over 200. For Facade Extension, the full
 list of changes belongs in its changelog. Use these parts, in this order, and leave out any that would be empty.
 
-1. **Opening.** One or two sentences on what matters most. Put security fixes first
-   and say who should update.
+1. **Opening.** One or two sentences on what matters most. Put security fixes first.
 2. **What's new.** Up to five points on what people will notice most. Combine related fixes into one point.
 3. **Known issues.** Leave this out unless the product owner asks for it. If it is included, use four sentences or
    fewer and link to the fixes.
