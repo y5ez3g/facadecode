@@ -439,11 +439,6 @@ requires `--ignored` and a separately built higher executable in `FACADE_TEST_AP
 
 ### Inconsistencies and open questions
 
-- **`machine connect`'s help page.** `framework/crates/facade/src/machine.rs` `foreground` bootstraps a
-  `machine connect` with `Bootstrap::Connect`, which only wakes the other machine, but the help page for
-  `machine connect` in `framework/crates/facade/src/help.rs` still says it installs or upgrades Facade Framework on the
-  remote machine if needed. Effect: the help promises an install that does not happen; the refusal then names
-  `machine add`. Options: change the help text to say Connect only wakes.
 - **Rules without an automated check.** ARCH-1 to ARCH-8 are checked by review with the commands in
   [engineering](engineering.md#islands); no test or CI job runs them. Options: run those commands in CI, or keep them
   as review checks.

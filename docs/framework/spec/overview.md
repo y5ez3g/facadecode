@@ -127,7 +127,5 @@ Then update the rule here, the spec document that applies it, and the code and t
 
 ### Inconsistencies and open questions
 
-- **`machine connect`'s help page** still says it installs or upgrades; see the
-  [architecture's open questions](../islands/architecture.md#inconsistencies-and-open-questions).
 - **OVR-5, OVR-6 and OVR-8 have no test** that checks the rule as a whole; the scenario tests cover parts of them.
   Options: add a scenario per rule, or accept the partial coverage.

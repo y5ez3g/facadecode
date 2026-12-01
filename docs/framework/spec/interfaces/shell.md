@@ -264,7 +264,3 @@ it. Install it with 'facade machine add --home /srv/facade staging'.` (DAPI-37)
 - SHELL-20 has no test of the machine name rule. Option: a unit test beside the rename command.
 - `facade type --enter` works but is not on the help page. Effect: people only learn `-k Enter`. Options: keep it as
   an undocumented older form, or list it.
-- The `machine connect` help page (`framework/crates/facade/src/help.rs`, golden `machine-connect.txt`) still says it
-  "installs or upgrades Facade Framework on the remote machine if needed", but since d6e02007d it installs nothing
-  (SHELL-19). Effect: a person expects an install that does not happen. Options: change the help text and its golden
-  page to say it only wakes and names `machine add`, or leave the page as it is.
