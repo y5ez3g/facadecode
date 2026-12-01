@@ -17,6 +17,13 @@
   PATH lines only when PATH changed. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
 - Return 2 and print help on stderr when a command that needs arguments runs without any. `facade` and
   `facade machine` still print help on stdout. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- Start Facade Framework on this machine for `facade status` when it is not running, instead of reporting that it is
+  not running. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- Wait up to 10 seconds, instead of 3, for an awake machine to answer `facade list`, `facade stop --all` and
+  `facade status`. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- Refuse a relative `--home` as a usage error. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- Say why another machine's CLIs could not be listed when `facade start --machine` names no CLI.
+  ([#124](https://github.com/y5ez3g/facadecode/pull/124))
 
 ### Fixed
 
