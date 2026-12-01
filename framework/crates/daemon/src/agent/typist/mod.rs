@@ -2192,17 +2192,16 @@ impl Typist {
                 .enumerate()
                 .min_by_key(|(_, message)| (!message.prompt, message.number))
                 .expect("at least one message");
-            let (number, deadline) = (next.number, next.deadline);
-            // A new writer cannot inherit the previous paste's evidence.
-            if !self.forget_paste_draft() {
-                return Step::wait(Some((now + READ_INTERVAL).min(deadline)));
-            }
+            let number = next.number;
+            // Retire the previous draft's recovery proof before any new paste bytes (MSG-10, MSG-39).
+            let previous_draft = self.draft_proof.map(|(number, _)| number);
             crate::gate_for_test("before-paste-begins");
-            if let Some(granted) = self.deliveries.begin_paste(&[number]) {
+            if let Some(granted) = self.deliveries.begin_paste(&[number], previous_draft) {
                 let next = self.inbox.remove(index).expect("admitted message");
                 if granted.is_empty() {
                     return Step::wait((!self.inbox.is_empty()).then_some(now));
                 }
+                self.draft_proof = None;
                 self.read_settle_overrides();
                 let mut text = next.text.clone();
                 if !next.prompt && needs_paste_space(&text) {
@@ -4221,7 +4220,7 @@ mod tests {
             let (typing, number, told) = message_told(&post, "first\nsecond", deadline);
             if recovered {
                 assert_eq!(
-                    post.delivery_handle().begin_paste(&[number]),
+                    post.delivery_handle().begin_paste(&[number], None),
                     Some(vec![number])
                 );
                 typist.finish_paste(vec![typing], None, None);
@@ -5942,7 +5941,7 @@ mod tests {
             let deadline = start + Duration::from_secs(10);
             let text = "📨 Message m1 from command line\nhello\nworld";
             let (typing, number, told) = message_told(&post, text, deadline);
-            post.delivery_handle().begin_paste(&[number]);
+            post.delivery_handle().begin_paste(&[number], None);
             typist.finish_paste(vec![typing], None, save_draft(&post, number, &own()));
             let (next, _) = message(&post, "the next", deadline + Duration::from_secs(30));
             typist.deliver(next);
@@ -6003,7 +6002,7 @@ mod tests {
             },
         );
         let deliveries = post.delivery_handle();
-        assert_eq!(deliveries.begin_paste(&[number]), Some(vec![number]));
+        assert_eq!(deliveries.begin_paste(&[number], None), Some(vec![number]));
         let draft = fake_draft(4, &notice.text);
         let mut typist = typist_for("fake", &post);
         typist.finish_paste(vec![typing], None, save_draft(&post, number, &draft));
@@ -7170,7 +7169,7 @@ mod tests {
         let start = Instant::now();
         let (typing, number) = message(&post, "hello", start + Duration::from_secs(20));
         assert_eq!(
-            post.delivery_handle().begin_paste(&[number]),
+            post.delivery_handle().begin_paste(&[number], None),
             Some(vec![number]),
             "the daemon before began its paste"
         );
@@ -7229,7 +7228,7 @@ mod tests {
                 "📨 Message m1 from command line\nhello",
                 start + Duration::from_secs(20),
             );
-            post.delivery_handle().begin_paste(&[number]);
+            post.delivery_handle().begin_paste(&[number], None);
             typist.finish_paste(
                 vec![typing],
                 Some("📨 Message from the command line · m1\nhello".to_owned()),
@@ -7258,7 +7257,7 @@ mod tests {
             "📨 Message m1 from command line\nhello\nworld",
             deadline,
         );
-        post.delivery_handle().begin_paste(&[number]);
+        post.delivery_handle().begin_paste(&[number], None);
         typist.finish_paste(vec![typing], None, None);
         let wake = terminal.step(&mut typist, start, ANY).unwrap();
         terminal.step(&mut typist, wake, ANY);
@@ -7283,7 +7282,7 @@ mod tests {
             "📨 Message m1 from command line\nhello\nworld",
             start + Duration::from_secs(20),
         );
-        post.delivery_handle().begin_paste(&[number]);
+        post.delivery_handle().begin_paste(&[number], None);
         typist.finish_paste(
             vec![typing],
             Some(previous.into()),
@@ -7316,7 +7315,7 @@ mod tests {
             deadline,
         );
         let previous = "📨 Message from the command line · m1\nfirst\nlast two\nlast one";
-        post.delivery_handle().begin_paste(&[number]);
+        post.delivery_handle().begin_paste(&[number], None);
         typist.finish_paste(vec![typing], Some(previous.into()), None);
         terminal.step(&mut typist, deadline, ANY);
         assert!(terminal.write_all().is_empty());
@@ -7337,7 +7336,7 @@ mod tests {
         let start = Instant::now();
         let deadline = start + Duration::from_secs(10);
         let (typing, number) = message(&post, "hello", deadline);
-        post.delivery_handle().begin_paste(&[number]);
+        post.delivery_handle().begin_paste(&[number], None);
         typist.finish_paste(vec![typing], None, None);
         assert_eq!(
             terminal.step(&mut typist, start, ANY),
@@ -7364,7 +7363,7 @@ mod tests {
         let (second, second_number) = message(&post, "second", start + Duration::from_secs(20));
         let (later, later_number) = message(&post, "later", start + Duration::from_secs(25));
         post.delivery_handle()
-            .begin_paste(&[first_number, second_number]);
+            .begin_paste(&[first_number, second_number], None);
         post.read(
             "a1",
             &MessagesWatchArgs {
@@ -7426,7 +7425,7 @@ mod tests {
         typist.deliver(second);
         terminal.step(&mut typist, start, ANY);
         let (begun, begun_number) = message(&post, "hello", start + Duration::from_secs(20));
-        post.delivery_handle().begin_paste(&[begun_number]);
+        post.delivery_handle().begin_paste(&[begun_number], None);
         typist.finish_paste(
             vec![begun],
             None,
@@ -7472,7 +7471,7 @@ mod tests {
             };
             let now = Instant::now();
             let (typing, number) = message(&post, "hello", now + Duration::from_secs(30));
-            post.delivery_handle().begin_paste(&[number]);
+            post.delivery_handle().begin_paste(&[number], None);
             let proof = save_draft(&post, number, &terminal.reading);
             typist.finish_paste(vec![typing], None, proof);
             let settled = now + Duration::from_millis(250);
@@ -7493,7 +7492,7 @@ mod tests {
         let post = test_messages();
         let mut typist = Typist::new("a1", None, None, post.delivery_handle());
         let (typing, number) = message(&post, "hello", Instant::now() + Duration::from_secs(20));
-        post.delivery_handle().begin_paste(&[number]);
+        post.delivery_handle().begin_paste(&[number], None);
         typist.finish_paste(vec![typing], None, None);
         assert_eq!(became(&post, number), NOT_KNOWN);
         assert!(!typist.busy());
@@ -7552,7 +7551,7 @@ mod tests {
             let deadline = start + Duration::from_secs(20);
             let (typing, number) =
                 message(&post, "📨 Message m1 from command line\nhello", deadline);
-            post.delivery_handle().begin_paste(&[number]);
+            post.delivery_handle().begin_paste(&[number], None);
             typist.finish_paste(
                 vec![typing],
                 Some("📨 Message from the command line · m1\nhello".to_owned()),
@@ -7583,7 +7582,7 @@ mod tests {
             "📨 Message m1 from command line\nhello\nworld",
             deadline,
         );
-        post.delivery_handle().begin_paste(&[number]);
+        post.delivery_handle().begin_paste(&[number], None);
         typist.finish_paste(
             vec![typing],
             None,
@@ -7612,7 +7611,7 @@ mod tests {
             "📨 Message m1 from command line\nhello\nworld",
             start + Duration::from_secs(20),
         );
-        post.delivery_handle().begin_paste(&[number]);
+        post.delivery_handle().begin_paste(&[number], None);
         let mut reading = input(InputState::Draft, Some(previous));
         reading.draft_cursor = Some((5, 2));
         typist.finish_paste(
@@ -7648,7 +7647,7 @@ mod tests {
                 "🔔 child ended\nThe creator can read the terminal.",
                 deadline,
             );
-            post.delivery_handle().begin_paste(&[number]);
+            post.delivery_handle().begin_paste(&[number], None);
             assert!(post.delivery_handle().observe_paste(number, &proof));
             let mut terminal = Terminal {
                 reading: draw(shown, column),
@@ -7675,7 +7674,7 @@ mod tests {
         let text = "🔔 child ended\nThe creator can read the terminal.";
         let (typing, number) = message(&post, text, deadline);
         let deliveries = post.delivery_handle();
-        deliveries.begin_paste(&[number]);
+        deliveries.begin_paste(&[number], None);
         let original = fake_draft(4, "[Pasted text #1 +1 lines]");
         save_draft(&post, number, &original);
         assert!(deliveries.forget_paste_draft(number));
@@ -7722,7 +7721,7 @@ mod tests {
             };
             let deadline = Instant::now();
             let (typing, number, told) = message_told(&post, text, deadline);
-            post.delivery_handle().begin_paste(&[number]);
+            post.delivery_handle().begin_paste(&[number], None);
             let proof = save_draft(&post, number, &draw(text));
             let mut typist = typist_for("codex", &post);
             typist.finish_paste(vec![typing], None, proof);
@@ -7813,7 +7812,7 @@ mod tests {
             let start = Instant::now();
             let deadline = start + Duration::from_secs(2);
             let (typing, number) = message(&post, "hello", deadline);
-            post.delivery_handle().begin_paste(&[number]);
+            post.delivery_handle().begin_paste(&[number], None);
             let mut terminal = Terminal {
                 reading: input(InputState::Draft, Some("hello")),
                 ..Terminal::default()
@@ -7857,7 +7856,7 @@ mod tests {
         let start = Instant::now();
         let deadline = start + Duration::from_secs(2);
         let (typing, number) = message(&post, "hello", deadline);
-        post.delivery_handle().begin_paste(&[number]);
+        post.delivery_handle().begin_paste(&[number], None);
         let mut terminal = Terminal {
             reading: input(InputState::Draft, Some("hello")),
             ..Terminal::default()
@@ -8212,7 +8211,7 @@ mod tests {
         let deadline = Instant::now();
         let (typing, number) = message(&post, text, deadline);
         let deliveries = post.delivery_handle();
-        deliveries.begin_paste(&[number]);
+        deliveries.begin_paste(&[number], None);
         let mut terminal = Terminal {
             reading: fake_draft(4, text),
             ..Terminal::default()

@@ -344,7 +344,8 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     Short writes leave their unsent keys under the same gate. A key that may edit the draft
     suspends the tail until a report or fully redrawn menu accounts for it. After withdrawal, a
     fresh composer frame must show the owned remainder before the tail can pass the gate.
-    Before passing a possible edit, the actor revokes persisted recovery evidence. When the
+    Before passing a possible edit, the actor revokes persisted recovery evidence. The next
+    paste's grant commits the revocation and the new paste record together (MSG-10). When the
     CLI is waiting, the live cleanup stays available for revalidation by later output.
     A deadline in an unread frame can wait for a complete frame within the existing grace.
     A receipt is given once, by two `RESPONSE_GRACE` after the deadline, and says what is known then.

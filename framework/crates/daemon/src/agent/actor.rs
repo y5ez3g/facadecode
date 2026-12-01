@@ -4167,7 +4167,7 @@ mod tests {
         let (kept, _) = post_new(&messages, pending);
         let number = crate::messages::number(&kept);
         let deliveries = messages.delivery_handle();
-        assert_eq!(deliveries.begin_paste(&[number]), Some(vec![number]));
+        assert_eq!(deliveries.begin_paste(&[number], None), Some(vec![number]));
         let mut proof = DraftProof::observed([7; 32]);
         assert!(deliveries.observe_paste(number, &proof.digest));
         proof.cleanup = Some(CleanupProgress::default());

@@ -31,7 +31,11 @@ impl DeliveryHandle {
     /// Writes that a paste of `numbers` begins, in that order and named by the first, and returns
     /// those it may type: the ones still to be typed. Returns None where the table could not write
     /// it: nothing may be typed then, or a restart could type it again.
-    pub(crate) fn begin_paste(&self, numbers: &[u64]) -> Option<Vec<u64>> {
+    pub(crate) fn begin_paste(
+        &self,
+        numbers: &[u64],
+        previous_draft: Option<u64>,
+    ) -> Option<Vec<u64>> {
         let mut open = self.0.lock();
         let granted: Vec<u64> = numbers
             .iter()
@@ -49,7 +53,7 @@ impl DeliveryHandle {
             "c1.commit.paste.start",
             facade_base::perf::MessageKey(granted[0])
         );
-        if let Err(err) = blocking_in_place(|| self.0.table.begin_paste(&granted)) {
+        if let Err(err) = blocking_in_place(|| self.0.table.begin_paste(&granted, previous_draft)) {
             warn(&format!("{err:#}; it is not typed now"));
             return None;
         }
