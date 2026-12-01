@@ -304,7 +304,7 @@
       "assertion": "Set a supported icon and verify it renders on the right picker entry and card. Check default inheritance and a diagnostic for an invalid icon.",
       "stage": "pr",
       "existing_tests": [
-        "framework/crates/rules/src/command_line/entries.rs:1293",
+        "framework/crates/rules/src/command_line/entries.rs:1279",
         "extension/src/test/configuration.test.ts:253",
         "extension/src/test/integration/journey.it.ts:171"
       ]
@@ -1466,7 +1466,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:917",
         "framework/tests/tests/configuration.rs:737",
-        "framework/crates/rules/src/command_line/entries.rs:1004"
+        "framework/crates/rules/src/command_line/entries.rs:990"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1512,7 +1512,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:1150",
         "framework/tests/tests/configuration.rs:964",
-        "framework/crates/rules/src/command_line/entries.rs:1398"
+        "framework/crates/rules/src/command_line/entries.rs:1384"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1526,7 +1526,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:225",
-        "framework/crates/rules/src/command_line/entries.rs:1292"
+        "framework/crates/rules/src/command_line/entries.rs:1278"
       ]
     },
     {
