@@ -10,16 +10,45 @@
 	},
 	"choices": { "model": ["--model", "${value}"], "spelling": { "model": ["--model", "-m"] } },
 	"input": {
-		"mechanism": "prompt_row",
-		"prompt": "→ ",
-		"alternate_prompt": "> "
+		"mechanism": "frame",
+		"indent": 4,
+		"sides": { "left": "│", "right": "│" },
+		"prompt": "❯",
+		"gap": " ",
+		"upper": "^  ╭─+╮ *$",
+		"lower": "^  ╰─+ .+ ─╯ *$",
+		"scrolled": { "position": "scrollbar", "thumb": ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"], "inset": 2 },
+		"waiting_above": ["^   [⠁-⣿] Starting session…(?: .*)?$", "^$"],
+		"menus": [
+			{
+				"selected": "^ +Do you trust the contents of this directory\\?$",
+				"hint": { "pattern": "^ +Yes, proceed +y$", "within": 10 },
+				"wait_kind": "permission"
+			},
+			{
+				"selected": "^  ┃  ›  Allow \\S",
+				"hint": { "pattern": "^  [0-9]+/[0-9]+:select  │ " },
+				"wait_kind": "permission"
+			},
+			{ "selected": "^ *Choose a sign-in method$", "wait_kind": "auth" }
+		]
 	},
 	"paste": {
 		"bracketed": true,
-		"enter_ms": 250
+		"enter_ms": 80,
+		"placeholders": [
+			{ "pattern": "^\\[Pasted: (\\d+) lines\\]$", "count": "trimmed_lines", "spaced": true },
+			{ "pattern": "^\\[Pasted: (\\d+) KB\\]$", "count": "kilobytes", "spaced": true }
+		]
 	},
 	"session": { "capture": "launch", "new": ["-s", "${session_id}"], "resume": ["--resume", "${session_id}"], "resume_requires_saved_session": true },
-	"mcp": { "native_relay_chain": [] },
+	"mcp": { "native_relay_chain": [], "reconnects_on_startup": true },
+	"status": {
+		"mechanism": "composer",
+		"working": ["^   \\S .+ \\[stop\\]$"],
+		"authentication": ["^ *Choose a sign-in method$"],
+		"permission": ["^ +Do you trust the contents of this directory\\?$", "^  [0-9]+/[0-9]+:select  │ "]
+	},
 	"yolo": {
 		"off_args": ["--permission-mode", "default", "--allow", "MCPTool(facade__*)"],
 		"work": { "args": ["--always-approve"] },

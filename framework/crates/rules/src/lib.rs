@@ -345,6 +345,8 @@ pub enum PasteCount {
     Utf16,
     /// Its characters other than control characters, as UTF-16 units, each tab as four spaces.
     VisibleUtf16,
+    /// Its UTF-8 bytes in whole thousands, rounded down, as Grok Build's `[Pasted: N KB]`.
+    Kilobytes,
 }
 
 /// What every command line of the CLI adds.
@@ -422,8 +424,6 @@ pub enum InputRule {
         unready_hint: Option<Pattern>,
         /// A colored hint that the CLI restores when its composer clears after submission.
         submission_hint: Option<Pattern>,
-        /// A paste marker that the CLI draws dim, like a hint.
-        dim_draft: Option<Pattern>,
         /// The CLI hides the terminal cursor and draws its own, one inverse cell in its input box.
         #[serde(default)]
         drawn_cursor: bool,
@@ -432,24 +432,9 @@ pub enum InputRule {
         /// still tells a hint from a draft.
         #[serde(default)]
         plain_hints: bool,
-        /// The complete background-filled composer remains visible after it stops drawing a caret.
-        #[serde(default)]
-        cursorless_composer: Option<CursorlessComposer>,
         #[serde(default)]
         menus: Vec<Menu>,
     },
-}
-
-/// Where a prompt-row CLI leaves its parked caret and footer under a composer box it drew without a
-/// caret: the caret at the start of a blank row `caret_below` rows under the box's last row, right
-/// under `footer_rows` dim rows whose text starts at `footer_column`, and blank rows between the box
-/// and the footer.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CursorlessComposer {
-    pub(crate) caret_below: usize,
-    pub(crate) footer_rows: usize,
-    pub(crate) footer_column: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -487,6 +472,10 @@ pub struct Frame {
     /// A native menu can leave the input frame intact after removing its drawn cursor.
     #[serde(default)]
     pub(crate) menus_overlay_frame: bool,
+    /// The glyphs the CLI draws at both ends of each row between the rules, as Grok Build's rounded
+    /// box does. The reader blanks them before it reads the frame.
+    #[serde(default)]
+    pub(crate) sides: Option<FrameSides>,
     /// Whole rows immediately above the upper rule while the CLI is preparing the input.
     #[serde(default)]
     pub(crate) waiting_above: Vec<Pattern>,
@@ -495,6 +484,15 @@ pub struct Frame {
     #[serde(default)]
     pub(crate) notice: Option<FrameNotice>,
     pub menus: Vec<Menu>,
+}
+
+/// The sides of a frame: `left` in the column where the upper rule starts and `right` in the one
+/// where it ends, on every row down to the lower rule.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FrameSides {
+    pub(crate) left: String,
+    pub(crate) right: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -731,8 +729,6 @@ pub enum StateRule {
 pub struct ComposerStatus {
     #[serde(default)]
     pub working: Vec<Pattern>,
-    /// A trailing dim hint drawn beside an empty composer during work.
-    pub working_hint: Option<String>,
     #[serde(default)]
     pub authentication: Vec<Pattern>,
     #[serde(default)]
@@ -822,6 +818,10 @@ pub enum Scrolled {
     LastColumn { above: String, below: String },
     /// An editor with a fixed viewport and no scroll markers.
     Unmarked(EditorHeight),
+    /// A scrollbar inside a framed input's right side: the `thumb` glyphs, `inset` columns left of
+    /// the side, on the rows that show. Rows of the frame above and below the thumb stand for the
+    /// draft out of sight there; they count rows of the bar, not of the draft.
+    Scrollbar { thumb: Vec<String>, inset: usize },
 }
 
 /// Each pattern's one capture counts the hidden rows on that side. A mark without a number, the
@@ -849,9 +849,6 @@ pub struct Menu {
     /// The reason this menu needs the person, when the rule recognizes it.
     #[serde(default)]
     pub(crate) wait_kind: Option<WaitKind>,
-    /// A pane below the prompt can still take input while that prompt shows its cursor.
-    #[serde(default)]
-    pub below_prompt: bool,
     /// The anchor's first logical line never matches this.
     #[serde(default)]
     pub not_selected: Option<Pattern>,
@@ -981,16 +978,7 @@ impl Rule {
             return Ok(());
         };
         match state {
-            StateRule::Composer(composer) => {
-                if composer
-                    .working_hint
-                    .as_ref()
-                    .is_some_and(|hint| hint.is_empty() || !is_literal(hint))
-                {
-                    return Err("a composer working hint must be nonempty literal text".into());
-                }
-                Ok(())
-            }
+            StateRule::Composer(_) => Ok(()),
             StateRule::FrameTranscript(transcript) => transcript.check(&self.input),
             StateRule::BackgroundCorrection(correction) => correction.check(&self.input),
             StateRule::BackgroundReport(_) => Ok(()),
@@ -1134,7 +1122,6 @@ impl InputRule {
                 submission_hint,
                 drawn_cursor,
                 plain_hints,
-                cursorless_composer,
                 ..
             } => {
                 if *drawn_cursor && placeholder.is_none() {
@@ -1142,16 +1129,6 @@ impl InputRule {
                 }
                 if *plain_hints && !(*drawn_cursor && submission_hint.is_some()) {
                     return Err("plain_hints requires drawn_cursor and a submission_hint".into());
-                }
-                if let Some(composer) = cursorless_composer {
-                    if !*drawn_cursor {
-                        return Err("cursorless_composer requires drawn_cursor".into());
-                    }
-                    if composer.footer_rows == 0 || composer.caret_below <= composer.footer_rows {
-                        return Err(
-                            "cursorless_composer needs footer rows between box and caret".into(),
-                        );
-                    }
                 }
                 let visible = std::iter::once(prompt)
                     .chain(alternate_prompt)
@@ -1245,9 +1222,21 @@ impl Frame {
         one_cell("gap", &self.gap)?;
         match &self.scrolled {
             Scrolled::Rows(marks) | Scrolled::Rules(marks) => marks.check()?,
-            Scrolled::LastColumn { .. } | Scrolled::Unmarked(_) => {
-                return Err("frame requires scrolled.position rows or rules".into());
+            Scrolled::Scrollbar { thumb, inset } => {
+                if self.sides.is_none() || *inset == 0 || thumb.is_empty() {
+                    return Err("a frame's scrollbar needs sides, an inset and thumb glyphs".into());
+                }
+                for glyph in thumb {
+                    one_cell("scrolled.thumb", glyph)?;
+                }
             }
+            Scrolled::LastColumn { .. } | Scrolled::Unmarked(_) => {
+                return Err("frame requires scrolled.position rows, rules or scrollbar".into());
+            }
+        }
+        if let Some(sides) = &self.sides {
+            one_cell("sides.left", &sides.left)?;
+            one_cell("sides.right", &sides.right)?;
         }
         let texts = self
             .placeholder
@@ -1657,6 +1646,7 @@ mod tests {
                 "claude" | "pi" => "rules",
                 "codex" => "last_column",
                 "omp" | "copilot" => "unmarked",
+                "grok" => "scrollbar",
                 _ => {
                     assert!(!input.contains_key("scrolled"), "{cli}");
                     continue;
@@ -1664,6 +1654,12 @@ mod tests {
             };
             let scrolled = input["scrolled"].as_object().unwrap();
             assert_eq!(scrolled["position"], position, "{cli}");
+            if position == "scrollbar" {
+                assert_eq!(scrolled.len(), 3, "{cli}: {scrolled:?}");
+                assert!(scrolled["inset"].as_u64().is_some(), "{cli}");
+                assert!(scrolled["thumb"].as_array().is_some(), "{cli}");
+                continue;
+            }
             if position == "unmarked" {
                 assert_eq!(scrolled.len(), 4, "{cli}: {scrolled:?}");
                 for field in ["min_rows", "reserved_rows", "min_reserved_rows"] {
@@ -1884,17 +1880,14 @@ mod tests {
             ("omp", r#"["▌", "█"]"#, r#"["▌", "██"]"#, "a composer edge"),
             ("omp", r#"["│", "█"]"#, "[]", "composer.frame.edges"),
             ("copilot", r#"["Shell","#, r#"["Shell ","#, "other modes"),
+            ("grok", r#""left": "│""#, r#""left": "│ ""#, "sides.left"),
+            ("grok", r#""▂", "▃""#, r#""▂▃""#, "scrolled.thumb"),
+            ("grok", r#""inset": 2"#, r#""inset": 0"#, "scrollbar needs sides"),
             (
-                "agent",
-                r#""caret_below": 4"#,
-                r#""caret_below": 2"#,
-                "footer rows",
-            ),
-            (
-                "agent",
-                r#""footer_rows": 2"#,
-                r#""footer_rows": 0"#,
-                "footer rows",
+                "grok",
+                r#""sides": { "left": "│", "right": "│" },"#,
+                "",
+                "scrollbar needs sides",
             ),
         ] {
             let text = file(cli);
