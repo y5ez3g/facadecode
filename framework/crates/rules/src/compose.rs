@@ -52,8 +52,6 @@ pub struct CommandLine {
     pub captures: bool,
     /// The files the run's folder holds for the CLI: each name and its text.
     pub files: Vec<(String, String)>,
-    /// Aliases inside the private run folder to the user's existing configuration entries.
-    pub config_links: Vec<(PathBuf, PathBuf)>,
     /// Antigravity's plugin files, each name and its text, which [`crate::isolate_agy_plugin`] puts
     /// in the run's private folder.
     pub plugin: Vec<(String, String)>,
@@ -162,7 +160,6 @@ pub fn start_managed_launch_command(
         launch_env,
         captures,
         files: [wiring.files, hooked.files, settings_files].concat(),
-        config_links: wiring.config_links,
         plugin: wiring.plugin,
         workspace_file: wiring.workspace_file,
         project_entry: wiring.project_entry,
@@ -246,7 +243,6 @@ pub fn resume_managed_launch_command(
         launch_env,
         captures,
         files: [wiring.files, hooked.files, settings_files].concat(),
-        config_links: wiring.config_links,
         plugin: wiring.plugin,
         workspace_file: wiring.workspace_file,
         project_entry: wiring.project_entry,

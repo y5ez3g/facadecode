@@ -105,10 +105,6 @@ impl<'a> Notes<'a> {
             let purpose = match name.to_ascii_uppercase().as_str() {
                 "OPENCODE_CONFIG_CONTENT" => "to supply the run's MCP server and tool permissions",
                 "OPENCODE_CLI_CONFIG_CONTENT" => "to load the run's session reporting plugin",
-                "XDG_CONFIG_HOME" | "APPDATA" => "to load the run's private CLI configuration",
-                "FACADE_DEVIN_ORIGINAL_CONFIG_HOME" => {
-                    "to restore the original config directory for a child launch"
-                }
                 "FACADE_RUN_TOKEN" => "to authenticate the run's relay with a private credential",
                 "FAKECLI_SESSION_HOOK" => "to record the test CLI's native session",
                 "PI_SKIP_VERSION_CHECK" => {
@@ -175,9 +171,6 @@ impl<'a> Notes<'a> {
     fn files(&mut self, command: &CommandLine) {
         for (name, _) in &command.files {
             self.push(format!("Wrote {name} in the run's private folder. Facade removes it when the agent resumes or is removed."));
-        }
-        if !command.config_links.is_empty() {
-            self.push(format!("Linked {} existing configuration entries into the run's private profile. Facade removes these links when the agent resumes or is removed.", command.config_links.len()));
         }
         if let Some((file, _)) = &command.workspace_file {
             self.push(format!(

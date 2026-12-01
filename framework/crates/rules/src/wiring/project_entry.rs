@@ -9,6 +9,7 @@
 //! facade-mcp and starts no relay without a run's token, so no entry of the person's own is ever
 //! the same.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
@@ -59,6 +60,20 @@ impl ProjectEntry {
 
     pub fn format(&self) -> EntryFormat {
         self.format
+    }
+
+    /// The entry, where the runs in `cwd` can have it as its file is now, or why they cannot.
+    /// Wiring checks this as it composes a launch, so that a refusal leaves the run without tools
+    /// and says why; the daemon adds the entry as the run starts.
+    pub(super) fn checked_in(self, cwd: &Path) -> Result<ProjectEntry, String> {
+        let file = cwd.join(&self.file);
+        let bytes = match std::fs::read(&file) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => return Err(format!("{} could not be read: {error}", file.display())),
+        };
+        self.add(&file, bytes.as_deref())?;
+        Ok(self)
     }
 
     /// The `bytes` of `file` with the entry added, None where they hold the entry already, or why

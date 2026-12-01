@@ -147,19 +147,7 @@ pub(super) fn tools(
     // otherwise the runs here share the project entry, which has to fit in its file.
     let project_entry = match tools_config {
         Some(_) => None,
-        None => {
-            let shared = project_entry(entry.program);
-            let file = server.cwd.join(&shared.file);
-            let bytes = match std::fs::read(&file) {
-                Ok(bytes) => Some(bytes),
-                Err(error) if error.kind() == ErrorKind::NotFound => None,
-                Err(error) => {
-                    return Err(format!("{} could not be read: {error}", file.display()));
-                }
-            };
-            shared.add(&file, bytes.as_deref())?;
-            Some(shared)
-        }
+        None => Some(project_entry(entry.program).checked_in(server.cwd)?),
     };
     Ok(Wiring {
         settings: Some(settings),
@@ -517,7 +505,7 @@ mod tests {
         assert!(!added.contains(&token));
         assert!(added.contains("facade-mcp"));
         assert_eq!(wiring.env, [(RUN_TOKEN.to_string(), token.clone())]);
-        assert!(wiring.files.is_empty() && wiring.config_links.is_empty());
+        assert!(wiring.files.is_empty());
         assert_eq!(
             wiring.settings.unwrap()["permissions"]["allow"],
             json!(["mcp__facade__*"])

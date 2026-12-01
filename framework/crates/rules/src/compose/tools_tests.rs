@@ -794,7 +794,7 @@ fn muse_uses_a_temporary_effort_for_the_requested_or_saved_model() {
             .iter()
             .any(|word| word.starts_with("--model"))
     );
-    assert!(default.env.is_empty() && default.config_links.is_empty());
+    assert!(default.env.is_empty());
     assert_eq!(std::fs::read_to_string(&prefs).unwrap(), saved);
 
     let legacy = launch(
@@ -1002,7 +1002,7 @@ fn muse_code_gives_the_run_its_own_server_when_user_settings_point_elsewhere() {
         note.contains("another Facade installation") && note.contains("settings.json")
     }));
     assert!(!run.launch_notes.join("\n").contains(RUN_TOKEN));
-    assert!(run.env.is_empty() && run.config_links.is_empty());
+    assert!(run.env.is_empty());
     assert_eq!(std::fs::read_to_string(settings).unwrap(), original);
     let occupied = launch(
         "muse",

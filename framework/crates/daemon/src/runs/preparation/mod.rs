@@ -184,7 +184,6 @@ impl Preparation {
             launch_env,
             captures,
             files: mut contents,
-            config_links,
             workspace_file,
             project_entry,
             tools,
@@ -227,7 +226,7 @@ impl Preparation {
             folder::LAUNCH_NOTES.into(),
             serde_json::to_string(&notes).expect("launch notes are strings"),
         ));
-        files.fill(session, contents, config_links);
+        files.fill(session, contents);
         if let Some((relative, contents)) = workspace_file {
             files.project(projection::Projection {
                 workspace: PathBuf::from(request.cwd),

@@ -133,8 +133,6 @@ pub(crate) struct Wiring {
     pub(crate) mcp_server: Option<String>,
     /// Files in the run's folder: each name and its text.
     pub(crate) files: Vec<(String, String)>,
-    /// A relative alias and the existing user configuration entry it points to.
-    pub(crate) config_links: Vec<(PathBuf, PathBuf)>,
     /// The CLI settings the run supplies as an overlay or a run-scoped replacement.
     pub(crate) settings: Option<Value>,
     /// Its options take every value up to the next option, as Claude Code's `--mcp-config` and
