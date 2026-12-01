@@ -1506,6 +1506,37 @@ mod tests {
         );
     }
 
+    /// MSG-48, MSG-49: Muse Code 1.4.25 on Windows at 120 by 30, recorded in a stress run, counted
+    /// from 1 to 300 in an answer taller than its screen and sent no reports. The turn is Working
+    /// and then done, never left Unknown.
+    #[test]
+    fn muse_s_turn_with_an_answer_taller_than_the_screen_ends_done() {
+        let log = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../rules/tests/state/muse-1.4.25-win32-long-answer.log"
+        ))
+        .unwrap();
+        let mut rest = log.strip_prefix(b"facade screen log\n".as_slice()).unwrap();
+        let now = Instant::now();
+        let mut muse = tracker(Some("muse"), now);
+        let mut screen = Screen::new(120, 30, 0);
+        let mut worked = false;
+        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+            let length = std::str::from_utf8(&rest[..end]).unwrap();
+            let length = length.strip_prefix("output ").unwrap().parse().unwrap();
+            let (bytes, after) = rest[end + 1..].split_at(length);
+            screen.feed(bytes);
+            rest = &after[1..];
+            muse.observe(&screen);
+            worked |= state(&mut muse, now).0 == ManagedAgentState::Working;
+        }
+        assert!(worked);
+        let later = now + WORK_HOLD;
+        assert_eq!(state(&mut muse, later).0, ManagedAgentState::JustDone);
+        muse.seen();
+        assert_eq!(state(&mut muse, later).0, ManagedAgentState::Idle);
+    }
+
     /// Muse Code reports an answer that asks the person something as a question. Its turn has ended
     /// and its input is there, so nothing waits for the person.
     #[test]

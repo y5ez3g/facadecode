@@ -61,6 +61,62 @@ fn muse_state_screens_read_as_recorded() {
     );
 }
 
+/// The reading after each output record of the daemon screen log `name` from `tests/state`,
+/// recorded at `cols` by `rows`, with the screen's top row.
+fn replay_states(cli: &str, name: &str, (cols, rows): (u16, u16)) -> Vec<(String, String)> {
+    let rule = find(cli).unwrap().unwrap();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/state")
+        .join(name);
+    let data = std::fs::read(path).unwrap();
+    let mut rest = data
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .unwrap();
+    let mut screen = facade_screen::Screen::new(cols, rows, 0);
+    let mut readings = Vec::new();
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        let length = std::str::from_utf8(&rest[..end]).unwrap();
+        let length = length.strip_prefix("output ").unwrap().parse().unwrap();
+        let (bytes, after) = rest[end + 1..].split_at(length);
+        screen.feed(bytes);
+        rest = &after[1..];
+        let view = screen.view();
+        let top = view.rows[0].iter().map(|cell| cell.text()).collect();
+        readings.push((written(read_state(rule, &view)), top));
+    }
+    readings
+}
+
+/// MSG-48: Muse Code 1.4.25 on Windows at 120 by 30, recorded in a stress run, counted from 1 to
+/// 300 as asked. Its answer outgrew the screen, so only indented lines stood over the frame and the
+/// answer's `◆ ` marker had scrolled away. The working line stood over the frame until the turn
+/// ended, and the frame without it read as nothing, so the agent stayed Unknown.
+#[test]
+fn muse_s_answer_taller_than_the_screen_reads_idle_once_its_working_line_goes() {
+    let readings = replay_states("muse", "muse-1.4.25-win32-long-answer.log", (120, 30));
+    let scrolled = |top: &str| top.trim().parse::<u32>().is_ok();
+    let first_work = readings.iter().position(|(read, _)| read == "working");
+    let idle = readings
+        .iter()
+        .rposition(|(read, _)| read != "idle")
+        .unwrap()
+        + 1;
+    assert!(first_work.is_some_and(|work| work < idle));
+    assert!(
+        readings[first_work.unwrap()..idle]
+            .iter()
+            .all(|(read, _)| read == "working" || read == "none"),
+        "nothing in the turn reads idle"
+    );
+    assert!(
+        readings[..idle]
+            .iter()
+            .any(|(read, top)| read == "working" && scrolled(top)),
+        "the working line over the same tall answer reads working"
+    );
+    assert!(idle < readings.len() && readings[idle..].iter().all(|(_, top)| scrolled(top)));
+}
+
 /// Grok Build 2.0.6: its spinner row ending `[stop]` over the box while it works, its approval cards
 /// in place of the box. Its trust question and the session it starts show no state; the input
 /// reading tells them.
