@@ -2126,12 +2126,6 @@ fn qoder_keeps_the_project_mcp_path_for_an_unverified_connection() {
 #[test]
 fn every_builtin_describes_the_launch_it_composes() {
     let cases = [
-        (
-            "agent",
-            "--plugin-dir",
-            "sessionStart",
-            "cursor-plugin/.mcp.json",
-        ),
         ("agy", "--settings", "title command", "settings.json"),
         ("claude", "--mcp-config", "SessionStart", "mcp.json"),
         ("codex", "--no-daemon", "SessionStart", ""),

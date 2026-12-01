@@ -122,8 +122,6 @@ fn clis_with_screen_based_state_read_their_screens() {
         .collect();
     assert_eq!(
         reading,
-        [
-            "codex", "muse", "opencode", "devin", "agent", "kiro-cli", "qoder", "grok"
-        ]
+        ["codex", "muse", "opencode", "devin", "grok", "kiro-cli", "qoder"]
     );
 }

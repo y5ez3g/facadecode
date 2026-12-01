@@ -15,7 +15,6 @@
 mod config_files;
 mod conflicts;
 mod copilot;
-mod cursor;
 mod devin;
 mod grok;
 pub mod hook;
@@ -258,7 +257,6 @@ pub(crate) fn wire_managed(
             devin::tools(server, &entry, credential, environment)?,
             uses_credential,
         ),
-        "agent" => (cursor::tools(server, &entry), uses_credential),
         "grok" => (
             grok::tools(server, credential, environment)?,
             uses_credential,
@@ -348,7 +346,6 @@ pub(crate) fn report_session(
             let command = session.hook("devin", []);
             wiring.hooks.push(("SessionStart".into(), command));
         }
-        "agent" => cursor::report(wiring, session, server.map(|server| &server.server)),
         "copilot" => copilot::report(wiring, session),
         _ => return false,
     }
@@ -434,8 +431,8 @@ pub(crate) fn is_launch_switch(name: &str, value: &str) -> bool {
 /// Whether Facade Framework can have `cli` report its session.
 pub(crate) fn reports_sessions(cli: &str) -> bool {
     [
-        "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli", "qoder",
-        "omp", "copilot", "fake",
+        "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "kiro-cli", "qoder", "omp",
+        "copilot", "fake",
     ]
     .contains(&cli)
 }

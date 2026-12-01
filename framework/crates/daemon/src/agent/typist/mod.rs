@@ -3896,7 +3896,7 @@ mod tests {
     #[test]
     fn native_delivery_frames_each_first_and_regular_multiline_paste() {
         let mut unframed = Vec::new();
-        for cli in ["agent", "copilot", "devin", "kiro-cli", "omp", "qoder"] {
+        for cli in ["copilot", "devin", "grok", "kiro-cli", "omp", "qoder"] {
             for prompt in [false, true] {
                 for bracketed_paste in [false, true] {
                     let post = test_messages();

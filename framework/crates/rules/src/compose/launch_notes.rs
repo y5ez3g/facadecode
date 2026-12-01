@@ -152,7 +152,6 @@ impl<'a> Notes<'a> {
         }
         match cli {
             "agy" => self.push("Added a title command to record the native conversation."),
-            "agent" => self.push("Added a sessionStart hook to record the native conversation."),
             "grok" if command.new_session.is_some() => self.push("Started a new Grok Build session with an ID Facade picked, to record the native conversation."),
             "grok" => (),
             "opencode" => self.push("Added a session plugin to record the native conversation."),
@@ -257,7 +256,6 @@ impl<'a> Notes<'a> {
         match cli {
             "claude" if settings_applied => self.push("Configured Claude to skip the dangerous mode confirmation because YOLO is on for this unattended launch."),
             "grok" => self.push("Configured Grok Build to trust the starting folder because YOLO is on for this unattended launch. Grok Build saves the folder in trusted_folders.toml in its home folder. Later Grok Build sessions there inherit that trust."),
-            "agent" => self.push("Configured Cursor to trust the starting folder because YOLO is on for this unattended launch. For a new workspace, Cursor saves a .workspace-trusted marker in its data directory. Later Cursor sessions there inherit that trust."),
             "codex" | "kiro-cli" | "muse" => self.push("Configured the CLI to trust the starting folder because YOLO is on for this unattended launch."),
             "devin" => self.push("Bypassed Devin's workspace trust check because YOLO is on for this unattended launch."),
             "agy" | "qoder" if settings_applied => self.push("Configured the CLI to trust the starting folder in the run settings because YOLO is on for this unattended launch."),

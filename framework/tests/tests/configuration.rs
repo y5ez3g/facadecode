@@ -166,7 +166,7 @@ fn an_added_entry_of_each_built_in_s_type_runs_its_program_with_that_cli_s_rule(
     let home = TestHome::new("configtypes");
     let fake = &test_binaries().fakecli;
     for cli in [
-        "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli", "qoder",
+        "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder",
         "omp", "copilot",
     ] {
         let file = args_file(&home, cli);
