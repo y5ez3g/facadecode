@@ -27,7 +27,8 @@ ROOT_DOCS = {'README.md', 'CONTRIBUTING.md', 'SECURITY.md'}
 PRODUCT_AND_DOC_PATHS = ('framework/', 'extension/', 'docs/', 'ide/')
 FRAMEWORK_RISK = (
     'framework/Cargo.*', 'framework/rust-toolchain.toml', 'framework/install*', 'framework/scripts/leftovers.sh',
-    'framework/protocol/*', 'framework/crates/base/src/model/*',
+    'framework/protocol/*', 'docs/framework/spec/interfaces/daemon-api*.md',
+    'docs/framework/spec/interfaces/keeper-api.md', 'framework/crates/base/src/model/*',
     'framework/crates/base/src/paths.rs', 'framework/crates/base/src/protocol/*',
     'framework/crates/base/src/platform/*', 'framework/crates/daemon/src/server/*',
     'framework/crates/daemon/src/lifecycle/*', 'framework/crates/daemon/src/machine_service.rs',
