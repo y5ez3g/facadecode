@@ -64,6 +64,7 @@ pub(crate) fn project_error(error: ErrorBody) -> api_v1::ErrorBody {
             "agents",
             "machines",
             "program_not_on_path",
+            "unreached",
         ],
         "session_not_found" => &["sessions"],
         "ambiguous_reference" => &["candidates", "agents", "machines", "sessions"],

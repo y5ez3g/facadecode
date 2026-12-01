@@ -275,7 +275,7 @@ fn connection_failed(machine: &str, detail: &str, unreached: Option<Unreached>) 
                 single_line(detail)
             ))
         }
-        None => Problem::OperationWithFollowUp {
+        Some(Unreached::NotInstalled) | None => Problem::OperationWithFollowUp {
             message: format!(
                 "Could not connect to machine {}: {}",
                 quoted(machine),
@@ -377,11 +377,21 @@ pub(crate) fn query_failed(
         if let Some(problem) = machine_failure(command, machine, body) {
             return problem.into();
         }
+        let unreached = detail(body, "unreached");
+        if unreached == Some(Unreached::NotInstalled) {
+            // A query installs nothing; say what does.
+            let machine = single_line(machine);
+            return Problem::Operation(format!(
+                "{}\nTo install it, start an agent there, such as 'facade start --machine {machine} \
+                 codex', or add the machine again with 'facade machine add'.",
+                single_line(&service_words(&body.message))
+            ))
+            .into();
+        }
         if matches!(
             body.data.reason.as_str(),
             "unavailable" | "ssh_interaction_required"
         ) {
-            let unreached = detail(body, "unreached");
             return connection_failed(machine, &service_words(&body.message), unreached).into();
         }
     }

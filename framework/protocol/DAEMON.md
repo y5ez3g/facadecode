@@ -152,8 +152,11 @@ Locations describe known work folders. CLI discovery uses the specified folder a
 environment. Daemon status gives the home, settings path, build, PIDs and local agent count.
 For a terminal, local status also wakes each saved machine and lists every machine it tried in
 `machines`, with the reason for each that did not answer. A terminal's `cli.list` for another
-machine wakes it the same way. Both start the build a directly saved machine has and never
-install or upgrade it. Waking has no time limit. Once the machine is awake, a terminal's
+machine wakes it the same way, as does an `agent.list` or `agent.resume_list` scoped to another
+machine, whoever calls it. They start the build a directly saved machine has: no query installs
+or upgrades Facade Framework. A machine without it fails as `not_found` with `unreached` set to
+`not_installed`. Only `agent.start` on a machine, or `agent.resume` onto it, can install or
+upgrade there. Waking has no time limit. Once the machine is awake, a terminal's
 `cli.list` waits up to 10 seconds for its answer and otherwise fails as `unavailable`: the
 request timed out.
 
@@ -565,7 +568,7 @@ Operations available to `call`. Set `op` to the name and `args` to its arguments
 | Reason | When |
 |---|---|
 | `invalid_argument` | A malformed request or invalid parameters. Details may include available_clis. |
-| `not_found` | No matching record. Details may include agents, record_removal (expired or removed), program_not_on_path (a start's program and, where PATH came from the login shell, what to change) and, for a name or number alone, the machines it could not search. |
+| `not_found` | No matching record. Details may include agents, record_removal (expired or removed), program_not_on_path (a start's program and, where PATH came from the login shell, what to change), `unreached` set to `not_installed` where a query found no Facade Framework on a machine and installed nothing, and, for a name or number alone, the machines it could not search. |
 | `session_not_found` | No matching saved session. Details may include sessions. |
 | `ambiguous_reference` | Several objects match. Details may include candidates, agents, machines or sessions. |
 | `ended` | The agent ended. Details may include agents. |

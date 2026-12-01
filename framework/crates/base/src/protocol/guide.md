@@ -148,8 +148,11 @@ Locations describe known work folders. CLI discovery uses the specified folder a
 environment. Daemon status gives the home, settings path, build, PIDs and local agent count.
 For a terminal, local status also wakes each saved machine and lists every machine it tried in
 `machines`, with the reason for each that did not answer. A terminal's `cli.list` for another
-machine wakes it the same way. Both start the build a directly saved machine has and never
-install or upgrade it. Waking has no time limit. Once the machine is awake, a terminal's
+machine wakes it the same way, as does an `agent.list` or `agent.resume_list` scoped to another
+machine, whoever calls it. They start the build a directly saved machine has: no query installs
+or upgrades Facade Framework. A machine without it fails as `not_found` with `unreached` set to
+`not_installed`. Only `agent.start` on a machine, or `agent.resume` onto it, can install or
+upgrade there. Waking has no time limit. Once the machine is awake, a terminal's
 `cli.list` waits up to 10 seconds for its answer and otherwise fails as `unavailable`: the
 request timed out.
 

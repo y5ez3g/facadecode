@@ -89,14 +89,13 @@ In a Facade-managed OMP run, MCP servers run inside the OMP process and are mana
   reference, and the new worktree's path when requested.
 - `facade list` shows running managed agents and connected Guests, newest start or resume first. It probes saved
   connections on demand without starting a sleeping daemon. `--local` queries this machine with zero SSH, and
-  `--machine <MACHINE>` queries the named machine and wakes it if needed. The `SESSION` column shows the latest
-  saved native session name, the session preview when unnamed, or `-` when neither is available.
-  Use `facade status <AGENT>` for the full session ID, working directory and attached viewers.
-  For built-in CLIs, **Facade added** lists the options, environment settings, servers, hooks,
-  and files Facade added for the launch, along with skipped imports and prompts it answered.
-  It describes when Cursor can save workspace trust for later sessions or Kiro can migrate
-  V2 agent profiles and create backups. It also explains that Pi can still check extension
-  packages for updates and that OMP marketplace plugin updates are disabled during an unattended launch.
+  `--machine <MACHINE>` queries the named machine and wakes it with the build it has if needed. The `SESSION` column
+  shows the latest saved native session name, the session preview when unnamed, or `-` when neither is available. Use
+  `facade status <AGENT>` for the full session ID, working directory and attached viewers. For built-in CLIs, **Facade
+  added** lists the options, environment settings, servers, hooks, and files Facade added for the launch, along with
+  skipped imports and prompts it answered. It describes when Cursor can save workspace trust for later sessions or
+  Kiro can migrate V2 agent profiles and create backups. It also explains that Pi can still check extension packages
+  for updates and that OMP marketplace plugin updates are disabled during an unattended launch.
 - A bare agent name or number searches the machines in the reachable list. Use the full address shown in the list
   to select an agent on a particular machine.
 - `facade stop <AGENT>...` ends one or more managed agents and keeps their records, screens and inboxes for 30 days.
@@ -104,13 +103,13 @@ In a Facade-managed OMP run, MCP servers run inside the OMP process and are mana
   scope. Scope stops skip Guests and probe remote machines without waking them. A partial failure returns 1 after
   stopping the other targets. It waits up to 30 seconds for an exit after requesting a stop.
 - `facade resume` lists resumable agents on reachable machines and CLI sessions in the current directory. It wakes
-  each machine it can reach and names the ones it could not. `--local`
-  lists this machine's candidates with zero SSH. `--machine <MACHINE>` lists the named machine's resumable managed
-  agents. The `SESSION` column uses the same native name or preview as `list`. The state is `Ended` for a managed
-  agent whose run ended, however it ended, or `Saved` for a session from the CLI's history. Copy a reference from
-  the `REFERENCE` column to `facade resume <REFERENCE>` in the same directory. A `Saved` row's `REFERENCE`, its session selector,
-  is the first eight characters of its ID when they match no other session in the CLI histories `facade resume`
-  searches in that directory, including sessions that managed agents use, and its full ID otherwise.
+  each machine it can reach and names the ones it could not. `--local` lists this machine's candidates with zero SSH.
+  `--machine <MACHINE>` lists the named machine's resumable managed agents, waking it with the build it has. The
+  `SESSION` column uses the same native name or preview as `list`. The state is `Ended` for a managed agent whose run
+  ended, however it ended, or `Saved` for a session from the CLI's history. Copy a reference from the `REFERENCE`
+  column to `facade resume <REFERENCE>` in the same directory. A `Saved` row's `REFERENCE`, its session selector, is
+  the first eight characters of its ID when they match no other session in the CLI histories `facade resume` searches
+  in that directory, including sessions that managed agents use, and its full ID otherwise.
 - `facade status <AGENT>` shows the same Agent State as `list` while the agent runs. For `Waiting for you` and
   `Error` it adds the reason when Facade Framework knows it, such as a permission request, a question or the
   CLI's own message. A CLI that shows a choice of its own in place of its input box, such as a Codex
@@ -283,15 +282,16 @@ Shell and VS Code launches. See the [product description](../PRODUCT.md) and
   this one only while a connection is open, and gives the `machine connect` command that keeps one open.
 - `facade machine connect [--home <PATH>] <SSH_ARGS>...` opens a two-way connection while the foreground command
   runs. SSH prompts appear in the command's terminal.
-- Saved connections are opened on demand. A saved machine without running work can sleep. Explicit operations
-  such as a named agent start can wake it through a saved route, including any needed intermediate machines.
-  `facade status`, the `facade resume` list and MCP `list_agents` wake every machine they can reach at once and
-  wait for the answers. They start the build a directly saved machine has and never install or upgrade it. A command
-  that names a machine, such as `list --machine`, `resume --machine` or `start --machine`, opens that machine's
-  route and may install or upgrade Facade Framework there. Once a
-  machine is awake, `facade status` waits up to 10 seconds for its CLIs and `facade resume` for its sessions,
-  and both name a machine that did not answer in time. `list_agents` answers within its own 10 seconds with the
-  machines that answered.
+- Saved connections are opened on demand. A saved machine without running work can sleep. Explicit operations such as
+  a named agent start can wake it through a saved route, including any needed intermediate machines. `facade status`,
+  the `facade resume` list and MCP `list_agents` wake every machine they can reach at once and wait for the answers. A
+  query never installs or upgrades Facade Framework, whether or not it names a machine: these, `list --machine` and
+  `resume --machine` start the build a directly saved machine has. An older build answers as it is, and a machine
+  without Facade Framework is named with what installs it. Only starting an agent on a machine (`start --machine`) or
+  resuming a session onto it installs or upgrades Facade Framework there. A machine reached through another one still
+  gets a full wake on that hop. Once a machine is awake, `facade status` waits up to 10 seconds for its CLIs and
+  `facade resume` for its sessions, and both name a machine that did not answer in time. `list_agents` answers within
+  its own 10 seconds with the machines that answered.
 - SSH selects the program from the requested remote home. An explicit connection to a missing or lower-ranked
   installation installs the exact local build for the remote platform. An equally ranked installation proceeds
   to the daemon API handshake. A higher remote build requires a local upgrade. Passive probes use

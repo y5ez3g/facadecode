@@ -252,10 +252,11 @@ facade machine rename devbox build-box
 - **Remote installation.** SSH probes the executable in the selected remote home. Add or Connect installs the
   exact local build when that home needs an installation or an upgrade. An equally ranked build proceeds to the
   daemon handshake. If the remote build ranks higher, upgrade your local home first. Passive probes leave sleeping
-  services and installations alone. `facade status`, the `facade resume` list and `list_agents` wake a directly
-  saved machine with the build it has and never install or upgrade it; they name a machine without one or with a
-  newer build. A command that names a machine, such as `list --machine`, `resume --machine` or `start --machine`,
-  may install or upgrade Facade Framework there. See [Folders and machines](framework/FEATURES.md#folders-and-machines).
+  services and installations alone. A query never installs or upgrades Facade Framework, whether or not it names a
+  machine: `facade status`, `facade list --machine`, the `facade resume` list with or without `--machine` and
+  `list_agents` wake a directly saved machine with the build it has, and name a machine without one or with a
+  newer build. Only starting an agent on a machine (`facade start --machine`) or resuming a session onto it
+  installs or upgrades Facade Framework there. See [Folders and machines](framework/FEATURES.md#folders-and-machines).
 - **Facade home.** Use `--home` to select a remote Facade home other than `~/.facade`.
 - **WSL and Dev Containers.** Each is a separate machine. Facade Framework inside the environment uses its own local
   Facade Framework. To connect from outside, configure SSH in that environment and add it from the other machine.

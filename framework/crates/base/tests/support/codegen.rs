@@ -579,7 +579,9 @@ const DAEMON_REASONS: &[(&str, &str)] = &[
         "not_found",
         "No matching record. Details may include agents, record_removal (expired or removed), \
          program_not_on_path (a start's program and, where PATH came from the login shell, what to \
-         change) and, for a name or number alone, the machines it could not search.",
+         change), `unreached` set to `not_installed` where a query found no Facade Framework on a \
+         machine and installed nothing, and, for a name or number alone, the machines it could not \
+         search.",
     ),
     (
         "session_not_found",

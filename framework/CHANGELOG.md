@@ -4,9 +4,10 @@
 
 ### Changed
 
-- Wake sleeping machines for `facade status`, the `facade resume` list and MCP `list_agents`, and list their CLIs and
-  agents. A directly saved machine starts the build it has, without install or upgrade; a command that names a
-  machine may install or upgrade Facade Framework there.
+- Wake sleeping machines for `facade status`, `facade resume` and MCP `list_agents`, and list their CLIs and agents.
+  A query never installs or upgrades Facade Framework, even one that names a machine such as `list --machine` or
+  `resume --machine`: a directly saved machine starts the build it has. Only starting an agent on a machine or
+  resuming a session onto it installs or upgrades Facade Framework there.
   ([#124](https://github.com/y5ez3g/facadecode/pull/124))
 - Name machines instead of IDs in connection errors, and repeat your own SSH arguments in login tips so they can ask
   for a password. ([#124](https://github.com/y5ez3g/facadecode/pull/124))

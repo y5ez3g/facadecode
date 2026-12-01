@@ -54,11 +54,12 @@ pub(crate) enum Query {
 impl Query {
     /// Whether `caller`'s query wakes each sleeping machine it asks. Such a wake starts the
     /// Facade Framework installed there and never installs or upgrades it
-    /// ([`crate::network::Network::wake_installed_route`]); only a start may install. A person's
+    /// ([`crate::network::Network::wake_installed_route`]): a query never installs. Only what
+    /// makes an agent run on a machine, a start there or a resume onto it, may install. A person's
     /// status, CLI listing and resume wake the machines, and so does a model's list of every
     /// machine's agents, which also shows what each can start. A person's or an editor's list of
     /// running agents leaves sleeping machines asleep, since they run none, as do the editor's
-    /// other queries.
+    /// other queries. A query that names one machine wakes it this way for any caller.
     pub(crate) fn wakes(self, caller: &Caller) -> bool {
         match self {
             Self::Status | Self::Clis | Self::Resume => matches!(caller, Caller::Terminal { .. }),
@@ -144,7 +145,7 @@ impl Daemon {
                     });
                 }
                 let selected = self
-                    .query_agents(caller, Some(&target.machine_id), false)
+                    .query_agents(caller, Some(&target.machine_id), false, true)
                     .await?
                     .agents;
                 let Some(literal) = literal_name else {
@@ -186,16 +187,24 @@ impl Daemon {
             .await
     }
 
+    /// The agent records of `machine`, or of every machine this one knows. Another named machine
+    /// is woken first: for a query, with the build it has (`Query::wakes`); for an operation on
+    /// one of its agents (`may_install`), as a start would, which can install there.
     pub(crate) async fn query_agents(
         self: &Arc<Self>,
         caller: &Caller,
         machine: Option<&str>,
         active: bool,
+        may_install: bool,
     ) -> Result<QueriedAgents, ErrorBody> {
         if let Some(machine) = machine
             && machine != self.machine_id
         {
-            self.ensure_machine_route(machine, caller).await?;
+            if may_install {
+                self.ensure_machine_route(machine, caller).await?;
+            } else {
+                self.query_machine_route(machine, caller).await?;
+            }
         }
         let rows: Vec<_> = self
             .public_machines()?
@@ -232,7 +241,7 @@ impl Daemon {
         };
         if machine.as_deref() == Some(self.machine_id.as_str()) {
             return self
-                .query_agents(caller, Some(&self.machine_id), true)
+                .query_agents(caller, Some(&self.machine_id), true, false)
                 .await;
         }
         // Waking stops early enough to leave the answered machines time to send their records.
@@ -510,7 +519,8 @@ impl Daemon {
     ) -> Result<wire::AgentListResult, ErrorBody> {
         let machine = self.machine_for(machine)?;
         Ok(agent_list_result(
-            self.query_agents(caller, machine.as_deref(), true).await?,
+            self.query_agents(caller, machine.as_deref(), true, false)
+                .await?,
         ))
     }
 

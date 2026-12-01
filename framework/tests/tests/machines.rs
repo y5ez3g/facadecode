@@ -1106,6 +1106,115 @@ fn status_wakes_saved_machines_without_installing() {
     );
 }
 
+/// A query that names a machine wakes it with the Facade Framework it has and installs nothing:
+/// `list --machine` and `resume --machine` list an older build as it is, and for a machine
+/// without Facade Framework say that nothing was installed and what installs it. A start there
+/// still installs.
+#[cfg(unix)]
+#[test]
+fn a_query_that_names_a_machine_installs_nothing() {
+    let local = TestHome::new("named-query-local");
+    let older = TestHome::new("named-query-older");
+    let missing = TestHome::new("named-query-missing");
+    install_machine_ssh(
+        &[
+            ("laptop", &local),
+            ("devbox", &older),
+            ("staging", &missing),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    for (destination, peer) in [("devbox", &older), ("staging", &missing)] {
+        name_machine(peer, destination);
+        add_saved(&local, destination, peer);
+    }
+    for home in [&local, &older, &missing] {
+        home.kill_home_processes();
+    }
+    // The older machine reports an earlier build and then serves with the tested one.
+    let older_build = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+    let older_program = older.path.join("framework/bin/facade");
+    let older_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' 'facade {older_build}'; exit 0; fi\nexec '{}' \"$@\"\n",
+        test_binaries().facade.display()
+    );
+    std::fs::remove_file(&older_program).unwrap();
+    install_script(older_program.parent().unwrap(), "facade", &older_script);
+    let missing_program = missing.path.join("framework/bin/facade");
+    std::fs::remove_file(&missing_program).unwrap();
+    std::fs::remove_file(missing.user_home().join(".local/bin/facade")).unwrap();
+
+    for command in [
+        ["list", "--machine", "devbox"],
+        ["resume", "--machine", "devbox"],
+    ] {
+        older.kill_home_processes();
+        assert!(older.hello_result().is_none());
+        let listed = local.run_facade(&command);
+        assert_eq!(
+            listed.status.code(),
+            Some(0),
+            "{command:?}: {}{}",
+            stdout(&listed),
+            stderr(&listed)
+        );
+        assert!(
+            older.hello_result().is_some(),
+            "{command:?} did not wake devbox"
+        );
+        assert!(
+            ssh_serves(&older).ends_with("wake\n"),
+            "{}",
+            ssh_serves(&older)
+        );
+        assert_eq!(
+            std::fs::read_to_string(&older_program).unwrap(),
+            older_script,
+            "{command:?} updated devbox"
+        );
+    }
+
+    for command in [
+        ["list", "--machine", "staging"],
+        ["resume", "--machine", "staging"],
+    ] {
+        let refused = local.run_facade(&command);
+        let said = stderr(&refused);
+        assert_eq!(refused.status.code(), Some(1), "{command:?}: {said}");
+        assert!(
+            said.starts_with("error: Facade Framework is not installed on ")
+                && said.contains(
+                    ", and nothing was installed. Starting an agent there installs it.\n"
+                )
+                && said.ends_with(
+                    "To install it, start an agent there, such as 'facade start --machine staging \
+                     codex', or add the machine again with 'facade machine add'.\n"
+                ),
+            "{command:?}: {said}"
+        );
+        assert!(missing.hello_result().is_none());
+        assert!(
+            !missing_program.exists(),
+            "{command:?} installed on staging"
+        );
+    }
+
+    // A start installs on the machine without Facade Framework and upgrades the older one; the
+    // fixture has no download for either.
+    for machine in ["staging", "devbox"] {
+        older.kill_home_processes();
+        let start = local.run_facade(&["start", "-d", "--machine", machine, "fake"]);
+        let said = stderr(&start);
+        assert_eq!(start.status.code(), Some(1), "{machine}: {said}");
+        assert!(
+            said.contains("Could not download Facade Framework installer.")
+                && said.contains(&format!(" manually on {machine}, run:")),
+            "{machine}: {said}"
+        );
+    }
+}
+
 #[test]
 fn a_foreground_connection_keeps_both_daemons_awake_until_it_closes() {
     let local = TestHome::new("foreground-laptop");

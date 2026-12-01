@@ -23,15 +23,17 @@ public `run()` entry point.
 - The parts receive their dependencies on construction and report back through returns, events,
   traits or closures. A part takes its own lock. The agent list lock comes first when it is needed
   with a part's lock.
-- An addressed Agent is a stable machine ID and agent ID. The daemon projects a copyable
-  `aN@machine` from the same rules it uses to match an address. Bare numbers and names search
-  machines that are already connected. A named operation that needs to start or use an Agent can
-  follow a saved route and wake the target. Reachable `list` and scoped `stop` wait for parallel
-  no-start probes and collect each machine's result. A person's reachable resume and `status`, and
-  a model's `list_agents`, wake each machine in parallel instead; the editor's queries still probe.
-  `Query::wakes` states which queries wake, in one place. An omitted resume scope selects the
-  local machine. Remote stops in those scopes use exact references on live routes. The machine table, local scopes and local removal
-  send no SSH.
+- An addressed Agent is a stable machine ID and agent ID. The daemon projects a copyable `aN@machine`
+  from the same rules it uses to match an address. Bare numbers and names search machines that are
+  already connected. A named operation that needs to start or use an Agent can follow a saved route and
+  wake the target. Reachable `list` and scoped `stop` wait for parallel no-start probes and collect each
+  machine's result. A person's reachable resume and `status`, and a model's `list_agents`, wake each
+  machine in parallel instead; the editor's queries still probe. `Query::wakes` states which queries
+  wake, in one place. A query that names a machine, `list --machine` or `resume --machine`, wakes it the
+  same way. No query installs or upgrades Facade Framework. A start on a machine, a resume onto it and
+  an operation on one of its agents open its route with the wake that can install. An omitted resume
+  scope selects the local machine. Remote stops in those scopes use exact references on live routes. The
+  machine table, local scopes and local removal send no SSH.
 - The source establishes the caller. The running machine checks the caller's creation-tree root,
   YOLO and the operation's requirements. A stop, input or Attach uses a running managed agent.
   The screen reader can also read the last screen of an ended agent.
@@ -950,7 +952,8 @@ saved connections and remembered routes. An operation dials on demand and concur
 the same saved connection share its attempt slot. A passive probe uses `--no-start` at each hop.
 An explicit waking operation can start a remote service along a saved route and install or upgrade
 the first hop. A query wake starts the first hop's installed build without installing; a missing or
-newer installation fails with the reason. Later hops take the ordinary wake, the only one the machine
+newer installation fails with the reason, a missing one as `not_found` with `unreached` set to
+`not_installed`. Later hops take the ordinary wake, the only one the machine
 request carries. A machine that cannot be reached because this one has no saved connection to it,
 or because the first hop on its saved route failed, gets a sentence naming it, and `unreached`
 says which, for the command line's advice. A machine that is not in the live table is named as it
