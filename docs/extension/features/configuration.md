@@ -97,7 +97,7 @@ The template holds the defaults, so a home reads the same before and after the f
 
 Each of the twelve built-ins shows `type` and `icon` set to its ID, `args: []`, `env: {}` and `enabled: true`.
 `program`, `model` and `effort` are commented out with sample values; OpenCode has one comment saying model and effort
-belong in its own configuration instead, and Devin and Cursor one saying the model sets the effort. Each `icon` has
+belong in its own configuration instead, and Devin and Grok Build one saying the model sets the effort. Each `icon` has
 `// or values on line N`, where N is the field list's icon line.
 
 Comments explain tools, session tracking, folder trust and launch settings, followed by each built-in's additions,
@@ -161,13 +161,13 @@ new starts. The twelve built-in entries still exist when `clis` is empty.
 
 | Key | Meaning |
 | --- | --- |
-| `claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `agent`, `kiro-cli`, `qoder`, `omp`, `copilot` | Change that built-in; omitting the entry restores its defaults |
+| `claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`, `copilot` | Change that built-in; omitting the entry restores its defaults |
 | Any other valid name | Add an independent entry with a required `type` |
 
 Names are case-sensitive. They can contain Unicode, spaces and punctuation such as `·`. They need a visible character, have no
 leading or trailing whitespace, and contain no control characters. An added name cannot match a built-in ID or display
 name without regard to case: the twelve IDs above, Claude Code, Codex, Antigravity, Muse Code, OpenCode, Pi, Devin,
-Cursor, Kiro, Qoder, Oh My Pi and GitHub Copilot CLI.
+Grok Build, Kiro, Qoder, Oh My Pi and GitHub Copilot CLI.
 `claude` itself changes the built-in; `Claude`, `CLAUDE` and `Claude Code` cannot name a new entry.
 The editor schema enforces the same name rules as the reader (1.2).
 
@@ -255,7 +255,7 @@ For example, this starts Aider with its own arguments. Facade Extension does not
 
 **An entry's `icon` chooses its image; without it, the entry uses its type's icon.**
 
-The built-in values are `claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `agent`, `kiro-cli`, `qoder`, `omp`
+The built-in values are `claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`
 and `copilot`. The 16 robot values are `facade-red`,
 `facade-orange`, `facade-amber`, `facade-lime`, `facade-green`, `facade-teal`, `facade-sky`, `facade-blue`,
 `facade-violet`, `facade-pink`, `facade-aurora`, `facade-sunset`, `facade-ocean`, `facade-orchid`, `facade-pearl` and
