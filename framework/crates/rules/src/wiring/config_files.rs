@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use facade_base::system::{env_var, home_folder_in};
 use serde_json::Value;
 
+use super::servers::SERVER;
 use crate::formats::parse_jsonc;
 
 /// The project MCP file Claude Code and Muse Code read in a folder.
@@ -20,6 +21,43 @@ pub(super) fn read_config(file: &Path) -> Option<Value> {
 /// A Codex configuration file's TOML, or None where it is missing or cannot be read.
 pub(super) fn read_codex_config(file: &Path) -> Option<toml::Table> {
     std::fs::read_to_string(file).ok()?.parse().ok()
+}
+
+/// The `facade` servers of `.claude.json` in `$CLAUDE_CONFIG_DIR` or the home folder: the user's,
+/// and the one of the project in `cwd`, each with the file's path. Claude Code reads them, and
+/// Grok Build imports them.
+pub(super) fn claude_json_servers(
+    cwd: &Path,
+    environment: &BTreeMap<String, String>,
+) -> Vec<(String, Value)> {
+    let mut found = Vec::new();
+    let folder = folder_named(environment, "CLAUDE_CONFIG_DIR").or_else(|| home(environment));
+    let Some(file) = folder.map(|folder| folder.join(".claude.json")) else {
+        return found;
+    };
+    let Some(config) = read_config(&file) else {
+        return found;
+    };
+    found.extend(facade_in(&file, &config["mcpServers"]));
+    // Claude Code keys a project by its folder, which may be the canonical path, and on Windows
+    // with forward slashes.
+    let canonical = std::fs::canonicalize(cwd).ok();
+    let mut keys: Vec<String> = Vec::new();
+    for folder in std::iter::once(cwd.to_path_buf()).chain(canonical) {
+        let folder = folder.to_string_lossy();
+        for key in [folder.to_string(), folder.replace('\\', "/")] {
+            if !keys.contains(&key) {
+                found.extend(facade_in(&file, &config["projects"][&key]["mcpServers"]));
+                keys.push(key);
+            }
+        }
+    }
+    found
+}
+
+/// The `facade` server among `servers` of the configuration in `file`, if it names one.
+pub(super) fn facade_in(file: &Path, servers: &Value) -> Option<(String, Value)> {
+    Some((file.display().to_string(), servers.get(SERVER)?.clone()))
 }
 
 /// The home folder of `environment`.

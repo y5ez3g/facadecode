@@ -15,7 +15,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::config_files::{home, project_folders, read_config};
+use super::config_files::{claude_json_servers, home, project_folders, read_config};
 use super::project_entry::{ProjectEntry, shared_server};
 use super::servers::{RUN_TOKEN, SERVER};
 use super::{Server, Wiring};
@@ -72,24 +72,9 @@ fn names_facade(servers: &Value) -> bool {
     servers.get(SERVER).is_some()
 }
 
-/// Whether `~/.claude.json` names a `facade` server for every folder or for `cwd`.
+/// Whether `.claude.json` names a `facade` server for every folder or for `cwd`.
 fn claude_names_facade(cwd: &Path, environment: &BTreeMap<String, String>) -> bool {
-    let Some(config) = home(environment).and_then(|home| read_config(&home.join(".claude.json")))
-    else {
-        return false;
-    };
-    if names_facade(&config["mcpServers"]) {
-        return true;
-    }
-    let canonical = std::fs::canonicalize(cwd).ok();
-    std::iter::once(cwd.to_path_buf())
-        .chain(canonical)
-        .any(|folder| {
-            let folder = folder.to_string_lossy();
-            [folder.to_string(), folder.replace('\\', "/")]
-                .iter()
-                .any(|key| names_facade(&config["projects"][key]["mcpServers"]))
-        })
+    !claude_json_servers(cwd, environment).is_empty()
 }
 
 /// Whether Cursor's `mcp.json`, the person's or one of the project's, names a `facade` server.
@@ -197,5 +182,26 @@ mod tests {
         let claude = json!({ "projects": { project: { "mcpServers": { "facade": {} } } } });
         std::fs::write(home_folder.join(".claude.json"), claude.to_string()).unwrap();
         assert_eq!(imports_off(&cwd, &environment).len(), 2);
+
+        // Claude Code's configuration folder, where it names one, holds its .claude.json.
+        let config_dir = folder.join("claude-config");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::write(
+            config_dir.join(".claude.json"),
+            r#"{"mcpServers":{"facade":{"command":"facade-mcp"}}}"#,
+        )
+        .unwrap();
+        std::fs::remove_file(home_folder.join(".claude.json")).unwrap();
+        std::fs::remove_file(home_folder.join(".cursor/mcp.json")).unwrap();
+        assert!(imports_off(&cwd, &environment).is_empty());
+        let mut configured = environment.clone();
+        configured.insert(
+            "CLAUDE_CONFIG_DIR".into(),
+            config_dir.to_string_lossy().into_owned(),
+        );
+        assert_eq!(
+            imports_off(&cwd, &configured),
+            BTreeMap::from([(CLAUDE_IMPORT.to_string(), "0".to_string())])
+        );
     }
 }

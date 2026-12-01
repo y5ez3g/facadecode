@@ -12,7 +12,8 @@ use facade_base::files::real_path;
 use serde_json::Value;
 
 use super::config_files::{
-    MCP_FILE, folder_named, home, muse_settings_file, project_files, read_codex_config, read_config,
+    MCP_FILE, claude_json_servers, facade_in, folder_named, home, muse_settings_file,
+    project_files, read_codex_config, read_config,
 };
 use super::integration::written_by_facade;
 use super::servers::{SERVER, is_server_program, runs_facade_mcp};
@@ -48,34 +49,10 @@ fn foreign_server(place: impl Display) -> String {
     format!("{place} names a {SERVER} server that is not Facade's; {LEFT_AS_IT_IS}")
 }
 
-/// The `facade` server among `servers` of the configuration in `file`, if it names one.
-fn facade_in(file: &Path, servers: &Value) -> Option<(String, Value)> {
-    Some((file.display().to_string(), servers.get(SERVER)?.clone()))
-}
-
-/// Claude Code's: the user's and the run folder's own in `.claude.json` of `$CLAUDE_CONFIG_DIR` or
-/// the home folder, and the project's in each `.mcp.json` it reads.
+/// Claude Code's: the user's and the run folder's own in `.claude.json`, and the project's in each
+/// `.mcp.json` it reads.
 fn claude_servers(cwd: &Path, environment: &BTreeMap<String, String>) -> Vec<(String, Value)> {
-    let mut found = Vec::new();
-    let folder = folder_named(environment, "CLAUDE_CONFIG_DIR").or_else(|| home(environment));
-    if let Some(file) = folder.map(|folder| folder.join(".claude.json"))
-        && let Some(config) = read_config(&file)
-    {
-        found.extend(facade_in(&file, &config["mcpServers"]));
-        // Claude Code keys a project by its folder, which may be the canonical path, and on
-        // Windows with forward slashes.
-        let canonical = std::fs::canonicalize(cwd).ok();
-        let mut keys: Vec<String> = Vec::new();
-        for folder in std::iter::once(cwd.to_path_buf()).chain(canonical) {
-            let folder = folder.to_string_lossy();
-            for key in [folder.to_string(), folder.replace('\\', "/")] {
-                if !keys.contains(&key) {
-                    found.extend(facade_in(&file, &config["projects"][&key]["mcpServers"]));
-                    keys.push(key);
-                }
-            }
-        }
-    }
+    let mut found = claude_json_servers(cwd, environment);
     for file in project_files(cwd, &[MCP_FILE]) {
         found.extend(read_config(&file).and_then(|config| facade_in(&file, &config["mcpServers"])));
     }

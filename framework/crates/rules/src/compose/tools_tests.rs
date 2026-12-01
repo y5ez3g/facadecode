@@ -575,11 +575,11 @@ fn what_a_launch_added_to_the_environment_comes_out_again() {
 }
 
 /// A child launch from a run's environment does not carry the run's credential, which an
-/// Antigravity run and a Devin run hold in FACADE_RUN_TOKEN for a server entry that is not for the
-/// run alone.
+/// Antigravity run, a Devin run and a Grok Build run hold in FACADE_RUN_TOKEN for a server entry that is
+/// not for the run alone.
 #[test]
 fn a_child_launch_does_not_carry_the_run_s_token() {
-    for cli in ["agy", "devin"] {
+    for cli in ["agy", "devin", "grok"] {
         let mut env: BTreeMap<String, String> = run_variables().into_iter().collect();
         let kept = env.clone();
         env.insert("FACADE_RUN_TOKEN".into(), RUN_TOKEN.into());

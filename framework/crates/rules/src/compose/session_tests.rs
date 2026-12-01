@@ -375,7 +375,10 @@ fn grok_and_qoder_resumes_use_their_run_update_settings() {
                     .windows(2)
                     .any(|pair| pair == ["--resume", session])
             );
-            assert!(grok.command.iter().any(|arg| arg == "--no-auto-update"));
+            assert_eq!(
+                grok.command.iter().any(|arg| arg == "--no-auto-update"),
+                unattended
+            );
             assert!(!grok.command.iter().any(|arg| arg == "-s"));
             assert_eq!(grok.new_session, None);
             assert_eq!(
@@ -1114,7 +1117,6 @@ fn a_grok_start_picks_its_session_id() {
         first.command,
         words(&[
             "grok",
-            "--no-auto-update",
             "--permission-mode",
             "default",
             "--allow",

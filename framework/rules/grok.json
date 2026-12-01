@@ -2,7 +2,7 @@
 	"cli": "grok",
 	"display_name": "Grok Build",
 	"program": "grok",
-	"launch": { "args": ["--no-auto-update"], "env": { "GROK_PROMPT_SUGGESTIONS": "0" } },
+	"launch": { "unattended_args": ["--no-auto-update"], "env": { "GROK_PROMPT_SUGGESTIONS": "0" } },
 	"arguments": {
 		"reserved": ["--resume", "-r", "--continue", "-c", "--session-id", "-s", "--fork-session", "--restore-code", "--single", "-p", "--prompt-file", "--prompt-json", "--output-format", "--always-approve", "--yolo", "--dangerously-skip-permissions", "--permission-mode", "--trust", "--cwd", "--worktree", "-w", "--worktree-ref", "--ref", "--model", "-m", "--reasoning-effort", "--effort"],
 		"required": ["--add-dir", "--agent", "--agents", "--allow", "--allowedTools", "--allowed-tools", "--deny", "--disallowedTools", "--disallowed-tools", "--debug-file", "--json-schema", "--leader-socket", "--max-turns", "--model", "-m", "--output-format", "--permission-mode", "--prompt-file", "--prompt-json", "--reasoning-effort", "--effort", "--rules", "--append-system-prompt", "--session-id", "-s", "--sandbox", "--system-prompt", "--system-prompt-file", "--system-prompt-override", "--tools", "--worktree-ref", "--ref", "--cwd", "--plugin-dir"],

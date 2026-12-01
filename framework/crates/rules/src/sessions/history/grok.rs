@@ -251,6 +251,53 @@ mod tests {
         );
     }
 
+    /// A session is listed only once Grok Build saved it: in the newer layout with its
+    /// `session.sqlite` and not archived, in the older with a `chat_history.jsonl` that holds
+    /// something. Each session here has a title or a prompt, so only that check leaves it out.
+    #[test]
+    fn unsaved_and_archived_sessions_are_not_listed() {
+        let test = TestFolder::new("rules-grok-history-filters");
+        let root = test.join("home");
+        let cwd = test.join("project");
+        fs::create_dir_all(&cwd).unwrap();
+        let path = cwd.to_string_lossy().into_owned();
+        let listed = || {
+            let mut ids: Vec<String> = list(&root, &Folder::new(&cwd, None))
+                .unwrap()
+                .into_iter()
+                .map(|saved| saved.id)
+                .collect();
+            ids.sort();
+            ids
+        };
+        let meta = |id: &str, archived: bool| {
+            json!({ "sessionId": id, "updatedAtMs": 2, "title": "t", "isArchived": archived,
+                    "workspacePaths": [path] })
+        };
+        unified_session(&root, UNIFIED, meta(UNIFIED, false));
+        assert_eq!(listed(), [UNIFIED]);
+        fs::remove_file(
+            root.join("agent-host/sessions")
+                .join(UNIFIED)
+                .join("session.sqlite"),
+        )
+        .unwrap();
+        assert!(listed().is_empty(), "no session.sqlite");
+
+        unified_session(&root, EMPTY, meta(EMPTY, true));
+        assert!(listed().is_empty(), "archived");
+
+        let store = root.join("sessions").join(encoded(&cwd));
+        fs::create_dir_all(store.join(STABLE)).unwrap();
+        let history = store.join(STABLE).join("chat_history.jsonl");
+        fs::write(&history, "").unwrap();
+        let prompt = json!({ "session_id": STABLE, "prompt": "hello" });
+        fs::write(store.join("prompt_history.jsonl"), prompt.to_string()).unwrap();
+        assert!(listed().is_empty(), "an empty chat history");
+        fs::write(&history, "{}\n").unwrap();
+        assert_eq!(listed(), [STABLE]);
+    }
+
     #[test]
     fn grok_home_comes_from_its_variable_or_the_home_folder() {
         let folder = Path::new("/work");

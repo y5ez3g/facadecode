@@ -361,8 +361,10 @@ pub struct CommandLineRule {
     /// The nonpersistent updater switches for unattended starts and resumes.
     #[serde(default)]
     pub agent_env: BTreeMap<String, String>,
-    /// Variables every start and resume of the CLI sets for the run alone, as Grok Build's
-    /// `GROK_PROMPT_SUGGESTIONS`. Like `agent_env`, a child launch gets back what they replaced.
+    /// Variables every start and resume of the CLI sets for the run alone. Like `agent_env`, a child
+    /// launch gets back what they replaced. Grok Build's `GROK_PROMPT_SUGGESTIONS=0` turns off the
+    /// suggested prompt it can draw in its empty input box, which reading the screen could take
+    /// for a draft and a submitted message could take in.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
 }
