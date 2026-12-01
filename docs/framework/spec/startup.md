@@ -441,3 +441,8 @@ Each item gives the current behavior, its effect for a person, and options. No o
       goes when that run ends too (`framework/crates/daemon/src/runs/mod.rs`).
     - Some orders of deletion and legacy runs leave the empty `.kiro/agents` folders Facade made
       (`framework/crates/daemon/src/runs/preparation/entry.rs`).
+24. **Two Facade homes of one user in one folder (known issue).** When two Facade homes of one user run Grok Build,
+    Devin or Kiro in the same folder at the same time, the second home's runs there get no Facade tools until the
+    first home's runs end; the launch note says why. Each home's entry names its own `facade-mcp`, so the other home
+    reads it as a server that is not Facade's (SEC-42). Seen in the PR4 measurement on one Linux account with several
+    test homes; a person with one home never meets it. Owner decision: keep, with no added code.
