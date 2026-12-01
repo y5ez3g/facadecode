@@ -13,8 +13,8 @@ use facade_base::system::{SYSTEM, System, env_var};
 use serde_json::{Map, Value, json};
 
 use super::config_files::{project_folders, read_config};
-use super::project_entry::ProjectEntry;
-use super::servers::{Entry, RUN_TOKEN, SERVER, is_server_program, launcher, runs_facade_mcp};
+use super::project_entry::{ProjectEntry, shared_server};
+use super::servers::{Entry, RUN_TOKEN, SERVER, is_server_program, runs_facade_mcp};
 use super::{MergedSettings, Server, Wiring};
 use crate::config_dirs::devin_config_dir;
 use crate::formats::parse_jsonc;
@@ -104,17 +104,10 @@ fn object_at<'a>(
         .ok_or_else(|| format!("{place} has a {key} that is not an object"))
 }
 
-/// The `facade` server the runs in a folder share in [`PROJECT_ENTRY_FILE`]: a launcher of
-/// `program` that takes the run's credential from Devin's environment, which Devin passes to the
-/// servers it starts in-process, and starts no relay without it.
-pub(super) fn shared_entry(program: &str) -> Value {
-    let (command, args) = launcher(program, true);
-    json!({ "command": command, "args": args })
-}
-
-/// The entry the Devin runs of `program` in a folder share.
+/// The entry the Devin runs of `program` in a folder share. Devin passes its environment, with
+/// the run's credential, to the servers it starts in-process.
 pub(super) fn project_entry(program: &str) -> ProjectEntry {
-    ProjectEntry::json(PROJECT_ENTRY_FILE, shared_entry(program))
+    ProjectEntry::json(PROJECT_ENTRY_FILE, shared_server(program))
 }
 
 /// `credential` is the run's, which the entry the runs in a folder share takes from Devin's
@@ -202,7 +195,7 @@ fn effective_relay(
                 continue;
             };
             if name == PROJECT_ENTRY_FILE
-                && config["mcpServers"][SERVER] == shared_entry(entry.program)
+                && config["mcpServers"][SERVER] == shared_server(entry.program)
             {
                 // The entry this installation's runs in the folder share.
                 return Ok((None, notes));

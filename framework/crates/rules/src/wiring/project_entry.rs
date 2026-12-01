@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use super::servers::{RUN_TOKEN, SERVER};
+use super::servers::{RUN_TOKEN, SERVER, launcher};
 use crate::formats::toml_string;
 
 /// The variables of the CLI's environment the launcher and the relay read: the run's credential,
@@ -23,6 +23,13 @@ use crate::formats::toml_string;
 /// gets them listed as references to its own; one that passes its environment on, as Devin, needs
 /// none.
 const PASSED: [&str; 2] = [RUN_TOKEN, "FACADE_HOME"];
+
+/// The server of a project entry: a launcher of `program`, the relay, that takes the run's
+/// credential from the CLI's environment and starts no relay without it.
+pub(super) fn shared_server(program: &str) -> Value {
+    let (command, args) = launcher(program, true);
+    json!({ "command": command, "args": args })
+}
 
 /// How a project MCP file holds the entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
