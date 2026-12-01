@@ -385,6 +385,10 @@ reply over a one-way connection can still come back for 10 minutes. The daemon's
 idle timer starts when the session closes. SSH keepalives, roster sync and local `daemon.ping`
 let the timers keep running.
 
+The session releases its background agents watch after reading or queuing its first foreground reply,
+with a 500 ms grace from activation (NET-55). The watch uses the same selected peer for the wait and
+the request. The editor's remote view is pending until the complete holder snapshot arrives (DAPI-19).
+
 On a foreground SSH reconnect, publish the newly authenticated route immediately. Remove older
 links to the same peer boot with the same local SSH destination, arguments and home from route
 selection while a passive request verifies each earlier stream. Each link can supply routes again

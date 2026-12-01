@@ -63,6 +63,113 @@ fn direct(local: &Network, remote: &Network) -> Option<Arc<Peer>> {
     local.0.state.lock().unwrap().direct(&remote_id).cloned()
 }
 
+/// NET-55: the cold send's reply crosses the link before the initial agents watch is sent.
+#[tokio::test(start_paused = true)]
+async fn the_first_send_answers_before_the_agents_watch() {
+    let (local, _) = machine("local", 1);
+    let (remote, _) = machine("remote", 2);
+    let target = remote.local_hello().machine_id;
+    let (link, output) = activate(&local, &remote, Origin::Incoming);
+    let (session, tester) = duplex(4096);
+    let (read, write) = split(session);
+    let (tester_read, mut tester_write) = split(tester);
+    let mut frames = Reader::new(BufReader::new(tester_read));
+    let running = tokio::spawn(async move {
+        link.run(Reader::new(BufReader::new(read)), write, output)
+            .await
+            .unwrap();
+    });
+
+    let watch = ForwardParams {
+        route: Vec::new(),
+        caller: Caller::Terminal {
+            machine_id: local.local_hello().machine_id,
+        },
+        request: ForwardRequest::Watch(daemon::WatchParams {
+            topic: daemon::AgentsTopic::NAME.into(),
+            args: serde_json::json!({}),
+        }),
+        time_left_ms: None,
+        from_name: None,
+        start_result: None,
+    };
+    let call = ForwardParams {
+        request: ForwardRequest::Call(facade_base::api_v1::CallParams {
+            op: "agent.send".into(),
+            args: serde_json::json!({
+                "to": { "machine_id": target, "agent_id": "a1" },
+                "text": "hello",
+                "wait_for": "delivery",
+            }),
+        }),
+        ..watch.clone()
+    };
+    let agents = {
+        let local = local.clone();
+        let target = target.clone();
+        tokio::spawn(async move { local.watch_with_receipt(&target, watch, None).await })
+    };
+    tokio::task::yield_now().await;
+    let send = tokio::spawn(async move { local.call_with_receipt(&target, call, None).await });
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let MachineMessage::Request(table) = frames.next().await.unwrap().unwrap() else {
+            panic!("expected the initial topology announcement");
+        };
+        assert_eq!(table.method, methods::ADVERTISE);
+        let MachineMessage::Request(request) = frames.next().await.unwrap().unwrap() else {
+            panic!("expected the foreground send");
+        };
+        assert_eq!(request.method, methods::FORWARD);
+        assert_eq!(request.params["params"]["op"], "agent.send");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), frames.next())
+                .await
+                .is_err(),
+            "the agents watch must wait while the send is delivering"
+        );
+        wire::send(
+            &mut tester_write,
+            &Response::ok(request.id.unwrap(), EmptyResult {}),
+        )
+        .await
+        .unwrap();
+        send.await.unwrap().unwrap();
+
+        let reply = tokio::time::timeout(Duration::from_millis(100), frames.next())
+            .await
+            .expect("the watch must start before the grace limit after a reply");
+        let MachineMessage::Request(request) = reply.unwrap().unwrap() else {
+            panic!("expected the agents watch after the send reply");
+        };
+        assert_eq!(request.method, methods::FORWARD);
+        assert_eq!(request.params["params"]["topic"], "agents");
+        let id = request.id.unwrap();
+        wire::send(
+            &mut tester_write,
+            &Response::ok(
+                id,
+                daemon::ForwardWatchResult {
+                    watch: id,
+                    snapshot: serde_json::json!({ "agents": [], "machines": [] }),
+                    view: None,
+                },
+            ),
+        )
+        .await
+        .unwrap();
+        drop(agents.await.unwrap().unwrap());
+        let MachineMessage::Request(unwatch) = frames.next().await.unwrap().unwrap() else {
+            panic!("expected the agents watch to close");
+        };
+        assert_eq!(unwatch.method, methods::UNWATCH);
+    })
+    .await
+    .unwrap();
+    drop((frames, tester_write));
+    running.await.unwrap();
+}
+
 #[tokio::test]
 async fn reconnect_does_not_route_to_a_disconnected_stream() {
     for standby_destination in [None, Some("standby")] {

@@ -74,6 +74,16 @@ async fn watch_snapshot(from_peer: &mut Reader<impl AsyncBufRead + Unpin>, id: u
     result.snapshot
 }
 
+/// NET-55: an idle link becomes ready for agents sync within the activation grace.
+#[tokio::test(start_paused = true)]
+async fn the_agents_watch_starts_after_the_idle_grace() {
+    let (peer, _) = Peer::new(None);
+    peer.open();
+    let activated = Instant::now();
+    peer.wait_for_agent_watch().await;
+    assert_eq!(activated.elapsed(), Duration::from_millis(500));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_session_hands_its_frames_to_the_handler_and_settles_its_watches() {
     let work = Arc::new(Semaphore::new(1));

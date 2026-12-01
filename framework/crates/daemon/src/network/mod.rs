@@ -25,7 +25,9 @@ use facade_base::api_v1::daemon::{
     DaemonWatch, ForwardParams, ForwardRequest, MachineInfo, MachineSleepingParams,
     MachineTransport, ResumeTarget, StopSelection, methods,
 };
-use facade_base::api_v1::{ApiVersion, EmptyResult, ErrorBody, Notification, decode_arguments};
+use facade_base::api_v1::{
+    ApiVersion, EmptyResult, ErrorBody, Notification, Topic, decode_arguments,
+};
 use facade_base::model::machine::{ExecutionOutcome, MachineIdentity, MachineResponseState};
 use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncWrite};
@@ -33,7 +35,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use self::session::{
-    Deadline, Delivery, Output, Peer, Pending, Reply, SessionHandler, WatchObserver, remaining,
+    Deadline, Delivery, Output, Peer, Reply, SessionHandler, WatchObserver, remaining,
 };
 use self::topology::{Link, Origin, Topology};
 use self::wire::Reader;
@@ -362,7 +364,7 @@ impl Network {
     pub(crate) async fn call_with_receipt(
         &self,
         target: &str,
-        forward: ForwardParams,
+        mut forward: ForwardParams,
         deadline: Deadline,
     ) -> Result<(Value, SystemTime), RequestFailure> {
         if !matches!(&forward.request, ForwardRequest::Call(_)) {
@@ -371,8 +373,11 @@ impl Network {
                 None,
             ));
         }
-        match self
-            .request(target, forward, deadline, None)
+        let (peer, identity) = self
+            .peer_for_forward(target, &mut forward)
+            .map_err(RequestFailure::Unreachable)?;
+        match peer
+            .request(forward, deadline, identity)
             .map_err(RequestFailure::Unreachable)?
             .answer(deadline)
             .await?
@@ -416,18 +421,26 @@ impl Network {
     async fn watch_with_observer(
         &self,
         target: &str,
-        forward: ForwardParams,
+        mut forward: ForwardParams,
         deadline: Deadline,
         observer: Option<WatchObserver>,
     ) -> Result<Subscription, RequestFailure> {
-        if !matches!(&forward.request, ForwardRequest::Watch(_)) {
+        let ForwardRequest::Watch(watch) = &forward.request else {
             return Err(RequestFailure::Failed(
                 ErrorBody::invalid_argument("Expected a forwarded watch."),
                 None,
             ));
+        };
+        let agents = watch.topic == daemon::AgentsTopic::NAME;
+        let (peer, identity) = self
+            .peer_for_forward(target, &mut forward)
+            .map_err(RequestFailure::Unreachable)?;
+        if agents {
+            // NET-55: wait on the same admitted link that will carry this watch.
+            peer.wait_for_agent_watch().await;
         }
-        let mut pending = self
-            .request(target, forward, deadline, observer)
+        let mut pending = peer
+            .request_with_observer(forward, deadline, identity, observer)
             .map_err(RequestFailure::Unreachable)?;
         match pending.answer(deadline).await? {
             Reply::Watch {
@@ -447,27 +460,22 @@ impl Network {
         }
     }
 
-    fn request(
+    fn peer_for_forward(
         &self,
         target: &str,
-        mut forward: ForwardParams,
-        deadline: Deadline,
-        observer: Option<WatchObserver>,
-    ) -> Result<Pending, ErrorBody> {
-        let (peer, identity) = {
-            let state = self.0.state.lock().unwrap();
-            let identity = state.identity(target);
-            let Some((peer, machine)) = state.route(target) else {
-                return Err(wire::unavailable(
-                    identity,
-                    ExecutionOutcome::NotExecuted,
-                    "There is no route to this machine.",
-                ));
-            };
-            forward.route = machine.route.clone().expect("selected route");
-            (peer.clone(), identity)
+        forward: &mut ForwardParams,
+    ) -> Result<(Arc<Peer>, MachineIdentity), ErrorBody> {
+        let state = self.0.state.lock().unwrap();
+        let identity = state.identity(target);
+        let Some((peer, machine)) = state.route(target) else {
+            return Err(wire::unavailable(
+                identity,
+                ExecutionOutcome::NotExecuted,
+                "There is no route to this machine.",
+            ));
         };
-        peer.request_with_observer(forward, deadline, identity, observer)
+        forward.route = machine.route.clone().expect("selected route");
+        Ok((peer.clone(), identity))
     }
 
     /// Checks the admitted source and remaining path before forwarding or dispatching.

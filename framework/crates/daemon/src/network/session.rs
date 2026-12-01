@@ -37,6 +37,8 @@ type Answer = Result<Reply, RequestFailure>;
 pub(super) type Deadline = Option<Instant>;
 pub(super) type WatchObserver = Box<dyn FnMut(Instant, &Value) + Send>;
 
+const AGENT_WATCH_GRACE: Duration = Duration::from_millis(500);
+
 pub(crate) struct ReceivedChange {
     pub(crate) value: Value,
     pub(crate) received_at: SystemTime,
@@ -296,6 +298,7 @@ pub(super) struct Peer {
     state: Mutex<State>,
     outbox: mpsc::UnboundedSender<Output>,
     stopped: watch::Sender<bool>,
+    agent_watch_at: watch::Sender<Deadline>,
     activity: Arc<Activity>,
     begin_work: Option<Arc<BeginSessionWork>>,
 }
@@ -362,6 +365,7 @@ impl Peer {
             }),
             outbox,
             stopped: watch::channel(false).0,
+            agent_watch_at: watch::channel(None).0,
             activity: Arc::default(),
             begin_work,
         });
@@ -392,7 +396,27 @@ impl Peer {
             state.open_work = work;
         }
         drop(state);
+        self.agent_watch_at
+            .send_replace(Some(Instant::now() + AGENT_WATCH_GRACE));
         self.activity.start();
+    }
+
+    /// NET-55: waits for the first foreground reply or the grace limit before syncing agents.
+    pub(super) async fn wait_for_agent_watch(&self) {
+        let mut start_at = self.agent_watch_at.subscribe();
+        let deadline = *start_at.borrow_and_update();
+        let Some(deadline) = deadline else { return };
+        let mut stopped = self.stopped.subscribe();
+        tokio::select! {
+            _ = start_at.wait_for(Option::is_none) => {}
+            () = tokio::time::sleep_until(deadline) => {}
+            _ = stopped.wait_for(|stopped| *stopped) => {}
+        }
+    }
+
+    fn foreground_replied(&self) {
+        self.agent_watch_at
+            .send_if_modified(|start_at| start_at.take().is_some());
     }
 
     fn hold(&self, kind: SessionWork) -> Result<SessionActivity, &'static str> {
@@ -428,8 +452,11 @@ impl Peer {
         Ok(())
     }
 
-    fn reply(&self, response: Response) {
-        let _ = self.outbox.send(Output::Response(response));
+    fn reply(&self, response: Response, foreground: bool) {
+        if self.outbox.send(Output::Response(response)).is_ok() && foreground {
+            // The reverse agents watch goes behind this reply in the same writer queue.
+            self.foreground_replied();
+        }
     }
 
     pub(super) fn request(
@@ -641,6 +668,7 @@ impl Peer {
         else {
             unreachable!();
         };
+        let foreground = activity.is_some();
         if let Some(ForwardWatchResult {
             watch,
             snapshot,
@@ -675,6 +703,9 @@ impl Peer {
                 result,
                 received_at,
             }));
+        }
+        if foreground {
+            self.foreground_replied();
         }
         Ok(())
     }
@@ -798,7 +829,7 @@ impl Peer {
                     (methods::FORWARD, Some(id)) => {
                         let incoming = self.begin(id)?;
                         if let Err(error) = self.accept_forward(handler, incoming, request.params) {
-                            self.reply(Response::failed(Some(id), error));
+                            self.reply(Response::failed(Some(id), error), false);
                         }
                     }
                     (methods::ADVERTISE, None) => {
@@ -824,10 +855,13 @@ impl Peer {
                     (methods::WATCH_ENDED, None) => {
                         self.watch_ended(decode_arguments(request.params)?);
                     }
-                    (_, Some(id)) => self.reply(Response::failed(
-                        Some(id),
-                        ErrorBody::method_not_found("Unexpected machine request."),
-                    )),
+                    (_, Some(id)) => self.reply(
+                        Response::failed(
+                            Some(id),
+                            ErrorBody::method_not_found("Unexpected machine request."),
+                        ),
+                        false,
+                    ),
                     (_, None) => {
                         return Err(ErrorBody::invalid_argument(
                             "Unexpected machine notification.",
@@ -1088,7 +1122,7 @@ impl Resize {
             ) => result,
             Ok(_) => Err(ErrorBody::invalid_argument("Expected a resize response.")),
         };
-        self.incoming.respond(result);
+        self.incoming.respond(result, true);
     }
 }
 
@@ -1105,15 +1139,13 @@ impl Incoming {
         forward: ForwardParams,
         deadline: Deadline,
     ) {
-        let activity = match wire::work(&forward)
-            .map(|kind| self.peer.hold(kind))
-            .transpose()
-        {
+        let work = wire::work(&forward);
+        let activity = match work.map(|kind| self.peer.hold(kind)).transpose() {
             Ok(activity) => activity,
             Err(detail) => {
                 let machine = handler.identity(forward.route.last().map_or("", String::as_str));
                 let error = wire::unavailable(machine, ExecutionOutcome::NotExecuted, detail);
-                self.peer.reply(Response::failed(Some(self.id), error));
+                self.respond(Err(error), work.is_some());
                 return;
             }
         };
@@ -1172,14 +1204,15 @@ impl Incoming {
                     .await;
             }
         };
-        self.respond(result);
+        self.respond(result, activity.is_some());
     }
 
-    fn respond(&self, result: Result<Value, ErrorBody>) {
-        self.peer.reply(match result {
+    fn respond(&self, result: Result<Value, ErrorBody>, foreground: bool) {
+        let response = match result {
             Ok(value) => Response::ok(self.id, value),
             Err(error) => Response::failed(Some(self.id), error),
-        });
+        };
+        self.peer.reply(response, foreground);
     }
 
     async fn watch(
@@ -1189,6 +1222,7 @@ impl Incoming {
         mut stream: WatchStream,
         mut activity: Option<SessionActivity>,
     ) {
+        let foreground = activity.is_some();
         if ended_snapshot(&stream.snapshot) {
             let _ = activity.take();
             stream.view = None;
@@ -1209,14 +1243,17 @@ impl Incoming {
                 resize: send_resize,
             });
         }
-        self.peer.reply(Response::ok(
-            self.id,
-            ForwardWatchResult {
-                watch: self.id,
-                snapshot: stream.snapshot,
-                view: stream.view,
-            },
-        ));
+        self.peer.reply(
+            Response::ok(
+                self.id,
+                ForwardWatchResult {
+                    watch: self.id,
+                    snapshot: stream.snapshot,
+                    view: stream.view,
+                },
+            ),
+            foreground,
+        );
         let mut watch_cancelled = self.cancelled.clone();
         loop {
             tokio::select! {

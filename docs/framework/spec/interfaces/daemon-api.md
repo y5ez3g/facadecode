@@ -78,8 +78,10 @@ the agent checks permissions and runs it.
     also for ended agents. `[[…]]` marks inverse text, `{{…}}` dim text, and a backslash escapes those marks
     when they are on the screen itself.
 19. **DAPI-19** An active managed agent is `starting`, `working`, `waiting_for_you`, `just_done`, `idle`,
-    `error` or `unknown`; an ended one is `ended`; a connected Guest is `online`. Waits and errors are published
-    at once, other changes coalesced. `watch agents` sends a snapshot, then ordered changes.
+    `error` or `unknown`. An ended one is `ended`. A connected Guest is `online`. Waits and errors are published
+    at once on an established watch, other changes coalesced. `watch agents` sends a snapshot, then ordered
+    changes. A remote machine can appear `pending` while its first watch waits for a foreground reply or
+    the activation grace (NET-55). Its `synced` records include all visible ended agents.
 20. **DAPI-20** `agent.start` checks settings, permissions, the CLI and the folder before it creates a worktree
     or a process. A forwarded start uses the executing machine's environment and default folder.
 21. **DAPI-21** `agent.stop` takes targets or one scope, deduplicates by exact reference in first-seen order and
@@ -190,7 +192,9 @@ Each detail below belongs to the rule named at its end.
   detail can name a permission, a question or authentication. `said` records the latest observed submission with
   its sender. (DAPI-19)
 - `watch agents` changes include `machine_state` (sync state, possibly with records) and `removed` (`machine_id`,
-  `agent_id`, `cause`). A client checking a pinned record also accepts `not_found` with
+  `agent_id`, `cause`). A fresh remote route can report `pending` until its first snapshot arrives. When it
+  reports `synced`, the view includes visible active and ended records for that machine. A client checking
+  a pinned record also accepts `not_found` with
   `details.record_removal` of `expired` or `removed`. (DAPI-19)
 - `location.list`, `cli.list` and `daemon.status` select one machine and default to local. Locations are known work
   folders; CLI discovery uses the given folder and environment; status gives the home, settings path, build,
@@ -496,7 +500,7 @@ Each detail below belongs to the rule named at its end.
 | DAPI-16 | WHILE an awake machine has not answered a Terminal's `cli.list` or resume list for 10 seconds, THE daemon MUST answer `unavailable` or name the machine as unanswered. | `framework/crates/daemon/src/network_operations.rs` `LIST_DEADLINE` | `framework/tests/tests/machines.rs` `resume_lists_other_machines_when_one_session_stops_answering` | implemented |
 | DAPI-17 | WHEN a Terminal lists or inspects agents, THE daemon SHOULD add each managed agent's `session_name` that its holder gives within the roster deadline; THE daemon MUST redact the run credential from the launch command. | `framework/crates/daemon/src/network_operations.rs` `session_names`; `framework/crates/daemon/src/service.rs` `inspect` | `framework/crates/facade/src/tests/output.rs` `inspect_shows_the_agents_process_and_launch_facts` | implemented |
 | DAPI-18 | WHEN `agent.screen` runs, THE daemon MUST return 1–2,000 logical lines (default 50), mark inverse and dim text and escape the marks' own characters, and MUST serve ended agents' final screens. | `framework/crates/screen/src/read.rs` `read`; `framework/crates/daemon/src/service.rs` `read_screen_of` | `framework/crates/screen/src/tests.rs` `a_read_marks_styles_and_escapes_the_screen_s_own_marks` | implemented |
-| DAPI-19 | WHEN an agent enters a wait or error state, THE daemon MUST publish it at once; THE daemon MAY coalesce other state changes; WHEN a record goes, THE daemon MUST send `removed` with its cause. | `framework/crates/daemon/src/topics.rs` `watch_agent_records` | `framework/tests/tests/states.rs` `a_wait_for_the_person_is_published_at_once` | implemented |
+| DAPI-19 | WHEN an agent enters a wait or error state on an established watch, THE daemon MUST publish it at once. THE daemon MAY coalesce other state changes. WHEN a record goes, THE daemon MUST send `removed` with its cause. WHEN a remote machine becomes `synced`, THE view MUST include all its visible agent records, including ended ones. | `framework/crates/daemon/src/topics.rs` `watch_agent_records`, `framework/crates/daemon/src/remote_agents.rs` `watch_remote_agents` | `framework/tests/tests/states.rs` `a_wait_for_the_person_is_published_at_once`, `framework/tests/tests/machines.rs` `an_idle_route_syncs_active_and_ended_agent_records` | implemented |
 | DAPI-20 | WHEN `agent.start` runs, THE daemon MUST check settings, permissions, the CLI and the folder before it creates a worktree or a process. | `framework/crates/daemon/src/operations.rs` `start`, `check_local_start` | `framework/tests/tests/configuration.rs` `a_start_its_settings_refuse_makes_no_worktree` | implemented |
 | DAPI-21 | WHEN `agent.stop` runs, THE daemon MUST settle each distinct target once in first-seen order; WHILE stopping a scope, THE daemon MUST NOT wake a machine and MUST skip Guests. | `framework/crates/daemon/src/service.rs` `stop_selection`, `stop_selected`; `framework/crates/daemon/src/operations.rs` `stop`, `remove` | `framework/tests/tests/cli.rs` `stop_confirms_each_explicit_target_once`, `stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests` | implemented |
 | DAPI-22 | WHEN the resume list offers a saved session, THE daemon MUST give its shortest unique `session_selector` of eight characters, else its full ID; WHEN `agent.resume` gets a listed `target`, THE daemon MUST resume exactly that record or session; IF the program of the resumed session or agent is not on PATH, THEN THE daemon MUST answer `not_found` with `program_not_on_path`, naming the login shell's file where PATH came from it. | `framework/crates/daemon/src/resume.rs` `saved_candidates`, `resume_environment`; `framework/crates/daemon/src/operations.rs` `resume`; `framework/crates/rules/src/command_line/entries.rs` `Entry::resolve_program_from_login_shell` | `framework/tests/tests/resume.rs` `resume_lists_a_stopped_agent_and_reuses_its_launch_choices`; `framework/tests/tests/machines.rs` `a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_path` | implemented |

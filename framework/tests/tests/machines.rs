@@ -2212,6 +2212,77 @@ fn observed_frame(
     }
 }
 
+fn editor_agent_watch(home: &TestHome) -> (DaemonTestClient, Value) {
+    let mut viewer = DaemonTestClient::open(home);
+    let hello = viewer.hello("ide", DAEMON_API_VERSIONS, json!({}));
+    assert_eq!(hello["result"]["api_version"], 1, "{hello}");
+    let watch = viewer.request("watch", json!({ "topic": "agents", "args": {} }));
+    assert!(watch["result"]["watch"].is_u64(), "{watch}");
+    (viewer, watch["result"].clone())
+}
+
+fn synced_agent_records(viewer: &DaemonTestClient, watch: &Value, holder_id: &str) -> Value {
+    let initial = watch["snapshot"]["machines"].as_array().unwrap();
+    let watch = watch["watch"].as_u64().unwrap();
+    let mut records = None;
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            let changes = viewer.changes(watch);
+            records = initial
+                .iter()
+                .chain(changes.iter().map(|message| &message["change"]["machine"]))
+                .find(|machine| machine["machine_id"] == holder_id && machine["state"] == "synced")
+                .map(|machine| machine["agents"].clone());
+            records.is_some()
+        }),
+        "the agents view never synchronized {holder_id}"
+    );
+    records.unwrap()
+}
+
+/// NET-55 and DAPI-19: an idle route still syncs all of the holder's records for editor Pins.
+#[test]
+fn an_idle_route_syncs_active_and_ended_agent_records() {
+    let editor = TestHome::new("agent-view-editor");
+    let holder = TestHome::new("agent-view-holder");
+    name_machine(&editor, "editor");
+    let holder_id = name_machine(&holder, "holder");
+    let ended = [holder.start_fake("saved"), holder.start_fake("other-saved")];
+    for agent in &ended {
+        holder.run_facade_ok(&["stop", &agent.address]);
+    }
+    let live = holder.start_fake("live");
+    let (viewer, watch) = editor_agent_watch(&editor);
+    let link = ObservedMachineLink::open(&editor, &holder);
+
+    let records = synced_agent_records(&viewer, &watch, &holder_id);
+    let records = records.as_array().expect("synced agent records");
+    assert_eq!(records.len(), ended.len() + 1, "{records:?}");
+    for agent in &ended {
+        assert!(
+            records.iter().any(|record| {
+                record["reference"]["agent_id"] == agent.id && record["state"] == "ended"
+            }),
+            "{records:?}"
+        );
+    }
+    assert!(
+        records.iter().any(|record| {
+            record["reference"]["agent_id"] == live.id && record["state"] != "ended"
+        }),
+        "{records:?}"
+    );
+
+    drop(link);
+    let watch = watch["watch"].as_u64().unwrap();
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        viewer.changes(watch).iter().any(|notification| {
+            let machine = &notification["change"]["machine"];
+            machine["machine_id"] == holder_id && machine["state"] == "unreachable"
+        })
+    }));
+}
+
 /// Machine B (`laptop`) and machine A (`devbox`), each with its own daemon, after B saved A and so
 /// opened an on-demand session to it, and nothing else happened.
 struct OnDemand {
@@ -2535,6 +2606,15 @@ fn initial_and_live_machine_advertisements_route_exact_calls() {
             if frame["id"] == LIVE_ADVERTISE_PROBE && frame.get("method").is_none() {
                 return true;
             }
+            // NET-55 puts the agents snapshot behind the first foreground reply.
+            let result = &frame["result"];
+            if frame["id"].is_u64()
+                && result["watch"] == frame["id"]
+                && result["snapshot"]["agents"].is_array()
+                && result["snapshot"]["machines"].is_array()
+            {
+                return false;
+            }
             assert!(
                 frame.get("result").is_none() && frame.get("error").is_none(),
                 "the id-less table received an unexpected response: {frame}"
@@ -2550,7 +2630,7 @@ fn initial_and_live_machine_advertisements_route_exact_calls() {
     );
     verify_call(&mut caller, &later_id, &later_run);
     println!(
-        "initial table {table_id} routed {first_id}; live notification routed {later_id}; only the barrier got a reply"
+        "Initial table {table_id} routed {first_id}. Live notification routed {later_id}. The barrier got the only topology reply."
     );
 }
 
@@ -3052,7 +3132,7 @@ fn run_using_ok(home: &TestHome, program: &Path, args: &[&str]) -> String {
     stdout(&output)
 }
 
-/// NET-12, NET-46, NET-47, NET-53 and NET-54. The programs come from the named artifacts.
+/// NET-12, NET-46, NET-47, NET-53, NET-54 and NET-55. Uses the named build artifacts.
 #[cfg(unix)]
 #[test]
 #[ignore = "requires Facade Framework 0.0.1 and 0.0.2 binaries in FACADE_TEST_RELEASE_001 and FACADE_TEST_RELEASE_002"]
@@ -3126,6 +3206,10 @@ fn released_builds_keep_saved_cold_dials_compatible() {
                 ssh_attempts(&front).is_empty(),
                 "the older peer reused the open link"
             );
+            for (home, holder) in [(&front, peer_id), (&remote, caller_id)] {
+                let (viewer, watch) = editor_agent_watch(home);
+                assert_eq!(synced_agent_records(&viewer, &watch, holder), json!([]));
+            }
         } else {
             assert_eq!(result.status.code(), Some(1), "{said}");
             assert!(said.contains("newer than local build"), "{said}");
@@ -5448,12 +5532,13 @@ fn a_forwarded_attach_maps_live_peer_changes_and_watch_end() {
         forward["params"]["params"]["args"]["target"], exact,
         "{forward}"
     );
+    // A reverse request may use the same ID on this v1 link (NET-47, NET-55).
     let accepted = observed_frame(&bridge.from_peer, "the peer watch snapshot", |frame| {
-        frame["id"] == forward["id"]
+        frame.get("method").is_none() && frame["id"] == forward["id"]
     });
     let peer_watch = accepted["result"]["watch"]
         .as_u64()
-        .expect("the peer watch ID");
+        .unwrap_or_else(|| panic!("Expected a watch ID in the peer reply {accepted}"));
     assert_ne!(local_watch, peer_watch);
     assert_eq!(
         accepted["result"]["snapshot"]["reference"], exact,
@@ -5508,7 +5593,7 @@ fn a_forwarded_attach_maps_live_peer_changes_and_watch_end() {
         &bridge.from_peer,
         "the remote worker's id-less output",
         |frame| {
-            if frame["id"] == forwarded_id {
+            if frame.get("method").is_none() && frame["id"] == forwarded_id {
                 peer_receipt = Some(frame.clone());
                 return false;
             }
@@ -5527,7 +5612,7 @@ fn a_forwarded_attach_maps_live_peer_changes_and_watch_end() {
     );
     let peer_receipt = peer_receipt.unwrap_or_else(|| {
         observed_frame(&bridge.from_peer, "the forwarded input reply", |frame| {
-            frame["id"] == forwarded_id
+            frame.get("method").is_none() && frame["id"] == forwarded_id
         })
     });
     let accepted = terminal
@@ -5623,7 +5708,7 @@ fn a_forwarded_attach_maps_live_peer_changes_and_watch_end() {
         &bridge.from_peer,
         "the holder's resize reply and redraw",
         |frame| {
-            if frame["id"] == peer_resize {
+            if frame.get("method").is_none() && frame["id"] == peer_resize {
                 assert_eq!(
                     *frame,
                     json!({ "jsonrpc": "2.0", "id": peer_resize, "result": {} }),

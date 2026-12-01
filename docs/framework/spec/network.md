@@ -184,6 +184,11 @@ flowchart TD
     login. If the early bootstrap or saved reader cannot open the login, the current request tries the
     sequential bootstrap once. It rediscovers a saved hint, reuses a first dial's discovery, and records the
     reader of the successful session.
+55. **NET-55** A new machine session defers its background `agents` watch until the daemon reads or queues
+    the first foreground reply on that session, or 500 ms from activation. A foreground reply answers a
+    forwarded call or Attach request. On the answering side the reply precedes the background watch in
+    the writer queue. Without a first reply, the watch starts at the grace limit. The snapshot
+    includes all visible agent records, including ended ones (DAPI-19).
 
 ### Ways to open a route
 
@@ -261,6 +266,8 @@ its way of opening above.
 The initiator supplies its bootstrap script. A matching build can read the early v1 frames (NET-53).
 When builds differ, the script uses the ordinary decision and the installed peer sees the existing v1
 handshake on the same SSH stream. An older initiator's script also uses the ordinary handshake.
+Each daemon chooses when to ask for its own background agents watch (NET-55). Both builds answer the
+same v1 watch request when it comes.
 
 Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framework/crates/daemon/src/network/wake.rs`
 `Network::open_route()`, `framework/crates/daemon/src/network/topology.rs` `Topology::check_peer()`,
@@ -414,6 +421,7 @@ Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framewo
 | NET-52 | WHEN a resume names a saved session or an ended agent whose CLI is not on the PATH, THE daemon MUST fail with `program_not_on_path` and, WHERE the PATH came from the login shell, name the file that shell reads; THE Shell MUST print "Could not resume" with that advice. | `framework/crates/daemon/src/resume.rs` `Daemon::saved_candidates()`, `resume_environment()`, `framework/crates/daemon/src/command_line.rs` `resume_entry()`, `framework/crates/facade/src/errors.rs` `agent_failure()` | `framework/tests/tests/machines.rs` `a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_path` | implemented |
 | NET-53 | WHEN a stamped build's saved Unix command login dials an equal build, THE initiator MUST send the bootstrap, v1 hello and first table together, AND THE peers MUST verify the IDs and confirm both initial tables before dispatching requests. WHEN the installed build differs, THE bootstrap MUST discard the early frames and wait for the ordinary decision. WHEN the initiator's build ID has no source stamp, IT MUST use the sequential bootstrap. | `framework/crates/base/src/platform/ssh.rs` `cold_unix_bootstrap_line()`, `framework/crates/daemon/src/network/ssh.rs` `Pipes::open()`, `framework/crates/daemon/src/network/wire.rs` `initial_frames()`, `exchange_tables()`, `framework/crates/facade/src/machine.rs` `serve_stdio()` | `framework/tests/tests/machines.rs` `a_saved_default_home_uses_one_ssh_login_after_daemon_restart`, `an_unstamped_build_uses_the_sequential_ssh_bootstrap` | implemented |
 | NET-54 | WHEN an authenticated saved dial opens a session, THE daemon MUST remember its reader for later dials. IF the early bootstrap or a saved reader fails before identifying the login, THE attempt MUST try the sequential bootstrap once before issuing a build decision or forwarded request. A saved hint requires fresh discovery. | `framework/crates/daemon/src/network/ssh.rs` `discover_reader()`, `Pipes::prepare()`, `framework/crates/daemon/src/network/mod.rs` `Registered::activate_with_saved()`, `framework/crates/daemon/src/store/machines.rs` `Store::remember_ssh_reader()` | `framework/tests/tests/machines.rs` `a_saved_reader_is_replaced_after_the_login_shell_changes`, `a_first_cold_dial_can_use_the_sequential_login` | implemented |
+| NET-55 | WHEN a background agents watch uses a new machine session, THE daemon MUST wait until the first foreground reply is read or queued, or 500 ms have elapsed since session activation. | `framework/crates/daemon/src/network/mod.rs` `Network::watch_with_observer()`, `framework/crates/daemon/src/network/session.rs` `Peer::wait_for_agent_watch()` | `framework/crates/daemon/src/network/tests.rs` `the_first_send_answers_before_the_agents_watch`, `framework/crates/daemon/src/network/session/tests.rs` `the_agents_watch_starts_after_the_idle_grace`, `framework/tests/tests/machines.rs` `an_idle_route_syncs_active_and_ended_agent_records` | implemented |
 
 ### Invariants
 
