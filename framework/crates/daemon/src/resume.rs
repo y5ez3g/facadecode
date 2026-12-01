@@ -329,7 +329,11 @@ impl Daemon {
             )));
         }
         let mut items = Vec::new();
-        let mut used = BTreeSet::new();
+        let used: BTreeSet<_> = self
+            .held_sessions()
+            .into_iter()
+            .map(|(rule, session, _)| (rule, session))
+            .collect();
         // A caller with a deadline, such as another machine's resume list, gets the list by then
         // with the labels read so far, as `internal.agent_records` does with session names.
         let mut label_deadline = Instant::now() + LIST_DEADLINE;
@@ -344,7 +348,6 @@ impl Daemon {
             let Some(rule_name) = agent.rule() else {
                 continue;
             };
-            used.insert((rule_name.to_owned(), session.clone()));
             if info.process != ProcessState::Ended
                 || (!args.all
                     && folder.as_ref().is_some_and(|folder| {
@@ -683,6 +686,32 @@ impl Daemon {
             .as_ref()
             .map(|(cli, id)| (Some(cli.as_str()), id.clone()))
             .or_else(|| session_selector(input, &agent));
+        // A session an agent's record holds names that agent, as the resume list shows it.
+        let held = if exact_session.is_none() {
+            self.held_sessions()
+        } else {
+            Vec::new()
+        };
+        let agent = match (agent, &session_selector) {
+            (Err(error), Some((cli, id))) if error.data.reason == Reason::NotFound => {
+                let holders = held
+                    .iter()
+                    .filter(|(_, session, agent)| {
+                        matches_session(session, id)
+                            && cli.is_none_or(|cli| cli == agent.info().cli)
+                    })
+                    .map(|(.., agent)| self.lookup_candidate(agent))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if holders.is_empty() {
+                    Err(error)
+                } else {
+                    let reach = Reach::from(caller);
+                    let key = AgentKey::Name(input);
+                    records::lookup_matches(key, &reach, OperationTarget::Resume, holders.iter())
+                }
+            }
+            (agent, _) => agent,
+        };
         let (candidate, session_env) = if let Some((cli, id)) = &session_selector {
             let folder = args.target.folder.clone().or_else(|| {
                 (!forwarded)
@@ -706,8 +735,13 @@ impl Daemon {
                 )));
             }
             let candidates = self.saved_candidates(path, env.clone(), *cli)?;
-            let matches: Vec<_> =
-                matching_sessions(&candidates, id, exact_session.is_none()).collect();
+            let matches: Vec<_> = matching_sessions(&candidates, id, exact_session.is_none())
+                .filter(|(rule, item)| {
+                    !held.iter().any(|(held_rule, session, _)| {
+                        held_rule == rule && *session == item.session
+                    })
+                })
+                .collect();
             if matches.len() > 1 {
                 let mut error = ErrorBody::new(
                     Reason::AmbiguousReference,
@@ -1008,6 +1042,15 @@ impl Daemon {
             self.machine_address_part(&item.machine_id)?;
         }
         Ok(())
+    }
+
+    /// The sessions that agents' records hold, by rule and session ID, with their agents. Resume
+    /// lists and resumes such a session as its agent, never as a saved session.
+    fn held_sessions(&self) -> Vec<(String, String, AgentHandle)> {
+        self.agents()
+            .into_iter()
+            .filter_map(|agent| Some((agent.rule()?.to_owned(), agent.info().session?, agent)))
+            .collect()
     }
 
     fn saved_candidates(

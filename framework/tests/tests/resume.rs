@@ -1847,3 +1847,47 @@ fn a_saved_row_s_reference_resumes_its_session_where_managed_sessions_share_its_
         resume_in_background(table.cell(row, "REFERENCE"), session, args);
     }
 }
+
+/// The session ID of an ended agent, in full or qualified by its CLI, resumes that agent, as its
+/// reference does. It does not start a second agent from the CLI's saved session.
+#[test]
+fn an_ended_agent_s_session_id_resumes_that_agent() {
+    let home = TestHome::new("resume-session-id");
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({ "clis": { "claude": { "type": "claude", "program": test_binaries().fakecli } } })
+            .to_string(),
+    )
+    .unwrap();
+    home.save_claude_session(FIRST, "the ended agent's conversation");
+    let _connection = connect(&home);
+    let resume = |reference: &str| {
+        let outcome = home.run_facade(&["resume", "-d", reference]);
+        assert!(
+            outcome.status.success(),
+            "facade resume -d {reference}: {}",
+            stderr(&outcome)
+        );
+        stdout(&outcome)
+    };
+    let started = resume(FIRST);
+    assert!(started.contains("from a saved claude session"), "{started}");
+    let agents = home.agents();
+    assert_eq!(agents.len(), 1, "{agents:?}");
+    let address = agents[0]["address"].as_str().unwrap().to_owned();
+    let name = agents[0]["name"].as_str().unwrap().to_owned();
+    for reference in [FIRST.to_string(), format!("claude:{FIRST}")] {
+        home.run_facade_ok(&["stop", &address]);
+        assert!(wait_until(LOADED_TIMEOUT, || inspected_agent(
+            &home, &address
+        )["process"]
+            == "ended"));
+        assert_eq!(
+            resume(&reference),
+            format!("Resumed {name} ({address}) in the background.\n"),
+            "{reference}"
+        );
+        assert_eq!(home.agents().len(), 1, "{reference} started no other agent");
+        assert_eq!(inspected_agent(&home, &address)["session"], FIRST);
+    }
+}

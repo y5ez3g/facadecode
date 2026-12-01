@@ -121,6 +121,7 @@ In a Facade-managed OMP run, MCP servers run inside the OMP process and are mana
 - Resuming an `Ended` agent keeps its reference, directory and session and starts with an empty terminal.
   Resume waits up to 30 seconds for the previous run to finish releasing its resources.
   Resuming a `Saved` session creates an agent. A session already in use produces the reference of the agent using it.
+  A managed agent's session ID, alone or as `<CLI>:<ID>`, resumes that agent, as its reference does.
   Use `-d` to resume in the background.
 - `facade rename <AGENT> <NAME>` changes the name of a running or ended agent or connected Guest. The reference
   stays the same.
