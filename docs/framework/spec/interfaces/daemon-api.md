@@ -36,7 +36,9 @@ the agent checks permissions and runs it.
 3. **DAPI-3** Only the owning user's processes can connect. Facade Framework's Windows clients also check the
    user of the pipe's server process; the editor relies on the pipe's access list.
 4. **DAPI-4** A client wakes a sleeping daemon with `facade daemon --detach` for the same home. The daemon accepts
-   connections after it has recovered its agents and screens, and exits after 30 idle seconds.
+   connections after it has recovered its agents and screens, and exits after 30 seconds with no agent, client,
+   open machine session or other work. An open machine session keeps the daemons at both ends running, even with
+   no agents, until it closes; their 30 seconds start then.
 5. **DAPI-5** Each frame is one UTF-8 JSON-RPC 2.0 object on one line of at most 64 MiB with its newline. An
    oversized request gets `capacity_exceeded` with a null ID, and the connection closes.
 6. **DAPI-6** Outstanding requests have distinct IDs from 0 to the largest unsigned 64-bit integer. Each response
@@ -61,9 +63,11 @@ the agent checks permissions and runs it.
     lists each failed machine beside the records.
 14. **DAPI-14** Only some queries wake sleeping machines: a person's status, CLI list and resume list, a model's
     agent list, and any query that names one machine. A person's or an editor's agent list leaves them asleep.
-15. **DAPI-15** Only `machine.connect`, `agent.start` on a machine and `agent.resume` onto a machine install or
-    upgrade Facade Framework there, over the direct connection. Everything else only wakes the build a machine
-    has; a machine without Facade Framework fails as `not_found` with `unreached: not_installed`.
+15. **DAPI-15** Only a saved `machine.connect` (the Shell's `machine add`), `agent.start` on a machine and
+    `agent.resume` onto a machine install or upgrade Facade Framework there, over the direct connection.
+    Everything else only wakes the build a machine has, a temporary `machine.connect` (the Shell's
+    `machine connect`) included; a machine without Facade Framework fails as `not_found` with
+    `unreached: not_installed`.
 16. **DAPI-16** A Terminal's waits for another machine's answer last up to 10 seconds once the machine is awake:
     `cli.list` then fails as `unavailable`, and the resume list names the machine that did not answer. Waking has
     no time limit.
@@ -119,7 +123,9 @@ the agent checks permissions and runs it.
     checks the next machine and the time left. Facade notices travel as `internal.deliver_*` calls that each hop
     decodes.
 37. **DAPI-37** `machine.connect` authorizes the SSH stream, then hands it to the machine handshake; an expected
-    machine ID is checked against the verified peer, and a saved connection is committed before `connected`.
+    machine ID is checked against the verified peer, and a saved connection is committed before `connected`. A
+    temporary connect installs nothing: an older build connects as it is, a newer one is refused, and a home without
+    Facade Framework fails with the `facade machine add` command that installs it.
 38. **DAPI-38** `machine.list` and `machine.remove` use no SSH. Saved SSH details go only to the local person. An
     SSH entry that needs a login gives a message and the command to run.
 39. **DAPI-39** Every error is `{code, message, data: {reason, details?}}`. Clients branch on reasons they know and
@@ -132,6 +138,11 @@ the agent checks permissions and runs it.
     without a common daemon version, or without the keeper's version while it holds agents, and changes nothing.
 43. **DAPI-43** If the keeper ends, the daemon keeps its clients and terminals and gives them to a replacement keeper
     with `agent.sync`. If both end, the next daemon restores the screens with the exit reason `terminal_closed`.
+44. **DAPI-44** A start or resume onto a machine that is already connected over its saved connection but runs an
+    older build upgrades it first: the saved connection reopens through the install path and the installer takes
+    over that machine's services, so its agents keep running. If the upgrade fails, or leaves the build older, the
+    start or resume fails with the install's error; the open session keeps serving queries, sends and Attach, and a
+    later start tries again.
 
 ### API versions
 
@@ -192,9 +203,15 @@ Each detail below belongs to the rule named at its end.
   start uses the executing machine's default. The result gives the agent and any prompt receipt; a worktree error
   can name a surviving branch or path in `details.kept`. (DAPI-20)
 - A scoped stop also reports each machine's outcome. (DAPI-21)
+- A keyed start repeated after its deadline only reads the original start's receipt: it wakes the machine and
+  installs nothing. (DAPI-15, DAPI-28)
 - `folder_scope` chooses the current folder or all managed record folders; it does not widen the CLI's saved-session
   folder. A saved session's target holds the machine, CLI, session ID and absolute folder; pass it to
   `agent.resume` with the runtime `size` and optional environment. Resume rows can carry `session_name`. (DAPI-22)
+- The resume list offers only sessions whose CLI program starts on that machine, but `agent.resume` still finds a
+  session whose program is missing and fails with `not_found` and `details.program_not_on_path` (`program`, and
+  `login_shell` when PATH came from the login shell, naming the file it reads). A saved session or an ended agent
+  resumed from another machine takes that machine's login environment, as a start does. (DAPI-22)
 
 **Messages**
 
@@ -263,6 +280,12 @@ Each detail below belongs to the rule named at its end.
 - `foreground: true` in a machine hello registers a foreground connection while it stays open. Route updates after
   the first can arrive as id-less `advertise` notifications; an id-less `machine.sleeping` comes from a verified
   peer whose daemon is going idle. (DAPI-35)
+- An open session is work for the daemons at both ends, the one that dialed and the one serving it, from activation
+  until it closes. A saved session closes after 10 idle minutes, which restart when its last work ends; each
+  daemon's 30 idle seconds start when the session closes. (DAPI-4, DAPI-35)
+- While an older machine hands over to its upgrade, calls its old daemon admitted finish, an Attach over the old
+  session ends with its lost-connection message and can attach again, and a request that arrives meanwhile is
+  refused before admission. (DAPI-44)
 - Use exact references for agents already resolved. A forwarded Attach can return `view: {viewer, boot_id}` for the
   holder's live view; the entry daemon uses it, with the original caller, for `internal.attach_resize`. The public
   watch result carries only `watch` and `snapshot`. (DAPI-36)
@@ -272,8 +295,9 @@ Each detail below belongs to the rule named at its end.
   agent (or the failed message and its target) belongs to the source machine; the receiving daemon checks that the
   recipient is live and writes addresses in its own machine view. (DAPI-36)
 - A remote installation is first tried with its own `machine serve`, which negotiates the API; passive queries add
-  `--no-start`, and an authenticated exit 3 means its daemon sleeps. A missing installation is installed only with
-  explicit permission. The expected machine ID, given or inferred from a matching saved configuration, is checked on
+  `--no-start`, and an authenticated exit 3 means its daemon sleeps. Only a saved connect installs a missing
+  installation; a temporary connect fails instead. The expected machine ID, given or inferred from a matching saved
+  configuration, is checked on
   the authenticated stream; with neither, a saved connection takes the verified peer ID. `connected` can carry
   `machine.ssh_cleans_processes`, the peer's observed logout cleanup, which the Shell uses for its warning. (DAPI-37)
 - `machine.remove` can return the full saved configuration; with `expected_machine_id` it removes only that record
@@ -437,7 +461,8 @@ Each detail below belongs to the rule named at its end.
 - One line-delimited JSON-RPC stream serves every client, so the Shell, editors, the relay and other machines share
   one set of operations and one schema, generated from the Rust types.
 - The holder of an agent checks permissions, because only it knows the agent's creation tree and YOLO for that run.
-- A query does not install software: only a start on a machine or a resume onto it needs Facade Framework there.
+- A query or a temporary connect does not install software: only `machine add`, a start on a machine or a resume onto
+  it needs Facade Framework there, and a start or resume needs the current build.
 - `attach.shell` has its own connection so a stalled terminal view cannot hold up commands on the same connection.
 
 ### Not done
@@ -456,7 +481,7 @@ Each detail below belongs to the rule named at its end.
 | DAPI-1 | WHEN `FACADE_HOME` is unset or empty, THE Shell and relay MUST use their installation's home, else `.facade` in `HOME` or `USERPROFILE`; THE daemon MUST listen on the socket or pipe named by the home key. | `framework/crates/base/src/paths.rs` `facade_home`, `installed_facade_home`; `framework/crates/base/src/platform/socket_paths.rs` `daemon_socket_for` | `framework/tests/tests/guests.rs` `the_installed_shell_and_relay_select_their_own_facade_home` | implemented |
 | DAPI-2 | THE home key MUST be the first five bytes of SHA-256 of the home path's UTF-8 (invalid bytes as U+FFFD), as ten lowercase hex digits. | `framework/crates/base/src/paths.rs` `home_key` | `framework/tests/tests/guests.rs` `an_installed_relay_reaches_an_existing_home_with_repeated_separators` | implemented |
 | DAPI-3 | IF a peer of another user connects, THEN THE daemon MUST refuse it; WHEN a Facade Framework Windows client opens the pipe, THE client MUST refuse a server process of another user. | `framework/crates/base/src/platform/service.rs` `peer`; `framework/crates/base/src/platform/socket_paths/windows.rs` `refuse_other_user` | none | implemented |
-| DAPI-4 | WHEN a client starts the daemon with `facade daemon --detach`, THE daemon MUST accept connections only after recovery; WHILE no agent, client or work remains for 30 seconds, THE daemon MUST exit. | `framework/crates/facade/src/daemon_client.rs` `detach`; `framework/crates/daemon/src/lifecycle/mod.rs` `IDLE_EXIT_DELAY` | `framework/tests/tests/lifecycle.rs` `the_services_exit_when_idle_and_the_records_survive` | implemented |
+| DAPI-4 | WHEN a client starts the daemon with `facade daemon --detach`, THE daemon MUST accept connections only after recovery; WHILE no agent, client, open machine session or other work remains for 30 seconds, THE daemon MUST exit; WHILE a machine session is open, THE daemons at both ends MUST count it as work. | `framework/crates/facade/src/daemon_client.rs` `detach`; `framework/crates/daemon/src/lifecycle/mod.rs` `IDLE_EXIT_DELAY`, `Work::MachineSession`; `framework/crates/daemon/src/network/session.rs` `Peer::open`, `Peer::close` | `framework/tests/tests/lifecycle.rs` `the_services_exit_when_idle_and_the_records_survive`; `framework/crates/daemon/src/network/session/tests.rs` `an_open_session_is_its_daemons_work_until_its_idle_close`; `framework/tests/tests/machines.rs` `a_foreground_connection_keeps_both_daemons_awake_until_it_closes` | implemented |
 | DAPI-5 | IF a request line exceeds 64 MiB with its newline, THEN THE daemon MUST answer `capacity_exceeded` with a null ID and close the connection. | `framework/crates/base/src/line.rs` `MAX_LINE_BYTES` | `framework/tests/tests/protocol.rs` `malformed_requests_get_json_rpc_errors_and_oversized_lines_close_connection` | implemented |
 | DAPI-6 | WHEN a request carries an ID, THE daemon MUST answer once with that ID and exactly one of `result` or `error`; THE daemon MUST NOT answer a notification. | `framework/crates/base/src/protocol/api_v1/frame.rs` `parse_request`; `framework/crates/daemon/src/server/connection.rs` `request` | `framework/tests/tests/protocol.rs` `calls_return_only_the_correlated_result_or_error` | implemented |
 | DAPI-7 | WHEN a client sends `hello`, THE daemon MUST select the highest common API version, answer `invalid_argument` for a malformed offer and `protocol_incompatible` with `supported_api_versions` for a disjoint one; THE client MUST refuse a selection outside its offer. | `framework/crates/base/src/protocol/api_v1/versions.rs` `highest_common`; `framework/crates/daemon/src/server/connection.rs` `hello` | `framework/tests/tests/protocol.rs` `hello_selects_api_version_and_advertises_the_session_catalog`; `framework/crates/base/tests/daemon_client.rs` `api_v1_client_refuses_a_selected_version_outside_its_offer` | implemented |
@@ -467,14 +492,14 @@ Each detail below belongs to the rule named at its end.
 | DAPI-12 | WHEN an operation reaches the agent's holder, THE holder MUST check the caller's creation-tree root and YOLO before acting; THE daemon MUST read YOLO at each managed launch and at a Guest's first tool call. | `framework/crates/daemon/src/machine_service.rs` `agent_caller`; `framework/crates/daemon/src/service.rs` `agent_operation` | `framework/tests/tests/yolo.rs` `an_agent_whose_run_has_yolo_off_reaches_only_its_creation_tree`, `yolo_is_captured_at_each_launch_and_at_the_guests_first_tool_call` | implemented |
 | DAPI-13 | WHEN `agent.list` has no scope, THE daemon MUST query the reachable machines in parallel and return each machine's status beside the records; WHEN the scope is `local`, THE daemon MUST NOT use SSH; WHEN the scope names a machine that fails, THE call MUST fail. | `framework/crates/daemon/src/network_operations.rs` `list_active_agents`, `list_scoped_agents` | `framework/tests/tests/machines.rs` `reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones` | implemented |
 | DAPI-14 | WHEN a query runs, THE daemon MUST wake sleeping machines only for a Terminal's status, CLI list and resume list, an MCP actor's agent list, and a query naming one machine. | `framework/crates/daemon/src/network_operations.rs` `Query::wakes` | `framework/crates/daemon/src/network_operations.rs` `a_query_wakes_the_machines_for_a_person_or_a_model_s_list` | implemented |
-| DAPI-15 | THE daemon MUST install or upgrade Facade Framework on a machine only for `machine.connect`, `agent.start` there and `agent.resume` onto it, over the direct connection; IF a woken machine has no installation, THEN THE daemon MUST answer `not_found` with `unreached: not_installed`. | `framework/crates/daemon/src/machine_service.rs` `ensure_machine_route`, `ensure_route_to_run` | `framework/tests/tests/machines.rs` `status_wakes_saved_machines_without_installing`, `a_query_that_names_a_machine_installs_nothing`, `operations_on_an_older_machine_s_agent_do_not_upgrade_it` | implemented |
+| DAPI-15 | THE daemon MUST install or upgrade Facade Framework on a machine only for a saved `machine.connect`, `agent.start` there and `agent.resume` onto it, over the direct connection; a temporary `machine.connect`, a query and a repeated start's receipt read MUST only wake; IF a woken machine has no installation, THEN THE daemon MUST answer `not_found` with `unreached: not_installed`. | `framework/crates/daemon/src/machine_service.rs` `ensure_machine_route`, `ensure_route_to_run`; `framework/crates/daemon/src/network_operations.rs` `forward_start_receipt` | `framework/tests/tests/machines.rs` `status_wakes_saved_machines_without_installing`, `a_query_that_names_a_machine_installs_nothing`, `operations_on_an_older_machine_s_agent_do_not_upgrade_it`, `a_foreground_connection_installs_nothing` | implemented |
 | DAPI-16 | WHILE an awake machine has not answered a Terminal's `cli.list` or resume list for 10 seconds, THE daemon MUST answer `unavailable` or name the machine as unanswered. | `framework/crates/daemon/src/network_operations.rs` `LIST_DEADLINE` | `framework/tests/tests/machines.rs` `resume_lists_other_machines_when_one_session_stops_answering` | implemented |
 | DAPI-17 | WHEN a Terminal lists or inspects agents, THE daemon SHOULD add each managed agent's `session_name` that its holder gives within the roster deadline; THE daemon MUST redact the run credential from the launch command. | `framework/crates/daemon/src/network_operations.rs` `session_names`; `framework/crates/daemon/src/service.rs` `inspect` | `framework/crates/facade/src/tests/output.rs` `inspect_shows_the_agents_process_and_launch_facts` | implemented |
 | DAPI-18 | WHEN `agent.screen` runs, THE daemon MUST return 1–2,000 logical lines (default 50), mark inverse and dim text and escape the marks' own characters, and MUST serve ended agents' final screens. | `framework/crates/screen/src/read.rs` `read`; `framework/crates/daemon/src/service.rs` `read_screen_of` | `framework/crates/screen/src/tests.rs` `a_read_marks_styles_and_escapes_the_screen_s_own_marks` | implemented |
 | DAPI-19 | WHEN an agent enters a wait or error state, THE daemon MUST publish it at once; THE daemon MAY coalesce other state changes; WHEN a record goes, THE daemon MUST send `removed` with its cause. | `framework/crates/daemon/src/topics.rs` `watch_agent_records` | `framework/tests/tests/states.rs` `a_wait_for_the_person_is_published_at_once` | implemented |
 | DAPI-20 | WHEN `agent.start` runs, THE daemon MUST check settings, permissions, the CLI and the folder before it creates a worktree or a process. | `framework/crates/daemon/src/operations.rs` `start`, `check_local_start` | `framework/tests/tests/configuration.rs` `a_start_its_settings_refuse_makes_no_worktree` | implemented |
 | DAPI-21 | WHEN `agent.stop` runs, THE daemon MUST settle each distinct target once in first-seen order; WHILE stopping a scope, THE daemon MUST NOT wake a machine and MUST skip Guests. | `framework/crates/daemon/src/service.rs` `stop_selection`, `stop_selected`; `framework/crates/daemon/src/operations.rs` `stop`, `remove` | `framework/tests/tests/cli.rs` `stop_confirms_each_explicit_target_once`, `stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests` | implemented |
-| DAPI-22 | WHEN the resume list offers a saved session, THE daemon MUST give its shortest unique `session_selector` of eight characters, else its full ID; WHEN `agent.resume` gets a listed `target`, THE daemon MUST resume exactly that record or session. | `framework/crates/daemon/src/resume.rs`; `framework/crates/daemon/src/operations.rs` `resume` | `framework/tests/tests/resume.rs` `resume_lists_a_stopped_agent_and_reuses_its_launch_choices` | implemented |
+| DAPI-22 | WHEN the resume list offers a saved session, THE daemon MUST give its shortest unique `session_selector` of eight characters, else its full ID; WHEN `agent.resume` gets a listed `target`, THE daemon MUST resume exactly that record or session; IF the program of the resumed session or agent is not on PATH, THEN THE daemon MUST answer `not_found` with `program_not_on_path`, naming the login shell's file where PATH came from it. | `framework/crates/daemon/src/resume.rs` `saved_candidates`, `resume_environment`; `framework/crates/daemon/src/operations.rs` `resume`; `framework/crates/rules/src/command_line/entries.rs` `Entry::resolve_program_from_login_shell` | `framework/tests/tests/resume.rs` `resume_lists_a_stopped_agent_and_reuses_its_launch_choices`; `framework/tests/tests/machines.rs` `a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_path` | implemented |
 | DAPI-23 | WHEN `agent.send` saves a message, THE daemon MUST return the message address assigned by the recipient's machine and MUST verify each reply target where the request enters. | `framework/crates/daemon/src/delivery.rs` `route_send`, `reply_reference`; `framework/crates/base/src/protocol/address/selector.rs` `format_message_address` | `framework/tests/tests/messages.rs` `shell_send_saves_behind_a_draft_and_waits_for_delivery_when_requested` | implemented |
 | DAPI-24 | WHEN Facade Framework submits a message in a terminal, THE daemon MUST confirm delivery only by an empty input drawn after the submission and before any editing key, and MUST report `enter_written`. | `framework/crates/daemon/src/agent/typist/mod.rs` | `framework/tests/tests/messages.rs` `a_send_fails_when_its_cli_keeps_the_draft_after_enter`, `a_message_waits_while_a_draft_holds_the_input_and_never_types_over_it` | implemented |
 | DAPI-25 | WHEN `wait_for` is `inbox`, `delivery` or `result`, THE daemon MUST answer at that point and report the outcome in the call; WHEN it is absent, THE daemon MUST keep the released 30-second delivery wait and receipt replay. | `framework/crates/daemon/src/delivery.rs` `send_to_agent`, `deliver_message` | `framework/tests/tests/messages.rs` `a_result_wait_that_times_out_after_delivery_reports_both_facts` | implemented |
@@ -489,13 +514,14 @@ Each detail below belongs to the rule named at its end.
 | DAPI-34 | IF a call with an ID cannot fit the connection's 16 calls, its 8 MiB outbox or the agent's 1 MiB input budget, THEN THE daemon MUST answer `capacity_exceeded`; WHEN a view falls behind 1 MiB, THE daemon MUST send a full redraw. | `framework/crates/daemon/src/server/connection.rs` `MAX_CALLS_IN_FLIGHT`; `framework/crates/daemon/src/server/outbox.rs` `MAX_OUTBOX_BYTES`; `framework/crates/daemon/src/server/lanes.rs` `MAX_LANE_BYTES`; `framework/crates/daemon/src/agent/viewers.rs` `MAX_VIEWER_OUTPUT_BYTES` | `framework/tests/tests/protocol.rs` `unread_responses_backpressure_the_connection`; `framework/tests/tests/input.rs` `input_limit_rejects_overflow_and_recovers_after_drain` | implemented |
 | DAPI-35 | WHEN two daemons open a machine session, EACH MUST introduce its machine ID and boot ID and MUST acknowledge the initial `advertise` before routing over it. | `framework/crates/daemon/src/network/wire.rs` `introduce`; `framework/crates/daemon/src/service.rs` `machine_hello` | `framework/tests/tests/machines.rs` `initial_and_live_machine_advertisements_route_exact_calls` | implemented |
 | DAPI-36 | WHEN a daemon receives `forward`, IT MUST check the next machine and the remaining time budget and decode the inner call with its own registry. | `framework/crates/daemon/src/network_operations.rs` `forward_call`; `framework/crates/daemon/src/server/connection.rs` `forward` | `framework/crates/base/tests/guide_examples.rs` `flattened_forward_rejects_unevaluated_fields`; `framework/tests/tests/machines.rs` `a_start_through_another_machine_installs_nothing_behind_it` | implemented |
-| DAPI-37 | WHEN `machine.connect` names or implies an expected machine ID, THE daemon MUST refuse a different verified peer; WHEN the mode is saved, THE daemon MUST commit the normalized SSH arguments before `connected`. | `framework/crates/daemon/src/machine_service.rs` `machine_connect_plan`, `checked_ssh_args`; `framework/crates/facade/src/machine.rs` `serve_stdio` | `framework/crates/daemon/src/store/machines.rs` `a_saved_connection_changes_only_with_the_expected_machine_id`; `framework/tests/tests/machines.rs` `machine_serve_passes_only_machine_hello_to_the_daemon` | implemented |
+| DAPI-37 | WHEN `machine.connect` names or implies an expected machine ID, THE daemon MUST refuse a different verified peer; WHEN the mode is saved, THE daemon MUST commit the normalized SSH arguments before `connected`; WHEN the mode is temporary, THE Shell MUST NOT install, and IF the home has no Facade Framework, THEN the connect MUST fail naming `facade machine add`. | `framework/crates/daemon/src/machine_service.rs` `machine_connect_plan`, `checked_ssh_args`; `framework/crates/facade/src/machine.rs` `serve_stdio`, `bootstrap_ssh` | `framework/crates/daemon/src/store/machines.rs` `a_saved_connection_changes_only_with_the_expected_machine_id`; `framework/tests/tests/machines.rs` `machine_serve_passes_only_machine_hello_to_the_daemon`, `a_foreground_connection_installs_nothing` | implemented |
 | DAPI-38 | WHEN `machine.list` or `machine.remove` runs, THE daemon MUST NOT use SSH and MUST give saved SSH details only to a local person. | `framework/crates/daemon/src/machine_service.rs` `public_machines`, `remove_machine` | `framework/tests/tests/cli.rs` `machine_list_and_remove_on_a_lone_machine` | implemented |
 | DAPI-39 | WHEN a request fails, THE daemon MUST answer `{code, message, data: {reason, details?}}` with code -32700, -32600, -32601, -32602 or -32000. | `framework/crates/base/src/model/error.rs` `ErrorBody` | `framework/tests/tests/protocol.rs` `malformed_requests_get_json_rpc_errors_and_oversized_lines_close_connection` | implemented |
 | DAPI-40 | WHEN an authorized send fails after its message was assigned, THE daemon MUST include `message_ref` and, where confirmed, `delivered_via` and `message_address`; WHEN a route fails, THE daemon MUST say whether the operation ran. | `framework/crates/daemon/src/delivery.rs` `report_send_failure`; `framework/crates/daemon/src/network/wire.rs` `unavailable` | `framework/tests/tests/messages.rs` `a_result_wait_interrupted_after_delivery_reports_both_facts`; `framework/tests/tests/machines.rs` `raw_input_on_a_cut_peer_link_reports_unknown_and_arrives_once` | implemented |
 | DAPI-41 | WHEN a change breaks the published contract of an operation, topic, field, default, permission or effect, THE change MUST take a new API version of that endpoint, and the replaced version MUST keep working for at least three months. | `framework/crates/base/src/protocol/api_v1/daemon.rs` `SUPPORTED_API_VERSIONS` | none | decided |
 | DAPI-42 | WHEN `daemon.upgrade` runs, THE daemon MUST refuse the takeover without a common daemon version, or, WHILE the keeper holds agents, without the keeper's selected version, and MUST leave the services as they were. | `framework/crates/daemon/src/lifecycle/takeover.rs` `prepare_takeover`, `take_over` | `framework/tests/tests/upgrade.rs` `v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing`, `closing_notification_names_the_live_replacement_and_acknowledgement_releases_the_stream` | implemented |
 | DAPI-43 | IF the keeper ends, THEN THE daemon MUST keep its clients, watches and terminals and give the terminals to a replacement keeper with `agent.sync`. | `framework/crates/daemon/src/runs/keeper_link/mod.rs`; `framework/crates/daemon/src/recovery.rs` | `framework/tests/tests/keeper.rs` `a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal` | implemented |
+| DAPI-44 | WHEN a start or resume targets a machine connected directly over its saved connection whose build ranks lower, THE daemon MUST reopen the saved connection through the install path before the agent runs; IF the install fails or leaves the build older, THEN THE start or resume MUST fail with the install's error and THE open session MUST keep serving. | `framework/crates/daemon/src/network/topology.rs` `Topology::runs_older`; `framework/crates/daemon/src/network/wake.rs` `open_route`; `framework/crates/daemon/src/network/saved.rs` `saved_failed`, `Saved::seen` | `framework/tests/tests/machines.rs` `a_start_upgrades_an_older_machine_it_is_already_connected_to`, `a_start_whose_upgrade_fails_says_why_and_the_open_session_still_serves`, `a_start_behind_a_query_s_connection_still_upgrades_the_older_machine` | implemented |
 
 ### Methods
 
@@ -608,7 +634,8 @@ Operations available to `call`. Set `op` to the name and `args` to its arguments
 - The same Rust registry produces the schema, `protocol.ts`, the generated tables here and each hello catalog.
 - Input that fails validation changes nothing.
 - An operation on another machine's agent runs at the holder, after the holder's permission check.
-- A query never installs or upgrades Facade Framework.
+- A query or a temporary connect never installs or upgrades Facade Framework; an agent never runs on an older
+  build that its start or resume meant to upgrade.
 - A request ID answers its first outcome for one hour; terminal input has no replay.
 
 ### Change guide
@@ -631,6 +658,12 @@ Operations available to `call`. Set `op` to the name and `args` to its arguments
   but an MCP actor's list wakes them (DAPI-14, `Query::wakes`).
 - Example values such as the hello catalog are checked against the registry, so an example must be updated with a
   new operation or topic.
+- A temporary connect used to install or upgrade the other machine; since d6e02007d it only wakes it (DAPI-15,
+  DAPI-37).
+- A start onto an older machine that was already connected ran on the old build (fixed in 46bf81a6b), and a failed
+  or raced upgrade still ran there (fixed in 0edc59821); DAPI-44 now fails the start instead.
+- A daemon with no agents could exit while a machine session was open, before a reply over a one-way connection came
+  back (fixed in 0c954b4e7, DAPI-4).
 
 ### Inconsistencies and open questions
 

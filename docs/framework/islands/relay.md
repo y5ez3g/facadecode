@@ -204,7 +204,7 @@ Windows the program is `facade.exe`, started with `CREATE_NO_WINDOW`.
 
 - **Files.** `framework/crates/relay/`; the table in [How it works](#how-it-works) says what each file does. The relay's
   side of the contract is in the [Daemon API](../spec/interfaces/daemon-api.md) (section "The relay"); the daemon's
-  side is the MCP server in [daemon parts](daemon-parts.md#mcp).
+  side is the MCP server in [daemon parts](daemon-modules.md#mcp).
 - **Compatibility.** A CLI keeps running the same `facade-mcp` across upgrades, so the contract may only grow in ways
   an older relay ignores, such as the optional `request_context` capability. Wire changes follow the
   [compatibility review](engineering.md#compatibility-contracts).

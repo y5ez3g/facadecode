@@ -53,7 +53,7 @@ The machine-readable contracts stay with the code: `framework/protocol/protocol.
 | [rules](islands/rules.md), [rules: input](islands/rules-input.md) | What Facade Framework knows of each CLI |
 | [keeper](islands/keeper.md) | The parent of every CLI, holding its terminal |
 | [relay](islands/relay.md) | `facade-mcp`, between a CLI's MCP client and the daemon |
-| [daemon](islands/daemon.md), [daemon: agent](islands/daemon-agent.md), [daemon: parts](islands/daemon-parts.md) | The agents, the store, messages, machines and the protocol server |
+| [daemon](islands/daemon.md), [daemon: agent](islands/daemon-agent.md), [daemon: modules](islands/daemon-modules.md) | The agents, the store, messages, machines and the protocol server |
 | [facade](islands/facade.md) | The `facade` program: Shell commands, Attach, hooks and machine commands |
 
 ### Quality: how it is proven

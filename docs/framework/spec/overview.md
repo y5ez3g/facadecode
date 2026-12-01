@@ -37,10 +37,11 @@ flowchart LR
    Shell and relay select that home by default. Set `FACADE_HOME` to select a different home.
 7. **OVR-7** Newer builds replace older builds. Compare the numeric version first, then the source commit time. Equal
    ranks keep the selected build. Install, upgrade, VS Code and SSH share this order. Over SSH, only
-   `facade machine add`, the foreground `facade machine connect`, a start on a machine and a resume onto it install
-   on a machine or upgrade its older build, over the direct connection; every other operation works with the build
-   the remote machine has. Only the person upgrades the local machine, with the installer, `facade upgrade` or the
-   Facade Extension. When the remote home ranks higher, SSH reports that the local installation needs an upgrade.
+   `facade machine add`, a start on a machine and a resume onto it install on a machine or upgrade its older build,
+   over the direct connection, even when that machine is already connected; every other operation, the foreground
+   `facade machine connect` included, works with the build the remote machine has. Only the person upgrades the
+   local machine, with the installer, `facade upgrade` or the Facade Extension. When the remote home ranks higher,
+   SSH reports that the local installation needs an upgrade.
 8. **OVR-8** Product waits use 30 seconds. This applies to startup, stop, resume, messages and the watchdog. Shell
    defaults to 30 seconds for `facade send --timeout` and lets you choose up to 300 seconds.
 
@@ -104,7 +105,7 @@ The [Framework docs index](../README.md) lists the other spec documents, the int
 | OVR-4 | WHERE YOLO is on, THE daemon MUST bypass the CLI's native work approvals where the CLI supports it AND clear supported startup trust prompts on unattended launches. | `framework/crates/rules/src/command_line/` `YoloRule` | `framework/tests/tests/yolo.rs` `each_launch_reads_yolo_from_the_settings_file_and_keeps_it_for_its_run` | implemented |
 | OVR-5 | WHEN MCP `start_agent`, Shell `start -d` or `resume -d` starts an agent, THE daemon MUST run it unattended; foreground Shell and VS Code starts MUST leave startup trust prompts and updates to the CLI. | `framework/crates/daemon/src/service.rs` `shell_unattended` | none | implemented |
 | OVR-6 | THE Shell and relay MUST select their installation's Facade home by default, and `FACADE_HOME` WHEN set. | `framework/crates/base/src/paths.rs` `facade_home` | none | implemented |
-| OVR-7 | WHEN two builds meet, THE newer by numeric version and then commit time MUST be kept; IF a remote home ranks higher, THEN SSH MUST refuse and report that the local installation needs an upgrade. | `framework/crates/base/src/build.rs` `compare_builds`, `takes_over`; `framework/crates/base/src/platform/ssh.rs` `bootstrap_action` | `framework/tests/tests/machines.rs` `ssh_refuses_a_newer_remote_home_before_serving`, `operations_on_an_older_machine_s_agent_do_not_upgrade_it`, `a_start_through_another_machine_installs_nothing_behind_it`, `a_query_that_names_a_machine_installs_nothing` | implemented |
+| OVR-7 | WHEN two builds meet, THE newer by numeric version and then commit time MUST be kept; IF a remote home ranks higher, THEN SSH MUST refuse and report that the local installation needs an upgrade. | `framework/crates/base/src/build.rs` `compare_builds`, `takes_over`; `framework/crates/base/src/platform/ssh.rs` `bootstrap_action` | `framework/tests/tests/machines.rs` `ssh_refuses_a_newer_remote_home_before_serving`, `operations_on_an_older_machine_s_agent_do_not_upgrade_it`, `a_start_through_another_machine_installs_nothing_behind_it`, `a_query_that_names_a_machine_installs_nothing`, `a_foreground_connection_installs_nothing`, `a_start_upgrades_an_older_machine_it_is_already_connected_to`, `a_start_whose_upgrade_fails_says_why_and_the_open_session_still_serves`, `a_start_behind_a_query_s_connection_still_upgrades_the_older_machine` | implemented |
 | OVR-8 | THE product waits for startup, stop, resume, messages and the watchdog MUST be 30 seconds; Shell `send --timeout` MUST default to 30 and accept 1 to 300 seconds. | `framework/crates/daemon/src/waits.rs` `WAIT_REPORT_DELAY`; `framework/crates/facade/src/cli.rs` | none | implemented |
 
 ### Invariants
@@ -119,15 +120,14 @@ Then update the rule here, the spec document that applies it, and the code and t
 
 ### Pitfalls
 
-- **Naming three installers where the code has four.** The install rule was stated as `machine add`, a start and a
-  resume; the foreground `machine connect` installs too (see the open question below).
+- **An install rule wider than stated.** The foreground `machine connect` installed and upgraded, beyond the three
+  operations OVR-7 names; it now only wakes (`d6e02007d`).
+- **An upgrade a start skipped.** A start onto a machine already connected with an older build ran on that build
+  (`46bf81a6b`), and one whose upgrade failed did too (`0edc59821`); both now upgrade or fail with the install's error.
 
 ### Inconsistencies and open questions
 
-- **OVR-7 and `machine connect`.** The rule recorded with commit `6f5b121e8` names `machine add`, `start --machine`
-  and a resume onto a machine as the only operations that install. `framework/crates/facade/src/machine.rs`
-  `foreground`, behind `machine connect`, bootstraps with `Bootstrap::Serve`, which permits installation, and its help
-  page says it installs or upgrades. Effect: `machine connect` to a machine with an older build upgrades it. Options:
-  name `machine connect` in the rule, or have it bootstrap with `Bootstrap::InstalledServe`.
+- **`machine connect`'s help page** still says it installs or upgrades; see the
+  [architecture's open questions](../islands/architecture.md#inconsistencies-and-open-questions).
 - **OVR-5, OVR-6 and OVR-8 have no test** that checks the rule as a whole; the scenario tests cover parts of them.
   Options: add a scenario per rule, or accept the partial coverage.

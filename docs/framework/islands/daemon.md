@@ -8,7 +8,7 @@ public `run()` entry point.
 
 The daemon is the largest island, so its documentation has three pages: this one for the layer, its store and its
 interfaces; [daemon: agent](daemon-agent.md) for the agent actor and its seven children; and
-[daemon: parts](daemon-parts.md) for messages, runs, records, locations, network, guests, lifecycle, server and MCP.
+[daemon: modules](daemon-modules.md) for messages, runs, records, locations, network, guests, lifecycle, server and MCP.
 
 ```mermaid
 flowchart LR
@@ -56,10 +56,10 @@ flowchart LR
 
 | Who | How | Where it is defined |
 | --- | --- | --- |
-| Shell, VS Code and other API clients | Daemon API v1 on the daemon socket | [Daemon API](../spec/interfaces/daemon-api.md), [server](daemon-parts.md#server) |
-| MCP relays | The `relay:1` hello, then MCP lines | [mcp](daemon-parts.md#mcp), [relay](relay.md) |
-| Peer daemons | Machine sessions over SSH, forwarding along routes | [network](daemon-parts.md#network) |
-| The keeper | Keeper API v1 on the keeper socket, with terminal copies | [runs](daemon-parts.md#runs), [Keeper API](../spec/interfaces/keeper-api.md) |
+| Shell, VS Code and other API clients | Daemon API v1 on the daemon socket | [Daemon API](../spec/interfaces/daemon-api.md), [server](daemon-modules.md#server) |
+| MCP relays | The `relay:1` hello, then MCP lines | [mcp](daemon-modules.md#mcp), [relay](relay.md) |
+| Peer daemons | Machine sessions over SSH, forwarding along routes | [network](daemon-modules.md#network) |
+| The keeper | Keeper API v1 on the keeper socket, with terminal copies | [runs](daemon-modules.md#runs), [Keeper API](../spec/interfaces/keeper-api.md) |
 | The `facade` program | `run()`, `offline_machine_name()` and `unsearched_machines()` | [Interface](#interface) |
 
 #### Depends on
@@ -75,16 +75,16 @@ flowchart LR
 | Child | Owns | Page |
 | --- | --- | --- |
 | `agent` | One actor per agent: terminal, screen, state, glyph, typist, viewers, readiness | [daemon: agent](daemon-agent.md) |
-| `messages` | Message numbers, delivery state, inbox reads and settlement | [daemon: parts](daemon-parts.md#messages) |
+| `messages` | Message numbers, delivery state, inbox reads and settlement | [daemon: modules](daemon-modules.md#messages) |
 | `store` | SQLite schema, migrations, table handles and transactions | [Storage format and migrations](#storage-format-and-migrations) |
-| `runs` | The keeper link, the run registry, run folders, plugins and session following | [daemon: parts](daemon-parts.md#runs) |
-| `records` | Agent numbers, default names and target lookup | [daemon: parts](daemon-parts.md#records) |
-| `windows` | Working locations, start preflight and worktree creation | [daemon: parts](daemon-parts.md#windows-and-locations) |
-| `network` | Machine handshakes, routes, forwarded calls and saved SSH transport | [daemon: parts](daemon-parts.md#network) |
-| `guests` | External MCP connections and Guest records | [daemon: parts](daemon-parts.md#guests) |
-| `lifecycle` | Work counts, idle exit, takeover by a newer build, the daemon log | [daemon: parts](daemon-parts.md#lifecycle) |
-| `server` | The daemon protocol on its socket | [daemon: parts](daemon-parts.md#server) |
-| `mcp` | Facade Framework's MCP tools behind each relay | [daemon: parts](daemon-parts.md#mcp) |
+| `runs` | The keeper link, the run registry, run folders, plugins and session following | [daemon: modules](daemon-modules.md#runs) |
+| `records` | Agent numbers, default names and target lookup | [daemon: modules](daemon-modules.md#records) |
+| `windows` | Working locations, start preflight and worktree creation | [daemon: modules](daemon-modules.md#windows-and-locations) |
+| `network` | Machine handshakes, routes, forwarded calls and saved SSH transport | [daemon: modules](daemon-modules.md#network) |
+| `guests` | External MCP connections and Guest records | [daemon: modules](daemon-modules.md#guests) |
+| `lifecycle` | Work counts, idle exit, takeover by a newer build, the daemon log | [daemon: modules](daemon-modules.md#lifecycle) |
+| `server` | The daemon protocol on its socket | [daemon: modules](daemon-modules.md#server) |
+| `mcp` | Facade Framework's MCP tools behind each relay | [daemon: modules](daemon-modules.md#mcp) |
 
 ### How it works
 
@@ -94,14 +94,14 @@ flowchart LR
 | `lib.rs` | Starts and serves this home, schedules the hourly sweep and owns shared saved-connection, numbering and receipt policy. |
 | `store/` | Owns SQLite schema, migrations, table handles and transactions. The daemon publishes saved connections after the store commits. |
 | `operations.rs` | Starts, stops, resumes, renames and removes runs and records their exits. |
-| `resume.rs` | Finds stopped Agents and saved sessions and routes a chosen resume target. A local listing reads this machine and the supplied folder. A saved candidate carries an eight-character selector if it uniquely matches across the folder's saved sessions, including hidden ones, or the full ID. A session an agent's record holds is that agent's in the listing and in a resume by session selector. A named Shell listing reads managed Agents on the selected machine. The holder reads native names or previews using the recorded session ID and launch choices. |
+| `resume.rs` | Finds stopped Agents and saved sessions and routes a chosen resume target. A local listing reads this machine and the supplied folder. A saved candidate carries an eight-character selector if it uniquely matches across the folder's saved sessions, including hidden ones, or the full ID. A session an agent's record holds is that agent's in the listing and in a resume by session selector. A named Shell listing reads managed Agents on the selected machine. The holder reads native names or previews using the recorded session ID and launch choices. A resume finds a saved session even when its CLI's program does not start on this machine, so its start says why; the listing offers only sessions whose program starts. A resume from another machine, or one with no environment of its own, takes this machine's login environment and says so to the start, as a start does. |
 | `delivery.rs`, `command_replies.rs` | Deliver typed input, messages, initial prompts and results. A send keeps its typed target and reply reference through routing and replays receipts by request ID. The daemon serving a command-line request owns its in-memory reply waiter. |
 | `presence.rs` | Recovers Guests, retires their inboxes, validates an editor's terminal colors and maps those of a launch. |
 | `topics.rs`, `remote_agents.rs` | Maintain subscriptions, terminal viewers and each reachable peer's roster contribution. |
 | `machine_service.rs`, `network_operations.rs` | Authorize and register machine streams, track routes and resolve requests to stable targets. |
 | `relays.rs`, `service.rs` | Establish relay actors and serve both local and forwarded operations. `service.rs` takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
 | `recovery.rs` | Reconnects to keeper-held runs, restores screens and recovers pending deliveries. |
-| `command_line.rs` | Resolves launch environment, settings and program. `cli.list` uses the same resolver as start. A start whose environment came from the login shell looks for its program with Rules' `resolve_program_from_login_shell` and Base's `system::login_path_hint`. |
+| `command_line.rs` | Resolves launch environment, settings and program. `cli.list` uses the same resolver as start. A start whose environment came from the login shell looks for its program with Rules' `resolve_program_from_login_shell` and Base's `system::login_path_hint`. A resume entry (`resume_entry`) does the same where its environment came from the login shell. |
 | `waits.rs` | Reports a managed run's trouble to its live agent creator, including across machines. |
 
 The daemon holds the service lock while it recovers. It reconnects to the keeper, opens and migrates
@@ -144,6 +144,7 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   that keeper, with their stable references and labels.
 - A machine hello or a foreground `machine.connect` transfers its flushed connection to the network
   session. Authentication, probe, installation when needed and serve use that same SSH session.
+  Shell installs only for an Add; a temporary Connect serves the build the other machine has.
   A saved connect verifies any explicit or inferred expected machine ID during the handshake.
   An ordinary v1 Terminal save can update settings for the ID learned on that authenticated
   session. The daemon commits the saved arguments, destination, remote home and machine name
@@ -177,7 +178,9 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   wake, in one place. A query that names a machine, `list --machine` or `resume --machine`, wakes it the
   same way. `ensure_machine_route` only wakes a machine with the build it has, for queries, operations
   on its agents and machine rename alike; only a start on a machine and a resume onto it take
-  `ensure_route_to_run`, which installs or upgrades over the direct connection. An omitted resume
+  `ensure_route_to_run`, which installs or upgrades over the direct connection, even where the
+  machine is already connected with an older build. A start whose deadline has passed only reads
+  its receipt there and only wakes the machine (`forward_start_receipt`). An omitted resume
   scope selects the local machine. Remote stops in those scopes use exact references on live routes. The
   machine table, local scopes and local removal send no SSH.
 - The source establishes the caller. The running machine checks the caller's creation-tree root,
@@ -213,9 +216,9 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   keeper link's copy, before it asks the keeper to stop. Batch stop uses that same path and reports
   each selected Agent's outcome. Scope stops report connected Guests as skipped.
 - The service opens after recovery has listed the readable agents. Thirty consecutive idle seconds
-  allow it to exit. A running Agent, a connected Guest, an ordinary client or current work keeps
-  it active. Foreground SSH, in-flight calls, live terminal watches and machine table sync count
-  as machine work.
+  allow it to exit. A running Agent, a connected Guest, an ordinary client, an open machine session
+  or current work keeps it active. Foreground SSH, in-flight calls, live terminal watches and
+  machine table sync count as machine work.
 
 ### Storage format and migrations
 

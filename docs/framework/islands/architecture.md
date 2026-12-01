@@ -33,7 +33,7 @@ requests over SSH when the target agent runs on another machine.
 | Command | `facade <command>` | One command. It connects to the daemon and starts services when the command permits | Blocking client. A cold start adds a process reaper. Attach and the foreground SSH bridge add workers for terminal I/O and forwarding. [Startup](../../../framework/crates/facade/src/daemon_client.rs) (`reach_daemon`) · [Attach](../../../framework/crates/facade/src/attach.rs) (`attach`) · [SSH client bridge](../../../framework/crates/facade/src/machine.rs) (`foreground`) |
 | Hook | `facade hook …`, run by a CLI | One hook call. It uses the run's files and exits 0 | The command and a worker for the [bounded stdin read](../../../framework/crates/facade/src/hooks.rs) (`read_json`) |
 | Keeper | `facade keeper` | While it holds a CLI or a daemon runs | One, around one `poll`, or on Windows one I/O completion port: no tokio, no locks |
-| Daemon | `facade daemon` | Until 30 seconds pass with no running agent, local client or unfinished work | A tokio runtime (below) |
+| Daemon | `facade daemon` | Until 30 seconds pass with no running agent, local client, open machine session or unfinished work | A tokio runtime (below) |
 | Relay | `facade-mcp`, run by a CLI or an MCP client | As long as its MCP client runs | One, around one `poll`; on Windows the loop around an I/O completion port, and one thread that reads standard input |
 | Editor | VS Code workspace extension host | A workspace's connection and its terminal views | The host's Node event loop and asynchronous daemon connection. [Editor entry and Attach](../../extension/engineering/architecture.md#61-one-local-facade-framework-connection-per-extension-host) |
 | Remote Shell | `facade machine serve`, run by SSH | The peer stream to the remote daemon | Blocking relay with a worker for the other direction. [Remote stdio bridge](../../../framework/crates/facade/src/machine.rs) (`serve_stdio`) |
@@ -89,11 +89,17 @@ The [daemon takeover](../spec/interfaces/daemon-api.md) and
 formal API support window for each endpoint.
 
 **A machine connects on demand.** A reachable list, a scoped stop or a lookup by bare agent name or number can
-probe saved SSH routes without waking a sleeping daemon. Only `machine add`, the foreground `machine connect`,
-starting an agent on a machine and resuming a session onto it install Facade Framework there where it is missing or
-upgrade it where it is older, and only over the direct connection (`framework/crates/base/src/platform/ssh.rs` `bootstrap_action`;
-`framework/crates/daemon/src/network/wake.rs` `RouteAttempt::passing_through`). Every other operation, queries, operations on a running agent and `machine
-rename` included, only wakes a machine with the build it has, and a machine in between only wakes the next one.
+probe saved SSH routes without waking a sleeping daemon. Only `machine add`, starting an agent on a machine and
+resuming a session onto it install Facade Framework there where it is missing or upgrade it where it is older, and
+only over the direct connection (`framework/crates/base/src/platform/ssh.rs` `bootstrap_action`;
+`framework/crates/daemon/src/network/wake.rs` `RouteAttempt::passing_through`). A start or resume upgrades such a
+machine even when it is already connected with an older build (`framework/crates/daemon/src/network/topology.rs`
+`Topology::runs_older`): the installer takes over that machine's services, so its agents keep running. If the upgrade
+fails, the start or resume fails with the install's error, while the open session keeps serving queries, sends and
+Attach, and a later start tries again (`framework/crates/daemon/src/network/saved.rs` `Saved::seen`). Every other
+operation, queries, operations on a running agent, `machine rename` and the foreground `machine connect` included,
+only wakes a machine with the build it has: an older build answers as it is, and a home without Facade Framework
+fails and names `machine add`. A machine in between only wakes the next one.
 A remote home whose build ranks above the local one is refused whatever the operation: SSH reports that the local
 installation needs an upgrade (`BootstrapAction::UpgradeLocal` in the same `ssh.rs`).
 In-flight calls, foreground connects and remote Attach watches keep their routes active, including on forwarding hops.
@@ -104,7 +110,10 @@ Notices, start results and command-line replies open their route first, as a sen
 Without a usable route they fail once and are logged; nothing keeps or resends them.
 An idle saved session closes after 10 minutes (`IDLE_DELAY` in `framework/crates/daemon/src/network/activity.rs`),
 so within that time a reply from the other machine comes back even over a one-way connection; after that it needs
-`machine add --bidirectional` or `machine connect`. The machine table keeps the saved settings for the next request.
+`machine add --bidirectional` or `machine connect`. An open session counts as work for the daemons on both ends, so
+neither exits before it closes, even with no agents; their 30 idle seconds start when it closes
+(`framework/crates/daemon/src/network/session.rs` `Peer::open`, work `MachineSession`). The machine table keeps the
+saved settings for the next request.
 
 ### The daemon's threads
 
@@ -392,7 +401,7 @@ requires `--ignored` and a separately built higher executable in `FACADE_TEST_AP
 | Start | Shell, VS Code or MCP invokes `agent.start`. The daemon resolves the machine scope. Keeper starts the CLI and holds its native terminal. The daemon commits the launch and any first prompt together, creates the actor and establishes any prompt hold, publishes the run, then starts prompt delivery. A foreground Shell start attaches to the exact target in the reply. [Shell call](../../../framework/crates/facade/src/commands.rs) (`start`) · [VS Code call](../../../extension/src/host/framework/agents.ts) (`FrameworkAgents::start`) · [Daemon dispatch](../../../framework/crates/daemon/src/service.rs) (`Daemon::dispatch_api_call`) · [Commit](../../../framework/crates/daemon/src/operations.rs) (`Daemon::start_in`) · [Actor and publication](../../../framework/crates/daemon/src/operations.rs) (`Daemon::start_in`) | [First prompt and one result](../../../framework/tests/tests/prompts.rs) (`start_agent_s_prompt_goes_first_without_a_success_notice`) · [Repeat start](../../../framework/tests/tests/reliability.rs) (`a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart`) |
 | Typed send and receipt | Typed `agent.send` goes to daemon delivery. Store keeps send routes, request receipts and inbox rows. Messages persists paste start before terminal bytes, under the same lock as withdrawal. A same-connection cancel can withdraw an unstarted paste. Its acknowledgment is separate from the send outcome. A forwarded cancel can leave the outcome unknown. Retry with the original `request_id`, arguments and destination within the documented hour. [Delivery](../../../framework/crates/daemon/src/delivery.rs) (`Daemon::route_send`) · [Paste admission](../../../framework/crates/daemon/src/messages/handle.rs) (`DeliveryHandle::begin_paste`) · [Forwarded cancel](../../../framework/crates/daemon/src/delivery.rs) (`Daemon::route_send`) · [Message contract](../spec/interfaces/daemon-api.md) | [Cancel at paste start](../../../framework/tests/tests/reliability.rs) (`a_cancelled_send_whose_paste_has_not_begun_is_withdrawn_and_kept_nowhere`) · [Committed paste](../../../framework/tests/tests/reliability.rs) (`a_cancelled_send_whose_paste_began_goes_on`) · [Relay cancellation](../../../framework/tests/tests/mcp.rs) (`a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered`) |
 | Attach, watch, resize and release | Shell or VS Code opens a v1 Attach watch. The agent actor uses the row and column minima of live viewer capacities. Resize checks ownership on the same connection. Forwarded resize also checks the holder's daemon boot ID. Unwatch or disconnect releases the watch and its capacity. [Shell Attach](../../../framework/crates/facade/src/attach.rs) (`attach`) · [Editor resize](../../../extension/src/host/framework/connection.ts) (`Link::startWatch`) · [Watch ownership](../../../framework/crates/daemon/src/server/connection.rs) (`Connection::resize_viewer`) · [Forwarded resize](../../../framework/crates/daemon/src/topics.rs) (`Daemon::resize_active_viewer`) · [Viewers](../../../framework/crates/daemon/src/agent/viewers.rs) (`Viewers::update_capacity`) | [Shared grid and owned resize](../../../framework/tests/tests/attach.rs) (`attach_views_share_the_smallest_grid_and_resize_only_owned_watches`) |
-| Machine SSH and wake | Shell Add opens an authenticated session. The daemon verifies the peer and commits a saved route before publication. Daemon network owns saved-route wake and idle release. Passive probes reach awake peers. Only Add, the foreground Connect, a start on a machine and a resume onto it install Facade Framework where it is missing or upgrade it where it is older, and only over the direct connection; a newer remote build is refused. Every other operation only wakes a machine with the build it has: queries, operations on an agent already running there and machine rename. A machine in between only wakes the next one, whatever wake it is asked for, and a machine without Facade Framework is named with what installs it. A remote Attach keeps its saved route active while its watch is open. If SSH closes during the connect handshake, the local Shell bridge half-closes the Unix socket's write side and keeps the Windows pipe reader open for the result. [Shell Add](../../../framework/crates/facade/src/machine.rs) (`add`) · [Saved route](../../../framework/crates/daemon/src/machine_service.rs) (`Daemon::serve_machine_stream`) · [Wake and probe](../../../framework/crates/daemon/src/network/wake.rs) (`Network::ensure_route`) · [Native pipes](../../../framework/crates/base/src/platform/ssh.rs) (`ssh_pipe`) · [Local bridge](../../../framework/crates/facade/src/machine.rs) (`relay_machine`) | [Passive probe](../../../framework/tests/tests/machines.rs) (`cold_roster_and_local_lists_never_use_a_saved_ssh_route`) · [Saved watch lifetime](../../../framework/tests/tests/machines.rs) (`a_saved_watch_keeps_ssh_open_until_detach_and_idle_dials_nothing`) |
+| Machine SSH and wake | Shell Add opens an authenticated session. The daemon verifies the peer and commits a saved route before publication. Daemon network owns saved-route wake and idle release. Passive probes reach awake peers. Only Add, a start on a machine and a resume onto it install Facade Framework where it is missing or upgrade it where it is older, and only over the direct connection, even when the machine is already connected with an older build; a newer remote build is refused. Every other operation only wakes a machine with the build it has: queries, operations on an agent already running there, machine rename and a foreground connect. A machine in between only wakes the next one, whatever wake it is asked for, and a machine without Facade Framework is named with what installs it. A remote Attach keeps its saved route active while its watch is open. If SSH closes during the connect handshake, the local Shell bridge half-closes the Unix socket's write side and keeps the Windows pipe reader open for the result. [Shell Add](../../../framework/crates/facade/src/machine.rs) (`add`) · [Saved route](../../../framework/crates/daemon/src/machine_service.rs) (`Daemon::serve_machine_stream`) · [Wake and probe](../../../framework/crates/daemon/src/network/wake.rs) (`Network::ensure_route`) · [Native pipes](../../../framework/crates/base/src/platform/ssh.rs) (`ssh_pipe`) · [Local bridge](../../../framework/crates/facade/src/machine.rs) (`relay_machine`) | [Passive probe](../../../framework/tests/tests/machines.rs) (`cold_roster_and_local_lists_never_use_a_saved_ssh_route`) · [Saved watch lifetime](../../../framework/tests/tests/machines.rs) (`a_saved_watch_keeps_ssh_open_until_detach_and_idle_dials_nothing`) |
 | Daemon takeover and Keeper replacement | A common daemon API is required before install and drain. With live managed CLIs, the newer build must also support the confirmed Keeper API. A replacement daemon obtains its own terminal copy from Keeper. A replacement Keeper adopts a copy retained by the daemon. Shared admission allows a terminal only on an `agent.sync` request. The authenticated link transfers a Unix PTY descriptor or duplicates native handles into the Windows receiver. [Takeover](../../../framework/crates/daemon/src/lifecycle/takeover.rs) (`Lifecycle::take_over`) · [Daemon recovery](../../../framework/crates/daemon/src/runs/keeper_link/mod.rs) (`KeeperLink::take_back`) · [Keeper admission](../../../framework/crates/keeper/src/runtime.rs) (`admit`) · [Native transfer](../spec/interfaces/keeper-api.md) | [Protocol refusal](../../../framework/tests/tests/upgrade.rs) (`v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing`) · [Live Attach takeover](../../../framework/tests/tests/upgrade.rs) (`an_attached_terminal_reconnects_through_a_takeover_and_its_keys_arrive_once`) · [Keeper replacement](../../../framework/tests/tests/keeper.rs) (`a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal`) · [Native custody](../../../framework/tests/tests/keeper.rs) (`keeper_v1_handshake_and_native_terminal_ownership`) |
 
 ### Invariants
@@ -400,8 +409,8 @@ requires `--ignored` and a separately built higher executable in `FACADE_TEST_AP
 - A home has at most one keeper and one daemon (ARCH-17).
 - Every piece of data and every file in the home has one owner island (ARCH-3).
 - Committed before published, logged before applied: ARCH-9 to ARCH-16.
-- Only the direct connection installs or upgrades a machine, and only for `machine add`, `machine connect`, a start
-  there or a resume onto it; a newer remote is refused.
+- Only the direct connection installs or upgrades a machine, and only for `machine add`, a start there or a resume
+  onto it; a newer remote is refused.
 
 ### Change guide
 
@@ -422,16 +431,19 @@ requires `--ignored` and a separately built higher executable in `FACADE_TEST_AP
   one could be installed or upgraded on that hop; `RouteAttempt::passing_through` now keeps installation to the direct
   connection (`6f5b121e8`).
 - **Sessions that closed too soon.** Saved SSH sessions closed after 30 idle seconds, so a late reply over a one-way
-  connection was lost; they now stay for 10 minutes (`228273a5a`).
+  connection was lost; they now stay for 10 minutes (`228273a5a`), and an open session keeps the daemons on both ends
+  running until it closes (`0c954b4e7`).
+- **A start that ran on an older build.** A start or resume onto a machine already connected with an older build ran
+  on that build (`46bf81a6b`); later, one waiting behind a query's connection, or whose upgrade failed, still could.
+  Both now upgrade or fail with the install's error (`0edc59821`).
 
 ### Inconsistencies and open questions
 
-- **`machine connect` also installs.** The rule in commit `6f5b121e8` names three operations that install on another
-  machine: `machine add`, `start --machine` and a resume onto a machine. The foreground `machine connect` also
-  installs or upgrades there: `framework/crates/facade/src/machine.rs` `foreground` bootstraps with `Bootstrap::Serve`,
-  which permits installation, and its help page says so. Effect: a person who runs `machine connect` to a machine with
-  an older build upgrades it. Options: keep it and name it in the rule, or have `foreground` bootstrap with
-  `Bootstrap::InstalledServe`.
+- **`machine connect`'s help page.** `framework/crates/facade/src/machine.rs` `foreground` bootstraps a
+  `machine connect` with `Bootstrap::Connect`, which only wakes the other machine, but the help page for
+  `machine connect` in `framework/crates/facade/src/help.rs` still says it installs or upgrades Facade Framework on the
+  remote machine if needed. Effect: the help promises an install that does not happen; the refusal then names
+  `machine add`. Options: change the help text to say Connect only wakes.
 - **Rules without an automated check.** ARCH-1 to ARCH-8 are checked by review with the commands in
   [engineering](engineering.md#islands); no test or CI job runs them. Options: run those commands in CI, or keep them
   as review checks.

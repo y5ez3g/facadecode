@@ -1,4 +1,4 @@
-# Daemon: parts
+# Daemon: modules
 
 ## Guide
 
@@ -262,10 +262,13 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   let go of the previous run, beside the person's content and unless the file already holds it,
   the file's format coming from Rules (`ProjectEntry`). Runs are counted by the folder's real path,
   so two spellings of one folder share one entry. An entry that cannot be added then leaves the
-  run without Facade's tools, as its launch notes say. After the last run there that uses it, a
-  file unchanged since Facade wrote it gets back the bytes it had before; a changed one loses only
-  Facade's entry, and an entry someone changed stays. Only a file or folder that did not exist
-  before Facade's first write goes. A run still running when a daemon recovers keeps its entry
+  run without Facade's tools, as its launch notes say. Each insertion takes the file's bytes just
+  before it as what the file gets back, so after the last run there that uses it, a file unchanged
+  since Facade's latest write gets back what it held just before that write, including what a person
+  saved without the entry while a run used it; a changed one loses only Facade's entry, and an entry
+  someone changed stays. Only a file that did not exist just before Facade's latest write goes, and
+  its folder where one of Facade's writes made it. A file that cannot be read at release is logged
+  with its path; a missing one needs nothing. A run still running when a daemon recovers keeps its entry
   until it ends, but what the file held before is then unknown, so only Facade's entry comes out.
   An entry whose last run ended while no daemon ran stays until a later run in that folder ends;
   it holds no identity, and its launcher starts no relay without a run's credential. A workspace
@@ -283,6 +286,8 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   after it, and nothing while the run is idle. It is read when they change, when it names a session
   its CLI has not saved yet, and once more after the run ends; a session that failed to commit is
   sent again a second later.
+  The reason a run has no tools goes into its launch notes and the daemon log on one line, with the
+  run's credential taken out.
 - **Never does:** touch the registry or the keeper; commit a session itself.
 - **Interface** (runs only): `Preparation::new(folders, Arc<Held>, events)`,
   `prepare(RunRequest, managed_instructions: String) -> Result<PreparedRun, ErrorBody>`,
@@ -330,7 +335,17 @@ the local machine and observes the table from each authenticated session. At sta
 saved connections and remembered routes. An operation dials on demand and concurrent requests for
 the same saved connection share its attempt slot. A passive probe uses `--no-start` at each hop.
 A start or resume can start a remote service along a saved route and install or upgrade the
-machine it runs on when that machine is the first hop. Every other wake starts the installed build
+machine it runs on when that machine is the first hop. Where that machine is already connected
+over its saved connection but runs a build that ranks lower (`Topology::runs_older`), the start or
+resume reopens the saved connection through the install path: the installer takes over the
+machine's services, so its agents keep running, and the old session closes as its daemon hands
+over. Calls it admitted finish first; an Attach on it ends and can reattach; a request that arrives
+while it hands over is refused before admission. If the upgrade fails, or leaves a build that still
+ranks lower, the start or resume fails with the install's error, while the open session keeps
+serving queries, sends and Attach; a later start tries again. A start or resume waiting behind a
+weaker attempt under way (a query's or a passive probe's), or answered by a connection the other
+side opened, is not served by the older build: `Saved::seen` keeps it waiting, and the
+install-capable attempt starts (`framework/crates/daemon/src/network/saved.rs`). Every other wake starts the installed build
 without installing; a missing or newer installation fails with the reason, a missing one as
 `not_found` with `unreached` set to `not_installed`. A machine on the way only wakes the next one,
 whatever wake the forwarded request asks for: `RouteAttempt::passing_through` keeps installation to
@@ -351,8 +366,10 @@ Explicit temporary SSH connect keeps work on both daemons. Calls and live termin
 participating session, including the forwarding hops. Machine table sync over an open session
 counts as work on each end. The sender holds the session while queuing the sync, and the receiver
 holds it while processing the table. At each end, the session restarts its 10-minute idle timer
-and the daemon its own 30-second one when their last work ends, so a reply over a one-way
-connection can still come back for 10 minutes. SSH keepalives, roster sync and local `daemon.ping`
+when its last work ends. The open session itself counts as its daemon's work on both ends, the one
+that dialed and the one serving it, so a daemon with no agents stays while the session is open and a
+reply over a one-way connection can still come back for 10 minutes. The daemon's own 30-second
+idle timer starts when the session closes. SSH keepalives, roster sync and local `daemon.ping`
 let the timers keep running.
 
 On a foreground SSH reconnect, publish the newly authenticated route immediately. Remove older
@@ -389,7 +406,8 @@ lines to the person's clients. Base owns the shared `framework/clean-end` note.
   A relay verified by a private run credential stops counting as activity when that run ends.
   The daemon still waits for its connection to close before it exits. This lets the idle interval
   run while Oh My Pi's shared MCP host closes an ended session's relay.
-  A long-lived machine watch or foreground connection counts while active. Takeover settlement
+  An open machine session counts until it closes, on both ends
+  (`framework/crates/daemon/src/network/session.rs` `Peer::open`, work `MachineSession`). Takeover settlement
   waits for the existing calls and run changes it can complete.
 - `take_over(UpgradeArgs, activity)` checks and stages the build. It freezes MCP effects and waits
   for the relay connections to confirm `closing` and settle earlier cancellations. Each `closing`
@@ -476,7 +494,8 @@ trait and writes responses and watch changes back, without knowing what any oper
     check its existing receipt and settle the withdrawal while an earlier send still owns the turn.
   - The original relay arrival bounds new effects. A start or send can still answer an existing
     receipt. A forwarded start with a request ID and zero `time_left_ms` checks that ID's receipt
-    at the destination, within a separate transport budget. An older peer may reject the expired
+    at the destination, within a separate transport budget, and only wakes that machine
+    (`forward_start_receipt`). An older peer may reject the expired
     forward, in which case the original start's outcome remains unknown. An inbox uses its granted
     reply room after reselecting the page and checks its deadline just before marking it read. A
     terminal call checks its deadline before the typist queues its first bytes.

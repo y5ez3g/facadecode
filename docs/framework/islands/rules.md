@@ -102,7 +102,12 @@ command line together. The children never use each other. They may use the layer
   including the short forms its CLI accepts.
   Cursor's `-H` and `-e` take the rest of their short-option run as the header or endpoint value.
 - `config_dirs.rs`: the folders where CLIs keep their own configuration, for the children that
-  read it there: Copilot's, where sessions finds its history and wiring its `settings.json`.
+  read it there: Copilot's, Qoder's, Kiro's and Devin's, where sessions finds their history and
+  wiring their settings, and the user configuration folder (`config_home`). A resume of Kiro has
+  the profile Kiro saved with the session, which compose reads through sessions
+  (`saved_profile`) and gives to wiring, so that wiring never reads a CLI's history. Compose reads
+  it only when wiring asks for it: a resume with the person's own `--agent`, `--profile` or
+  `--mode` reads no session history.
 - `formats.rs`: the CLIs' own text formats in one place: JSON with comments, shell words, TOML
   strings and inline values, the folder as Codex keys a project (`toml_folder`), and merging
   Facade Framework's settings into the person's. Facade Framework writes POSIX
@@ -194,6 +199,14 @@ read every rule file, so a release never carries one that fails its checks.
   console input records, the wait before submission for each UTF-16 code unit typed, whether
   characters above U+FFFF go as key-down records and the key a line break goes as.
 - The input, state, sessions and wiring functions listed under each child below.
+- `AGY_PLUGIN_ROOT`, the workspace root in a run's folder that holds its Antigravity plugin, which
+  preparation retires with the run and recovery checks to tell a run that used a plugin Facade
+  Framework 0.0.1 placed.
+- `managed_cli_for_project_guest(guest_cli)` and `project_guest_reply(cli, cwd, home)`: the managed
+  CLI whose project relay can join as a Guest beside its run (Oh My Pi), and the diagnostic the
+  relays log for such a Guest.
+- `restore_config_environment(env)`: puts back the configuration folder a Devin run replaced, in
+  the environment a child launch from that run uses. Shell uses it too.
 - `session_meta_keys`: the keys in which CLI tool calls name their sessions.
 - `managed_instructions_from_hook(cli)` identifies the rules whose managed runs get their
   instructions from a hook or extension.
@@ -428,8 +441,13 @@ session. It also defines the formats of Facade Framework's hooks.
     Framework writes nothing in the workspace. Where the workspace has a `facade` plugin, such as one
     Facade Framework 0.0.1 placed or the Facade Extension's, the run's plugin is `facaderun`, with the
     `facaderun_facade` server and the run's `facade_facade` permission rules applied to it, and that
-    root also holds a discovery manifest that excludes the workspace's. A process that loads the plugin
-    and inherits another run's credential can attach to that run.
+    root also holds a discovery manifest that excludes the workspace's.
+  - Two server entries hold no run's identity: Antigravity's plugin, which each run loads from its
+    own private folder, and Devin's project entry on Windows, which the runs in a folder share.
+    Their launcher takes the run's credential from `FACADE_RUN_TOKEN` in the CLI's environment. A
+    process that inherits that variable and starts the entry, as a CLI started from the run's own
+    shell would, attaches to that run; Facade Framework takes the variable out of the environment it
+    uses to start another agent.
   - Settings of the person's that Facade Framework cannot read stay as they are, for the CLI to report; Facade Framework then adds nothing
     to them, and the run reports no session that way.
   - The daemon writes managed settings into the run's folder and retires the private Antigravity
@@ -529,9 +547,10 @@ A native profile selected at launch, in the workspace or user settings, or in a 
 keeps its own configuration and tools.
 
 `mod.rs` selects the wiring for each CLI. `servers` and `run_tools` build the run's server entry
-and tool configuration; `servers` also builds the Windows launcher of a server entry that the runs
-in a folder share, which takes the run's credential from `FACADE_RUN_TOKEN` in the CLI's
-environment, for Antigravity's plugin and Devin's project entry. `conflicts` checks for the
+and tool configuration; `servers` also builds the Windows launcher of a server entry that holds no
+run's identity, which takes the run's credential from `FACADE_RUN_TOKEN` in the CLI's environment:
+Antigravity's plugin, which each run loads from its own private folder, and Devin's project entry,
+which the runs in a folder share. `conflicts` checks for the
 person's own `facade` server. `settings` merges the person's Antigravity `--settings` and Muse
 Code `-c hooks=` with the run's settings. `session_report` builds session-reporting hooks,
 `plugin` builds the Antigravity run's plugin, `devin` Devin's private configuration and, on

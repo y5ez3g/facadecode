@@ -78,9 +78,11 @@ reach Facade Framework. A command then connects to the daemon of its Facade home
     (default 30). A reply wait that expires exits 1.
 18. **SHELL-18** `status` prints four parts: state, local home, Guest MCP launcher, and the CLIs each machine can
     start. `status AGENT` shows one agent's state, folder, session and launch details.
-19. **SHELL-19** `machine add [--home PATH] [--bidirectional] SSH_ARGS...` connects and saves a machine;
-    `machine connect [--home PATH] SSH_ARGS...` connects while the command runs. `--home` is the other machine's
-    Facade home and must be an absolute path.
+19. **SHELL-19** `machine add [--home PATH] [--bidirectional] SSH_ARGS...` connects and saves a machine, installing
+    or upgrading Facade Framework there when needed; `machine connect [--home PATH] SSH_ARGS...` connects while the
+    command runs and installs nothing: an older build connects as it is, and a home without Facade Framework fails
+    with the `machine add` command that installs it. `--home` is the other machine's Facade home and must be an
+    absolute path.
 20. **SHELL-20** `machine rename MACHINE NAME` takes a name of lowercase letters, digits and hyphens. `machine
     remove [--bidirectional] MACHINE` and `machine list` complete the machine commands.
 21. **SHELL-21** `upgrade [--version X.Y.Z]` takes three decimal numbers. It checks the stable release before it
@@ -93,18 +95,18 @@ reach Facade Framework. A command then connects to the daemon of its Facade home
 
 | Command | Usage | Notes |
 | --- | --- | --- |
-| `start` | `facade start [OPTIONS] <CLI> [CLI_ARGS]...` | `-n/--name`, `--machine`, `--workdir`, `--worktree`, `-d/--detach` |
+| `start` | `facade start [OPTIONS] <CLI> [CLI_ARGS]...` | `-n/--name`, `--machine`, `--workdir`, `--worktree`, `-d/--detach`; `--machine` installs or upgrades Facade Framework there when needed (DAPI-15, DAPI-44) |
 | `list` | `facade list [--local \| --machine <MACHINE>]` | Running managed agents and connected Guests, newest first |
 | `stop` | `facade stop <AGENT>...`, `--local`, `--machine <MACHINE>`, `--all` | Records, screens and inboxes are kept; agents it started keep running |
-| `resume` | `facade resume [--local \| --machine <MACHINE>]`; `facade resume [-d] <REFERENCE>` | Lists, or resumes one |
+| `resume` | `facade resume [--local \| --machine <MACHINE>]`; `facade resume [-d] <REFERENCE>` | Lists, or resumes one; resuming onto another machine installs or upgrades Facade Framework there when needed |
 | `rename` | `facade rename <AGENT> <NAME>` | Running or ended agent, or connected Guest; the reference stays |
 | `attach` | `facade attach <AGENT>` | Running managed agent; Ctrl+] detaches |
 | `send` | `facade send [-w \| -r] [-t <SECONDS>] <RECIPIENT> <TEXT>` | `-w/--wait-delivery`, `-r/--wait-reply`, `-t/--timeout` |
 | `screen` | `facade screen [-n <N>] <AGENT>` | `-n/--lines` |
 | `type` | `facade type <AGENT> (<TEXT> \| -k <KEY>)...` | `-k/--key`; keys are listed in `facade type --help` |
 | `status` | `facade status [AGENT]` | Starts the local Facade Framework when it sleeps |
-| `machine add` | `facade machine add [--home <PATH>] [--bidirectional] <SSH_ARGS>...` | Saves the verified SSH arguments |
-| `machine connect` | `facade machine connect [--home <PATH>] <SSH_ARGS>...` | Two-way connection while it runs |
+| `machine add` | `facade machine add [--home <PATH>] [--bidirectional] <SSH_ARGS>...` | Saves the verified SSH arguments; installs or upgrades Facade Framework there |
+| `machine connect` | `facade machine connect [--home <PATH>] <SSH_ARGS>...` | Two-way connection while it runs; installs nothing |
 | `machine list` | `facade machine list` | No SSH |
 | `machine remove` | `facade machine remove [--bidirectional] <MACHINE>` | Offline by default |
 | `machine rename` | `facade machine rename <MACHINE> <NAME>` | Lowercase letters, digits, hyphens |
@@ -136,6 +138,9 @@ The list wakes each machine it can reach and names those it could not. It has `E
 run ended, however it ended, and `Saved` rows for sessions in the CLIs' own history in the current folder. Copy the `REFERENCE` column to `facade resume <REFERENCE>` in the same folder. A
 `Saved` row's reference is the first eight characters of the session ID when they match no other session the
 command searches there, and the full ID otherwise. Resume waits up to 30 seconds for the previous run to let go.
+A resume whose CLI program is missing on that machine fails with, for example, `Could not resume Ada (a1@devbox).
+no-such-cli was not found on PATH. Facade reads PATH from …`, naming the file the login shell reads where PATH came
+from it (DAPI-22).
 
 #### send
 
@@ -151,6 +156,13 @@ Ctrl+A to Ctrl+Z, or one character. Quote text that contains spaces.
 
 Ctrl+] detaches and leaves the agent running. Without a console the command explains how to read the screen
 instead.
+
+#### machine connect
+
+The connection lasts while the command runs (Ctrl+C disconnects) and keeps the daemons at both ends running. It
+uses the build the other machine has; a newer one is refused. Where that home has no Facade Framework, it fails
+with: `Facade Framework is not installed on staging, and nothing was installed: 'facade machine connect' only wakes
+it. Install it with 'facade machine add --home /srv/facade staging'.` (DAPI-37)
 
 ### Exit codes
 
@@ -221,7 +233,7 @@ instead.
 | SHELL-16 | WHEN `type` gets text and keys, THE Shell MUST send them in the given order as one input; IF text is empty or holds a control character, a key is unknown or more than 100 keys are given, or the input exceeds 1 MiB, THEN THE Shell MUST exit 2. | `framework/crates/facade/src/cli.rs` `TypeOperands::validate`, `validate_type_text`, `validate_type_keys` | `framework/tests/tests/input.rs` `type_pastes_text_and_presses_keys`, `shell_type_writes_exact_paste_and_enter_bytes_to_its_target`, `public_keys_have_a_limit_and_api_v1_keeps_its_existing_keys` | implemented |
 | SHELL-17 | IF `send` combines `-w` and `-r`, has a timeout outside 1–300 or a text over 8,000 characters or 540 lines, THEN THE Shell MUST exit 2; WHEN a reply wait expires, THE Shell MUST report the outcome and exit 1. | `framework/crates/facade/src/cli.rs` `SendOperands::validate`, `send_timeout`, `validate_message` | `framework/tests/tests/messages.rs` `shell_send_saves_behind_a_draft_and_waits_for_delivery_when_requested`; `framework/crates/facade/src/tests/errors.rs` `a_reply_timeout_names_the_message_by_its_machine` | implemented |
 | SHELL-18 | WHEN `status` runs without an agent, THE Shell MUST start the local Facade Framework if it sleeps and print the state, home, Guest MCP launcher and each machine's CLIs. | `framework/crates/facade/src/commands.rs`; `framework/crates/daemon/src/service.rs` `status_request` | `framework/crates/facade/src/tests/output.rs` `status_shows_settings_services_and_each_machine_s_clis`; `framework/tests/tests/cli.rs` `status_on_an_empty_home_starts_the_service` | implemented |
-| SHELL-19 | IF `--home` of `machine add` or `machine connect` is not absolute, THEN THE Shell MUST refuse it before running SSH. | `framework/crates/facade/src/cli.rs` `remote_home` | `framework/tests/tests/cli.rs` `misplaced_machine_add_options_never_reach_ssh` | implemented |
+| SHELL-19 | IF `--home` of `machine add` or `machine connect` is not absolute, THEN THE Shell MUST refuse it before running SSH; WHEN `machine connect` finds no Facade Framework in that home, THE Shell MUST install nothing and fail naming the `machine add` command. | `framework/crates/facade/src/cli.rs` `remote_home`; `framework/crates/facade/src/machine.rs` `bootstrap_ssh`, `machine_command_tip` | `framework/tests/tests/cli.rs` `misplaced_machine_add_options_never_reach_ssh`; `framework/tests/tests/machines.rs` `a_foreground_connection_installs_nothing` | implemented |
 | SHELL-20 | IF a new machine name holds anything but lowercase letters, digits and hyphens, THEN THE Shell MUST refuse it before contacting Facade Framework, and THE daemon MUST refuse it too. | `framework/crates/facade/src/cli.rs` `validate`; `framework/crates/base/src/protocol/address.rs` `is_machine_name`; `framework/crates/daemon/src/machine_service.rs` `rename_local_machine` | none | implemented |
 | SHELL-21 | IF `upgrade --version` is not three decimal numbers, THEN THE Shell MUST exit 2 before any download. | `framework/crates/facade/src/cli.rs` `upgrade_version` | `framework/tests/tests/upgrade.rs` `a_fixed_upgrade_to_a_missing_version_says_so_once` | implemented |
 | SHELL-22 | WHEN `daemon`, `keeper`, `hook`, `machine serve` or `machine ssh-admin` fails, THE Shell MUST print `facade: <error>`; WHEN a hook runs, THE Shell MUST exit 0 and MUST NOT start Facade Framework. | `framework/crates/facade/src/main.rs` `main`; `framework/crates/facade/src/hooks.rs` `run` | `framework/tests/tests/hooks.rs` `hooks_never_start_facade_and_always_exit_0` | implemented |
@@ -252,3 +264,7 @@ instead.
 - SHELL-20 has no test of the machine name rule. Option: a unit test beside the rename command.
 - `facade type --enter` works but is not on the help page. Effect: people only learn `-k Enter`. Options: keep it as
   an undocumented older form, or list it.
+- The `machine connect` help page (`framework/crates/facade/src/help.rs`, golden `machine-connect.txt`) still says it
+  "installs or upgrades Facade Framework on the remote machine if needed", but since d6e02007d it installs nothing
+  (SHELL-19). Effect: a person expects an install that does not happen. Options: change the help text and its golden
+  page to say it only wakes and names `machine add`, or leave the page as it is.
