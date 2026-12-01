@@ -4,11 +4,22 @@
 
 ### Changed
 
+- **Grok Build:** Run Grok Build agents with `facade start grok`. Grok Build replaces Cursor's CLI (`agent`), which
+  Facade Framework no longer runs. While Grok Build agents run in a folder, the project's `.grok/config.toml` holds a
+  `facade` server for them, removed after the last one ends. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
 - Wake sleeping machines for `facade status`, `facade resume` and MCP `list_agents`, and list their CLIs and agents.
-  A query never installs or upgrades Facade Framework, even one that names a machine such as `list --machine` or
-  `resume --machine`: a directly saved machine starts the build it has. Only starting an agent on a machine or
-  resuming a session onto it installs or upgrades Facade Framework there.
   ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- Install or upgrade Facade Framework on another machine only for `facade machine add`, a start on that machine or a
+  resume onto it, and only over a direct connection, also when that machine is already connected. Queries,
+  `facade machine connect`, operations on running agents and machines in between only wake a machine. A start or
+  resume whose upgrade fails now fails with the reason, instead of running on the older build.
+  ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- Keep an idle connection to another machine for 10 minutes instead of 30 seconds, and keep Facade Framework running
+  on both machines while it is open, so replies still arrive. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- Start an agent's children with YOLO off on any machine when the agent's own YOLO is off, and say so in their launch
+  notes. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- Show the value a setting received, such as `received "agent"`, for settings with a fixed list of values.
+  ([#125](https://github.com/y5ez3g/facadecode/pull/125))
 - Name machines instead of IDs in connection errors, and repeat your own SSH arguments in login tips so they can ask
   for a password. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
 - Name the file the login shell reads, such as `~/.zprofile`, when a start on another machine cannot find the CLI on
@@ -31,10 +42,10 @@
   your project, and remove the one Facade Framework 0.0.1 left there after its last agent ends. The server is still
   called `facade_facade`, because Antigravity reads MCP servers only from plugins and its global configuration.
   ([#125](https://github.com/y5ez3g/facadecode/pull/125))
-- **Devin (Windows):** Give Devin agents Facade's tools through an entry in the project's
-  `.devin/mcp_config.local.json` while they run, removed after the last one ends. A Devin session you start yourself
-  there sees a `facade` server that does not start. When the entry cannot be added, the agent starts without tools
-  and its launch notes say why. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- **Devin:** Give Devin agents Facade's tools through an entry in the project's `.devin/mcp_config.local.json` while
+  they run, on every system, removed after the last one ends; your file comes back exactly as it was. A Devin session
+  you start yourself there sees a `facade` server that does not start. When the entry cannot be added, the agent
+  starts without tools and its launch notes say why. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
 - **Codex:** Read only your base settings, the selected profile and trusted projects when checking for another
   `facade` server. `project_root_markers` and projects not yet trusted are no longer read.
   ([#125](https://github.com/y5ez3g/facadecode/pull/125))
@@ -46,6 +57,14 @@
 
 ### Fixed
 
+- Refuse tool calls whose run credential matches no run, instead of joining them as a Guest.
+  ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- Revoke a removed machine's SSH key in Facade Framework itself, so a removal from Facade Extension revokes it too,
+  also for a machine without a saved connection here. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- Say that the CLI is missing from PATH, with advice about the login shell, when a resume onto another machine cannot
+  find it, instead of reporting no saved session. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+- Keep the run credential out of the log line that says why a CLI was not given Facade's tools.
+  ([#125](https://github.com/y5ez3g/facadecode/pull/125))
 - Deliver notices, start results and `facade send -r` replies after an idle connection has closed, and keep it open
   while a reply or start result is owed. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
 - **Windows:** Keep Facade Framework and its agents running after the SSH session that woke them closes.
@@ -54,13 +73,13 @@
   call. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
 - **OpenCode:** List and start OpenCode installed in `~/.opencode/bin` when that folder is not on PATH.
   ([#124](https://github.com/y5ez3g/facadecode/pull/124))
-- Hold messages while a model menu is open, including while you filter it, in Cursor, Copilot, Devin, OpenCode, Oh My
-  Pi, Pi and Qoder. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+- Hold messages while a model menu is open, including while you filter it, in Copilot, Devin, OpenCode, Oh My Pi, Pi
+  and Qoder. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
 - Show more CLI questions and sign-in screens as Waiting for you, and hold messages meanwhile, in Claude Code, Codex,
-  Copilot, Cursor, Muse Code and Qoder. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
+  Copilot, Muse Code and Qoder. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
 - **Devin, Kiro, Pi and Qoder:** Fix agents that stopped taking messages, such as Pi after emoji like ❤️ or Devin
   after a daemon restart. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
-- Deliver messages to Claude Code, Copilot and Cursor after their terminal loses focus.
+- Deliver messages to Claude Code and Copilot after their terminal loses focus.
   ([#124](https://github.com/y5ez3g/facadecode/pull/124))
 - Keep Facade's tools available in Copilot's later turns, in Oh My Pi after it sits idle, and in Claude Code, OpenCode
   and Devin when your MCP settings define another `facade` server. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
