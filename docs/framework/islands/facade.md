@@ -326,6 +326,8 @@ confirm both sides. Removal matches authorization to a machine ID so a machine r
 The hidden `machine serve` validates the first machine hello and its daemon API offer before opening the
 daemon socket. Invalid and incompatible offers receive a structured reply on the original request ID.
 A valid hello and its reply cross the relay byte for byte, and the session continues in both directions.
+When an exact-build saved bootstrap supplies an expected machine ID, the relay compares it with
+the daemon's hello before passing the prefetched table. (NET-6, NET-53)
 A passive `machine serve --no-start` returns 3 when Facade Framework is sleeping. The relay carries the
 authenticated peer's idle notification for Facade Framework to handle.
 

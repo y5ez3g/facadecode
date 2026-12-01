@@ -339,6 +339,12 @@ The network owns machine handshakes, routes, forwarded calls and saved SSH trans
 the local machine and observes the table from each authenticated session. At startup it restores
 saved connections and remembered routes. An operation dials on demand and concurrent requests for
 the same saved connection share its attempt slot. A passive probe uses `--no-start` at each hop.
+
+A saved Unix command login can carry the bootstrap and the first v1 frames together. Both peers still
+reserve the identities and confirm their initial tables before activating the link. After a verified
+dial, the network reports the selected reader to the daemon, which saves it for that route generation.
+(NET-53, NET-54)
+
 A start or resume can start a remote service along a saved route and install or upgrade the
 machine it runs on when that machine is the first hop. Where that machine is already connected
 over its saved connection but runs a build that ranks lower (`Topology::runs_older`), the start or

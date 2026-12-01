@@ -48,7 +48,7 @@ pub(crate) use messages::{
 use windows::WindowTable;
 
 /// The schema version written to SQLite's `user_version` after migration.
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 const FILE_NAME: &str = "facade.db";
 
 const SCHEMA: &str = "
@@ -1050,6 +1050,11 @@ fn migrate(
     if version < 7 {
         transaction.execute("ALTER TABLE agents ADD COLUMN creator_stop TEXT", [])?;
         messages::migrate_paste_evidence(&transaction)?;
+    }
+    if version < 8 {
+        // NET-54, STORE-4: 0.0.1 and 0.0.2 skip migration at higher user_version
+        // and use named saved-connection columns, so they can still open this store.
+        machines::add_saved_ssh_reader(&transaction)?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;

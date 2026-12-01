@@ -145,6 +145,10 @@ pub(crate) enum Event {
         config: SavedConnection,
         error: ErrorBody,
     },
+    SavedSshReader {
+        machine_id: String,
+        generation: u64,
+    },
     RoutesChanged {
         machines: Vec<MachineInfo>,
     },
@@ -272,7 +276,7 @@ impl Network {
     {
         let mut read = Reader::new(read);
         let (registered, output) = self
-            .handshake(&mut read, &mut write, remote, Origin::Incoming)
+            .handshake(&mut read, &mut write, remote, Origin::Incoming, false)
             .await?;
         registered.activate()?;
         drop(initial_work);
@@ -308,13 +312,19 @@ impl Network {
             }
             let foreground = connection.kind == ConnectionKind::Temporary
                 && matches!(connection.transport, MachineTransport::Ssh(_));
-            let remote =
-                wire::introduce(&mut read, &mut write, self.local_hello(), foreground).await?;
+            let remote = wire::introduce(
+                &mut read,
+                &mut write,
+                &self.local_hello(),
+                foreground,
+                false,
+            )
+            .await?;
             expected(&remote.machine, connection.expected_machine_id.as_deref())?;
             let machine = remote.machine.clone();
             let origin = Origin::Front(connection);
             let (registered, output) = self
-                .handshake(&mut read, &mut write, remote, origin)
+                .handshake(&mut read, &mut write, remote, origin, false)
                 .await?;
             let (first_connection, saved, mutation) = on_connected(machine.clone()).await?;
             registered.activate_with_saved(saved)?;
@@ -593,20 +603,20 @@ impl Network {
         write: &mut (impl AsyncWrite + Unpin),
         remote: MachineGreeting,
         origin: Origin,
+        initial_sent: bool,
     ) -> Result<(Registered, mpsc::UnboundedReceiver<Output>), ErrorBody> {
         let foreground = remote.foreground
             || matches!(&origin, Origin::Front(front) if front.kind == ConnectionKind::Temporary
                 && matches!(front.transport, MachineTransport::Ssh(_)));
-        let machines = {
+        let table = {
             let state = self.0.state.lock().unwrap();
             state.check_peer(&remote, &origin)?;
-            state.machines()
+            (!initial_sent).then(|| advertise::encode(state.machines()))
         };
-        let (registered, output) =
-            wire::exchange_tables(read, write, advertise::encode(machines), |table| {
-                self.reserve(remote, origin, table)
-            })
-            .await?;
+        let (registered, output) = wire::exchange_tables(read, write, table, |table| {
+            self.reserve(remote, origin, table)
+        })
+        .await?;
         if foreground {
             registered.peer.begin_foreground()?;
         }
@@ -786,6 +796,7 @@ impl Registered {
         } else if let Origin::Saved {
             machine_id,
             generation,
+            reader,
             ..
         } = &link.origin
         {
@@ -794,6 +805,15 @@ impl Registered {
                 .get_mut(machine_id)
                 .filter(|saved| saved.generation == *generation)
                 .ok_or_else(|| wire::error("cancelled", "The saved connection was replaced."))?;
+            if let Some(reader) = reader
+                && saved.reader != Some(*reader)
+            {
+                saved.reader = Some(*reader);
+                let _ = self.network.0.events.send(Event::SavedSshReader {
+                    machine_id: machine_id.clone(),
+                    generation: *generation,
+                });
+            }
             if saved.opened(self.id, &link.remote, &local) {
                 self.network.start_attempt(saved, wake::RouteAttempt::Wake);
             }

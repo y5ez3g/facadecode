@@ -91,7 +91,10 @@ fn windows_login_keeps_a_long_bootstrap_inside_cmds_line_limit() {
 
 #[test]
 fn ssh_opens_a_native_windows_shell_and_only_unix_gets_an_exec_reader() {
-    use facade_base::ssh::{REMOTE_UNIX_LOGIN_COMMAND, SshMode, ssh_login_args, system_for_home};
+    use facade_base::ssh::{
+        REMOTE_COLD_UNIX_LOGIN_COMMAND, REMOTE_UNIX_LOGIN_COMMAND, SshMode,
+        ssh_cold_unix_login_args, ssh_login_args, system_for_home,
+    };
 
     let input = ["-p".to_owned(), "22043".to_owned(), "qa@host".to_owned()];
     let windows = ssh_login_args(&input, SshMode::Saved, None, RemoteSystem::Windows).unwrap();
@@ -99,6 +102,11 @@ fn ssh_opens_a_native_windows_shell_and_only_unix_gets_an_exec_reader() {
     let unix = ssh_login_args(&input, SshMode::Saved, None, RemoteSystem::Unix).unwrap();
     assert_eq!(
         unix.strip_suffix(&[REMOTE_UNIX_LOGIN_COMMAND.into()]),
+        Some(windows.as_slice())
+    );
+    let cold = ssh_cold_unix_login_args(&input, None).unwrap();
+    assert_eq!(
+        cold.strip_suffix(&[REMOTE_COLD_UNIX_LOGIN_COMMAND.into()]),
         Some(windows.as_slice())
     );
     assert_eq!(system_for_home("C:\\Facades\\one"), RemoteSystem::Windows);
@@ -244,17 +252,17 @@ fn check_open_login_stream(
 #[cfg(unix)]
 #[test]
 fn the_remote_login_drops_the_local_lc_all_but_keeps_the_profiles() {
-    use facade_base::ssh::REMOTE_UNIX_LOGIN_COMMAND;
+    use facade_base::ssh::{REMOTE_COLD_UNIX_LOGIN_COMMAND, REMOTE_UNIX_LOGIN_COMMAND};
     use std::io::Write;
     use std::process::{Command, Stdio};
 
     let home =
         std::env::temp_dir().join(format!("facade-ssh-locale-{}", facade_base::random_u64()));
     std::fs::create_dir(&home).unwrap();
-    let locale_after_login = |arriving: &str, profile: &str| {
+    let after_login = |reader, input: &[u8], arriving: &str, profile: &str| {
         std::fs::write(home.join(".profile"), profile).unwrap();
         let mut child = Command::new("/bin/sh")
-            .args(["-c", REMOTE_UNIX_LOGIN_COMMAND])
+            .args(["-c", reader])
             .env_clear()
             .env("HOME", &home)
             .env("SHELL", "/bin/sh")
@@ -266,20 +274,22 @@ fn the_remote_login_drops_the_local_lc_all_but_keeps_the_profiles() {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(b"echo \"${LC_ALL-unset} $LANG\"\n")
-            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
         let output = child.wait_with_output().unwrap();
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     };
-    let dropped = locale_after_login("C", "");
-    let from_server = locale_after_login("en_US.UTF-8", "");
-    let from_profile = locale_after_login("C", "LC_ALL=de_DE.UTF-8; export LC_ALL\n");
+    let locale = b"echo \"${LC_ALL-unset} $LANG\"\n";
+    let dropped = after_login(REMOTE_UNIX_LOGIN_COMMAND, locale, "C", "");
+    let from_server = after_login(REMOTE_UNIX_LOGIN_COMMAND, locale, "en_US.UTF-8", "");
+    let profile = "LC_ALL=de_DE.UTF-8; export LC_ALL\n";
+    let from_profile = after_login(REMOTE_UNIX_LOGIN_COMMAND, locale, "C", profile);
+    // NET-53: the login shell runs the escaped bootstrap with the remaining stdin untouched.
+    let initial =
+        b"exec /bin/sh -c 'echo \"${LC_ALL-unset} $LANG\"\\nexec /bin/cat'\nhello\nadvertise\n";
+    let preloaded = after_login(REMOTE_COLD_UNIX_LOGIN_COMMAND, initial, "C", profile);
     let _ = std::fs::remove_dir_all(&home);
     assert_eq!(dropped, "unset C.UTF-8");
     assert_eq!(from_server, "en_US.UTF-8 C.UTF-8");
     assert_eq!(from_profile, "de_DE.UTF-8 C.UTF-8");
+    assert_eq!(preloaded, "de_DE.UTF-8 C.UTF-8\nhello\nadvertise");
 }

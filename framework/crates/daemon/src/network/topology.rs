@@ -19,7 +19,7 @@ use super::routes::{self, Conflict, LiveIdentities, is_uuid_v4};
 use super::session::Peer;
 use super::ssh::FailedAttempt;
 use super::{Event, FrontConnection, MachineGreeting, SessionId, advertise, wire};
-use crate::SavedConnection;
+use crate::{SavedConnection, SavedReader};
 
 pub(super) struct Topology {
     pub(super) local: ConnectedMachine,
@@ -36,6 +36,7 @@ pub(super) struct Topology {
 pub(super) struct Saved {
     pub(super) config: SavedConnection,
     pub(super) argv: Vec<String>,
+    pub(super) reader: Option<SavedReader>,
     pub(super) generation: u64,
     pub(super) stop: watch::Sender<bool>,
     pub(super) passive_waiters: Vec<oneshot::Sender<Result<ConnectedMachine, ErrorBody>>>,
@@ -92,6 +93,7 @@ pub(super) enum Origin {
         machine_id: String,
         generation: u64,
         source: String,
+        reader: Option<SavedReader>,
     },
 }
 

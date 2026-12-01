@@ -13,7 +13,7 @@ here is a published contract change.
 flowchart TD
   H["Facade home"] --> S["facade.json (settings)"]
   H --> F["framework/"]
-  F --> DB["facade.db: SQLite, WAL, user_version 7"]
+  F --> DB["facade.db: SQLite, WAL, user_version 8"]
   F --> SC["screens/AGENT/: checkpoints, logs, current, state"]
   F --> RU["runs/AGENT/RANDOM/: private run folder"]
   F --> LO["logs/daemon.log, logs/keeper.log"]
@@ -31,12 +31,12 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 2. **STORE-2** The store is `framework/facade.db`, SQLite in WAL mode with full synchronization, opened by the
    daemon that holds the home's service lock through one write connection. The Shell may open it read-only to name
    machines while no daemon runs.
-3. **STORE-3** The store's format version is SQLite's `user_version`, now 7. It is independent of the daemon and
+3. **STORE-3** The store's format version is SQLite's `user_version`, now 8. It is independent of the daemon and
    keeper API versions.
 4. **STORE-4** An older store migrates in one transaction that also writes the new `user_version`. A failed
    migration rolls back and the store does not open.
-5. **STORE-5** A store at version 7 or later opens without migration. A row this build cannot read stays as it is,
-   and its agent ID stays reserved. Version 6 code can reopen a stopped version 7 home.
+5. **STORE-5** A store at version 8 or later opens without migration. A row this build cannot read stays as it is,
+   and its agent ID stays reserved. Version 7 code in 0.0.1 and 0.0.2 can reopen a stopped version 8 home.
 6. **STORE-6** A nonempty development store without `saved_connections` is refused before anything is written, and
    its database and WAL are left as they were.
 7. **STORE-7** Numbers only go up: an agent number or a message number is never handed out twice in a home, and a
@@ -122,7 +122,7 @@ alone because `original` may hold the person's keys.
 | `agents`, `agent_removals` | `agent_id` | Managed runs: launch facts and options (`launch_options`, `launch_command`), session, creation tree, YOLO, exit, start receipt, run authentication (`run_auth_version`, birth, credential digest), `creator_stop`; removals marked expired or removed |
 | `guests` | `agent_id` | Guests: session, last heard, YOLO read when it joined |
 | `messages`, `send_routes` | number; `(sender, request_id, target)` | Inbox, delivery, paste and result facts, reply markers; repeat-send routes for the request hour |
-| `saved_connections`, `known_machines`, `remembered_routes` | `machine_id` | SSH destination, remote home and normalized arguments; last name and contact; remembered hops |
+| `saved_connections`, `known_machines`, `remembered_routes` | `machine_id` | SSH destination, remote home, normalized arguments and nullable `remote_reader` (`unix_command`, `unix_shell` or `windows_shell`); last name and contact; remembered hops. A null reader uses discovery on the next dial (NET-54). |
 | `windows`, `agent_windows`, `legacy_machines`, `integration_files` | logical IDs | Kept from earlier builds; `legacy_machines` is filled during old-format migration and has no current reader |
 
 ### Retention
@@ -147,13 +147,17 @@ alone because `original` may hold the person's keys.
 | below 5 | `messages.command_line_reply`, default false |
 | below 6 | `messages.notify_failure`, default false |
 | below 7 | `agents.creator_stop`, `messages.paste_header`, `messages.paste_draft` |
+| below 8 | `saved_connections.remote_reader`, nullable (NET-54) |
 
-The steps run in this order in one transaction (`migrate`), which then writes `user_version` 7.
+The steps run in this order in one transaction (`migrate`), which then writes `user_version` 8.
+Facade Framework 0.0.1 and 0.0.2 skip that transaction for a store at or above their own
+`user_version`. Their saved-route queries name the columns they use, so a stopped schema 8 store
+can be reopened by either release. (NET-54, STORE-4, STORE-15)
 
 ### Scenarios
 
-- You upgrade from a build whose store is version 4. The daemon migrates it in one transaction to 7; your saved
-  machines, sessions and message receipts are still there.
+- You upgrade from a build whose store is version 4. One transaction migrates it to 8 and preserves your saved
+  machines, sessions and message receipts.
 - You stop an agent and come back after 31 days. Its record, screen and inbox are gone; its reference reads as
   expired.
 - Facade Framework crashes while writing a screen. On restart the agent's screen comes back from the last good

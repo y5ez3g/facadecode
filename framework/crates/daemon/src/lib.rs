@@ -174,6 +174,14 @@ pub(crate) struct SavedConnection {
 pub(crate) struct SavedSsh {
     pub(crate) config: SavedConnection,
     pub(crate) argv: Vec<String>,
+    pub(crate) reader: Option<SavedReader>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SavedReader {
+    UnixCommand,
+    UnixShell,
+    WindowsShell,
 }
 
 /// Who said something to an agent: an agent, by ID and its name then, or the person.

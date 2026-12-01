@@ -11,9 +11,10 @@ use facade_base::api_v1::{ErrorBody, MAX_LINE_BYTES};
 use facade_base::model::machine::Unreached;
 use facade_base::ssh::{
     BOOTSTRAP_INSTALL, BOOTSTRAP_READY, BOOTSTRAP_SERVE, BootstrapAction, REMOTE_BOOTSTRAP_BEGIN,
-    RemoteLoginShell, RemoteProbe, RemoteSystem, SshMode, bootstrap_action, parse_remote_home,
-    parse_remote_platform, parse_remote_probe, probe_login_system, remote_install_command,
-    remote_login_bootstrap_command, remote_platform_probe, spawn_ssh_async, ssh_login_args,
+    REMOTE_CSH_LOGIN, RemoteLoginShell, RemoteProbe, RemoteSystem, SshMode, bootstrap_action,
+    cold_unix_bootstrap_line, parse_remote_home, parse_remote_platform, parse_remote_probe,
+    probe_login_system, remote_install_command, remote_login_bootstrap_command,
+    remote_platform_probe, spawn_ssh_async, ssh_cold_unix_login_args, ssh_login_args,
     system_for_home,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -21,7 +22,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::task::JoinHandle;
 
 use super::wire;
-use crate::SavedSsh;
+use crate::{SavedReader, SavedSsh};
 
 const STDERR_BYTES: usize = 32 * 1024;
 const EXIT_GRACE: Duration = Duration::from_millis(250);
@@ -83,14 +84,54 @@ pub(super) struct Pipes {
     pub(super) process: Process,
 }
 
-async fn saved_login_system(ssh: &SavedSsh) -> Option<RemoteSystem> {
+impl SavedReader {
+    fn system(self) -> RemoteSystem {
+        match self {
+            Self::UnixCommand | Self::UnixShell => RemoteSystem::Unix,
+            Self::WindowsShell => RemoteSystem::Windows,
+        }
+    }
+}
+
+impl From<RemoteSystem> for SavedReader {
+    fn from(system: RemoteSystem) -> Self {
+        match system {
+            RemoteSystem::Unix => Self::UnixCommand,
+            RemoteSystem::Windows => Self::WindowsShell,
+        }
+    }
+}
+
+struct BootstrapReport {
+    reader: SavedReader,
+    home: String,
+    probe: RemoteProbe,
+    early: bool,
+}
+
+struct FailedLogin {
+    attempt: FailedAttempt,
+    discover_again: bool,
+}
+
+impl From<ErrorBody> for FailedLogin {
+    fn from(error: ErrorBody) -> Self {
+        Self {
+            attempt: error.into(),
+            discover_again: false,
+        }
+    }
+}
+
+async fn discover_reader(ssh: &SavedSsh) -> Option<SavedReader> {
     if let Some(home) = &ssh.config.remote_home {
-        return Some(system_for_home(home));
+        return Some(system_for_home(home).into());
     }
     let args = ssh.argv.clone();
     tokio::task::spawn_blocking(move || probe_login_system(&args))
         .await
         .unwrap_or_default()
+        .map(Into::into)
 }
 
 impl Pipes {
@@ -100,59 +141,81 @@ impl Pipes {
         wake: bool,
         may_install: bool,
         control_dir: Option<&Path>,
-    ) -> Result<Self, FailedAttempt> {
-        let home = ssh.config.remote_home.as_deref();
+        initial_frames: impl FnOnce() -> Result<Vec<u8>, ErrorBody>,
+    ) -> Result<(Self, SavedReader, bool), FailedAttempt> {
         let machine = ssh.config.machine_id.as_str();
         facade_base::perf_mark!("c6.connect.begin", machine);
-        let identified = saved_login_system(ssh).await;
+        let identified = match ssh.reader {
+            Some(reader) => Some(reader),
+            None => discover_reader(ssh).await,
+        };
         facade_base::perf_mark!("c6.login_probe.end", machine);
-        let system = identified.unwrap_or(RemoteSystem::Unix);
-        let args = ssh_login_args(&ssh.argv, SshMode::Saved, control_dir, system)
+        // NET-53. Unstamped builds share an ID with older binaries that lack the serve flag.
+        let early = if identified == Some(SavedReader::UnixCommand)
+            && facade_base::build_time(build).is_some()
+        {
+            let command = cold_unix_bootstrap_line(
+                ssh.config.remote_home.as_deref(),
+                build,
+                wake,
+                may_install,
+                &ssh.config.machine_id,
+            )
             .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
-        let mut command = Command::from(facade_base::programs::command("ssh"));
-        // Keep OpenSSH's diagnostics recognizable while retaining their original text.
-        command.args(args).env("LC_ALL", "C");
-        facade_base::perf_mark!("c6.ssh.spawn", machine);
-        let mut pipes = Self::spawn(command).map_err(|error| {
-            let reason = if error.kind() == io::ErrorKind::NotFound {
-                "not_found"
-            } else {
-                "unavailable"
-            };
-            wire::error(reason, format!("Could not start SSH: {error}"))
-        })?;
-        let (shell, remote_home, probe) = match wire::in_time(pipes.probe(
-            machine,
-            system,
-            home,
+            let mut bytes = command.into_bytes();
+            bytes.extend(initial_frames()?);
+            Some(bytes)
+        } else {
+            None
+        };
+        let (mut pipes, report) = match Self::prepare(
+            ssh,
             build,
             wake,
             may_install,
-        ))
+            control_dir,
+            identified,
+            early.as_deref(),
+        )
         .await
         {
-            Ok(probed) => probed,
-            Err(error) => {
-                let mut failure = FailedAttempt::from_ssh(ssh, pipes.finish().await, error, false);
-                if identified.is_none() {
-                    failure.error.message = format!(
-                        "OpenSSH could not identify the remote server before starting its login: {}",
-                        failure.error.message
-                    );
-                }
-                return Err(failure);
+            Ok(prepared) => prepared,
+            Err(failure) if failure.discover_again && (early.is_some() || ssh.reader.is_some()) => {
+                // NET-54. Retry sequentially before sending a build decision or request.
+                // A first dial already discovered its platform. A saved hint can be stale.
+                let discovered = if ssh.reader.is_some() {
+                    let reader = discover_reader(ssh).await;
+                    facade_base::perf_mark!("c6.login_probe.end", machine);
+                    reader
+                } else {
+                    identified
+                };
+                let reader = match (identified, discovered) {
+                    (Some(SavedReader::UnixCommand), Some(SavedReader::UnixCommand) | None) => {
+                        Some(SavedReader::UnixShell)
+                    }
+                    _ => discovered,
+                };
+                Self::prepare(ssh, build, wake, may_install, control_dir, reader, None)
+                    .await
+                    .map_err(|failure| failure.attempt)?
             }
+            Err(failure) => return Err(failure.attempt),
         };
-        let action = bootstrap_action(&probe, build, may_install).map_err(|error| {
+        let action = bootstrap_action(&report.probe, build, may_install).map_err(|error| {
             ErrorBody::invalid_argument(format!(
                 "Invalid Facade Framework build reported by {}. {error}.",
                 ssh.config.ssh_destination,
             ))
         })?;
-        facade_base::perf_mark!("c6.serve.sent", machine);
+        let initial_sent = report.early
+            && matches!(&report.probe, RemoteProbe::Installed(remote) if remote == build);
         let ready = match action {
-            BootstrapAction::Serve => wire::in_time(pipes.serve(BOOTSTRAP_SERVE)).await,
-            BootstrapAction::Install => pipes.serve(BOOTSTRAP_INSTALL).await,
+            BootstrapAction::Serve => {
+                wire::in_time(pipes.serve(machine, (!initial_sent).then_some(BOOTSTRAP_SERVE)))
+                    .await
+            }
+            BootstrapAction::Install => pipes.serve(machine, Some(BOOTSTRAP_INSTALL)).await,
             BootstrapAction::NeedsInstall => {
                 // Only a start or resume over a direct connection installs, so this holds for a
                 // query here, an operation, and any request a machine on the way forwards.
@@ -185,7 +248,7 @@ impl Pipes {
         match ready {
             Ok(()) => {
                 facade_base::perf_mark!("c6.serve.ready", machine);
-                Ok(pipes)
+                Ok((pipes, report.reader, initial_sent))
             }
             Err(error) => {
                 let diagnostics = pipes.finish().await;
@@ -194,7 +257,8 @@ impl Pipes {
                     && diagnostics.exit_code() == Some(3);
                 let mut failure = FailedAttempt::from_ssh(ssh, diagnostics, error, sleeping);
                 if action == BootstrapAction::Install
-                    && let Ok(command) = remote_install_command(shell.system(), build, &remote_home)
+                    && let Ok(command) =
+                        remote_install_command(report.reader.system(), build, &report.home)
                 {
                     failure.error.message.push_str(&format!(
                         "\nTo install Facade Framework {build} manually on {}, run:\n{command}\n\
@@ -203,6 +267,98 @@ impl Pipes {
                     ));
                 }
                 Err(failure)
+            }
+        }
+    }
+
+    async fn prepare(
+        ssh: &SavedSsh,
+        build: &str,
+        wake: bool,
+        may_install: bool,
+        control_dir: Option<&Path>,
+        identified: Option<SavedReader>,
+        early: Option<&[u8]>,
+    ) -> Result<(Self, BootstrapReport), FailedLogin> {
+        let mut reader = identified.unwrap_or(SavedReader::UnixCommand);
+        let system = reader.system();
+        let args = if early.is_some() {
+            ssh_cold_unix_login_args(&ssh.argv, control_dir)
+        } else {
+            ssh_login_args(&ssh.argv, SshMode::Saved, control_dir, system)
+        }
+        .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
+        let mut command = Command::from(facade_base::programs::command("ssh"));
+        // Keep OpenSSH's diagnostics recognizable while retaining their original text.
+        command.args(args).env("LC_ALL", "C");
+        let machine = ssh.config.machine_id.as_str();
+        facade_base::perf_mark!("c6.ssh.spawn", machine);
+        let mut pipes = Self::spawn(command).map_err(|error| {
+            let reason = if error.kind() == io::ErrorKind::NotFound {
+                "not_found"
+            } else {
+                "unavailable"
+            };
+            wire::error(reason, format!("Could not start SSH: {error}"))
+        })?;
+        let mut recognized = false;
+        let setup = wire::in_time(async {
+            if let Some(bytes) = early {
+                let using_command = pipes.begin_unix(machine, bytes).await?;
+                recognized = true;
+                if using_command {
+                    let (home, probe) = pipes.read_report(machine, system).await?;
+                    facade_base::perf_mark!("c6.bootstrap.early.report", machine);
+                    return Ok(BootstrapReport {
+                        reader,
+                        home,
+                        probe,
+                        early: true,
+                    });
+                }
+                reader = SavedReader::UnixShell;
+            }
+            let (shell, home, probe) = pipes
+                .probe(
+                    &ssh.config,
+                    system,
+                    build,
+                    wake,
+                    may_install,
+                    &mut recognized,
+                )
+                .await?;
+            let reader = if reader.system() == shell.system() {
+                reader
+            } else {
+                shell.system().into()
+            };
+            Ok(BootstrapReport {
+                reader,
+                home,
+                probe,
+                early: false,
+            })
+        })
+        .await;
+        match setup {
+            Ok(report) => Ok((pipes, report)),
+            Err(error) => {
+                let diagnostics = pipes.finish().await;
+                let discover_again = !recognized
+                    && !diagnostics.login_failed()
+                    && error.data.reason == "unavailable";
+                let mut attempt = FailedAttempt::from_ssh(ssh, diagnostics, error, false);
+                if identified.is_none() {
+                    attempt.error.message = format!(
+                        "OpenSSH could not identify the remote server before starting its login: {}",
+                        attempt.error.message
+                    );
+                }
+                Err(FailedLogin {
+                    attempt,
+                    discover_again,
+                })
             }
         }
     }
@@ -236,15 +392,49 @@ impl Pipes {
         })
     }
 
+    /// Waits for the bootstrap marker or the C-shell reader on the same SSH stream.
+    async fn begin_unix(&mut self, machine: &str, bytes: &[u8]) -> Result<bool, ErrorBody> {
+        let write = &mut self.write;
+        let sending = async {
+            facade_base::perf_count!("ssh.wait", 1);
+            write.write_all(bytes).await.map_err(wire::io_error)?;
+            write.flush().await.map_err(wire::io_error)?;
+            facade_base::perf_mark!("c6.bootstrap.sent", machine);
+            facade_base::perf_mark!("c6.hello.sent", machine);
+            facade_base::perf_mark!("c6.bootstrap.early.sent", machine);
+            Ok::<(), ErrorBody>(())
+        };
+        let marker = async {
+            let using_command = find_login_line(
+                &mut self.read,
+                |line| match line {
+                    REMOTE_BOOTSTRAP_BEGIN => Some(true),
+                    REMOTE_CSH_LOGIN => Some(false),
+                    _ => None,
+                },
+                "SSH closed before the remote Facade bootstrap began.",
+            )
+            .await?;
+            facade_base::perf_mark!("c6.bootstrap.early.marker", machine);
+            if using_command {
+                facade_base::perf_mark!("c6.bootstrap.begun", machine);
+            }
+            Ok(using_command)
+        };
+        let ((), using_command) = tokio::try_join!(sending, marker)?;
+        Ok(using_command)
+    }
+
     async fn probe(
         &mut self,
-        machine: &str,
+        config: &crate::SavedConnection,
         system: RemoteSystem,
-        home: Option<&str>,
         build: &str,
         wake: bool,
         may_install: bool,
+        recognized: &mut bool,
     ) -> Result<(RemoteLoginShell, String, RemoteProbe), ErrorBody> {
+        let machine = config.machine_id.as_str();
         self.send(remote_platform_probe(system)).await?;
         facade_base::perf_mark!("c6.platform.sent", machine);
         let shell = find_login_line(
@@ -254,8 +444,15 @@ impl Pipes {
         )
         .await?;
         facade_base::perf_mark!("c6.platform.answer", machine);
-        let command = remote_login_bootstrap_command(shell, home, build, wake, may_install)
-            .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
+        *recognized = true;
+        let command = remote_login_bootstrap_command(
+            shell,
+            config.remote_home.as_deref(),
+            build,
+            wake,
+            may_install,
+        )
+        .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
         self.send(command.as_bytes()).await?;
         facade_base::perf_mark!("c6.bootstrap.sent", machine);
         find_login_line(
@@ -265,13 +462,22 @@ impl Pipes {
         )
         .await?;
         facade_base::perf_mark!("c6.bootstrap.begun", machine);
+        let (home, probe) = self.read_report(machine, shell.system()).await?;
+        Ok((shell, home, probe))
+    }
+
+    async fn read_report(
+        &mut self,
+        machine: &str,
+        system: RemoteSystem,
+    ) -> Result<(String, RemoteProbe), ErrorBody> {
         let line = read_control(&mut self.read).await?.ok_or_else(|| {
             wire::error(
                 "unavailable",
                 "SSH closed before reporting the remote Facade home.",
             )
         })?;
-        let home = parse_remote_home(shell.system(), &line)
+        let home = parse_remote_home(system, &line)
             .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
         let line = read_control(&mut self.read).await?.ok_or_else(|| {
             wire::error(
@@ -285,18 +491,20 @@ impl Pipes {
         let probe = parse_remote_probe(line)
             .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
         facade_base::perf_mark!("c6.bootstrap.answer", machine);
-        Ok((shell, home, probe))
+        Ok((home, probe))
     }
 
     async fn send(&mut self, bytes: &[u8]) -> Result<(), ErrorBody> {
-        // Each line sent here waits for its answer.
         facade_base::perf_count!("ssh.wait", 1);
         self.write.write_all(bytes).await.map_err(wire::io_error)?;
         self.write.flush().await.map_err(wire::io_error)
     }
 
-    async fn serve(&mut self, action: &[u8]) -> Result<(), ErrorBody> {
-        self.send(action).await?;
+    async fn serve(&mut self, machine: &str, action: Option<&[u8]>) -> Result<(), ErrorBody> {
+        if let Some(action) = action {
+            facade_base::perf_mark!("c6.serve.sent", machine);
+            self.send(action).await?;
+        }
         match read_control(&mut self.read).await? {
             Some(line) if line == BOOTSTRAP_READY.as_bytes() => Ok(()),
             Some(_) => Err(ErrorBody::invalid_argument(
@@ -393,6 +601,16 @@ pub(super) struct Diagnostics {
 impl Diagnostics {
     pub(super) fn exit_code(&self) -> Option<i32> {
         self.status.and_then(|status| status.code())
+    }
+
+    fn login_failed(&self) -> bool {
+        // NET-54. SSH can carry exit 255 from the remote command. Use its diagnostic
+        // to recognize an authentication or transport failure.
+        self.needs_interaction()
+            || self.stderr.lines().any(|line| {
+                line.starts_with("ssh: connect to host ")
+                    || line.starts_with("ssh: Could not resolve hostname ")
+            })
     }
 
     pub(super) fn needs_interaction(&self) -> bool {
@@ -504,6 +722,7 @@ mod tests {
                     remote_home: Some("/home/qatest1/.facade".into()),
                 },
                 argv: saved,
+                reader: None,
             };
             let diagnostics = Diagnostics {
                 status: Some(exit_255()),

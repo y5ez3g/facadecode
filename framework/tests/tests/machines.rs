@@ -317,6 +317,132 @@ fn add_saved(home: &TestHome, destination: &str, other: &TestHome) -> String {
     ])
 }
 
+#[cfg(all(unix, debug_assertions))]
+const STAMPED_SSH_BUILD: &str = concat!(env!("CARGO_PKG_VERSION"), "+framework.1700000000.cafe");
+
+#[cfg(all(unix, debug_assertions))]
+fn cold_ssh_fixture(build: &str) -> (TestHome, TestHome, std::path::PathBuf) {
+    let local = TestHome::new("cold-reader-local");
+    let remote = TestHome::new("cold-reader-remote");
+    let programs = test_binaries();
+    let folder = local.folder().join("cold-reader-build");
+    std::fs::create_dir(&folder).unwrap();
+    let program = folder.join("facade");
+    copy_executable(&programs.facade, &program);
+    // machine add runs its own executable as the link helper. Both must read the same ID.
+    let stamp = folder.join(format!("facade{}", facade_base::TEST_BUILD_SUFFIX));
+    std::fs::write(stamp, format!("{build}\n")).unwrap();
+    install_program(&folder, "facade-mcp", &programs.mcp);
+    install_machine_ssh(&[("laptop", &local), ("devbox", &remote)], &program);
+    run_using_ok(&remote, &program, &["machine", "list"]);
+    let hello = remote.hello_result().unwrap();
+    assert_eq!(hello["build"], build);
+    let id = hello["machine_id"].as_str().unwrap();
+    run_using_ok(&remote, &program, &["machine", "rename", id, "devbox"]);
+    run_using_ok(&local, &program, &["machine", "add", "devbox"]);
+    assert_eq!(local.hello_result().unwrap()["build"], build);
+    local.kill_home_processes();
+    (local, remote, program)
+}
+
+/// NET-53, NET-54. A query learns the default-home reader and a later send can cold dial it.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn a_saved_default_home_uses_one_ssh_login_after_daemon_restart() {
+    let (local, remote, program) = cold_ssh_fixture(STAMPED_SSH_BUILD);
+    let worker = remote.start_named_fake("worker", &[]);
+    let before = ssh_attempts(&remote);
+    let discovery = ssh_discovery(&remote);
+    let listed = run_using_ok(&local, &program, &["list", "--machine", "devbox"]);
+    assert!(listed.contains("worker"), "{listed}");
+    assert_eq!(
+        ssh_attempts(&remote),
+        format!("{before}batch default cold\n")
+    );
+    assert_eq!(
+        ssh_discovery(&remote),
+        format!("{discovery}config\nidentify\n")
+    );
+
+    local.kill_home_processes();
+    let before = ssh_attempts(&remote);
+    let discovery = ssh_discovery(&remote);
+    let body = "the first send after restarting the daemon";
+    run_using_ok(&local, &program, &["send", "-w", &worker.address, body]);
+    assert!(wait_for_screen_text(&remote, &worker.address, body));
+    assert_eq!(
+        ssh_attempts(&remote),
+        format!("{before}batch default cold\n")
+    );
+    assert_eq!(ssh_discovery(&remote), discovery);
+}
+
+/// NET-53. Two different development binaries can report the same build ID.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn an_unstamped_build_uses_the_sequential_ssh_bootstrap() {
+    let build = concat!(env!("CARGO_PKG_VERSION"), "+framework.dev");
+    let (local, remote, program) = cold_ssh_fixture(build);
+    let before = ssh_attempts(&remote);
+    run_using_ok(&local, &program, &["list", "--machine", "devbox"]);
+    assert_eq!(
+        ssh_attempts(&remote),
+        format!("{before}batch default login\n")
+    );
+}
+
+/// NET-54. A stale reader gets one ordinary discovery and the choice survives a restart.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn a_saved_reader_is_replaced_after_the_login_shell_changes() {
+    let (local, remote, program) = cold_ssh_fixture(STAMPED_SSH_BUILD);
+    run_using_ok(&local, &program, &["list", "--machine", "devbox"]);
+    local.kill_home_processes();
+
+    std::fs::write(remote.folder().join("ssh-legacy-login-only"), "").unwrap();
+    let before = ssh_attempts(&remote);
+    let discovery = ssh_discovery(&remote);
+    run_using_ok(&local, &program, &["list", "--machine", "devbox"]);
+    assert_eq!(
+        ssh_attempts(&remote),
+        format!("{before}batch default cold\nbatch default login\n")
+    );
+    assert_eq!(
+        ssh_discovery(&remote),
+        format!("{discovery}config\nidentify\n")
+    );
+
+    local.kill_home_processes();
+    let before = ssh_attempts(&remote);
+    let discovery = ssh_discovery(&remote);
+    run_using_ok(&local, &program, &["list", "--machine", "devbox"]);
+    assert_eq!(
+        ssh_attempts(&remote),
+        format!("{before}batch default login\n")
+    );
+    assert_eq!(ssh_discovery(&remote), discovery);
+}
+
+/// NET-54. A new route can use the ordinary reader on its first saved dial.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn a_first_cold_dial_can_use_the_sequential_login() {
+    let (local, remote, program) = cold_ssh_fixture(STAMPED_SSH_BUILD);
+    std::fs::write(remote.folder().join("ssh-legacy-login-only"), "").unwrap();
+
+    let before = ssh_attempts(&remote);
+    let discovery = ssh_discovery(&remote);
+    run_using_ok(&local, &program, &["list", "--machine", "devbox"]);
+    assert_eq!(
+        ssh_attempts(&remote),
+        format!("{before}batch default cold\nbatch default login\n")
+    );
+    assert_eq!(
+        ssh_discovery(&remote),
+        format!("{discovery}config\nidentify\n")
+    );
+}
+
 #[test]
 fn an_authenticated_batch_readd_updates_the_same_saved_machine() {
     let local = TestHome::new("readd-local");
@@ -1648,6 +1774,7 @@ fn a_start_behind_a_query_s_connection_still_upgrades_the_older_machine() {
     // Hold devbox's SSH logins so the query's connection is still under way when the start comes.
     let hold = machines.devbox.folder().join("ssh-hold");
     std::fs::write(&hold, []).unwrap();
+    let earlier_attempts = ssh_attempts(&machines.devbox);
     let query = machines
         .local
         .command(&test_binaries().facade)
@@ -1658,8 +1785,8 @@ fn a_start_behind_a_query_s_connection_still_upgrades_the_older_machine() {
         .spawn()
         .unwrap();
     assert!(
-        wait_until(LOADED_TIMEOUT, || !ssh_attempts(&machines.devbox)
-            .is_empty()),
+        wait_until(LOADED_TIMEOUT, || ssh_attempts(&machines.devbox)
+            != earlier_attempts),
         "the query did not dial devbox"
     );
     let start = machines
@@ -1963,13 +2090,26 @@ impl ObservedMachineLink {
         peer: &TestHome,
         probe: Option<Arc<AdvertiseProbe>>,
     ) -> Self {
+        Self::handoff(
+            front,
+            peer,
+            json!({ "kind": "temporary", "transport": { "kind": "bridge" } }),
+            probe,
+        )
+    }
+
+    fn handoff(
+        front: &TestHome,
+        peer: &TestHome,
+        arguments: Value,
+        probe: Option<Arc<AdvertiseProbe>>,
+    ) -> Self {
         let mut outgoing = ManualReadClient::open(front);
+        let transport = arguments["transport"]["kind"].clone();
         outgoing.send(
             1,
             "call",
-            json!({ "op": "machine.connect", "args": {
-            "kind": "temporary", "transport": { "kind": "bridge" }
-        } }),
+            json!({ "op": "machine.connect", "args": arguments }),
         );
         let authorization = outgoing
             .read_frame()
@@ -1977,7 +2117,7 @@ impl ObservedMachineLink {
             .expect("authorize the handoff");
         assert_eq!(authorization["id"], 1, "{authorization}");
         assert_eq!(
-            authorization["result"]["transport"]["kind"], "bridge",
+            authorization["result"]["transport"]["kind"], transport,
             "{authorization}"
         );
         let incoming = ManualReadClient::before_hello(peer);
@@ -2884,6 +3024,11 @@ fn ssh_attempts(home: &TestHome) -> String {
     std::fs::read_to_string(home.folder().join("ssh-attempts")).unwrap_or_default()
 }
 
+#[cfg(all(unix, debug_assertions))]
+fn ssh_discovery(home: &TestHome) -> String {
+    std::fs::read_to_string(home.folder().join("ssh-discovery")).unwrap_or_default()
+}
+
 fn ssh_serves(home: &TestHome) -> String {
     std::fs::read_to_string(home.folder().join("ssh-serves")).unwrap_or_default()
 }
@@ -2905,6 +3050,115 @@ fn run_using_ok(home: &TestHome, program: &Path, args: &[&str]) -> String {
         stderr(&output)
     );
     stdout(&output)
+}
+
+/// NET-12, NET-46, NET-47, NET-53 and NET-54. The programs come from the named artifacts.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires Facade Framework 0.0.1 and 0.0.2 binaries in FACADE_TEST_RELEASE_001 and FACADE_TEST_RELEASE_002"]
+fn released_builds_keep_saved_cold_dials_compatible() {
+    let release = |name| {
+        let path = std::path::PathBuf::from(std::env::var_os(name).expect(name));
+        assert!(path.is_absolute() && path.is_file(), "{path:?}");
+        path
+    };
+    let programs = test_binaries();
+    let builds = [
+        release("FACADE_TEST_RELEASE_001"),
+        release("FACADE_TEST_RELEASE_002"),
+        programs.facade.clone(),
+    ];
+    for (caller, peer) in [(0, 1), (1, 0), (0, 2), (2, 0), (1, 2), (2, 1)] {
+        let (caller_program, peer_program) = (&builds[caller], &builds[peer]);
+        let front = TestHome::new("released-caller");
+        let remote = TestHome::new("released-peer");
+        install_machine_ssh_with_programs(&[
+            ("caller", &front, caller_program),
+            ("peer", &remote, peer_program),
+        ]);
+        run_using_ok(&front, caller_program, &["machine", "list"]);
+        run_using_ok(&remote, peer_program, &["machine", "list"]);
+        let caller_hello = front.hello_result().unwrap();
+        let peer_hello = remote.hello_result().unwrap();
+        assert_eq!(caller_hello["api_version"], 1);
+        assert_eq!(peer_hello["api_version"], 1);
+        let caller_build = caller_hello["build"].as_str().unwrap();
+        let peer_build = peer_hello["build"].as_str().unwrap();
+        assert_eq!(
+            facade_base::compare_builds(caller_build, peer_build),
+            Some(caller.cmp(&peer)),
+            "{caller_build} versus {peer_build}"
+        );
+        let caller_id = caller_hello["machine_id"].as_str().unwrap();
+        let peer_id = peer_hello["machine_id"].as_str().unwrap();
+        // Save a route through v1 so setup can keep each home's original installed build.
+        let link = ObservedMachineLink::handoff(
+            &front,
+            &remote,
+            json!({
+                "kind": "saved",
+                "transport": { "kind": "ssh", "ssh_destination": "peer", "remote_home": remote.path },
+                "expected_machine_id": peer_id,
+            }),
+            None,
+        );
+        observed_frame(&link.from_front, "saved connection", |frame| {
+            frame["method"] == "connected"
+        });
+        drop(link);
+        front.kill_home_processes();
+
+        let selector = peer_id.replace('-', "");
+        let result = run_using(&front, caller_program, &["list", "--machine", &selector]);
+        let said = stderr(&result);
+        if caller > peer {
+            assert!(
+                result.status.success(),
+                "{caller_build} → {peer_build}: {said}"
+            );
+            let caller_selector = caller_id.replace('-', "");
+            run_using_ok(
+                &remote,
+                peer_program,
+                &["list", "--machine", &caller_selector],
+            );
+            assert!(
+                ssh_attempts(&front).is_empty(),
+                "the older peer reused the open link"
+            );
+        } else {
+            assert_eq!(result.status.code(), Some(1), "{said}");
+            assert!(said.contains("newer than local build"), "{said}");
+        }
+        assert_eq!(remote.hello_result().unwrap()["build"], peer_build);
+        assert_eq!(ssh_attempts(&remote).lines().count(), 1);
+        println!(
+            "v1 cold dial {caller_build} → {peer_build} returned {:?}",
+            result.status.code()
+        );
+
+        if caller == 2 || peer == 2 {
+            front.kill_home_processes();
+            let reopened = TestHome::new("reopen-released-store");
+            let source = front.path.join("framework");
+            let target = reopened.path.join("framework");
+            std::fs::create_dir_all(&target).unwrap();
+            for file in ["facade.db", "facade.db-wal"] {
+                if source.join(file).is_file() {
+                    std::fs::copy(source.join(file), target.join(file)).unwrap();
+                }
+            }
+            // The other build opens the stopped store using its own launcher and service.
+            run_using_ok(&reopened, peer_program, &["machine", "list"]);
+            let hello = reopened.hello_result().unwrap();
+            assert_eq!(hello["machine_id"], caller_id);
+            assert_eq!(hello["build"], peer_build);
+            let local = machine_json(&reopened, caller_id).expect("the reopened local roster row");
+            let connection = saved_ssh(&local, caller_id, peer_id);
+            assert_eq!(connection["transport"]["ssh_destination"], "peer");
+            println!("store from {caller_build} reopened by {peer_build}");
+        }
+    }
 }
 
 /// Each independently compiled Facade Framework build dials the other and forwards input.
