@@ -86,9 +86,9 @@ L'IDE est un fork de VS Code qui s'installe aux côtés de votre éditeur exista
 ## Compilation depuis les sources
 
 - **Extension :** Fournissez [`extension/AGENTS.md`](../../../extension/AGENTS.md) à votre agent de code pour compiler le package.
-- **IDE :** Fournissez [`docs/ide/RELEASE.md`](../../ide/RELEASE.md) à votre agent de code pour compiler l'application.
+- **IDE :** Fournissez [`docs/ide/RELEASE.md`](../../ide/release.md) à votre agent de code pour compiler l'application.
 
-Pour consulter les directives de contribution et la discipline relative aux branches, reportez-vous à [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) et [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md).
+Pour consulter les directives de contribution et la discipline relative aux branches, reportez-vous à [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) et [`docs/ide/ENGINEERING.md`](../../ide/engineering.md).
 
 ## Retours
 

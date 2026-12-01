@@ -11,7 +11,7 @@ modeled on the releases of [uv](https://github.com/astral-sh/uv/releases),
 
 | Place | What it holds |
 | --- | --- |
-| [`framework/CHANGELOG.md`](../framework/CHANGELOG.md) and [`extension/CHANGELOG.md`](../extension/CHANGELOG.md) | Every version of that product, newest first, with `## Unreleased` at the top |
+| [`framework/CHANGELOG.md`](../../framework/CHANGELOG.md) and [`extension/CHANGELOG.md`](../../extension/CHANGELOG.md) | Every version of that product, newest first, with `## Unreleased` at the top |
 | [GitHub Release](https://github.com/y5ez3g/facadecode/releases) | A short summary of one version and how to install it |
 | Changelog tab on VS Code Marketplace | `extension/CHANGELOG.md` from the published VSIX. Later edits appear only with the next published version. |
 
@@ -35,7 +35,7 @@ Released on 2026-12-15.
 
 This example shows the format only. Its entries are not real changes.
 
-- **Heading.** Use the version alone, such as `## 0.0.2`. The [release script](../extension/scripts/release.mjs)
+- **Heading.** Use the version alone, such as `## 0.0.2`. The [release script](../../extension/scripts/release.mjs)
   looks for exactly this line in the Extension changelog of the tagged commit.
 - **Date.** On the next line, write the day the version became public as `Released on YYYY-MM-DD.` A prerelease or a
   later copy to GitHub does not set this date.

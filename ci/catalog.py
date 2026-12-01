@@ -224,28 +224,28 @@ def read_cases(root):
 
 
 def documented_p0_cases(root):
-    doc = (root / 'docs/CI.md').read_text()
+    doc = (root / 'docs/process/ci.md').read_text()
     try:
         table = doc.split('### P0 acceptance\n', 1)[1].split('\n## ', 1)[0]
     except IndexError as error:
-        raise AcceptanceError('docs/CI.md: P0 acceptance table is missing') from error
+        raise AcceptanceError('docs/process/ci.md: P0 acceptance table is missing') from error
     rows = [row for row in table.splitlines() if row.startswith('|')][2:]
     journeys = set()
     cases = set()
     for row in rows:
         match = re.match(r'^\| \x60([^\x60]+)\x60 ', row)
         if not match or not FLOW_ID.fullmatch(match[1]) or match[1] in journeys:
-            raise AcceptanceError(f'docs/CI.md: invalid or duplicate P0 journey in {row.split("|")[1].strip()}')
+            raise AcceptanceError(f'docs/process/ci.md: invalid or duplicate P0 journey in {row.split("|")[1].strip()}')
         journeys.add(match[1])
         names = row.split('|')[-2].strip().split(', ')
         for name in names:
             suffix = CASE_NAME.fullmatch(name)
             case_id = f'{match[1]}/{suffix[1]}' if suffix else None
             if case_id is None or case_id in cases:
-                raise AcceptanceError(f'docs/CI.md: invalid or duplicate P0 case {match[1]}/{name}')
+                raise AcceptanceError(f'docs/process/ci.md: invalid or duplicate P0 case {match[1]}/{name}')
             cases.add(case_id)
     if not journeys:
-        raise AcceptanceError('docs/CI.md: P0 acceptance table is empty')
+        raise AcceptanceError('docs/process/ci.md: P0 acceptance table is empty')
     return cases
 
 

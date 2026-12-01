@@ -1,6 +1,6 @@
-//! Where the daemon of the relay's Facade home listens, by the rule in `framework/protocol/DAEMON.md`,
-//! "Connect to the daemon". `facade-base` follows the same rule; the scenario tests that go
-//! through the relay keep the two the same.
+//! Where the daemon of the relay's Facade home listens, by the rule in
+//! `docs/framework/spec/interfaces/daemon-api.md`. `facade-base` follows the same rule; the
+//! scenario tests that go through the relay keep the two the same.
 
 use std::path::PathBuf;
 

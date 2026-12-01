@@ -260,7 +260,7 @@ class GateShadowTests(GateFixture, unittest.TestCase):
         self.evaluate('failure', REMOTE, 'completed with cancelled')
 
     def test_shared_policy_or_unclassified_paths_expand_scope(self):
-        for path in ('ci/cases.json', 'docs/CI.md',
+        for path in ('ci/cases.json', 'docs/process/ci.md',
                      '.github/workflows/windows-install-check.yml', 'shared-new-input'):
             with self.subTest(path=path):
                 route, products, workflows = select_workflows((path, 'ide/README.md'))
@@ -279,7 +279,7 @@ class GateShadowTests(GateFixture, unittest.TestCase):
         self.evaluate('success')
 
     def test_policy_route_reports_a_missing_pr_trigger(self):
-        self.prepare('docs/CI.md')
+        self.prepare('docs/process/ci.md')
         self.evaluate('failure', FRAMEWORK, 'no changed path matches')
 
     def test_required_workflow_with_an_unknown_trigger_is_blocked(self):

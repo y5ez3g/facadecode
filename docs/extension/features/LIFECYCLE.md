@@ -2,7 +2,7 @@
 
 Group 5 covers Facade Framework-backed editor. Groups 1–4 retain the legacy implementation transition rules.
 
-Layer 3. [Experience](../EXPERIENCE.md) explains use; [Rules](../RULES.md) owns identity, state and lifetime. This
+Layer 3. [Experience](../experience.md) explains use; [Rules](../rules.md) owns identity, state and lifetime. This
 document owns starts, naming, terminal, finding, closing, Resume and Pin interactions.
 
 | Group | Decides |
@@ -566,4 +566,4 @@ Native tab operations leave the workspace Pin as it was.
 | 4.1–4.2 | One service, truthful effects, current startup configuration, bounded cleanup without UI wait |
 | 5.1–5.5 | Start by machine and folder, automatic Managed Agent cards, terminal view actions, unified Resume, early Pin, session recovery and sessionless restart |
 
-Evidence: [Verification](../engineering/VERIFICATION.md).
+Evidence: [Verification](../engineering/verification.md).

@@ -2,8 +2,8 @@
 
 Group 5 covers collaboration through Facade Framework. Groups 1–4 retain the legacy implementation transition rules.
 
-Layer 3. Facade Extension exposes operations, not a team workflow. [RULES-1](../RULES.md#1-agent-messages) owns delivery;
-[MCP](../engineering/MCP.md) owns schemas. This document owns visible messages, message records and collaboration
+Layer 3. Facade Extension exposes operations, not a team workflow. [RULES-1](../rules.md#1-agent-messages) owns delivery;
+[MCP](../engineering/mcp.md) owns schemas. This document owns visible messages, message records and collaboration
 surfaces.
 
 | Group | Decides |
@@ -229,7 +229,7 @@ RULES-6.6.
 
 **Agents collaborate through MCP and the person can follow their work through Attach.**
 
-Facade Framework owns [messages and terminal operations](../../PRODUCT.md#interaction). Shell sends as the command
+Facade Framework owns [messages and terminal operations](../../product.md#interaction). Shell sends as the command
 line. The editor presents its own operation errors and shows the agent's terminal and its state. See RULES-6.7.
 
 ## Checks
@@ -241,4 +241,4 @@ line. The editor presents its own operation errors and shows the agent's termina
 | 3.1–3.3 | Own inbox only, one delivery state, reading cancels unstarted pastes and reports delivery, owned-draft completion under RULES-1.5, window-local records, a message to the person opened from its notification, thirty-day automatic cleanup |
 | 4.1–4.2 | Recipient-owned record with a sender copy, natural sender-close handling, no replay, complete readable cross-environment files and expiry |
 
-[Verification](../engineering/VERIFICATION.md) owns the evidence.
+[Verification](../engineering/verification.md) owns the evidence.

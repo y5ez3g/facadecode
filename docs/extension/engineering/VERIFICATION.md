@@ -426,7 +426,7 @@ Use Facade Framework builds from the QA handoff, including their native companio
 | `cutover-two-windows`, `cutover-prior-owner`, `cutover-separate-workspaces` | Same released and candidate pairs | Check recovery once for a shared workspace, continued custody for a live prior window, and sequential upgrade of independent workspaces on one home. |
 
 See the [runner's input checks](../../../extension/src/test/integration/run.ts#L766) and
-[Facade Framework compatibility scenarios](../../framework/ENGINEERING.md#compatibility-contracts).
+[Facade Framework compatibility scenarios](../../framework/islands/engineering.md#compatibility-contracts).
 
 ## Checks
 

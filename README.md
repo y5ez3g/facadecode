@@ -86,9 +86,9 @@ The IDE is a fork of VS Code that installs alongside your existing editor and sh
 ## Building from Source
 
 - **Extension:** Provide [`extension/AGENTS.md`](extension/AGENTS.md) to your coding agent to build the package.
-- **IDE:** Provide [`docs/ide/RELEASE.md`](docs/ide/RELEASE.md) to your coding agent to build the application.
+- **IDE:** Provide [`docs/ide/RELEASE.md`](docs/ide/release.md) to your coding agent to build the application.
 
-For contribution guidelines and branch discipline, see [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/ide/ENGINEERING.md`](docs/ide/ENGINEERING.md).
+For contribution guidelines and branch discipline, see [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/ide/ENGINEERING.md`](docs/ide/engineering.md).
 
 ## Feedback
 

@@ -16,11 +16,11 @@ Security vulnerabilities are not reported in issues; see [`SECURITY.md`](SECURIT
 
 ## Code
 
-Start with the [repository instructions](AGENTS.md). Use [Facade Framework engineering](docs/framework/ENGINEERING.md)
+Start with the [repository instructions](AGENTS.md). Use [Facade Framework engineering](docs/framework/islands/engineering.md)
 for Facade Framework and [the standalone extension instructions](extension/AGENTS.md) for editor work. The
-[product guide](docs/PRODUCT.md) describes the shared behavior.
+[product guide](docs/product.md) describes the shared behavior.
 
-For IDE work, open `ide/`, run its development commands there and follow [IDE engineering](docs/ide/ENGINEERING.md).
+For IDE work, open `ide/`, run its development commands there and follow [IDE engineering](docs/ide/engineering.md).
 The rules below apply to IDE changes.
 
 - Branch from `main` as `feature/<number>-<name>`.

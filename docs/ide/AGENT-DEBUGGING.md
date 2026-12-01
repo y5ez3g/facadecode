@@ -5,9 +5,9 @@ help. It sees the rendered terminal text, can paste a line or press keys, and ge
 a screen excerpt afterwards. The person can keep working in their current view.
 
 This specification owns three tools: `read_screen`, `type_text` and `press_keys`.
-[AGENT-LAUNCHER.md](AGENT-LAUNCHER.md) owns launch policy and lifetime.
-[AGENT-ORCHESTRATION.md](AGENT-ORCHESTRATION.md) owns reach, references, errors and
-transport. [AGENT-MESSAGES.md](AGENT-MESSAGES.md) owns ordinary communication and
+[AGENT-LAUNCHER.md](agent-launcher.md) owns launch policy and lifetime.
+[AGENT-ORCHESTRATION.md](agent-orchestration.md) owns reach, references, errors and
+transport. [AGENT-MESSAGES.md](agent-messages.md) owns ordinary communication and
 the doorbells that share the terminal input queue.
 
 The four documents describe one final behavior. Acceptance cases below are

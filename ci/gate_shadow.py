@@ -60,7 +60,7 @@ def select_workflows(paths):
     if 'extension/src/schema/protocol.ts' in paths:
         products = PRODUCTS
     if not products:
-        catalog = any(path == 'docs/CI-ACCEPTANCE.md'
+        catalog = any(path == 'docs/process/ci-acceptance.md'
                       or path.startswith(('framework/', 'extension/', 'docs/framework/', 'docs/extension/'))
                       for path in paths)
         return 'empty', products, (SHADOW,) if catalog else ()

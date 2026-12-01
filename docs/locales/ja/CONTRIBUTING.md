@@ -14,7 +14,7 @@
 
 ## コード
 
-このリポジトリでの作業の進め方は [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md) にまとめています。ビルド環境の準備、変更を確認するコマンド、そして以下のルールの全文です。
+このリポジトリでの作業の進め方は [`docs/ide/ENGINEERING.md`](../../ide/engineering.md) にまとめています。ビルド環境の準備、変更を確認するコマンド、そして以下のルールの全文です。
 
 - `main` から `feature/<number>-<name>` という名前でブランチを切ります。
 - rebase はせず、必ず merge します。機能はレビューを経て、`--no-ff` で `main` に入ります。

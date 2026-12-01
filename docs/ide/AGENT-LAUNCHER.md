@@ -9,10 +9,10 @@ This document is one of four specifications for a single product:
 
 | Document | Owns |
 | --- | --- |
-| [AGENT-LAUNCHER.md](AGENT-LAUNCHER.md) | Human entry points, identity, launch configuration, permissions and lifetime |
-| [AGENT-ORCHESTRATION.md](AGENT-ORCHESTRATION.md) | Starting, listing and stopping agents; worktrees; the shared tool contract |
-| [AGENT-MESSAGES.md](AGENT-MESSAGES.md) | Mailboxes, tasks, terminal doorbells and communication with the person |
-| [AGENT-DEBUGGING.md](AGENT-DEBUGGING.md) | Reading agent screens, typing, keys and final screen snapshots |
+| [AGENT-LAUNCHER.md](agent-launcher.md) | Human entry points, identity, launch configuration, permissions and lifetime |
+| [AGENT-ORCHESTRATION.md](agent-orchestration.md) | Starting, listing and stopping agents; worktrees; the shared tool contract |
+| [AGENT-MESSAGES.md](agent-messages.md) | Mailboxes, tasks, terminal doorbells and communication with the person |
+| [AGENT-DEBUGGING.md](agent-debugging.md) | Reading agent screens, typing, keys and final screen snapshots |
 
 Together they specify the final behavior. Later documents do not replace rules in
 earlier ones. Each subject has one owner; references use section identifiers such

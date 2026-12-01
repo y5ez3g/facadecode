@@ -1,6 +1,6 @@
 # Specification audit
 
-`docs/extension/` specifies the VS Code entry point described in [the product guide](../../PRODUCT.md). The audit
+`docs/extension/` specifies the VS Code entry point described in [the product guide](../../product.md). The audit
 checks rule structure and references.
 
 ## Reproducible checks
@@ -23,4 +23,4 @@ and the extension README.
 ## Evidence limits
 
 Specification completion, code completion and product verification remain separate. The audit runs no code, editor,
-CLI or platform suite; gates, required journeys and their status are in [Verification](../engineering/VERIFICATION.md).
+CLI or platform suite; gates, required journeys and their status are in [Verification](../engineering/verification.md).

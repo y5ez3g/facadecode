@@ -14,7 +14,7 @@
 
 ## 代码
 
-这个仓库怎么运作，写在 [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md) 里：怎么搭好构建环境、用哪些命令检查改动，以及下面这些规则的完整版本。
+这个仓库怎么运作，写在 [`docs/ide/ENGINEERING.md`](../../ide/engineering.md) 里：怎么搭好构建环境、用哪些命令检查改动，以及下面这些规则的完整版本。
 
 - 从 `main` 拉分支，命名为 `feature/<number>-<name>`。
 - 只合并，不 rebase：功能评审通过后，以 `--no-ff` 合并进 `main`。

@@ -6,9 +6,9 @@ read_messages. The person reads the agents' own terminal conversations and norma
 directs the root agent they started.
 
 This specification owns messages, tasks, doorbells and saved communication history.
-[AGENT-LAUNCHER.md](AGENT-LAUNCHER.md) owns permissions and startup behavior;
-[AGENT-ORCHESTRATION.md](AGENT-ORCHESTRATION.md) owns callers, reach, references and
-management tools; [AGENT-DEBUGGING.md](AGENT-DEBUGGING.md) owns terminal input and
+[AGENT-LAUNCHER.md](agent-launcher.md) owns permissions and startup behavior;
+[AGENT-ORCHESTRATION.md](agent-orchestration.md) owns callers, reach, references and
+management tools; [AGENT-DEBUGGING.md](agent-debugging.md) owns terminal input and
 screen inspection. These are complementary parts of one specification.
 
 # Part 1: Specification

@@ -14,7 +14,7 @@ Güvenlik açıkları issue'larda bildirilmez; bkz. [`SECURITY.md`](SECURITY.md)
 
 ## Kod
 
-Bu deponun nasıl işlediği [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md) dosyasında anlatılır: derleme ortamının nasıl kurulacağı, bir değişikliği denetleyen komutlar ve aşağıdaki kuralların tamamı.
+Bu deponun nasıl işlediği [`docs/ide/ENGINEERING.md`](../../ide/engineering.md) dosyasında anlatılır: derleme ortamının nasıl kurulacağı, bir değişikliği denetleyen komutlar ve aşağıdaki kuralların tamamı.
 
 - `main` dalından `feature/<number>-<name>` adıyla dal açın.
 - Merge edin, asla rebase etmeyin: bir özellik, incelemeden sonra `--no-ff` ile `main` dalına girer.

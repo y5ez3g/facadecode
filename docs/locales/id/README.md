@@ -86,9 +86,9 @@ IDE ini adalah fork dari VS Code yang dipasang berdampingan dengan editor Anda y
 ## Membangun dari Sumber
 
 - **Ekstensi:** Berikan [`extension/AGENTS.md`](../../../extension/AGENTS.md) kepada agen coding Anda untuk membangun paket.
-- **IDE:** Berikan [`docs/ide/RELEASE.md`](../../ide/RELEASE.md) kepada agen coding Anda untuk membangun aplikasi.
+- **IDE:** Berikan [`docs/ide/RELEASE.md`](../../ide/release.md) kepada agen coding Anda untuk membangun aplikasi.
 
-Untuk panduan kontribusi dan aturan branch, lihat [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) dan [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md).
+Untuk panduan kontribusi dan aturan branch, lihat [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) dan [`docs/ide/ENGINEERING.md`](../../ide/engineering.md).
 
 ## Masukan
 

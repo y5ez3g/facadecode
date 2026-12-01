@@ -202,7 +202,7 @@ For a Guest, YOLO determines reach. Shell and VS Code have full reach for the ac
 | hook output | What a hook prints for the CLI to read; functions that make it are `*_output` | answer |
 | plugin, extension | A CLI's own way to extend it, by that CLI's own name | — |
 | instructions | What the MCP server or a run's hook or extension tells a model about Facade Framework | — |
-| guide | The protocol's description for client authors, `DAEMON.md` | — |
+| guide | The protocol's description for client authors, `daemon-api.md` | — |
 
 ## Services, builds and takeover
 
@@ -362,7 +362,7 @@ code that mirrors them keeps it too.
 | `process` in an agent's record | The state of the run's operating system process |
 | the rule file keys `launch` and `status` | The rule's launch command and state sections |
 | `BlockKind` and the value `blocked` of the Program Status Protocol | What a CLI reports it waits for; Facade Framework's word is waiting, `WaitKind` |
-| `answer` in `DAEMON.md`'s prose | response |
+| `answer` in `daemon-api.md`'s prose | response |
 | `AgentCreator`, the type of `started_by` | What started an agent: started by. Only its `Agent` value is a creator |
 
 ## Names from elsewhere

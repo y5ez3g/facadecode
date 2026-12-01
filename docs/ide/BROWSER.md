@@ -63,7 +63,7 @@ Settings layout's Browser section includes `facade.browser.*`.
 
 ## BR4. Acceptance matrix
 
-Levels follow [WORKSPACE.md W15](WORKSPACE.md#w15-test-levels-and-evidence).
+Levels follow [WORKSPACE.md W15](workspace.md#w15-test-levels-and-evidence).
 
 | ID | Level | Setup and action | Required observation |
 | --- | --- | --- | --- |

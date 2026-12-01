@@ -8,19 +8,19 @@ Where the code disagrees with it, the code is fixed, or the owning rule is amend
 
 | Layer | Document | Owns |
 | --- | --- | --- |
-| 1 Product | [PRODUCT](PRODUCT.md) | Users, ways of working, access to every agent, responsibilities, priorities and scope |
-| 2 Experience | [EXPERIENCE](EXPERIENCE.md) | Complete human journeys |
-| 2 Shared rules | [RULES](RULES.md) | Messages, identity, client network, locations, state, error ownership, lifetime, reach, YOLO and retention |
-| 3 Common interaction | [UX](UX.md) | Native surfaces, fixed presentation, accessibility, commands/settings and languages |
-| 3 Features | [LIFECYCLE](features/LIFECYCLE.md) | Launch, names, editor terminals, finding, closing, Resume and Pin |
-| 3 Features | [WORKTREES](features/WORKTREES.md) | Folder/worktree discovery, native creation, deletion and observing external removal |
-| 3 Features | [PANEL](features/PANEL.md) | Cards, count, order, local filters and webview |
-| 3 Features | [COLLABORATION](features/COLLABORATION.md) | Cross-window agent operations, messages, human contact and message records |
-| 3 Features | [CONFIGURATION](features/CONFIGURATION.md) | `facade.json`, agent names, named CLI entries and icons, errors, native API setup and migration |
-| 4 Engineering | [ARCHITECTURE](engineering/ARCHITECTURE.md) | Runtime, window components, processes, data, packaging and working safeguards |
-| 4 Engineering | [CLIS](engineering/CLIS.md) | Native configuration, input readers, Facade Extension tool files, conversations and trust |
-| 4 Engineering | [MCP](engineering/MCP.md) | The eight agent tools, results, waits, injection and protocol |
-| 4 Verification | [VERIFICATION](engineering/VERIFICATION.md) | Gates G1, G2, G3 and G5, required journeys and scale, and their status |
+| 1 Product | [PRODUCT](product.md) | Users, ways of working, access to every agent, responsibilities, priorities and scope |
+| 2 Experience | [EXPERIENCE](experience.md) | Complete human journeys |
+| 2 Shared rules | [RULES](rules.md) | Messages, identity, client network, locations, state, error ownership, lifetime, reach, YOLO and retention |
+| 3 Common interaction | [UX](ux.md) | Native surfaces, fixed presentation, accessibility, commands/settings and languages |
+| 3 Features | [LIFECYCLE](features/lifecycle.md) | Launch, names, editor terminals, finding, closing, Resume and Pin |
+| 3 Features | [WORKTREES](features/worktrees.md) | Folder/worktree discovery, native creation, deletion and observing external removal |
+| 3 Features | [PANEL](features/panel.md) | Cards, count, order, local filters and webview |
+| 3 Features | [COLLABORATION](features/collaboration.md) | Cross-window agent operations, messages, human contact and message records |
+| 3 Features | [CONFIGURATION](features/configuration.md) | `facade.json`, agent names, named CLI entries and icons, errors, native API setup and migration |
+| 4 Engineering | [ARCHITECTURE](engineering/architecture.md) | Runtime, window components, processes, data, packaging and working safeguards |
+| 4 Engineering | [CLIS](engineering/clis.md) | Native configuration, input readers, Facade Extension tool files, conversations and trust |
+| 4 Engineering | [MCP](engineering/mcp.md) | The eight agent tools, results, waits, injection and protocol |
+| 4 Verification | [VERIFICATION](engineering/verification.md) | Gates G1, G2, G3 and G5, required journeys and scale, and their status |
 
 Read Product, then Experience, for the whole product in plain terms. Shared Rules defines behavior that crosses
 features. Lower layers supply exact details without adding work management, security services, rare features or extra
@@ -43,12 +43,12 @@ specification no longer has changes its expectation; it is not a reason to resto
 ## 3 Coverage and evidence limits
 
 The set contains **13 normative documents and 205 numbered rules**. `python3 -I -B docs/extension/audit/check_spec.py`,
-run from the repository root, checks their structure and references ([audit report](audit/REPORT.md)). It runs no code.
+run from the repository root, checks their structure and references ([audit report](audit/report.md)). It runs no code.
 
 Specification, code and product verification are separate claims. Required product evidence includes
 native/compatible-editor installation, routing between local and remote windows, the window-lifetime policy across
 reload, disconnect and close, each supported CLI's activity and message-input capabilities, 100-agent window usability
-and a real user's walkthrough; [Verification](engineering/VERIFICATION.md) owns the gates and their status. Unknown CLI
+and a real user's walkthrough; [Verification](engineering/verification.md) owns the gates and their status. Unknown CLI
 versions can start interactively and are attempted for messages; only verified capability/version/platform combinations
 are advertised as supported. Browser-only editors are not supported. No evidence is manufactured for an unavailable
 environment, and no platform gate is closed by declaration.

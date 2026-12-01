@@ -45,7 +45,7 @@ the handle.
 ## 5 What changes
 
 - Behavior that changes, and who decided it: <the spec, the owner, the General TL>.
-- The checks from [ENGINEERING](../ENGINEERING.md#islands), run on the layer's code: each line of the first check marked
+- The checks from [ENGINEERING](../islands/engineering.md#islands), run on the layer's code: each line of the first check marked
   as a shared value, a handle or a dependency; any line of the others explained.
 - The layer's build, `cargo clippy -- -D warnings` and its tests: <results, or "not written yet">.
 
@@ -58,7 +58,7 @@ the handle.
 ## 7 No closed doors, new words, renames
 
 - **No closed doors**: one line each on how the island keeps the rules in
-  [ARCHITECTURE](../ARCHITECTURE.md#rules-between-islands), or "does not apply": branching by operating system; agents
+  [ARCHITECTURE](../islands/architecture.md#rules-between-islands), or "does not apply": branching by operating system; agents
   and messages known by their numbers, never a process ID or a local path; what clients show comes through the
   protocol; the Linux code stays.
 - **New words**: <words the glossary lacks; send them to the bar raiser first>.

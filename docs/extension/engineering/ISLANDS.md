@@ -2,8 +2,8 @@
 
 This guide assigns engineering ownership within the current architecture. The extension owns VS Code interaction and workspace presentation. Facade Framework owns agent processes and records.
 Each island owns its state and the operations that change it. The organization follows the
-[Facade Framework island model](../../framework/ARCHITECTURE.md#islands) and its [engineering roles](../../framework/ENGINEERING.md#roles).
-[Architecture](ARCHITECTURE.md) gives the current module layout and host contracts.
+[Facade Framework island model](../../framework/islands/architecture.md#islands) and its [engineering roles](../../framework/islands/engineering.md#roles).
+[Architecture](architecture.md) gives the current module layout and host contracts.
 
 ## Ownership
 

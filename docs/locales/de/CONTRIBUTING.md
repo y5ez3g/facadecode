@@ -14,7 +14,7 @@ Sicherheitslücken werden nicht in Issues gemeldet; siehe [`SECURITY.md`](SECURI
 
 ## Code
 
-Wie dieses Repository funktioniert, steht in [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md): wie du einen Build einrichtest, mit welchen Befehlen du eine Änderung prüfst, und die folgenden Regeln in voller Länge.
+Wie dieses Repository funktioniert, steht in [`docs/ide/ENGINEERING.md`](../../ide/engineering.md): wie du einen Build einrichtest, mit welchen Befehlen du eine Änderung prüfst, und die folgenden Regeln in voller Länge.
 
 - Zweige von `main` als `feature/<number>-<name>` ab.
 - Mergen, nie rebasen: Ein Feature landet nach dem Review mit `--no-ff` auf `main`.

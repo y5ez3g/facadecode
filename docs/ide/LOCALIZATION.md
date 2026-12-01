@@ -3,7 +3,7 @@
 Facade Code's window speaks eleven languages besides English, and a person who installs it
 has nothing else to install to get one.
 
-[IDENTITY.md](IDENTITY.md) owns the product's name. The documents in [docs/locales/](../locales/README.md)
+[IDENTITY.md](identity.md) owns the product's name. The documents in [docs/locales/](../locales/README.md)
 (README, CONTRIBUTING, SECURITY) are translations of the repository's own, outside this document. Runtime translation
 JSON stays in `ide/locales/`; build paths below are relative to `ide/`.
 

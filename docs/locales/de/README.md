@@ -86,9 +86,9 @@ Die IDE ist ein Fork von VS Code, der neben Ihrem vorhandenen Editor installiert
 ## Aus dem Quellcode kompilieren
 
 - **Erweiterung:** Übergeben Sie [`extension/AGENTS.md`](../../../extension/AGENTS.md) an Ihren Coding-Agenten, um das Paket zu kompilieren.
-- **IDE:** Übergeben Sie [`docs/ide/RELEASE.md`](../../ide/RELEASE.md) an Ihren Coding-Agenten, um die Anwendung zu kompilieren.
+- **IDE:** Übergeben Sie [`docs/ide/RELEASE.md`](../../ide/release.md) an Ihren Coding-Agenten, um die Anwendung zu kompilieren.
 
-Informationen zu Beitragsrichtlinien und Branch-Disziplin finden Sie unter [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) und [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md).
+Informationen zu Beitragsrichtlinien und Branch-Disziplin finden Sie unter [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) und [`docs/ide/ENGINEERING.md`](../../ide/engineering.md).
 
 ## Feedback
 

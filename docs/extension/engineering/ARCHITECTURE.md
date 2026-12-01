@@ -5,7 +5,7 @@ apply to the transition. Groups 4 and 5 also specify shared packaging and engine
 
 Layer 4. The product and shared rules decide behavior; this document chooses the implementation structure and
 engineering safeguards. A platform behavior that only native evidence can prove, such as how the editor's windows
-reload, restart and close, is a proof obligation here (2.2); [Verification](VERIFICATION.md) owns the gates and their
+reload, restart and close, is a proof obligation here (2.2); [Verification](verification.md) owns the gates and their
 evidence.
 
 | Group | Decides |
@@ -57,7 +57,7 @@ in place and follows the existing notice in 1.4.
 
 **Use plain ports and explicit island interfaces.**
 
-[ISLANDS](ISLANDS.md) defines the owners and the [source map](../../../extension/islands.json) names each file, public
+[ISLANDS](islands.md) defines the owners and the [source map](../../../extension/islands.json) names each file, public
 export and permitted consumer. The activation root composes the islands. The workspace host supplies editor and operating
 system effects. The panel owns its projections, commands and pickers, and the webview uses the plain host/page contract.
 The local Window Component talks to the workspace host through session-validated native commands.
@@ -157,7 +157,7 @@ After confirmed exit, Pin recovery uses Facade Framework (1.4, 6.2).
 | --- | --- |
 | Execution settings file, `<Facade home>/facade.json` | User configuration, owned by CONFIGURATION; shared by windows in that execution environment |
 | Window Component global storage on the client computer, `home.json` | The resolved local Facade Extension: Home, written by local windows and read by remote windows' local components; absent when no local setting is set |
-| Facade Framework state | Process, session, machine, and delivery records under the Facade Framework home. See [Facade Framework architecture](../../framework/ARCHITECTURE.md). |
+| Facade Framework state | Process, session, machine, and delivery records under the Facade Framework home. See [Facade Framework architecture](../../framework/islands/architecture.md). |
 | Released TypeScript state | Supervisor registry and exact run inventory, URI ledger, native handover, old ownership generations and saved Pins under the execution home's extension directory. The old release owns its active records. |
 | Facade Framework workspace roster | Roster and Pins owns v1 membership, Pins, hidden agents and import markers in orchestrator-workspace.json. All writes use the roster lock. Windows observe the file through a directory watch. If the watch is lost or unavailable, reread the file immediately and poll for the rest of that opening, including after a transient read failure. |
 | Legacy cutover record, `<Facade home>/extension/legacy-cutover.json` | The cutover owner records exact consent, exit evidence and historical stop requests, and keeps the Pin snapshots until the earlier workspaces can import them. Confirmed exits leave the active inventory. The migration adapter holds scoped notice and shared recovery locks and keeps recovery attempts and confirmed references. Retain the snapshots for the legacy compatibility period. |
@@ -601,4 +601,4 @@ VSIX. The archives are `facade-framework-darwin-<arch>.tar.gz`, `facade-framewor
 | 4.1–4.4 | Build/package checks and native platform matrix, extension-pack installation in local and remote windows, development-build state ignored without migration, locale completeness |
 | 5.1–5.4 | Evidence and command logs, isolated profile/config paths, dirty-tree preservation, no unrequested Git publication |
 
-See [Verification](VERIFICATION.md) for the gates and their status.
+See [Verification](verification.md) for the gates and their status.

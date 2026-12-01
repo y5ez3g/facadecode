@@ -738,7 +738,7 @@ installed CLI is the runtime evidence.
 
 **The VS Code entry point obtains CLI choices, start results, titles and saved sessions from Facade Framework.**
 
-The [product's CLI table](../../PRODUCT.md#cli-differences) summarizes CLI-specific behavior, including
+The [product's CLI table](../../product.md#cli-differences) summarizes CLI-specific behavior, including
 custom-program capabilities. The [rules implementation and specification](../../framework/islands/rules.md) describe
 adapter details. The editor uses RULES-6.6 for settings and LIFECYCLE-5.4 for Resume.
 
@@ -795,4 +795,4 @@ destination's CLI entry. This includes a Shell launch issued from inside that ru
 | 4.1–4.2 | Show Agent Command Line describes and redacts the configured launch and run-settings JSON, writes no preview files, and says where no trust entry is written; staged cwd validation |
 | 5.1–5.2 | Fresh versioned fixtures plus isolated real CLI probes; no claim inferred from a dated observation |
 
-See [Verification](VERIFICATION.md). Never probe a real CLI in the owner's state directory; never run Qwen probes.
+See [Verification](verification.md). Never probe a real CLI in the owner's state directory; never run Qwen probes.

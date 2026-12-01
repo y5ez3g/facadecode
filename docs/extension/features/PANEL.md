@@ -3,7 +3,7 @@
 Group 4 covers Facade Framework-backed Panel. Groups 1–3 retain the legacy implementation transition rules and existing
 presentation and accessibility details where they apply.
 
-Layer 3. The panel displays this window's agents. [Rules](../RULES.md) owns meanings; [UX](../UX.md) owns common
+Layer 3. The panel displays this window's agents. [Rules](../rules.md) owns meanings; [UX](../ux.md) owns common
 interaction and tokens. This document owns the card, list, filter and webview contract.
 
 | Group | Decides |
@@ -465,4 +465,4 @@ the location condition identifies one destination. Cancel preserves the current 
 | 2.1–2.3 | Insertion into the two queues and manual order, retained failure, the selection unmoved while the pinned tabs of a reload, an extension-host restart or Pin restoration open and on the last one opened after, exact context target from the gear and the keys, no menu on a right click, the card under the pointer kept through the editor's menu and the click that closes it, filter removal/read failure |
 | 3.1–3.3 | Generation-isolated replies/actions with current target validation, coherent badge, icons refreshed on settings save/create/remove, XSS/command-link payloads, hide/show browsing-position restore without focus theft, input-to-paint and scrolling |
 
-Evidence: [Verification](../engineering/VERIFICATION.md). Visual tests use an isolated editor profile.
+Evidence: [Verification](../engineering/verification.md). Visual tests use an isolated editor profile.

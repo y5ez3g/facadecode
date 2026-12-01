@@ -4,7 +4,7 @@ Group 5 covers worktrees in Facade Framework-backed editor. Groups 1–4 cover t
 
 Layer 3. Ordinary folders are the baseline; Git and worktrees are optional under PRODUCT-5.4. This document owns location
 catalogs, native creation, the confirmed deletion of a linked worktree and observation of external location removal.
-[Rules](../RULES.md) owns identities; [Lifecycle](LIFECYCLE.md) owns start defaults.
+[Rules](../rules.md) owns identities; [Lifecycle](lifecycle.md) owns start defaults.
 
 | Group | Decides |
 | --- | --- |
@@ -278,4 +278,4 @@ delete a worktree. Workspace folder changes leave agent lifetimes to Facade Fram
 | 3.1–3.3 | Qualified location labels, no other location commands, deletion only of a confirmed clean linked worktree without `--force`, external removal closes, disconnection is not deletion |
 | 4.1–4.3 | Native API evidence, local/remote paths, partial creation, view-menu registration with Command Palette exclusion, and structured argument validation |
 
-Evidence: [Verification](../engineering/VERIFICATION.md). Git tests use disposable repositories.
+Evidence: [Verification](../engineering/verification.md). Git tests use disposable repositories.

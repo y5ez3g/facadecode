@@ -127,7 +127,7 @@ To run Claude Code on another Anthropic-compatible API, give an entry the variab
 
 The generated file includes three commented examples: **Claude · Other**, **Codex · Other** and **Aider**. Uncomment any that you want. For the provider examples, replace `YOUR_PROVIDER_URL` and `YOUR_API_KEY` with your provider's address and key, and check its model names. Their comments give OpenRouter and Qwen Cloud addresses as samples; the sample model is DeepSeek V4.1 Flash. A key pasted into the file is stored in plain text. Use `${env:NAME}` to read it from the editor's environment and keep it out of this file.
 
-For Codex, the **Codex · Other** example defines its provider through `-c` options in `args` and supplies the key through `env`; no other configuration file is needed. The key then travels in the process environment, which Codex's shell snapshots may copy. You can instead keep a native profile such as `~/.codex/work.config.toml`, select it with `"args": ["--profile", "work"]`, and use its `auth` command to obtain the key without putting it in the environment. The [configuration guide](https://github.com/y5ez3g/facadecode/blob/main/docs/extension/features/CONFIGURATION.md#5-using-another-api) shows both Codex setups and the other CLIs.
+For Codex, the **Codex · Other** example defines its provider through `-c` options in `args` and supplies the key through `env`; no other configuration file is needed. The key then travels in the process environment, which Codex's shell snapshots may copy. You can instead keep a native profile such as `~/.codex/work.config.toml`, select it with `"args": ["--profile", "work"]`, and use its `auth` command to obtain the key without putting it in the environment. The [configuration guide](https://github.com/y5ez3g/facadecode/blob/main/docs/extension/features/configuration.md#5-using-another-api) shows both Codex setups and the other CLIs.
 
 ## Status and Known Limitations
 
@@ -142,7 +142,7 @@ Provide [`extension/AGENTS.md`](https://github.com/y5ez3g/facadecode/blob/main/e
 ### Working on it
 
 Read [AGENTS.md](AGENTS.md) before changing anything. The [extension's specification](../docs/extension/README.md) defines
-the target; [Verification](../docs/extension/engineering/VERIFICATION.md) defines the required evidence.
+the target; [Verification](../docs/extension/engineering/verification.md) defines the required evidence.
 
 Use Node 24 (`.nvmrc`). Install the locked dependencies, then compile, build and test, all inside `extension/`:
 

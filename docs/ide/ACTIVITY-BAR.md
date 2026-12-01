@@ -4,9 +4,9 @@ The activity bar chooses a workbench view, such as Explorer or Search. The
 workspace bar chooses a project or worktree. These are separate parts of the
 window; this document describes the activity bar.
 
-[WORKSPACE.md](WORKSPACE.md) owns the workspace bar, folder navigation, the rest of
-the window layout and dialog styling. [WORKTREE.md](WORKTREE.md) owns Git worktree
-behavior. [IDENTITY.md](IDENTITY.md) owns the product identity.
+[WORKSPACE.md](workspace.md) owns the workspace bar, folder navigation, the rest of
+the window layout and dialog styling. [WORKTREE.md](worktree.md) owns Git worktree
+behavior. [IDENTITY.md](identity.md) owns the product identity.
 
 # Part 1: Specification
 
@@ -55,14 +55,14 @@ the active icon behave as in the activity bar. The storage keys are the activity
 bar's, so what a person pinned, hid and reordered survives a move between locations.
 
 The surrounding grid, workspace toggle and title-bar controls are specified in
-[WORKSPACE.md W10.1](WORKSPACE.md#w101-the-grid-and-the-title-bar-row).
+[WORKSPACE.md W10.1](workspace.md#w101-the-grid-and-the-title-bar-row).
 
 # Part 3: Acceptance
 
 ## AB5. Acceptance matrix
 
-Levels and evidence follow [WORKSPACE.md W15](WORKSPACE.md#w15-test-levels-and-evidence);
-the shared execution plan is [W19](WORKSPACE.md#w19-shared-test-plan).
+Levels and evidence follow [WORKSPACE.md W15](workspace.md#w15-test-levels-and-evidence);
+the shared execution plan is [W19](workspace.md#w19-shared-test-plan).
 The WS-45 through WS-47 ids are retained so existing test and procedure references
 continue to name the same cases. Requirements are not claims that the implementation
 already passes them.

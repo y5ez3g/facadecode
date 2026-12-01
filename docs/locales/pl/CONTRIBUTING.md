@@ -14,7 +14,7 @@ Luk bezpieczeństwa nie zgłasza się w issues; zobacz [`SECURITY.md`](SECURITY.
 
 ## Kod
 
-Jak pracujemy w tym repozytorium, opisuje [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md): jak przygotować build, jakie polecenia sprawdzają zmianę, a także pełną treść poniższych zasad.
+Jak pracujemy w tym repozytorium, opisuje [`docs/ide/ENGINEERING.md`](../../ide/engineering.md): jak przygotować build, jakie polecenia sprawdzają zmianę, a także pełną treść poniższych zasad.
 
 - Twórz gałąź od `main` jako `feature/<number>-<name>`.
 - Merge, nigdy rebase: funkcja trafia do `main` przez `--no-ff`, po przeglądzie kodu.

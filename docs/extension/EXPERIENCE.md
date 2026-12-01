@@ -1,6 +1,6 @@
 # VS Code experience
 
-[the product guide](../PRODUCT.md) defines the product. [Shared rules](RULES.md#6-the-vs-code-entry-point) and the feature
+[the product guide](../product.md) defines the product. [Shared rules](rules.md#6-the-vs-code-entry-point) and the feature
 specifications define how these journeys behave in Facade Framework-backed editor. The legacy implementation retains its
 transition rules in the corresponding feature specifications.
 
@@ -77,4 +77,4 @@ Remote-SSH works against Facade Framework on the remote editor host. See RULES-6
 | 2 | Discover a Shell-started agent, attach from both entry points, and open a team including existing helpers |
 | 3 | Distinguish Close, Hide, Stop and Remove; reopen and resume Pins and confirm the first-open upgrade migration |
 
-[Verification](engineering/VERIFICATION.md) records evidence.
+[Verification](engineering/verification.md) records evidence.

@@ -86,9 +86,9 @@ IDE プレビュー版のダウンロード：[macOS (Apple silicon, .dmg)](http
 ## ソースからのビルド
 
 - **拡張機能：**コーディングエージェントに [`extension/AGENTS.md`](../../../extension/AGENTS.md) を渡してパッケージをビルドします。
-- **IDE：**コーディングエージェントに [`docs/ide/RELEASE.md`](../../ide/RELEASE.md) を渡してアプリケーションをビルドします。
+- **IDE：**コーディングエージェントに [`docs/ide/RELEASE.md`](../../ide/release.md) を渡してアプリケーションをビルドします。
 
-コントリビューションガイドラインとブランチのルールについては、[`CONTRIBUTING.md`](../../../CONTRIBUTING.md) および [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md) を参照してください。
+コントリビューションガイドラインとブランチのルールについては、[`CONTRIBUTING.md`](../../../CONTRIBUTING.md) および [`docs/ide/ENGINEERING.md`](../../ide/engineering.md) を参照してください。
 
 ## フィードバック
 

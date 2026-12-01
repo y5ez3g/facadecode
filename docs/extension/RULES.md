@@ -1,6 +1,6 @@
 # Shared rules
 
-[the product guide](../PRODUCT.md) defines the product. Group 6 owns Facade Framework-backed VS Code entry point.
+[the product guide](../product.md) defines the product. Group 6 owns Facade Framework-backed VS Code entry point.
 Groups 1–5 describe the legacy implementation during the transition.
 
 | Group | Decides |
@@ -569,7 +569,7 @@ gets the approvals for Facade Extension's tools and its Codex hook. YOLO enables
 where available. Person starts keep the CLI's own startup prompts. Only MCP `start_agent` counts as an agent start.
 Shell, editor and resume use person policy. Agent starts disable native automatic updates. With YOLO on an agent
 start also clears supported startup prompts. Login remains a CLI interaction. See CLIS-6.3.
-The [product's CLI table](../PRODUCT.md#cli-differences) owns the summary of differences.
+The [product's CLI table](../product.md#cli-differences) owns the summary of differences.
 
 ### 6.7 Messages, machines and tools
 
@@ -577,7 +577,7 @@ The [product's CLI table](../PRODUCT.md#cli-differences) owns the summary of dif
 
 Facade Framework owns the common Shell and MCP contracts, including Guest identity, delivery outcomes and the eight
 tools. A failed background delivery or a watchdog incident produces a Facade Extension notice (🔔). Startup trouble and
-the first prompt's failure share one notice. The [product guide](../PRODUCT.md#messages) defines the outcomes.
+the first prompt's failure share one notice. The [product guide](../product.md#messages) defines the outcomes.
 The editor displays its own operation errors. Open the agent's terminal or inspect its state to see its work.
 WSL and Dev Containers reached as machines use SSH you configure and `facade machine add`. Remote-SSH itself opens
 an editor whose extension host uses that machine's Facade Framework.
@@ -601,4 +601,4 @@ window membership or automatic Remote-SSH registration. The extension reads pers
 | 5.1–5.3 | Invalid requests, request-ID retries and independent starts without a request ID, simple cancellation/capacity, thirty-day message cleanup |
 | 6.1–6.8 | Shared workspace list and upgrade, Facade Framework agent list and Resume, shared Attach grid and card actions, Pin recovery, SSH locations, settings and transition cleanup |
 
-[Verification](engineering/VERIFICATION.md) owns actual evidence.
+[Verification](engineering/verification.md) owns actual evidence.

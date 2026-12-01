@@ -1,7 +1,7 @@
 # VS Code product scope
 
-[The product guide](../PRODUCT.md) defines the two products and their Shell, MCP and VS Code entry points. This page describes
-the editor's scope. [Experience](EXPERIENCE.md) follows the editor journeys and [Shared rules](RULES.md) owns their
+[The product guide](../product.md) defines the two products and their Shell, MCP and VS Code entry points. This page describes
+the editor's scope. [Experience](experience.md) follows the editor journeys and [Shared rules](rules.md) owns their
 common behavior.
 
 ## 1 Purpose and audience
@@ -54,7 +54,7 @@ Each extension host connects to its machine's Facade Framework. The CLI owns its
 
 **Use familiar VS Code surfaces and terminology.**
 
-The shared [glossary](../framework/GLOSSARY.md) supplies terms. Pin, Resume, Attach, Detach, YOLO and Guest keep these
+The shared [glossary](../framework/glossary.md) supplies terms. Pin, Resume, Attach, Detach, YOLO and Guest keep these
 names across languages.
 
 ### 4.2 Simple feedback
@@ -75,7 +75,7 @@ Resume picks up saved work; a Pin records the workspace's intent to reopen an ag
 
 **Support claims follow verified editor and native platform combinations.**
 
-The [verification gates](engineering/VERIFICATION.md) describe evidence for installation and the editor journeys.
+The [verification gates](engineering/verification.md) describe evidence for installation and the editor journeys.
 
 ### 5.3 Remote editors
 

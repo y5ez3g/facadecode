@@ -6,12 +6,12 @@ folder terminals and the built-in views follow that selection; extensions contin
 to see every workspace folder.
 
 This document defines folder membership, navigation, editor and terminal behavior,
-and the workspace bar. [ACTIVITY-BAR.md](ACTIVITY-BAR.md) defines the separate view
-icon bar, its locations and interaction. [WORKTREE.md](WORKTREE.md) defines Git
+and the workspace bar. [ACTIVITY-BAR.md](activity-bar.md) defines the separate view
+icon bar, its locations and interaction. [WORKTREE.md](worktree.md) defines Git
 worktree discovery, creation, setup and deletion. References beginning with AB and
-WT refer to those documents. [IDENTITY.md](IDENTITY.md) defines product branding and
+WT refer to those documents. [IDENTITY.md](identity.md) defines product branding and
 distribution.
-[AGENT-LAUNCHER.md](AGENT-LAUNCHER.md) defines agent lifetime and integration.
+[AGENT-LAUNCHER.md](agent-launcher.md) defines agent lifetime and integration.
 
 Each document separates required behavior, implementation guidance and acceptance.
 A requirement is not a claim that the current code implements it. L1 requires the
@@ -125,7 +125,7 @@ to `folders[]` keeps it, and Save Workspace As carries the storage to the new id
 | `facade.titleBar.showAppIcon` | `false` | W10.1 |
 
 Activity-bar location and secondary-side-bar defaults are listed in
-[ACTIVITY-BAR.md AB3](ACTIVITY-BAR.md#ab3-settings).
+[ACTIVITY-BAR.md AB3](activity-bar.md#ab3-settings).
 
 ## W3. Invariants
 
@@ -595,7 +595,7 @@ The title bar contains the workspace toggle, menu, command center, view-containe
 icons and layout controls. The toolbar host and placement are specified below.
 
 The activity-bar locations, toolbar interaction and secondary-side-bar default are
-specified in [ACTIVITY-BAR.md](ACTIVITY-BAR.md).
+specified in [ACTIVITY-BAR.md](activity-bar.md).
 
 | Thing | Value |
 | --- | --- |
@@ -900,7 +900,7 @@ W19 gives the fixture, test order, failure cases and release gate.
 ## W16. Acceptance matrix
 
 The activity-bar cases WS-45 through WS-47 are in
-[ACTIVITY-BAR.md AB5](ACTIVITY-BAR.md#ab5-acceptance-matrix). Existing case ids remain
+[ACTIVITY-BAR.md AB5](activity-bar.md#ab5-acceptance-matrix). Existing case ids remain
 unchanged across both documents.
 
 ### W16.1 The workspace
@@ -1042,8 +1042,8 @@ records described by W15.
 
 ## W19. Shared test plan
 
-This is the execution plan for this document, [ACTIVITY-BAR.md](ACTIVITY-BAR.md)
-and [WORKTREE.md](WORKTREE.md). Their WS and WTA tables define the expected behavior.
+This is the execution plan for this document, [ACTIVITY-BAR.md](activity-bar.md)
+and [WORKTREE.md](worktree.md). Their WS and WTA tables define the expected behavior.
 This section defines fixtures, observation, fault injection and the release gate.
 It is not a record that the implementation has passed.
 

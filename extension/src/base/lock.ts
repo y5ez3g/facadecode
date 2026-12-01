@@ -37,7 +37,7 @@ export type FileLock = <T>(file: string, fn: () => T) => T;
 /**
  * How a lock is taken: `keepLive`, never over a holder whose process still runs, whatever the lock's age - only once it
  * ended, or its process id is another process's, which the start time the lock records tells - as the machine's counters
- * are (AGENT-LAUNCHER.md, L12). Where neither start time can be read, the program decides, and where that cannot be told
+ * are (agent-launcher.md, L12). Where neither start time can be read, the program decides, and where that cannot be told
  * either, the age, as for any lock.
  */
 export interface FileLockOptions {

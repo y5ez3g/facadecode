@@ -1,8 +1,8 @@
 //! The agent operations that join several parts of the daemon: start, resume, stop, remove,
 //! rename, a run's exit, and the environment an agent's CLI started with. Each keeps the order the
-//! parts are called in (docs/framework/ARCHITECTURE.md): the number before the process, the process before
-//! the record, the record before the actor and the list, and the transaction before the list
-//! changes.
+//! parts are called in (docs/framework/islands/architecture.md): the number before the process,
+//! the process before the record, the record before the actor and the list, and the transaction
+//! before the list changes.
 
 use std::collections::{BTreeMap, hash_map::Entry};
 use std::sync::Arc;

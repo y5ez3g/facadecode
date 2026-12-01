@@ -14,7 +14,7 @@ Las vulnerabilidades de seguridad no se reportan en issues; consulta [`SECURITY.
 
 ## Código
 
-Cómo funciona este repositorio está en [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md): cómo preparar una compilación, los comandos que comprueban un cambio y las reglas siguientes al completo.
+Cómo funciona este repositorio está en [`docs/ide/ENGINEERING.md`](../../ide/engineering.md): cómo preparar una compilación, los comandos que comprueban un cambio y las reglas siguientes al completo.
 
 - Crea la rama desde `main` como `feature/<number>-<name>`.
 - Fusiona, nunca hagas rebase: una funcionalidad llega a `main` con `--no-ff`, después de la revisión.

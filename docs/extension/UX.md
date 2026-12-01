@@ -3,7 +3,7 @@
 Group 6 covers controls for Facade Framework-backed editor. Groups 1–5 retain the legacy implementation transition rules
 and the existing native appearance and accessibility details where applicable.
 
-Layer 3. [Product](PRODUCT.md) prioritizes capability, familiarity and simplicity; [Rules](RULES.md) owns status/notification meaning.
+Layer 3. [Product](product.md) prioritizes capability, familiarity and simplicity; [Rules](rules.md) owns status/notification meaning.
 This document owns common surfaces, presentation, accessibility, commands and settings. Feature documents own behavior.
 
 | Group | Decides |
@@ -314,7 +314,7 @@ Closing an editor tab closes its live view. Keep existing command IDs for these 
 
 ### 6.2 Settings and languages
 
-**Use the shared [glossary](../framework/GLOSSARY.md) and keep the product's command terms across locales.**
+**Use the shared [glossary](../framework/glossary.md) and keep the product's command terms across locales.**
 
 Pin, Resume, YOLO and Guest keep their names in all translations. Open Settings follows CONFIGURATION-1.2.
 For a settings problem on that machine, Edit in facade.json opens the file under CONFIGURATION-7.1. For a problem on another machine, report the target and direct the person to its settings.
@@ -332,4 +332,4 @@ cannot start or connect to Facade Framework. The legacy cutover uses the action 
 | 4.1–4.2 | Every Open Settings entry opens the Settings section on the User/Remote tab, or remote facade.json for JSON users; unusable-home errors open that tab at Facade Extension: Home; its link and deprecated keys' links open the local/remote file; Facade Extension: Home plus set deprecated legacy keys; migration conflicts open the old editor settings JSON; defaults and validation; native editor environment precedence; future starts versus living processes, locally and remotely |
 | 5.1–5.3 | Localization/build audit, idle/update measurement and isolated visual evidence |
 
-Evidence: [Verification](engineering/VERIFICATION.md).
+Evidence: [Verification](engineering/verification.md).

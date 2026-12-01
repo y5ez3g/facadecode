@@ -86,9 +86,9 @@ IDE представляет собой форк VS Code, который уст�
 ## Сборка из исходного кода
 
 - **Расширение:** передайте [`extension/AGENTS.md`](../../../extension/AGENTS.md) вашему агенту-разработчику для сборки пакета.
-- **IDE:** передайте [`docs/ide/RELEASE.md`](../../ide/RELEASE.md) вашему агенту-разработчику для сборки приложения.
+- **IDE:** передайте [`docs/ide/RELEASE.md`](../../ide/release.md) вашему агенту-разработчику для сборки приложения.
 
-Руководство по внесению вклада и правила работы с ветками см. в [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) и [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md).
+Руководство по внесению вклада и правила работы с ветками см. в [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) и [`docs/ide/ENGINEERING.md`](../../ide/engineering.md).
 
 ## Обратная связь
 

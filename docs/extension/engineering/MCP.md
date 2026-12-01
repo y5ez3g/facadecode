@@ -2,8 +2,8 @@
 
 Group 7 describes the active MCP boundary. Groups 1–6 preserve the legacy implementation interface during the transition.
 
-Layer 4. [Rules](../RULES.md) owns effects and
-[Collaboration](../features/COLLABORATION.md) owns message experience.
+Layer 4. [Rules](../rules.md) owns effects and
+[Collaboration](../features/collaboration.md) owns message experience.
 
 | Group | Decides |
 | --- | --- |
@@ -513,9 +513,9 @@ with incompatible arguments fails explicitly.
 **Agents and external applications use Facade Framework's MCP tools through `facade-mcp`, the relay of Facade API
 v1's MCP entry point.**
 
-The [product](../../PRODUCT.md) describes machine-scoped starts, Guest identity, addressing and message delivery.
+The [product](../../product.md) describes machine-scoped starts, Guest identity, addressing and message delivery.
 The [generated tool descriptions](../../../framework/crates/base/src/texts/tools.json) define the tool arguments and
-results. The [daemon API](../../../framework/protocol/DAEMON.md) defines the wire contract. VS Code starts and attaches through
+results. The [daemon API](../../framework/spec/interfaces/daemon-api.md) defines the wire contract. VS Code starts and attaches through
 its own Facade Framework client. Background delivery failures and creator watchdog notices use the recipient's Facade Extension
 inbox. A startup incident and a failed initial prompt share one notice. See RULES-6.7.
 
@@ -545,7 +545,7 @@ extend the built-in CLI catalog. For each responding machine, `list_agents` can 
 CLI names in its default start context. Copy a name and the machine's `selector` into `start_agent`. If the lookup
 fails, the machine row can report `cli_error` with no `clis` field. Start checks the selected entry in the requested
 context and reports the reason and available entries on refusal. A request for an unsupported model or effort uses
-the same refusal in Shell, MCP and settings validation. See the [product's CLI table](../../PRODUCT.md#cli-differences).
+the same refusal in Shell, MCP and settings validation. See the [product's CLI table](../../product.md#cli-differences).
 
 For a Guest or a remote machine, the catalog uses the target login environment and directory. A local Guest start
 uses its verified relay environment. A local managed agent's catalog uses its verified run environment and
@@ -600,4 +600,4 @@ Only the original recipient can answer. The first linked reply reaches the waiti
 | 5.1–5.2 | Current/final screen, last lines, text/key limits, drafts, rejected controls/aliases, partial input |
 | 6.1–6.2 | Run identity, optional server, schemas, annotations, ID deduplication |
 
-[Verification](VERIFICATION.md) owns the evidence.
+[Verification](verification.md) owns the evidence.

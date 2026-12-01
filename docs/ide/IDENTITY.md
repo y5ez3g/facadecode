@@ -6,10 +6,10 @@ uses, its words and the AI it fronts. It is decided from the top down: a princip
 (I1), one test that separates identity from compatibility (I2), and each kind of
 identity in turn.
 
-[ACTIVITY-BAR.md](ACTIVITY-BAR.md) owns view-icon placement and interaction.
-[WORKSPACE.md](WORKSPACE.md) owns the workspace bar, the rest of the window layout
+[ACTIVITY-BAR.md](activity-bar.md) owns view-icon placement and interaction.
+[WORKSPACE.md](workspace.md) owns the workspace bar, the rest of the window layout
 and its defaults, and defines the test levels (W15) that Part 3 uses. L1 includes
-this document, ACTIVITY-BAR.md, WORKSPACE.md and [WORKTREE.md](WORKTREE.md).
+this document, ACTIVITY-BAR.md, WORKSPACE.md and [WORKTREE.md](worktree.md).
 
 Acceptance cases are requirements to verify, not claims that the implementation
 already passes them.

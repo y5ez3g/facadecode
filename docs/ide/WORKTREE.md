@@ -4,10 +4,10 @@ A Git worktree is a directory containing a working copy of a repository. Facade
 lists related worktrees together and lets people create, open and delete them.
 Opening one adds it to the normal workspace folder list when necessary.
 
-[WORKSPACE.md](WORKSPACE.md) owns folder switching, editors, terminals and window
-lifetime. [ACTIVITY-BAR.md](ACTIVITY-BAR.md) defines the separate view icon bar.
+[WORKSPACE.md](workspace.md) owns folder switching, editors, terminals and window
+lifetime. [ACTIVITY-BAR.md](activity-bar.md) defines the separate view icon bar.
 W references below refer to WORKSPACE.md. This document owns the Git
-operations and their effects on disk. [AGENT-LAUNCHER.md](AGENT-LAUNCHER.md) owns
+operations and their effects on disk. [AGENT-LAUNCHER.md](agent-launcher.md) owns
 agent lifetime, including agents working in directories outside the folder list.
 
 WT rule numbers remain stable so code and tests can cite them. Acceptance cases
@@ -735,8 +735,8 @@ way to determine whether a requested operation succeeded.
 
 ## WT-12. Acceptance matrix
 
-Levels and evidence follow [WORKSPACE.md W15](WORKSPACE.md#w15-test-levels-and-evidence).
-Its [W19](WORKSPACE.md#w19-shared-test-plan) defines the real-Git fixtures, fault
+Levels and evidence follow [WORKSPACE.md W15](workspace.md#w15-test-levels-and-evidence).
+Its [W19](workspace.md#w19-shared-test-plan) defines the real-Git fixtures, fault
 injection and integrated gate.
 
 | ID | Level | Setup and action | Required observation |

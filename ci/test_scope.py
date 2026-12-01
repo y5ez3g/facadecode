@@ -24,14 +24,14 @@ class PilotScopeTests(unittest.TestCase):
     def test_selects_product_changes_and_shared_inputs(self):
         both = ('framework', 'extension')
         examples = {
-            'docs and IDE': (('docs/CI-ACCEPTANCE.md', 'docs/framework/protocol.md', 'framework/README.md', 'ide/src/change.ts'), ()),
+            'docs and IDE': (('docs/process/ci-acceptance.md', 'docs/framework/protocol.md', 'framework/README.md', 'ide/src/change.ts'), ()),
             'policy': (('ci/evidence.py',), both),
             'workflow': (('.github/workflows/extension-check.yml',), both),
             'native Framework workflow': (('.github/workflows/framework-check.yml',), both),
             'remote editor workflow': (('.github/workflows/extension-remote.yml',), both),
             'release workflow': (('.github/workflows/extension-release.yml',), both),
             'release mirror': (('.github/release-mirror/worker.mjs',), both),
-            'design': (('docs/CI.md',), both),
+            'design': (('docs/process/ci.md',), both),
             'framework code and editor binaries': (('framework/crates/daemon/src/lib.rs',), both),
             'shared names': (('extension/src/base/names.ts',), both),
             'extension source': (('extension/src/extension.ts',), ('extension',)),

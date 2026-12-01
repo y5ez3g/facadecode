@@ -86,9 +86,9 @@ IDE là một bản fork của VS Code, cài đặt độc lập bên cạnh tr�
 ## Xây dựng từ mã nguồn
 
 - **Tiện ích mở rộng:** Cung cấp [`extension/AGENTS.md`](../../../extension/AGENTS.md) cho agent lập trình của bạn để xây dựng gói tiện ích.
-- **IDE:** Cung cấp [`docs/ide/RELEASE.md`](../../ide/RELEASE.md) cho agent lập trình của bạn để xây dựng ứng dụng.
+- **IDE:** Cung cấp [`docs/ide/RELEASE.md`](../../ide/release.md) cho agent lập trình của bạn để xây dựng ứng dụng.
 
-Để biết các nguyên tắc đóng góp và quy tắc phân nhánh, hãy xem [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) và [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md).
+Để biết các nguyên tắc đóng góp và quy tắc phân nhánh, hãy xem [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) và [`docs/ide/ENGINEERING.md`](../../ide/engineering.md).
 
 ## Phản hồi
 

@@ -9,9 +9,9 @@ view except for cleanup and view fallback when deleting a worktree under O5, in
 the deleting workspace and in any other that showed the worktree.
 
 This specification owns the three management tools and the shared contract used
-by all eight tools. [AGENT-LAUNCHER.md](AGENT-LAUNCHER.md) owns identity, launch
-configuration, YOLO and lifetime. [AGENT-MESSAGES.md](AGENT-MESSAGES.md) owns tasks
-and mailboxes. [AGENT-DEBUGGING.md](AGENT-DEBUGGING.md) owns screen and input tools.
+by all eight tools. [AGENT-LAUNCHER.md](agent-launcher.md) owns identity, launch
+configuration, YOLO and lifetime. [AGENT-MESSAGES.md](agent-messages.md) owns tasks
+and mailboxes. [AGENT-DEBUGGING.md](agent-debugging.md) owns screen and input tools.
 The four documents describe one final behavior, not successive overrides.
 
 # Part 1: Specification

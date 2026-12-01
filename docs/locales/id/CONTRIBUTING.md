@@ -14,7 +14,7 @@ Kerentanan keamanan tidak dilaporkan lewat issue; lihat [`SECURITY.md`](SECURITY
 
 ## Kode
 
-Cara kerja repositori ini dijelaskan di [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md): menyiapkan build, perintah untuk memeriksa perubahan, dan versi lengkap aturan di bawah ini.
+Cara kerja repositori ini dijelaskan di [`docs/ide/ENGINEERING.md`](../../ide/engineering.md): menyiapkan build, perintah untuk memeriksa perubahan, dan versi lengkap aturan di bawah ini.
 
 - Buat branch dari `main` dengan nama `feature/<number>-<name>`.
 - Merge, jangan pernah rebase: sebuah fitur masuk ke `main` dengan `--no-ff`, setelah direview.

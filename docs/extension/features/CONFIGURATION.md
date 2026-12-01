@@ -10,8 +10,8 @@ entry for a familiar CLI, or run a different program. An empty object uses the d
 {}
 ```
 
-Layer 3. This document owns the file, fields, validation and migration. [CLI integrations](../engineering/CLIS.md)
-owns native invocation and environment handling. [Lifecycle](LIFECYCLE.md) owns the pickers and start flow.
+Layer 3. This document owns the file, fields, validation and migration. [CLI integrations](../engineering/clis.md)
+owns native invocation and environment handling. [Lifecycle](lifecycle.md) owns the pickers and start flow.
 
 | Group | Decides |
 | --- | --- |
@@ -724,5 +724,5 @@ environment. Running agents keep the settings they read at start.
 | 5.1–5.3 | DeepSeek examples declare the native context window, document updates after model changes and preserve built-in defaults; simulated endpoints and fake keys check protocol/authentication; Claude string overrides, both null exceptions, all four reintroduction sources, Windows case-insensitive precedence, final run variables and merged settings with 1.3's access rules; Codex provider options with env_key and a native profile with auth, including their different key storage; distinguish startup, tools and actual model responses |
 | 6.1–6.3 | Each migration row; explicit values versus manifest defaults; path trimming and empty/blank paths; native option spellings, attached values and end marker; invalid-value preservation including explicit nulls; collisions with no file and a route to correct legacy settings; old settings unchanged and set legacy keys shown as deprecated; one notice across competing windows, including missing environment references; deletion re-migrates and `{}` resets |
 
-These checks describe required evidence, not completed tests. [Verification](../engineering/VERIFICATION.md) owns the
+These checks describe required evidence, not completed tests. [Verification](../engineering/verification.md) owns the
 recorded gates. Native CLI tests require isolated state and their own authorization; a spec audit runs none.
