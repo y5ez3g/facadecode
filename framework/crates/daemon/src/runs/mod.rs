@@ -45,8 +45,7 @@ use preparation::Preparation;
 
 pub(crate) use keeper_link::{KeeperOnly, StartReservation};
 pub(crate) use preparation::{
-    FirstRead, PluginHold, RunFiles, clean_inherited, note_automatic_trust,
-    restore_launch_environment,
+    FirstRead, RunFiles, clean_inherited, note_automatic_trust, restore_launch_environment,
 };
 
 /// Where a run's exit goes: set up by the daemon at launch, it hands the exit to the agent's actor.
@@ -110,6 +109,8 @@ pub(crate) struct RunRequest<'a> {
     pub(crate) session: Option<&'a str>,
     /// Whether this is the agent's first run or a resume of it.
     pub(crate) kind: RunKind,
+    /// Launch notes the daemon adds for this run, such as why its YOLO is off (SEC-9).
+    pub(crate) notes: Vec<String>,
 }
 
 /// A run ready for the keeper.
@@ -124,21 +125,13 @@ pub(crate) struct PreparedRun {
     pub(crate) tools: ToolsGiven,
     /// Where the CLI reads an existing server it uses for the run.
     pub(crate) tools_config: Option<PathBuf>,
-    /// Facade Framework's plugin in the folder the CLI starts in, held until the agent is listed.
-    pub(crate) plugin: Option<PluginHold>,
     /// The run's folder and what goes in it.
     pub(crate) files: RunFiles,
+    /// The `facade` server the runs in the run's folder share in a project MCP file.
+    pub(crate) project_entry: Option<facade_rules::ProjectEntry>,
     /// The request's kind: whether the run is the agent's first or a resume.
     pub(crate) kind: RunKind,
     credential_digest: Option<[u8; 32]>,
-}
-
-impl PreparedRun {
-    /// The agent is listed as running: lets go of the plugin hold, as the run now counts as a user
-    /// of the plugin.
-    pub(crate) fn let_go_of_plugin(&mut self) {
-        drop(self.plugin.take());
-    }
 }
 
 /// Whether a run is the agent's first run or a resume of it. A start that continues a session is
@@ -263,11 +256,19 @@ impl Runs {
         reservation: StartReservation,
         id: &str,
         number: u64,
-        prepared: &PreparedRun,
+        prepared: &mut PreparedRun,
         cols: u16,
         rows: u16,
         exits: ExitSink,
     ) -> Result<StartedRun, ErrorBody> {
+        if let Some(entry) = &prepared.project_entry {
+            // On a resume, the previous run's release has already taken the entry out where no
+            // other run used it; this run's hold puts it back.
+            let cwd = Path::new(&prepared.launch.folder);
+            if !crate::blocking_in_place(|| self.preparation.hold_entry(id, cwd, entry)) {
+                prepared.tools = ToolsGiven::NotGiven;
+            }
+        }
         let (command, cwd) = prepared.launch.clone().into_words();
         let args = StartArgs {
             agent_id: id.to_string(),
@@ -291,11 +292,10 @@ impl Runs {
                 prepared.credential_digest,
             )
             .await;
+        if launched.is_err() {
+            self.preparation.plugin_released(id);
+        }
         match &launched {
-            Ok(_) if prepared.plugin.is_some() => {
-                self.preparation
-                    .plugin_used(id, Path::new(&prepared.launch.folder));
-            }
             Ok(_) => {}
             Err(_) if prepared.kind == RunKind::Start => self.preparation.remove_folders(id),
             Err(_) => self.preparation.retire_run_files(id),
@@ -555,7 +555,8 @@ impl Runs {
         self.preparation.delete_folders_without_records(kept);
     }
 
-    /// After recovery: lets go of Facade Framework's plugin in each folder no run uses any more.
+    /// After recovery: lets go of Facade Framework's plugin, and puts back the project entry file,
+    /// in each folder no run uses any more.
     pub(crate) fn let_go_of_unused_plugins(&self) {
         self.preparation.let_go_of_unused_plugins();
     }

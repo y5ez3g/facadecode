@@ -39,7 +39,7 @@ passed to that CLI unchanged. Use that CLI's own flags for model, reasoning,
 and prompts. Run 'facade status' to see the CLIs you can start."#,
     usage: r#"Usage: facade start [OPTIONS] <CLI> [CLI_ARGS]..."#,
     examples: r#"  facade start codex
-  facade start agent
+  facade start grok
   facade start kiro-cli
   facade start -d -n Nova codex --model gpt-6.2-sol
   facade start --machine devbox --workdir /work/app -d codex"#,
@@ -324,9 +324,11 @@ Options
         intro: r#"Connect to a remote machine temporarily over SSH.
 
 Keeps the connection open while this command runs (press Ctrl+C to
-disconnect) without saving it. Runs SSH in this terminal and installs or
-upgrades Facade Framework on the remote machine if needed. Put '--home' before SSH
-options and destination; everything after is passed to ssh."#,
+disconnect) without saving it. Runs SSH in this terminal and uses the Facade
+Framework build the remote machine has; it installs and upgrades nothing. Where
+that home has no Facade Framework, it fails and names the 'facade machine add'
+command that installs it. Put '--home' before SSH options and destination;
+everything after is passed to ssh."#,
         usage: r#"Usage: facade machine connect [--home <PATH>] <SSH_ARGS>..."#,
         examples: r#"  facade machine connect devbox
   facade machine connect -p 2222 user@devbox"#,
@@ -393,7 +395,7 @@ specified version, then hands off running services without stopping active
 agents."#,
         usage: r#"Usage: facade upgrade [--version X.Y.Z]"#,
         examples: r#"  facade upgrade
-  facade upgrade --version 0.1.6"#,
+  facade upgrade --version 0.0.2"#,
         details: r#"Options
       --version X.Y.Z  Install this release version
   -h, --help           Show help"#,

@@ -9,7 +9,7 @@ Usage: facade upgrade [--version X.Y.Z]
 
 Examples
   facade upgrade
-  facade upgrade --version 0.1.6
+  facade upgrade --version 0.0.2
 
 Options
       --version X.Y.Z  Install this release version

@@ -14,7 +14,7 @@ Không báo cáo lỗ hổng bảo mật qua issue; xem [`SECURITY.md`](SECURITY
 
 ## Code
 
-Cách làm việc trong repository này được mô tả trong [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md): cách thiết lập môi trường build, các lệnh kiểm tra một thay đổi, và toàn văn các quy tắc dưới đây.
+Cách làm việc trong repository này được mô tả trong [`docs/ide/ENGINEERING.md`](../../ide/engineering.md): cách thiết lập môi trường build, các lệnh kiểm tra một thay đổi, và toàn văn các quy tắc dưới đây.
 
 - Tạo nhánh từ `main` với tên `feature/<number>-<name>`.
 - Chỉ merge, không bao giờ rebase: một tính năng vào `main` bằng `--no-ff`, sau khi được review.

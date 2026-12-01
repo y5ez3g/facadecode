@@ -50,15 +50,19 @@ pub struct CommandLine {
     pub launch_env: BTreeMap<String, String>,
     /// The CLI reports its session to the run's session file.
     pub captures: bool,
+    /// The ID of the new session Facade Framework picked and gave the CLI, for a CLI whose session
+    /// is captured at launch: the run's session file records it from the start.
+    pub new_session: Option<String>,
     /// The files the run's folder holds for the CLI: each name and its text.
     pub files: Vec<(String, String)>,
-    /// Aliases inside the private run folder to the user's existing configuration entries.
-    pub config_links: Vec<(PathBuf, PathBuf)>,
-    /// Antigravity's plugin files, each name and its text. The run shares a matching workspace
-    /// plugin or uses its own copy when another plugin occupies [`crate::PLUGIN_FOLDER`].
+    /// Antigravity's plugin files, each name and its text, which [`crate::isolate_agy_plugin`] puts
+    /// in the run's private folder.
     pub plugin: Vec<(String, String)>,
     /// A native configuration file named relative to the workspace and owned by this run.
     pub workspace_file: Option<(PathBuf, String)>,
+    /// The `facade` server the runs in the folder the CLI starts in share in a project MCP file,
+    /// which holds no run's identity.
+    pub project_entry: Option<wiring::ProjectEntry>,
     /// How the CLI was given Facade Framework's tools.
     pub tools: Tools,
     /// A configuration file that names a Facade server, for connection diagnostics.
@@ -110,6 +114,10 @@ pub fn start_managed_launch_command(
     let reports = wiring::report_session(&rule.cli, &mut wiring, session, server);
     let hooked = hook(rule, words, session, &wiring, environment);
     let mut command = rule_args(rule, policy.yolo);
+    let new_session = session.and_then(|_| new_session(rule));
+    if let Some((_, args)) = &new_session {
+        command.extend(args.iter().cloned());
+    }
     let (hook_args, rest) = (hooked.args, hooked.rest);
     notes.arguments(&command[1..]);
     notes.arguments(&hook_args);
@@ -119,6 +127,7 @@ pub fn start_managed_launch_command(
         late_args,
         files: settings_files,
         mut rest,
+        notes: settings_notes,
     } = merge(
         rule,
         &mut wiring,
@@ -129,10 +138,14 @@ pub fn start_managed_launch_command(
         environment,
     );
     // A CLI that reports its session through its settings reports it only where they merged.
-    let captures = wiring.captures || hooked.reported || (reports && !merged.is_empty());
+    let captures = wiring.captures
+        || hooked.reported
+        || (reports && !merged.is_empty())
+        || new_session.is_some();
     let after_words = wiring.takes_values_to_next_option && hook_args.is_empty();
     notes.arguments(&wiring.args);
     notes.settings_arguments(&merged);
+    notes.settings(settings_notes);
     notes.arguments(&late_args);
     if !late_args.is_empty() {
         let end = rule.arguments.end_of_options(&rest);
@@ -156,10 +169,11 @@ pub fn start_managed_launch_command(
         env: [hooked.env, wiring.env].concat(),
         launch_env,
         captures,
+        new_session: new_session.map(|(id, _)| id),
         files: [wiring.files, hooked.files, settings_files].concat(),
-        config_links: wiring.config_links,
         plugin: wiring.plugin,
         workspace_file: wiring.workspace_file,
+        project_entry: wiring.project_entry,
         tools,
         tools_config: wiring.tools_config,
         launch_notes: Vec::new(),
@@ -208,6 +222,7 @@ pub fn resume_managed_launch_command(
         late_args,
         files: settings_files,
         mut rest,
+        notes: settings_notes,
     } = merge(
         rule,
         &mut wiring,
@@ -221,6 +236,7 @@ pub fn resume_managed_launch_command(
     let after_words = wiring.takes_values_to_next_option && merged.is_empty();
     notes.arguments(&wiring.args);
     notes.settings_arguments(&merged);
+    notes.settings(settings_notes);
     notes.arguments(&late_args);
     if !late_args.is_empty() {
         let end = rule.arguments.end_of_options(&rest);
@@ -237,10 +253,11 @@ pub fn resume_managed_launch_command(
         env: [hooked.env, wiring.env].concat(),
         launch_env,
         captures,
+        new_session: None,
         files: [wiring.files, hooked.files, settings_files].concat(),
-        config_links: wiring.config_links,
         plugin: wiring.plugin,
         workspace_file: wiring.workspace_file,
+        project_entry: wiring.project_entry,
         tools,
         tools_config: wiring.tools_config,
         launch_notes: Vec::new(),
@@ -267,7 +284,17 @@ fn wire(
     policy: LaunchPolicy<'_>,
     resume: Option<&str>,
 ) -> (Wiring, BTreeMap<String, String>, Tools, bool) {
-    let profile = wiring::native_profile(rule, words, session, server, environment, resume);
+    // The profile a CLI saved with a session comes from its history, which wiring does not read:
+    // compose reads it, where wiring asks for it.
+    let cwd = server
+        .map(|managed| managed.server.cwd)
+        .or(session.map(|session| session.cwd));
+    let saved = || {
+        resume
+            .zip(cwd)
+            .and_then(|(id, cwd)| crate::sessions::saved_profile(rule, cwd, environment, id))
+    };
+    let profile = wiring::native_profile(rule, words, session, server, environment, resume, &saved);
     let given = match (server, &profile) {
         (Some(server), Ok(profile)) => wiring::wire_managed(
             rule,
@@ -287,11 +314,11 @@ fn wire(
     };
     wiring.profile_name = profile.unwrap_or_default();
     wiring.unattended = policy.unattended;
-    let mut launch_env = if policy.unattended {
-        rule.launch.agent_env.clone()
-    } else {
-        BTreeMap::new()
-    };
+    let mut launch_env = rule.launch.env.clone();
+    if policy.unattended {
+        launch_env.extend(rule.launch.agent_env.clone());
+    }
+    launch_env.extend(std::mem::take(&mut wiring.launch_env));
     for (change, folder) in [
         (&rule.yolo.work, policy.yolo),
         (&rule.yolo.startup, policy.startup_folder()),
@@ -346,6 +373,33 @@ fn hook(
             reported: false,
         },
     }
+}
+
+/// A new session's ID and the arguments that give it to the CLI, for a CLI whose session is
+/// captured at launch: a random UUID, version 4.
+fn new_session(rule: &Rule) -> Option<(String, Vec<String>)> {
+    if rule.session.capture != crate::Capture::Launch {
+        return None;
+    }
+    let new = rule.session.new.as_deref()?;
+    let id = random_uuid();
+    Some((id.clone(), crate::command_line::resume_args(new, &id)))
+}
+
+/// A random UUID, version 4, in lowercase.
+fn random_uuid() -> String {
+    let high = facade_base::random_u64();
+    let low = facade_base::random_u64();
+    let high = (high & !0xf000) | 0x4000;
+    let low = (low & !(0b11 << 62)) | (0b10 << 62);
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        high >> 32,
+        (high >> 16) & 0xffff,
+        high & 0xffff,
+        low >> 48,
+        low & 0xffff_ffff_ffff
+    )
 }
 
 /// The program, the rule's own arguments, and the selected approval mode.
@@ -416,8 +470,8 @@ fn merge(
 }
 
 /// Puts the tools' arguments in `command` or after the person's options, before their `--`.
-/// Claude Code's run MCP file goes after the person's MCP files when they give any, because the
-/// last file wins for the same server name.
+/// The wiring's option whose last occurrence wins ([`Wiring::last_wins`]) goes after the person's
+/// own of it when they give any.
 fn place_tool_args(
     rule: &Rule,
     command: &mut Vec<String>,
@@ -428,9 +482,11 @@ fn place_tool_args(
     let mut tool_args = std::mem::take(&mut wiring.args);
     let late = if after_words {
         Some(0..tool_args.len())
-    } else if rule.cli == "claude" && !rule.arguments.found(rest, "--mcp-config").is_empty() {
+    } else if let Some(option) = wiring.last_wins
+        && !rule.arguments.found(rest, option).is_empty()
+    {
         rule.arguments
-            .found(&tool_args, "--mcp-config")
+            .found(&tool_args, option)
             .into_iter()
             .next()
             .map(|option| option.index..option.index + option.span)

@@ -1,7 +1,12 @@
 //! The editor layouts with a status line in the frame or below the input.
 
 use super::{Cells, Reading, Screen, all_space, draws, joined, row_span, styled_only};
-use crate::EditorComposer;
+use crate::{ComposerSide, EditorComposer};
+
+/// How many columns past the input's start the cursor may stand and still be where an empty
+/// composer's input starts. No recording shows Oh My Pi's cursor away from the input's start in an
+/// empty composer, so the 3 columns have no evidence.
+pub(super) const NEAR_START: usize = 3;
 
 /// The right-aligned shortcut on an empty composer row is separate from its input.
 pub(super) fn without_hint<'screen>(
@@ -17,8 +22,12 @@ pub(super) fn without_hint<'screen>(
     let last = cells.iter().rposition(draws).expect("the row holds text");
     let shortcut = &cells[first..=last];
     let input = cells.iter().find(|cell| cell.column == cursor);
-    if cursor <= start + 3
+    if cursor <= start + NEAR_START
+        // More than 3 columns between the cursor and the hint: no recording shows why 3.
         && cells[first].column > cursor + 3
+        // Oh My Pi 19.1.1 ends the hint 2 columns before the input's end in its Rail layout, 1 in
+        // Box and Field, and none in its band, Rule, Claude and Borderless layouts, at 60, 80 and
+        // 120 columns (the QA composer recordings of b917f505d and d36df12e2).
         && end.saturating_sub(cells[last].column + 1) <= 2
         && styled_only(shortcut)
         && input.is_some_and(|cell| cell.foreground != cells[first].foreground || cells[first].dim)
@@ -30,10 +39,22 @@ pub(super) fn without_hint<'screen>(
     }
 }
 
+/// How a composer marks its rows.
+enum Layout<'rule> {
+    /// The status in the upper border, side glyphs and the band's prompt in the last row.
+    Framed,
+    /// A glyph in the first column of each row.
+    Side(&'rule ComposerSide),
+    /// The prompt on the first row, blank columns under it.
+    Prompt,
+}
+
 impl Screen<'_> {
+    /// `prompt` is the band's: the framed layout's last row starts with it.
     pub(super) fn in_composer(
         &self,
         rule: &EditorComposer,
+        prompt: &str,
         cursor_visible: bool,
         limit: usize,
     ) -> Option<Reading> {
@@ -42,7 +63,7 @@ impl Screen<'_> {
         }
         let (column, cursor_row) = self.cursor;
         let bottom = (cursor_row..self.height()).rfind(|&row| !self.blank(row))?;
-        let (first, last, framed) = if rule.footer.is_match(&self.lines[bottom])
+        let (first, last, layout) = if rule.footer.is_match(&self.lines[bottom])
             && self
                 .row(bottom)
                 .iter()
@@ -50,21 +71,32 @@ impl Screen<'_> {
         {
             let mut last = bottom.checked_sub(1)?;
             // Some styles leave a gap or a closing rule above the status line.
-            if last > cursor_row && (self.blank(last) || self.lines[last].chars().all(|c| c == '─'))
+            if last > cursor_row
+                && (self.blank(last)
+                    || self.lines[last]
+                        .trim_start_matches(rule.rule.as_str())
+                        .is_empty())
             {
                 last -= 1;
             }
-            let first = match self.char(last, 0) {
-                marker @ ("▎" | "▐") => (0..last)
-                    .rfind(|&row| self.char(row, 0) != marker)
-                    .map_or(0, |row| row + 1),
-                _ => (0..=cursor_row).rfind(|&row| self.lines[row].starts_with("❯ "))?,
-            };
-            (first, last, false)
-        } else if self.lines[bottom].starts_with("╰─ ") {
+            let side = self.char(last, 0);
+            match rule.sides.iter().find(|each| each.left == side) {
+                Some(side) => {
+                    let first = (0..last)
+                        .rfind(|&row| self.char(row, 0) != side.left)
+                        .map_or(0, |row| row + 1);
+                    (first, last, Layout::Side(side))
+                }
+                None => {
+                    let first =
+                        (0..=cursor_row).rfind(|&row| self.lines[row].starts_with(&rule.prompt))?;
+                    (first, last, Layout::Prompt)
+                }
+            }
+        } else if self.lines[bottom].starts_with(prompt) {
             let top =
                 (0..cursor_row).rfind(|&row| rule.framed_status.is_match(&self.lines[row]))?;
-            (top + 1, bottom, true)
+            (top + 1, bottom, Layout::Framed)
         } else {
             return None;
         };
@@ -72,37 +104,43 @@ impl Screen<'_> {
             return None;
         }
 
-        let marker = self.char(first, 0);
-        let start = if framed { 3 } else { 2 };
+        // The cells of a prompt's glyphs, before the blank columns that end it.
+        let glyphs = |prompt: &str| prompt.trim_end().chars().count();
+        let start = unicode_width::UnicodeWidthStr::width(match layout {
+            Layout::Framed => prompt,
+            _ => rule.prompt.as_str(),
+        });
         let mut lines = Vec::new();
         let mut cursor_end = self.cols;
         for row in first..=last {
             let cells = self.row(row);
-            let (prefix, end) = match (framed, marker, row == last) {
-                (true, _, true) if self.lines[row].starts_with("╰─ ") => {
-                    let corner = cells
-                        .last()
-                        .filter(|cell| cell.column + 1 == self.cols && cell.text() == "╯")?;
+            let (prefix, end) = match layout {
+                Layout::Framed if row == last && self.lines[row].starts_with(prompt) => {
+                    let corner = cells.last().filter(|cell| {
+                        cell.column + 1 == self.cols && cell.text() == rule.frame.corner
+                    })?;
                     let before = cells.iter().rev().nth(1)?;
                     (
-                        2,
-                        if before.text() == "─" {
+                        glyphs(prompt),
+                        if before.text() == rule.rule {
                             before.column
                         } else {
                             corner.column
                         },
                     )
                 }
-                (true, _, false) if self.char(row, 0) == "│" => {
-                    (1, right_edge(cells, self.cols, &["│", "█"])?)
+                Layout::Framed if row != last && self.char(row, 0) == rule.frame.side => {
+                    (1, right_edge(cells, self.cols, &rule.frame.edges)?)
                 }
-                (false, "▐", _) if self.char(row, 0) == "▐" => {
-                    (1, right_edge(cells, self.cols, &["▌", "█"])?)
+                Layout::Side(side) if self.char(row, 0) == side.left => {
+                    let end = match side.edges.is_empty() {
+                        true => self.cols,
+                        false => right_edge(cells, self.cols, &side.edges)?,
+                    };
+                    (1, end)
                 }
-                (false, "▎", _) if self.char(row, 0) == "▎" => (1, self.cols),
-                (false, "❯", _) if row == first || self.wrapped(row) => {
-                    (usize::from(row == first), self.cols)
-                }
+                Layout::Prompt if row == first => (glyphs(&rule.prompt), self.cols),
+                Layout::Prompt if self.wrapped(row) => (0, self.cols),
                 _ => return None,
             };
             let from = cells.partition_point(|cell| cell.column < start);
@@ -132,12 +170,12 @@ impl Screen<'_> {
             &lines,
             &place,
             (None, None),
-            column <= start + 3,
+            column <= start + NEAR_START,
         ))
     }
 }
 
-fn right_edge(cells: &Cells, cols: usize, marks: &[&str]) -> Option<usize> {
+fn right_edge(cells: &Cells, cols: usize, marks: &[String]) -> Option<usize> {
     let edge = cells.last()?;
-    (edge.column + 1 == cols && marks.contains(&edge.text())).then_some(edge.column)
+    (edge.column + 1 == cols && marks.iter().any(|mark| mark == edge.text())).then_some(edge.column)
 }

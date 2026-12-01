@@ -1,0 +1,133 @@
+# Testing
+
+## Guide
+
+How Facade Framework's code is checked before it lands: the test layers, what each one proves, the standards every
+test keeps, and the commands that run them. Real-device acceptance, which checks a candidate with real CLIs on real
+machines, is designed in [acceptance](acceptance.md); performance baselines are in [performance](performance.md).
+
+```mermaid
+flowchart LR
+    U["unit tests<br/>in each crate"] --> S["scenario tests<br/>framework/tests"]
+    S --> C["CI: fmt, Clippy, tests on 3 systems x 2 CPUs,<br/>each commit, acceptance catalog"]
+    C --> R["real-device acceptance<br/>quality/acceptance.md"]
+    S --> X["stress test<br/>facade-stress"]
+```
+
+### Strategy
+
+| Layer | What it proves | Where | When it runs |
+| --- | --- | --- | --- |
+| Unit tests | One island's logic, at its own interface | `#[cfg(test)]` modules in `framework/crates/*/src/`, and `framework/crates/*/tests/` | Every run of the workspace suite |
+| Recorded screens | Each CLI's input box and state readers against screens recorded from the real CLI | `framework/crates/rules/tests/state/<cli>.json`, `tests/input/`, `tests/recorded/` | The workspace suite |
+| Protocol files | `framework/protocol/` is exactly what the Rust types generate, and the guide examples match | `framework/crates/base/tests/protocol_files.rs`, `guide_examples.rs` | The workspace suite |
+| Scenario tests | Whole programs through the protocol, in temporary Facade homes, with the test CLI `facade-fakecli` | `framework/tests/tests/*.rs` | The workspace suite |
+| Opt-in real-build scenarios | Two separately built programs interoperate, and a takeover keeps the keeper, CLI and receipt | [Compatibility checks](../islands/engineering.md#compatibility-checks) | Before a compatibility claim |
+| Stress test | Many agents and messages at once | `framework/tests/src/bin/facade-stress.rs` | Once per feature, by the QA lead |
+| CI | The above on macOS, Linux and Windows, each on arm64 and x64; formatting, Clippy and each commit | `.github/workflows/framework-check.yml` | Every pull request that changes `framework/` |
+| Acceptance catalog | Which acceptance cases bind to which checks | `ci/` and the [acceptance table](../../process/ci-acceptance.md) | Every pull request |
+| Real-device acceptance | Real CLIs, terminals and machines, through the entry points a person uses | [acceptance](acceptance.md) | Each candidate that changes a real CLI's or terminal's path |
+
+### Standards
+
+Run the code checks for each candidate. When a change affects a real CLI or terminal, verify it through the same
+entry point a person uses. The test rules every agent keeps are [ENG-16 to ENG-23](../islands/engineering.md#tests) in
+engineering: no new tests while code is being written, isolated `TMPDIR` and Facade homes, scenario tests through the
+protocol and programs only, and a failing test run again alone. The [CI policy](../../process/ci.md) defines the automated lanes.
+
+#### Two gates for a real regression fix
+
+1. **Code gate.** Review the change and its targeted regression checks. Record the candidate's full commit SHA
+   from `git rev-parse HEAD`, local check results and required hosted CI results. For a stack, record the base
+   revision as well. If hosted CI tests a merge checkout, record its SHA and parents.
+2. **Independent QA gate.** Have a reviewer independent of the implementation replay the original failure and
+   the positive control on the installed candidate. Bind the result to the same commit SHA as the code gate.
+   Record package and executable hashes, the installed `facade` and `facade-mcp` builds, the CLI version, launch
+   source, and the terminal and platform. Include the companion Facade Extension build for editor tests.
+
+Keep both gates current after a rebase or a new fix. Rerun affected QA checks and record any evidence carried
+forward. Review an assertion at its original width, launch source, terminal, configuration and connection path
+when any of those is part of the failure. How the QA gate is run on real devices is in [acceptance](acceptance.md).
+
+## Reference
+
+### Commands
+
+Use the pinned Rust toolchain and run from `framework/`. The
+[Framework workflow](../../../.github/workflows/framework-check.yml) runs formatting, strict Clippy and the workspace
+tests on their assigned hosts. The per-commit job checks out each revision after the base, compiles the workspace
+and all targets, and checks that Cargo leaves that revision's lockfile intact.
+
+```sh
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+scripts/test-all.sh
+base=$(git merge-base origin/main HEAD)
+scripts/check-each-commit.sh "$base" HEAD
+```
+
+On Windows, run `.\scripts\test-all.ps1` in PowerShell for the workspace tests. Run the per-commit check on macOS
+or Linux. For a stacked PR, use its actual target branch ref in place of `origin/main`. The test wrappers use
+temporary homes and report unexpected writes and leftover processes. Rerun a failing test in isolation and keep
+both results. For example, run just the published protocol and example checks on macOS or Linux with this command.
+
+```sh
+scripts/test-all.sh target/protocol-check.log -- -p facade-base --test protocol_files --test guide_examples
+```
+
+Run the acceptance policy tests and catalog from the repository root with Python 3.12. The catalog checks
+obligations, discovery and bindings. The [acceptance table](../../process/ci-acceptance.md) shows what is bound.
+On a PR the [shadow workflow](../../../.github/workflows/ci-acceptance.yml) also compares the catalog to the
+base and checks the generated table. Run `python3 -B ci/acceptance.py catalog --base "$base"` with the PR's
+actual base revision for the same comparison locally.
+
+```sh
+python3 -B -m unittest discover -s ci
+python3 -B ci/acceptance.py catalog
+python3 -B ci/acceptance.py table | diff -u docs/process/ci-acceptance.md -
+```
+
+To run one scenario by name, use `cargo test --locked -p facade-scenarios --test <target> <case> -- --exact` from
+`framework/`, with the test file's stem as the target and the function's name as the case.
+
+### Scripts
+
+Run them from `framework/`, the `.ps1` ones from PowerShell on Windows. `check-each-commit.sh` runs on macOS or Linux,
+where every commit must build.
+
+| Script | What it does |
+| --- | --- |
+| `scripts/test-all.sh [<log>]` | Clears inherited Facade Framework variables and runs the workspace suite with a temporary `HOME` and fallback `FACADE_HOME`. Scenarios set their own homes. Writes a summary and Cargo output, and fails on a test failure, a fallback write or a leftover process. |
+| `scripts/leftovers.sh <TMPDIR> [<framework folder>]` | Lists the processes a test run left behind: those working in its `TMPDIR` or naming a Facade home inside it, and those working in `framework/` that outlived their parent |
+| `scripts\test-all.ps1 [<log>]` | The same on Windows, its temporary folder in `.test-temp\` beside the checkout, outside every checkout so that no test's Git reaches the repository. It builds first with the person's own folders, as any build does, then runs the tests with `USERPROFILE`, `HOME`, `APPDATA` and `LOCALAPPDATA` in its temporary folder, and lists only the processes started after the tests began |
+| `scripts\leftovers.ps1 <temporary folder> [<framework folder>] [-Since <time>]` | The same on Windows: reads each process's working folder and environment, and ends nothing. With `-Since`, a UTC file time, it counts only processes started since then |
+| `scripts/check-each-commit.sh <base> [<head>]` | Runs `cargo check --workspace --all-targets` for each commit after `<base>` and requires an unchanged `Cargo.lock`. Uses a temporary worktree. |
+| `scripts/ssh-check.sh [<destination>]` | On Linux, over real ssh to this machine and with the test CLI: a login starts an agent and detaches, another login drops while attached, a new login finds both agents running with their screens and types into one, and once they stop, both services exit. Needs a key login without a prompt. Exits 1 when a step fails |
+
+A pull request that changes `framework/` runs the workflow `Facade Framework checks`: clippy and the tests on macOS, Linux and Windows,
+each on arm64 and x64, with `test-all.sh`, or `test-all.ps1` on Windows; `cargo fmt --check`, `ssh-check.sh` and
+`check-each-commit.sh` on Linux x64.
+
+The stress test is `facade-stress`; [framework/README](../../../framework/README.md) says how to run it.
+
+### Where tests live
+
+| What | Where |
+| --- | --- |
+| Unit tests | `#[cfg(test)]` modules beside the code, or a `tests.rs` child module, in `framework/crates/<crate>/src/` |
+| Crate integration tests | `framework/crates/base/tests/` (protocol files, guide examples, the daemon client, SSH homes, model text limits), `framework/crates/rules/tests/` (`input.rs`, `state.rs` and the recorded screens), `framework/crates/screen/tests/` |
+| Scenario tests | `framework/tests/tests/<target>.rs`, one target per area: `agents`, `attach`, `cli`, `help`, `keeper`, `lifecycle`, `machines`, `mcp`, `messages`, `protocol`, `recovery`, `reliability`, `resume`, `upgrade` and others |
+| Scenario support | `framework/tests/src/` (homes, terminals, machines, MCP and provider helpers); golden files in `framework/tests/golden/` |
+| The test CLI and the stress test | `framework/tests/src/bin/facade-fakecli.rs`, `facade-stress.rs`; the test CLI's rule is `framework/rules/fake.json`, built into debug builds only |
+| CI policy and acceptance catalog | `ci/*.py`, their tests `ci/test_*.py`, and `ci/cases.json` |
+
+### How to add a test
+
+1. Pick the lowest layer that can see the behavior: a unit test for one island's logic, a recorded screen for a CLI's
+   reader, a scenario for anything that crosses a process or protocol boundary (ENG-19).
+2. Keep a boundary case only for behavior the interface promises, at the entry point that exposes it (ENG-18).
+3. In a scenario, make the Facade home inside the test's `TMPDIR` with the helpers in `framework/tests/src/home.rs`;
+   never touch the person's home (ENG-21, ENG-23). Use the test CLI, never a real one (ENG-24).
+4. Name the test for the behavior it proves, as the existing ones do, and cite a rule ID from the specs in its name
+   or comment where one applies.
+5. Run it alone, then the crate's tests, then `scripts/test-all.sh`.

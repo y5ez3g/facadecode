@@ -14,7 +14,7 @@ Vulnerabilidades de segurança não são reportadas em issues; veja o [`SECURITY
 
 ## Código
 
-O funcionamento deste repositório está descrito em [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md): como configurar uma build, os comandos que verificam uma alteração e as regras abaixo na íntegra.
+O funcionamento deste repositório está descrito em [`docs/ide/ENGINEERING.md`](../../ide/engineering.md): como configurar uma build, os comandos que verificam uma alteração e as regras abaixo na íntegra.
 
 - Crie o branch a partir de `main`, com o nome `feature/<number>-<name>`.
 - Faça merge, nunca rebase: uma funcionalidade entra em `main` com `--no-ff`, depois da revisão.

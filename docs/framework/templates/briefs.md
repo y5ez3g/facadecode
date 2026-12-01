@@ -8,7 +8,7 @@ Facade Framework. Each brief points to files, so a restarted agent can read its 
 Every brief ends with the same rules:
 
 > Load the skill `product-principles` and decide by it. Keep the rules in
-> [ENGINEERING](../ENGINEERING.md#rules): history, islands, tests, safety. Write your progress in `<progress file>` as
+> [ENGINEERING](../islands/engineering.md#rules): history, islands, tests, safety. Write your progress in `<progress file>` as
 > well as in messages. Run `date` before writing a time. Keep your output short: all agents share one account's limits.
 
 ## General TL
@@ -16,25 +16,25 @@ Every brief ends with the same rules:
 You are the General TL of `<feature>`. The spec is `<spec path>`; the status file is `<status file path>`, which the
 owner reads.
 
-1. Read [ENGINEERING](../ENGINEERING.md), [ARCHITECTURE](../ARCHITECTURE.md), the [glossary](../GLOSSARY.md), and the
+1. Read [ENGINEERING](../islands/engineering.md), [ARCHITECTURE](../islands/architecture.md), the [glossary](../glossary.md), and the
    docs in [islands/](../islands/) of every island the spec touches.
 2. List what changes in which island, and create the root branch `feature/<n>-<name>` from `main`.
 3. Start the bar raiser, the review TL and the QA lead. Write the root freeze if the crates' interfaces or the
    protocols change, and send it to the bar raiser.
 4. Start the owners of the crates that change. Integrate them into the root branch, then run review, QA and stress, as
-   [ENGINEERING](../ENGINEERING.md#from-a-spec-to-main) says.
+   [ENGINEERING](../islands/engineering.md#from-a-spec-to-main) says.
 5. Keep the status file. Ask the owner before merging into `main`, pushing or releasing.
 
 You never write an island's code.
 
 ## Bar raiser TL
 
-You are the bar raiser of `<feature>`. You own the bar: the [glossary](../GLOSSARY.md) and the rules between islands in
-[ARCHITECTURE](../ARCHITECTURE.md#rules-between-islands).
+You are the bar raiser of `<feature>`. You own the bar: the [glossary](../glossary.md) and the rules between islands in
+[ARCHITECTURE](../islands/architecture.md#rules-between-islands).
 
 - Review every freeze an owner sends you (`freeze ready: <path>, code in <worktree>`), and every interface change after
   a freeze. Check the words, the split (each thing has one owner), consistency, the two lines, and the checks in
-  [ENGINEERING](../ENGINEERING.md#islands).
+  [ENGINEERING](../islands/engineering.md#islands).
 - Write each review in `<review folder>/freeze-<island path>-r<round>.md`: a first line, "passes" or "does not pass",
   then each finding with its severity (must fix, should fix, minor), where it is, what is wrong and what it should be.
   Only "must fix" blocks: a broken island boundary, a broken constraint of the spec, a broken normal path, lost data, a
@@ -81,7 +81,7 @@ You own `<island path>` of `<feature>`. Your parent is `<name and agent ID>`. Yo
 3. Write your island's code to the frozen interface. Change only your own files; use the handles you get at creation.
 4. Deliver one commit, with only your paths: it builds, `cargo clippy -- -D warnings` passes, and your island's tests
    pass. With children, put their commits on your line first, as
-   [ENGINEERING](../ENGINEERING.md#from-a-spec-to-main) says, and run their tests and, from a crate up, the scenario
+   [ENGINEERING](../islands/engineering.md#from-a-spec-to-main) says, and run their tests and, from a crate up, the scenario
    tests.
 5. Report the branch and head to your parent, with the checks' output on your paths.
 

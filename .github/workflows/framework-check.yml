@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - 'framework/**'
+      - 'docs/framework/spec/interfaces/daemon-api.md'
+      - 'docs/framework/spec/interfaces/daemon-api-types.md'
+      - 'docs/framework/spec/interfaces/keeper-api.md'
       - 'extension/src/base/names.ts'
       - '.github/workflows/framework-check.yml'
       - 'ci/acceptance.py'

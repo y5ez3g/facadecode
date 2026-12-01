@@ -97,6 +97,13 @@ fn main() {
             eprintln!("{message}");
             std::process::exit(2);
         }
+        Err(ParseError::UsageHelp(path)) => {
+            eprint!(
+                "{}",
+                render_help(help::page(path).expect("public help page"))
+            );
+            std::process::exit(2);
+        }
         Err(ParseError::Internal(error)) if error.use_stderr() && is_hook_line() => {
             skip_hook_line(&error);
         }
@@ -330,12 +337,16 @@ fn skip_hook_line(error: &clap::Error) -> ! {
 
 /// Prints help with the local machine's name when that page needs it.
 fn print_help(page: &help::Page) {
+    print_or_end!("{}", render_help(page));
+}
+
+fn render_help(page: &help::Page) -> String {
     let machine = if page.path == "start" {
         local_machine_name()
     } else {
         String::new()
     };
-    print_or_end!("{}", page.render(&machine));
+    page.render(&machine)
 }
 
 fn local_machine_name() -> String {

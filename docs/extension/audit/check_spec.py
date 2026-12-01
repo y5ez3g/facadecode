@@ -8,9 +8,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = ROOT / 'docs/extension'
 NORM = [SPEC / x for x in [
-    'PRODUCT.md', 'EXPERIENCE.md', 'RULES.md', 'UX.md',
-    'features/LIFECYCLE.md', 'features/WORKTREES.md', 'features/PANEL.md', 'features/COLLABORATION.md', 'features/CONFIGURATION.md',
-    'engineering/ARCHITECTURE.md', 'engineering/CLIS.md', 'engineering/MCP.md', 'engineering/VERIFICATION.md',
+    'product.md', 'experience.md', 'rules.md', 'ux.md',
+    'features/lifecycle.md', 'features/worktrees.md', 'features/panel.md', 'features/collaboration.md', 'features/configuration.md',
+    'engineering/architecture.md', 'engineering/clis.md', 'engineering/mcp.md', 'engineering/verification.md',
 ]]
 errors = []
 links = 0
@@ -34,11 +34,11 @@ for p in NORM:
     s = p.read_text(encoding='utf-8')
     ids = re.findall(r'^### (\d+\.\d+) ', s, re.M)
     groups = re.findall(r'^## (\d+) ', s, re.M)
-    known[p.stem] = set(ids) | set(groups)
+    known[p.stem.upper()] = set(ids) | set(groups)
     rule_count += len(ids)
     if len(ids) != len(set(ids)):
         errors.append(f'{p.name}: repeated rule ID')
-    if p.stem != 'PRODUCT' and '## Checks' not in s:
+    if p.stem != 'product' and '## Checks' not in s:
         errors.append(f'{p.name}: missing Checks')
     current_group = None
     for line in s.splitlines():

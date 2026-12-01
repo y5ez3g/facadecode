@@ -5,6 +5,7 @@ pub(super) use bindings::Bindings;
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
@@ -40,6 +41,8 @@ struct RelayEvidence {
     actor: OnceLock<BoundActor>,
     authenticating: tokio::sync::Mutex<()>,
     verified_run: VerifiedRelayRun,
+    /// The daemon has logged that this relay's run credential matches no run (SEC-19).
+    unknown_credential_logged: AtomicBool,
 }
 
 impl RelayEvidence {
@@ -64,6 +67,8 @@ enum RelayRole<T> {
     Managed(T),
     AwaitingSession,
     Guest,
+    /// The relay presented a run credential that matches no run: never a Guest (SEC-19).
+    UnknownCredential,
 }
 
 struct ManagedRun {
@@ -160,6 +165,7 @@ impl Daemon {
             actor: OnceLock::new(),
             authenticating: tokio::sync::Mutex::new(()),
             verified_run,
+            unknown_credential_logged: AtomicBool::new(false),
         });
         let relay = Arc::new(self.relay(hello, evidence));
         if relay.reconnect() {
@@ -222,6 +228,9 @@ impl Daemon {
                                     (current, acquire)
                                 }
                                 RelayRole::AwaitingSession => return Err(native_session_mismatch()),
+                                RelayRole::UnknownCredential => {
+                                    return Err(unknown_credential(&evidence));
+                                }
                                 RelayRole::Guest => {
                                     if evidence.actor.get().is_none() {
                                         let id = daemon.join_relay_guest(&evidence, app).await?;
@@ -603,7 +612,7 @@ impl Daemon {
                 .runs
                 .verify_credential(credential)
                 .await?
-                .map_or(RelayRole::Guest, RelayRole::Managed),
+                .map_or(RelayRole::UnknownCredential, RelayRole::Managed),
             None => blocking_in_place(|| {
                 self.relay_bindings
                     .verify(&evidence.process, evidence.reconnect, |agent| match agent {
@@ -616,6 +625,7 @@ impl Daemon {
             RelayRole::Managed(run) => run,
             RelayRole::AwaitingSession => return Ok(RelayRole::AwaitingSession),
             RelayRole::Guest => return Ok(RelayRole::Guest),
+            RelayRole::UnknownCredential => return Ok(RelayRole::UnknownCredential),
         };
         let actor = BoundActor::managed(&run, &self.machine_id);
         let current = actor.current(self, &evidence.process)?;
@@ -921,6 +931,29 @@ impl RelayLines for RelayConnection {
 
 fn native_session_mismatch() -> ErrorBody {
     ErrorBody::refused("this request does not match the relay's managed session")
+}
+
+/// The refusal of a tool call from a relay whose run credential matches no run (SEC-19), logged
+/// once for the relay and never with the credential. Its MCP handshake and tool list answer as a
+/// Guest's do, but it never joins as one.
+fn unknown_credential(evidence: &RelayEvidence) -> ErrorBody {
+    if !evidence
+        .unknown_credential_logged
+        .swap(true, Ordering::Relaxed)
+    {
+        log(
+            "warn",
+            &format!(
+                "the relay of process {} presented a run credential that matches no run; its tool calls are refused",
+                evidence.process.pid
+            ),
+        );
+    }
+    ErrorBody::refused(
+        "this relay's run credential matches no run of this Facade Framework, so nothing was done: \
+         its run ended and was removed, or the relay reached another Facade home. Start or resume \
+         the agent again; an MCP server without --run-credential joins as a Guest",
+    )
 }
 
 fn relay_process(peer_pid: Option<u32>) -> Result<RelayProcess, ErrorBody> {

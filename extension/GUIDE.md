@@ -1,12 +1,12 @@
 # Facade Extension guide
 
 Facade Extension is the VS Code entry point for Facade Framework. It starts and opens agents through Facade Framework on the
-machine that hosts the workspace. The [product documentation](../docs/PRODUCT.md) covers the three entry points.
+machine that hosts the workspace. The [product documentation](../docs/product.md) covers the three entry points.
 
 ## Install for your workspace host
 
 Choose the platform VSIX and matching Window Component from the same release or
-[source package build](../docs/framework/FEATURES.md#build-matching-packages-from-source) as your API v1 Shell.
+[source package build](../docs/framework/spec/network.md) as your API v1 Shell.
 The platform VSIX has the target of the workspace host. In VS Code, use
 [Extensions: Install from VSIX](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#_install-from-a-vsix)
 for the Facade Extension package in the workspace window. Install the Window Component for the local VS Code UI.
@@ -62,15 +62,15 @@ Choose **Remove** on the card to delete its record, clear the Pin and end automa
 confirmed gone, Facade Extension clears the Pin and tells you. Reopen the same workspace and Facade home to recover its
 saved roster and Pins. Restore an SSH route with `facade machine add` to refresh members already saved in that
 roster.
-See [workspace state and recovery](../docs/extension/engineering/ARCHITECTURE.md#62-workspace-state-and-upgrade).
+See [workspace state and recovery](../docs/extension/engineering/architecture.md#62-workspace-state-and-upgrade).
 
 ## SSH and agent collaboration
 
 A Remote-SSH editor connects to its remote host's Facade Framework. To reach more machines from that host, use Shell
 there to register them with `facade machine add`. WSL and Dev Containers that you want to reach as machines also use
 SSH configured inside those environments. You can use Facade Extension directly inside either environment. See the
-[standalone Shell installation](../docs/framework/FEATURES.md#install-the-standalone-shell) and the
-[MCP entry point](../docs/PRODUCT.md#mcp).
+[standalone Shell installation](../docs/framework/spec/network.md) and the
+[MCP entry point](../docs/product.md#mcp).
 
 Agents use MCP to find and start agents, send messages, read screens, type and press keys. Ask an agent to start a
 helper and have the helper report back to it. You can follow their work in the terminal and Panel. Use Shell to
@@ -86,13 +86,13 @@ normal approval and sandbox settings, and its MCP reach is its creation tree. Se
 Use `clis` to add a named entry backed by a built-in CLI, for example Codex with a separate profile, or to launch a
 custom program. A local launch uses the initiator's environment. A launch on another machine uses its login
 environment. See the [settings example](README.md#settings) and the
-[CLI differences](../docs/PRODUCT.md#cli-differences).
+[CLI differences](../docs/product.md#cli-differences).
 
 ## Legacy implementation transition
 
 Set **Facade: Framework** to `off` and reload to select the legacy implementation. Its **Facade Extension: Home** setting and Window
 Component requirement still apply. During the transition, the legacy implementation retains its window grace periods and
-its own Stop, Dismiss and Pin behavior. The [legacy implementation lifetime rules](../docs/extension/RULES.md#41-ownership-reload-and-closure)
+its own Stop, Dismiss and Pin behavior. The [legacy implementation lifetime rules](../docs/extension/rules.md#41-ownership-reload-and-closure)
 describe those details.
 
 If the editor falls back to the legacy implementation, it reports the execution host and the failed step. After fixing the
@@ -100,5 +100,5 @@ problem, set **Facade: Framework** to `auto` and reopen the window.
 
 ## Status and Known Limitations
 
-See the [verification record](../docs/extension/engineering/VERIFICATION.md) for tested versions, native platforms,
+See the [verification record](../docs/extension/engineering/verification.md) for tested versions, native platforms,
 isolated editor journeys and open gates. Those records identify which implementation and build each result covers.

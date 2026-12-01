@@ -376,3 +376,40 @@ async fn watch_receipts_keep_the_frame_time_when_consumption_is_delayed() {
     assert_eq!(ErrorBody::from(failed), error);
     assert!(subscription.next_with_receipt().await.is_none());
 }
+
+/// An open session counts as its daemon's work, so the daemon does not exit while a reply can
+/// still come back over it. The work ends when the session closes for being idle.
+#[tokio::test(start_paused = true)]
+async fn an_open_session_is_its_daemons_work_until_its_idle_close() {
+    let work = Arc::new(Semaphore::new(1));
+    let begin_work: Arc<BeginSessionWork> = {
+        let work = work.clone();
+        Arc::new(move |kind| {
+            assert!(matches!(kind, SessionWork::Open));
+            Some(Box::new(work.clone().try_acquire_owned().unwrap()))
+        })
+    };
+    let (peer, output) = Peer::new(Some(begin_work));
+    let (peer_stream, _other_end) = duplex(4096);
+    let (read, write) = split(peer_stream);
+    let handler = Handler {
+        tables: mpsc::unbounded_channel().0,
+        forwarded: mpsc::unbounded_channel().0,
+        work: work.clone(),
+    };
+    peer.open();
+    assert_eq!(work.available_permits(), 0, "the open session is work");
+    let opened = Instant::now();
+
+    peer.run(handler, Reader::new(BufReader::new(read)), write, output)
+        .await
+        .unwrap();
+    assert!(opened.elapsed() >= super::super::activity::idle_delay());
+    assert_eq!(
+        work.available_permits(),
+        0,
+        "the work lasts until the close"
+    );
+    peer.close();
+    assert_eq!(work.available_permits(), 1, "the closed session is no work");
+}

@@ -67,8 +67,8 @@ const ESCAPE_DELAY: Duration = Duration::from_millis(50);
 /// The longest a CLI takes to draw what it read: what the input shows is waited for this long. On
 /// 2026-11-24 the slowest of 59 messages to a CLI on a machine starting ten others took 2.5 seconds.
 const SLOWEST_DRAW: Duration = Duration::from_millis(2500);
-/// How long a run's start may take before its CLI should show its input.
-const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a run's start may take before its CLI should show its input, and its tools connect.
+pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 // The screen log sizes its largest record by what one feed takes; a read never brings more.
 const _: () = assert!(terminal::MAX_READ_BYTES <= screen::MAX_FEED_BYTES);

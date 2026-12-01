@@ -6,9 +6,7 @@ use std::path::Path;
 use std::time::{Instant, SystemTime};
 
 use facade_base::address::default_machine_name;
-use facade_base::address::selector::{
-    display_machine_selector, exact_machine_selector, parse_machine_selector,
-};
+use facade_base::address::selector::{exact_machine_selector, parse_machine_selector};
 use facade_base::api_v1::daemon::{
     AgentCreator, AgentInfo, AgentInspect, AgentKind, AgentList, AgentListArgs, AgentListEntry,
     AgentRename, AgentResume, AgentResumeList, AgentScreen, AgentSend, AgentStart, AgentState,
@@ -21,7 +19,7 @@ use facade_base::api_v1::daemon::{
 };
 use facade_base::api_v1::daemon_client::{Cut, DaemonClient, upgrading};
 use facade_base::api_v1::{NoArgs, Size};
-use facade_base::model::agent::{HowEnded, WaitKind};
+use facade_base::model::agent::{HowEnded, StateReason, ToolsReason, WaitKind};
 use facade_base::model::terminal::{display_line, plain};
 use facade_base::time::parse_iso_time;
 use unicode_width::UnicodeWidthStr;
@@ -388,9 +386,18 @@ pub(crate) fn screen(client: &mut DaemonClient, agent: String, lines: u16) -> an
         let agent = errors::agent_label(screen.name.as_deref(), &screen.address);
         eprintln!("{agent} has no terminal output yet.");
     } else {
-        print_or_end!("{text}");
+        print_or_end!("{}", ending_line(&text));
     }
     Ok(())
+}
+
+/// `text` ending with a line break, so that the shell's prompt starts on a line of its own.
+fn ending_line(text: &str) -> Cow<'_, str> {
+    if text.ends_with('\n') {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(format!("{text}\n"))
+    }
 }
 
 pub(crate) fn type_input(
@@ -459,25 +466,6 @@ impl TypeAction {
     }
 }
 
-/// The machine part of an address on `machine_id`, written as the service writes it: its name
-/// where the name is unique, else its ID.
-fn machine_address_part(client: &mut DaemonClient, machine_id: &str) -> Option<String> {
-    let visible: Vec<_> = client
-        .call::<MachineList>(NoArgs {})
-        .ok()?
-        .machines
-        .into_iter()
-        .map(|machine| MachineIdentity {
-            machine_id: machine.machine_id,
-            name: machine.name,
-        })
-        .collect();
-    let machine = visible
-        .iter()
-        .find(|machine| machine.machine_id == machine_id)?;
-    display_machine_selector(machine, &visible).ok()
-}
-
 pub(crate) fn send(
     client: &mut DaemonClient,
     to: String,
@@ -533,15 +521,7 @@ pub(crate) fn send(
             );
         }
     }
-    .map_err(|error| {
-        errors::send_failed(
-            wait_for,
-            &to,
-            timeout,
-            |machine_id| machine_address_part(client, machine_id),
-            error,
-        )
-    })?;
+    .map_err(|error| errors::send_failed(wait_for, &to, timeout, error))?;
     match wait_for {
         SendWait::Inbox => {
             let recipient = result.recipient.as_ref().map_or_else(
@@ -555,7 +535,7 @@ pub(crate) fn send(
         }
         SendWait::Result => {
             if let Some(reply) = result.reply.as_ref() {
-                print_or_end!("{}", reply.text);
+                print_or_end!("{}", ending_line(&reply.text));
             } else {
                 errors::delivery_receipt(&result, &to, timeout)?;
                 anyhow::bail!("the daemon returned delivery without a reply");
@@ -775,7 +755,7 @@ pub(crate) fn state_words(agent: &AgentInfo) -> String {
     let detail = agent.state_detail.as_ref();
     if agent.process == ProcessState::Ended {
         if detail.and_then(|detail| detail.how) == Some(HowEnded::Stopped) {
-            return "Ended (stopped by Facade)".into();
+            return "Ended (stopped by Facade Framework)".into();
         }
         return match &agent.exit {
             Some(exit) if exit.code.is_some() => format!("Ended ({})", ExitText(exit)),
@@ -794,7 +774,17 @@ pub(crate) fn state_words(agent: &AgentInfo) -> String {
         .as_deref()
         .map(single_line)
         .filter(|text| !text.trim().is_empty())
-        .or_else(|| detail.reason.map(|reason| reason.words().to_owned()));
+        .or_else(|| {
+            detail
+                .reason
+                .map(|reason| match (reason, agent.tools_reason) {
+                    // A run Facade gave no tools on purpose says so, not that its tools fail.
+                    (StateReason::ToolsUnavailable, Some(ToolsReason::NotGiven)) => {
+                        ToolsReason::NotGiven.words().to_owned()
+                    }
+                    _ => reason.words().to_owned(),
+                })
+        });
     let kind = match detail.kind {
         Some(WaitKind::Permission) => Some("permission"),
         Some(WaitKind::Question) => Some("question"),

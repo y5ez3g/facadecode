@@ -1,4 +1,5 @@
-//! Generates JSON Schema, TypeScript types, and protocol references from Rust types.
+//! Generates JSON Schema, TypeScript types, and the generated regions of the interface documents
+//! from Rust types.
 
 use facade_base::api_v1::{self, ApiVersion, EmptyResult, ErrorBody, NoArgs, Operation, Topic};
 use facade_base::api_v1::{daemon, keeper};
@@ -394,104 +395,186 @@ pub fn markdown_cell(text: &str) -> String {
     text.replace('\n', " ").replace('|', "\\|")
 }
 
-/// Reads error reasons and their documentation from the `Reason` schema.
-/// Writes a field table for each object type.
-pub fn type_tables(out: &mut String, definitions: &Map<String, Value>) {
-    out.push_str("\n## Types\n");
-    for (name, schema) in definitions {
-        out.push_str(&format!("\n### {name}\n\n"));
-        if let Some(description) = schema.get("description").and_then(Value::as_str) {
-            out.push_str(&format!("{}\n\n", description.replace('\n', " ")));
-        }
-        let properties = schema
-            .get("properties")
-            .and_then(Value::as_object)
-            .filter(|_| schema.get("oneOf").is_none() && schema.get("anyOf").is_none());
-        match properties {
-            Some(properties) => {
-                let required: Vec<&str> = schema
-                    .get("required")
-                    .and_then(Value::as_array)
-                    .map(|r| r.iter().filter_map(Value::as_str).collect())
-                    .unwrap_or_default();
-                out.push_str("| Field | Type | Required | Description |\n|---|---|---|---|\n");
-                for (field, property) in properties {
-                    let doc = property
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    out.push_str(&format!(
-                        "| `{field}` | `{}` | {} | {} |\n",
-                        markdown_cell(&typescript_type(property)),
-                        if required.contains(&field.as_str()) {
-                            "yes"
-                        } else {
-                            "no"
-                        },
-                        markdown_cell(doc)
-                    ));
-                }
+/// Where the interface documents live, from the repository root. Each is written by hand, except
+/// for its generated regions.
+pub const DAEMON_DOC: &str = "docs/framework/spec/interfaces/daemon-api.md";
+pub const DAEMON_TYPES_DOC: &str = "docs/framework/spec/interfaces/daemon-api-types.md";
+pub const KEEPER_DOC: &str = "docs/framework/spec/interfaces/keeper-api.md";
+/// The generated TypeScript, which the extension keeps a byte-for-byte copy of.
+pub const PROTOCOL_TS: &str = "framework/protocol/protocol.ts";
+
+/// The repository root, from this crate's folder.
+pub fn repository() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+/// The document at `path` with each generated region filled in again. A region is the lines
+/// between `<!-- generated: NAME -->` and `<!-- end generated: NAME -->`; everything around the
+/// regions is the document's own text and stays as it is. Every region must appear once.
+pub fn fill_regions(path: &str, regions: &[(&str, String)]) -> String {
+    let text = std::fs::read_to_string(repository().join(path))
+        .unwrap_or_else(|error| panic!("{path} cannot be read: {error}"))
+        .replace("\r\n", "\n");
+    let mut out = String::with_capacity(text.len());
+    let mut filled = Vec::new();
+    let mut lines = text.split_inclusive('\n');
+    while let Some(line) = lines.next() {
+        out.push_str(line);
+        let Some(name) = line
+            .trim_end()
+            .strip_prefix("<!-- generated: ")
+            .and_then(|rest| rest.strip_suffix(" -->"))
+        else {
+            continue;
+        };
+        let (_, content) = regions
+            .iter()
+            .find(|(region, _)| *region == name)
+            .unwrap_or_else(|| panic!("{path} has an unknown generated region {name}"));
+        assert!(!filled.contains(&name), "{path} has region {name} twice");
+        filled.push(name);
+        // Blank lines keep a generated table apart from the comment lines around it.
+        out.push('\n');
+        out.push_str(content);
+        out.push('\n');
+        let end = format!("<!-- end generated: {name} -->");
+        loop {
+            let line = lines
+                .next()
+                .unwrap_or_else(|| panic!("{path}: region {name} has no line {end}"));
+            if line.trim_end() == end {
+                out.push_str(line);
+                break;
             }
-            None => out.push_str(&format!("`{}`\n", markdown_cell(&typescript_type(schema)))),
         }
+    }
+    for (name, _) in regions {
+        assert!(
+            filled.contains(name),
+            "{path} lacks the generated region {name}"
+        );
+    }
+    out
+}
+
+/// A type name as a link to its row in `types` (a file, or empty for this one), or as code where
+/// the type is composite.
+fn type_link(name: &str, types: &str) -> String {
+    if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric()) {
+        format!("[`{name}`]({types}#{})", name.to_lowercase())
+    } else {
+        format!("`{}`", markdown_cell(name))
     }
 }
 
-pub fn render_reference(
-    title: &str,
-    intro: &str,
-    methods: &[(&str, &str)],
-    topics: &[TopicDoc],
-    ops: &[OperationDoc],
-    definitions: &Map<String, Value>,
-    reasons: &[(&str, &str)],
-) -> String {
-    let mut out = String::from(
-        "<!-- Generated from framework/crates/base/src by \
-         framework/crates/base/tests/protocol_files.rs: do not edit. -->\n\n",
-    );
-    out.push_str(&format!("# {title}\n\n{intro}\n"));
-    out.push_str("\n## Methods\n\n| Name | Description |\n|---|---|\n");
+/// The API versions this build supports, one row per endpoint.
+pub fn versions_table(rows: &[(&str, &[ApiVersion])]) -> String {
+    let mut out = String::from("| API | Versions this build supports |\n|---|---|\n");
+    for (name, versions) in rows {
+        out.push_str(&format!("| {name} | `{}` |\n", json!(versions)));
+    }
+    out
+}
+
+pub fn methods_table(methods: &[(&str, &str)]) -> String {
+    let mut out = String::from("| Name | Description |\n|---|---|\n");
     for (name, doc) in methods {
         out.push_str(&format!("| `{name}` | {} |\n", markdown_cell(doc)));
     }
-    if !topics.is_empty() {
-        out.push_str(
-            "\n## Topics\n\nTopics available to `watch`. Their types are defined below.\n\n| Name \
-             | Arguments | Snapshot | Change | Audience | Description |\n|---|---|---|---|---|---|\n",
-        );
-        for topic in topics {
-            out.push_str(&format!(
-                "| `{}` | `{}` | `{}` | `{}` | {} | {} |\n",
-                topic.name,
-                markdown_cell(&typescript_type(&topic.args)),
-                markdown_cell(&typescript_type(&topic.snapshot)),
-                markdown_cell(&typescript_type(&topic.change)),
-                audience(Some(topic.access)),
-                markdown_cell(topic.doc)
-            ));
-        }
+    out
+}
+
+pub fn topics_table(topics: &[TopicDoc], types: &str) -> String {
+    let mut out = String::from(
+        "| Name | Arguments | Snapshot | Change | Audience | Description |\n|---|---|---|---|---|---|\n",
+    );
+    for topic in topics {
+        out.push_str(&format!(
+            "| `{}` | {} | {} | {} | {} | {} |\n",
+            topic.name,
+            type_link(&typescript_type(&topic.args), types),
+            type_link(&typescript_type(&topic.snapshot), types),
+            type_link(&typescript_type(&topic.change), types),
+            audience(Some(topic.access)),
+            markdown_cell(topic.doc)
+        ));
     }
-    out.push_str(
-        "\n## Operations\n\nOperations available to `call`. Set `op` to the name and `args` to its \
-         arguments. Types are defined below.\n\n| Name | Arguments | Result | Audience | Description |\n\
-         |---|---|---|---|---|\n",
+    out
+}
+
+pub fn operations_table(ops: &[OperationDoc], types: &str) -> String {
+    let mut out = String::from(
+        "| Name | Arguments | Result | Audience | Description |\n|---|---|---|---|---|\n",
     );
     for op in ops {
         out.push_str(&format!(
-            "| `{}` | `{}` | `{}` | {} | {} |\n",
+            "| `{}` | {} | {} | {} | {} |\n",
             op.name,
-            markdown_cell(&typescript_type(&op.args)),
-            markdown_cell(&typescript_type(&op.result)),
+            type_link(&typescript_type(&op.args), types),
+            type_link(&typescript_type(&op.result), types),
             audience(op.access),
             markdown_cell(op.doc)
         ));
     }
-    out.push_str("\n## Error reasons\n\n| Reason | When |\n|---|---|\n");
+    out
+}
+
+pub fn reasons_table(reasons: &[(&str, &str)]) -> String {
+    let mut out = String::from("| Reason | When |\n|---|---|\n");
     for (name, doc) in reasons {
         out.push_str(&format!("| `{name}` | {} |\n", markdown_cell(doc)));
     }
-    type_tables(&mut out, definitions);
+    out
+}
+
+/// Every named type as one table: a row naming the type, with its definition where it is not an
+/// object, then a row for each field of an object. Each type row carries the anchor that links to
+/// it, the type's name in lowercase.
+pub fn types_table(definitions: &Map<String, Value>) -> String {
+    let mut out = String::from(
+        "| Type | Field | Definition | Required | Description |\n|---|---|---|---|---|\n",
+    );
+    for (name, schema) in definitions {
+        let description = schema
+            .get("description")
+            .and_then(Value::as_str)
+            .map(markdown_cell)
+            .unwrap_or_default();
+        let properties = schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .filter(|_| schema.get("oneOf").is_none() && schema.get("anyOf").is_none());
+        let anchor = format!("<a id=\"{}\"></a>`{name}`", name.to_lowercase());
+        let Some(properties) = properties else {
+            out.push_str(&format!(
+                "| {anchor} | | `{}` | | {description} |\n",
+                markdown_cell(&typescript_type(schema))
+            ));
+            continue;
+        };
+        out.push_str(&format!("| {anchor} | | object | | {description} |\n"));
+        let required: Vec<&str> = schema
+            .get("required")
+            .and_then(Value::as_array)
+            .map(|r| r.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        for (field, property) in properties {
+            let doc = property
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "| | `{field}` | `{}` | {} | {} |\n",
+                markdown_cell(&typescript_type(property)),
+                if required.contains(&field.as_str()) {
+                    "yes"
+                } else {
+                    "no"
+                },
+                markdown_cell(doc)
+            ));
+        }
+    }
     out
 }
 
@@ -577,7 +660,11 @@ const DAEMON_REASONS: &[(&str, &str)] = &[
     ),
     (
         "not_found",
-        "No matching record. Details may include agents and record_removal (expired or removed).",
+        "No matching record. Details may include agents, record_removal (expired or removed), \
+         program_not_on_path (a start's program and, where PATH came from the login shell, what to \
+         change), `unreached` set to `not_installed` where a request that only wakes found no \
+         Facade Framework on a machine and installed nothing, and, for a name or number alone, the \
+         machines it could not search.",
     ),
     (
         "session_not_found",
@@ -594,7 +681,9 @@ const DAEMON_REASONS: &[(&str, &str)] = &[
     ),
     (
         "unavailable",
-        "The operation or route is unavailable. Details can describe the execution state and affected targets. \
+        "The operation or route is unavailable. Details can describe the execution state and affected targets, \
+         and `unreached` says why a machine that is not connected could not be reached: \
+         `no_saved_connection` or `saved_hop`. \
          The optional `agents: AgentLabel[]` lists only agents already resolved and authorized.",
     ),
     (
@@ -959,53 +1048,35 @@ pub fn generate_daemon_files() -> Vec<(&'static str, String)> {
             "methods": DAEMON_METHODS.iter().map(|(name, _)| name).collect::<Vec<_>>(),
         }),
     );
-    let intro = daemon_guide();
-    let md = render_reference(
-        "Facade Framework daemon API",
-        &intro,
-        DAEMON_METHODS,
-        &topics,
-        &ops,
-        &type_definitions,
-        DAEMON_REASONS,
+    let daemon_doc = fill_regions(
+        DAEMON_DOC,
+        &[
+            (
+                "versions",
+                versions_table(&[
+                    ("Daemon API", daemon::SUPPORTED_API_VERSIONS),
+                    ("Keeper API", keeper::SUPPORTED_API_VERSIONS),
+                ]),
+            ),
+            ("methods", methods_table(DAEMON_METHODS)),
+            ("topics", topics_table(&topics, "daemon-api-types.md")),
+            ("operations", operations_table(&ops, "daemon-api-types.md")),
+            ("reasons", reasons_table(DAEMON_REASONS)),
+        ],
+    );
+    let types_doc = fill_regions(
+        DAEMON_TYPES_DOC,
+        &[("types", types_table(&type_definitions))],
     );
     vec![
-        ("protocol.schema.json", schema),
+        ("framework/protocol/protocol.schema.json", schema),
         (
-            "protocol.ts",
+            PROTOCOL_TS,
             typescript_file(&type_definitions, &ops, &topics),
         ),
-        ("DAEMON.md", md),
+        (DAEMON_DOC, daemon_doc),
+        (DAEMON_TYPES_DOC, types_doc),
     ]
-}
-
-fn daemon_guide() -> String {
-    include_str!("../../src/protocol/guide.md")
-        .trim_end()
-        .replace(
-            "@DAEMON_API_VERSIONS@",
-            &json!(daemon::SUPPORTED_API_VERSIONS).to_string(),
-        )
-        .replace(
-            "@KEEPER_API_VERSIONS@",
-            &json!(keeper::SUPPORTED_API_VERSIONS).to_string(),
-        )
-        .replace(
-            "@TERMINAL_OPS@",
-            &json!(daemon::operation_names(daemon::ClientKind::Terminal)).to_string(),
-        )
-        .replace(
-            "@TERMINAL_TOPICS@",
-            &json!(daemon::topic_names(daemon::ClientKind::Terminal)).to_string(),
-        )
-        .replace(
-            "@MACHINE_OPS@",
-            &json!(daemon::operation_names(daemon::ClientKind::Machine)).to_string(),
-        )
-        .replace(
-            "@MACHINE_TOPICS@",
-            &json!(daemon::topic_names(daemon::ClientKind::Machine)).to_string(),
-        )
 }
 
 pub fn generate_keeper_files() -> Vec<(&'static str, String)> {
@@ -1069,20 +1140,21 @@ pub fn generate_keeper_files() -> Vec<(&'static str, String)> {
             "methods": keeper::METHODS.iter().map(|(name, _)| name).collect::<Vec<_>>(),
         }),
     );
-    let intro = include_str!("../../src/protocol/keeper-guide.md")
-        .trim_end()
-        .replace(
-            "@KEEPER_API_VERSIONS@",
-            &json!(keeper::SUPPORTED_API_VERSIONS).to_string(),
-        );
-    let md = render_reference(
-        "Facade Framework keeper API",
-        &intro,
-        keeper::METHODS,
-        &[],
-        &ops,
-        &type_definitions,
-        KEEPER_REASONS,
+    let keeper_doc = fill_regions(
+        KEEPER_DOC,
+        &[
+            (
+                "versions",
+                versions_table(&[("Keeper API", keeper::SUPPORTED_API_VERSIONS)]),
+            ),
+            ("methods", methods_table(keeper::METHODS)),
+            ("operations", operations_table(&ops, "")),
+            ("reasons", reasons_table(KEEPER_REASONS)),
+            ("types", types_table(&type_definitions)),
+        ],
     );
-    vec![("keeper.schema.json", schema), ("KEEPER.md", md)]
+    vec![
+        ("framework/protocol/keeper.schema.json", schema),
+        (KEEPER_DOC, keeper_doc),
+    ]
 }

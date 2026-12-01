@@ -1,5 +1,7 @@
 # Relay
 
+## Guide
+
 The relay is `facade-mcp`, the program a CLI starts as its Facade Framework MCP server. With the daemon's MCP server it forms
 Facade API v1's MCP entry point. It passes each MCP line between the CLI's
 MCP client and the daemon's MCP server, and keeps the CLI's requests alive while one daemon takes over from another. It
@@ -7,7 +9,14 @@ is its own island because it must almost never change: a CLI keeps running the s
 so it knows only a small fixed contract and nothing of MCP or Facade Framework's tools. Crate `facade-relay`, folder
 `framework/crates/relay/`, program `facade-mcp`.
 
-## Owns
+```mermaid
+flowchart LR
+    C["CLI's MCP client"] <-->|MCP lines on stdin and stdout| R["relay<br/>facade-mcp"]
+    R <-->|relay:1 hello, then MCP lines| D["daemon's MCP server"]
+    R -.->|"only when nobody listens"| F["facade daemon --detach"]
+```
+
+### What it owns
 
 - Its one link to the daemon, `DaemonLink`: the socket stream and what the daemon sent that is no whole line yet.
 - The pending requests: each request line the CLI sent that has no response yet, with its JSON-RPC `id`.
@@ -16,29 +25,9 @@ so it knows only a small fixed contract and nothing of MCP or Facade Framework's
 
 It keeps nothing on disk.
 
-## Keeps
+### Boundaries
 
-- One loop: on Unix, one thread waits in `poll`; on Windows, the loop waits on an I/O completion port and one other
-  thread blocks reading standard input and posts each read to that port. Reads from the daemon use overlapped I/O.
-  A temporary worker runs `facade daemon --detach` and, for a reported startup candidate, a worker completes
-  the first MCP hello. Their completions wake the loop. The loop keeps reading input, including cancellations and EOF.
-- Every byte it passes on goes through unchanged. Of a line it reads only the top-level `id`, `method` and `error`.
-- A request stays pending until the daemon sends a line with its `id` and no `method`.
-- When it connects again, it sends the pending requests first, in their order, then the held lines, then new lines.
-- Before it sends the hello, it checks that the process at the socket's other end runs as its own user. The socket
-  folder on Unix is under `/tmp`; on Windows it compares the named pipe server's token user SID with its own. The
-  hello carries the CLI's environment, which may hold keys.
-- Once it has responded to `closing`, it sends that daemon nothing more.
-- It runs `facade daemon --detach` when its daemon cannot be reached. An installed relay can ask again after
-  the lock holder or published Shell changes while it is disconnected.
-- A startup ticket names the real lock holder and startup generation. The relay reads the generation's
-  deadline and the candidate's startup outcome. It checks the connected peer PID and the daemon lock's
-  PID and birth before and after MCP hello. An older daemon can prove readiness through its v1 hello
-  within the same deadline. Only a verified link receives queued work. A launcher without a ticket uses
-  the original reconnect path.
-- Code that differs by operating system stays inside the relay.
-
-## Never does
+It never does these:
 
 - Change or make MCP messages. Its hello and its response to `closing` are its only own lines.
 - Depend on a Facade Framework crate. It uses `serde_json`, `sha2`, `nix` on Unix and `windows-sys` on Windows.
@@ -47,45 +36,16 @@ It keeps nothing on disk.
 - Time out a request, limit a line's size, or queue anything beyond the pending and held lines.
 - Name a CLI.
 
-## Interface
+### Who it talks to
 
-**CLIs.** A CLI runs the launcher `framework/bin/facade-mcp` from its MCP settings. The entries Facade Framework writes come from
-the wiring in [rules](rules.md); a person can also write one by hand with only the program's path.
+| Who | How | Where it is defined |
+| --- | --- | --- |
+| A CLI or an MCP client | Runs the launcher `framework/bin/facade-mcp`; MCP on standard input and output | [Interface](#interface) |
+| The daemon | The relay contract, version 1: a hello, then MCP lines, and the answer to `closing` | [Daemon API](../spec/interfaces/daemon-api.md) (section "The relay") |
+| The `facade` program | Runs `facade daemon --detach` beside itself when no daemon listens | [Interface](#interface) |
+| Base | None at build time: it computes the socket path by the same rule | [Interface](#interface) |
 
-- Standard input and output: MCP, one JSON-RPC message per line.
-- Environment: `FACADE_HOME` overrides the relay's installation home. The home selection and fallback follow
-  DAEMON.md. A nonempty relative `FACADE_HOME` exits 1. The whole UTF-8 environment goes into the hello.
-- Arguments: any. Wiring passes words such as `--guest codex`, which the daemon reads from the hello. A `--socket
-  <path>` that older entries still carry is passed on like any other word.
-- Exit codes: 0 once its input ended, or could not be read any more, and every request had its response, or its
-  input ended while no daemon was connected; 1 where no Facade home can be found, its standard input cannot
-  be opened, or its standard output cannot be written.
-- Standard error: one line per fact, `facade-mcp: <level>: <fact>`, with level `error`, `warn` or `info`.
-
-**The daemon.** The relay contract, version 1, is part of the daemon protocol: see "The relay" in
-[DAEMON.md](../../../framework/protocol/DAEMON.md), which gives the hello and the response to `closing`. The relay takes
-the hello as accepted when the daemon's first line has `id` 1, no `method` and no `error`. A daemon can advertise
-`request_context:true` in that response. The relay then supplies when it first read each complete request,
-whether it is a replay, and any cancellation received while the request was pending. The daemon's side is the
-MCP server in [daemon](daemon.md).
-
-**The socket.** The relay works out the daemon socket from the Facade home by the rule in "Connect to the daemon" in
-[DAEMON.md](../../../framework/protocol/DAEMON.md). [base](base.md) follows the same rule in `paths::home_key` and
-`daemon_socket`. The scenario tests that go through the relay keep the two the same: the relay is given no path, so a
-different result would not connect. The relay compiles Base's installation layout reader without a crate dependency.
-With an implicit installation home it starts from the resolved path or the default home's spelling for the same
-directory. It checks the actual connection's peer
-against that installation's daemon lock before sending hello.
-On Windows the socket is the named pipe
-`\\.\pipe\facade-framework-daemon-<key>`, with the same home key: the first five SHA-256 bytes in hex, hashing the home as
-written without changing case or slashes.
-
-**The `facade` program.** Where no one listens, the relay runs `facade daemon --detach` from its own folder
-with the selected `FACADE_HOME`. For an implicit installation home, the Shell reports the key of the daemon
-holding that physical home's lock. The relay verifies the peer again when connecting to that address. On
-Windows the program is `facade.exe`, started with `CREATE_NO_WINDOW`.
-
-## Depends on
+#### Depends on
 
 - `nix` (Unix only) provides `poll`, the monotonic clock and peer user verification.
 - `serde_json` decodes request IDs and the optional hello capability.
@@ -94,7 +54,7 @@ Windows the program is `facade.exe`, started with `CREATE_NO_WINDOW`.
   and the server's user SID.
 - No Facade Framework crate. At run time it uses the daemon's socket and the `facade` program beside it.
 
-## Inside
+### How it works
 
 | File | What it does |
 |---|---|
@@ -178,10 +138,96 @@ such as a batch, is `Other` and only passed on.
 **Lines** (`Lines`). Each read takes up to 64 KiB. A long line is searched for its newline once, not on every read. A
 last line without a newline when the input ends is dropped.
 
-## Reading the code
+## Reference
+
+### Interface
+
+**CLIs.** A CLI runs the launcher `framework/bin/facade-mcp` from its MCP settings. The entries Facade Framework writes come from
+the wiring in [rules](rules.md); a person can also write one by hand with only the program's path.
+
+- Standard input and output: MCP, one JSON-RPC message per line.
+- Environment: `FACADE_HOME` overrides the relay's installation home. The home selection and fallback follow
+  the [daemon API](../spec/interfaces/daemon-api.md). A nonempty relative `FACADE_HOME` exits 1. The whole UTF-8 environment goes into the hello.
+- Arguments: any. Wiring passes words such as `--guest codex`, which the daemon reads from the hello. A `--socket
+  <path>` that older entries still carry is passed on like any other word.
+- Exit codes: 0 once its input ended, or could not be read any more, and every request had its response, or its
+  input ended while no daemon was connected; 1 where no Facade home can be found, its standard input cannot
+  be opened, or its standard output cannot be written.
+- Standard error: one line per fact, `facade-mcp: <level>: <fact>`, with level `error`, `warn` or `info`.
+
+**The daemon.** The relay contract, version 1, is part of the daemon protocol: see "The relay" in
+[Daemon API](../spec/interfaces/daemon-api.md), which gives the hello and the response to `closing`. The relay takes
+the hello as accepted when the daemon's first line has `id` 1, no `method` and no `error`. A daemon can advertise
+`request_context:true` in that response. The relay then supplies when it first read each complete request,
+whether it is a replay, and any cancellation received while the request was pending. The daemon's side is the
+MCP server in [daemon](daemon.md).
+
+**The socket.** The relay works out the daemon socket from the Facade home by the rule in "Connect to the daemon" in
+[Daemon API](../spec/interfaces/daemon-api.md). [base](base.md) follows the same rule in `paths::home_key` and
+`daemon_socket`. The scenario tests that go through the relay keep the two the same: the relay is given no path, so a
+different result would not connect. The relay compiles Base's installation layout reader without a crate dependency.
+With an implicit installation home it starts from the resolved path or the default home's spelling for the same
+directory. It checks the actual connection's peer
+against that installation's daemon lock before sending hello.
+On Windows the socket is the named pipe
+`\\.\pipe\facade-framework-daemon-<key>`, with the same home key: the first five SHA-256 bytes in hex, hashing the home as
+written without changing case or slashes.
+
+**The `facade` program.** Where no one listens, the relay runs `facade daemon --detach` from its own folder
+with the selected `FACADE_HOME`. For an implicit installation home, the Shell reports the key of the daemon
+holding that physical home's lock. The relay verifies the peer again when connecting to that address. On
+Windows the program is `facade.exe`, started with `CREATE_NO_WINDOW`.
+
+### Invariants
+
+- One loop: on Unix, one thread waits in `poll`; on Windows, the loop waits on an I/O completion port and one other
+  thread blocks reading standard input and posts each read to that port. Reads from the daemon use overlapped I/O.
+  A temporary worker runs `facade daemon --detach` and, for a reported startup candidate, a worker completes
+  the first MCP hello. Their completions wake the loop. The loop keeps reading input, including cancellations and EOF.
+- Every byte it passes on goes through unchanged. Of a line it reads only the top-level `id`, `method` and `error`.
+- A request stays pending until the daemon sends a line with its `id` and no `method`.
+- When it connects again, it sends the pending requests first, in their order, then the held lines, then new lines.
+- Before it sends the hello, it checks that the process at the socket's other end runs as its own user. The socket
+  folder on Unix is under `/tmp`; on Windows it compares the named pipe server's token user SID with its own. The
+  hello carries the CLI's environment, which may hold keys.
+- Once it has responded to `closing`, it sends that daemon nothing more.
+- It runs `facade daemon --detach` when its daemon cannot be reached. An installed relay can ask again after
+  the lock holder or published Shell changes while it is disconnected.
+- A startup ticket names the real lock holder and startup generation. The relay reads the generation's
+  deadline and the candidate's startup outcome. It checks the connected peer PID and the daemon lock's
+  PID and birth before and after MCP hello. An older daemon can prove readiness through its v1 hello
+  within the same deadline. Only a verified link receives queued work. A launcher without a ticket uses
+  the original reconnect path.
+- Code that differs by operating system stays inside the relay.
+
+### Change guide
+
+- **Files.** `framework/crates/relay/`; the table in [How it works](#how-it-works) says what each file does. The relay's
+  side of the contract is in the [Daemon API](../spec/interfaces/daemon-api.md) (section "The relay"); the daemon's
+  side is the MCP server in [daemon parts](daemon-modules.md#mcp).
+- **Compatibility.** A CLI keeps running the same `facade-mcp` across upgrades, so the contract may only grow in ways
+  an older relay ignores, such as the optional `request_context` capability. Wire changes follow the
+  [compatibility review](engineering.md#compatibility-contracts).
+- **Tests.** `cargo test --locked -p facade-relay`, and the relay scenarios
+  `cargo test --locked -p facade-scenarios --test mcp` from `framework/`, which also keep the relay's socket rule the
+  same as base's. See [testing](../quality/testing.md).
+- **Docs.** This page, and the Daemon API's relay section when the hello or `closing` changes.
+
+Read the code in this order:
 
 1. `main.rs`: `main`, and the exit codes in the crate's documentation.
 2. `relay.rs`: `run`, then `Relay::connect_when_due`, `handle_cli_line` and `handle_daemon_line`.
 3. `daemon.rs`: `DaemonLink::open` and `start_facade`.
 4. `jsonrpc.rs`: `read`.
 5. `socket.rs`: `daemon_socket`.
+
+### Pitfalls
+
+No relay fix is recorded in the [November fixes](../quality/fixes-2026-11.md). Two risks its design guards
+against:
+
+- **Two socket rules.** The relay depends on no Facade Framework crate, so it reckons the daemon's socket path
+  itself. Changing `facade_base::paths::home_key` or `daemon_socket` without the relay's `socket.rs` makes every relay
+  fail to connect; only the scenarios that go through the relay catch it.
+- **The relay outlives upgrades.** A relay already running keeps its old code after a takeover. A daemon change that
+  needs new relay behavior must still serve the older relay, as the replay without `request_context` does.

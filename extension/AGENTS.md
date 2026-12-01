@@ -5,24 +5,24 @@ together. This file routes work on the extension in `extension/`; the repository
 
 ## 1 Start here
 
-1. Read [Facade Code](../docs/PRODUCT.md) for the product and its VS Code entry point. Use
+1. Read [Facade Code](../docs/product.md) for the product and its VS Code entry point. Use
    [the extension's specification index](../docs/extension/README.md) to find the editor's rules and engineering contracts.
-2. Read [RULES](../docs/extension/RULES.md), then the feature you are changing. UI work also reads [UX](../docs/extension/UX.md).
-3. Before implementation/testing, read [ARCHITECTURE](../docs/extension/engineering/ARCHITECTURE.md), especially group 5, and
-   [VERIFICATION](../docs/extension/engineering/VERIFICATION.md). Respect the already dirty working tree.
+2. Read [RULES](../docs/extension/rules.md), then the feature you are changing. UI work also reads [UX](../docs/extension/ux.md).
+3. Before implementation/testing, read [ARCHITECTURE](../docs/extension/engineering/architecture.md), especially group 5, and
+   [VERIFICATION](../docs/extension/engineering/verification.md). Respect the already dirty working tree.
 4. Follow the current user instructions for assignments, model choices, pauses and authorization. Documentation
    cleanup does not resume a paused implementation task.
 
 ## 2 The specification
 
-**[Facade Code](../docs/PRODUCT.md) defines the product.** The extension's rules in `../docs/extension/` define the
+**[Facade Code](../docs/product.md) defines the product.** The extension's rules in `../docs/extension/` define the
 editor interaction, Framework integration and the published upgrade. Where code disagrees with a rule, fix the code or amend the owning rule
 first.
 
 The [specification index](../docs/extension/README.md) lists its layers and each document's responsibility. Product constrains
 experience and shared rules; those constrain features and UX; engineering implements their contracts.
 Verification results accompany the tested build or handoff.
-For island ownership and horizontal roles, use [ISLANDS](../docs/extension/engineering/ISLANDS.md).
+For island ownership and horizontal roles, use [ISLANDS](../docs/extension/engineering/islands.md).
 
 ## 3 Write and change a rule
 
@@ -31,9 +31,9 @@ For island ownership and horizontal roles, use [ISLANDS](../docs/extension/engin
   Keep present tense. Use exact cases/values in lower layers; include a reason where it helps.
 - Separate the target from evidence: “not run,” “historical claim,” “failed” and “passed” have different meanings.
   Never make a document match a code defect just to call the work complete.
-- For Framework integration, start with [ARCHITECTURE-6](../docs/extension/engineering/ARCHITECTURE.md#6-connecting-the-editor-to-facade-framework).
-  Read [Framework compatibility review](../docs/framework/ENGINEERING.md#compatibility-contracts) before changing API use
-  or the saved workspace roster, Pins or identity. The [verification cases](../docs/extension/engineering/VERIFICATION.md#52-verify-upgrade-and-compatibility-against-the-previous-build)
+- For Framework integration, start with [ARCHITECTURE-6](../docs/extension/engineering/architecture.md#6-connecting-the-editor-to-facade-framework).
+  Read [Framework compatibility review](../docs/framework/islands/engineering.md#compatibility-contracts) before changing API use
+  or the saved workspace roster, Pins or identity. The [verification cases](../docs/extension/engineering/verification.md#52-verify-upgrade-and-compatibility-against-the-previous-build)
   identify the required prior-build inputs.
 - Amend the owning rule first, with its reason in the rule where it helps, then dependent schemas/scenarios/references,
   then implement. The specification keeps no change log or decision log; git history records how it changed. Code
@@ -42,7 +42,7 @@ For island ownership and horizontal roles, use [ISLANDS](../docs/extension/engin
 
 ## 4 Engineering safeguards
 
-The full rules are [ARCHITECTURE-5](../docs/extension/engineering/ARCHITECTURE.md). In particular:
+The full rules are [ARCHITECTURE-5](../docs/extension/engineering/architecture.md). In particular:
 
 - Preserve unrelated edits; no reset/clean, staging, commits, push, publishing or release without an owner request.
 - Never drive/reload/close the owner's existing editor windows/agents as tests. Every test editor has isolated temporary
@@ -82,7 +82,7 @@ is one path on every computer, under `/tmp` unless `FACADE_IT_REMOTE_ROOT` names
 
 For packaged cutover, set `FACADE_IT_RELEASED` to the digest-verified published 0.1.5 pair and
 `FACADE_IT_CURRENT` to the matching 0.1.6 candidate pair. Use the cutover selectors in
-[VERIFICATION-5.2](../docs/extension/engineering/VERIFICATION.md#52-verify-upgrade-and-compatibility-against-the-previous-build).
+[VERIFICATION-5.2](../docs/extension/engineering/verification.md#52-verify-upgrade-and-compatibility-against-the-previous-build).
 
 `FACADE_IT_ONLY=real-lifecycle npm run test:integration` uses a signed-in temporary CLI state and may use account quota.
 `FACADE_IT_REAL` names the built-in and `FACADE_IT_REAL_PATH` its executable. For Claude Code,

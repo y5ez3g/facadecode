@@ -485,6 +485,7 @@ fn matches_count(count: PasteCount, number: Option<usize>, text: &str) -> bool {
                 .sum::<usize>()
         }
         (PasteCount::Utf16, Some(n)) => n == one_ending().encode_utf16().count(),
+        (PasteCount::Kilobytes, Some(n)) => n == one_ending().len() / 1000,
         (PasteCount::VisibleUtf16, Some(n)) => {
             let units = one_ending()
                 .chars()

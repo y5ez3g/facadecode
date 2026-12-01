@@ -10,6 +10,7 @@
 pub mod args;
 mod command_line;
 mod compose;
+mod config_dirs;
 mod formats;
 mod input;
 mod sessions;
@@ -53,16 +54,13 @@ pub use sessions::{
 pub use state::{ScreenState, read_state};
 pub use wiring::MuseEffort;
 pub use wiring::{
-    AGY_PLUGIN_ROOT, INSTRUCTIONS_FILE, PLUGIN_FOLDER, PLUGIN_MEMBERS, SKILL_FILE, Server,
-    SessionReport, Tools, guest_entry_serves_run, hook, integration, isolate_agy_plugin,
-    managed_cli_for_project_guest, plugin_files, plugin_version, project_guest_reply,
-    restore_config_environment, runs_start_guest_entry, session_ends_with_process,
-    uses_folder_plugin,
+    AGY_PLUGIN_ROOT, EntryFormat, INSTRUCTIONS_FILE, PLUGIN_FOLDER, PLUGIN_MEMBERS, ProjectEntry,
+    SKILL_FILE, Server, SessionReport, Tools, guest_entry_serves_run, hook, integration,
+    isolate_agy_plugin, managed_cli_for_project_guest, plugin_files, project_entry,
+    project_guest_reply, restore_config_environment, runs_start_guest_entry,
+    session_ends_with_process, uses_folder_plugin,
 };
 pub use wrappers::direct_command;
-
-pub(crate) use sessions::qoder_config_dir;
-pub(crate) use wiring::devin_config_dir;
 
 /// The argument that precedes the credential for a managed run's MCP relay.
 pub const RUN_CREDENTIAL_ARG: &str = "--run-credential";
@@ -84,7 +82,7 @@ const FILES: [(&str, &str); 12] = [
     ("opencode", include_str!("../../../rules/opencode.json")),
     ("pi", include_str!("../../../rules/pi.json")),
     ("devin", include_str!("../../../rules/devin.json")),
-    ("agent", include_str!("../../../rules/agent.json")),
+    ("grok", include_str!("../../../rules/grok.json")),
     ("kiro-cli", include_str!("../../../rules/kiro-cli.json")),
     ("qoder", include_str!("../../../rules/qoder.json")),
     ("omp", include_str!("../../../rules/omp.json")),
@@ -111,8 +109,8 @@ pub struct Rule {
     /// What every command line of the CLI adds.
     #[serde(default)]
     pub launch: CommandLineRule,
-    /// How the CLI reads its arguments, and which of them Facade Framework sets or decides itself: what an
-    /// entry's `args` cannot hold (CLIS-3.1).
+    /// How the CLI reads its arguments, which of them Facade Framework sets or decides itself, and
+    /// which a managed run cannot take: what an entry's `args` cannot hold (CLIS-3.1).
     pub arguments: args::ArgsGrammar,
     /// The arguments that give the CLI a model and an effort (CLIS-1.4). A CLI that names none
     /// takes neither from Facade Framework.
@@ -346,6 +344,8 @@ pub enum PasteCount {
     Utf16,
     /// Its characters other than control characters, as UTF-16 units, each tab as four spaces.
     VisibleUtf16,
+    /// Its UTF-8 bytes in whole thousands, rounded down, as Grok Build's `[Pasted: N KB]`.
+    Kilobytes,
 }
 
 /// What every command line of the CLI adds.
@@ -361,6 +361,12 @@ pub struct CommandLineRule {
     /// The nonpersistent updater switches for unattended starts and resumes.
     #[serde(default)]
     pub agent_env: BTreeMap<String, String>,
+    /// Variables every start and resume of the CLI sets for the run alone. Like `agent_env`, a child
+    /// launch gets back what they replaced. Grok Build's `GROK_PROMPT_SUGGESTIONS=0` turns off the
+    /// suggested prompt it can draw in its empty input box, which reading the screen could take
+    /// for a draft and a submitted message could take in.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
 }
 
 /// How the CLI's session is reported and resumed.
@@ -372,6 +378,10 @@ pub struct SessionRule {
     /// stands for its ID.
     #[serde(default)]
     pub resume: Option<Vec<String>>,
+    /// The arguments that start a new session with the ID Facade Framework picks, for a CLI whose
+    /// session is captured at launch; `${session_id}` stands for the ID.
+    #[serde(default)]
+    pub new: Option<Vec<String>>,
     /// A stopped managed run can resume only if the CLI has saved the session in its history.
     #[serde(default)]
     pub resume_requires_saved_session: bool,
@@ -385,6 +395,9 @@ pub enum Capture {
     /// session-start hook, which runs `facade hook session-start`, or through a plugin or extension
     /// of the run's.
     SessionStart,
+    /// Facade Framework picks a new session's ID and gives it to the CLI with `session.new`, as
+    /// Grok Build's `--session-id`; the run's session file records it at launch.
+    Launch,
     /// The CLI does not report its session.
     None,
 }
@@ -412,8 +425,6 @@ pub enum InputRule {
         unready_hint: Option<Pattern>,
         /// A colored hint that the CLI restores when its composer clears after submission.
         submission_hint: Option<Pattern>,
-        /// A paste marker that the CLI draws dim, like a hint.
-        dim_draft: Option<Pattern>,
         /// The CLI hides the terminal cursor and draws its own, one inverse cell in its input box.
         #[serde(default)]
         drawn_cursor: bool,
@@ -422,9 +433,6 @@ pub enum InputRule {
         /// still tells a hint from a draft.
         #[serde(default)]
         plain_hints: bool,
-        /// The complete background-filled composer remains visible after it stops drawing a caret.
-        #[serde(default)]
-        cursorless_composer: bool,
         #[serde(default)]
         menus: Vec<Menu>,
     },
@@ -465,6 +473,10 @@ pub struct Frame {
     /// A native menu can leave the input frame intact after removing its drawn cursor.
     #[serde(default)]
     pub(crate) menus_overlay_frame: bool,
+    /// The glyphs the CLI draws at both ends of each row between the rules, as Grok Build's rounded
+    /// box does. The reader blanks them before it reads the frame.
+    #[serde(default)]
+    pub(crate) sides: Option<FrameSides>,
     /// Whole rows immediately above the upper rule while the CLI is preparing the input.
     #[serde(default)]
     pub(crate) waiting_above: Vec<Pattern>,
@@ -473,6 +485,15 @@ pub struct Frame {
     #[serde(default)]
     pub(crate) notice: Option<FrameNotice>,
     pub menus: Vec<Menu>,
+}
+
+/// The sides of a frame: `left` in the column where the upper rule starts and `right` in the one
+/// where it ends, on every row down to the lower rule.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FrameSides {
+    pub(crate) left: String,
+    pub(crate) right: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -563,12 +584,48 @@ pub(crate) struct EditorBand {
     pub(crate) prompt: String,
 }
 
+/// The composer layouts other than the band. The framed one has its status in its upper border and
+/// its last row starts with the band's prompt. The others have their status line under the editor.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EditorComposer {
+    /// The upper border of the framed layout, with its status.
     pub(crate) framed_status: Pattern,
+    /// The framed layout's other borders.
+    pub(crate) frame: ComposerFrame,
+    /// The status line under the editor in the other layouts.
     pub(crate) footer: Pattern,
+    /// The glyph of a rule: a rule of it, or a blank row, may close the editor over its footer, and
+    /// one may stand before the frame's corner.
+    pub(crate) rule: String,
+    /// Layouts that draw a side in the first column of each of their rows.
+    pub(crate) sides: Vec<ComposerSide>,
+    /// The prompt of the layouts without a side: their first row starts with it, and their wrapped
+    /// rows with as many blank columns. The text of every layout but the framed one starts after it.
+    pub(crate) prompt: String,
     pub(crate) hint: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ComposerFrame {
+    /// The glyph in the first column of each row over the last.
+    pub(crate) side: String,
+    /// The glyphs that may end those rows in the last column.
+    pub(crate) edges: Vec<String>,
+    /// The glyph that ends the last row, in the last column.
+    pub(crate) corner: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ComposerSide {
+    /// The glyph in the first column of each row of the editor.
+    pub(crate) left: String,
+    /// The glyphs that may end each row in the last column. Without them, the text may reach the
+    /// last column.
+    #[serde(default)]
+    pub(crate) edges: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -581,6 +638,10 @@ pub(crate) struct EditorRail {
     pub(crate) hidden_cursor_in_rail: bool,
     #[serde(default)]
     pub(crate) working_footer: Option<Pattern>,
+    /// Segments of a matching footer, between ` · ` and without the spaces around them, that show
+    /// the editor is in a mode that takes no message.
+    #[serde(default)]
+    pub(crate) other_modes: Vec<String>,
     #[serde(default)]
     pub(crate) live_notice: Option<EditorLiveNotice>,
 }
@@ -669,8 +730,6 @@ pub enum StateRule {
 pub struct ComposerStatus {
     #[serde(default)]
     pub working: Vec<Pattern>,
-    /// A trailing dim hint drawn beside an empty composer during work.
-    pub working_hint: Option<String>,
     #[serde(default)]
     pub authentication: Vec<Pattern>,
     #[serde(default)]
@@ -760,6 +819,10 @@ pub enum Scrolled {
     LastColumn { above: String, below: String },
     /// An editor with a fixed viewport and no scroll markers.
     Unmarked(EditorHeight),
+    /// A scrollbar inside a framed input's right side: the `thumb` glyphs, `inset` columns left of
+    /// the side, on the rows that show. Rows of the frame above and below the thumb stand for the
+    /// draft out of sight there; they count rows of the bar, not of the draft.
+    Scrollbar { thumb: Vec<String>, inset: usize },
 }
 
 /// Each pattern's one capture counts the hidden rows on that side. A mark without a number, the
@@ -787,9 +850,6 @@ pub struct Menu {
     /// The reason this menu needs the person, when the rule recognizes it.
     #[serde(default)]
     pub(crate) wait_kind: Option<WaitKind>,
-    /// A pane below the prompt can still take input while that prompt shows its cursor.
-    #[serde(default)]
-    pub below_prompt: bool,
     /// The anchor's first logical line never matches this.
     #[serde(default)]
     pub not_selected: Option<Pattern>,
@@ -919,16 +979,7 @@ impl Rule {
             return Ok(());
         };
         match state {
-            StateRule::Composer(composer) => {
-                if composer
-                    .working_hint
-                    .as_ref()
-                    .is_some_and(|hint| hint.is_empty() || !is_literal(hint))
-                {
-                    return Err("a composer working hint must be nonempty literal text".into());
-                }
-                Ok(())
-            }
+            StateRule::Composer(_) => Ok(()),
             StateRule::FrameTranscript(transcript) => transcript.check(&self.input),
             StateRule::BackgroundCorrection(correction) => correction.check(&self.input),
             StateRule::BackgroundReport(_) => Ok(()),
@@ -943,7 +994,26 @@ impl Rule {
             Capture::None if resume.is_some() => {
                 Err("session.resume needs a captured session".into())
             }
+            Capture::None if self.session.new.is_some() => {
+                Err("session.new needs a session captured at launch".into())
+            }
             Capture::None => Ok(()),
+            Capture::Launch => {
+                let new = self
+                    .session
+                    .new
+                    .as_deref()
+                    .ok_or("a CLI whose session is captured at launch needs session.new")?;
+                command_line::check_resume(new).map_err(|_| {
+                    "session.new must name ${session_id} exactly once and nothing else to fill in"
+                })?;
+                let resume =
+                    resume.ok_or("a CLI whose session is captured needs session.resume")?;
+                command_line::check_resume(resume)
+            }
+            Capture::SessionStart if self.session.new.is_some() => {
+                Err("session.new needs a session captured at launch".into())
+            }
             Capture::SessionStart => {
                 let resume =
                     resume.ok_or("a CLI whose session is captured needs session.resume")?;
@@ -1053,7 +1123,6 @@ impl InputRule {
                 submission_hint,
                 drawn_cursor,
                 plain_hints,
-                cursorless_composer,
                 ..
             } => {
                 if *drawn_cursor && placeholder.is_none() {
@@ -1061,9 +1130,6 @@ impl InputRule {
                 }
                 if *plain_hints && !(*drawn_cursor && submission_hint.is_some()) {
                     return Err("plain_hints requires drawn_cursor and a submission_hint".into());
-                }
-                if *cursorless_composer && !*drawn_cursor {
-                    return Err("cursorless_composer requires drawn_cursor".into());
                 }
                 let visible = std::iter::once(prompt)
                     .chain(alternate_prompt)
@@ -1157,9 +1223,21 @@ impl Frame {
         one_cell("gap", &self.gap)?;
         match &self.scrolled {
             Scrolled::Rows(marks) | Scrolled::Rules(marks) => marks.check()?,
-            Scrolled::LastColumn { .. } | Scrolled::Unmarked(_) => {
-                return Err("frame requires scrolled.position rows or rules".into());
+            Scrolled::Scrollbar { thumb, inset } => {
+                if self.sides.is_none() || *inset == 0 || thumb.is_empty() {
+                    return Err("a frame's scrollbar needs sides, an inset and thumb glyphs".into());
+                }
+                for glyph in thumb {
+                    one_cell("scrolled.thumb", glyph)?;
+                }
             }
+            Scrolled::LastColumn { .. } | Scrolled::Unmarked(_) => {
+                return Err("frame requires scrolled.position rows, rules or scrollbar".into());
+            }
+        }
+        if let Some(sides) = &self.sides {
+            one_cell("sides.left", &sides.left)?;
+            one_cell("sides.right", &sides.right)?;
         }
         let texts = self
             .placeholder
@@ -1195,12 +1273,20 @@ impl Editor {
                         .into(),
                 );
             }
-            if rail.fallback_prompt.trim().is_empty()
-                || !rail.fallback_prompt.ends_with(' ')
-                || rail.fallback_prompt.chars().any(char::is_control)
-            {
+            if !visible_prompt(&rail.fallback_prompt) {
                 return Err(
                     "an editor rail needs a visible fallback prompt ending in a space".into(),
+                );
+            }
+            if rail.other_modes.iter().any(|mode| {
+                mode.is_empty()
+                    || mode.trim() != mode
+                    || mode.contains(" · ")
+                    || mode.chars().any(char::is_control)
+            }) {
+                return Err(
+                    "an editor rail's other modes need visible text without edge whitespace or ` · `"
+                        .into(),
                 );
             }
             if let Some(notice) = &rail.live_notice {
@@ -1223,14 +1309,14 @@ impl Editor {
                     "an editor status band requires a hardware cursor and unmarked scroll".into(),
                 );
             }
-            if band.prompt.trim().is_empty()
-                || !band.prompt.ends_with(' ')
-                || band.prompt.chars().any(char::is_control)
-            {
+            if !visible_prompt(&band.prompt) {
                 return Err(
                     "an editor status band needs a visible prompt ending in a space".into(),
                 );
             }
+        }
+        if let Some(composer) = &self.composer {
+            composer.check(self.band.is_some())?;
         }
         if self.most_rows == 0 {
             return Err("most_rows must be positive".into());
@@ -1255,6 +1341,32 @@ impl Editor {
         } else {
             Err("most_share must be more than 0 and at most 1".into())
         }
+    }
+}
+
+impl EditorComposer {
+    /// The framed layout's last row starts with the band's prompt.
+    fn check(&self, band: bool) -> Result<(), String> {
+        if !band {
+            return Err("an editor composer requires a status band, whose prompt it shares".into());
+        }
+        if !visible_prompt(&self.prompt) {
+            return Err("an editor composer needs a visible prompt ending in a space".into());
+        }
+        one_cell("composer.rule", &self.rule)?;
+        one_cell("composer.frame.corner", &self.frame.corner)?;
+        let sides = std::iter::once((&self.frame.side, &self.frame.edges))
+            .chain(self.sides.iter().map(|side| (&side.left, &side.edges)));
+        for (left, edges) in sides {
+            one_cell("a composer side", left)?;
+            for edge in edges {
+                one_cell("a composer edge", edge)?;
+            }
+        }
+        if self.frame.edges.is_empty() {
+            return Err("composer.frame.edges must list the glyphs that end its rows".into());
+        }
+        Ok(())
     }
 }
 
@@ -1334,6 +1446,11 @@ impl StatusGlyph {
     }
 }
 
+/// A prompt an editor's reader finds at the start of a row: visible, ending in a space.
+fn visible_prompt(prompt: &str) -> bool {
+    !prompt.trim().is_empty() && prompt.ends_with(' ') && !prompt.chars().any(char::is_control)
+}
+
 /// A marker the input's reader compares with one cell: one character, one column wide.
 fn one_cell(field: &str, marker: &str) -> Result<(), String> {
     let mut chars = marker.chars();
@@ -1393,13 +1510,14 @@ pub fn is_launch_env_value(name: &str, value: &str) -> bool {
         rules.iter().any(|rule| {
             [
                 &rule.launch.agent_env,
+                &rule.launch.env,
                 &rule.yolo.work.env,
                 &rule.yolo.startup.env,
             ]
             .iter()
             .any(|env| env.get(name).is_some_and(|generated| generated == value))
         })
-    })
+    }) || wiring::is_launch_switch(name, value)
 }
 
 /// Whether this generated wiring value needs the original user value restored on a child launch.
@@ -1529,6 +1647,7 @@ mod tests {
                 "claude" | "pi" => "rules",
                 "codex" => "last_column",
                 "omp" | "copilot" => "unmarked",
+                "grok" => "scrollbar",
                 _ => {
                     assert!(!input.contains_key("scrolled"), "{cli}");
                     continue;
@@ -1536,6 +1655,12 @@ mod tests {
             };
             let scrolled = input["scrolled"].as_object().unwrap();
             assert_eq!(scrolled["position"], position, "{cli}");
+            if position == "scrollbar" {
+                assert_eq!(scrolled.len(), 3, "{cli}: {scrolled:?}");
+                assert!(scrolled["inset"].as_u64().is_some(), "{cli}");
+                assert!(scrolled["thumb"].as_array().is_some(), "{cli}");
+                continue;
+            }
             if position == "unmarked" {
                 assert_eq!(scrolled.len(), 4, "{cli}: {scrolled:?}");
                 for field in ["min_rows", "reserved_rows", "min_reserved_rows"] {
@@ -1639,7 +1764,7 @@ mod tests {
         assert_eq!(
             names,
             [
-                "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli",
+                "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli",
                 "qoder", "omp", "copilot", "fake"
             ]
         );
@@ -1652,7 +1777,7 @@ mod tests {
         assert_eq!(
             names(&FILES),
             [
-                "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli",
+                "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli",
                 "qoder", "omp", "copilot"
             ],
             "what a release carries"
@@ -1729,6 +1854,55 @@ mod tests {
             ["--resume", "${session_id}$1"],
             "the ID is filled in once, as text"
         );
+    }
+
+    #[test]
+    fn the_input_layout_s_glyphs_modes_and_geometry_are_checked() {
+        let file = |cli: &str| FILES.iter().find(|(name, _)| *name == cli).unwrap().1;
+        let without_band: Vec<&str> = file("omp")
+            .lines()
+            .filter(|line| !line.contains("\"band\""))
+            .collect();
+        assert!(refusal("omp", &without_band.join("\n")).contains("requires a status band"));
+        for (cli, from, to, problem) in [
+            (
+                "omp",
+                r#""prompt": "❯ ","#,
+                r#""prompt": "❯","#,
+                "visible prompt",
+            ),
+            (
+                "omp",
+                r#""corner": "╯""#,
+                r#""corner": "─╯""#,
+                "frame.corner",
+            ),
+            ("omp", r#""left": "▎""#, r#""left": """#, "a composer side"),
+            ("omp", r#"["▌", "█"]"#, r#"["▌", "██"]"#, "a composer edge"),
+            ("omp", r#"["│", "█"]"#, "[]", "composer.frame.edges"),
+            ("copilot", r#"["Shell","#, r#"["Shell ","#, "other modes"),
+            ("grok", r#""left": "│""#, r#""left": "│ ""#, "sides.left"),
+            ("grok", r#""▂", "▃""#, r#""▂▃""#, "scrolled.thumb"),
+            (
+                "grok",
+                r#""inset": 2"#,
+                r#""inset": 0"#,
+                "scrollbar needs sides",
+            ),
+            (
+                "grok",
+                r#""sides": { "left": "│", "right": "│" },"#,
+                "",
+                "scrollbar needs sides",
+            ),
+        ] {
+            let text = file(cli);
+            assert!(Rule::parse(cli, text).is_ok());
+            let malformed = text.replacen(from, to, 1);
+            assert_ne!(malformed, text, "{from}");
+            let refused = refusal(cli, &malformed);
+            assert!(refused.contains(problem), "{refused}");
+        }
     }
 
     #[test]

@@ -43,6 +43,7 @@ impl Network {
                 passive_waiters: Vec::new(),
                 wake_waiters: Vec::new(),
                 connecting: false,
+                installing: false,
                 name: None,
                 last_seen: None,
                 failure: None,
@@ -67,12 +68,15 @@ impl Network {
             }
         }
         let source = ssh_source(&config.ssh_destination, config.remote_home.as_deref());
+        let local = state.local.build.clone();
         let saved = self.install_saved(state, ssh);
         if let Some(prior) = prior {
             saved.passive_waiters = prior.passive_waiters;
             saved.wake_waiters = prior.wake_waiters;
         }
-        saved.opened(id, remote);
+        if saved.opened(id, remote, &local) {
+            self.start_attempt(saved, RouteAttempt::Wake);
+        }
         Origin::Saved {
             machine_id: remote.machine_id.clone(),
             generation: saved.generation,
@@ -104,7 +108,8 @@ impl Network {
         attempt: RouteAttempt,
         waiter: Waiter,
     ) {
-        if let Some(link) = state.direct_link(machine_id) {
+        let upgrade = attempt == RouteAttempt::Wake && state.runs_older(machine_id);
+        if !upgrade && let Some(link) = state.direct_link(machine_id) {
             let _ = waiter.send(Ok(link.remote.clone()));
             return;
         }
@@ -131,11 +136,15 @@ impl Network {
         if !saved.connecting {
             self.start_attempt(saved, attempt);
             state.publish(&self.0.events, None);
+        } else if attempt == RouteAttempt::Wake && !saved.installing {
+            // A start or resume waits behind a weaker attempt, which cannot upgrade the machine.
+            facade_base::service::mark_for_test("wake-behind-weaker-attempt");
         }
     }
 
-    fn start_attempt(&self, saved: &mut Saved, attempt: RouteAttempt) {
+    pub(super) fn start_attempt(&self, saved: &mut Saved, attempt: RouteAttempt) {
         saved.connecting = true;
+        saved.installing = attempt == RouteAttempt::Wake;
         let ssh = SavedSsh {
             config: saved.config.clone(),
             argv: saved.argv.clone(),
@@ -257,6 +266,7 @@ impl Network {
     ) {
         let config = &ssh.config;
         let mut state = self.0.state.lock().unwrap();
+        let local = state.local.build.clone();
         let live = state
             .direct_link(&config.machine_id)
             .map(|link| link.remote.clone());
@@ -268,10 +278,6 @@ impl Network {
             return;
         };
         saved.connecting = false;
-        if let Some(remote) = live {
-            saved.seen(&remote);
-            return;
-        }
         if failure.sleeping {
             wire::detail(
                 &mut failure.error,
@@ -290,6 +296,15 @@ impl Network {
                 serde_json::json!(ExecutionOutcome::NotExecuted),
             );
             wire::detail(&mut failure.error, "machine", serde_json::json!(identity));
+        }
+        if let Some(remote) = live {
+            // The open session keeps serving. A start or resume that needed this attempt's
+            // install fails with its error, and a later one tries again.
+            let install_failed = (attempt == RouteAttempt::Wake).then_some(&failure.error);
+            if saved.seen(&remote, &local, install_failed) {
+                self.start_attempt(saved, RouteAttempt::Wake);
+            }
+            return;
         }
         let error = &failure.error;
         for waiter in saved.passive_waiters.drain(..) {
@@ -335,23 +350,52 @@ impl Saved {
         self.failure.as_ref()?.interaction.as_ref()
     }
 
-    pub(super) fn seen(&mut self, remote: &ConnectedMachine) {
+    /// Answers the waiters a direct route to `remote` serves. A start or resume that can install
+    /// (a `Wake` waiter) is not served by a build older than `local`: where `install_failed`
+    /// says why its install did not happen, it gets that; otherwise it keeps waiting, and this
+    /// returns true for the caller to start the install-capable attempt.
+    pub(super) fn seen(
+        &mut self,
+        remote: &ConnectedMachine,
+        local: &str,
+        install_failed: Option<&ErrorBody>,
+    ) -> bool {
         self.name = Some(remote.name.clone());
         self.failure = None;
         self.last_seen = Some(SystemTime::now());
-        for waiter in self
-            .passive_waiters
-            .drain(..)
-            .chain(self.wake_waiters.drain(..).map(|(_, waiter)| waiter))
-        {
+        for waiter in self.passive_waiters.drain(..) {
             let _ = waiter.send(Ok(remote.clone()));
         }
+        let older =
+            facade_base::compare_builds(&remote.build, local) == Some(std::cmp::Ordering::Less);
+        for (wanted, waiter) in std::mem::take(&mut self.wake_waiters) {
+            if !older || wanted != RouteAttempt::Wake {
+                let _ = waiter.send(Ok(remote.clone()));
+            } else if let Some(error) = install_failed {
+                let _ = waiter.send(Err(error.clone()));
+            } else if !waiter.is_closed() {
+                self.wake_waiters.push((wanted, waiter));
+            }
+        }
+        !self.wake_waiters.is_empty()
     }
 
-    pub(super) fn opened(&mut self, id: SessionId, remote: &ConnectedMachine) {
+    /// The saved connection's session `id` to `remote` is open. Returns true where a start or
+    /// resume still needs the install-capable attempt.
+    pub(super) fn opened(&mut self, id: SessionId, remote: &ConnectedMachine, local: &str) -> bool {
+        // An install that ran and still left an older build did not upgrade it.
+        let installed = (self.connecting && self.installing).then(|| {
+            wire::error(
+                "unavailable",
+                format!(
+                    "Facade Framework on {} still runs build {} after its upgrade.",
+                    self.config.ssh_destination, remote.build
+                ),
+            )
+        });
         self.active = Some(id);
         self.connecting = false;
-        self.seen(remote);
+        self.seen(remote, local, installed.as_ref())
     }
 
     fn selector(&self) -> String {

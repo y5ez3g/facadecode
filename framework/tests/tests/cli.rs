@@ -93,7 +93,7 @@ fn stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests
             format!("Stopped Pixel ({}).\n", first.address),
             format!(
                 "error: No active agent or guest matches \"nobody\".\n\
-                 error: Cursor ({guest_ref}) is a guest and cannot be stopped by Facade.\n\
+                 error: Cursor ({guest_ref}) is a guest and cannot be stopped by Facade Framework.\n\
                  Run 'facade list' to check active agents.\n"
             ),
             Some(1)

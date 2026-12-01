@@ -75,7 +75,7 @@ def installed_observation(source, archive_sha, sidecar_sha, build, programs, cor
         if label == 'wrong-build':
             pin = wrong_build(build)
             record(f'refuse {label}', install(stage, pin),
-                   stderr=f'facade install: Expected Facade Code Framework build {pin}, found {build} in the package.\n', status=1)
+                   stderr=f'facade install: Expected Facade Framework build {pin}, found {build} in the package.\n', status=1)
         else:
             record(f'refuse {label}', install(stage),
                    stderr=f'facade install: SHA-256 verification failed for {ASSET}.\n', status=1)
@@ -174,7 +174,7 @@ class NativeInstallEvidence(unittest.TestCase):
                 capture_output=True, text=True, timeout=15,
             )
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn(f'Expected Facade Code Framework build {pin}, found {build} in the package.', result.stderr)
+            self.assertIn(f'Expected Facade Framework build {pin}, found {build} in the package.', result.stderr)
             self.assertFalse(target.exists())
             self.assertEqual(list(profile.iterdir()), [])
 

@@ -14,7 +14,7 @@ Les failles de sécurité ne se signalent pas dans les issues ; voir [`SECURITY.
 
 ## Code
 
-Le fonctionnement de ce dépôt est décrit dans [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md) : comment préparer une build, les commandes qui vérifient une modification, et les règles ci-dessous dans leur intégralité.
+Le fonctionnement de ce dépôt est décrit dans [`docs/ide/ENGINEERING.md`](../../ide/engineering.md) : comment préparer une build, les commandes qui vérifient une modification, et les règles ci-dessous dans leur intégralité.
 
 - Créez votre branche à partir de `main` sous le nom `feature/<number>-<name>`.
 - Fusionnez, ne rebasez jamais : une fonctionnalité arrive sur `main` avec `--no-ff`, après relecture.

@@ -62,15 +62,27 @@ pub fn latest_stable(current: &str) -> Result<Option<String>> {
     Ok(crate::takes_over(&selected, current).then_some(selected))
 }
 
-/// Resolves the dated BUILD marker for one numeric release tag.
-pub fn release_build(version: &str) -> Result<String> {
+/// Resolves the dated BUILD marker for one numeric release tag. None when both origins answer
+/// HTTP 404 for the marker under the release's tag and its historical tag: there is no such release.
+pub fn release_build(version: &str) -> Result<Option<String>> {
     ensure!(
         stable_version(version).is_some(),
         "invalid release version {version}"
     );
-    let pair = |framework| {
-        let read = |url: String| -> Result<String> {
-            let build = request(&url, Request::Version)?.version()?;
+    let pair = |framework| -> Result<Option<String>> {
+        let responses = super::tagged_asset_urls(version, VERSION_FILE, framework)
+            .map(|url| request(&url, Request::Version).map(|response| (url, response)));
+        let missing = |result: &Result<(String, Response)>| {
+            result
+                .as_ref()
+                .is_ok_and(|(_, response)| response.http == Some(404))
+        };
+        if responses.iter().all(missing) {
+            return Ok(None);
+        }
+        let [github, website] = responses.map(|result| {
+            let (url, response) = result?;
+            let build = response.version()?;
             ensure!(
                 crate::build_version(&build) == version
                     && crate::build_time(&build).is_some()
@@ -78,12 +90,17 @@ pub fn release_build(version: &str) -> Result<String> {
                 "{url}: expected a dated BUILD for release {version}, found {build}"
             );
             Ok(build)
-        };
-        let [github, website] =
-            super::tagged_asset_urls(version, VERSION_FILE, framework).map(read);
-        newest_marker(website, github)
+        });
+        newest_marker(website, github).map(Some)
     };
-    pair(true).or_else(|error| pair(false).with_context(|| format!("Framework release: {error:#}")))
+    match pair(true) {
+        Ok(Some(build)) => Ok(Some(build)),
+        Ok(None) => pair(false),
+        Err(error) => match pair(false) {
+            Ok(None) => Err(error),
+            legacy => legacy.with_context(|| format!("Framework release: {error:#}")),
+        },
+    }
 }
 
 fn newest_marker(website: Result<String>, github: Result<String>) -> Result<String> {

@@ -43,7 +43,7 @@ use crate::delivery::{InputWait, SendControl};
 use crate::lifecycle::{Work, WorkGuard};
 use crate::machine_service::MachineStream;
 use crate::network_operations::{
-    LIST_DEADLINE, QueriedAgents, machine_query_result, machine_selector, require_person,
+    LIST_DEADLINE, QueriedAgents, Query, machine_query_result, machine_selector, require_person,
 };
 use crate::operations::StartOrigin;
 use crate::records::{self, LookupCandidate, OperationTarget, Reach};
@@ -827,7 +827,7 @@ impl Daemon {
                 args.folder = None;
             }
             if effect_time_left(deadline).is_ok() {
-                self.ensure_machine_route(&machine, caller).await?;
+                self.ensure_route_to_run(&machine, caller).await?;
             }
             let has_key = args.request_id.is_some();
             let start_result =
@@ -925,11 +925,10 @@ impl Daemon {
             (Some(folder), caller_folder) => Some(start_folder(Some(folder), caller_folder, None)?),
             (None, caller_folder) => caller_folder,
         };
-        let from_login = args.env.is_empty();
+        args.from_login_shell = args.env.is_empty();
         let (env, folder) = self.launch_context(folder, args.env).await?;
         args.folder = Some(folder);
         args.env = env;
-        let login_env = from_login.then(|| args.env.clone());
 
         // Once a start has a run, let it install even if its call is cancelled.
         if cancel.is_requested() {
@@ -938,13 +937,7 @@ impl Daemon {
                 "the start was cancelled before it ran",
             ));
         }
-        let started = self
-            .start(args, origin)
-            .await
-            .map_err(|error| match &login_env {
-                Some(env) => crate::command_line::from_login_shell(error, env),
-                None => error,
-            })?;
+        let started = self.start(args, origin).await?;
         self.result_waits.keep_start(owed);
         self.public_start(started)
     }
@@ -1517,19 +1510,12 @@ impl Daemon {
             && let Some(id) = self.machine_for(api::single_machine(args.scope.take()).as_deref())?
             && id != self.machine_id
         {
-            // A person's CLI listing is a query, as in `facade status`; it installs nothing. The
-            // start that follows can.
-            let query = matches!(caller, Caller::Terminal { .. });
-            if query {
-                self.query_machine_route(&id, caller).await?;
-            } else {
-                self.ensure_machine_route(&id, caller).await?;
-            }
+            self.ensure_machine_route(&id, caller).await?;
             args.env = None;
-            // Once the route is open, the listing waits LIST_DEADLINE, as a query waits for each
-            // machine's records. A peer that went silent leaves its session open until the
-            // transport gives up, which can take minutes on the end that did not dial.
-            let wait = query.then_some(LIST_DEADLINE);
+            // Once the route is open, a person's listing waits LIST_DEADLINE, as a query waits
+            // for each machine's records. A peer that went silent leaves its session open until
+            // the transport gives up, which can take minutes on the end that did not dial.
+            let wait = Query::Clis.wakes(caller).then_some(LIST_DEADLINE);
             return self
                 .network_call::<wire::CliList>(&id, caller, args, wait)
                 .await;
@@ -1622,9 +1608,8 @@ impl Daemon {
             keeper_pid: self.runs.keeper_info().map(|keeper| keeper.pid),
             agent_count: self.active_count() as u64,
             machines: if !forwarded && matches!(caller, Caller::Terminal { .. }) {
-                // A person's `facade status` wakes each machine to list what it can start, and
-                // names the ones that could not be reached.
-                self.probe_machine_queries(None, caller, true, None)
+                // Lists what each machine can start, and names the ones that could not be reached.
+                self.probe_machine_queries(None, caller, Query::Status.wakes(caller), None)
                     .await?
                     .into_iter()
                     .map(|mut machine| {

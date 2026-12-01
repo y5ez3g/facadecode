@@ -163,11 +163,11 @@ on no other Facade Framework crate.
 
 ## Read next
 
-- [Architecture](../docs/framework/ARCHITECTURE.md): the processes and threads, how they talk, and how the code is split
+- [Architecture](../docs/framework/islands/architecture.md): the processes and threads, how they talk, and how the code is split
   into islands.
 - [Islands](../docs/framework/islands/): each crate's design, from the crate down to its smallest part.
-- [Features](../docs/framework/FEATURES.md): what the Facade Framework supports and how to use it.
-- [Glossary](../docs/framework/GLOSSARY.md): one word for each thing.
-- [Engineering](../docs/framework/ENGINEERING.md): how a team of agents builds the Facade Framework.
-- [Daemon protocol](protocol/PROTOCOL.md), [keeper protocol](protocol/KEEPER.md) and
-  [Facade Framework's MCP tools](../docs/extension/engineering/MCP.md).
+- [Features](../docs/framework/README.md): what the Facade Framework supports and how to use it.
+- [Glossary](../docs/framework/glossary.md): one word for each thing.
+- [Engineering](../docs/framework/islands/engineering.md): how a team of agents builds the Facade Framework.
+- [Daemon protocol](../docs/framework/spec/interfaces/daemon-api.md), [keeper protocol](../docs/framework/spec/interfaces/keeper-api.md) and
+  [Facade Framework's MCP tools](../docs/framework/spec/interfaces/mcp.md).

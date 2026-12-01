@@ -16,12 +16,18 @@ pub(crate) fn run(version: Option<&str>) -> anyhow::Result<()> {
     let launcher = programs::launcher("facade")?;
     let selected = programs::current_build().filter(|_| launcher.is_file());
     if let Some(version) = version {
-        let build = install::release_build(version).with_context(|| {
-            format!(
-                "Could not verify the BUILD for release {version}. {}",
-                matching_package()
-            )
-        })?;
+        let build = install::release_build(version)
+            .map_err(|error| {
+                anyhow!(
+                    "Could not verify the BUILD for release {version}: {error:#}. {}",
+                    matching_package()
+                )
+            })?
+            .with_context(|| {
+                format!(
+                    "Could not upgrade Facade Framework to {version}: there is no such release on GitHub or facadecode.com (HTTP 404). Check the version, or run 'facade upgrade' for the latest release."
+                )
+            })?;
         if let Some(current) = selected.as_deref() {
             let rank = facade_base::compare_builds(&build, current).with_context(|| {
                 format!(
@@ -60,7 +66,7 @@ fn up_to_date(current: &str, launcher: &Path) -> anyhow::Result<()> {
     }
     if let Some(bin) = launcher.parent().filter(|_| launcher.is_file()) {
         println_or_end!(
-            "Facade Code Framework {current} is already up to date in {}.",
+            "Facade Framework {current} is already up to date in {}.",
             bin.display()
         );
     } else {

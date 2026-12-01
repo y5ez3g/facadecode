@@ -987,7 +987,8 @@ fn remove_exactly(
                 removed.machine_id == machine_id,
                 "Facade reported a different removed machine ID"
             );
-            Ok(Some(removed))
+            // Without a transport the daemon only revoked SSH authorization (SEC-36).
+            Ok(removed.transport.is_some().then_some(removed))
         }
         Err(error)
             if error
@@ -1089,8 +1090,20 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
         };
         ssh_target.identify_login();
         let mut admin =
-            AdminClient::open(&ssh_target, ssh::SshMode::Saved, ssh::SshAdminMode::Remove)
-                .map_err(|error| ssh_target.explain_unidentified_login(error))?;
+            match AdminClient::open(&ssh_target, ssh::SshMode::Saved, ssh::SshAdminMode::Remove) {
+                Ok(admin) => admin,
+                // SEC-37: a machine that refuses the key this one logs in with alone no longer
+                // accepts it. Its own remove of this machine revokes it, but so does a line removed
+                // by hand, and a key file gone here refuses alike, so its side cannot be checked;
+                // this machine's side is still removed.
+                Err(error)
+                    if ssh::uses_dedicated_key(&ssh_target.ssh_args)
+                        && matches!(error.downcast_ref(), Some(LoginChallenge::Credentials)) =>
+                {
+                    return Ok(None);
+                }
+                Err(error) => return Err(ssh_target.explain_unidentified_login(error)),
+            };
         admin.confirm(&target.machine_id)?;
         match admin.call(Operation::Remove {
             machine_id: local_id.clone(),
@@ -1098,7 +1111,7 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
             Reply::Removed {
                 route,
                 authorization,
-            } => Ok((route, authorization)),
+            } => Ok(Some((route, authorization))),
             _ => anyhow::bail!("the SSH helper did not confirm removal"),
         }
     })();
@@ -1129,7 +1142,15 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
     let mut route_unconfirmed = None;
     let mut authorization_unconfirmed = None;
     match remote {
-        Ok((route, authorization)) => {
+        Ok(None) => {
+            println_or_end!(
+                "{remote_name} no longer accepts this machine's Facade Framework SSH key, so its side could not be checked."
+            );
+            if !failed {
+                println_or_end!("This machine's side was removed.");
+            }
+        }
+        Ok(Some((route, authorization))) => {
             match route {
                 RouteOutcome::Removed => println_or_end!(
                     "Removed the saved return connection from {remote_name} to {local_name}."

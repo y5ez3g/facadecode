@@ -3,16 +3,20 @@
 //! name. The legacy integration module also describes the entries the old commands wrote.
 //!
 //! A run's CLI gets `facade-mcp`, Facade Framework's MCP server, in its own configuration for the run alone,
-//! or for Antigravity in a plugin of the folder it starts in, shared by the runs there; with its
-//! tools approved in advance where the CLI can approve one server's. A managed relay entry carries
-//! the run credential in its server arguments and uses `FACADE_HOME` to find the daemon. A relay
-//! without a credential can prove its session to the daemon where the CLI supplies that evidence.
+//! for Antigravity in a plugin in the run's private folder; with its tools approved in advance
+//! where the CLI can approve one server's. A managed relay entry carries
+//! the run credential in its server arguments and uses `FACADE_HOME` to find the daemon. Two
+//! entries hold no identity: Antigravity's plugin, which each run loads from its own private
+//! folder, and a project entry, which the runs in a folder share and so is not for
+//! the run alone. Their launcher takes the run's credential from `FACADE_RUN_TOKEN` in the CLI's
+//! environment. A relay without a credential can prove its session to the daemon where the CLI
+//! supplies that evidence.
 
 mod config_files;
 mod conflicts;
 mod copilot;
-mod cursor;
 mod devin;
+mod grok;
 pub mod hook;
 pub mod integration;
 mod muse;
@@ -21,6 +25,7 @@ pub use muse::MuseEffort;
 mod kiro;
 mod omp;
 mod plugin;
+mod project_entry;
 mod qoder;
 mod run_tools;
 pub(crate) use run_tools::is_wiring_env_value;
@@ -35,13 +40,24 @@ use serde_json::Value;
 
 use crate::{ManagedServer, RUN_CREDENTIAL_ARG, Rule};
 
-pub(crate) use devin::user_dir as devin_config_dir;
 pub use plugin::{
     AGY_PLUGIN_ROOT, PLUGIN_FOLDER, PLUGIN_MEMBERS, isolate_agy_plugin, plugin_files,
-    plugin_version, uses_folder_plugin,
+    uses_folder_plugin,
 };
+pub use project_entry::{EntryFormat, ProjectEntry};
 pub use session_report::SessionReport;
 pub(crate) use session_report::{Hooked, install_hook};
+
+/// The `facade` server of `program` that the runs of `cli` in a folder share in a project MCP
+/// file, for a CLI that reads MCP servers only from its own files and the project's: Devin's and
+/// Grok Build's. None for any other.
+pub fn project_entry(cli: &str, program: &str) -> Option<ProjectEntry> {
+    match cli {
+        "devin" => Some(devin::project_entry(program)),
+        "grok" => Some(grok::project_entry(program)),
+        _ => None,
+    }
+}
 
 /// A managed CLI that can run its project's relay under a separate Guest identity.
 pub fn managed_cli_for_project_guest(guest_cli: &str) -> Option<&'static str> {
@@ -111,6 +127,9 @@ pub(crate) struct Wiring {
     pub(crate) unattended: bool,
     pub(crate) args: Vec<String>,
     pub(crate) env: Vec<(String, String)>,
+    /// Variables set for the run alone, which a child launch gets back as they were, as the
+    /// switches that keep Grok Build from importing a `facade` server of another CLI's.
+    pub(crate) launch_env: BTreeMap<String, String>,
     pub(crate) tools_config: Option<PathBuf>,
     /// A configuration warning shown with the run's launch notes.
     pub(crate) launch_notes: Vec<String>,
@@ -119,17 +138,19 @@ pub(crate) struct Wiring {
     pub(crate) mcp_server: Option<String>,
     /// Files in the run's folder: each name and its text.
     pub(crate) files: Vec<(String, String)>,
-    /// A relative alias and the existing user configuration entry it points to.
-    pub(crate) config_links: Vec<(PathBuf, PathBuf)>,
     /// The CLI settings the run supplies as an overlay or a run-scoped replacement.
     pub(crate) settings: Option<Value>,
     /// Its options take every value up to the next option, as Claude Code's `--mcp-config` and
     /// `--allowedTools` do, so the person's words never come right after them.
     pub(crate) takes_values_to_next_option: bool,
+    /// An option of its that the CLI also takes from the person, the last one winning for the same
+    /// server, as Claude Code's `--mcp-config` does: where the person's words give it, the run's
+    /// goes after theirs.
+    pub(crate) last_wins: Option<&'static str>,
     /// The run's own hook commands, keyed by event.
     pub(crate) hooks: Vec<(String, String)>,
-    /// The files of the plugin the CLI reads in [`PLUGIN_FOLDER`] of the folder it starts in,
-    /// shared by the runs there: each name and its text. Antigravity's.
+    /// The files of the plugin the CLI reads from a workspace root in the run's private folder:
+    /// each name and its text. Antigravity's.
     pub(crate) plugin: Vec<(String, String)>,
     /// The Facade Framework program and session file for Antigravity's title command.
     pub(crate) title: Option<(String, PathBuf)>,
@@ -139,6 +160,9 @@ pub(crate) struct Wiring {
     pub(crate) profile_name: Option<String>,
     /// One native configuration file read from the workspace, named relative to its root.
     pub(crate) workspace_file: Option<(PathBuf, String)>,
+    /// The `facade` server the runs in the folder the CLI starts in share in a project MCP file.
+    /// It holds no run's identity.
+    pub(crate) project_entry: Option<ProjectEntry>,
 }
 
 /// The managed run's wiring and how it gets Facade Framework's tools.
@@ -160,6 +184,8 @@ pub(crate) struct MergedSettings {
     /// Files in the run's folder: each name and its text.
     pub(crate) files: Vec<(String, String)>,
     pub(crate) rest: Vec<String>,
+    /// What the merged settings set that the launch notes say, beyond their arguments.
+    pub(crate) notes: Vec<String>,
 }
 
 /// Gives the run's CLI the managed relay entry, or keeps an existing entry where the CLI uses it.
@@ -227,8 +253,14 @@ pub(crate) fn wire_managed(
             copilot::tools(rule, words, server.cwd, &entry, environment),
             uses_credential,
         ),
-        "devin" => (devin::tools(server, &entry, environment)?, uses_credential),
-        "agent" => (cursor::tools(server, &entry), uses_credential),
+        "devin" => (
+            devin::tools(server, &entry, credential, environment)?,
+            uses_credential,
+        ),
+        "grok" => (
+            grok::tools(server, credential, environment)?,
+            uses_credential,
+        ),
         "kiro-cli" => {
             let name = profile.ok_or("Kiro's managed profile could not be selected")?;
             (kiro::tools(name, server, &entry), uses_credential)
@@ -253,6 +285,9 @@ pub(crate) fn wire_managed(
     }))
 }
 
+/// The native profile a run of `rule`'s CLI uses, for a CLI that keeps one: Kiro's. A resume of
+/// session `resume` has the profile the CLI saved with it, which `saved` reads from the CLI's
+/// history where the profile is not the person's own choice.
 pub(crate) fn native_profile(
     rule: &Rule,
     words: &[String],
@@ -260,6 +295,7 @@ pub(crate) fn native_profile(
     server: Option<&ManagedServer<'_>>,
     environment: &BTreeMap<String, String>,
     resume: Option<&str>,
+    saved: &dyn Fn() -> Option<String>,
 ) -> Result<Option<String>, String> {
     if rule.cli != "kiro-cli" {
         return Ok(None);
@@ -268,7 +304,9 @@ pub(crate) fn native_profile(
         .map(|managed| (managed.server.folder, managed.server.cwd))
         .or_else(|| session.map(|session| (session.folder(), session.cwd)));
     location
-        .map(|(folder, cwd)| kiro::selected_profile(rule, words, folder, cwd, environment, resume))
+        .map(|(folder, cwd)| {
+            kiro::selected_profile(rule, words, folder, cwd, environment, resume, saved)
+        })
         .transpose()
 }
 
@@ -308,7 +346,6 @@ pub(crate) fn report_session(
             let command = session.hook("devin", []);
             wiring.hooks.push(("SessionStart".into(), command));
         }
-        "agent" => cursor::report(wiring, session, server.map(|server| &server.server)),
         "copilot" => copilot::report(wiring, session),
         _ => return false,
     }
@@ -360,7 +397,7 @@ pub(crate) fn merged_settings(
         "devin" if wiring.settings.is_some() || !wiring.hooks.is_empty() => {
             folder.and_then(|folder| devin::settings(wiring, &words, cwd, folder, environment))
         }
-        "omp" => folder.map(|folder| omp::settings(rule, wiring, &words, folder)),
+        "omp" => folder.map(|folder| omp::settings(rule, wiring, &words, cwd, folder)),
         _ => None,
     };
     merged.unwrap_or(MergedSettings {
@@ -385,11 +422,17 @@ pub fn restore_config_environment(env: &mut BTreeMap<String, String>) {
     devin::restore_config_home(env);
 }
 
+/// Whether wiring can set this exact variable and value for a run alone ([`Wiring::launch_env`]),
+/// which a child launch then gets back as it was.
+pub(crate) fn is_launch_switch(name: &str, value: &str) -> bool {
+    value == "0" && [grok::CLAUDE_IMPORT, grok::CURSOR_IMPORT].contains(&name)
+}
+
 /// Whether Facade Framework can have `cli` report its session.
 pub(crate) fn reports_sessions(cli: &str) -> bool {
     [
-        "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli", "qoder",
-        "omp", "copilot", "fake",
+        "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "kiro-cli", "qoder", "omp",
+        "copilot", "fake",
     ]
     .contains(&cli)
 }

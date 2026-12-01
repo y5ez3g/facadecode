@@ -92,7 +92,7 @@ def wrong_build(build):
 
 def refused_package(label, build, stderr):
     if label == 'wrong-build':
-        return stderr.startswith(f'facade install: Expected Facade Code Framework build {wrong_build(build)}, found {build} in the package.')
+        return stderr.startswith(f'facade install: Expected Facade Framework build {wrong_build(build)}, found {build} in the package.')
     return stderr.strip() == f'facade install: SHA-256 verification failed for {ASSET}.'
 
 

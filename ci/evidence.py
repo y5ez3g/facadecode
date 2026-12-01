@@ -33,7 +33,7 @@ HARNESS_FILES = (
     'extension/src/test/integration/cutover.ts',
     'extension/src/test/integration/cutoverDriver.ts',
 )
-INPUT_FILES = (*HARNESS_FILES, '.github/workflows/ci-acceptance.yml', 'docs/CI.md')
+INPUT_FILES = (*HARNESS_FILES, '.github/workflows/ci-acceptance.yml', 'docs/process/ci.md')
 EDITOR_PASS = 'Facade acceptance test '
 REMOTE_EDITOR_EVIDENCE = 'remote editor evidence '
 REMOTE_WORKTREE_SCENARIO = 'a_remote_worktree_is_shared_by_the_shell_and_editor'

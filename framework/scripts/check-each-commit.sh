@@ -2,8 +2,8 @@
 # Checks every commit after <base> up to <head>: the whole workspace builds, all targets, and cargo leaves the
 # commit's Cargo.lock as it is. Prints one line for each commit and exits 1 if any fails.
 # Usage: scripts/check-each-commit.sh <base> [<head>]   (<head> is HEAD by default)
-# Uses a temporary worktree with the Rust workspace selected from each commit and the extension sources its
-# tests read. The worktree and its target folder are removed at the end.
+# Uses a temporary worktree with the Rust workspace selected from each commit, and the extension sources and the
+# interface docs its tests read. The worktree and its target folder are removed at the end.
 set -u
 base=$1
 head=${2:-HEAD}
@@ -43,7 +43,7 @@ for c in $commits; do
 			;;
 	esac
 	manifest=$(dirname "${manifest#*:}")
-	if ! git -C "$w" sparse-checkout set "$manifest" extension/src/base ||
+	if ! git -C "$w" sparse-checkout set "$manifest" extension/src/base docs/framework/spec/interfaces ||
 		! git -C "$w" checkout -q -f --detach "$c"; then
 		echo "FAIL $line: checkout failed"
 		failed=1

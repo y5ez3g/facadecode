@@ -1074,7 +1074,7 @@ fn status_wakes_saved_machines_without_installing() {
     assert!(
         refused.starts_with(
             "error: Could not list the CLIs on \"staging\": Facade Framework is not installed on "
-        ) && refused.contains("Starting an agent there installs it.")
+        ) && refused.contains(INSTALLS_IT)
             && refused
                 .contains("Name the CLI to start, such as 'facade start --machine staging codex'."),
         "{refused}"
@@ -1103,6 +1103,696 @@ fn status_wakes_saved_machines_without_installing() {
         std::fs::read_to_string(&older_program).unwrap(),
         older_script,
         "list_agents updated devbox"
+    );
+}
+
+/// What a refusal says installs Facade Framework on a machine that has none.
+#[cfg(unix)]
+const INSTALLS_IT: &str = "Starting an agent there over a direct connection installs it, as does \
+                           adding the machine directly with 'facade machine add'.";
+
+/// A query that names a machine wakes it with the Facade Framework it has and installs nothing:
+/// `list --machine` and `resume --machine` list an older build as it is, and for a machine
+/// without Facade Framework say that nothing was installed and what installs it. A start there,
+/// over the direct connection, still installs.
+#[cfg(unix)]
+#[test]
+fn a_query_that_names_a_machine_installs_nothing() {
+    let local = TestHome::new("named-query-local");
+    let older = TestHome::new("named-query-older");
+    let missing = TestHome::new("named-query-missing");
+    install_machine_ssh(
+        &[
+            ("laptop", &local),
+            ("devbox", &older),
+            ("staging", &missing),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    let older_id = name_machine(&older, "devbox");
+    add_saved(&local, "devbox", &older);
+    name_machine(&missing, "staging");
+    add_saved(&local, "staging", &missing);
+    for home in [&local, &older, &missing] {
+        home.kill_home_processes();
+    }
+    // The older machine reports an earlier build and then serves with the tested one.
+    let older_build = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+    let older_program = older.path.join("framework/bin/facade");
+    let older_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' 'facade {older_build}'; exit 0; fi\nexec '{}' \"$@\"\n",
+        test_binaries().facade.display()
+    );
+    std::fs::remove_file(&older_program).unwrap();
+    install_script(older_program.parent().unwrap(), "facade", &older_script);
+    let missing_program = missing.path.join("framework/bin/facade");
+    std::fs::remove_file(&missing_program).unwrap();
+    std::fs::remove_file(missing.user_home().join(".local/bin/facade")).unwrap();
+
+    for command in [
+        ["list", "--machine", "devbox"],
+        ["resume", "--machine", "devbox"],
+    ] {
+        older.kill_home_processes();
+        assert!(older.hello_result().is_none());
+        // The next query must open a new session, which checks the build devbox has.
+        assert!(
+            wait_until(secs(30), || machine_json(&local, &older_id)
+                .is_none_or(|row| row.get("route").is_none())),
+            "{}",
+            local.daemon_log()
+        );
+        let listed = local.run_facade(&command);
+        assert_eq!(
+            listed.status.code(),
+            Some(0),
+            "{command:?}: {}{}",
+            stdout(&listed),
+            stderr(&listed)
+        );
+        assert!(
+            older.hello_result().is_some(),
+            "{command:?} did not wake devbox"
+        );
+        assert!(
+            ssh_serves(&older).ends_with("wake\n"),
+            "{}",
+            ssh_serves(&older)
+        );
+        assert_eq!(
+            std::fs::read_to_string(&older_program).unwrap(),
+            older_script,
+            "{command:?} updated devbox"
+        );
+    }
+
+    for command in [
+        ["list", "--machine", "staging"],
+        ["resume", "--machine", "staging"],
+    ] {
+        let refused = local.run_facade(&command);
+        let said = stderr(&refused);
+        assert_eq!(refused.status.code(), Some(1), "{command:?}: {said}");
+        assert!(
+            said.starts_with("error: Facade Framework is not installed on ")
+                && said.ends_with(&format!(", and nothing was installed. {INSTALLS_IT}\n")),
+            "{command:?}: {said}"
+        );
+        assert!(missing.hello_result().is_none());
+        assert!(
+            !missing_program.exists(),
+            "{command:?} installed on staging"
+        );
+    }
+
+    // A start installs on the machine without Facade Framework and upgrades the older one; the
+    // fixture has no download for either.
+    for machine in ["staging", "devbox"] {
+        older.kill_home_processes();
+        let start = local.run_facade(&["start", "-d", "--machine", machine, "fake"]);
+        let said = stderr(&start);
+        assert_eq!(start.status.code(), Some(1), "{machine}: {said}");
+        assert!(
+            said.contains("Could not download Facade Framework installer.")
+                && said.contains(&format!(" manually on {machine}, run:")),
+            "{machine}: {said}"
+        );
+    }
+}
+
+/// Operations on an agent already running on an older machine wake it with the build it has: a
+/// send and an Attach work, and nothing upgrades it.
+#[cfg(unix)]
+#[test]
+fn operations_on_an_older_machine_s_agent_do_not_upgrade_it() {
+    let local = TestHome::new("older-ops-local");
+    let older = TestHome::new("older-ops-devbox");
+    install_machine_ssh(
+        &[("laptop", &local), ("devbox", &older)],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    name_machine(&older, "devbox");
+    let worker = older.start_fake("worker");
+    add_saved(&local, "devbox", &older);
+    // From now on devbox reports an earlier build and then serves with the tested one.
+    let older_build = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+    let older_program = older.path.join("framework/bin/facade");
+    let older_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' 'facade {older_build}'; exit 0; fi\nexec '{}' \"$@\"\n",
+        test_binaries().facade.display()
+    );
+    std::fs::remove_file(&older_program).unwrap();
+    install_script(older_program.parent().unwrap(), "facade", &older_script);
+
+    // Each operation opens a new session, which checks the build devbox has.
+    local.kill_home_processes();
+    local.run_facade_ok(&["send", &worker.address, "from laptop"]);
+    assert_eq!(
+        std::fs::read_to_string(&older_program).unwrap(),
+        older_script,
+        "the send upgraded devbox"
+    );
+
+    local.kill_home_processes();
+    let mut viewer = TestTerminal::spawn(
+        local
+            .command(&test_binaries().facade)
+            .args(["attach", &worker.address]),
+        100,
+        30,
+    );
+    assert!(
+        viewer.wait_for(LOADED_TIMEOUT, |screen| screen.contains("❯")),
+        "{}",
+        viewer.text()
+    );
+    viewer.send(b"\x1d");
+    assert!(
+        viewer
+            .wait_exit(LOADED_TIMEOUT)
+            .is_some_and(|status| status.success())
+    );
+    assert_eq!(
+        std::fs::read_to_string(&older_program).unwrap(),
+        older_script,
+        "the Attach upgraded devbox"
+    );
+}
+
+/// Only the machine a start runs on, reached directly, is installed. A start through another
+/// machine to one without Facade Framework fails, says so and what installs it, and installs
+/// nothing there.
+#[cfg(unix)]
+#[test]
+fn a_start_through_another_machine_installs_nothing_behind_it() {
+    let origin = TestHome::new("hop-install-origin");
+    let middle = TestHome::new("hop-install-middle");
+    let provider = TestHome::new("hop-install-provider");
+    install_machine_ssh(
+        &[
+            ("origin", &origin),
+            ("middle", &middle),
+            ("provider", &provider),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let middle_id = name_machine(&middle, "middle");
+    let provider_id = name_machine(&provider, "provider");
+    add_saved(&middle, "provider", &provider);
+    wait_for_route(&middle, &provider_id, &[&provider_id]);
+    add_saved(&origin, "middle", &middle);
+    wait_for_route(&origin, &provider_id, &[&middle_id, &provider_id]);
+
+    // Provider loses its installation and its session, so the start must reach it again by SSH.
+    provider.kill_home_processes();
+    let provider_program = provider.path.join("framework/bin/facade");
+    std::fs::remove_file(&provider_program).unwrap();
+    std::fs::remove_file(provider.user_home().join(".local/bin/facade")).unwrap();
+    assert!(
+        wait_until(secs(30), || machine_json(&origin, &provider_id)
+            .is_none_or(|row| row.get("route").is_none())),
+        "{}",
+        origin.daemon_log()
+    );
+
+    let started = origin.run_facade(&["start", "-d", "--machine", "provider", "fake"]);
+    let said = stderr(&started);
+    assert_eq!(started.status.code(), Some(1), "{said}");
+    assert!(
+        said.starts_with(
+            "error: Could not start \"fake\" on provider. Facade Framework is not installed on "
+        ) && said.contains(&format!(", and nothing was installed. {INSTALLS_IT}"))
+            && !said.contains("download"),
+        "{said}"
+    );
+    assert!(
+        !provider_program.exists(),
+        "the start installed on provider"
+    );
+    assert!(provider.hello_result().is_none());
+}
+
+/// `machine connect` only wakes the other machine with the Facade Framework it has: an older build
+/// connects as it is, and a home without Facade Framework is refused with what installs it, and
+/// nothing is installed. `machine add` still installs over its direct route.
+#[cfg(unix)]
+#[test]
+fn a_foreground_connection_installs_nothing() {
+    let local = TestHome::new("connect-install-local");
+    let older = TestHome::new("connect-install-older");
+    let missing = TestHome::new("connect-install-missing");
+    install_machine_ssh(
+        &[
+            ("laptop", &local),
+            ("devbox", &older),
+            ("staging", &missing),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    let older_id = name_machine(&older, "devbox");
+    name_machine(&missing, "staging");
+    for home in [&older, &missing] {
+        home.kill_home_processes();
+    }
+    // The older machine reports an earlier build and then serves with the tested one.
+    let older_build = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+    let older_program = older.path.join("framework/bin/facade");
+    let older_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' 'facade {older_build}'; exit 0; fi\nexec '{}' \"$@\"\n",
+        test_binaries().facade.display()
+    );
+    std::fs::remove_file(&older_program).unwrap();
+    install_script(older_program.parent().unwrap(), "facade", &older_script);
+    let missing_program = missing.path.join("framework/bin/facade");
+    std::fs::remove_file(&missing_program).unwrap();
+    std::fs::remove_file(missing.user_home().join(".local/bin/facade")).unwrap();
+
+    let link = MachineLink::open(&local, "devbox", &older);
+    wait_for_route(&local, &older_id, &[&older_id]);
+    assert_eq!(
+        std::fs::read_to_string(&older_program).unwrap(),
+        older_script,
+        "connect upgraded devbox"
+    );
+    drop(link);
+
+    let home = missing.path.to_str().unwrap();
+    let refused = local.run_facade(&["machine", "connect", "--home", home, "staging"]);
+    let said = stderr(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains(&format!(
+            "Facade Framework is not installed on staging, and nothing was installed: 'facade \
+             machine connect' only wakes it. Install it with 'facade machine add --home {home} \
+             staging'."
+        )),
+        "{said}"
+    );
+    assert!(!missing_program.exists(), "connect installed on staging");
+    assert!(missing.hello_result().is_none());
+
+    // An add over its direct route still installs; the fixture has no download for it.
+    let added = local.run_facade(&["machine", "add", "--home", home, "staging"]);
+    let said = stderr(&added);
+    assert_eq!(added.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("Could not install Facade Framework ")
+            && said.contains(" manually on staging, run:"),
+        "{said}"
+    );
+}
+
+/// laptop with a saved connection to devbox, which runs an older build with an agent of its own.
+#[cfg(unix)]
+struct OlderDevbox {
+    local: TestHome,
+    devbox: TestHome,
+    devbox_id: String,
+    /// The tested build, which an upgrade selects.
+    current: Value,
+    older: String,
+    /// devbox's program, which plays the older build.
+    program: std::path::PathBuf,
+    running: TestAgent,
+}
+
+#[cfg(unix)]
+impl OlderDevbox {
+    fn open(name: &str) -> Self {
+        let local = TestHome::new(&format!("{name}-local"));
+        let devbox = TestHome::new(&format!("{name}-devbox"));
+        install_machine_ssh(
+            &[("laptop", &local), ("devbox", &devbox)],
+            &test_binaries().facade,
+        );
+        name_machine(&local, "laptop");
+        let devbox_id = name_machine(&devbox, "devbox");
+        add_saved(&local, "devbox", &devbox);
+        let current = devbox.hello_result().unwrap()["build"].clone();
+
+        // From now on devbox runs an older build, with an agent of its own.
+        local.kill_home_processes();
+        devbox.kill_home_processes();
+        std::fs::remove_dir_all(devbox.path.join("framework/bin")).unwrap();
+        let older = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+        let played = devbox.folder().join("older-build");
+        let program = install_script(
+            &played,
+            "facade",
+            &format!(
+                "#!/bin/sh\nFACADE_TEST_BUILD='{older}' FACADE_TEST_PROGRAM=\"$0\" exec '{}' \"$@\"\n",
+                test_binaries().facade.display()
+            ),
+        );
+        install_program(&played, "facade-mcp", &test_binaries().mcp);
+        let selected = devbox
+            .command(&program)
+            .args(["daemon", "--install-only"])
+            .output()
+            .unwrap();
+        assert!(selected.status.success(), "{}", stderr(&selected));
+        let started = devbox
+            .command(&program)
+            .args(["start", "-d", "--name", "running", "fake"])
+            .output()
+            .unwrap();
+        assert!(started.status.success(), "{}", stderr(&started));
+        let running = devbox.started_agent(&stdout(&started));
+        assert_eq!(devbox.hello_result().unwrap()["build"], older.as_str());
+        Self {
+            local,
+            devbox,
+            devbox_id,
+            current,
+            older,
+            program,
+            running,
+        }
+    }
+
+    /// An agent that ran on devbox's older build, with a session, and ended.
+    fn ended_agent(&self, name: &str) -> TestAgent {
+        let session = "77bc3b1c-ba9c-41c3-9043-1a5c63e71b77";
+        let started = self
+            .devbox
+            .command(&self.program)
+            .args(["start", "-d", "--name", name, "fake"])
+            .env("FAKECLI_SESSION", session)
+            .output()
+            .unwrap();
+        assert!(started.status.success(), "{}", stderr(&started));
+        let agent = self.devbox.started_agent(&stdout(&started));
+        assert!(wait_until(LOADED_TIMEOUT, || self
+            .devbox
+            .inspect_agent(&agent.address)["agent"]["session"]
+            == session));
+        let stopped = self
+            .devbox
+            .command(&self.program)
+            .args(["stop", &agent.address])
+            .output()
+            .unwrap();
+        assert!(stopped.status.success(), "{}", stderr(&stopped));
+        agent
+    }
+
+    /// Opens laptop's session to devbox with a query, which uses the build devbox has.
+    fn connect(&self) {
+        self.local.run_facade_ok(&["list", "--machine", "devbox"]);
+        wait_for_route(&self.local, &self.devbox_id, &[&self.devbox_id]);
+    }
+
+    /// devbox's installer selects the tested build, which takes over its services. Without it,
+    /// the SSH fixture has no download.
+    fn install_succeeds(&self) {
+        install_script(
+            &self.devbox.folder().join("fixture-bin"),
+            "curl",
+            &format!(
+                "#!/bin/sh\nprintf '%s' \"exec '{}' daemon --takeover\"\nprintf 200\n",
+                test_binaries().facade.display()
+            ),
+        );
+    }
+
+    fn start(&self, name: &str) -> std::process::Output {
+        self.local
+            .run_facade(&["start", "-d", "--machine", "devbox", "--name", name, "fake"])
+    }
+
+    fn build(&self) -> Value {
+        self.devbox.hello_result().unwrap()["build"].clone()
+    }
+}
+
+/// A start onto a machine that is already connected but runs an older build first upgrades it
+/// over its saved connection, through the installer, which takes over its services; the start then
+/// runs there, and the agents already running there keep running.
+#[cfg(unix)]
+#[test]
+fn a_start_upgrades_an_older_machine_it_is_already_connected_to() {
+    let machines = OlderDevbox::open("upgrade-connected");
+    machines.connect();
+    machines.install_succeeds();
+    let fresh = machines.start("fresh");
+    assert_eq!(
+        fresh.status.code(),
+        Some(0),
+        "{}{}\n{}",
+        stdout(&fresh),
+        stderr(&fresh),
+        machines.devbox.daemon_log()
+    );
+    assert_eq!(machines.build(), machines.current);
+    assert!(
+        alive(&machines.running.process),
+        "{}",
+        machines.devbox.daemon_log()
+    );
+    assert!(machines.devbox.agent_from_watch("fresh").is_some());
+}
+
+/// An upgrade that fails fails the start with the install's own error and runs nothing on the
+/// older build. The open session still serves queries and Attach, and a later start tries again.
+#[cfg(unix)]
+#[test]
+fn a_start_whose_upgrade_fails_says_why_and_the_open_session_still_serves() {
+    let machines = OlderDevbox::open("upgrade-fails");
+    machines.connect();
+    let refused = machines.start("fresh");
+    let said = stderr(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("Could not download Facade Framework installer.")
+            && said.contains(" manually on devbox, run:"),
+        "{said}"
+    );
+    assert_eq!(machines.build(), machines.older.as_str());
+    assert!(machines.devbox.agent_from_watch("fresh").is_none());
+
+    let listed = machines.local.run_facade(&["list", "--machine", "devbox"]);
+    assert_eq!(listed.status.code(), Some(0), "{}", stderr(&listed));
+    assert!(stdout(&listed).contains("running"), "{}", stdout(&listed));
+    let mut viewer = TestTerminal::spawn(
+        machines
+            .local
+            .command(&test_binaries().facade)
+            .args(["attach", &machines.running.address]),
+        100,
+        30,
+    );
+    assert!(
+        viewer.wait_for(LOADED_TIMEOUT, |screen| screen.contains("❯")),
+        "{}",
+        viewer.text()
+    );
+    viewer.send(b"\x1d");
+    assert!(
+        viewer
+            .wait_exit(LOADED_TIMEOUT)
+            .is_some_and(|status| status.success())
+    );
+
+    machines.install_succeeds();
+    let fresh = machines.start("fresh");
+    assert_eq!(fresh.status.code(), Some(0), "{}", stderr(&fresh));
+    assert_eq!(machines.build(), machines.current);
+    assert!(alive(&machines.running.process));
+}
+
+/// A resume onto a machine that is already connected but runs an older build upgrades it first,
+/// as a start does, and the agents already running there keep running.
+#[cfg(unix)]
+#[test]
+fn a_resume_upgrades_an_older_machine_it_is_already_connected_to() {
+    let machines = OlderDevbox::open("upgrade-resume");
+    let ada = machines.ended_agent("Ada");
+    machines.connect();
+    machines.install_succeeds();
+    let resumed = machines.local.run_facade(&["resume", "-d", &ada.address]);
+    assert_eq!(
+        resumed.status.code(),
+        Some(0),
+        "{}{}\n{}",
+        stdout(&resumed),
+        stderr(&resumed),
+        machines.devbox.daemon_log()
+    );
+    assert_eq!(machines.build(), machines.current);
+    assert!(
+        alive(&machines.running.process),
+        "{}",
+        machines.devbox.daemon_log()
+    );
+}
+
+/// A start that joins a weaker connection attempt under way, here a query's, still upgrades the
+/// older machine once that attempt connects, rather than running on its build.
+#[cfg(unix)]
+#[test]
+fn a_start_behind_a_query_s_connection_still_upgrades_the_older_machine() {
+    let machines = OlderDevbox::open("upgrade-race");
+    machines.install_succeeds();
+    // laptop's daemon marks when the start waits behind the query's connection.
+    machines
+        .local
+        .start_facade_with(&[("FACADE_TEST_GATES", "marks")]);
+    let behind = machines
+        .local
+        .path
+        .join("framework/reached-wake-behind-weaker-attempt");
+    // Hold devbox's SSH logins so the query's connection is still under way when the start comes.
+    let hold = machines.devbox.folder().join("ssh-hold");
+    std::fs::write(&hold, []).unwrap();
+    let query = machines
+        .local
+        .command(&test_binaries().facade)
+        .args(["list", "--machine", "devbox"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(
+        wait_until(LOADED_TIMEOUT, || !ssh_attempts(&machines.devbox)
+            .is_empty()),
+        "the query did not dial devbox"
+    );
+    let start = machines
+        .local
+        .command(&test_binaries().facade)
+        .args([
+            "start",
+            "-d",
+            "--machine",
+            "devbox",
+            "--name",
+            "fresh",
+            "fake",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    assert!(
+        wait_until(secs(30), || behind.exists()),
+        "the start did not wait behind the query's connection: {}",
+        machines.local.daemon_log()
+    );
+    std::fs::remove_file(&hold).unwrap();
+    let queried = query.wait_with_output().unwrap();
+    assert_eq!(queried.status.code(), Some(0));
+    let started = start.wait_with_output().unwrap();
+    assert_eq!(
+        started.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&started),
+        stderr(&started)
+    );
+    assert_eq!(machines.build(), machines.current);
+    assert!(
+        alive(&machines.running.process),
+        "{}",
+        machines.devbox.daemon_log()
+    );
+}
+
+/// A resume from another machine starts with that machine's login environment, as a start there
+/// does. Where the CLI is not on that PATH, a saved session and an ended agent both say so, with
+/// the file the login shell reads, rather than that no session matches.
+#[cfg(unix)]
+#[test]
+fn a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_path() {
+    const SESSION: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
+    let local = TestHome::new("resume-path-local");
+    let remote = TestHome::new("resume-path-devbox");
+    install_machine_ssh(
+        &[("laptop", &local), ("devbox", &remote)],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    let remote_id = name_machine(&remote, "devbox");
+    let ada_session = "77bc3b1c-ba9c-41c3-9043-1a5c63e71b77";
+    let ada = remote.start_fake_with("Ada", &[("FAKECLI_SESSION", ada_session)]);
+    assert!(wait_until(LOADED_TIMEOUT, || remote
+        .inspect_agent(&ada.address)["agent"]["session"]
+        == ada_session));
+    remote.run_facade_ok(&["stop", &ada.address]);
+    add_saved(&local, "devbox", &remote);
+    // devbox keeps a Claude conversation in its project; its Claude and test CLI entries name
+    // a program its login shell's PATH lacks.
+    std::fs::write(
+        remote.path.join("facade.json"),
+        json!({ "clis": {
+            "claude": { "type": "claude", "program": "no-such-cli" },
+            "fake": { "program": "no-such-cli" },
+        } })
+        .to_string(),
+    )
+    .unwrap();
+    let project = remote.project.to_str().unwrap();
+    let project_name: String = project
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+        .collect();
+    let history = remote
+        .user_home()
+        .join(".claude/projects")
+        .join(project_name);
+    std::fs::create_dir_all(&history).unwrap();
+    std::fs::write(
+        history.join(format!("{SESSION}.jsonl")),
+        format!(
+            "{}\n",
+            json!({
+                "type": "user", "sessionId": SESSION, "cwd": project,
+                "message": { "role": "user", "content": "resume this saved conversation" }
+            })
+        ),
+    )
+    .unwrap();
+    let login_advice = |message: &str| {
+        message.contains("was not found on the login shell's PATH in ")
+            && message.contains("Facade reads PATH from ")
+            && message.contains(" as a login shell without a terminal")
+    };
+
+    let saved = connect(&local).call(
+        "agent.resume",
+        json!({
+            "target": {
+                "kind": "session", "machine_id": remote_id, "cli": "claude",
+                "session": SESSION, "folder": project,
+            },
+            "size": { "cols": 80, "rows": 24 },
+        }),
+    );
+    assert_eq!(saved["error"]["data"]["reason"], "not_found", "{saved}");
+    assert!(
+        login_advice(saved["error"]["message"].as_str().unwrap_or_default()),
+        "{saved}"
+    );
+    assert_eq!(
+        saved["error"]["data"]["details"]["program_not_on_path"]["program"], "no-such-cli",
+        "{saved}"
+    );
+
+    let agent = local.run_facade(&["resume", "-d", &ada.address]);
+    let said = stderr(&agent);
+    assert_eq!(agent.status.code(), Some(1), "{said}");
+    assert!(
+        said.starts_with(&format!(
+            "error: Could not resume Ada ({}). no-such-cli was not found on PATH. Facade reads \
+             PATH from ",
+            ada.address
+        )) && said.contains(" as a login shell without a terminal"),
+        "{said}"
     );
 }
 
@@ -1456,9 +2146,18 @@ fn ended_after(
     ended
 }
 
+/// How long after the session's close the daemon that served it ended. A daemon with no other work
+/// stays while its machine session is open, then runs its own 30 idle seconds.
+fn daemon_end_after_session(session: Option<Duration>, daemon: Option<Duration>) -> Duration {
+    let (Some(session), Some(daemon)) = (session, daemon) else {
+        panic!("the session ended {session:?} and the daemon {daemon:?}");
+    };
+    daemon.saturating_sub(session)
+}
+
 /// A and both ends of their on-demand session have been idle about 29 seconds when B's `act`
-/// reaches A over it. A's daemon and the session then each run a full 30 seconds again, and end on
-/// their own.
+/// reaches A over it. The session then runs a full 30 seconds again and closes on its own, and A's
+/// daemon, which stays while the session is open, ends 30 seconds after the close.
 fn an_idle_machine_runs_30_seconds_again_after(name: &str, act: impl FnOnce(&OnDemand)) {
     let machines = OnDemand::open(name);
     std::thread::sleep(secs(27).saturating_sub(machines.quiet.elapsed()));
@@ -1469,18 +2168,24 @@ fn an_idle_machine_runs_30_seconds_again_after(name: &str, act: impl FnOnce(&OnD
     );
     act(&machines);
     let acted = Instant::now();
-    let ended = ended_after(
+    let [daemon, session] = ended_after(
         acted,
-        secs(60),
+        secs(100),
         &[&|| alive(&machines.a_daemon), &|| machines.session_open()],
+    )[..] else {
+        unreachable!()
+    };
+    assert!(
+        session.is_some_and(|end| end >= Duration::from_millis(29_500) && end <= secs(45)),
+        "the session ended {session:?} after laptop's request, not 30 seconds later: {}",
+        machines.a.daemon_log()
     );
-    for (what, end) in ["devbox's daemon", "the session"].into_iter().zip(ended) {
-        assert!(
-            end.is_some_and(|end| end >= Duration::from_millis(29_500) && end <= secs(45)),
-            "{what} ended {end:?} after laptop's request, not 30 seconds later: {}",
-            machines.a.daemon_log()
-        );
-    }
+    let after = daemon_end_after_session(session, daemon);
+    assert!(
+        after >= secs(28) && after <= secs(45),
+        "devbox's daemon ended {after:?} after the session, not 30 seconds later: {}",
+        machines.a.daemon_log()
+    );
 }
 
 /// An agent list query from B renews A's idle time and the session's.
@@ -1504,54 +2209,65 @@ fn a_machine_table_sync_gives_an_idle_machine_and_its_session_30_seconds_again()
     });
 }
 
-/// With no traffic but its transport's own keepalives, an on-demand session and daemons with no
-/// other work end on time.
+/// With no traffic but its transport's own keepalives, an on-demand session closes on time. Both
+/// daemons, with no agent and no other work, stay while it is open, on the end that dialed and on
+/// the one serving it, and each ends 30 idle seconds after the close.
 #[test]
 fn an_idle_on_demand_session_and_idle_daemons_end_on_time() {
     let machines = OnDemand::open("idle-session");
-    let ended = ended_after(
+    let [a_daemon, b_daemon, session] = ended_after(
         machines.quiet,
-        secs(60),
+        secs(100),
         &[
             &|| alive(&machines.a_daemon),
             &|| alive(&machines.b_daemon),
             &|| machines.session_open(),
         ],
+    )[..] else {
+        unreachable!()
+    };
+    let logs = || format!("{}\n{}", machines.b.daemon_log(), machines.a.daemon_log());
+    assert!(
+        session.is_some_and(|end| end >= secs(20) && end <= secs(45)),
+        "the session ended {session:?} after the last request: {}",
+        logs()
     );
-    for (what, end) in ["devbox's daemon", "laptop's daemon", "the session"]
-        .into_iter()
-        .zip(ended)
-    {
+    for (what, daemon) in [("devbox's daemon", a_daemon), ("laptop's daemon", b_daemon)] {
+        let after = daemon_end_after_session(session, daemon);
         assert!(
-            end.is_some_and(|end| end >= secs(20) && end <= secs(45)),
-            "{what} ended {end:?} after the last request: {}\n{}",
-            machines.b.daemon_log(),
-            machines.a.daemon_log()
+            after >= secs(28) && after <= secs(45),
+            "{what} ended {after:?} after the session closed, not 30 seconds later: {}",
+            logs()
         );
     }
 }
 
 /// A connected editor keeps its daemon running with no agent, while the idle on-demand session
-/// that daemon opened still closes on its own and the other daemon, with no work, ends.
+/// that daemon opened still closes on its own and the other daemon, with no work, ends after it.
 #[test]
 fn an_editor_keeps_its_daemon_while_an_idle_on_demand_session_closes() {
     let machines = OnDemand::open("editor-session");
     let mut editor = DaemonTestClient::open(&machines.b);
     let hello = editor.hello("ide", DAEMON_API_VERSIONS, json!({}));
     assert_eq!(hello["result"]["api_version"], 1, "{hello}");
-    let ended = ended_after(
+    let [daemon, session] = ended_after(
         machines.quiet,
-        secs(60),
+        secs(100),
         &[&|| alive(&machines.a_daemon), &|| machines.session_open()],
+    )[..] else {
+        unreachable!()
+    };
+    assert!(
+        session.is_some_and(|end| end >= secs(20) && end <= secs(45)),
+        "the session ended {session:?} after the last request: {}",
+        machines.b.daemon_log()
     );
-    for (what, end) in ["devbox's daemon", "the session"].into_iter().zip(ended) {
-        assert!(
-            end.is_some_and(|end| end >= secs(20) && end <= secs(45)),
-            "{what} ended {end:?} after the last request: {}",
-            machines.b.daemon_log()
-        );
-    }
-    std::thread::sleep(secs(45).saturating_sub(machines.quiet.elapsed()));
+    let after = daemon_end_after_session(session, daemon);
+    assert!(
+        after >= secs(28) && after <= secs(45),
+        "devbox's daemon ended {after:?} after the session closed: {}",
+        machines.a.daemon_log()
+    );
     assert!(alive(&machines.b_daemon), "{}", machines.b.daemon_log());
     let listed = editor.call_ok("machine.list", json!({}));
     assert!(
@@ -2628,34 +3344,87 @@ mod authorization {
         kept_key(&local, &remote_keys, "laptop", &local_id);
     }
 
+    /// SEC-36, SEC-37: a remove through the daemon alone, as Facade Extension or any protocol
+    /// client sends it, revokes the removed machine's key here. A `remove --bidirectional` from the
+    /// other end afterwards still succeeds: it says that the machine refusing its key could not be
+    /// checked, and cleans its own end without logging in again.
     #[test]
-    fn reciprocal_remove_revokes_the_peer_key_when_the_return_route_is_already_absent() {
+    fn a_remove_at_the_daemon_boundary_revokes_the_removed_machine_s_key() {
         let local = TestHome::new("no-return-laptop");
         let remote = TestHome::new("no-return-devbox");
         let (local_id, _, local_keys, remote_keys) = pair(&local, &remote);
         let added = add_pair(&local, &remote);
         assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        kept_key(&local, &remote_keys, "laptop", &local_id);
 
-        // Remove the saved route at the daemon boundary, leaving its SSH grants intact.
-        connect(&remote).call_ok(
+        let removed = connect(&remote).call_ok(
             "machine.remove",
             json!({ "machine": local_id, "expected_machine_id": local_id }),
         );
-        kept_key(&local, &remote_keys, "laptop", &local_id);
+        assert!(removed["transport"].is_object(), "{removed}");
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial,
+            "the daemon revoked laptop's key on devbox"
+        );
 
         let removed = local.run_facade(&["machine", "remove", "--bidirectional", "devbox"]);
-        assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+        assert_eq!(
+            removed.status.code(),
+            Some(0),
+            "{}\n{}",
+            stdout(&removed),
+            stderr(&removed)
+        );
         assert_eq!(
             stdout(&removed),
-            "Removed the saved connection to devbox.\nNo saved return connection from devbox to laptop.\n"
+            "Removed the saved connection to devbox.\ndevbox no longer accepts this machine's \
+             Facade Framework SSH key, so its side could not be checked.\nThis machine's side was \
+             removed.\n"
         );
-        assert!(removed.stderr.is_empty(), "{}", stderr(&removed));
+        assert!(!stderr(&removed).contains("error:"), "{}", stderr(&removed));
         assert_eq!(
-            fs::read_to_string(local_keys.authorized).unwrap(),
-            local_keys.initial
+            fs::read_to_string(&local_keys.authorized).unwrap(),
+            local_keys.initial,
+            "devbox's key on laptop went with its saved connection"
         );
         assert_eq!(
-            fs::read_to_string(remote_keys.authorized).unwrap(),
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial
+        );
+    }
+
+    /// SEC-36: a machine that added this one with a password keeps no key here once it is
+    /// removed, though this machine never saved a connection to it.
+    #[test]
+    fn removing_a_machine_without_a_saved_connection_revokes_its_key() {
+        let local = TestHome::new("one-way-laptop");
+        let remote = TestHome::new("one-way-devbox");
+        let (local_id, _, _, remote_keys) = pair(&local, &remote);
+        let added = local
+            .command(&test_binaries().facade)
+            .env(
+                "FACADE_TEST_SSH_HOST_KEYS",
+                local.folder().join("ssh-host-keys"),
+            )
+            .args([
+                "machine",
+                "add",
+                "--home",
+                remote.path.to_str().unwrap(),
+                "devbox",
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        kept_key(&local, &remote_keys, "laptop", &local_id);
+
+        let removed = remote.run_facade(&["machine", "remove", "laptop"]);
+        assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+        assert_eq!(stdout(&removed), "No saved connection to laptop.\n");
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
             remote_keys.initial
         );
     }
@@ -5040,7 +5809,7 @@ fn shell_receives_a_linked_reply_from_a_managed_agent_across_machines() {
     let output = shell.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(output.stderr.is_empty(), "{}", stderr(&output));
-    assert_eq!(output.stdout, reply.as_bytes());
+    assert_eq!(output.stdout, format!("{reply}\n").as_bytes());
     assert!(origin.submitted_messages().is_empty());
 }
 
@@ -5112,7 +5881,13 @@ fn shell_command_reply_addresses_work_between_old_and_new_daemons() {
         }
         let output = shell.wait_with_output().unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
-        assert_eq!(stdout(&output), "Mixed-build reply.");
+        // An earlier Shell writes the reply without a final line break.
+        let line_break = if caller == current.as_path() {
+            "\n"
+        } else {
+            ""
+        };
+        assert_eq!(stdout(&output), format!("Mixed-build reply.{line_break}"));
         assert_eq!(origin.hello_result().unwrap()["build"], origin_build);
         assert_eq!(peer.hello_result().unwrap()["build"], peer_build);
         println!("v1 {origin_build} over {peer_build} via {prefix}1@peer");
@@ -5659,7 +6434,7 @@ fn a_one_way_send_waiting_for_a_late_reply_keeps_its_session() {
     }
     let output = shell.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert_eq!(output.stdout, b"Tests passed");
+    assert_eq!(output.stdout, b"Tests passed\n");
 
     let [ended] = ended_after(replied, secs(60), &[&|| serves_a_session(&machines.a)])[..] else {
         unreachable!()

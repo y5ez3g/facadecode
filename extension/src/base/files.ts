@@ -256,7 +256,7 @@ export function jsonLayoutOf(text: string): JsonLayout {
 
 /**
  * A JSON file as read: missing, an object - with its text, where each of its parts is in it, its layout and
- * stamp - or anything else, which is left alone, with why, as the person is told it (AGENT-LAUNCHER.md, L11).
+ * stamp - or anything else, which is left alone, with why, as the person is told it (agent-launcher.md, L11).
  */
 export type JsonFile =
 	| { readonly kind: 'missing' }

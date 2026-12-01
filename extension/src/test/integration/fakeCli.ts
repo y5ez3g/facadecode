@@ -485,7 +485,7 @@ function tomlValue(text: string): unknown {
 
 /**
  * The Facade Extension server it was given, found where each built-in finds it (CLIS-2.2): Claude Code's `--mcp-config`, Codex's
- * `-c mcp_servers.facade.*`, Pi's `-e` extension, OpenCode's inline configuration, Antigravity's plugin in its folder, Muse Code's
+ * `-c mcp_servers.facade.*`, Pi's `-e` extension, OpenCode's inline configuration, Antigravity's plugin (`agyPlugin`), Muse Code's
  * entry in the folder's `.mcp.json` with its `${NAME:-}` references read from its environment. None where it was given none.
  */
 async function serverOf(): Promise<Server | undefined> {
@@ -516,8 +516,8 @@ async function serverOf(): Promise<Server | undefined> {
 		const facade = JSON.parse(inline).mcp?.facade as { command: string[]; environment: { [name: string]: string } } | undefined;
 		return facade && { command: facade.command[0], args: facade.command.slice(1), env: facade.environment };
 	}
-	const plugin = path.join('.agents', 'plugins', 'facade', 'mcp_config.json');
-	if (antigravity && fs.existsSync(plugin)) {
+	const plugin = antigravity ? agyPlugin() : undefined;
+	if (plugin) {
 		return JSON.parse(fs.readFileSync(plugin, 'utf8')).mcpServers.facade;
 	}
 	// Muse Code's entry: for the run alone by `-c`, or on Windows in the folder's `.mcp.json`; its references read from its environment
@@ -529,6 +529,26 @@ async function serverOf(): Promise<Server | undefined> {
 		return { ...entry, env: Object.fromEntries(Object.entries(entry.env ?? {}).map(([name, value]) => [name, expanded(value)])) };
 	}
 	return undefined;
+}
+
+/**
+ * The `mcp_config.json` of the plugin Antigravity takes its Facade server from, found as Antigravity finds plugins: in each `--add-dir`
+ * workspace root, the last one given first, then in the folder it starts in, where the earlier framework and the legacy implementation
+ * put it. A plugin that a root's discovery manifest, `.agents/plugins.json`, excludes is skipped: Facade Framework names a run's plugin
+ * `facaderun`, and excludes `facade`, where the folder holds a `facade` plugin of its own.
+ */
+function agyPlugin(): string | undefined {
+	const roots = args.flatMap((arg, at) => args[at - 1] === '--add-dir' ? [arg] : []).reverse();
+	const excluded = new Set(roots.flatMap(root => {
+		try {
+			return (JSON.parse(fs.readFileSync(path.join(root, '.agents', 'plugins.json'), 'utf8')) as { exclude?: string[] }).exclude ?? [];
+		} catch {
+			return [];
+		}
+	}));
+	return [...roots, '.'].flatMap(root => ['facaderun', 'facade'].filter(name => !excluded.has(name))
+		.map(name => path.join(root, '.agents', 'plugins', name, 'mcp_config.json')))
+		.find(file => fs.existsSync(file));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------

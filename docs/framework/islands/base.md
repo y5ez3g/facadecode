@@ -1,11 +1,13 @@
 # Base
 
+## Guide
+
 Base is what Facade Framework's programs share: both protocols, everything that differs between operating
 systems, the settings file, and the texts a model reads. It is a library with no state of its own
 to speak of, so every other crate can depend on it and it depends on none of them. Crate
 `facade-base`, folder `framework/crates/base/`.
 
-## Owns
+### What it owns
 
 - The daemon and keeper protocol types, operations, framing and error envelope. `framework/protocol/`
   contains the two generated guides and endpoint schemas. The generator writes `protocol.ts` and
@@ -39,37 +41,9 @@ to speak of, so every other crate can depend on it and it depends on none of the
 - Reading `facade.json`. Nothing in framework writes it.
 - The instructions and tool definitions a model reads.
 
-## Keeps
+### Boundaries
 
-- Dependencies inside the crate run one way: texts uses protocol; protocol, platform and settings
-  use only the crate root; platform never uses protocol, and protocol uses of platform only
-  `paths::{ClientSocket, connect_client_until, is_connection_lost}`, which the root re-exports.
-- Every branch by operating system in the crate is in `platform/`, and outside it only `rules`
-  reads `system::SYSTEM`. Each public module of platform has the same items with the same
-  signatures on every system, unless its documentation says an item is Unix's or Windows' alone.
-- One limit for a protocol line, `MAX_LINE_BYTES` (64 MiB, newline included), for both protocols
-  and for lines that carry descriptors.
-- A build takes over from a running one only when both versions are three numbers and its own are
-  higher (`takes_over`). The command that asks and the daemon that is asked both decide by it.
-- An authenticated connection selects the highest common version offered in hello. The daemon
-  and keeper support sets each begin at `[1]`. Daemon hello lists operations and topics available
-  to that caller. The external MCP relay keeps its own `relay:1` boundary. Its authenticated
-  in-process actor uses daemon API v1.
-- Waking callers, the startup Keeper link and the Keeper's initial supervision use the same local monotonic
-  budget. Base publishes one window per generation. Verified progress survives changes of service identity.
-  Only a completed stage renews the 75-second progress window, within the original 180-second limit.
-  Base seals an accepted candidate and its generation when both reporting services and the creation
-  reference are gone. A caller following a candidate reads that candidate's outcome. A new caller
-  seeking readiness takes queued accepted failures in order, then general startup failures, before
-  another claim. A busy startup-order lock leaves the waiter's deadline and cancellation checks active.
-  Each outcome remains readable. Reporting it acknowledges only that dispatch.
-- Each endpoint follows its own formal compatibility window. See [Daemon takeover](../../../framework/protocol/DAEMON.md#daemon-takeover).
-- The files in `framework/protocol/` are exactly what the types generate; the `protocol_files` test
-  fails on any difference.
-- Each public path has one place: a module moved inside the crate is re-exported at the root, never
-  reachable by a second public path.
-
-## Never does
+It never does these:
 
 - Depends on another Facade Framework crate.
 - Names a CLI in non-test code, or branches by CLI, outside the texts a model reads.
@@ -78,7 +52,59 @@ to speak of, so every other crate can depend on it and it depends on none of the
   thread with its completion port, started on first use.
 - Writes `facade.json`.
 
-## Interface
+### Who it talks to
+
+Every other crate but the relay calls base; base calls none of them.
+
+| Caller | What it takes from base |
+| --- | --- |
+| The Shell and Facade Framework MCP | Key names, key batches and the one MiB input limit |
+| The Shell and the daemon | The private launch context that carries terminal colors |
+| Every program | Builds and versions, paths and sockets, system, log, time, process identity, random numbers |
+| The keeper and the daemon | Program selection and startup, service locks and launch, process observation, terminals and terminal lines, sockets, the open-file limit, the Keeper API |
+| The daemon | Addresses, SSH bootstrap, the shared model, the Daemon API, programs, files, settings, instructions and tool definitions |
+| The `facade` program | The blocking daemon client, installed programs, SSH preparation, installer commands, the console, clipboard and desktop keys |
+| Rules | Settings entries, shared input types and session identifiers |
+| The relay | Nothing: see [relay](relay.md) |
+
+The [Interface](#interface) lists each item by caller.
+
+#### Depends on
+
+No Facade Framework crate. `serde`, `serde_json` and `schemars` for the protocol types; `tokio` for the
+daemon's terminals, socket and process ends; on Unix `nix`, `libc` and `signal-hook`, on Windows
+`windows-sys`, for the platform; `sha2` for the home key; `base64` for terminal bytes; `unicode-segmentation` for
+display text.
+
+### How it works
+
+The crate root holds what all four parts use: which build this is (`build.rs`), the process types
+both protocols carry (`process.rs`), the home and its key (`paths.rs`), the line limit
+(`line.rs`), timestamps (`time.rs`) and service logs (`log.rs`). It declares the four parts as
+private modules and re-exports their modules at the root, so callers see one flat
+`facade_base::<module>` namespace.
+
+```mermaid
+graph TD
+  texts --> protocol
+  protocol --> root[crate root]
+  platform --> root
+  settings --> root
+  root -. "pub use socket paths, ClientSocket" .-> platform
+  protocol -. "paths::ClientSocket, connect_client_until, is_connection_lost" .-> root
+```
+
+The root re-exports the socket paths, the client's socket, its bounded open helper and
+`is_connection_lost` from platform under `paths`. Protocol's daemon client reaches the socket
+through the root.
+
+There are no handles or events: each part is plain functions and types, and a part reaches
+another only by the one-way imports above. The one thread is platform's terminal I/O thread on
+Windows.
+
+## Reference
+
+### Interface
 
 The public paths are `facade_base::<module>`. Grouped by who calls them:
 
@@ -175,7 +201,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   daemon's side of its socket; `server_pipe` on Windows, for the keeper.
 - `limits::raise_open_files()`, which does nothing on Windows.
 - `api_v1::keeper` supplies hello, the typed operation decoder, launch DTOs and exit notifications.
-  [Keeper reference](../../../framework/protocol/KEEPER.md)
+  [Keeper reference](../spec/interfaces/keeper-api.md)
 
 **The daemon**
 - `address::selector` parses public CLI and MCP selectors and formats machine-qualified references.
@@ -206,6 +232,8 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   On Windows, the foreground command keeps its output capture pipes private before starting the
   process that holds the saved SSH link.
   `system::hostname` and `system::login_environment` supply the host name and login environment.
+  `system::login_shell` names the shell that reads it, and `system::login_path_hint` says which
+  file zsh or bash reads for its PATH as a login shell without a terminal and which it skips.
 - `model` groups shared runtime and stored data for agents, machines, messages, terminals and
   errors. `model::agent` provides shared agent identity and session validation.
   `model::message` validates message text and formats delivery receipts. A command-line reply
@@ -218,7 +246,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   Daemon v1 carries explicit Send waits, an optional reply result, ordered input, and native
   session names alongside existing requests. `attach.shell` uses the ordinary Attach payloads
   and is advertised to Terminal clients when the daemon can serve a dedicated watch.
-  [Daemon reference](../../../framework/protocol/DAEMON.md)
+  [Daemon reference](../spec/interfaces/daemon-api.md)
 - `api_v1` supplies shared bounded line framing, `Size`, and the JSON-RPC error envelope.
   A stable reason and optional object details carry information for callers, such as the settings
   entry behind a refusal or an endpoint's supported API versions.
@@ -298,40 +326,39 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 **Files and variables it reads**: `FACADE_HOME`, `HOME`, `USERPROFILE`; `FACADE_BUILD` at compile
 time; in debug builds, `FACADE_TEST_BUILD` and `FACADE_TEST_PROGRAM`.
 
-## Depends on
+### Invariants
 
-No Facade Framework crate. `serde`, `serde_json` and `schemars` for the protocol types; `tokio` for the
-daemon's terminals, socket and process ends; on Unix `nix`, `libc` and `signal-hook`, on Windows
-`windows-sys`, for the platform; `sha2` for the home key; `base64` for terminal bytes; `unicode-segmentation` for
-display text.
+- Dependencies inside the crate run one way: texts uses protocol; protocol, platform and settings
+  use only the crate root; platform never uses protocol, and protocol uses of platform only
+  `paths::{ClientSocket, connect_client_until, is_connection_lost}`, which the root re-exports.
+- Every branch by operating system in the crate is in `platform/`, and outside it only `rules`
+  reads `system::SYSTEM`. Each public module of platform has the same items with the same
+  signatures on every system, unless its documentation says an item is Unix's or Windows' alone.
+- One limit for a protocol line, `MAX_LINE_BYTES` (64 MiB, newline included), for both protocols
+  and for lines that carry descriptors.
+- A build takes over from a running one only when both versions are three numbers and its own are
+  higher (`takes_over`). The command that asks and the daemon that is asked both decide by it.
+- An authenticated connection selects the highest common version offered in hello. The daemon
+  and keeper support sets each begin at `[1]`. Daemon hello lists operations and topics available
+  to that caller. The external MCP relay keeps its own `relay:1` boundary. Its authenticated
+  in-process actor uses daemon API v1.
+- Waking callers, the startup Keeper link and the Keeper's initial supervision use the same local monotonic
+  budget. Base publishes one window per generation. Verified progress survives changes of service identity.
+  Only a completed stage renews the 75-second progress window, within the original 180-second limit.
+  Base seals an accepted candidate and its generation when both reporting services and the creation
+  reference are gone. A caller following a candidate reads that candidate's outcome. A new caller
+  seeking readiness takes queued accepted failures in order, then general startup failures, before
+  another claim. A busy startup-order lock leaves the waiter's deadline and cancellation checks active.
+  Each outcome remains readable. Reporting it acknowledges only that dispatch.
+- Each endpoint follows its own formal compatibility window. See [Daemon takeover](../spec/interfaces/daemon-api.md).
+- The files in `framework/protocol/` are exactly what the types generate; the `protocol_files` test
+  fails on any difference.
+- Each public path has one place: a module moved inside the crate is re-exported at the root, never
+  reachable by a second public path.
 
-## Inside
+### Parts
 
-The crate root holds what all four parts use: which build this is (`build.rs`), the process types
-both protocols carry (`process.rs`), the home and its key (`paths.rs`), the line limit
-(`line.rs`), timestamps (`time.rs`) and service logs (`log.rs`). It declares the four parts as
-private modules and re-exports their modules at the root, so callers see one flat
-`facade_base::<module>` namespace.
-
-```mermaid
-graph TD
-  texts --> protocol
-  protocol --> root[crate root]
-  platform --> root
-  settings --> root
-  root -. "pub use socket paths, ClientSocket" .-> platform
-  protocol -. "paths::ClientSocket, connect_client_until, is_connection_lost" .-> root
-```
-
-The root re-exports the socket paths, the client's socket, its bounded open helper and
-`is_connection_lost` from platform under `paths`. Protocol's daemon client reaches the socket
-through the root.
-
-There are no handles or events: each part is plain functions and types, and a part reaches
-another only by the one-way imports above. The one thread is platform's terminal I/O thread on
-Windows.
-
-### protocol
+#### protocol
 
 The daemon and keeper types and framing, and a blocking daemon client.
 `framework/crates/base/src/protocol/` and the tests in `framework/crates/base/tests/`.
@@ -348,10 +375,10 @@ The daemon and keeper types and framing, and a blocking daemon client.
   schemas and guide examples. Run `FACADE_REGENERATE=1 cargo test -p facade-base --test protocol_files`
   to refresh the checked-in output.
 
-### platform
+#### platform
 
 What Facade Framework asks of the operating system. `framework/crates/base/src/platform/`.
-- **Owns:** which system this is (`system.rs`); the socket paths and the client's socket
+- **Owns:** which system this is, its login shell and the files that shell reads (`system.rs`); the socket paths and the client's socket
   (`socket_paths.rs`); the daemon's listener (`sockets.rs`); the services' locks, logs and start
   (`service.rs`); `framework/bin/` (`programs.rs`); process observation, groups, environments and
   `FORK_LOCK` (`unix_process.rs`); terminals (`terminal.rs`); on Windows, the terminal I/O
@@ -385,7 +412,7 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
   `sockets`, `descriptors`, `programs`, `files`, `ssh`, `install`, `console` and `limits` modules
   above, and the socket paths and client's socket through `paths`.
 
-### settings
+#### settings
 
 `facade.json`, read strictly. `framework/crates/base/src/settings.rs`.
 - **Owns:** reading `<home>/facade.json`: JSON with comments and trailing commas. It keeps `yolo`
@@ -400,7 +427,7 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
   the file and 1-based line and UTF-16 column of a CLI entry's key or value, using offsets from
   the parsed JSON.
 
-### texts
+#### texts
 
 What a model reads at Facade API v1's MCP entry point in `framework/crates/base/src/texts/`.
 - **Owns** the Guest and managed instructions (`instructions.rs`) and the
@@ -419,22 +446,50 @@ What a model reads at Facade API v1's MCP entry point in `framework/crates/base/
   use the instructions according to the CLI's rule.
 - **Interface:** `instructions::{for_connection, for_managed, Creator, ManagedRun}` and
   `tools::DEFINITIONS`.
-  The [Facade Framework MCP contract](../../extension/engineering/MCP.md#7-mcp-through-facade-framework)
+  The [Facade Framework MCP contract](../spec/interfaces/mcp.md)
   describes the tools and their results.
 
-## Reading the code
+### Change guide
+
+- **Files.** `framework/crates/base/src/`: the crate root, `protocol/`, `platform/` (with `<module>/unix.rs` and
+  `<module>/windows.rs`), `settings.rs` and `texts/`.
+- **Protocol changes.** Change the Rust definitions in `protocol/api_v1/`, then regenerate `framework/protocol/` with
+  `FACADE_REGENERATE=1 cargo test -p facade-base --test protocol_files` and rerun without it. Published wire changes
+  follow the [compatibility review](engineering.md#compatibility-contracts) and update the
+  [Daemon API](../spec/interfaces/daemon-api.md) or [Keeper API](../spec/interfaces/keeper-api.md).
+- **Settings and texts.** A `facade.json` change updates the [settings interface](../spec/interfaces/settings.md); a
+  change to the instructions or tool definitions updates the [MCP interface](../spec/interfaces/mcp.md) and its
+  snapshots.
+- **Tests.** `cargo test --locked -p facade-base` from `framework/`, including
+  `--test protocol_files --test guide_examples`; platform changes run on macOS, Linux and Windows in CI. See
+  [testing](../quality/testing.md).
+
+Read the code in this order:
 
 1. `framework/crates/base/src/lib.rs`: the parts and the public modules.
 2. `src/protocol/api_v1/daemon/registry.rs` and `src/protocol/api_v1/keeper.rs` show each
    endpoint's typed registration and the operations it visits.
-3. A local client resolves [its Facade home](../../../framework/crates/base/src/paths.rs#L16) and
-   [daemon endpoint](../../../framework/crates/base/src/platform/socket_paths.rs#L39).
-   [The v1 client](../../../framework/crates/base/src/protocol/api_v1/daemon_client.rs#L106) sends the hello and
+3. A local client resolves [its Facade home](../../../framework/crates/base/src/paths.rs) (`facade_home`) and
+   [daemon endpoint](../../../framework/crates/base/src/platform/socket_paths.rs) (`daemon_socket`).
+   [The v1 client](../../../framework/crates/base/src/protocol/api_v1/daemon_client.rs) (`DaemonClient::connect`) sends the hello and
    checks the selected version before admitting the connection. The
-   [out-of-offer test](../../../framework/crates/base/tests/daemon_client.rs#L253) verifies the refusal.
+   [out-of-offer test](../../../framework/crates/base/tests/daemon_client.rs) (`api_v1_client_refuses_a_selected_version_outside_its_offer`) verifies the refusal.
    `src/protocol/api_v1/frame.rs` defines the shared error envelope and bounded framing.
 4. `src/platform/service.rs`: `lock_home`, `launch`, `StartupChannel`; then `programs.rs`:
    `point_launchers_at`, `Held`.
 5. `src/platform/unix_process.rs`: `ProcessObservation`, `signal_group`.
 6. `src/texts/instructions.rs`: `for_connection`; `tests/protocol_files.rs` for how `framework/protocol/`
    is made.
+
+### Pitfalls
+
+- **macOS group signals.** An `EPERM` from a group whose members had exited was reported as a failed stop;
+  `signal_group` now checks the leader and members first (#122 `c27abb6e0`).
+- **SSH login shells.** A delayed decision on Windows OpenSSH stdin could be missed (#122 `8b4a26b72`); a fish login
+  buffered the bootstrap until EOF (#122 `1847d5561`); PowerShell under noninteractive OpenSSH could leave bootstrap
+  lines unread (#122 `96145ff33`); a local `LC_ALL=C` reached the remote shell (#124 `a46dacee8`). See
+  [fixes](../quality/fixes-2026-11.md#network-and-remote).
+- **Windows services and SSH jobs.** Services woken over SSH ended with the session's job until they started with
+  `CREATE_BREAKAWAY_FROM_JOB` (#124 `aa9cd5ad0`).
+- **Build order across the product split.** A legacy daemon compared numeric versions only and refused the first
+  independent Framework build; base now offers a name the older daemon can order (#123 `77bb607c2`).

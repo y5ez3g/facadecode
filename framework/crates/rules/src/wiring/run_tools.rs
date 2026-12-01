@@ -6,10 +6,10 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use super::plugin::{AGY_RUN_TOKEN, ALLOW_TOOLS, plugin_files};
+use super::plugin::{ALLOW_TOOLS, plugin_files};
 use super::servers::{
-    Entry, OPENCODE_TOOL_ACTION, SERVER, claude_entry, codex_entry, opencode_allow, opencode_entry,
-    opencode_native_entry, pi_entry, runs_facade_mcp,
+    Entry, OPENCODE_TOOL_ACTION, RUN_TOKEN, SERVER, claude_entry, codex_entry, opencode_allow,
+    opencode_entry, opencode_native_entry, pi_entry, runs_facade_mcp,
 };
 use super::{INSTRUCTIONS_FILE, OPENCODE_CONFIG, SKILL_FILE, Server, Wiring};
 use crate::RUN_CREDENTIAL_ARG;
@@ -27,9 +27,10 @@ fn argument(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// Claude Code: a `--mcp-config` file of the run's, which adds the server to the person's own; its
-/// tools allowed without asking; and run settings that turn off a project's own `facade` server,
-/// which would otherwise ask about itself at the start.
+/// Claude Code: a `--mcp-config` file of the run's, which adds the server to the person's own and
+/// goes after their files, as the last file wins for the same server name; its tools allowed
+/// without asking; and run settings that turn off a project's own `facade` server, which would
+/// otherwise ask about itself at the start.
 pub(super) fn claude_run(server: &Server, entry: &Entry) -> Wiring {
     let config = mcp_config(claude_entry(entry));
     Wiring {
@@ -42,6 +43,7 @@ pub(super) fn claude_run(server: &Server, entry: &Entry) -> Wiring {
         files: vec![config],
         settings: Some(json!({ "disabledMcpjsonServers": [SERVER] })),
         takes_values_to_next_option: true,
+        last_wins: Some("--mcp-config"),
         ..Wiring::default()
     }
 }
@@ -151,16 +153,16 @@ export default function (pi) {{
     }
 }
 
-/// Antigravity: the plugin in [`super::PLUGIN_FOLDER`] of the folder the run starts in, shared by
-/// the runs there, which holds no run's identity: the run's variables reach its server and hook
-/// through the CLI's environment. Its tools are allowed for the run by `--settings`, beside the
-/// person's own rules.
+/// Antigravity: a plugin the run reads from a workspace root in its private folder
+/// ([`super::isolate_agy_plugin`]), which holds no run's identity: the run's variables reach its
+/// server and hook through the CLI's environment. Its tools are allowed for the run by
+/// `--settings`, beside the person's own rules.
 pub(super) fn agy_managed(server: &Server, credential: Option<&str>) -> Wiring {
     Wiring {
         settings: Some(json!({ "permissions": { "allow": [ALLOW_TOOLS] } })),
         plugin: plugin_files(server.program, server.facade),
         env: credential
-            .map(|value| vec![(AGY_RUN_TOKEN.into(), value.into())])
+            .map(|value| vec![(RUN_TOKEN.into(), value.into())])
             .unwrap_or_default(),
         files: vec![(INSTRUCTIONS_FILE.into(), server.instructions.into())],
         ..Wiring::default()
@@ -193,7 +195,7 @@ fn mcp_config(entry: Value) -> (String, String) {
 pub(super) fn unwire(cli: &str, env: &mut BTreeMap<String, String>) {
     match cli {
         "fake" => drop(env.remove(FAKE_SERVER)),
-        "agy" => drop(env.remove(AGY_RUN_TOKEN)),
+        "agy" | "devin" | "grok" => drop(env.remove(RUN_TOKEN)),
         "opencode" => {
             let config = env
                 .get(OPENCODE_CONFIG)

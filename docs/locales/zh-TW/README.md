@@ -86,9 +86,9 @@ Facade Extension 將你在這台電腦上開啟的各 Facade Extension 視窗中
 ## 從原始碼建置
 
 - **擴充套件：**將 [`extension/AGENTS.md`](../../../extension/AGENTS.md) 提供給你的程式設計 Agent 即可建置封裝套件。
-- **IDE：**將 [`docs/ide/RELEASE.md`](../../ide/RELEASE.md) 提供給你的程式設計 Agent 即可建置應用程式。
+- **IDE：**將 [`docs/ide/RELEASE.md`](../../ide/release.md) 提供給你的程式設計 Agent 即可建置應用程式。
 
-關於貢獻指南與分支規範，請參閱 [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) 與 [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md)。
+關於貢獻指南與分支規範，請參閱 [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) 與 [`docs/ide/ENGINEERING.md`](../../ide/engineering.md)。
 
 ## 回饋
 

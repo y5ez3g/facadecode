@@ -46,7 +46,7 @@ pub(super) fn list(
                 root.join("sessions.db")
             })
         });
-    let configured = crate::devin_config_dir(environment)
+    let configured = crate::config_dirs::devin_config_dir(environment)
         .and_then(|path| {
             std::fs::read_to_string(scope.selected.join(path).join("config.json")).ok()
         })

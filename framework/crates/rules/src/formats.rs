@@ -66,6 +66,32 @@ pub fn shell_word(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
+/// What a server entry's launcher runs, as text: its words, or on Windows the script its encoded
+/// PowerShell command holds.
+#[cfg(test)]
+pub(crate) fn launcher_text(server: &serde_json::Value) -> String {
+    let args: Vec<&str> = server["args"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    let encoded = args
+        .iter()
+        .position(|arg| *arg == "-EncodedCommand")
+        .and_then(|at| args.get(at + 1))
+        .and_then(|text| facade_base::base64::decode(text).ok());
+    match encoded {
+        Some(bytes) => {
+            let (pairs, rest) = bytes.as_chunks::<2>();
+            assert!(rest.is_empty(), "encoded PowerShell is UTF-16");
+            let units: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
+            String::from_utf16(&units).expect("encoded PowerShell is UTF-16")
+        }
+        None => args.join(" "),
+    }
+}
+
 /// One literal PowerShell argument, including apostrophes and shell metacharacters.
 pub(crate) fn powershell_word(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
@@ -279,6 +305,15 @@ fn cmd_words(command: &str) -> Option<Vec<String>> {
             }
         }
         words.push(word);
+    }
+}
+
+/// The folder as `${folder_toml}` writes it: on Windows with `A`-`Z` in lower case, as Codex keys
+/// a project there.
+pub(crate) fn toml_folder(path: &str) -> String {
+    match SYSTEM {
+        System::Windows => path.to_ascii_lowercase(),
+        System::Unix => path.to_string(),
     }
 }
 

@@ -7,7 +7,7 @@ use facade_base::api_v1::daemon::{
     Caller, ForwardParams, ForwardRequest, InternalEnsureRoute, InternalEnsureRouteArgs,
 };
 use facade_base::api_v1::{CallParams, EmptyResult, ErrorBody, Operation, decode_arguments};
-use facade_base::model::machine::{ExecutionOutcome, MachineIdentity};
+use facade_base::model::machine::{ExecutionOutcome, MachineIdentity, Unreached};
 use serde_json::json;
 
 use super::routes::is_uuid_v4;
@@ -19,15 +19,24 @@ use super::{Network, SessionId, wire};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum RouteAttempt {
     Passive,
-    /// Starts the Facade Framework installed on the first hop and never installs or updates it.
-    /// Later hops take the ordinary wake, the only one the machine request can ask for.
+    /// Starts the Facade Framework installed on the machine and never installs or upgrades it.
     WakeInstalled,
+    /// Also installs Facade Framework where it is missing and upgrades it where it is older: only
+    /// for the machine a start or resume will run an agent on, over a direct connection.
     Wake,
 }
 
 impl RouteAttempt {
+    /// The attempt a forwarded `internal.ensure_route` asks for.
     pub(super) fn new(wake: bool) -> Self {
         if wake { Self::Wake } else { Self::Passive }
+    }
+
+    /// The attempt on a machine reached through another, or on a machine on the way to the
+    /// target: it may wake that machine but never installs or upgrades it. This is the one place
+    /// that keeps installation to the direct connection.
+    pub(super) fn passing_through(self) -> Self {
+        self.min(Self::WakeInstalled)
     }
 
     fn request(self, route: Vec<String>, caller: Caller) -> ForwardParams {
@@ -50,7 +59,7 @@ impl Network {
     /// The replacement can route immediately. Only a response on the earlier stream can put
     /// that stream back in the route table. The earlier session owns the check until it answers,
     /// closes, or is checked again on a subsequent reconnect.
-    pub(super) fn recheck_foreground_link(
+    pub(super) fn recheck_earlier_link(
         &self,
         state: &mut Topology,
         id: SessionId,
@@ -59,7 +68,7 @@ impl Network {
         let caller = Caller::Terminal {
             machine_id: state.local.machine_id.clone(),
         };
-        let link = state.links.get_mut(&id).expect("earlier foreground link");
+        let link = state.links.get_mut(&id).expect("earlier link");
         let machine = MachineIdentity {
             machine_id: link.remote.machine_id.clone(),
             name: link.remote.name.clone(),
@@ -149,7 +158,12 @@ impl Network {
     ) -> Result<(), ErrorBody> {
         let (route, identity) = {
             let state = self.0.state.lock().unwrap();
-            if machine_id == state.local.machine_id || state.route(machine_id).is_some() {
+            // An open route serves as it is, except to upgrade an older machine an agent will run
+            // on: that reopens its saved connection through the install path.
+            let upgrade = attempt == RouteAttempt::Wake && state.runs_older(machine_id);
+            if machine_id == state.local.machine_id
+                || (state.route(machine_id).is_some() && !upgrade)
+            {
                 return Ok(());
             }
             let identity = state.identity(machine_id);
@@ -163,7 +177,12 @@ impl Network {
         };
         let identity = self.named(identity);
         let first = &route[0];
-        if let Err(error) = self.open_saved_hop(first, attempt).await {
+        let first_attempt = if route.len() == 1 {
+            attempt
+        } else {
+            attempt.passing_through()
+        };
+        if let Err(error) = self.open_saved_hop(first, first_attempt).await {
             return Err(if route.len() > 1 {
                 through_saved_hop(identity, first, error)
             } else {
@@ -216,7 +235,8 @@ impl Network {
 }
 
 /// The error for a machine that is not connected and that this machine has no saved
-/// connection to. A model reads only this sentence; the command line adds what to run.
+/// connection to. A model reads only this sentence; the command line adds what to run, from
+/// `unreached`.
 fn no_saved_connection(machine: MachineIdentity) -> ErrorBody {
     let message = format!(
         "Could not reach {}: it is not connected, and this machine has no saved connection to it. The request did not run.",
@@ -224,6 +244,7 @@ fn no_saved_connection(machine: MachineIdentity) -> ErrorBody {
     );
     let mut error = wire::unavailable(machine, ExecutionOutcome::NotExecuted, "");
     error.message = message;
+    wire::detail(&mut error, "unreached", json!(Unreached::NoSavedConnection));
     error
 }
 
@@ -247,5 +268,38 @@ fn through_saved_hop(machine: MachineIdentity, hop: &str, mut error: ErrorBody) 
         error.message.trim_end()
     );
     wire::detail(&mut error, "machine", json!(machine));
+    wire::detail(&mut error, "unreached", json!(Unreached::SavedHop));
     error
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Why a machine could not be reached travels as `unreached`, through a peer's projection and
+    /// back, beside the sentence a model reads.
+    #[test]
+    fn an_unreached_machine_says_why_in_a_field() {
+        let machine = |name: &str| MachineIdentity {
+            machine_id: format!("{name}-id"),
+            name: name.into(),
+        };
+        let unsaved = no_saved_connection(machine("laptop"));
+        let first_hop = wire::unavailable(machine("middle"), ExecutionOutcome::NotExecuted, "");
+        let through = through_saved_hop(machine("provider"), "middle-id", first_hop);
+        for (error, unreached) in [
+            (unsaved, Unreached::NoSavedConnection),
+            (through, Unreached::SavedHop),
+        ] {
+            let received = crate::api::received_error(error);
+            assert_eq!(received.data.unreached, Some(unreached));
+            let projected = crate::api::project_error(received);
+            assert_eq!(
+                projected.data.details.unwrap()["unreached"],
+                json!(unreached),
+                "{}",
+                projected.message
+            );
+        }
+    }
 }

@@ -11,7 +11,7 @@ use facade_scenarios::*;
 use super::{real, record, settings};
 
 const CLIS: [&str; 12] = [
-    "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli", "qoder",
+    "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder",
     "omp", "copilot",
 ];
 const UPDATER_KEYS: [&str; 6] = [
@@ -279,11 +279,15 @@ fn check_cli(
                 unattended.then_some(&json!(false))
             );
         }
-        "agent" => {
-            assert_eq!(has("--force"), yolo);
-            assert_eq!(option(args, "--sandbox"), yolo.then_some("disabled"));
+        "grok" => {
+            assert_eq!(has("--always-approve"), yolo);
+            let mode = (!yolo).then_some("default");
+            assert_eq!(option(args, "--permission-mode"), mode);
+            let allow = (!yolo).then_some("MCPTool(facade__*)");
+            assert_eq!(option(args, "--allow"), allow);
             assert_eq!(has("--trust"), startup);
-            assert_eq!(has("--disable-auto-update"), unattended);
+            // Grok Build's updater is turned off only for an unattended launch.
+            assert_eq!(has("--no-auto-update"), unattended);
         }
         "kiro-cli" => {
             assert_eq!(has("--trust-all-tools"), yolo);

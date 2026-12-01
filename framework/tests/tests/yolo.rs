@@ -110,7 +110,7 @@ fn a_settings_file_that_cannot_be_read_refuses_every_start() {
     let file = home.path.join("facade.json").display().to_string();
     settings(&home, "{\n  \"yolo\": \"false\",\n  \"colour\": 1\n}");
     let said = format!(
-        "{file}:2:3: yolo must be true or false; received string; {file}:3:3: \"colour\" is not a \
+        "{file}:2:3: yolo must be true or false; received \"false\"; {file}:3:3: \"colour\" is not a \
          Facade setting; the settings are yolo, names and clis"
     );
     let mut command = home.command(&test_binaries().facade);
@@ -226,6 +226,62 @@ fn a_child_joins_its_creator_s_tree_and_the_person_s_start_heads_its_own() {
     );
 }
 
+/// SEC-9: a child's YOLO is on only where both its machine's setting and the run that starts it
+/// have it on. An agent whose run has YOLO off starts its children with YOLO off even once the
+/// setting is on, and their launch notes say why; their tools then reach only their tree. A
+/// person's start takes the setting.
+#[test]
+fn a_run_with_yolo_off_starts_its_children_with_yolo_off() {
+    let home = TestHome::new("yolostrict");
+    settings(&home, r#"{"yolo": false}"#);
+    home.start_named_fake("ada", &[]);
+    let ada = record(&home, "ada");
+    assert_eq!(ada["yolo"], false, "{ada}");
+    let cwd = ada["cwd"].as_str().unwrap().to_string();
+    let ada_id = ada["reference"]["agent_id"].as_str().unwrap().to_string();
+    let mut ada_tools = McpTestClient::open(&home, &ada_id);
+    settings(&home, r#"{"yolo": true}"#);
+    let started = ada_tools.call(
+        "start_agent",
+        json!({ "name": "bea", "cli": "fake", "folder": cwd }),
+    );
+    assert_eq!(started["status"], "success", "{started}");
+    let bea = record(&home, "bea");
+    assert_eq!(
+        (&bea["yolo"], &bea["root"]),
+        (&json!(false), &ada["reference"]),
+        "the child of a run with YOLO off keeps it off: {bea}"
+    );
+    let bea_id = bea["reference"]["agent_id"].as_str().unwrap();
+    let run = facade_rules::run_folder(&home.path.join("framework/runs"), bea_id).unwrap();
+    let notes: Vec<String> = facade_scenarios::serde_json::from_slice(
+        &std::fs::read(run.join("launch-notes.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        notes.iter().any(|note| note
+            == "Kept YOLO off for this run, though this machine's setting is on, because the \
+                agent that started it has YOLO off."),
+        "{notes:?}"
+    );
+    let bea_init = McpTestClient::open(&home, bea_id).initialized();
+    let instructions = bea_init["result"]["instructions"].as_str().unwrap();
+    assert!(
+        instructions
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with("YOLO is off: you can reach only your start chain"),
+        "{instructions}"
+    );
+    home.start_named_fake("cy", &[]);
+    assert_eq!(
+        record(&home, "cy")["yolo"],
+        true,
+        "the person's start takes the setting"
+    );
+}
+
 /// An agent whose run has YOLO off finds, lists, reads, types into, stops and sends to only the
 /// agents of its creation tree: any other agent is refused as out of its reach, with nothing done,
 /// by its number and by its name alike, without its address. An agent whose run has YOLO on, and
@@ -308,8 +364,8 @@ fn an_agent_whose_run_has_yolo_off_reaches_only_its_creation_tree() {
     let eve = record(&home, "eve");
     assert_eq!(
         (&eve["yolo"], &eve["root"]),
-        (&json!(true), &root),
-        "its tree is ada's, its YOLO the file's"
+        (&json!(false), &root),
+        "its tree is ada's, and its YOLO stays off with ada's though the file's is on (SEC-9)"
     );
     assert_eq!(
         dan.call("read_screen", json!({ "agent": "a2" }))["status"],
@@ -595,7 +651,7 @@ fn a_resume_reads_yolo_from_the_settings_file_as_a_start_does() {
     let refused = resume().unwrap();
     assert!(
         !refused.status.success()
-            && stderr(&refused).contains(":1:2: yolo must be true or false; received number"),
+            && stderr(&refused).contains(":1:2: yolo must be true or false; received 0"),
         "{}",
         stderr(&refused)
     );

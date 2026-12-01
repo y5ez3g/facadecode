@@ -3,7 +3,7 @@
 	"displayName": "%displayName%",
 	"description": "%description%",
 	"version": "0.1.6",
-	"facadeFrameworkVersion": "0.0.1",
+	"facadeFrameworkVersion": "0.0.2",
 	"private": true,
 	"publisher": "facade",
 	"repository": {
@@ -375,8 +375,8 @@
 					"fontCharacter": "\\E007"
 				}
 			},
-			"facade-cli-agent": {
-				"description": "%config.cursor.title%",
+			"facade-cli-grok": {
+				"description": "%config.grok.title%",
 				"default": {
 					"fontPath": "./media/agent-icons.woff",
 					"fontCharacter": "\\E008"

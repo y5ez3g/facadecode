@@ -29,7 +29,7 @@ use tokio::time::Instant;
 use crate::agent::AgentHandle;
 use crate::api;
 use crate::messages::RESPONSE_GRACE;
-use crate::network_operations::{LIST_DEADLINE, machine_query_result, require_person};
+use crate::network_operations::{LIST_DEADLINE, Query, machine_query_result, require_person};
 use crate::operations::{RestartRequest, StartOrigin, StartRequest};
 use crate::records::{self, OperationTarget, Reach};
 use crate::service::{
@@ -178,11 +178,11 @@ impl Daemon {
         } else {
             self.machine_for(machine.as_deref())?
         };
-        // A person's resume list is a query, as in `facade status`: once a machine's route is open,
-        // it waits LIST_DEADLINE for that machine's sessions. A peer that went silent leaves its
-        // session open until the transport gives up, which can take minutes on the end that did
-        // not dial. Waking the machine is not bounded.
-        let wait = matches!(caller, Caller::Terminal { .. }).then_some(LIST_DEADLINE);
+        // Once a machine's route is open, a person's resume list waits LIST_DEADLINE for that
+        // machine's sessions, as a query does. A peer that went silent leaves its session open
+        // until the transport gives up, which can take minutes on the end that did not dial.
+        // Waking the machine is not bounded.
+        let wait = Query::Resume.wakes(caller).then_some(LIST_DEADLINE);
         if let Some(id) = selected.as_ref().filter(|id| *id != &self.machine_id) {
             self.ensure_machine_route(id, caller).await?;
             let (mut items, mut machines) = if named_records {
@@ -232,9 +232,7 @@ impl Daemon {
         }
 
         let rows = if reachable {
-            // A person's `facade resume` wakes each machine to find its saved sessions. An editor's
-            // list keeps to the machines that are awake.
-            let wake = matches!(caller, Caller::Terminal { .. });
+            let wake = Query::Resume.wakes(caller);
             self.probe_machine_queries(None, caller, wake, None).await?
         } else {
             self.public_machines()?
@@ -329,7 +327,11 @@ impl Daemon {
             )));
         }
         let mut items = Vec::new();
-        let mut used = BTreeSet::new();
+        let used: BTreeSet<_> = self
+            .held_sessions()
+            .into_iter()
+            .map(|(rule, session, _)| (rule, session))
+            .collect();
         // A caller with a deadline, such as another machine's resume list, gets the list by then
         // with the labels read so far, as `internal.agent_records` does with session names.
         let mut label_deadline = Instant::now() + LIST_DEADLINE;
@@ -344,7 +346,6 @@ impl Daemon {
             let Some(rule_name) = agent.rule() else {
                 continue;
             };
-            used.insert((rule_name.to_owned(), session.clone()));
             if info.process != ProcessState::Ended
                 || (!args.all
                     && folder.as_ref().is_some_and(|folder| {
@@ -397,7 +398,7 @@ impl Daemon {
             && include_sessions
         {
             let (environment, _) = self.resume_login(&login).await?;
-            let sessions = self.saved_candidates(folder, environment.clone(), None)?;
+            let sessions = self.saved_candidates(folder, environment.clone(), None, true)?;
             let mut listed = BTreeSet::new();
             for candidate @ (rule, item) in &sessions {
                 let key = (rule.clone(), item.session.clone());
@@ -683,31 +684,56 @@ impl Daemon {
             .as_ref()
             .map(|(cli, id)| (Some(cli.as_str()), id.clone()))
             .or_else(|| session_selector(input, &agent));
-        let (candidate, session_env) = if let Some((cli, id)) = &session_selector {
+        // A session an agent's record holds names that agent, as the resume list shows it.
+        let held = if exact_session.is_none() {
+            self.held_sessions()
+        } else {
+            Vec::new()
+        };
+        let agent = match (agent, &session_selector) {
+            (Err(error), Some((cli, id))) if error.data.reason == Reason::NotFound => {
+                let holders = held
+                    .iter()
+                    .filter(|(_, session, agent)| {
+                        matches_session(session, id)
+                            && cli.is_none_or(|cli| cli == agent.info().cli)
+                    })
+                    .map(|(.., agent)| self.lookup_candidate(agent))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if holders.is_empty() {
+                    Err(error)
+                } else {
+                    let reach = Reach::from(caller);
+                    let key = AgentKey::Name(input);
+                    records::lookup_matches(key, &reach, OperationTarget::Resume, holders.iter())
+                }
+            }
+            (agent, _) => agent,
+        };
+        let (candidate, session_env, from_login_shell) = if let Some((cli, id)) = &session_selector
+        {
             let folder = args.target.folder.clone().or_else(|| {
                 (!forwarded)
                     .then(|| facade_base::system::env_var(&args.env, "PWD").map(str::to_owned))
                     .flatten()
             });
-            let (env, folder) = self
-                .launch_context(
-                    folder,
-                    if forwarded {
-                        BTreeMap::new()
-                    } else {
-                        args.env.clone()
-                    },
-                )
-                .await?;
+            let (given, from_login_shell) = resume_environment(forwarded, &args.env);
+            let (env, folder) = self.launch_context(folder, given).await?;
             let path = Path::new(&folder);
             if !path.is_absolute() || !path.is_dir() {
                 return Err(ErrorBody::invalid_argument(format!(
                     "{folder} is not an available folder"
                 )));
             }
-            let candidates = self.saved_candidates(path, env.clone(), *cli)?;
-            let matches: Vec<_> =
-                matching_sessions(&candidates, id, exact_session.is_none()).collect();
+            // A session whose CLI cannot start here is still found, so the start says why.
+            let candidates = self.saved_candidates(path, env.clone(), *cli, false)?;
+            let matches: Vec<_> = matching_sessions(&candidates, id, exact_session.is_none())
+                .filter(|(rule, item)| {
+                    !held.iter().any(|(held_rule, session, _)| {
+                        held_rule == rule && *session == item.session
+                    })
+                })
+                .collect();
             if matches.len() > 1 {
                 let mut error = ErrorBody::new(
                     Reason::AmbiguousReference,
@@ -719,9 +745,13 @@ impl Daemon {
                 }
                 return Err(error);
             }
-            (matches.first().map(|(_, item)| item.clone()), env)
+            (
+                matches.first().map(|(_, item)| item.clone()),
+                env,
+                from_login_shell,
+            )
         } else {
-            (None, BTreeMap::new())
+            (None, BTreeMap::new(), false)
         };
         let agent = match (agent, candidate) {
             (Ok(agent), Some(session)) => {
@@ -755,6 +785,7 @@ impl Daemon {
                             name: None,
                             prompt: None,
                             env: session_env,
+                            from_login_shell,
                             cols: args.cols,
                             rows: args.rows,
                             colors: args
@@ -802,17 +833,14 @@ impl Daemon {
         }
 
         let handle = self.local_target(caller, &agent, OperationTarget::Resume)?;
-        let (env, _) = self
-            .launch_context(
-                Some(handle.info().cwd),
-                if forwarded { BTreeMap::new() } else { args.env },
-            )
-            .await?;
+        let (given, from_login_shell) = resume_environment(forwarded, &args.env);
+        let (env, _) = self.launch_context(Some(handle.info().cwd), given).await?;
         let resumed = self
             .resume(
                 &handle,
                 RestartRequest {
                     env,
+                    from_login_shell,
                     unattended: args.unattended,
                     cols: args.cols,
                     rows: args.rows,
@@ -862,7 +890,10 @@ impl Daemon {
                 machine_id: id.into(),
             }),
             key => {
-                let records = self.query_agents(caller, Some(id), false).await?.agents;
+                let records = self
+                    .query_agents(caller, Some(id), false, true)
+                    .await?
+                    .agents;
                 records::lookup(key, &Reach::from(caller), OperationTarget::Resume, &records)
             }
         };
@@ -962,7 +993,7 @@ impl Daemon {
         colors: Option<&LaunchColors>,
         unattended: bool,
     ) -> Result<wire::ResumeResult, ErrorBody> {
-        self.ensure_machine_route(id, caller).await?;
+        self.ensure_route_to_run(id, caller).await?;
         let expected_agent = match &target {
             wire::ResumeTarget::Agent { reference } => Some(reference.agent_id.clone()),
             _ => None,
@@ -1010,11 +1041,23 @@ impl Daemon {
         Ok(())
     }
 
+    /// The sessions that agents' records hold, by rule and session ID, with their agents. Resume
+    /// lists and resumes such a session as its agent, never as a saved session.
+    fn held_sessions(&self) -> Vec<(String, String, AgentHandle)> {
+        self.agents()
+            .into_iter()
+            .filter_map(|agent| Some((agent.rule()?.to_owned(), agent.info().session?, agent)))
+            .collect()
+    }
+
+    /// The saved sessions in `folder` of the configured CLIs, or of `cli` alone. With
+    /// `runnable_only`, as for a listing, only those whose program starts there with `env`.
     fn saved_candidates(
         &self,
         folder: &Path,
         env: BTreeMap<String, String>,
         cli: Option<&str>,
+        runnable_only: bool,
     ) -> Result<Vec<(String, ResumeCandidate)>, ErrorBody> {
         let settings = command_line::read_settings()?;
         let entries = entries::read(&settings);
@@ -1030,7 +1073,7 @@ impl Daemon {
                 let effective = entry.environment(&env);
                 if !entry.enabled
                     || !entry.problems_with(&env).is_empty()
-                    || entry.resolve_program(folder, &effective).is_err()
+                    || (runnable_only && entry.resolve_program(folder, &effective).is_err())
                 {
                     continue;
                 }
@@ -1060,6 +1103,22 @@ impl Daemon {
             Ok(items)
         })
     }
+}
+
+/// The environment a saved session resumes with, for `launch_context`, and whether that takes this
+/// machine's login environment instead: a resume from another machine brings none of its own, so
+/// a program missing from the login shell's PATH gets the same advice as a start there.
+fn resume_environment(
+    forwarded: bool,
+    env: &BTreeMap<String, String>,
+) -> (BTreeMap<String, String>, bool) {
+    let given = if forwarded {
+        BTreeMap::new()
+    } else {
+        env.clone()
+    };
+    let from_login_shell = given.is_empty();
+    (given, from_login_shell)
 }
 
 fn session_selector<'a>(
@@ -1132,5 +1191,23 @@ fn session_match(candidate: &ResumeCandidate) -> SessionMatch {
         id: candidate.session.clone(),
         cli: candidate.cli.clone(),
         title: candidate.title.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A resume from another machine, or one that brings no environment, takes this machine's
+    /// login environment and says so, as a start does; one with its own environment keeps it.
+    #[test]
+    fn a_resume_without_an_environment_of_its_own_reads_the_login_shell() {
+        let env = BTreeMap::from([("PATH".to_string(), "/opt/bin".to_string())]);
+        assert_eq!(resume_environment(true, &env), (BTreeMap::new(), true));
+        assert_eq!(
+            resume_environment(false, &BTreeMap::new()),
+            (BTreeMap::new(), true)
+        );
+        assert_eq!(resume_environment(false, &env), (env.clone(), false));
     }
 }

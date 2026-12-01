@@ -8,8 +8,8 @@ use facade_base::api_v1::{ErrorBody, ErrorData};
 use serde_json::{Value, json};
 
 use crate::errors::{
-    AgentCommand, Problem, about_connection, agent_failed, cli_list_failed, exit_code, send_failed,
-    start_failed, stop_diagnostic, stop_failed, words,
+    AgentCommand, Problem, about_connection, agent_failed, cli_list_failed, exit_code,
+    query_failed, send_failed, start_failed, stop_diagnostic, stop_failed, words,
 };
 
 fn given(text: &str) -> String {
@@ -176,6 +176,25 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
         "error: No active agent or guest matches \"us-pi\".\nssh-us could not be searched: \
          Could not reach laptop: it is not connected."
     );
+    // A machine running a newer build is named with why, and to upgrade this one, as in list.
+    for command in [AgentCommand::Send, AgentCommand::Attach] {
+        let newer = refusal(
+            "not_found",
+            "no agent \"mix-eu\" was found. ssh-eu could not be searched",
+            json!({ "machines": [{
+                "machine_id": "eu-id", "short_id": "eu", "name": "ssh-eu", "selector": "ssh-eu",
+                "state": "unreachable", "status": "unavailable",
+                "error": "Facade Framework on sshlab@eu is newer than local build 0.0.2. Upgrade \
+                          local Facade Framework and retry.",
+            }] }),
+        );
+        assert_eq!(
+            words(&agent_failed(command, "mix-eu", newer.into())),
+            "error: No active agent or guest matches \"mix-eu\".\nssh-eu could not be searched: \
+             Facade Framework on sshlab@eu is newer than local build 0.0.2. Upgrade local Facade \
+             Framework and retry."
+        );
+    }
     let missing = agent_failed(
         AgentCommand::Stop,
         "nobody",
@@ -193,7 +212,8 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
         Some(&agent_label("a5", "laptop", "Cursor", "online", false)),
         refusal("unsupported", "a5@laptop is a guest", Value::Null),
     );
-    let guest_line = "error: Cursor (a5@laptop) is a guest and cannot be stopped by Facade.";
+    let guest_line =
+        "error: Cursor (a5@laptop) is a guest and cannot be stopped by Facade Framework.";
     assert_eq!(
         stop_diagnostic(&guest, false),
         (
@@ -254,7 +274,7 @@ fn a_send_to_an_ended_agent_names_the_agent_the_service_gives() {
         "a2@gpu has ended",
         json!({ "agents": [agent_label("a2", "gpu", "Bob", "ended", true)] }),
     );
-    let error = send_failed(SendWait::Delivery, "bob", 30, |_| None, ended.into());
+    let error = send_failed(SendWait::Delivery, "bob", 30, ended.into());
     assert_eq!(
         words(&error),
         "error: Bob (a2@gpu) has stopped and cannot receive messages.\n\
@@ -266,31 +286,31 @@ fn a_send_to_an_ended_agent_names_the_agent_the_service_gives() {
 #[test]
 fn a_reply_timeout_names_the_message_by_its_machine() {
     let machine = "2fd90b5c-4dde-4f33-bb78-3a42d5bf679e";
+    let message_ref = json!({ "machine_id": machine, "message_id": "m51" });
     let timeout = || -> anyhow::Error {
         refusal(
             "reply_timeout",
             "No reply before the deadline. The message was delivered.",
-            json!({ "message_ref": { "machine_id": machine, "message_id": "m51" } }),
+            json!({ "message_ref": message_ref }),
         )
         .into()
     };
-    let named = send_failed(
-        SendWait::Result,
-        "a1@ssh-eu",
-        8,
-        |id| (id == machine).then(|| "ssh-eu".to_owned()),
-        timeout(),
+    let addressed = refusal(
+        "reply_timeout",
+        "No reply to m51@ssh-eu before the deadline. The message was delivered.",
+        json!({ "message_ref": message_ref, "message_address": "m51@ssh-eu" }),
     );
+    let named = send_failed(SendWait::Result, "worker", 8, addressed.into());
     assert_eq!(
         words(&named),
         "error: No reply to m51@ssh-eu within 8 seconds. The message was delivered."
     );
-    let written = send_failed(SendWait::Result, "a1@ssh-eu", 8, |_| None, timeout());
+    let written = send_failed(SendWait::Result, "a1@ssh-eu", 8, timeout());
     assert_eq!(
         words(&written),
         "error: No reply to m51@ssh-eu within 8 seconds. The message was delivered."
     );
-    let unknown = send_failed(SendWait::Result, "worker", 8, |_| None, timeout());
+    let unknown = send_failed(SendWait::Result, "worker", 8, timeout());
     assert_eq!(
         words(&unknown),
         format!("error: No reply to m51@{machine} within 8 seconds. The message was delivered.")
@@ -386,34 +406,125 @@ fn a_name_search_some_machines_did_not_answer_names_them_for_stop() {
     );
 }
 
-/// A machine whose daemon read PATH from the login shell says which file to change, after the
-/// program it could not find; an earlier daemon's words stay as they were.
+/// A start's missing program comes from `program_not_on_path`, not from the words around it; where
+/// the machine read PATH from the login shell, the file to change follows it.
 #[test]
 fn a_start_s_missing_program_keeps_the_login_shell_s_advice() {
     let hint = "Facade reads PATH from zsh as a login shell without a terminal, which reads \
                 ~/.zprofile but not ~/.zshrc. Add the CLI's folder to PATH in ~/.zprofile.";
-    let start = |message: &str| {
+    let start = |message: &str, missing: Value| {
         words(&start_failed(
             "claude",
             Some("ssh-eu"),
             None,
-            refused("not_found", message),
+            refusal(
+                "not_found",
+                message,
+                json!({ "program_not_on_path": missing }),
+            )
+            .into(),
         ))
     };
     assert_eq!(
-        start(&format!(
-            "claude was not found on the login shell's PATH in /home/me, and clis.claude does \
-             not name its location. {hint}\nAvailable CLIs: codex."
-        )),
+        start(
+            &format!(
+                "claude was not found on the login shell's PATH in /home/me, and clis.claude does \
+                 not name its location. {hint}\nAvailable CLIs: codex."
+            ),
+            json!({ "program": "claude", "login_shell": hint }),
+        ),
         format!(
             "error: Could not start \"claude\" on ssh-eu. claude was not found on PATH. {hint}"
         )
     );
     assert_eq!(
         start(
-            "claude was not found on the PATH of a terminal in /home/me, and clis.claude does \
-             not name its location\nAvailable CLIs: codex."
+            "~/.facade/facade.json:3:20: clis.claude.program is \"my claude\", which was not \
+             found on the PATH of a terminal in /home/me\nAvailable CLIs: codex.",
+            json!({ "program": "my claude" }),
         ),
-        "error: Could not start \"claude\" on ssh-eu. claude was not found on PATH."
+        "error: Could not start \"claude\" on ssh-eu. my claude was not found on PATH."
     );
+}
+
+/// The advice for a machine that could not be reached follows `unreached`, not the words of the
+/// message: where no connection is saved, what to run on either machine; through another machine,
+/// the usual check; otherwise the connection's failure with the machine's name.
+#[test]
+fn an_unreached_machine_gets_the_advice_its_reason_calls_for() {
+    let failed = |message: &str, unreached: Value| {
+        let mut details = json!({
+            "execution": "not_executed",
+            "machine": { "machine_id": "laptop-id", "name": "laptop" },
+        });
+        if !unreached.is_null() {
+            details["unreached"] = unreached;
+        }
+        words(&query_failed(
+            "list",
+            Some("laptop"),
+            refusal("unavailable", message, details).into(),
+        ))
+    };
+    let unsaved = "Could not reach laptop: it is not connected, and this machine has no saved \
+                   connection to it. The request did not run.";
+    assert_eq!(
+        failed(unsaved, json!("no_saved_connection")),
+        format!(
+            "error: {unsaved}\nOn laptop, run 'facade machine connect' to this machine, or save \
+             a connection to laptop here with 'facade machine add'."
+        )
+    );
+    let through = "Could not reach laptop through middle: ssh: connect to host middle: Connection \
+                   refused";
+    assert_eq!(
+        failed(through, json!("saved_hop")),
+        format!("error: {through}\nRun 'facade machine list' to check machine status.")
+    );
+    assert_eq!(
+        failed(unsaved, Value::Null),
+        format!(
+            "error: Could not connect to machine \"laptop\": {unsaved}\nRun 'facade machine \
+             list' to check machine status."
+        )
+    );
+}
+
+/// A machine that could not be searched reads the same to a person as to a model, including where
+/// its query gave no reason.
+#[test]
+fn an_unsearched_machine_reads_as_the_daemon_says_it() {
+    let missing = refusal(
+        "not_found",
+        "no agent \"Later\" was found. ssh-us could not be searched: it could not be reached",
+        json!({ "machines": [{
+            "machine_id": "us-id", "short_id": "us", "name": "ssh-us", "selector": "ssh-us",
+            "state": "connecting", "status": "error",
+        }] }),
+    );
+    assert_eq!(
+        words(&agent_failed(AgentCommand::Screen, "Later", missing.into())),
+        "error: No agent or guest matches \"Later\".\nssh-us could not be searched: it could not \
+         be reached."
+    );
+}
+
+/// A query that found no Facade Framework on the machine it names shows the service's words alone:
+/// they say that nothing was installed and what installs it.
+#[test]
+fn a_query_without_an_installation_says_what_installs_it() {
+    let missing = "Facade Framework is not installed on sshlab@staging, and nothing was installed. \
+                   Starting an agent there over a direct connection installs it, as does adding \
+                   the machine directly with 'facade machine add'.";
+    for command in ["list", "resume"] {
+        let refused = refusal(
+            "not_found",
+            missing,
+            json!({ "unreached": "not_installed" }),
+        );
+        assert_eq!(
+            words(&query_failed(command, Some("staging"), refused.into())),
+            format!("error: {missing}")
+        );
+    }
 }

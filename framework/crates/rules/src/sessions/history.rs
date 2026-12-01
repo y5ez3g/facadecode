@@ -3,8 +3,8 @@
 mod claude;
 mod codex;
 mod copilot;
-mod cursor;
 mod devin;
+mod grok;
 mod indexes;
 mod kiro;
 mod muse;
@@ -29,9 +29,8 @@ use facade_base::system::{env_var, home_folder_in};
 
 use super::{parse_session_id, reported_path};
 use crate::Rule;
+use crate::config_dirs::copilot_config_dir;
 
-pub(crate) use copilot::config_dir as copilot_config_dir;
-pub(crate) use qoder::config_dir as qoder_config_dir;
 /// A resumable session that its CLI has saved in the selected folder's history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedSession {
@@ -122,7 +121,7 @@ pub(crate) fn kiro_profile(
     id: &str,
 ) -> Option<String> {
     let home = home_folder_in(environment).map(|home| folder.join(home));
-    let root = super::kiro_config_root(home.as_deref(), environment)?;
+    let root = crate::config_dirs::kiro_config_root(home.as_deref(), environment)?;
     kiro::profile(&root, &Folder::new(folder, Some(id)))
         .ok()
         .flatten()
@@ -187,17 +186,13 @@ fn read_sessions(
         }
         "pi" => return pi::list(rule, scope, home, environment, args),
         "devin" => return devin::list(scope, environment),
-        "copilot" => copilot::config_dir(rule, folder, environment, args)
+        "copilot" => copilot_config_dir(rule, folder, environment, args)
             .map(|root| copilot::list(&root, scope)),
-        "agent" => {
-            cursor::config_root(folder, home, environment).map(|root| cursor::list(&root, scope))
-        }
-        "kiro-cli" => {
-            super::kiro_config_root(home, environment).map(|root| kiro::list(&root, scope))
-        }
-        "qoder" => {
-            qoder::config_dir(rule, folder, environment, args).map(|root| qoder::list(&root, scope))
-        }
+        "grok" => grok::home_root(folder, home, environment).map(|root| grok::list(&root, scope)),
+        "kiro-cli" => crate::config_dirs::kiro_config_root(home, environment)
+            .map(|root| kiro::list(&root, scope)),
+        "qoder" => crate::config_dirs::qoder_config_dir(rule, folder, environment, args)
+            .map(|root| qoder::list(&root, scope)),
         "omp" => return omp::list(rule, scope, home, environment, args),
         _ => None,
     }

@@ -8,7 +8,7 @@ Usage: facade start [OPTIONS] <CLI> [CLI_ARGS]...
 
 Examples
   facade start codex
-  facade start agent
+  facade start grok
   facade start kiro-cli
   facade start -d -n Nova codex --model gpt-6.2-sol
   facade start --machine devbox --workdir /work/app -d codex

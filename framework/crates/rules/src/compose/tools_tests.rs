@@ -6,7 +6,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::formats::{encoded_powershell, encoded_powershell_words, shell_words};
+use crate::formats::{encoded_powershell, encoded_powershell_words, launcher_text, shell_words};
 use facade_base::system::{SYSTEM, System};
 
 /// Antigravity's title command for the runs of these tests, which reports their session.
@@ -553,6 +553,7 @@ fn what_a_launch_added_to_the_environment_comes_out_again() {
         ("pi", vec![("PATH", "/bin")], false),
         ("muse", vec![("PATH", "/bin")], false),
         ("agy", vec![("PATH", "/bin")], true),
+        ("devin", vec![("PATH", "/bin")], true),
         ("fake", vec![("PATH", "/bin")], true),
     ] {
         let mut set: BTreeMap<String, String> = person
@@ -570,6 +571,23 @@ fn what_a_launch_added_to_the_environment_comes_out_again() {
         );
         rule.remove_wiring_environment(&mut started);
         assert_eq!(started, set, "{cli}");
+    }
+}
+
+/// A child launch from a run's environment does not carry the run's credential, which an
+/// Antigravity run, a Devin run and a Grok Build run hold in FACADE_RUN_TOKEN for a server entry that is
+/// not for the run alone.
+#[test]
+fn a_child_launch_does_not_carry_the_run_s_token() {
+    for cli in ["agy", "devin", "grok"] {
+        let mut env: BTreeMap<String, String> = run_variables().into_iter().collect();
+        let kept = env.clone();
+        env.insert("FACADE_RUN_TOKEN".into(), RUN_TOKEN.into());
+        find(cli)
+            .unwrap()
+            .unwrap()
+            .remove_wiring_environment(&mut env);
+        assert_eq!(env, kept, "{cli}");
     }
 }
 
@@ -776,7 +794,7 @@ fn muse_uses_a_temporary_effort_for_the_requested_or_saved_model() {
             .iter()
             .any(|word| word.starts_with("--model"))
     );
-    assert!(default.env.is_empty() && default.config_links.is_empty());
+    assert!(default.env.is_empty());
     assert_eq!(std::fs::read_to_string(&prefs).unwrap(), saved);
 
     let legacy = launch(
@@ -984,7 +1002,7 @@ fn muse_code_gives_the_run_its_own_server_when_user_settings_point_elsewhere() {
         note.contains("another Facade installation") && note.contains("settings.json")
     }));
     assert!(!run.launch_notes.join("\n").contains(RUN_TOKEN));
-    assert!(run.env.is_empty() && run.config_links.is_empty());
+    assert!(run.env.is_empty());
     assert_eq!(std::fs::read_to_string(settings).unwrap(), original);
     let occupied = launch(
         "muse",
@@ -1266,6 +1284,79 @@ fn a_facade_server_of_the_person_s_own_withholds_tools_only_where_it_conflicts()
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// What Codex's `facade` server is, as its layers stack: the run's tools, else why not.
+fn codex_tools(cwd: &Path, given: &[&str], home: &Path) -> Tools {
+    launch_in(cwd, "codex", given, &[("HOME", home.to_str().unwrap())]).tools
+}
+
+/// Codex stacks the selected profile's file over its configuration. A profile whose `facade`
+/// server runs another program leaves the run without Facade Framework's tools and names the
+/// profile; without that profile the run is given them.
+#[test]
+fn codex_withholds_the_tools_beside_a_facade_server_of_the_selected_profile() {
+    let root = scratch("codexprofile");
+    let (home, cwd) = (root.join("home"), root.join("project"));
+    std::fs::create_dir_all(&cwd).unwrap();
+    write(
+        home.join(".codex/config.toml"),
+        "[mcp_servers.facade]\ncommand = \"/usr/local/bin/facade-mcp\"\n",
+    );
+    let profile = home.join(".codex").join("work.config.toml");
+    write(
+        profile.clone(),
+        "[mcp_servers.facade]\ncommand = \"mine\"\n",
+    );
+    let refusal = format!(
+        "{} names a facade server that is not Facade's; Facade leaves it as it is, and the run \
+         has no Facade tools",
+        profile.display()
+    );
+    for given in [&["--profile", "work"][..], &["-p", "work"]] {
+        assert_eq!(
+            codex_tools(&cwd, given, &home),
+            Tools::NotGiven(refusal.clone()),
+            "{given:?}"
+        );
+    }
+    assert_eq!(codex_tools(&cwd, &[], &home), Tools::Injected);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Codex reads a trusted project's `.codex/config.toml` files, from the Git checkout's root down
+/// to the folder it starts in, over its own configuration. A `facade` server there that runs
+/// another program leaves the run without the tools and names the file; an untrusted project's
+/// files are not read.
+#[test]
+fn codex_withholds_the_tools_beside_a_facade_server_of_a_trusted_project() {
+    let root = scratch("codextrusted");
+    let (home, repository) = (root.join("home"), root.join("repository"));
+    let cwd = repository.join("app");
+    std::fs::create_dir_all(&cwd).unwrap();
+    write(repository.join(".git/HEAD"), "ref: refs/heads/main\n");
+    let project = repository.join(".codex").join("config.toml");
+    write(
+        project.clone(),
+        "[mcp_servers.facade]\ncommand = \"mine\"\n",
+    );
+    let trust = |level: &str| {
+        let key = json!(repository.to_string_lossy());
+        let text = format!("[projects.{key}]\ntrust_level = \"{level}\"\n");
+        write(home.join(".codex/config.toml"), &text);
+    };
+    trust("trusted");
+    assert_eq!(
+        codex_tools(&cwd, &[], &home),
+        Tools::NotGiven(format!(
+            "{} names a facade server that is not Facade's; Facade leaves it as it is, and the \
+             run has no Facade tools",
+            project.display()
+        ))
+    );
+    trust("untrusted");
+    assert_eq!(codex_tools(&cwd, &[], &home), Tools::Injected);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 /// The guest extension `facade integration add pi` writes, as it writes it, registers Facade Framework's
 /// server only where Facade Framework did not start Pi: a run beside it is given the tools.
 #[test]
@@ -1339,7 +1430,7 @@ fn antigravity_gets_the_plugin_and_its_tools_allowed_beside_the_person_s_own_rul
     assert_eq!(relay["env"], json!({}));
     assert!(
         agy.plugin.iter().all(|(_, text)| !text.contains(RUN_TOKEN)),
-        "the shared plugin contains no run credential"
+        "the plugin contains no run credential"
     );
     let command = by_system(
         "'/opt/facade' hook instructions agy",
@@ -1714,7 +1805,7 @@ fn devin_prefers_the_run_relay_to_a_command_only_cursor_entry() {
             ("APPDATA", user_config.to_str().unwrap()),
         ],
     );
-    let setting = "devin-config/devin/config.json";
+    let setting = "devin-settings.json";
     let content = |name| {
         let (_, text) = launch.files.iter().find(|(file, _)| file == name).unwrap();
         serde_json::from_str::<Value>(text).unwrap()
@@ -1725,13 +1816,19 @@ fn devin_prefers_the_run_relay_to_a_command_only_cursor_entry() {
         json!({"claude": false, "cursor": false})
     );
     assert_eq!(content(setting)["theme_mode"], "dark");
-    let mcp = content("devin-config/devin/mcp_config.json");
-    assert_eq!(
-        mcp["mcpServers"]["facade"],
-        json!({
-            "command": "/opt/facade-mcp", "args": [RUN_CREDENTIAL_ARG, RUN_TOKEN],
-            "env": {"FACADE_HOME": "/home/.facade"},
-        })
+    // The run's server is the entry the Devin runs in the folder share, holding no identity.
+    let entry = launch.project_entry.as_ref().unwrap();
+    assert_eq!(entry.file, Path::new(".devin/mcp_config.local.json"));
+    let added = entry.add(Path::new("f"), None).unwrap().unwrap();
+    let server: Value = serde_json::from_str(&added).unwrap();
+    // On Windows the launcher is encoded PowerShell, which names the program once decoded.
+    let launcher = launcher_text(&server["mcpServers"]["facade"]);
+    assert!(launcher.contains("/opt/facade-mcp"), "{launcher}");
+    assert!(!added.contains(RUN_TOKEN) && !launcher.contains(RUN_TOKEN));
+    assert!(
+        launch
+            .env
+            .contains(&("FACADE_RUN_TOKEN".into(), RUN_TOKEN.into()))
     );
     assert_eq!(launch.tools, Tools::Injected);
     assert_eq!(launch.tools_config, None);
@@ -1792,7 +1889,7 @@ fn devin_skips_a_conflicting_import_with_other_servers_and_reports_the_source() 
         let (_, settings) = result
             .files
             .iter()
-            .find(|(path, _)| path == "devin-config/devin/config.json")
+            .find(|(path, _)| path == "devin-settings.json")
             .unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(settings).unwrap()["read_config_from"],
@@ -2035,12 +2132,6 @@ fn qoder_keeps_the_project_mcp_path_for_an_unverified_connection() {
 #[test]
 fn every_builtin_describes_the_launch_it_composes() {
     let cases = [
-        (
-            "agent",
-            "--plugin-dir",
-            "sessionStart",
-            "cursor-plugin/.mcp.json",
-        ),
         ("agy", "--settings", "title command", "settings.json"),
         ("claude", "--mcp-config", "SessionStart", "mcp.json"),
         ("codex", "--no-daemon", "SessionStart", ""),
@@ -2050,12 +2141,8 @@ fn every_builtin_describes_the_launch_it_composes() {
             "SessionStart",
             "copilot-mcp.json",
         ),
-        (
-            "devin",
-            "--config",
-            "SessionStart",
-            "devin-config/devin/mcp_config.json",
-        ),
+        ("devin", "--config", "SessionStart", "devin-settings.json"),
+        ("grok", "--rules", "an ID Facade picked", ""),
         ("kiro-cli", "--agent", "SessionStart", ""),
         ("muse", "-c", "PermissionRequest", INSTRUCTIONS_FILE),
         ("omp", "--config", "session_switch", "omp-settings.yaml"),
@@ -2305,4 +2392,61 @@ fn oh_my_pi_names_the_codex_facade_entry_it_reads_in_the_home_folder() {
         );
     }
     assert_eq!(crate::project_guest_reply("codex", &home, &run_home), None);
+}
+
+#[test]
+fn oh_my_pi_does_not_start_the_codex_facade_entry_it_imports_in_the_home_folder() {
+    let home = scratch("omp-codex-disabled");
+    let overlay = |launch: &CommandLine| -> Value {
+        let (_, text) = launch
+            .files
+            .iter()
+            .find(|(name, _)| name == "omp-settings.yaml")
+            .unwrap();
+        serde_json::from_str(text).unwrap()
+    };
+    let note = "Set disabledExtensions to mcp:facade";
+    let codex = home.join(".codex/config.toml");
+    let other = "[mcp_servers.node_repl]\ncommand = \"node_repl\"\n";
+    let relay = home
+        .join(".facade/core/bin/facade-mcp")
+        .display()
+        .to_string();
+    // A facade server that is not Facade's relay, or one turned off, starts no Guest: the
+    // person's disabledExtensions stay theirs.
+    let not_a_relay = [
+        format!("{other}\n[mcp_servers.facade]\ncommand = \"their-server\"\n"),
+        format!("{other}\n[mcp_servers.facade]\ncommand = '{relay}'\nenabled = false\n"),
+    ];
+    for contents in [None, Some(other.to_string())]
+        .into_iter()
+        .chain(not_a_relay.map(Some))
+    {
+        if let Some(contents) = &contents {
+            write(codex.clone(), contents);
+        }
+        let launch = launch_in(&home, "omp", &[], &[]);
+        assert_eq!(
+            overlay(&launch).get("disabledExtensions"),
+            None,
+            "{contents:?}"
+        );
+        assert!(!launch.launch_notes.join("\n").contains(note));
+    }
+
+    let facade = format!(
+        "{other}\n[mcp_servers.facade]\ncommand = '{}'\n",
+        home.join(".facade/core/bin/facade-mcp").display()
+    );
+    write(codex, &facade);
+    let launch = launch_in(&home, "omp", &[], &[]);
+    let settings = overlay(&launch);
+    assert_eq!(settings["disabledExtensions"], json!(["mcp:facade"]));
+    assert!(settings["tools"]["approval"].is_object());
+    let notes = launch.launch_notes.join("\n");
+    assert!(notes.contains(note), "{notes}");
+    assert!(
+        notes.contains("This run's list replaces a disabledExtensions list in your OMP settings."),
+        "{notes}"
+    );
 }

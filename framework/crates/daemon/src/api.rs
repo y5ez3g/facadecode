@@ -58,7 +58,14 @@ pub(crate) fn project_error(error: ErrorBody) -> api_v1::ErrorBody {
     let reason = reason.as_str().unwrap_or("internal");
     let allowed: &[&str] = match reason {
         "invalid_argument" => &["available_clis"],
-        "not_found" => &["record_removal", "agents"],
+        // A lookup by name or number alone names the machines it could not search.
+        "not_found" => &[
+            "record_removal",
+            "agents",
+            "machines",
+            "program_not_on_path",
+            "unreached",
+        ],
         "session_not_found" => &["sessions"],
         "ambiguous_reference" => &["candidates", "agents", "machines", "sessions"],
         "ended" | "unsupported" => &["agents"],
@@ -71,6 +78,7 @@ pub(crate) fn project_error(error: ErrorBody) -> api_v1::ErrorBody {
             "matches",
             "machines",
             "message_ref",
+            "unreached",
             "windows",
             "window_delivery",
         ],
@@ -90,6 +98,7 @@ pub(crate) fn project_error(error: ErrorBody) -> api_v1::ErrorBody {
     fields.retain(|key, _| {
         allowed.contains(&key.as_str())
             || key == "message_ref"
+            || key == "message_address"
             || (key == "delivered_via" && confirmed_delivery)
     });
     // These reasons may report one already-authorized target. A reach refusal has no label.
@@ -226,6 +235,7 @@ pub(crate) fn start_args(
         name: args.name,
         prompt: args.prompt,
         env: args.env.unwrap_or_default(),
+        from_login_shell: false,
         cols: args.size.cols,
         rows: args.size.rows,
         colors,

@@ -9,14 +9,16 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::Rule;
+use crate::config_dirs::kiro_config_root;
 use crate::formats::{encoded_powershell, parse_jsonc, powershell_word, shell_word};
-use crate::sessions::{kiro_config_root, kiro_profile};
 
 use super::servers::{Entry, claude_entry};
 use super::{Server, SessionReport, Wiring};
 
 /// The native profile governs the conversation. Preserve a profile selected by the person
-/// or recorded by Kiro rather than replacing it just to insert the relay.
+/// or recorded by Kiro rather than replacing it just to insert the relay. A resume has the
+/// profile Kiro saved with the session, which `saved` reads from its history, only where the
+/// person chose none.
 pub(super) fn selected_profile(
     rule: &Rule,
     words: &[String],
@@ -24,6 +26,7 @@ pub(super) fn selected_profile(
     cwd: &Path,
     environment: &BTreeMap<String, String>,
     resume: Option<&str>,
+    saved: &dyn Fn() -> Option<String>,
 ) -> Result<String, String> {
     if rule.arguments.holds(
         words,
@@ -32,8 +35,8 @@ pub(super) fn selected_profile(
     ) {
         return Err("Kiro is using the agent or mode selected in its launch options".into());
     }
-    if let Some(id) = resume {
-        return kiro_profile(cwd, environment, id)
+    if resume.is_some() {
+        return saved()
             .filter(|name| managed_profile(name))
             .ok_or_else(|| "Kiro resumes with its saved agent profile".into());
     }
@@ -180,5 +183,50 @@ fn launcher(folder: &Path, relay: &Entry) -> (String, Vec<String>, (String, Stri
                 (file.into(), format!("& {words}\nexit $LASTEXITCODE\n")),
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A resume reads the profile Kiro saved with the session only where the person chose none:
+    /// an agent, profile or mode the person chose goes without reading Kiro's history.
+    #[test]
+    fn a_resume_reads_the_saved_profile_only_without_the_person_s_choice() {
+        let rule = crate::find("kiro-cli").unwrap().unwrap();
+        let (folder, cwd) = (Path::new("/runs/a3/1f"), Path::new("/nowhere/project"));
+        let saved = format!("facade-{}", "0123456789abcdef");
+        let read = std::cell::Cell::new(0);
+        let history = || {
+            read.set(read.get() + 1);
+            Some(saved.clone())
+        };
+        for choice in ["--agent", "--profile", "--mode"] {
+            let words = [choice.to_string(), "mine".into()];
+            let why = selected_profile(
+                rule,
+                &words,
+                folder,
+                cwd,
+                &BTreeMap::new(),
+                Some("session"),
+                &history,
+            )
+            .unwrap_err();
+            assert!(why.contains("selected in its launch options"), "{why}");
+        }
+        assert_eq!(read.get(), 0, "an explicit choice reads no history");
+        let profile = selected_profile(
+            rule,
+            &[],
+            folder,
+            cwd,
+            &BTreeMap::new(),
+            Some("session"),
+            &history,
+        );
+        assert_eq!(profile, Ok(saved.clone()));
+        assert_eq!(read.get(), 1);
     }
 }

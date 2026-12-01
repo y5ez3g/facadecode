@@ -1,6 +1,6 @@
 {
 	"$schema": "http://json-schema.org/draft-07/schema#",
-	"$comment": "Facade Framework's settings file, facade.json in the Facade home: by default ~/.facade/facade.json (docs/extension/features/CONFIGURATION.md).",
+	"$comment": "Facade Framework's settings file, facade.json in the Facade home: by default ~/.facade/facade.json (docs/extension/features/configuration.md).",
 	"title": "Facade Framework settings",
 	"type": "object",
 	"allowComments": true,
@@ -24,7 +24,7 @@
 		"clis": {
 			"type": "object",
 			"default": {},
-			"markdownDescription": "The CLIs New Agent offers, by name. A built-in's name (`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `agent`, `kiro-cli`, `qoder`, `omp`, `copilot`) changes that built-in; any other name adds a CLI, which needs a `type`. Each entry stands alone.",
+			"markdownDescription": "The CLIs New Agent offers, by name. A built-in's name (`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`, `copilot`) changes that built-in; any other name adds a CLI, which needs a `type`. Each entry stands alone.",
 			"properties": {
 				"claude": { "$ref": "#/definitions/claude", "markdownDescription": "Claude Code." },
 				"codex": { "$ref": "#/definitions/codex", "markdownDescription": "Codex." },
@@ -33,7 +33,7 @@
 				"opencode": { "$ref": "#/definitions/opencode", "markdownDescription": "OpenCode." },
 				"pi": { "$ref": "#/definitions/pi", "markdownDescription": "Pi." },
 				"devin": { "$ref": "#/definitions/devin", "markdownDescription": "Devin." },
-				"agent": { "$ref": "#/definitions/agent", "markdownDescription": "Cursor." },
+				"grok": { "$ref": "#/definitions/grok", "markdownDescription": "Grok Build." },
 				"kiro-cli": { "$ref": "#/definitions/kiro-cli", "markdownDescription": "Kiro." },
 				"qoder": { "$ref": "#/definitions/qoder", "markdownDescription": "Qoder." },
 				"omp": { "$ref": "#/definitions/omp", "markdownDescription": "Oh My Pi." },
@@ -111,7 +111,7 @@
 			"markdownDescription": "`false`: not offered in New Agent, and starts and restorations of it are refused. Running agents keep running."
 		},
 		"icon": {
-			"enum": ["claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli", "qoder", "omp", "copilot", "facade-red", "facade-orange", "facade-amber", "facade-lime", "facade-green", "facade-teal", "facade-sky", "facade-blue", "facade-violet", "facade-pink", "facade-aurora", "facade-sunset", "facade-ocean", "facade-orchid", "facade-pearl", "facade-graphite"],
+			"enum": ["claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder", "omp", "copilot", "facade-red", "facade-orange", "facade-amber", "facade-lime", "facade-green", "facade-teal", "facade-sky", "facade-blue", "facade-violet", "facade-pink", "facade-aurora", "facade-sunset", "facade-ocean", "facade-orchid", "facade-pearl", "facade-graphite"],
 			"markdownEnumDescriptions": [
 				"Claude Code's own icon.",
 				"Codex's own icon.",
@@ -120,7 +120,7 @@
 				"OpenCode's own icon.",
 				"Pi's own icon.",
 				"Devin's own icon.",
-				"Cursor's own icon.",
+				"Grok Build's own icon.",
 				"Kiro's own icon.",
 				"Qoder's own icon.",
 				"Oh My Pi's own icon.",
@@ -253,12 +253,12 @@
 				"icon": { "$ref": "#/definitions/icon" }
 			}
 		},
-		"agent": {
+		"grok": {
 			"type": "object",
 			"allOf": [{ "$ref": "#/definitions/programFields" }],
 			"additionalProperties": false,
 			"properties": {
-				"type": { "const": "agent", "markdownDescription": "This entry is Cursor's. Its type can only be \"agent\"; omitting it changes nothing." },
+				"type": { "const": "grok", "markdownDescription": "This entry is Grok Build's. Its type can only be \"grok\"; omitting it changes nothing." },
 				"program": { "$ref": "#/definitions/program" },
 				"command": { "$ref": "#/definitions/legacyCommand" },
 				"args": { "$ref": "#/definitions/args" },
@@ -337,7 +337,7 @@
 			"required": ["type"],
 			"properties": {
 				"type": {
-					"enum": ["claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli", "qoder", "omp", "copilot", "custom"],
+					"enum": ["claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder", "omp", "copilot", "custom"],
 					"markdownEnumDescriptions": [
 						"Claude Code, with everything Facade Framework gives it, under this name.",
 						"Codex, with everything Facade Framework gives it, under this name.",
@@ -346,7 +346,7 @@
 						"OpenCode, with everything Facade Framework gives it, under this name.",
 						"Pi, with everything Facade Framework gives it, under this name.",
 						"Devin, with everything Facade Framework gives it, under this name.",
-						"Cursor, with everything Facade Framework gives it, under this name.",
+						"Grok Build, with everything Facade Framework gives it, under this name.",
 						"Kiro, with everything Facade Framework gives it, under this name.",
 						"Qoder, with everything Facade Framework gives it, under this name.",
 						"Oh My Pi, with everything Facade Framework gives it, under this name.",
@@ -365,7 +365,7 @@
 				{ "if": { "properties": { "type": { "const": "opencode" } } }, "then": { "$ref": "#/definitions/addedOpencode" } },
 				{ "if": { "properties": { "type": { "const": "pi" } } }, "then": { "$ref": "#/definitions/addedPi" } },
 				{ "if": { "properties": { "type": { "const": "devin" } } }, "then": { "$ref": "#/definitions/addedDevin" } },
-				{ "if": { "properties": { "type": { "const": "agent" } } }, "then": { "$ref": "#/definitions/addedAgent" } },
+				{ "if": { "properties": { "type": { "const": "grok" } } }, "then": { "$ref": "#/definitions/addedGrok" } },
 				{ "if": { "properties": { "type": { "const": "kiro-cli" } } }, "then": { "$ref": "#/definitions/addedKiroCli" } },
 				{ "if": { "properties": { "type": { "const": "qoder" } } }, "then": { "$ref": "#/definitions/addedQoder" } },
 				{ "if": { "properties": { "type": { "const": "omp" } } }, "then": { "$ref": "#/definitions/addedOmp" } },
@@ -380,7 +380,7 @@
 		"addedOpencode": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
 		"addedPi": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/pi/properties/model" }, "effort": { "$ref": "#/definitions/pi/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
 		"addedDevin": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
-		"addedAgent": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
+		"addedGrok": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
 		"addedKiroCli": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "effort": { "$ref": "#/definitions/kiro-cli/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
 		"addedQoder": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "effort": { "$ref": "#/definitions/qoder/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
 		"addedOmp": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "effort": { "$ref": "#/definitions/omp/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },

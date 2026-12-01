@@ -14,7 +14,7 @@
 
 ## 코드
 
-이 저장소의 작업 방식은 [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md)에 있습니다. 빌드 준비, 변경 사항을 검사하는 명령, 아래 규칙의 전체 내용이 담겨 있습니다.
+이 저장소의 작업 방식은 [`docs/ide/ENGINEERING.md`](../../ide/engineering.md)에 있습니다. 빌드 준비, 변경 사항을 검사하는 명령, 아래 규칙의 전체 내용이 담겨 있습니다.
 
 - `main`에서 `feature/<number>-<name>` 이름으로 브랜치를 만듭니다.
 - rebase하지 않고 항상 merge합니다. 기능은 리뷰를 거쳐 `--no-ff`로 `main`에 들어갑니다.

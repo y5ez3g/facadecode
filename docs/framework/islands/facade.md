@@ -1,10 +1,51 @@
 # facade
 
+## Guide
+
 The shell client, managed CLI hooks, and service entry points in `framework/crates/facade`. The `facade` program connects
 to Facade Framework and presents its results. It owns the local terminal during an attachment and the foreground SSH
 session during a machine connection.
 
-## Shell commands
+```mermaid
+flowchart LR
+    P["person or script"] --> F["facade program<br/>Shell commands"]
+    C["CLI"] -->|runs facade hook| H["hooks"]
+    F -->|Daemon API v1, Terminal client| D["daemon"]
+    F -->|starts when asleep| K["keeper"]
+    F -->|runs ssh in the console| S["remote facade machine serve"]
+    H -->|the run's session file| D
+```
+
+### What it owns
+
+- The public Shell: command syntax, argument validation, help pages, tables, receipts and exit codes.
+- The person's console while an attachment lasts, and the foreground SSH session while `machine add` or
+  `machine connect` runs.
+- What a CLI's managed hooks run: `facade hook …` writes only the run's own session file.
+- The entry points of the services and the remote endpoint: `facade daemon`, `facade keeper` and the hidden
+  `facade machine serve`.
+- Bounded Shell startup and upgrade waits (`daemon_client.rs`) and the installer's takeover entry.
+
+### Boundaries
+
+- Persistent agent, machine and message records belong to Facade Framework's daemon; the Shell keeps none.
+- A `facade` invocation from an agent's terminal has the same identity as any other invocation.
+- Hooks always exit 0, read only local run artifacts and write only the run's own session file.
+- CLI-specific input and output belong to [rules](rules.md); platform commands belong to [base](base.md).
+
+### Who it talks to
+
+- [base](base.md) supplies the shared protocol, socket and console operations, shell process arguments and installers.
+- [screen](screen.md) redraws the canonical agent grid within a larger Shell console.
+- [rules](rules.md) supplies managed hook formats and session reporting.
+- [keeper](keeper.md) and [daemon](daemon.md) supply their service entry points.
+
+See [Daemon API](../spec/interfaces/daemon-api.md) for the wire types and [Shell interface](../spec/interfaces/shell.md) for the
+product commands.
+
+### How it works
+
+#### Shell commands
 
 | Group | Commands |
 | --- | --- |
@@ -13,10 +54,11 @@ session during a machine connection.
 | System | `status`, `machine`, `upgrade` |
 
 Help and `--version` run without starting services. `-h`, `--help` and `facade help <command>` show the same
-command page. The root and `machine` show their help when called on their own. Bare `start`, `attach`, `stop`,
-`screen`, `rename`, `send`, `type`, `machine add`, `machine connect`, `machine remove` and `machine rename`
-also show help. Calls with options or operands use the command's normal argument validation. Bare `list`, `status`,
-`resume`, `upgrade` and `machine list` run their default actions.
+command page. The root and `machine` show their help on stdout when called on their own. Bare `start`, `attach`,
+`stop`, `screen`, `rename`, `send`, `type`, `machine add`, `machine connect`, `machine remove` and `machine rename`
+are usage errors: they show their help on stderr and return 2. Calls with options or operands use the command's
+normal argument validation. Bare `list`, `status`, `resume`, `upgrade` and `machine list` run their default
+actions.
 
 Put Facade Framework startup options before the CLI name. Arguments after it go to the selected CLI. Facade Framework validates
 the CLI, target machine, working directory and worktree.
@@ -32,7 +74,9 @@ platform's SIGPIPE behavior or handles a failed write.
 
 Facade Framework supplies copyable agent references such as `a5@laptop` and message IDs such as `m42@laptop`.
 An unqualified `list` queries reachable machines on demand and leaves sleeping machines idle. `list --machine`
-waits for the named machine and can wake it. `resume` wakes the machines it can reach, shows ended agents with
+waits for the named machine and can wake it with the build it has; only `machine add`, `start --machine` and a
+resume onto a machine install or upgrade Facade Framework there, over the direct connection, and `machine connect`
+only wakes. `resume` wakes the machines it can reach, shows ended agents with
 resumable sessions and lists independent CLI sessions from the current folder. An awake machine has 10 seconds to send its
 sessions, and one that does not is named. A named `resume --machine` lists managed agents on that
 machine and provides references that include its selector. `list --local` and `resume --local` stay on this
@@ -48,7 +92,8 @@ idle. Shell prints confirmed stops before reporting failed items and machines. A
 
 `send` confirms that Facade Framework saved the message in the recipient's inbox. With `-w` or `--wait-delivery`, it
 confirms delivery to the managed terminal or a Guest's inbox read. With `-r` or `--wait-reply`, it writes
-the first linked reply from the original recipient, preserving the reply's text and line endings.
+the first linked reply from the original recipient, preserving the reply's text and line endings. A reply
+without a final line break gets one, as does `screen`'s text, so the shell's prompt starts on its own line.
 `-t` or `--timeout` sets the total wait from 1 to 300 seconds, with a default of 30. The budget starts
 after argument validation and applies to connection startup, target resolution, delivery, reply, and receipt
 as applicable to the selected wait.
@@ -62,12 +107,13 @@ request ID. An admitted reply wait belongs to its original connection.
 call and prints a receipt after the terminal receives it. The single-text `--enter` form still submits
 that paste with Enter.
 
-## Connections and installation
+#### Connections and installation
 
 `main.rs` parses arguments, opens a connection when the operation needs one, and passes it to the command handler.
 When `start` or `resume` returns an agent for a foreground command, the layer passes the connection and the agent's
 stable reference to Attach. `cli.rs` owns command parsing, `help.rs` owns the examples and groups, and `errors.rs`
-adds Shell guidance to Facade Framework's diagnostics.
+adds Shell guidance to Facade Framework's diagnostics. It takes a start's missing program from the
+error's `program_not_on_path` and the advice for a machine it could not reach from `unreached`.
 
 The layers share the terminal formatters, the selected client's connection and the display name and address returned
 by Facade Framework. Persistent Agent, machine and message records belong to Facade Framework.
@@ -104,9 +150,21 @@ then waits for a compatible hello from the installed build. `--install-only` can
 uses that release's BUILD marker and the same replacement order. Both pass the complete BUILD to the installer
 and report the selected build and launcher folder when available. An SSH installation pins the complete local BUILD.
 
-## Modules
+## Reference
 
-### commands
+### Interface
+
+| Entry | What it is | Defined in |
+| --- | --- | --- |
+| `facade <command>` | The Shell commands and their exit codes | [Shell interface](../spec/interfaces/shell.md), `framework/crates/facade/src/cli.rs`, `help.rs` |
+| `facade hook <event> …` | What a CLI's hooks run | [hooks](#hooks) |
+| `facade daemon`, `facade keeper` | The service entry points | [daemon](daemon.md), [keeper](keeper.md) |
+| `facade daemon --detach`, `--takeover`, `--install-only` | Startup for the editor and relay; the installer's takeover | [Connections and installation](#connections-and-installation) |
+| `facade machine serve` | The hidden remote endpoint over SSH | [machine](#machine) |
+
+### Modules
+
+#### commands
 
 `commands.rs` runs the agent commands and status. It submits the configured CLI, working directory and native
 arguments to Facade Framework. Each operation uses the common protocol for target resolution, permission checks
@@ -119,7 +177,7 @@ agent keeps its original folder. The start command keeps its business request ID
 eligible reconnect. The command-line reply uses the lifetime of the original bounded call. Shell reports
 the facts the daemon supplies when the result cannot be confirmed.
 
-### attach
+#### attach
 
 `attach.rs` owns the console until the attachment ends. It reports itself as a Shell client on its machine.
 On every connection, the console chooses `watch attach.shell` if the Terminal hello advertises it, and
@@ -225,7 +283,7 @@ A normal exit returns the status in the daemon's final event or exact ended snap
 lets an active dedicated watcher receive the final output and exit in order, then closes that connection within its
 post-exit grace period. A removal or lost connection uses the corresponding Shell diagnostic.
 
-### hooks
+#### hooks
 
 `hooks.rs` handles the CLI's managed hooks. `session-start <file> [--skill]`, `session-prompt <file> <cli>`
 and `title <file> [command]` write the session report only to the current run's private session file.
@@ -237,7 +295,7 @@ Facade Framework tools. Rules owns the CLI-specific input and output.
 Hooks read up to 1 MiB of input and wait up to one second for it. Hooks always exit 0. They read local run artifacts
 and write only the run's own session file. The inherited run hint is separate from Facade Framework's MCP identity.
 
-### machine
+#### machine
 
 `machine.rs` runs the machine commands. `add` and `connect` accept the person's login SSH arguments in order,
 with Facade Framework options before the SSH arguments. SSH can ask for credentials or host keys in the person's console.
@@ -254,7 +312,8 @@ and host trust added for a return that fails, keeping the confirmed forward conn
 carries traffic in both directions for as long as the foreground command stays open. It also works where only
 one side can initiate SSH. The first `add` or `connect` warns that, while connected, the other machine and any
 machine with a route from it can control agents here, even with YOLO off. An `add` without `--bidirectional`
-adds that the other machine's agents can reach this one only while a connection is open, with the
+adds that the other machine's agents can reach this one only while a connection is open, which a saved
+session keeps for 10 idle minutes, with the
 `machine connect` command for this target. A relative `--home` is refused before SSH runs.
 
 `remove` deletes the local saved connection and revokes Facade Framework-marked local authorization for the other machine
@@ -269,19 +328,47 @@ A valid hello and its reply cross the relay byte for byte, and the session conti
 A passive `machine serve --no-start` returns 3 when Facade Framework is sleeping. The relay carries the
 authenticated peer's idle notification for Facade Framework to handle.
 
-SSH probes the program in the selected remote home. A missing or lower-ranked installation uses the pinned
-installer when that operation permits it. A higher-ranked installation asks the person to upgrade the local
+SSH probes the program in the selected remote home. For `add`, a missing or lower-ranked installation uses
+the pinned installer. `connect` serves the build installed there and installs nothing; a home without one
+fails with the `machine add` command that installs it. A higher-ranked installation asks the person to upgrade the local
 home. The machine hello still verifies the daemon API and identity. The platform commands live in Base and
 the installer contract is shared with the background connection path. A hidden SSH
 administration entry handles enrollment and reciprocal removal over an already authenticated login. Add and
 Connect take their logout warning from the verified peer flag in the confirmed `connected` notification.
 
-## Dependencies
+### Invariants
 
-- [base](base.md) supplies the shared protocol, socket and console operations, shell process arguments and installers.
-- [screen](screen.md) redraws the canonical agent grid within a larger Shell console.
-- [rules](rules.md) supplies managed hook formats and session reporting.
-- [keeper](keeper.md) and [daemon](daemon.md) supply their service entry points.
+- Results and receipts go to stdout; empty results, guidance, diagnostics, progress and attachment messages go to
+  stderr. Success is 0, an operation failure 1, invalid usage 2; a detach with Ctrl+] returns 0, and an agent that
+  exits first passes its exit code or 128 plus its signal number.
+- Help and `--version` run without starting services.
+- A start and a send keep their business request ID across an eligible reconnect.
+- Attach restores the console's modes, title and measured colors before it reports a failure or an ended run.
+- Hooks read up to 1 MiB within one second, always exit 0 and write only the run's own session file.
+- `machine serve` validates the first machine hello before it opens the daemon socket.
 
-See [DAEMON.md](../../../framework/protocol/DAEMON.md) for the wire types and [FEATURES.md](../FEATURES.md) for the
-product commands.
+### Change guide
+
+- **Files.** `framework/crates/facade/src/`: `main.rs` (dispatch), `cli.rs` (syntax), `help.rs` (pages and examples),
+  `errors.rs` (Shell guidance), `commands.rs`, `attach.rs` and `attach/`, `hooks.rs`, `machine.rs`,
+  `daemon_client.rs` and `upgrade.rs`.
+- **Tests.** `cargo test --locked -p facade` and the scenarios
+  `cargo test --locked -p facade-scenarios --test cli --test help` from `framework/`; Attach changes also run
+  `--test attach`. A change to what a person sees or types needs real-terminal acceptance as
+  [acceptance](../quality/acceptance.md) describes.
+- **Docs.** The [Shell interface](../spec/interfaces/shell.md) for commands, options, output and exit codes; the
+  [terminals spec](../spec/terminals.md) for Attach; this page for module ownership.
+
+### Pitfalls
+
+- **Wheel or arrow keys.** In macOS Terminal the wheel over a CLI that leaves the mouse alone sends Up and Down. An
+  observer that counted whole wheel lines misread them (#122); an arrow is now a key when it is down on the keyboard,
+  or was within the last 150 ms ([fixes](../quality/fixes-2026-11.md#terminals-and-attach)).
+- **What Attach leaves on the host.** Changed colors, color-scheme notifications and grapheme-cluster mode could
+  outlast the viewer (#122 `fe1d886cd`, `6ecd91efb`, `9b8c473d3`). Attach now restores each before its receipt.
+- **Reconnect on a hung-up socket.** Setting a write timeout on a Unix socket that had already hung up could fail
+  before the write reached reconnect handling (`892d5182b`).
+- **The last line of output.** `screen` and `send -r` output without a final line break left the shell prompt on the
+  last line (#125 `2c49a8344`).
+- **Login tips.** A suggested `facade machine add` repeated Facade's key-only arguments, so it could never ask for a
+  password (#124 `b37417fb4`, `bf055a8ad`).

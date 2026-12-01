@@ -64,7 +64,8 @@ const MAX_DRAIN_BYTES: usize = 4 * 1024 * 1024;
 /// How long a run's last output may take to arrive once its exit is known.
 const OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 /// After recovery the terminal is one column narrower for this long, or until the CLI writes, so
-/// that the CLI draws its screen again.
+/// that the CLI draws its screen again. A recovered composer that needs a whole redraw keeps the
+/// narrower width until the CLI writes.
 const REDRAW_NUDGE_TIMEOUT: Duration = Duration::from_millis(200);
 /// How long output settles before the screen is read for the CLI's status.
 const SCREEN_STATUS_DELAY: Duration = Duration::from_millis(200);
@@ -419,7 +420,8 @@ struct Actor {
 }
 
 enum RedrawNudge {
-    Restart(Instant),
+    /// Ends when the CLI writes, or at its deadline if it has one.
+    Restart(Option<Instant>),
     RecoveredCleanup,
 }
 
@@ -593,7 +595,7 @@ impl Actor {
                 TerminalWait::WriteOnly
             };
             let nudge_until = match self.redraw_nudge {
-                Some(RedrawNudge::Restart(until)) => Some(until),
+                Some(RedrawNudge::Restart(until)) => until,
                 _ => None,
             };
             let can_issue = self.delivery_can_issue();
@@ -813,7 +815,12 @@ impl Actor {
         } else {
             self.terminal.set_size(cols.saturating_sub(1).max(1), rows);
             pause_for_test("inside-nudge");
-            self.redraw_nudge = Some(RedrawNudge::Restart(Instant::now() + REDRAW_NUDGE_TIMEOUT));
+            // A recovered composer needs a whole redraw. A CLI that prints only changed cells and
+            // first draws after the deadline finds its old size again and prints nothing, so this
+            // nudge lasts until the CLI draws.
+            let until = (!self.input_gate.needs_recovery_redraw())
+                .then(|| Instant::now() + REDRAW_NUDGE_TIMEOUT);
+            self.redraw_nudge = Some(RedrawNudge::Restart(until));
         }
     }
 
@@ -3744,8 +3751,18 @@ mod tests {
     }
 
     async fn test_actor_for(folder: &Path, messages: &Messages, rule: &str) -> (Actor, TestCli) {
-        let (master, cli) = test_terminal(80, 24).unwrap();
-        let info = record(ProcessState::Running, None, 80, 24);
+        test_actor_sized(folder, messages, rule, 80, 24).await
+    }
+
+    async fn test_actor_sized(
+        folder: &Path,
+        messages: &Messages,
+        rule: &str,
+        cols: u16,
+        rows: u16,
+    ) -> (Actor, TestCli) {
+        let (master, cli) = test_terminal(cols, rows).unwrap();
+        let info = record(ProcessState::Running, None, cols, rows);
         let (tools, tools_connections) = watch::channel(ToolsConnections::new(FIRST_RUN, true));
         let links = Links {
             shared: Arc::new(Shared::new(info.clone())),
@@ -3777,22 +3794,36 @@ mod tests {
             },
         };
         let mut actor = new_actor(start, links, false).unwrap();
-        actor.screen = Some(LoggedScreen::create(folder.to_owned(), "a1", 80, 24).await);
+        actor.screen = Some(LoggedScreen::create(folder.to_owned(), "a1", cols, rows).await);
         (actor, cli)
     }
 
+    /// Grok Build 2.0.6 at 120x40, as recorded: its rounded box with a side at each end of the
+    /// prompt row and the terminal's own cursor where the input ends. A submission settles once a
+    /// complete frame shows the box empty again, not on the working row drawn over the draft.
     #[tokio::test]
-    async fn cursor_delivery_confirms_the_drawn_composer_after_a_complete_frame() {
-        let home = crate::test_folder::TestFolder::new("cursor-drawn-input-receipt");
+    async fn grok_delivery_confirms_the_empty_box_after_a_complete_frame() {
+        let home = crate::test_folder::TestFolder::new("grok-box-input-receipt");
         let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_for(&home, &messages, "agent").await;
-        // The Cursor recording puts an inverse caret in the composer and parks the hidden
-        // terminal cursor below it. Replay the input row and the parked position.
-        let empty = "\x1b[?25l\x1b[10;1H\x1b[2K  \x1b[2m→ \x1b[22m\x1b[7mP\x1b[27m\x1b[2mlan, search, build anything\x1b[22m\x1b[15;1H";
-        read_output(&mut actor, &mut cli, synchronized(empty).as_bytes()).await;
+        let (mut actor, mut cli) = test_actor_sized(&home, &messages, "grok", 120, 40).await;
+        let rule = "─".repeat(114);
+        let lower = format!("  ╰{} Grok 4.7 ─╯", "─".repeat(103));
+        let row = |text: &str| {
+            format!(
+                "\x1b[36;1H\x1b[2K  │ ❯ {text}\x1b[36;118H│\x1b[36;{}H",
+                7 + text.len()
+            )
+        };
+        let empty = format!(
+            "\x1b[35;1H  ╭{rule}╮{}\x1b[37;1H{lower}\x1b[39;1H  Shift+Tab:mode  │  \
+             Ctrl+x:shortcuts{}",
+            row(""),
+            row("")
+        );
+        read_output(&mut actor, &mut cli, synchronized(&empty).as_bytes()).await;
         let read = actor.read_screen_input();
-        assert_eq!(read.info.state, InputState::Usable);
-        assert_eq!(read.line.unwrap().cursor, (4, 9));
+        assert_eq!(read.info.state, InputState::Usable, "{read:?}");
+        assert_eq!(read.line.unwrap().cursor, (6, 35));
 
         let settled = queue_a_message(
             &mut actor,
@@ -3801,25 +3832,20 @@ mod tests {
         );
         actor.type_next();
         issue_delivery(&mut actor).await;
-        let bracketed = facade_rules::find("agent")
-            .unwrap()
-            .unwrap()
-            .paste
-            .brackets_delivery();
-        expect_cli_input(
-            &mut cli,
-            if bracketed {
-                b"\x1b[200~a message \x1b[201~"
-            } else {
-                b"a message "
-            },
+        assert!(
+            facade_rules::find("grok")
+                .unwrap()
+                .unwrap()
+                .paste
+                .brackets_delivery()
         );
-        let draft = synchronized("\x1b[10;1H\x1b[2K  → a message \x1b[7m \x1b[27m\x1b[15;1H");
+        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+        let draft = synchronized(&row("a message"));
         read_output(&mut actor, &mut cli, draft.as_bytes()).await;
         assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
 
         tokio::time::pause();
-        tokio::time::advance(Duration::from_millis(251)).await;
+        tokio::time::advance(Duration::from_millis(81)).await;
         tokio::time::resume();
         actor.type_next();
         assert!(matches!(
@@ -3829,22 +3855,23 @@ mod tests {
         issue_delivery(&mut actor).await;
         expect_cli_input(&mut cli, b"\r");
 
-        read_output(&mut actor, &mut cli, b"\x1b[15;1H\x1b[2K").await;
+        let working = "\x1b[33;1H   ⠋ Waiting for response… 0.0s\x1b[33;111H0.0s [stop]\x1b[36;16H";
+        read_output(&mut actor, &mut cli, synchronized(working).as_bytes()).await;
         assert!(
             settled.borrow().is_none(),
-            "only the parked cursor's row changed"
+            "the box still shows the message"
         );
 
-        let first = format!("\x1b[?2026h{empty}");
+        let first = format!("\x1b[?2026h{}", row(""));
         read_output(&mut actor, &mut cli, first.as_bytes()).await;
         assert!(
             settled.borrow().is_none(),
-            "the empty composer frame is still open"
+            "the empty box's frame is still open"
         );
         read_output(&mut actor, &mut cli, b"\x1b[?2026l").await;
         assert!(
             was_delivered(&settled),
-            "the completed frame erased the draft at the drawn cursor"
+            "the completed frame shows the box empty"
         );
     }
 
@@ -6356,9 +6383,10 @@ mod tests {
             "the completed report stays done"
         );
         assert!(
-            new.redraw_nudge.is_some(),
-            "native recovery requests fresh paint"
+            matches!(new.redraw_nudge, Some(RedrawNudge::Restart(None))),
+            "native recovery requests fresh paint and keeps the narrower size until the CLI draws"
         );
+        assert_eq!(cli.size(), (79, 24));
         assert!(
             new.pending_delivery.is_none(),
             "the recovered screen is still old evidence"
@@ -8062,6 +8090,100 @@ mod tests {
         assert_eq!(pending_delivery_bytes(&actor), paste.len());
         write_input(&mut actor).await;
         expect_cli_input(&mut cli, paste);
+    }
+
+    /// Oh My Pi's status band and editor rows as it drew them on CentOS after a daemon restart.
+    /// After a turn the editor shows a grey prediction of the next prompt, with the cursor where
+    /// input starts.
+    fn omp_rows(editor: &str, cursor: usize) -> String {
+        let band = format!(
+            "\x1b[29;1H\r\x1b[48;2;15;18;22m\x1b[39m \x1b[38;2;107;114;128mπ\x1b[39m \
+             \x1b[38;2;42;48;56m>\x1b[39m \x1b[38;2;139;117;255m◒ \x1b[39m\x1b[38;2;139;117;255mQwen \
+             3.8 Flash (Token Plan)\x1b[39m \x1b[38;2;42;48;56m>\x1b[39m \x1b[38;2;232;236;244m📁 \
+             \x1b[39m\x1b[38;2;232;236;244m~\x1b[39m \x1b[38;2;42;48;56m>\x1b[39m \
+             \x1b[38;2;212;192;144m$0.00\x1b[39m \x1b[0m\x1b[38;2;15;18;22m▶\x1b[0m\x1b[49m\
+             \x1b[38;2;139;117;255m─1%\x1b[38;2;42;48;56m{}\x1b[38;2;130;119;191m┃\
+             \x1b[38;2;42;48;56m{}\x1b[38;2;130;119;191m984K\x1b[38;2;42;48;56m─\x1b[39m\x1b[0m",
+            "─".repeat(51),
+            "─".repeat(9)
+        );
+        synchronized(&format!(
+            "\x1b[2J{band}\x1b[30;1H\r\x1b[38;2;139;117;255m╰─ \x1b[39m{editor}\x1b[0m\x1b[30;{cursor}H"
+        ))
+    }
+
+    /// Oh My Pi's empty editor shows a grey prediction that only a probe proves empty. After the
+    /// daemon is replaced, a complete live redraw of that row lets the probe run, so delivery
+    /// resumes.
+    #[tokio::test]
+    async fn omp_probes_its_prediction_after_daemon_recovery_and_delivers() {
+        let home = crate::test_folder::TestFolder::new("actor-omp-recovery-probe");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_sized(&home, &messages, "omp", 120, 30).await;
+        assert!(!actor.state.answers_ask());
+        actor.input_gate.recover(true, actor.state.answers_ask());
+        let _settled = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(20),
+        );
+        actor.type_next();
+        assert!(actor.input_gate.blocks_delivery());
+
+        let prediction = omp_rows(
+            &format!(
+                "\x1b[38;2;229;229;231m\x1b[38;2;107;114;128m澳大利亚的首都是哪里？\x1b[39m\
+                 \x1b[38;2;229;229;231m\x1b[39m{}",
+                " ".repeat(95)
+            ),
+            4,
+        );
+        for chunk in prediction.as_bytes().chunks(512) {
+            read_output(&mut actor, &mut cli, chunk).await;
+        }
+        let reading = actor.read_screen_input();
+        assert!(reading.unsure && reading.line.is_some(), "{reading:?}");
+        actor.type_next();
+        let keys = read_queued_probe_input(&mut actor, &mut cli).await;
+        assert_eq!(keys, b" ", "the prediction after recovery needs a probe");
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+
+        let echo = omp_rows(
+            &format!("\x1b[38;2;229;229;231m \x1b[39m{}", " ".repeat(116)),
+            5,
+        );
+        for chunk in echo.as_bytes().chunks(512) {
+            read_output(&mut actor, &mut cli, chunk).await;
+        }
+        tokio::time::pause();
+        for _ in 0..2 {
+            if let Some(wake) = actor.typist_at {
+                tokio::time::advance(wake.saturating_duration_since(Instant::now())).await;
+                actor.type_next();
+            }
+        }
+        tokio::time::resume();
+        let keys = read_queued_probe_input(&mut actor, &mut cli).await;
+        assert_eq!(keys, b"\x7f", "the probe erases its own space");
+        for chunk in prediction.as_bytes().chunks(512) {
+            read_output(&mut actor, &mut cli, chunk).await;
+        }
+        tokio::time::pause();
+        for _ in 0..3 {
+            if let Some(wake) = actor.typist_at {
+                tokio::time::advance(wake.saturating_duration_since(Instant::now())).await;
+                actor.type_next();
+            }
+        }
+        tokio::time::resume();
+        assert!(
+            !actor.input_gate.blocks_delivery(),
+            "the probe proved the editor empty"
+        );
+        assert!(
+            pending_delivery_bytes(&actor) > 0,
+            "the message is written next"
+        );
     }
 
     /// A menu opened and closed after recovery leaves the same hint. Its probe still runs.

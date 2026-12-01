@@ -166,7 +166,7 @@ fn an_added_entry_of_each_built_in_s_type_runs_its_program_with_that_cli_s_rule(
     let home = TestHome::new("configtypes");
     let fake = &test_binaries().fakecli;
     for cli in [
-        "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli", "qoder",
+        "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder",
         "omp", "copilot",
     ] {
         let file = args_file(&home, cli);
@@ -312,7 +312,7 @@ fn an_entry_wrong_or_turned_off_refuses_its_own_starts_alone() {
         "fine": { "type": "fake" },
     });
     settings(&home, &json!({ "clis": clis }));
-    assert!(refused(&home, "fake").contains("clis.fake.args[0] must be a string; received number"));
+    assert!(refused(&home, "fake").contains("clis.fake.args[0] must be a string; received 42"));
     assert!(refused(&home, "off").contains("off is turned off by clis.off.enabled"));
     let said = "clis.reads.env.A reads ${env:NOT_SET_FOR_THIS}, but NOT_SET_FOR_THIS is not in the \
                 environment it starts with; set it there, or write the value";
@@ -585,8 +585,7 @@ fn schema_is_metadata_and_a_non_string_schema_blocks_launch() {
     settings(&home, &config);
     let error = refused(&home, "recipe");
     assert!(
-        error.contains("facade.json:")
-            && error.contains("$schema must be a string; received number"),
+        error.contains("facade.json:") && error.contains("$schema must be a string; received 42"),
         "{error}",
     );
     assert_eq!(home.agents().len(), 2);
@@ -896,7 +895,7 @@ fn a_file_wrong_as_a_whole_lists_no_cli_and_says_its_problems_once() {
     let problem = catalog["settings_problem"].as_str().unwrap_or_default();
     assert!(
         catalog["clis"] == json!([])
-            && problem.contains("yolo must be true or false; received string")
+            && problem.contains(r#"yolo must be true or false; received "no""#)
             && problem.matches("yolo must be").count() == 1,
         "{catalog}"
     );
@@ -908,7 +907,7 @@ fn a_file_wrong_as_a_whole_lists_no_cli_and_says_its_problems_once() {
     let message = refused["message"].as_str().unwrap();
     assert!(
         refused["reason"] == "invalid_settings"
-            && message.contains("facade.json:1:2: yolo must be true or false; received string")
+            && message.contains(r#"facade.json:1:2: yolo must be true or false; received "no""#)
             && message.matches("yolo must be").count() == 1,
         "{refused}"
     );
@@ -1023,7 +1022,7 @@ fn a_resume_refuses_an_entry_turned_off_or_wrong() {
         ),
         (
             json!({ "args": [42] }),
-            "clis[\"fake work\"].args[0] must be a string; received number",
+            "clis[\"fake work\"].args[0] must be a string; received 42",
         ),
     ] {
         settings(&home, &entry(more));

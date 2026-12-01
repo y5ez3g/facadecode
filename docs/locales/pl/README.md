@@ -86,9 +86,9 @@ IDE to fork programu VS Code, który instaluje się obok Twojego obecnego edytor
 ## Kompilacja ze źródeł
 
 - **Rozszerzenie:** Przekaż [`extension/AGENTS.md`](../../../extension/AGENTS.md) swojemu agentowi kodującemu, aby zbudować pakiet.
-- **IDE:** Przekaż [`docs/ide/RELEASE.md`](../../ide/RELEASE.md) swojemu agentowi kodującemu, aby zbudować aplikację.
+- **IDE:** Przekaż [`docs/ide/RELEASE.md`](../../ide/release.md) swojemu agentowi kodującemu, aby zbudować aplikację.
 
-Wytyczne dotyczące wnoszenia wkładu i dyscypliny gałęzi znajdują się w [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) oraz [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md).
+Wytyczne dotyczące wnoszenia wkładu i dyscypliny gałęzi znajdują się w [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) oraz [`docs/ide/ENGINEERING.md`](../../ide/engineering.md).
 
 ## Opinie i wsparcie
 

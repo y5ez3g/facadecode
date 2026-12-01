@@ -1953,6 +1953,7 @@ async fn finish_command_send(
     let failed = |reason, message: String| {
         let mut error = ErrorBody::new(reason, message);
         error.data.message_ref = Some(original.clone());
+        error.data.message_address = Some(result.id.clone());
         error.data.delivered_via = result.message.delivery.delivered_via;
         error
     };

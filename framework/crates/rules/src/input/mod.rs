@@ -22,7 +22,7 @@ use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 use crate::{
     BoxInput, CountedScroll, Editor, EditorBand, EditorLiveNotice, EditorNoticeContext, EditorRail,
-    Frame, InputRule, Menu, MenuLinePattern, Prompt, Question, Scrolled,
+    Frame, FrameSides, InputRule, Menu, MenuLinePattern, Prompt, Question, Scrolled,
 };
 
 pub use paste::{
@@ -374,7 +374,21 @@ fn read_box_in_frame(
     paint: BoxPaint<'_>,
     redraw: Option<&facade_screen::Screen>,
 ) -> (BoxReading, bool) {
+    let sided = match rule {
+        InputRule::Frame(Frame {
+            sides: Some(sides),
+            upper,
+            lower,
+            scrolled,
+            ..
+        }) => Some(without_sides(view, sides, upper, lower, scrolled)),
+        _ => None,
+    };
+    let view = sided.as_ref().map_or(view, |(view, _)| view);
     let mut screen = Screen::new(view, rule.menus());
+    if let Some((_, scrollbars)) = &sided {
+        screen.scrollbars.clone_from(scrollbars);
+    }
     let mut reading = screen.read(rule, view, untouched_input);
     let cursor = screen.cursor;
     if screen.cursor_inferred {
@@ -468,6 +482,87 @@ fn read_box_in_frame(
         },
         redrawn,
     )
+}
+
+/// A sided frame's upper rule, by its row, with what its scrollbar shows out of sight.
+#[derive(Clone, Copy, Debug)]
+struct Scrollbar {
+    upper: usize,
+    hidden: HiddenRows,
+}
+
+/// `view` with the sides of each complete sided frame blanked, as the reader of a frame without
+/// sides would see it, and the frames whose scrollbar shows. A frame runs from a row the `upper`
+/// rule matches down to the next row the `lower` rule matches, every row between them drawing the
+/// left side where the upper rule starts and the right side where it ends. A scrollbar's thumb is
+/// blanked too.
+fn without_sides(
+    view: &ScreenView,
+    sides: &FrameSides,
+    upper: &Regex,
+    lower: &Regex,
+    scrolled: &Scrolled,
+) -> (ScreenView, Vec<Scrollbar>) {
+    let mut view = view.clone();
+    let mut scrollbars = Vec::new();
+    let at = |row: &[VisibleCell], column: usize| row.iter().position(|cell| cell.column == column);
+    let mut y = 0;
+    while y < view.rows.len() {
+        let top = y;
+        y += 1;
+        if !upper.is_match(&joined(&view.rows[top])) {
+            continue;
+        }
+        let drawn = || view.rows[top].iter().filter(|cell| draws(cell));
+        let (Some(left), Some(right)) = (drawn().next(), drawn().next_back()) else {
+            continue;
+        };
+        let (left, right) = (left.column, right.column);
+        let Some(bottom) = (top + 1..view.rows.len()).find(|&row| {
+            let side = |column, glyph: &str| {
+                at(&view.rows[row], column).is_some_and(|i| view.rows[row][i].text() == glyph)
+            };
+            lower.is_match(&joined(&view.rows[row]))
+                || !(side(left, &sides.left) && side(right, &sides.right))
+        }) else {
+            continue;
+        };
+        if bottom == top + 1 || !lower.is_match(&joined(&view.rows[bottom])) {
+            continue;
+        }
+        let mut thumb = Vec::new();
+        for row in top + 1..bottom {
+            let cells = &mut view.rows[row];
+            for column in [left, right] {
+                if let Some(i) = at(cells, column) {
+                    cells[i] = VisibleCell::new(" ", column, false, false, false, false);
+                }
+            }
+            if let Scrolled::Scrollbar {
+                thumb: glyphs,
+                inset,
+            } = scrolled
+                && let Some(column) = right.checked_sub(*inset)
+                && let Some(i) = at(cells, column)
+                && glyphs.iter().any(|glyph| glyph == cells[i].text())
+            {
+                cells[i] = VisibleCell::new(" ", column, false, false, false, false);
+                thumb.push(row);
+            }
+        }
+        if let (Some(&first), Some(&last)) = (thumb.first(), thumb.last()) {
+            let count = |rows: usize| u32::try_from(rows).unwrap_or(u32::MAX);
+            let hidden = HiddenRows {
+                above: count(first - top - 1),
+                below: count(bottom - last - 1),
+            };
+            if hidden.above > 0 || hidden.below > 0 {
+                scrollbars.push(Scrollbar { upper: top, hidden });
+            }
+        }
+        y = bottom + 1;
+    }
+    (view, scrollbars)
 }
 
 /// What a reader found, before the rule's mechanism is added.
@@ -904,6 +999,8 @@ struct Screen<'a> {
     /// The composer supplies its input origin, but the CLI has not drawn a caret.
     cursor_inferred: bool,
     menus: &'a [Menu],
+    /// The sided frames whose scrollbar shows.
+    scrollbars: Vec<Scrollbar>,
 }
 
 impl<'a> Screen<'a> {
@@ -916,6 +1013,7 @@ impl<'a> Screen<'a> {
             cursor: view.cursor,
             cursor_inferred: false,
             menus,
+            scrollbars: Vec::new(),
         }
     }
 
@@ -928,7 +1026,6 @@ impl<'a> Screen<'a> {
             alternate_prompt,
             placeholder: Some(_),
             drawn_cursor: true,
-            cursorless_composer,
             ..
         } = rule
             && !view.cursor_visible
@@ -938,19 +1035,10 @@ impl<'a> Screen<'a> {
             let Ok(drawn) = self.drawn_prompt_cursor(prompt, alternate) else {
                 return missing();
             };
-            if let Some(cursor) = drawn {
-                self.cursor = cursor;
-            } else if *cursorless_composer
-                && let Some(cursor) = self.boxed_prompt_origin(prompt, alternate)
-            {
-                if let Some(menu) = self.read_menu("the CLI has hidden its drawn cursor", None) {
-                    return menu;
-                }
-                self.cursor = cursor;
-                self.cursor_inferred = true;
-            } else {
+            let Some(cursor) = drawn else {
                 return missing();
-            }
+            };
+            self.cursor = cursor;
         } else {
             let (column, row) = self.cursor;
             if row >= self.height() {
@@ -970,7 +1058,7 @@ impl<'a> Screen<'a> {
                     && frame.hidden_cursor_in_frame
                 {
                     if frame.menus_overlay_frame
-                        && let Some(menu) = self.read_menu("the terminal cursor is hidden", None)
+                        && let Some(menu) = self.read_menu("the terminal cursor is hidden")
                     {
                         return menu;
                     }
@@ -1118,16 +1206,8 @@ impl<'a> Screen<'a> {
     }
 
     /// All screen rows of a menu or question's anchor, including continuations.
-    fn menu_rows(
-        &self,
-        menu: &Menu,
-        lines: &[LogicalLine<'_>],
-        prompt_row: Option<usize>,
-    ) -> Option<Range<usize>> {
+    fn menu_rows(&self, menu: &Menu, lines: &[LogicalLine<'_>]) -> Option<Range<usize>> {
         lines.iter().enumerate().find_map(|(start, line)| {
-            if prompt_row.is_some_and(|row| line.row <= row) {
-                return None;
-            }
             let end = self.menu_line_end(&menu.selected, lines, start)?;
             if let Some(not) = &menu.not_selected
                 && not.is_match(line.text.trim_end_matches(' '))
@@ -1153,19 +1233,16 @@ impl<'a> Screen<'a> {
     /// of the CLI's own shows, otherwise `unknown`.
     fn elsewhere(&self, why: impl Into<String>) -> Reading {
         let why = why.into();
-        self.read_menu(&why, None).unwrap_or_else(|| unknown(why))
+        self.read_menu(&why).unwrap_or_else(|| unknown(why))
     }
 
-    fn read_menu(&self, why: &str, prompt_row: Option<usize>) -> Option<Reading> {
-        let mut menus = self
-            .menus
-            .iter()
-            .filter(|menu| prompt_row.is_none() || menu.below_prompt)
-            .peekable();
-        menus.peek()?;
+    fn read_menu(&self, why: &str) -> Option<Reading> {
+        if self.menus.is_empty() {
+            return None;
+        }
         let lines = self.logical_lines();
-        for menu in menus {
-            let Some(anchor) = self.menu_rows(menu, &lines, prompt_row) else {
+        for menu in self.menus {
+            let Some(anchor) = self.menu_rows(menu, &lines) else {
                 continue;
             };
             let what = match (&menu.selected, &menu.next) {
@@ -1330,7 +1407,9 @@ impl<'a> Screen<'a> {
         let (row_marks, rule_marks) = match &frame.scrolled {
             Scrolled::Rows(marks) => (Some(marks), None),
             Scrolled::Rules(marks) => (None, Some(marks)),
-            Scrolled::LastColumn { .. } | Scrolled::Unmarked(_) => (None, None),
+            Scrolled::LastColumn { .. } | Scrolled::Unmarked(_) | Scrolled::Scrollbar { .. } => {
+                (None, None)
+            }
         };
         // Up from the cursor over wrapped rows to the prompt, or to the upper rule over a draft that
         // scrolled.
@@ -1405,6 +1484,10 @@ impl<'a> Screen<'a> {
             };
         }
         let below = below_at(lower);
+        let (above, below) = match self.scrollbars.iter().find(|bar| bar.upper == upper) {
+            Some(bar) => (Some(bar.hidden.above), Some(bar.hidden.below)),
+            None => (above, below),
+        };
         if above.is_some() || below.is_some() || unmarked {
             let lines: Vec<&Cells> = (first..lower).map(|y| self.from(y, column)).collect();
             let draft =
@@ -1645,7 +1728,9 @@ impl<'a> Screen<'a> {
                 return reading;
             }
             if let Some(composer) = &rule.composer
-                && let Some(reading) = self.in_composer(composer, cursor_visible, limit)
+                && let Some(band) = &rule.band
+                && let Some(reading) =
+                    self.in_composer(composer, &band.prompt, cursor_visible, limit)
             {
                 return reading;
             }
@@ -1865,16 +1950,14 @@ impl<'a> Screen<'a> {
         {
             return missing();
         }
-        if footer.split(" · ").any(|segment| {
-            matches!(
-                segment.trim(),
-                "Shell" | "Autopilot (limited)" | "esc exit shell mode"
-            )
-        }) {
+        if footer
+            .split(" · ")
+            .any(|segment| rail.other_modes.iter().any(|mode| mode == segment.trim()))
+        {
             return missing();
         }
         if !cursor_visible
-            && let Some(menu) = self.read_menu("the CLI has hidden its terminal cursor", None)
+            && let Some(menu) = self.read_menu("the CLI has hidden its terminal cursor")
         {
             return menu;
         }
@@ -2116,7 +2199,7 @@ impl<'a> Screen<'a> {
             &lines,
             &place,
             (None, None),
-            column <= start + 3,
+            column <= start + composer::NEAR_START,
         ))
     }
 
@@ -2228,6 +2311,8 @@ impl<'a> Screen<'a> {
         let reading = if at_start && hint_like(lines[0]) {
             Reading {
                 unsure: true,
+                // A complete redraw of this row is live evidence, as for a prompt row's hint.
+                redraw_rows: Some(first..first + 1),
                 ..unknown(format!(
                     "{place} shows colored text where its input starts, a hint or a draft"
                 ))
@@ -2421,53 +2506,6 @@ impl<'a> Screen<'a> {
         }
     }
 
-    /// Cursor redraws its colored composer without the inverse cell when the viewer loses focus.
-    /// Find the complete box immediately above its two footer rows. The terminal caret is parked
-    /// on the blank row after them, even when Cursor draws its own caret.
-    fn boxed_prompt_origin(&self, prompt: &str, alternate: Option<&str>) -> Option<(usize, usize)> {
-        let (column, row) = self.cursor;
-        let bottom = row.checked_sub(4)?;
-        if column != 0
-            || row >= self.height()
-            || !self.blank(row)
-            || !self.blank(bottom + 1)
-            || !(bottom + 2..row).all(|y| {
-                self.row(y)
-                    .iter()
-                    .find(|cell| draws(cell))
-                    .is_some_and(|cell| cell.column == 2 && cell.dim)
-            })
-        {
-            return None;
-        }
-        let edge = self.cols.checked_sub(1)?;
-        let color = self.row(bottom).get(1)?.background?;
-        let boxed = |y| {
-            self.row(y).iter().all(|cell| {
-                !cell.inverse
-                    && if (1..edge).contains(&cell.column) {
-                        cell.background == Some(color)
-                    } else {
-                        cell.background.is_none() && !draws(cell)
-                    }
-            })
-        };
-        if !self.blank(bottom) || !boxed(bottom) {
-            return None;
-        }
-        let upper = (0..bottom).rev().take_while(|&y| boxed(y)).last()?;
-        if upper + 1 >= bottom || !self.blank(upper) {
-            return None;
-        }
-        let mut prompts = (upper + 1..bottom).filter_map(|y| {
-            self.prompt_row_at((edge, y), prompt, alternate)
-                .filter(|(prompt_row, _)| *prompt_row == y)
-                .map(|(_, start)| (start, y))
-        });
-        let origin = prompts.next()?;
-        (origin.1 == upper + 1 && prompts.next().is_none()).then_some(origin)
-    }
-
     /// Reads an input box with a prompt row and any wrapped rows under it.
     /// `rule` is a prompt-row rule with `placeholder`.
     fn in_prompt_rows(
@@ -2481,7 +2519,6 @@ impl<'a> Screen<'a> {
             alternate_prompt,
             unready_hint,
             submission_hint,
-            dim_draft,
             plain_hints,
             ..
         } = rule
@@ -2489,15 +2526,12 @@ impl<'a> Screen<'a> {
             unreachable!("a prompt-row rule");
         };
         let (prompt, alternate) = (prompt.as_str(), alternate_prompt.as_deref());
-        let (unready_hint, dim_draft) = (unready_hint.as_deref(), dim_draft.as_deref());
+        let unready_hint = unready_hint.as_deref();
         // The submission hint, where the CLI can draw its hints plain.
         let plain_hints = plain_hints.then_some(submission_hint.as_deref()).flatten();
         let Some((y, start)) = self.prompt_row_at(self.cursor, prompt, alternate) else {
             return self.elsewhere("no native prompt around the cursor");
         };
-        if let Some(menu) = self.read_menu("the prompt sits above a selection pane", Some(y)) {
-            return menu;
-        }
         let row = self.cursor.1;
         let end = (row + 1..self.height())
             .find(|&next| {
@@ -2507,9 +2541,8 @@ impl<'a> Screen<'a> {
             .unwrap_or_else(|| self.height());
         let first = self.from(y, start);
         // A plain hint follows the blank drawn caret, which a draft's first letter would fill.
-        let plain_caret = plain_hints.is_some()
-            && !self.cursor_inferred
-            && first.first().is_some_and(|caret| caret.text() == " ");
+        let plain_caret =
+            plain_hints.is_some() && first.first().is_some_and(|caret| caret.text() == " ");
         if y + 1 == end
             && self.cursor_at(start, y)
             && unready_hint.is_some_and(|pattern| pattern.is_match(joined(first).trim()))
@@ -2518,16 +2551,6 @@ impl<'a> Screen<'a> {
             return unknown(format!(
                 "the prompt at row {} shows a hint while its input is unavailable",
                 y + 1
-            ));
-        }
-        if y + 1 == end && dim_draft.is_some_and(|pattern| pattern.is_match(joined(first).trim())) {
-            let place = format!("the prompt at row {}", y + 1);
-            return drafted(&place, (start, y), (None, None), &[first]).with_line(line_of(
-                self.row(y),
-                y,
-                start,
-                false,
-                self.cursor,
             ));
         }
         let mut probe_unstyled_hint = false;
@@ -2543,7 +2566,7 @@ impl<'a> Screen<'a> {
                 return usable(format!("the prompt at row {} shows its hint", y + 1))
                     .with_line(line_of(self.row(y), y, start, false, self.cursor));
             }
-            probe_unstyled_hint = untouched_input && !self.cursor_inferred;
+            probe_unstyled_hint = untouched_input;
         }
         // A plain hint then reads as a colored hint does, and a probe tells it from a draft.
         if let Some(submission) = plain_hints
@@ -2553,9 +2576,6 @@ impl<'a> Screen<'a> {
             probe_unstyled_hint = true;
         }
         let reading = self.after_prompt(y, end, "the prompt", None, probe_unstyled_hint, start);
-        if self.cursor_inferred && reading.state == InputState::Usable {
-            return unknown("the cursorless composer does not show its hint");
-        }
         Reading {
             redraw_rows: reading.unsure.then_some(y..y + 1),
             ..reading

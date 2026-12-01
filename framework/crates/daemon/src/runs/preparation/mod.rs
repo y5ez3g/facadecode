@@ -1,6 +1,7 @@
-//! Prepares a run without touching its keeper or actor. Run files, project plugins and session
-//! followers each have one owner here; their locks never nest.
+//! Prepares a run without touching its keeper or actor. Run files, project plugins Facade Framework
+//! 0.0.1 placed and session followers each have one owner here; their locks never nest.
 
+mod entry;
 mod environment;
 mod folder;
 mod plugin;
@@ -24,7 +25,6 @@ use crate::ToolsGiven;
 
 pub(crate) use environment::{clean_inherited, restore_launch_environment};
 pub(crate) use folder::{RunFiles, note_automatic_trust};
-pub(crate) use plugin::PluginHold;
 pub(crate) use session::FirstRead;
 
 /// Owns preparation's folders, plugin references and session followers. Its locks are leaves.
@@ -32,6 +32,7 @@ pub(crate) struct Preparation {
     folders: PathBuf,
     held: Arc<Held>,
     plugins: Arc<plugin::Plugins>,
+    entries: entry::Entries,
     sessions: session::Sessions,
 }
 
@@ -44,6 +45,7 @@ impl Preparation {
     ) -> Preparation {
         Self {
             plugins: plugin::Plugins::new(folders.with_file_name("plugin-claims")),
+            entries: entry::Entries::new(folders.with_file_name("project-entries")),
             folders,
             held,
             sessions: session::Sessions::new(events),
@@ -73,8 +75,10 @@ impl Preparation {
         managed_instructions: String,
     ) -> Result<PreparedRun, ErrorBody> {
         let home = facade_base::paths::facade_home().map_err(ErrorBody::internal)?;
-        let (mut env, mut notes) =
+        let (mut env, built) =
             environment::build(request.inherited.clone(), request.cwd, &home, request.id);
+        let mut notes = request.notes.clone();
+        notes.extend(built);
         let Some(rule) = request.rule else {
             let launch = StartCommand {
                 program: request.program.unwrap_or(request.plain_program).to_owned(),
@@ -89,8 +93,8 @@ impl Preparation {
                 captures: false,
                 tools: ToolsGiven::NotInjected,
                 tools_config: None,
-                plugin: None,
                 files: RunFiles::default(),
+                project_entry: None,
                 kind: request.kind,
                 credential_digest: None,
             });
@@ -103,8 +107,8 @@ impl Preparation {
             file: &session_file,
             cwd: Path::new(request.cwd),
         };
-        let captures = request.session.is_some()
-            || rule.session.capture == facade_rules::Capture::SessionStart;
+        let captures =
+            request.session.is_some() || rule.session.capture != facade_rules::Capture::None;
         let report = captures.then_some(&report);
         let credential_args = [RUN_CREDENTIAL_ARG.to_owned(), new_credential()];
         let [_, credential] = &credential_args;
@@ -165,36 +169,14 @@ impl Preparation {
         ) {
             return Err(muse_effort_error(muse_effort, request.policy.origin));
         }
-        let plugin = if command_line.plugin.is_empty() {
-            None
-        } else {
-            let (plugins, cwd, contents) = (
-                self.plugins.clone(),
-                PathBuf::from(request.cwd),
-                command_line.plugin.clone(),
+        if !command_line.plugin.is_empty() {
+            facade_rules::isolate_agy_plugin(
+                rule,
+                &mut command_line,
+                Path::new(request.cwd),
+                files.path(),
             );
-            let placed = tokio::task::spawn_blocking(move || plugins.hold(&cwd, &contents))
-                .await
-                .unwrap_or_else(|error| Err(format!("the plugin could not be placed: {error}")));
-            match placed {
-                Ok(Some(hold)) => Some(hold),
-                Ok(None) => {
-                    facade_rules::isolate_agy_plugin(
-                        rule,
-                        &mut command_line,
-                        Path::new(request.cwd),
-                        files.path(),
-                    );
-                    None
-                }
-                Err(why) => {
-                    command_line = compose(false)
-                        .expect("a command line that already composed still composes");
-                    command_line.tools = facade_rules::Tools::NotGiven(why);
-                    None
-                }
-            }
-        };
+        }
         let credential_digest = (command_line.uses_run_credential
             && command_line.tools == facade_rules::Tools::Injected)
             .then(|| credential_digest(credential));
@@ -203,9 +185,10 @@ impl Preparation {
             env: added,
             launch_env,
             captures,
+            new_session,
             files: mut contents,
-            config_links,
             workspace_file,
+            project_entry,
             tools,
             tools_config,
             launch_notes,
@@ -221,24 +204,20 @@ impl Preparation {
             &mut contents,
         ));
         if let facade_rules::Tools::NotGiven(why) = &tools {
-            let why = why
-                .replace(credential.as_str(), "<redacted>")
-                .replace(['\r', '\n'], " ");
+            let why = redacted(why, credential);
             notes.push(format!(
                 "Could not give this run Facade's tools because {why}."
             ));
-        }
-        if let Some(hold) = &plugin {
-            notes.extend(hold.launch_notes.iter().cloned());
         }
         let mut launch = StartCommand::from_words(command, request.cwd.to_owned());
         if let Some(program) = request.program {
             launch.program = program.to_owned();
         }
-        // A chosen saved session belongs to this run until the CLI reports a change.
+        // A chosen saved session belongs to this run until the CLI reports a change, as does the
+        // new session Facade picked for a CLI whose session is captured at launch.
         let session = match request.session {
             Some(session) => Some(Some(session)),
-            None => captures.then_some(None),
+            None => captures.then_some(new_session.as_deref()),
         };
         if session.is_some() {
             notes.push(format!("Wrote {} in the run's private folder to track the native conversation. Facade removes it when the agent resumes or is removed.", facade_rules::SESSION_FILE));
@@ -251,7 +230,7 @@ impl Preparation {
             folder::LAUNCH_NOTES.into(),
             serde_json::to_string(&notes).expect("launch notes are strings"),
         ));
-        files.fill(session, contents, config_links);
+        files.fill(session, contents);
         if let Some((relative, contents)) = workspace_file {
             files.project(projection::Projection {
                 workspace: PathBuf::from(request.cwd),
@@ -290,7 +269,11 @@ impl Preparation {
                 facade_base::log::write(
                     "daemon",
                     "warn",
-                    &format!("#{}'s CLI was not given Facade's tools: {why}", request.id),
+                    &format!(
+                        "#{}'s CLI was not given Facade's tools: {}",
+                        request.id,
+                        redacted(&why, credential)
+                    ),
                 );
                 ToolsGiven::NotGiven
             }
@@ -302,8 +285,8 @@ impl Preparation {
             captures,
             tools,
             tools_config,
-            plugin,
             files,
+            project_entry,
             kind: request.kind,
             credential_digest,
         })
@@ -319,25 +302,55 @@ impl Preparation {
         prepared.files.create().map_err(ErrorBody::internal)
     }
 
-    /// Records a run's plugin reference, under the plugin lock.
-    pub(crate) fn plugin_used(&self, id: &str, cwd: &Path) {
-        self.plugins.used(id, cwd);
-    }
-
-    /// Restores a running agent's hold on the workspace plugin after daemon recovery.
+    /// Restores a running agent's hold on the workspace plugin Facade Framework 0.0.1 placed for
+    /// it, after daemon recovery: a run without a private plugin uses one. A run whose CLI shares
+    /// a project entry keeps using the one its folder holds.
     pub(crate) fn recover_plugin(&self, id: &str, rule: Option<&str>, cwd: &Path) {
         if rule.is_some_and(facade_rules::uses_folder_plugin)
             && !folder::find(&self.folders, id)
                 .is_some_and(|run| run.join(facade_rules::AGY_PLUGIN_ROOT).is_dir())
         {
-            self.plugin_used(id, cwd);
+            self.plugins.used(id, cwd);
+        }
+        let program = self.held.facade_mcp();
+        if let Some(entry) =
+            rule.and_then(|rule| facade_rules::project_entry(rule, &program.to_string_lossy()))
+        {
+            self.entries.recovered(id, cwd, &entry);
         }
     }
 
-    /// Drops a run's plugin reference and removes the unused plugin where it remains ours.
-    /// Blocking file work holds only the plugin lock.
+    /// Has run `id` in `cwd` use its project entry, adding it where it is missing. Rules checked
+    /// the file as they composed the launch; where it changed since, or cannot be written, the run
+    /// has no Facade tools, which its launch notes and the daemon log say. Returns whether the
+    /// run has the entry. Blocking.
+    pub(crate) fn hold_entry(
+        &self,
+        id: &str,
+        cwd: &Path,
+        entry: &facade_rules::ProjectEntry,
+    ) -> bool {
+        let Err(why) = self.entries.hold(id, cwd, entry) else {
+            return true;
+        };
+        facade_base::log::write("daemon", "warn", &format!("#{id}: {why}"));
+        if let Some(run) = folder::find(&self.folders, id)
+            && let Err(error) = folder::note_entry_refused(&run, &why)
+        {
+            facade_base::log::write(
+                "daemon",
+                "warn",
+                &format!("#{id}: could not note the refused entry: {error}"),
+            );
+        }
+        false
+    }
+
+    /// Drops a run's plugin and project entry references, and removes an unused plugin or entry
+    /// where it remains ours. Blocking file work holds only the plugin or entry lock.
     pub(crate) fn plugin_released(&self, id: &str) {
         self.plugins.released(id);
+        self.entries.released(id);
     }
 
     /// Retires files the CLI needed while running, while keeping its session report.
@@ -369,9 +382,11 @@ impl Preparation {
         }
     }
 
-    /// Cleans plugins no recovered run uses. Blocking, with the plugin lock held during changes.
+    /// Cleans plugins, and puts back project entry files, that no recovered run uses. Blocking,
+    /// with the plugin or entry lock held during changes.
     pub(crate) fn let_go_of_unused_plugins(&self) {
         self.plugins.unused();
+        self.entries.unused();
     }
 
     /// Starts a session follower for this run. Takes only the follower lock; commits go by event.
@@ -472,6 +487,13 @@ fn shown_command(
     Some(shown)
 }
 
+/// `why`, a reason the run was not given its tools, on one line and without the run's credential,
+/// for its launch notes and the daemon log.
+fn redacted(why: &str, credential: &str) -> String {
+    why.replace(credential, "<redacted>")
+        .replace(['\r', '\n'], " ")
+}
+
 fn new_credential() -> String {
     use facade_base::random_u64;
 
@@ -488,6 +510,7 @@ fn with_tools(program: &Path, composed: Option<CommandLine>) -> Option<CommandLi
     let mut command_line = composed?;
     if command_line.tools == facade_rules::Tools::Injected && !program.is_file() {
         command_line.tools_config = None;
+        command_line.project_entry = None;
         command_line.tools = facade_rules::Tools::NotGiven(format!(
             "there is no facade-mcp at {}",
             program.display()
@@ -557,4 +580,53 @@ async fn started_directly(
         launch.args.splice(..0, words);
     }
     launch
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A reason the run has no tools goes into its launch notes and the daemon log on one line,
+    /// without the run's credential.
+    #[test]
+    fn a_reason_without_tools_never_shows_the_run_s_credential() {
+        let credential = new_credential();
+        let why = format!("the relay refused --run-credential {credential}\nin the project file");
+        let shown = redacted(&why, &credential);
+        assert!(!shown.contains(&credential), "{shown}");
+        assert_eq!(
+            shown,
+            "the relay refused --run-credential <redacted> in the project file"
+        );
+    }
+
+    /// A run whose project entry file is a symbolic link starts without Facade's tools, and its
+    /// launch notes say why.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_entry_file_gives_the_run_no_tools_and_a_launch_note() {
+        let home = crate::test_folder::TestFolder::new("preparation-linked-entry");
+        let source = home.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("facade"), "facade").unwrap();
+        let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
+        let runs = home.join("framework").join("runs");
+        let preparation = Preparation::new(runs.clone(), held, mpsc::unbounded_channel().0);
+        let run = runs.join("a1").join("run");
+        std::fs::create_dir_all(&run).unwrap();
+        let cwd = home.join("project");
+        let entry = facade_rules::project_entry("devin", "facade-mcp").unwrap();
+        let file = cwd.join(&entry.file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(home.join("their-config.json"), &file).unwrap();
+        assert!(!preparation.hold_entry("a1", &cwd, &entry));
+        let notes = folder::launch_notes(&run);
+        assert!(
+            notes.iter().any(|note| note
+                .starts_with("Could not give this run Facade's tools because ")
+                && note.contains("is a symbolic link")),
+            "{notes:?}"
+        );
+        assert!(std::fs::symlink_metadata(&file).unwrap().is_symlink());
+    }
 }

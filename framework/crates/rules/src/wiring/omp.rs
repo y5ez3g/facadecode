@@ -1,11 +1,11 @@
 //! Oh My Pi loads the run's own plugin and a settings overlay. The plugin supplies the managed
 //! server, and the extension reports session changes and turn state.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use super::config_files::{MCP_FILE, read_config};
+use super::config_files::{MCP_FILE, read_codex_config, read_config};
 use super::servers::{CALL_SECONDS, Entry, claude_entry, is_server_program};
 use super::{Hooked, MergedSettings, Server, SessionReport, Wiring};
 use crate::Rule;
@@ -19,9 +19,8 @@ const SETTINGS: &str = "omp-settings.yaml";
 const EXTENSION: &str = "facade-omp.mjs";
 
 /// The diagnostic for Oh My Pi's separate project server that joins as a Guest. Oh My Pi also
-/// reads `.codex/config.toml` of the folder it starts in, which is the person's own Codex
-/// configuration when that folder is the home folder. A server without `FACADE_HOME` uses the
-/// run's home.
+/// reads `.codex/config.toml` of the folder it starts in (see [`codex_server`]). A server without
+/// `FACADE_HOME` uses the run's home.
 pub fn project_guest_reply(cwd: &Path, home: &Path) -> Option<String> {
     let json = [
         ".omp/mcp.json",
@@ -36,14 +35,8 @@ pub fn project_guest_reply(cwd: &Path, home: &Path) -> Option<String> {
         let config = read_config(&file)?;
         Some((file, config["mcpServers"].get(SERVER_NAME)?.clone()))
     });
-    let (file, server) = json.or_else(|| {
-        let file = cwd.join(".codex/config.toml");
-        let config: toml::Table = std::fs::read_to_string(&file).ok()?.parse().ok()?;
-        let server = serde_json::to_value(config.get("mcp_servers")?.get(SERVER_NAME)?).ok()?;
-        Some((file, server))
-    })?;
-    (server["enabled"] != false
-        && is_server_program(server["command"].as_str())
+    let (file, server) = json.or_else(|| codex_server(cwd))?;
+    (starts_relay(&server)
         && server["env"]["FACADE_HOME"]
             .as_str()
             .is_none_or(|value| Path::new(value) == home))
@@ -53,6 +46,20 @@ pub fn project_guest_reply(cwd: &Path, home: &Path) -> Option<String> {
             file.display()
         )
     })
+}
+
+/// The `facade` server of `.codex/config.toml` in `cwd`, which Oh My Pi imports as the project's
+/// when it starts there: the person's own Codex configuration where `cwd` is the home folder.
+fn codex_server(cwd: &Path) -> Option<(PathBuf, Value)> {
+    let file = cwd.join(".codex/config.toml");
+    let config = read_codex_config(&file)?;
+    let server = serde_json::to_value(config.get("mcp_servers")?.get(SERVER_NAME)?).ok()?;
+    Some((file, server))
+}
+
+/// Whether Oh My Pi starts `server`, an entry it imports, as a relay of Facade's.
+fn starts_relay(server: &Value) -> bool {
+    server["enabled"] != false && is_server_program(server["command"].as_str())
 }
 
 pub(super) fn tools(server: &Server<'_>, entry: &Entry<'_>) -> Wiring {
@@ -92,6 +99,7 @@ pub(super) fn settings(
     rule: &Rule,
     wiring: &Wiring,
     words: &[String],
+    cwd: &Path,
     folder: &Path,
 ) -> MergedSettings {
     // Keep this run's MCP relays alive inside its OMP process, including when idle.
@@ -100,6 +108,21 @@ pub(super) fn settings(
         "mcp": { "shared": false, "idleStopMinutes": 0 },
         "paste": { "largeMenuThreshold": 0 }
     });
+    // An imported Facade relay has no run credential and would join as a Guest. Oh My Pi names
+    // an MCP server's extension `mcp:<name>` and does not merge this list, so it replaces one of
+    // the person's.
+    let mut notes = Vec::new();
+    if codex_server(cwd).is_some_and(|(_, server)| starts_relay(&server)) {
+        settings["disabledExtensions"] = json!([format!("mcp:{SERVER_NAME}")]);
+        notes.push(
+            concat!(
+                "Set disabledExtensions to mcp:facade so OMP does not start the facade server ",
+                "it imports from .codex/config.toml in the starting folder, which would join as a Guest. ",
+                "This run's list replaces a disabledExtensions list in your OMP settings."
+            )
+            .into(),
+        );
+    }
     if let Some(additions) = &wiring.settings {
         merge_settings(&mut settings, additions);
     }
@@ -126,6 +149,7 @@ pub(super) fn settings(
         args,
         files: vec![(SETTINGS.into(), format!("{settings:#}\n"))],
         rest,
+        notes,
         ..MergedSettings::default()
     }
 }

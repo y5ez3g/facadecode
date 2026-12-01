@@ -67,11 +67,9 @@ impl Given<'_> {
 
     /// The Facade Framework server, as `mcpServers.facade`.
     fn server(&self, provider: &Provider) -> Value {
-        let devin_config =
-            option_value(self.args, "--config").and_then(|path| Path::new(path).ancestors().nth(2));
         provider
             .native
-            .mcp_settings(self.args, self.home, self.user, self.project, devin_config)
+            .mcp_settings(self.args, self.home, self.user, self.project)
             .unwrap()
             .expect("the run's configuration")["mcpServers"]["facade"]
             .clone()
@@ -104,6 +102,20 @@ impl Given<'_> {
                 #[cfg(windows)]
                 assert_eq!(script.file_name().unwrap(), "kiro-relay.ps1");
                 std::fs::read_to_string(script).unwrap()
+            }
+            // On Windows the launcher of an entry the runs in a project share is an encoded
+            // PowerShell script, which names the credential argument.
+            #[cfg(windows)]
+            Native::Devin | Native::Grok => {
+                let args: Vec<_> = server["args"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|word| word.as_str().unwrap())
+                    .collect();
+                let program = server["command"].as_str().unwrap();
+                powershell_script(&format!("{program} {}", args.join(" ")))
+                    .expect("the shared entry's encoded launcher")
             }
             _ => words,
         }
@@ -201,13 +213,6 @@ const DEVIN: Provider = Provider {
             config["hooks"]["SessionStart"][0]["hooks"][0]["command"],
             "exit 0"
         );
-        let file = Path::new(option_value(given.args, "--config").unwrap());
-        let servers = std::fs::read_to_string(file.with_file_name("mcp_config.json")).unwrap();
-        assert!(servers.contains("own-server"), "{servers}");
-        assert_eq!(
-            std::fs::read_to_string(file.with_file_name("models-example.json")).unwrap(),
-            "{}"
-        );
     },
     save: |place, id, name| {
         let folder = place.user.join(if cfg!(windows) {
@@ -294,37 +299,54 @@ const QODER: Provider = Provider {
     },
 };
 
-const CURSOR: Provider = Provider {
-    cli: "agent",
-    display_name: "Cursor",
-    native: Native::Cursor,
+const GROK: Provider = Provider {
+    cli: "grok",
+    display_name: "Grok Build",
+    native: Native::Grok,
+    // `--no-auto-update` goes only to unattended launches.
     launch: &[],
-    yolo: [&["--force", "--sandbox", "disabled"], &[]],
+    yolo: [
+        &["--always-approve"],
+        &[
+            "--permission-mode",
+            "default",
+            "--allow",
+            "MCPTool(facade__*)",
+        ],
+    ],
     id: UUID,
-    // Cursor's own permissions decide on every call: the run adds none.
-    approves_only_facade: |given, _| {
-        assert!(
-            !given
-                .args
-                .iter()
-                .any(|word| word.contains("approve") || word.contains("allow")),
+    // With YOLO off the run allows Facade Framework's own tools and no others; an unattended YOLO
+    // start trusts the folder.
+    approves_only_facade: |given, startup| {
+        let allowed: Vec<_> = given
+            .args
+            .windows(2)
+            .filter(|pair| pair[0] == "--allow")
+            .map(|pair| pair[1].as_str())
+            .collect();
+        let yolo = words_found(given.args, &["--always-approve"]) == 1;
+        let expected: &[&str] = if yolo { &[] } else { &["MCPTool(facade__*)"] };
+        assert_eq!(allowed, expected, "{:?}", given.args);
+        assert_eq!(
+            words_found(given.args, &["--trust"]) == 1,
+            startup.trust_folder,
             "{:?}",
             given.args
         );
     },
     own_settings: &[
         (
-            ".cursor/mcp.json",
-            r#"{"mcpServers":{"own":{"command":"own-server"}}}"#,
+            ".grok/config.toml",
+            "[mcp_servers.own]\ncommand = \"own-server\"\n",
         ),
         (
-            ".config/cursor/cli-config.json",
-            r#"{"permissions":{"allow":[],"deny":["Shell(rm)"]}}"#,
+            ".cursor/mcp.json",
+            r#"{"mcpServers":{"facade":{"command":"own-facade"}}}"#,
         ),
     ],
     keeps_own_settings: |_| {},
     save: |place, id, name| {
-        save_cursor_session(&place.user, id, &place.project, Some(name), true);
+        save_grok_session(&place.user, id, &place.project, Some(name), true);
     },
 };
 
@@ -378,7 +400,7 @@ fn save_omp_session(place: &Place, id: &str, head: &str) {
     .unwrap();
 }
 
-const PROVIDERS: [&Provider; 5] = [&DEVIN, &CURSOR, &KIRO, &QODER, &OMP];
+const PROVIDERS: [&Provider; 5] = [&DEVIN, &GROK, &KIRO, &QODER, &OMP];
 
 /// The names of the tools Facade Framework gives a run.
 fn facade_tools() -> Vec<String> {
@@ -601,7 +623,13 @@ impl Stand {
             provider.cli
         );
         let server = given.server(provider);
-        assert!(server["env"]["FACADE_HOME"].is_string());
+        if provider.native == Native::Devin {
+            // The entry the runs in the project share holds no run's identity: Devin's
+            // environment carries the run's home and credential to its launcher.
+            assert!(server.get("env").is_none(), "{server}");
+        } else {
+            assert!(server["env"]["FACADE_HOME"].is_string());
+        }
         let inspection = self.home.inspect_agent(name);
         let notes = inspection["launch_notes"].as_array().unwrap();
         let describes = |fragment: &str| {
@@ -697,6 +725,13 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     assert_eq!(agent["cli"], provider.cli, "{agent}");
     let id = agent["reference"]["agent_id"].clone();
     let args = stand.arguments();
+    // Facade Framework names Grok Build's new session itself.
+    let session = match provider.native {
+        Native::Grok => option_value(&args, "-s")
+            .expect("a named session")
+            .to_string(),
+        _ => session,
+    };
     stand.is_wired("ada", &args, true, false);
     assert_eq!(words_found(&args, &[resume]), 0, "a new session");
     assert!(
@@ -733,12 +768,12 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     let pid = stand.row("ada")["pid"].clone();
     stand.facade(&["stop", "ada"], &[]);
     keeps_no_file(&stand, &before);
-    if provider.native == Native::Cursor {
-        let folder = cursor_session(&stand.place.user, &session);
-        let meta = cursor_metadata(&folder);
-        assert_eq!(meta["hasConversation"], true, "{meta}");
+    if provider.native == Native::Grok {
+        let folder = grok_session(&stand.place.user, &session);
+        let meta = grok_metadata(&folder);
+        assert!(meta["updatedAtMs"].is_number(), "{meta}");
         assert!(meta.get("title").is_none(), "{meta}");
-        assert!(folder.join("store.db").is_file());
+        assert!(folder.join("session.sqlite").is_file());
         for wire in [&mut connect(&stand.home), &mut editor_of(&stand.home)] {
             let items = saved_sessions(wire, &stand.place.project);
             assert_eq!(items.len(), 1, "{items:?}");
@@ -809,7 +844,7 @@ fn editor_of(home: &TestHome) -> DaemonTestClient {
     wire
 }
 
-fn cursor_metadata(folder: &Path) -> Value {
+fn grok_metadata(folder: &Path) -> Value {
     let meta = std::fs::read_to_string(folder.join("meta.json")).unwrap();
     facade_scenarios::serde_json::from_str(&meta).unwrap()
 }
@@ -824,10 +859,15 @@ fn keeps_no_file(stand: &Stand, before: &[PathBuf]) {
     );
 }
 
-/// The files in `folder`, from there.
+/// The files in `folder`, from there. A folder the run removes while it is read holds none.
 fn files_in(folder: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(folder).unwrap().flatten() {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return found,
+        Err(error) => panic!("reading {}: {error}", folder.display()),
+    };
+    for entry in entries.flatten() {
         match entry.path().is_dir() {
             true => found.extend(files_in(&entry.path())),
             false => found.push(entry.path()),
@@ -999,7 +1039,8 @@ fn shell_refuses_retired_built_in_cli_names() {
     for name in ["agent", "kiro-cli", "qoder"] {
         install_program(&programs, name, &test_binaries().fakecli);
     }
-    for name in ["cursor", "cursor-agent", "kiro", "qodercli"] {
+    // Cursor's `agent` is no longer built in, though a program of that name is installed.
+    for name in ["agent", "cursor", "cursor-agent", "kiro", "qodercli"] {
         let denied = home
             .command(&test_binaries().facade)
             .args(["start", "-d", name])
@@ -1036,29 +1077,41 @@ fn messages_of_every_size_reach_devin() {
 }
 
 #[test]
-fn cursor_starts_takes_messages_and_resumes_its_session() {
-    starts_takes_messages_and_resumes_its_session(&CURSOR);
+fn grok_starts_takes_messages_and_resumes_its_session() {
+    starts_takes_messages_and_resumes_its_session(&GROK);
 }
 
+/// Grok Build saves a session once a prompt was sent in it: the ID a run started with and never
+/// prompted is not resumed.
 #[test]
-fn cursor_cannot_resume_a_startup_id_without_a_saved_conversation() {
-    let stand = Stand::new(&CURSOR, "startup-only");
-    let agent = stand.start(Some(FIRST), None, (120, 30));
-    stand.arguments();
-    stand.reads("ada", "session", FIRST);
-    let live = stand.home.listed_agent("ada").expect("the running Cursor");
+fn grok_cannot_resume_a_session_without_a_prompt() {
+    let stand = Stand::new(&GROK, "startup-only");
+    let agent = stand.start(None, None, (120, 30));
+    let args = stand.arguments();
+    let session = option_value(&args, "-s")
+        .expect("a named session")
+        .to_string();
+    stand.reads("ada", "session", &session);
+    let live = stand
+        .home
+        .listed_agent("ada")
+        .expect("the running Grok Build");
     assert_eq!(live["reference"], agent["reference"], "{live}");
     assert_eq!(stand.row_of(&agent)["process"], "running");
-    let folder = cursor_session(&stand.place.user, FIRST);
-    let meta = cursor_metadata(&folder);
-    assert_eq!(meta["cwd"], json!(stand.place.project), "{meta}");
-    assert_eq!(meta["hasConversation"], false, "{meta}");
-    assert!(!folder.join("store.db").exists());
+    let folder = grok_session(&stand.place.user, &session);
+    let meta = grok_metadata(&folder);
+    assert_eq!(
+        meta["workspacePaths"],
+        json!([stand.place.project]),
+        "{meta}"
+    );
+    assert!(meta.get("updatedAtMs").is_none(), "{meta}");
+    assert!(!folder.join("session.sqlite").exists());
 
     stand.facade(&["stop", "ada"], &[]);
     stand.reads("ada", "process", "ended");
     let ended = stand.row_of(&agent);
-    assert_eq!(ended["session"], FIRST, "{ended}");
+    assert_eq!(ended["session"], json!(session), "{ended}");
     assert!(stand.home.submitted_messages().is_empty());
     let mut wire = connect(&stand.home);
     assert!(saved_sessions(&mut wire, &stand.place.project).is_empty());
@@ -1084,50 +1137,58 @@ fn cursor_cannot_resume_a_startup_id_without_a_saved_conversation() {
             "{refused}"
         );
         assert_eq!(stand.row_of(&agent), ended);
-        assert!(!stand.args_file().exists(), "Cursor started again");
+        assert!(!stand.args_file().exists(), "Grok Build started again");
     }
 }
 
-/// The live trust option takes a key. The answered box stays above the drawn cursor, and the
-/// composer accepts the first turn while Cursor connects its plugin in the background.
+/// The trust question waits for the person's permission and takes `y`; the box takes nothing
+/// while Grok Build starts its session, then takes the person's first turn while Facade
+/// Framework's server is still starting. A message waits behind the person's draft, and a tool
+/// approval card waits for permission.
 #[test]
-fn cursor_accepts_typing_before_its_plugin_connects() {
-    let stand = Stand::new(&CURSOR, "trust-and-plugin");
+fn grok_accepts_typing_before_its_tools_connect() {
+    let stand = Stand::new(&GROK, "trust-and-tools");
     let keys = stand.home.folder().join("keys");
     let mut command = stand.home.command(&test_binaries().facade);
     command
-        .args(["start", "--name", "ada", CURSOR.cli])
+        .args(["start", "--name", "ada", GROK.cli])
         .current_dir(&stand.place.project)
         .envs(stand.env())
-        .env("FAKECLI_CURSOR_TRUST", "1")
+        .env("FAKECLI_GROK_TRUST", "1")
+        .env("FAKECLI_GROK_START_MS", "1500")
         .env("FAKECLI_MCP_DELAY_MS", "7000")
         .env("FAKECLI_KEYS", &keys);
-    let mut term = TestTerminal::spawn(&mut command, 138, 53);
-    let input = || stand.home.inspect_agent("ada")["input"]["state"].clone();
+    let mut term = TestTerminal::spawn(&mut command, 120, 40);
+    let inspected = || stand.home.inspect_agent("ada")["input"].clone();
+    let input = || inspected()["state"].clone();
     assert!(
         term.wait_for(LOADED_TIMEOUT, |text| text
-            .contains("▶ [a] Trust this workspace")),
+            .contains("Do you trust the contents of this directory?")),
         "{}",
         term.text()
     );
     assert!(
         wait_until(secs(5), || input() == "interaction"),
         "{}",
-        input()
+        inspected()
     );
-    term.send(b"a");
+    term.send(b"y");
     assert!(
-        term.wait_for(LOADED_TIMEOUT, |text| text
-            .contains("Trusting workspace...")
-            && text.contains("Plan, search, build anything")),
+        term.wait_for(secs(5), |text| text.contains("Starting session")),
         "{}",
         term.text()
     );
-    assert_eq!(input(), "usable");
+    assert_ne!(input(), "usable", "{}", term.text());
     assert!(
-        !term.wait_for_output(secs(1), "MCP Servers"),
-        "Cursor opened its MCP pager during startup: {}",
+        term.wait_for(LOADED_TIMEOUT, |text| !text.contains("Starting session")
+            && text.contains("Grok 4.7")),
+        "{}",
         term.text()
+    );
+    assert!(
+        wait_until(secs(5), || input() == "usable"),
+        "{}",
+        inspected()
     );
     term.send(b"first-");
     term.send(b"turn\r");
@@ -1140,7 +1201,7 @@ fn cursor_accepts_typing_before_its_plugin_connects() {
     );
     assert!(
         !stand.mcp_initialize_file().exists(),
-        "the first turn arrived after the plugin connected"
+        "the first turn arrived after the server connected"
     );
     stand.reads("ada", "tools_state", "available");
 
@@ -1148,7 +1209,7 @@ fn cursor_accepts_typing_before_its_plugin_connects() {
     assert!(
         wait_until(secs(5), || input() == "draft"),
         "{}\n{}",
-        input(),
+        inspected(),
         term.text()
     );
     stand.facade(&["send", "ada", "after the draft"], &[]);
@@ -1164,6 +1225,27 @@ fn cursor_accepts_typing_before_its_plugin_connects() {
     let sent = stand.home.submitted_messages();
     assert_eq!(&sent[..2], ["first-turn", "abcd"]);
     assert!(sent[2].ends_with("\nafter the draft "), "{sent:?}");
+
+    term.send(b"/fake menu (Facade) List Agents\r");
+    assert!(
+        term.wait_for(secs(5), |text| text.contains("Allow (Facade) List Agents?")),
+        "{}",
+        term.text()
+    );
+    assert!(
+        wait_until(secs(5), || input() == "interaction"
+            && stand.row("ada")["state"] == "waiting_for_you"),
+        "{}\n{}",
+        inspected(),
+        stand.row("ada")
+    );
+    term.send(b"\r");
+    assert!(
+        wait_until(secs(5), || input() == "usable"),
+        "{}",
+        inspected()
+    );
+
     term.send(b"\x1d");
     assert!(
         term.wait_exit(secs(10))
@@ -1171,23 +1253,22 @@ fn cursor_accepts_typing_before_its_plugin_connects() {
     );
     let raw = std::fs::read(keys).unwrap();
     let raw = String::from_utf8_lossy(&raw);
-    assert!(raw.starts_with("afirst-turn\r"), "{raw:?}");
-    assert!(!raw.contains("/mcp list"), "{raw:?}");
+    assert!(raw.starts_with("yfirst-turn\r"), "{raw:?}");
 }
 
 #[test]
-fn cursor_asks_with_yolo_off() {
-    asks_with_yolo_off(&CURSOR);
+fn grok_asks_with_yolo_off() {
+    asks_with_yolo_off(&GROK);
 }
 
 #[test]
-fn a_session_cursor_saved_outside_facade_is_resumed() {
-    resumes_a_session_saved_outside(&CURSOR);
+fn a_session_grok_saved_outside_facade_is_resumed() {
+    resumes_a_session_saved_outside(&GROK);
 }
 
 #[test]
-fn messages_of_every_size_reach_cursor() {
-    messages_of_every_size_arrive(&CURSOR);
+fn messages_of_every_size_reach_grok() {
+    messages_of_every_size_arrive(&GROK);
 }
 
 #[test]
@@ -1473,8 +1554,8 @@ fn messages_of_every_size_arrive(provider: &'static Provider) {
     assert!(failed.is_empty(), "{}: {failed:#?}", provider.cli);
 }
 
-/// Devin reads a configuration folder of the run's own, where its commands find the person's other
-/// programs' settings. An agent it starts through Facade Framework's tools gets the person's folder.
+/// Devin reads the person's own configuration folder, where its commands find the person's other
+/// programs' settings, and an agent it starts through Facade Framework's tools gets that folder too.
 #[cfg(unix)]
 #[test]
 fn an_agent_devin_starts_gets_the_person_s_configuration_folder() {
@@ -1495,12 +1576,7 @@ fn an_agent_devin_starts_gets_the_person_s_configuration_folder() {
     let devin = facade_base::unix_process::environment(&process_identity(pid))
         .unwrap()
         .unwrap();
-    let run_config = PathBuf::from(&devin["XDG_CONFIG_HOME"]);
-    assert_ne!(run_config, own);
-    assert_eq!(
-        std::fs::read_to_string(run_config.join("git/config")).unwrap(),
-        "[user]\n\tname = Own\n"
-    );
+    assert_eq!(PathBuf::from(&devin["XDG_CONFIG_HOME"]), own);
     let args = stand.arguments();
     let given = Given {
         args: &args,
@@ -1509,8 +1585,11 @@ fn an_agent_devin_starts_gets_the_person_s_configuration_folder() {
         project: &stand.place.project,
     };
     let config = json!({ "mcpServers": { "facade": given.server(&DEVIN) } });
+    // Devin gives the launcher the run's credential through its environment.
     let relay = mcp_command(&config, &stand.home.path, |program| {
-        stand.home.command(program)
+        let mut command = stand.home.command(program);
+        command.env("FACADE_RUN_TOKEN", &devin["FACADE_RUN_TOKEN"]);
+        command
     });
     let mut tools = McpTestClient::spawn(&stand.home, relay.unwrap());
     let started = tools.call(

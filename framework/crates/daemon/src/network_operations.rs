@@ -29,7 +29,7 @@ use crate::machine_service::{machine_address_part, offline_machine, project_mach
 use crate::network::{RequestFailure, START_RECEIPT_WAIT, TargetReply, TargetRequest};
 use crate::records::{self, LookupCandidate, OperationTarget, Reach};
 use crate::server::{Watch, WatchChange, WhenFull};
-use crate::{Cancel, Daemon, blocking_in_place};
+use crate::{Cancel, Daemon};
 
 /// How long a query waits for what an awake machine answers: its agent records and session labels,
 /// and a person's listing of its CLIs. Waking a machine has no such limit. A remote login
@@ -37,6 +37,37 @@ use crate::{Cancel, Daemon, blocking_in_place};
 pub(crate) const LIST_DEADLINE: Duration = Duration::from_secs(10);
 /// The part of a query's time kept for reading records from machines that are already awake.
 const RECORDS_TIME: Duration = Duration::from_secs(1);
+
+/// The queries that can wake the machines they ask.
+#[derive(Clone, Copy)]
+pub(crate) enum Query {
+    /// `facade status`: what each machine can start.
+    Status,
+    /// The CLIs one machine can start, as a start without a CLI lists them.
+    Clis,
+    /// The ended agents and saved sessions to resume.
+    Resume,
+    /// The running agents on every reachable machine.
+    Agents,
+}
+
+impl Query {
+    /// Whether `caller`'s query wakes each sleeping machine it asks. Such a wake starts the
+    /// Facade Framework installed there and never installs or upgrades it
+    /// ([`crate::network::Network::wake_installed_route`]): a query never installs. Only what
+    /// makes an agent run on a machine, a start there or a resume onto it over the direct
+    /// connection, may install ([`Daemon::ensure_route_to_run`]). A person's
+    /// status, CLI listing and resume wake the machines, and so does a model's list of every
+    /// machine's agents, which also shows what each can start. A person's or an editor's list of
+    /// running agents leaves sleeping machines asleep, since they run none, as do the editor's
+    /// other queries. A query that names one machine wakes it this way for any caller.
+    pub(crate) fn wakes(self, caller: &Caller) -> bool {
+        match self {
+            Self::Status | Self::Clis | Self::Resume => matches!(caller, Caller::Terminal { .. }),
+            Self::Agents => matches!(caller, Caller::Agent { .. }),
+        }
+    }
+}
 
 type SessionNames = BTreeMap<wire::AgentRef, String>;
 
@@ -115,7 +146,7 @@ impl Daemon {
                     });
                 }
                 let selected = self
-                    .query_agents(caller, Some(&target.machine_id), false)
+                    .query_agents(caller, Some(&target.machine_id), false, false)
                     .await?
                     .agents;
                 let Some(literal) = literal_name else {
@@ -157,16 +188,24 @@ impl Daemon {
             .await
     }
 
+    /// The agent records of `machine`, or of every machine this one knows. Another named machine
+    /// is woken first with the build it has; for a resume onto it (`may_install`), as a start
+    /// would, which can install there.
     pub(crate) async fn query_agents(
         self: &Arc<Self>,
         caller: &Caller,
         machine: Option<&str>,
         active: bool,
+        may_install: bool,
     ) -> Result<QueriedAgents, ErrorBody> {
         if let Some(machine) = machine
             && machine != self.machine_id
         {
-            self.ensure_machine_route(machine, caller).await?;
+            if may_install {
+                self.ensure_route_to_run(machine, caller).await?;
+            } else {
+                self.ensure_machine_route(machine, caller).await?;
+            }
         }
         let rows: Vec<_> = self
             .public_machines()?
@@ -203,7 +242,7 @@ impl Daemon {
         };
         if machine.as_deref() == Some(self.machine_id.as_str()) {
             return self
-                .query_agents(caller, Some(&self.machine_id), true)
+                .query_agents(caller, Some(&self.machine_id), true, false)
                 .await;
         }
         // Waking stops early enough to leave the answered machines time to send their records.
@@ -216,8 +255,7 @@ impl Daemon {
     }
 
     /// Establishes the reachable routes and records each attempt's result. With `wake`, each
-    /// sleeping machine starts the Facade Framework it has: a directly saved machine is never
-    /// installed or upgraded, and later hops of a forwarded route take the ordinary wake.
+    /// sleeping machine wakes as a query wakes it ([`Query::wakes`]).
     ///
     /// With `until`, a machine whose attempt has not finished by then is reported as not answering
     /// in time, and the others are returned.
@@ -289,15 +327,11 @@ impl Daemon {
             .keys()
             .filter(|id| !rows.iter().any(|row| row.machine_id == **id))
             .collect();
-        if !missing.is_empty() {
-            let names = blocking_in_place(|| self.store.known_machine_names())
-                .map_err(ErrorBody::internal)?;
-            for id in missing {
-                rows.push(offline_machine(MachineIdentity {
-                    machine_id: id.clone(),
-                    name: names.get(id).cloned().unwrap_or_else(|| id.clone()),
-                }));
-            }
+        for id in missing {
+            rows.push(offline_machine(MachineIdentity {
+                machine_id: id.clone(),
+                name: self.network.kept_name(id).unwrap_or_else(|| id.clone()),
+            }));
         }
         Ok(rows
             .into_iter()
@@ -482,7 +516,8 @@ impl Daemon {
     ) -> Result<wire::AgentListResult, ErrorBody> {
         let machine = self.machine_for(machine)?;
         Ok(agent_list_result(
-            self.query_agents(caller, machine.as_deref(), true).await?,
+            self.query_agents(caller, machine.as_deref(), true, false)
+                .await?,
         ))
     }
 
@@ -495,9 +530,7 @@ impl Daemon {
         if let wire::Scope::Machine { machine } = scope {
             return self.list_active_agents(caller, Some(&machine)).await;
         }
-        // A model's list_agents also shows what each machine can start, which needs the machine
-        // awake. A person's or an editor's list shows running agents, and sleeping machines have none.
-        let wake = matches!(caller, Caller::Agent { .. }) && scope == wire::Scope::Reachable;
+        let wake = scope == wire::Scope::Reachable && Query::Agents.wakes(caller);
         Ok(agent_list_result(
             self.query_scoped_agents(caller, scope, wake, until).await?,
         ))
@@ -552,6 +585,7 @@ impl Daemon {
     ) -> Result<Value, ErrorBody> {
         let deadline = Instant::now() + START_RECEIPT_WAIT;
         let receipt = async {
+            // An expired start only reads its receipt there and starts nothing, so it only wakes.
             self.ensure_machine_route(target, caller).await?;
             self.call_peer(
                 target,
@@ -756,38 +790,21 @@ fn name_unsearched(
     }
     let skipped: Vec<_> = machines
         .iter()
-        .filter(|machine| unsearched(machine).is_some())
+        .filter(|machine| machine.state != MachineState::Online)
         .collect();
-    let sleeping: Vec<_> = skipped
+    let unsearched: Vec<_> = skipped
         .iter()
-        .filter(|machine| machine.state == MachineState::Sleeping)
-        .map(|machine| machine.name.as_str())
+        .map(|machine| crate::Unsearched {
+            name: &machine.name,
+            sleeping: machine.state == MachineState::Sleeping,
+            error: machine.error.as_deref().or(machine.ssh_error.as_deref()),
+        })
         .collect();
-    let unreachable: Vec<_> = skipped
-        .iter()
-        .filter_map(|machine| Some((machine.name.as_str(), unsearched(machine)??)))
-        .collect();
-    if let Some(sentence) = crate::unsearched_machines(input, &sleeping, &unreachable) {
+    if let Some(sentence) = crate::unsearched_machines(input, &unsearched) {
         error.message = format!("{}. {sentence}", error.message);
         error.data.machines = skipped.into_iter().cloned().collect();
     }
     error
-}
-
-/// `Some(None)` for a sleeping machine, `Some(reason)` for one that could not be reached, and `None`
-/// for a machine that was searched.
-fn unsearched(machine: &MachineQueryResult) -> Option<Option<&str>> {
-    match machine.state {
-        MachineState::Online => None,
-        MachineState::Sleeping => Some(None),
-        _ => Some(Some(
-            machine
-                .error
-                .as_deref()
-                .or(machine.ssh_error.as_deref())
-                .unwrap_or("it could not be reached"),
-        )),
-    }
 }
 
 fn unanswered_lookup(machines: &[MachineQueryResult]) -> Option<ErrorBody> {
@@ -988,8 +1005,78 @@ mod tests {
         );
         assert_eq!(error.data.machines.len(), 1);
 
+        let quiet = row("ssh-us", MachineState::Connecting);
+        let error = name_unsearched(not_found(), "Later", &[quiet]);
+        assert!(
+            error
+                .message
+                .ends_with("ssh-us could not be searched: it could not be reached"),
+            "{}",
+            error.message
+        );
+
         let refused = ErrorBody::new(Reason::Refused, "that agent is outside your creation tree");
         let error = name_unsearched(refused, "Later", &one);
         assert_eq!(error.message, "that agent is outside your creation tree");
+    }
+
+    /// The queries that wake: a person's status, CLI listing and resume, and a model's list of
+    /// every machine's agents. The editor's queries leave sleeping machines asleep.
+    #[test]
+    fn a_query_wakes_the_machines_for_a_person_or_a_model_s_list() {
+        let agent = wire::AgentRef {
+            machine_id: "m".into(),
+            agent_id: "a1".into(),
+        };
+        let person = Caller::Terminal {
+            machine_id: "m".into(),
+        };
+        let editor = Caller::Ide {
+            machine_id: "m".into(),
+        };
+        let model = Caller::Agent {
+            agent: agent.clone(),
+            root: agent,
+            yolo: true,
+        };
+        let wakes = |query: Query| [&person, &editor, &model].map(|caller| query.wakes(caller));
+        for query in [Query::Status, Query::Clis, Query::Resume] {
+            assert_eq!(wakes(query), [true, false, false]);
+        }
+        assert_eq!(wakes(Query::Agents), [false, false, true]);
+    }
+
+    /// A name alone that misses because a machine runs a newer build reaches the client with that
+    /// machine in `machines`, so the command line says why, as `facade list` does.
+    #[test]
+    fn a_name_not_found_keeps_the_unsearched_machines_on_the_wire() {
+        let newer = MachineQueryResult {
+            machine_id: "eu-id".into(),
+            short_id: "eu".into(),
+            name: "ssh-eu".into(),
+            selector: "ssh-eu".into(),
+            build: None,
+            state: MachineState::Unreachable,
+            status: MachineQueryStatus::Unavailable,
+            last_seen: None,
+            ssh_error: None,
+            error: Some(
+                "Facade Framework on sshlab@eu is newer than local build 0.0.2. Upgrade local \
+                 Facade Framework and retry."
+                    .into(),
+            ),
+        };
+        let not_found = ErrorBody::new(Reason::NotFound, "no agent \"mix-eu\" was found");
+        let wire = api::project_error(name_unsearched(not_found, "mix-eu", &[newer]));
+        assert_eq!(wire.data.reason, "not_found");
+        let machines = &wire.data.details.as_ref().expect("details")["machines"];
+        assert_eq!(machines[0]["name"], "ssh-eu");
+        assert_eq!(machines[0]["state"], "unreachable");
+        assert!(
+            machines[0]["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("is newer than local build")),
+            "{machines}"
+        );
     }
 }

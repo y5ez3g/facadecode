@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, ensure};
 use serde_json::{Value, json};
 
+/// The project file whose `[mcp_servers.facade]` Grok Build's runs in a folder share.
+const GROK_PROJECT_ENTRY: &str = ".grok/config.toml";
 /// The Facade Framework plugin in the folder Oh My Pi's run names with `--plugin-dir`.
 const OMP_PLUGIN: &str = "omp-facade";
 /// The session-reporting extension Oh My Pi's run names with `--extension`.
@@ -15,7 +17,7 @@ const OMP_EXTENSION: &str = "facade-omp.mjs";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Native {
     Devin,
-    Cursor,
+    Grok,
     Kiro,
     Qoder,
     Omp,
@@ -35,7 +37,7 @@ impl Native {
     pub fn of(cli: &str) -> Option<Native> {
         Some(match cli {
             "devin" => Native::Devin,
-            "agent" => Native::Cursor,
+            "grok" => Native::Grok,
             "kiro-cli" => Native::Kiro,
             "qoder" => Native::Qoder,
             "omp" => Native::Omp,
@@ -46,7 +48,7 @@ impl Native {
     /// The option that resumes the session named after it.
     pub fn resume_option(self) -> &'static str {
         match self {
-            Native::Devin | Native::Cursor | Native::Qoder => "--resume",
+            Native::Devin | Native::Grok | Native::Qoder => "--resume",
             Native::Kiro => "--resume-id",
             Native::Omp => "--session",
         }
@@ -60,7 +62,6 @@ impl Native {
         home: &Path,
         user: &Path,
         cwd: &Path,
-        devin_config_root: Option<&Path>,
     ) -> anyhow::Result<Option<Value>> {
         let given = |option: &str| option_value(arguments, option).map(Path::new);
         let settings = match self {
@@ -81,22 +82,45 @@ impl Native {
                 );
                 json_file(&plugin.join(".mcp.json"))?
             }
-            Native::Cursor => {
-                let Some(plugin) = given("--plugin-dir") else {
+            Native::Grok => {
+                // The project's entry, which the runs in the folder share.
+                let file = cwd.join(GROK_PROJECT_ENTRY);
+                if !file.is_file() {
+                    return Ok(None);
+                }
+                let text = std::fs::read_to_string(&file)
+                    .with_context(|| format!("reading {}", file.display()))?;
+                let config: toml::Value = toml::from_str(&text)
+                    .with_context(|| format!("{} is not TOML", file.display()))?;
+                let Some(server) = config
+                    .get("mcp_servers")
+                    .and_then(|servers| servers.get("facade"))
+                else {
                     return Ok(None);
                 };
-                let plugin = in_run_folder(plugin, home)?;
-                let manifest = json_file(&plugin.join(".cursor-plugin/plugin.json"))?;
-                // Without a path, Cursor reads mcp.json.
-                let file = manifest["mcpServers"].as_str().unwrap_or("mcp.json");
-                json_file(&plugin.join(file))?
+                let mut server = serde_json::to_value(server)?;
+                // Grok Build fills `${NAME}` in a server's variables from its own environment, and
+                // leaves a variable it does not have as the literal text.
+                if let Some(env) = server.get_mut("env").and_then(Value::as_object_mut) {
+                    for value in env.values_mut() {
+                        if let Some(name) = value
+                            .as_str()
+                            .and_then(|text| text.strip_prefix("${")?.strip_suffix('}'))
+                            && let Ok(set) = std::env::var(name)
+                        {
+                            *value = json!(set);
+                        }
+                    }
+                }
+                json!({ "mcpServers": { "facade": server } })
             }
             Native::Devin => {
-                let Some(config_root) = devin_config_root else {
+                // The entry the Devin runs in the project share, which holds no run's identity.
+                let file = cwd.join(".devin/mcp_config.local.json");
+                if !file.is_file() {
                     return Ok(None);
-                };
-                let file = config_root.join("devin/mcp_config.json");
-                json_file(&in_run_folder(&file, home)?)?
+                }
+                json_file(&file)?
             }
             Native::Qoder => {
                 let Some(file) = given("--mcp-config") else {
@@ -151,21 +175,8 @@ impl Native {
                 }
                 None => None,
             },
-            Native::Cursor => match given("--plugin-dir") {
-                Some(plugin) => {
-                    let plugin = in_run_folder(plugin, home)?;
-                    let hooks = json_file(&plugin.join("hooks/hooks.json"))?;
-                    Some(Reporter::Shell(
-                        hooks["hooks"]["sessionStart"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|hook| Some(hook["command"].as_str()?.to_string()))
-                            .collect(),
-                    ))
-                }
-                None => None,
-            },
+            // Facade Framework names Grok Build's session at launch: it reports nothing.
+            Native::Grok => None,
             Native::Kiro => kiro_agent(arguments, user, cwd)?.map(|agent| {
                 Reporter::Shell(
                     agent["hooks"]
@@ -180,8 +191,7 @@ impl Native {
         })
     }
 
-    /// What the CLI gives its session-start hooks on their input, or None where it runs none:
-    /// Cursor runs its hook as a conversation is created, not as one is resumed.
+    /// What the CLI gives its session-start hooks on their input, or None where it runs none.
     pub fn hook_input(
         self,
         id: &str,
@@ -197,13 +207,7 @@ impl Native {
                 "hook_event_name": "SessionStart", "session_id": id, "source": source,
                 "transcript_path": transcript?, "cwd": cwd, "model": "Auto",
             }),
-            Native::Cursor if source == "resume" => return None,
-            Native::Cursor => json!({
-                "hook_event_name": "sessionStart", "conversation_id": id, "session_id": id,
-                "generation_id": "", "model": "auto", "cursor_version": "2026.10.22",
-                "workspace_roots": [cwd], "is_background_agent": false, "composer_mode": "agent",
-            }),
-            Native::Omp => return None,
+            Native::Grok | Native::Omp => return None,
         })
     }
 
@@ -233,9 +237,9 @@ impl Native {
         }
     }
 
-    /// The placeholder the CLI shows for paste `number` of `text`, where it shows one. Oh My Pi's,
-    /// Qoder's and Cursor's sizes are their sources'. Kiro's are the test's own choice, so that both
-    /// a paste shown whole and a placeholder are tried.
+    /// The placeholder the CLI shows for paste `number` of `text`, where it shows one. Oh My Pi's
+    /// and Qoder's sizes are their sources'; Grok Build's are as recorded from 2.0.6. Kiro's are the
+    /// test's own choice, so that both a paste shown whole and a placeholder are tried.
     pub fn placeholder(self, number: usize, text: &str) -> Option<String> {
         let lines = text.split('\n').count();
         // JavaScript's length: UTF-16 code units.
@@ -245,8 +249,12 @@ impl Native {
             Native::Omp if length > 1000 => Some(format!("[Paste #{number}, {length} chars]")),
             Native::Qoder if lines > 5 => Some(format!("[Pasted Text: {lines} lines]")),
             Native::Qoder if length > 500 => Some(format!("[Pasted Text: {length} chars]")),
-            Native::Cursor if length > 800 => {
-                Some(format!("[Pasted text #{number} +{lines} lines]"))
+            Native::Grok if text.len() > 10_000 => {
+                Some(format!("[Pasted: {} KB]", text.len() / 1000))
+            }
+            // A final line break starts no line.
+            Native::Grok if text.lines().count() >= 4 => {
+                Some(format!("[Pasted: {} lines]", text.lines().count()))
             }
             Native::Kiro if lines > 5 => Some(format!("[paste #{number} +{lines} lines]")),
             Native::Kiro if length > 500 => Some(format!("[paste #{number} {length} chars]")),
@@ -258,7 +266,7 @@ impl Native {
     pub fn prompt(self, yolo: bool) -> &'static str {
         match self {
             Native::Devin => "❭ ",
-            Native::Cursor => "→ ",
+            Native::Grok => "❯ ",
             Native::Kiro => "› ",
             Native::Qoder if yolo => " * ",
             Native::Qoder => " > ",
@@ -274,7 +282,6 @@ impl Native {
     /// The dim words an empty input shows.
     pub fn empty_words(self) -> &'static str {
         match self {
-            Native::Cursor => "Plan, search, build anything",
             Native::Devin => "Ask Devin to build features, fix bugs, or work on your code",
             Native::Kiro => "ask a question or describe a task ↵",
             Native::Qoder => "Type your message or @path/to/file",
@@ -326,38 +333,28 @@ pub fn kiro_session(user: &Path, id: &str) -> PathBuf {
     user.join(".kiro/sessions/0123456789abcdef").join(id)
 }
 
-/// The native chat folder of Cursor's session `id`.
-pub fn cursor_session(user: &Path, id: &str) -> PathBuf {
-    user.join(".config/cursor/chats/0123456789abcdef0123456789abcdef")
-        .join(id)
+/// The folder of Grok Build's session `id`, as its unified build keeps it.
+pub fn grok_session(user: &Path, id: &str) -> PathBuf {
+    user.join(".grok/agent-host/sessions").join(id)
 }
 
-/// Writes Cursor's startup metadata or the record of a saved conversation.
-pub fn save_cursor_session(
-    user: &Path,
-    id: &str,
-    cwd: &Path,
-    title: Option<&str>,
-    has_conversation: bool,
-) {
-    let folder = cursor_session(user, id);
-    let metadata = folder.join("meta.json");
-    let store = folder.join("store.db");
-    if metadata.is_file() && (!has_conversation || title.is_none() && store.is_file()) {
-        return;
+/// Writes Grok Build's record of session `id` of `cwd`: once a prompt was sent in it, its update
+/// time, any title and its store, as Grok Build 2.0.6 keeps them; before that, its start alone.
+pub fn save_grok_session(user: &Path, id: &str, cwd: &Path, title: Option<&str>, sent: bool) {
+    let folder = grok_session(user, id);
+    let mut meta = json!({ "workspacePaths": [cwd], "createdAtMs": 1795392000000u64 });
+    if sent {
+        meta["updatedAtMs"] = json!(1795392000000u64);
     }
-    let mut meta = json!({
-        "cwd": cwd, "hasConversation": has_conversation,
-        "createdAtMs": 1795392000000u64, "updatedAtMs": 1795392000000u64,
-    });
     if let Some(title) = title {
         meta["title"] = json!(title);
     }
-    std::fs::create_dir_all(&folder).expect("the chat folder");
-    if has_conversation && !store.is_file() {
-        std::fs::File::create(store).expect("the chat store");
+    std::fs::create_dir_all(&folder).expect("the session's folder");
+    let store = folder.join("session.sqlite");
+    if sent && !store.is_file() {
+        std::fs::File::create(store).expect("the session's store");
     }
-    std::fs::write(metadata, meta.to_string()).expect("the chat metadata");
+    std::fs::write(folder.join("meta.json"), meta.to_string()).expect("the session's record");
 }
 
 /// Saves Kiro's session `id` of `cwd`, named `title` and started with `agent`, if it is not there.

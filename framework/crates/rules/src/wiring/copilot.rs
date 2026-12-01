@@ -10,8 +10,8 @@ use super::config_files::read_config;
 use super::servers::{Entry, SERVER, claude_entry};
 use super::{MergedSettings, SessionReport, Wiring};
 use crate::Rule;
+use crate::config_dirs::copilot_config_dir;
 use crate::formats::{powershell_word, shell_word};
-use crate::sessions::copilot_config_dir;
 
 const MCP_CONFIG: &str = "copilot-mcp.json";
 const PLUGIN: &str = "copilot-session";

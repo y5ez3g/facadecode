@@ -1,0 +1,668 @@
+//! A project shared entry: Facade Framework's `facade` server in a project MCP file of a CLI's, which
+//! the runs in that folder share while any of them runs. The entry holds no run's identity. Rules
+//! say what the entry looks like in the file; this keeps the file. The person's own content stays:
+//! after the last run that uses the entry, a file unchanged since Facade wrote it gets back what it
+//! held before, and a changed one loses only Facade's entry. Only a file or folder that did not
+//! exist before Facade's first write goes. A record of each write in the Facade home lets a daemon
+//! that starts again, or a newer build that takes over, do the same.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::{self, ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use facade_base::base64;
+use facade_base::files::{create_private_folder_all, private_options, real_path};
+use facade_rules::ProjectEntry;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+pub(super) struct Entries {
+    state: Mutex<State>,
+    /// The records of Facade's writes: `framework/project-entries/` in the home.
+    records: PathBuf,
+}
+
+#[derive(Default)]
+struct State {
+    /// The file each run's entry is in, by agent, with the entry.
+    users: HashMap<String, (PathBuf, ProjectEntry)>,
+    /// What Facade's latest write changed in each file while runs use it.
+    written: HashMap<PathBuf, Written>,
+}
+
+/// What Facade's latest write of an entry changed in its file: the record kept in the home.
+#[derive(Clone, Deserialize, Serialize)]
+struct Written {
+    /// The record's format, `RECORD_VERSION`.
+    version: u32,
+    /// The file, under its folder's real path.
+    file: PathBuf,
+    /// The file's bytes just before Facade's latest write, in base64; None where it did not exist.
+    original: Option<String>,
+    /// One of Facade's writes made the file's folder.
+    folder_made: bool,
+    /// What Facade's latest write left in the file, in base64.
+    written: String,
+}
+
+const RECORD_VERSION: u32 = 1;
+
+impl Written {
+    /// The file holds what Facade's latest write left in it.
+    fn left(&self, current: &[u8]) -> bool {
+        base64::decode(&self.written).is_ok_and(|written| written == current)
+    }
+}
+
+impl Entries {
+    pub(super) fn new(records: PathBuf) -> Entries {
+        Entries {
+            state: Mutex::default(),
+            records,
+        }
+    }
+
+    /// Has run `id` in `cwd` use `entry`, adding it where its file does not hold it. Returns why
+    /// the run cannot have it.
+    pub(super) fn hold(&self, id: &str, cwd: &Path, entry: &ProjectEntry) -> Result<(), String> {
+        let file = file_of(cwd, entry)?;
+        let mut state = self.state.lock().unwrap();
+        let (before, text) = added(&file, entry)?;
+        if let Some(text) = text {
+            let earlier = state.written.get(&file).cloned();
+            // What the file held just before this write is what it gets back: someone who saved it
+            // without the entry while a run used it made that theirs.
+            let written = Written {
+                version: RECORD_VERSION,
+                file: file.clone(),
+                original: before.as_deref().map(base64::encode),
+                folder_made: file.parent().is_some_and(|folder| !folder.exists())
+                    || earlier.as_ref().is_some_and(|earlier| earlier.folder_made),
+                written: base64::encode(text.as_bytes()),
+            };
+            // The record comes first: a daemon that ends between the two finds a record whose
+            // bytes the file does not hold, and leaves the file alone.
+            self.keep_record(&written)
+                .map_err(|error| format!("{} could not be recorded: {error}", file.display()))?;
+            if let Err(error) = write(&file, text.as_bytes()) {
+                match &earlier {
+                    Some(earlier) => drop(self.keep_record(earlier)),
+                    None => self.drop_record(&file),
+                }
+                return Err(format!("{} could not be written: {error}", file.display()));
+            }
+            state.written.insert(file.clone(), written);
+        }
+        state.users.insert(id.into(), (file, entry.clone()));
+        Ok(())
+    }
+
+    /// A run `id` in `cwd` that recovery found running uses `entry` where its file holds it: this
+    /// build's entry, or what the record says Facade's latest write left there.
+    pub(super) fn recovered(&self, id: &str, cwd: &Path, entry: &ProjectEntry) {
+        let Ok(file) = file_of(cwd, entry) else {
+            return;
+        };
+        let Ok(current) = fs::read(&file) else {
+            return;
+        };
+        let mut state = self.state.lock().unwrap();
+        let written = state
+            .written
+            .get(&file)
+            .cloned()
+            .or_else(|| self.read_record(&file));
+        // An identical entry is this home's (`ProjectEntry::is_in`), which the run started with.
+        if entry.is_in(&current) || written.as_ref().is_some_and(|it| it.left(&current)) {
+            if let Some(written) = written {
+                state.written.insert(file.clone(), written);
+            }
+            state.users.insert(id.into(), (file, entry.clone()));
+        }
+    }
+
+    /// After recovery: a recorded file that no running run uses lost its last run while no daemon
+    /// ran. It gets back what it held where nobody changed it since Facade's write, and its record
+    /// goes. A record this build cannot read stays.
+    pub(super) fn unused(&self) {
+        let state = self.state.lock().unwrap();
+        let Ok(records) = fs::read_dir(&self.records) else {
+            return;
+        };
+        for record in records.flatten() {
+            let Some(written) = read_record_file(&record.path()) else {
+                continue;
+            };
+            let file = &written.file;
+            if record.path() != self.record_path(file)
+                || state.users.values().any(|(used, _)| used == file)
+            {
+                continue;
+            }
+            match fs::read(file) {
+                Ok(current) if written.left(&current) => log_failure(file, restore(&written)),
+                Ok(_) => log_kept(file),
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => {
+                    log_unread(file, &error);
+                    continue;
+                }
+            }
+            self.drop_record(file);
+        }
+    }
+
+    /// Run `id` is done with its entry. After the last run using it, the file gets back what it
+    /// held before Facade's latest write where nobody changed it since; otherwise only Facade's
+    /// entry comes out. A file and folder go only where Facade made them, and the record goes.
+    pub(super) fn released(&self, id: &str) {
+        let mut state = self.state.lock().unwrap();
+        let Some((file, entry)) = state.users.remove(id) else {
+            return;
+        };
+        if state.users.values().any(|(other, _)| *other == file) {
+            return;
+        }
+        let written = state.written.remove(&file);
+        let current = match fs::read(&file) {
+            Ok(current) => current,
+            // The file is gone, and Facade's entry with it.
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                self.drop_record(&file);
+                return;
+            }
+            Err(error) => {
+                log_unread(&file, &error);
+                return;
+            }
+        };
+        let done = match written {
+            Some(written) if written.left(&current) => restore(&written),
+            written => {
+                let Some((rest, empty)) = entry.take_out(&current) else {
+                    log_kept(&file);
+                    self.drop_record(&file);
+                    return;
+                };
+                match written {
+                    Some(written) if written.original.is_none() && empty => {
+                        remove(&file, written.folder_made)
+                    }
+                    _ => write(&file, rest.as_bytes()),
+                }
+            }
+        };
+        log_failure(&file, done);
+        self.drop_record(&file);
+    }
+
+    fn record_path(&self, file: &Path) -> PathBuf {
+        let key = Sha256::digest(file.as_os_str().as_encoded_bytes());
+        self.records.join(format!("{key:x}.json"))
+    }
+
+    fn read_record(&self, file: &Path) -> Option<Written> {
+        read_record_file(&self.record_path(file)).filter(|written| written.file == file)
+    }
+
+    /// Keeps `written` as its file's record, whole or not at all, readable by its user alone.
+    fn keep_record(&self, written: &Written) -> io::Result<()> {
+        create_private_folder_all(&self.records)?;
+        let path = self.record_path(&written.file);
+        let staged = path.with_extension("json.facade-tmp");
+        let mut record = private_options()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&staged)?;
+        record.write_all(&serde_json::to_vec(written).map_err(io::Error::other)?)?;
+        record.sync_all()?;
+        fs::rename(&staged, &path)
+    }
+
+    fn drop_record(&self, file: &Path) {
+        let _ = fs::remove_file(self.record_path(file));
+    }
+}
+
+/// A record this build can use: of its format and naming an absolute file.
+fn read_record_file(path: &Path) -> Option<Written> {
+    let written: Written = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    (written.version == RECORD_VERSION && written.file.is_absolute()).then_some(written)
+}
+
+/// Puts back what the file held before Facade's latest write: its bytes, or no file, and no
+/// folder where Facade made it.
+fn restore(written: &Written) -> io::Result<()> {
+    match &written.original {
+        Some(original) => write(
+            &written.file,
+            &base64::decode(original).map_err(io::Error::other)?,
+        ),
+        None => remove(&written.file, written.folder_made),
+    }
+}
+
+fn log_kept(file: &Path) {
+    facade_base::log::write(
+        "daemon",
+        "info",
+        &format!(
+            "the facade server in {} was changed since Facade added it. Facade kept it.",
+            file.display()
+        ),
+    );
+}
+
+fn log_unread(file: &Path, error: &io::Error) {
+    facade_base::log::write(
+        "daemon",
+        "warn",
+        &format!(
+            "could not read {} to take the facade server out of it: {error}",
+            file.display()
+        ),
+    );
+}
+
+fn log_failure(file: &Path, done: io::Result<()>) {
+    if let Err(error) = done {
+        facade_base::log::write(
+            "daemon",
+            "warn",
+            &format!(
+                "could not take the facade server out of {}: {error}",
+                file.display()
+            ),
+        );
+    }
+}
+
+/// The entry's file for runs in `cwd`, under the folder's real path, so that runs naming one
+/// folder differently share one entry.
+fn file_of(cwd: &Path, entry: &ProjectEntry) -> Result<PathBuf, String> {
+    let folder = real_path(cwd).map_err(|error| format!("{}: {error}", cwd.display()))?;
+    Ok(folder.join(&entry.file))
+}
+
+/// The file's bytes, None where it does not exist, and its text with the entry added, None where
+/// it holds the entry already; or why it cannot have the entry. Rules say why for its content; a
+/// symbolic link stays as it is, as Facade's write would put a copy in its place.
+fn added(file: &Path, entry: &ProjectEntry) -> Result<(Option<Vec<u8>>, Option<String>), String> {
+    if fs::symlink_metadata(file).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        return Err(format!(
+            "{} is a symbolic link; Facade leaves it as it is, and the run has no Facade tools",
+            file.display()
+        ));
+    }
+    let before = match fs::read(file) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("{} could not be read: {error}", file.display())),
+    };
+    let text = entry.add(file, before.as_deref())?;
+    Ok((before, text))
+}
+
+/// Replaces the file with `bytes` whole, so that a reader never sees part of it. On Unix the file
+/// keeps its mode from the first byte: one only its owner may read stays so.
+fn write(file: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let mut name = file.file_name().unwrap_or_default().to_os_string();
+    name.push(".facade-tmp");
+    let staged = file.with_file_name(name);
+    let _ = fs::remove_file(&staged);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    let mode = match fs::metadata(file) {
+        Ok(metadata) => Some(std::os::unix::fs::PermissionsExt::mode(
+            &metadata.permissions(),
+        )),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode & 0o777);
+    }
+    let replaced = options.open(&staged).and_then(|mut staged_file| {
+        staged_file.write_all(bytes)?;
+        // The mask of new files' modes must not narrow the file's own.
+        #[cfg(unix)]
+        if let Some(mode) = mode {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&staged, fs::Permissions::from_mode(mode & 0o7777))?;
+        }
+        fs::rename(&staged, file)
+    });
+    if replaced.is_err() {
+        let _ = fs::remove_file(&staged);
+    }
+    replaced
+}
+
+/// Removes a file Facade made, and its folder where Facade made that too and nothing else is in it.
+fn remove(file: &Path, folder_made: bool) -> io::Result<()> {
+    fs::remove_file(file)?;
+    if folder_made && let Some(folder) = file.parent() {
+        // Another file keeps its folder.
+        let _ = fs::remove_dir(folder);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_folder::TestFolder;
+    use facade_rules::EntryFormat;
+    use serde_json::json;
+
+    /// Each format a project entry takes, with the person's content of that format: what a file
+    /// may hold, what it may hold once they changed it beside Facade's entry, a server of their own
+    /// named `facade`, and text Facade cannot add to.
+    struct Format {
+        entry: ProjectEntry,
+        held: [&'static str; 3],
+        another_server: &'static str,
+        their_facade: &'static str,
+        unreadable: &'static str,
+    }
+
+    fn formats() -> [Format; 2] {
+        let server = json!({ "command": "/bin/sh", "args": ["-c", "launcher", "facade-mcp"] });
+        [
+            Format {
+                entry: ProjectEntry::json(".devin/mcp_config.local.json", server.clone()),
+                held: ["{}", "{ \"mcpServers\": {} }", "{\"note\":\"mine\"}"],
+                another_server: "\"db\"",
+                their_facade: r#"{"mcpServers":{"facade":{"command":"their-server"}}}"#,
+                unreadable: "{ // a comment\n}",
+            },
+            Format {
+                entry: ProjectEntry::toml(".grok/config.toml", server),
+                held: [
+                    "",
+                    "# mine\n[mcp_servers]\n",
+                    "model = \"m\" # no final line break",
+                ],
+                another_server: "[mcp_servers.db]",
+                their_facade: "[mcp_servers.facade]\ncommand = \"their-server\"\n",
+                unreadable: "model = ",
+            },
+        ]
+    }
+
+    /// `text` with another server of the person's beside Facade's entry, as they would edit it.
+    fn with_another_server(format: &Format, text: &str) -> String {
+        match format.entry.format() {
+            EntryFormat::Json => {
+                let mut config: serde_json::Value = serde_json::from_str(text).unwrap();
+                config["mcpServers"]["db"] = json!({ "command": "db-mcp" });
+                config.to_string()
+            }
+            EntryFormat::Toml => format!("{text}\n[mcp_servers.db]\ncommand = \"db-mcp\"\n"),
+        }
+    }
+
+    fn project(test: &str) -> (TestFolder, PathBuf) {
+        let home = TestFolder::new(test);
+        let cwd = home.join("project");
+        fs::create_dir_all(&cwd).unwrap();
+        (home, cwd)
+    }
+
+    /// The records' folder in the home of the project `cwd`.
+    fn records(cwd: &Path) -> PathBuf {
+        cwd.with_file_name("project-entries")
+    }
+
+    #[test]
+    fn the_entry_is_written_shared_and_removed_with_what_facade_made() {
+        for format in formats() {
+            let (_home, cwd) = project("entry-own");
+            let (entry, file) = (&format.entry, cwd.join(&format.entry.file));
+            let entries = Entries::new(records(&cwd));
+            entries.hold("a1", &cwd, entry).unwrap();
+            assert!(entry.is_in(&fs::read(&file).unwrap()));
+            entries.hold("a2", &cwd, entry).unwrap();
+            entries.released("a1");
+            assert!(file.is_file(), "a2 still uses it");
+            entries.released("a2");
+            assert!(!file.exists(), "{:?}", entry.format());
+            assert!(!file.parent().unwrap().exists(), "Facade made the folder");
+        }
+    }
+
+    /// A file the person saved without Facade's entry while a run used it gets back what they
+    /// saved, not what it held before Facade's first write.
+    #[test]
+    fn a_file_saved_meanwhile_keeps_what_the_person_saved() {
+        for format in formats() {
+            let (_home, cwd) = project("entry-saved-meanwhile");
+            let (entry, file) = (&format.entry, cwd.join(&format.entry.file));
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, format.held[2]).unwrap();
+            let entries = Entries::new(records(&cwd));
+            entries.hold("a1", &cwd, entry).unwrap();
+            let saved = format.held[1];
+            fs::write(&file, saved).unwrap();
+            entries.hold("a2", &cwd, entry).unwrap();
+            assert!(entry.is_in(&fs::read(&file).unwrap()));
+            entries.released("a1");
+            entries.released("a2");
+            assert_eq!(
+                fs::read_to_string(&file).unwrap(),
+                saved,
+                "{:?}",
+                entry.format()
+            );
+        }
+    }
+
+    #[test]
+    fn the_person_s_file_and_folder_stay_as_they_were() {
+        for format in formats() {
+            let (_home, cwd) = project("entry-person");
+            let (entry, file) = (&format.entry, cwd.join(&format.entry.file));
+            let folder = file.parent().unwrap();
+            fs::create_dir_all(folder).unwrap();
+            let entries = Entries::new(records(&cwd));
+            for theirs in format.held {
+                fs::write(&file, theirs).unwrap();
+                entries.hold("a1", &cwd, entry).unwrap();
+                entries.released("a1");
+                assert_eq!(fs::read_to_string(&file).unwrap(), theirs, "the same bytes");
+            }
+            fs::remove_file(&file).unwrap();
+            entries.hold("a1", &cwd, entry).unwrap();
+            entries.released("a1");
+            assert!(!file.exists());
+            assert!(folder.is_dir(), "the person's empty folder stays");
+
+            // A file the person changed meanwhile loses only Facade's entry.
+            fs::write(&file, format.held[2]).unwrap();
+            entries.hold("a1", &cwd, entry).unwrap();
+            let changed = with_another_server(&format, &fs::read_to_string(&file).unwrap());
+            fs::write(&file, &changed).unwrap();
+            entries.released("a1");
+            let left = fs::read_to_string(&file).unwrap();
+            assert!(!entry.is_in(left.as_bytes()), "{left}");
+            assert!(left.contains(format.another_server), "{left}");
+
+            // An entry the person changed stays.
+            fs::remove_file(&file).unwrap();
+            entries.hold("a1", &cwd, entry).unwrap();
+            let edited = fs::read_to_string(&file)
+                .unwrap()
+                .replace("launcher", "edited");
+            fs::write(&file, &edited).unwrap();
+            entries.released("a1");
+            assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+        }
+    }
+
+    #[test]
+    fn a_file_facade_cannot_read_or_a_server_of_the_person_s_keeps_the_entry_out() {
+        for format in formats() {
+            let (_home, cwd) = project("entry-conflict");
+            let (entry, file) = (&format.entry, cwd.join(&format.entry.file));
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let entries = Entries::new(records(&cwd));
+            for theirs in [format.their_facade, format.unreadable] {
+                fs::write(&file, theirs).unwrap();
+                let why = entries.hold("a1", &cwd, entry).unwrap_err();
+                assert!(why.contains("the run has no Facade tools"), "{why}");
+                assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
+            }
+            entries.released("a1");
+            assert!(file.is_file(), "a refused run uses nothing");
+        }
+    }
+
+    #[test]
+    fn runs_naming_one_folder_differently_share_one_entry() {
+        for format in formats() {
+            let (home, cwd) = project("entry-spelling");
+            let entry = &format.entry;
+            let file = cwd.join(&entry.file);
+            let other = home.join("other spelling");
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&cwd, &other).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(&cwd, &other).unwrap();
+            let entries = Entries::new(records(&cwd));
+            entries.hold("a1", &cwd, entry).unwrap();
+            entries.hold("a2", &other, entry).unwrap();
+            entries.released("a1");
+            assert!(file.is_file(), "a2 uses the same entry");
+            entries.released("a2");
+            assert!(!file.exists());
+
+            // A run that recovery finds running keeps the entry until it ends, and the record of
+            // Facade's write puts back what was there: no file and no folder.
+            entries.hold("a3", &cwd, entry).unwrap();
+            let recovered = Entries::new(records(&cwd));
+            recovered.recovered("a3", &other, entry);
+            recovered.released("a3");
+            assert!(!file.parent().unwrap().exists(), "{:?}", entry.format());
+        }
+    }
+
+    /// A daemon that starts again, after a restart or an upgrade, puts back exactly what the file
+    /// held after the last run, from the record of Facade's write; the record goes.
+    #[test]
+    fn a_daemon_that_starts_again_puts_back_exactly_what_the_file_held() {
+        for format in formats() {
+            let (_home, cwd) = project("entry-restart");
+            let (entry, file) = (&format.entry, cwd.join(&format.entry.file));
+            let folder = file.parent().unwrap();
+            fs::create_dir_all(folder).unwrap();
+            for theirs in format.held {
+                fs::write(&file, theirs).unwrap();
+                Entries::new(records(&cwd)).hold("a1", &cwd, entry).unwrap();
+                let restarted = Entries::new(records(&cwd));
+                restarted.recovered("a1", &cwd, entry);
+                restarted.released("a1");
+                assert_eq!(fs::read_to_string(&file).unwrap(), theirs, "the same bytes");
+            }
+            fs::remove_file(&file).unwrap();
+            fs::remove_dir(folder).unwrap();
+            Entries::new(records(&cwd)).hold("a1", &cwd, entry).unwrap();
+            let restarted = Entries::new(records(&cwd));
+            restarted.recovered("a1", &cwd, entry);
+            restarted.released("a1");
+            assert!(
+                !folder.exists(),
+                "{:?}: Facade made the file and folder",
+                entry.format()
+            );
+            assert_eq!(fs::read_dir(records(&cwd)).unwrap().count(), 0);
+        }
+    }
+
+    /// The last run ended while no daemon ran: the daemon that starts puts back the file nobody
+    /// changed since Facade's write, keeps one that was changed, and drops both records.
+    #[test]
+    fn a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts() {
+        for format in formats() {
+            let (_home, cwd) = project("entry-unused");
+            let (entry, file) = (&format.entry, cwd.join(&format.entry.file));
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, format.held[2]).unwrap();
+            Entries::new(records(&cwd)).hold("a1", &cwd, entry).unwrap();
+            Entries::new(records(&cwd)).unused();
+            assert_eq!(fs::read_to_string(&file).unwrap(), format.held[2]);
+
+            Entries::new(records(&cwd)).hold("a1", &cwd, entry).unwrap();
+            let changed = with_another_server(&format, &fs::read_to_string(&file).unwrap());
+            fs::write(&file, &changed).unwrap();
+            Entries::new(records(&cwd)).unused();
+            assert_eq!(fs::read_to_string(&file).unwrap(), changed);
+            assert_eq!(fs::read_dir(records(&cwd)).unwrap().count(), 0);
+        }
+    }
+
+    /// A folder Facade made goes with the file, though a later write found it there.
+    #[test]
+    fn a_folder_facade_made_goes_though_a_later_write_found_it() {
+        for format in formats() {
+            let (_home, cwd) = project("entry-folder-made");
+            let (entry, file) = (&format.entry, cwd.join(&format.entry.file));
+            let entries = Entries::new(records(&cwd));
+            entries.hold("a1", &cwd, entry).unwrap();
+            // The person deletes the file while a1 runs, and a2's write finds Facade's folder.
+            fs::remove_file(&file).unwrap();
+            entries.hold("a2", &cwd, entry).unwrap();
+            entries.released("a1");
+            entries.released("a2");
+            assert!(!file.parent().unwrap().exists(), "{:?}", entry.format());
+        }
+    }
+
+    /// A file keeps its mode through Facade's writes, one only its owner may read too; a symbolic
+    /// link stays as it is, and the run has no Facade tools.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_keeps_its_mode_and_a_symbolic_link_stays_as_it_is() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |file: &Path| fs::metadata(file).unwrap().permissions().mode() & 0o777;
+        for format in formats() {
+            let (home, cwd) = project("entry-mode");
+            let (entry, file) = (&format.entry, cwd.join(&format.entry.file));
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let entries = Entries::new(records(&cwd));
+            for kept in [0o600, 0o664] {
+                fs::write(&file, format.held[2]).unwrap();
+                fs::set_permissions(&file, fs::Permissions::from_mode(kept)).unwrap();
+                entries.hold("a1", &cwd, entry).unwrap();
+                assert_eq!(mode(&file), kept, "{:?}", entry.format());
+                entries.released("a1");
+                assert_eq!(mode(&file), kept);
+                assert_eq!(fs::read_to_string(&file).unwrap(), format.held[2]);
+
+                entries.hold("a1", &cwd, entry).unwrap();
+                let changed = with_another_server(&format, &fs::read_to_string(&file).unwrap());
+                fs::write(&file, &changed).unwrap();
+                entries.released("a1");
+                assert_eq!(mode(&file), kept, "taking the entry out of a changed file");
+            }
+
+            let theirs = home.join("their-config");
+            fs::write(&theirs, format.held[2]).unwrap();
+            fs::remove_file(&file).unwrap();
+            std::os::unix::fs::symlink(&theirs, &file).unwrap();
+            let why = entries.hold("a2", &cwd, entry).unwrap_err();
+            assert!(why.contains("is a symbolic link"), "{why}");
+            assert!(why.contains("the run has no Facade tools"), "{why}");
+            entries.released("a2");
+            assert!(fs::symlink_metadata(&file).unwrap().is_symlink());
+            assert_eq!(fs::read_to_string(&theirs).unwrap(), format.held[2]);
+        }
+    }
+}

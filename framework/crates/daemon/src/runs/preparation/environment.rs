@@ -250,10 +250,22 @@ fn restore_wiring(
     let saved = runs
         .and_then(|runs| read_wiring_input(runs, &reference))
         .filter(|input| input.name == name);
+    // Without the saved value, the inherited one stays, as for an older run that saved none: the
+    // source's legacy cleanup takes out only what the run added, and the person's settings stay.
+    let Some(saved) = saved else {
+        facade_base::log::write(
+            "daemon",
+            "warn",
+            &format!(
+                "could not read the original {name} saved in {}; kept the inherited value",
+                reference.run.display()
+            ),
+        );
+        return None;
+    };
     let original = if from_run {
-        saved.and_then(|input| input.previous)
+        saved.previous
     } else {
-        saved?;
         inherited.map(str::to_owned)
     };
     remove(env, &name);
@@ -263,7 +275,7 @@ fn restore_wiring(
 fn read_wiring_input(runs: &Path, reference: &WiringReference) -> Option<WiringInput> {
     let runs = runs.canonicalize().ok()?;
     let run = reference.run.canonicalize().ok()?;
-    if run.strip_prefix(runs).ok()?.components().count() != 2 {
+    if !super::folder::is_run_folder(&runs, &run) {
         return None;
     }
     let file = run.join(WIRING_INPUT);
@@ -461,10 +473,41 @@ mod tests {
         std::fs::create_dir(&outside).unwrap();
         let mut foreign = env.clone();
         restore_from(&mut foreign, Some(rule), Some(&outside));
-        assert!(!foreign.contains_key(key));
+        assert_eq!(
+            foreign[key], original,
+            "a run outside the runs keeps the person's value"
+        );
 
         restore_from(&mut env, Some(rule), Some(&runs));
         assert_eq!(env[key], original);
+        std::fs::remove_dir_all(runs).unwrap();
+    }
+
+    /// A child launch whose run file is gone keeps the person's inline configuration: the source's
+    /// cleanup takes out only the run's server, and a launch with no source keeps the value.
+    #[test]
+    fn opencode_child_launch_keeps_the_person_s_configuration_when_the_run_file_is_gone() {
+        let runs = test_runs();
+        let key = "OPENCODE_CONFIG_CONTENT";
+        let rule = facade_rules::find("opencode").unwrap().unwrap();
+        let original =
+            json!({"mcp": {"servers": {"qa-data": {"type": "local", "command": ["mine"]}}}});
+        let mut configured = original.clone();
+        configured["mcp"]["servers"]["facade"] = json!({
+            "type": "local",
+            "command": ["/test/facade-mcp", facade_rules::RUN_CREDENTIAL_ARG, "run-id"],
+        });
+        let mut env = BTreeMap::from([(key.to_owned(), original.to_string())]);
+        record_wiring(&runs, &mut env, key, configured.to_string());
+        std::fs::remove_dir_all(&runs).unwrap();
+        std::fs::create_dir_all(&runs).unwrap();
+
+        let mut child = env.clone();
+        restore_from(&mut child, Some(rule), Some(&runs));
+        assert_eq!(child[key], original.to_string());
+        assert!(!child.contains_key(LAUNCH_ENV));
+        restore_from(&mut env, None, Some(&runs));
+        assert_eq!(env[key], configured.to_string());
         std::fs::remove_dir_all(runs).unwrap();
     }
 
@@ -490,7 +533,7 @@ mod tests {
             )
             .is_some()
         );
-        files.fill(None, contents, Vec::new());
+        files.fill(None, contents);
         files.create().unwrap();
     }
 }

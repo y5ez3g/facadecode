@@ -44,6 +44,8 @@ pub(super) struct Saved {
         oneshot::Sender<Result<ConnectedMachine, ErrorBody>>,
     )>,
     pub(super) connecting: bool,
+    /// The attempt under way can install or upgrade, for a start or resume that needs it.
+    pub(super) installing: bool,
     pub(super) name: Option<String>,
     pub(super) last_seen: Option<SystemTime>,
     pub(super) failure: Option<FailedAttempt>,
@@ -153,17 +155,26 @@ impl Topology {
 
     /// A reconnect can finish while an earlier SSH process still holds its local pipe open.
     /// The machine table can merge multiple links, so each earlier copy has to answer on its
-    /// own stream before it can supply a route again.
-    pub(super) fn equivalent_foreground_links(&self, link: &Link) -> Vec<SessionId> {
-        let Some(transport) = link.foreground_ssh() else {
-            return Vec::new();
-        };
+    /// own stream before it can supply a route again. A foreground SSH link copies the earlier
+    /// links over its transport. An incoming session copies the earlier incoming sessions from
+    /// the same boot of that machine, whose streams can die without closing on this side.
+    pub(super) fn equivalent_earlier_links(&self, link: &Link) -> Vec<SessionId> {
+        if let Some(transport) = link.foreground_ssh() {
+            return self.earlier_links(link, |old| old.foreground_ssh() == Some(transport));
+        }
+        if matches!(link.origin, Origin::Incoming) {
+            return self.earlier_links(link, |old| matches!(old.origin, Origin::Incoming));
+        }
+        Vec::new()
+    }
+
+    fn earlier_links(&self, link: &Link, equivalent: impl Fn(&Link) -> bool) -> Vec<SessionId> {
         self.links
             .iter()
             .filter(|(_, old)| {
                 old.remote.machine_id == link.remote.machine_id
                     && old.remote.boot_id == link.remote.boot_id
-                    && old.foreground_ssh() == Some(transport)
+                    && equivalent(old)
             })
             .map(|(&id, _)| id)
             .collect()
@@ -177,6 +188,16 @@ impl Topology {
 
     pub(super) fn direct(&self, machine: &str) -> Option<&Arc<Peer>> {
         self.direct_link(machine).map(|link| &link.peer)
+    }
+
+    /// Whether `machine` is connected directly over its saved connection and runs a build that
+    /// ranks lower than this one's: a start or a resume onto it upgrades it.
+    pub(super) fn runs_older(&self, machine: &str) -> bool {
+        self.saved.contains_key(machine)
+            && self.direct_link(machine).is_some_and(|link| {
+                facade_base::compare_builds(&link.remote.build, &self.local.build)
+                    == Some(std::cmp::Ordering::Less)
+            })
     }
 
     pub(super) fn direct_link(&self, machine: &str) -> Option<&Link> {

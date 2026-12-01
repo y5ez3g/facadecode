@@ -6,8 +6,8 @@ on:
       - 'ci/**'
       - 'framework/**'
       - 'extension/**'
-      - 'docs/CI.md'
-      - 'docs/CI-ACCEPTANCE.md'
+      - 'docs/process/ci.md'
+      - 'docs/process/ci-acceptance.md'
       - 'docs/framework/**'
       - 'docs/extension/**'
       - '.github/workflows/framework-check.yml'
@@ -61,7 +61,7 @@ jobs:
       - name: Check the generated acceptance table
         run: |
           python3 -B ci/acceptance.py table > "$RUNNER_TEMP/CI-ACCEPTANCE.md"
-          diff -u docs/CI-ACCEPTANCE.md "$RUNNER_TEMP/CI-ACCEPTANCE.md"
+          diff -u docs/process/ci-acceptance.md "$RUNNER_TEMP/CI-ACCEPTANCE.md"
 
   pilot:
     name: Shadow pilot (${{ matrix.product }})

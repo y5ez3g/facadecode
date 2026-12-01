@@ -61,6 +61,23 @@ fn muse_state_screens_read_as_recorded() {
     );
 }
 
+/// Grok Build 2.0.6: its spinner row ending `[stop]` over the box while it works, its approval cards
+/// in place of the box. Its trust question and the session it starts show no state; the input
+/// reading tells them.
+#[test]
+fn grok_state_screens_read_as_recorded() {
+    reads_as_recorded(
+        "grok",
+        &[
+            "blocked:auth",
+            "blocked:permission",
+            "idle",
+            "none",
+            "working",
+        ],
+    );
+}
+
 /// A CLI may move its cursor by tabs. One over a blank cell leaves it blank, and the screen reads as
 /// it did.
 #[test]
@@ -112,7 +129,7 @@ fn clis_with_screen_based_state_read_their_screens() {
     assert_eq!(
         reading,
         [
-            "codex", "muse", "opencode", "devin", "agent", "kiro-cli", "qoder"
+            "codex", "muse", "opencode", "devin", "grok", "kiro-cli", "qoder"
         ]
     );
 }

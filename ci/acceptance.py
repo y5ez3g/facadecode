@@ -15,7 +15,7 @@ from evidence import git, make_plan, run_identity, run_pilots, verify_receipts
 
 ROOT = Path(__file__).resolve().parent.parent
 POLICY_PATHS = {
-    'docs/CI.md',
+    'docs/process/ci.md',
     '.github/workflows/ci-acceptance.yml',
     '.github/workflows/framework-check.yml',
     '.github/workflows/extension-check.yml',
@@ -160,7 +160,7 @@ def report(cases, inventory, required_p0, pilots):
 def source_link(reference):
     path, _, line = reference.partition(':')
     anchor = f'#L{line}' if line else ''
-    return f'[{Path(path).name}](../{path}{anchor})'
+    return f'[{Path(path).name}](../../{path}{anchor})'
 
 
 def render_table(cases, inventory, product):
@@ -168,8 +168,8 @@ def render_table(cases, inventory, product):
     apis = sum(case.id in inventory for case in selected)
     bound = sum(case.test is not None for case in selected)
     print('# CI acceptance cases\n')
-    print('Generated from [ci/cases.json](../ci/cases.json) by `python3 -B ci/acceptance.py table`.')
-    print('See the [CI design](CI.md) for the acceptance policy.\n')
+    print('Generated from [ci/cases.json](../../ci/cases.json) by `python3 -B ci/acceptance.py table`.')
+    print('See the [CI design](ci.md) for the acceptance policy.\n')
     print(f'{apis} API obligations and {len(selected) - apis} P0 cases. '
           f'{bound} have exact bindings and {len(selected) - bound} are pending.\n')
     print('Bound rows in the current plan require passing evidence. Historical rows describe checks for earlier builds.\n')

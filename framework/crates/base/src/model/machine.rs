@@ -208,6 +208,19 @@ pub struct Unavailable {
     pub unanswered: Vec<MachineIdentity>,
 }
 
+/// Why a machine that is not connected could not be reached, where the error's message names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Unreached {
+    /// This machine has no saved connection to it, and no saved route to it through another.
+    NoSavedConnection,
+    /// The saved connection to the first machine on its route failed.
+    SavedHop,
+    /// Facade Framework is not installed there, and the request, which only wakes, installed
+    /// nothing.
+    NotInstalled,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MachineState {

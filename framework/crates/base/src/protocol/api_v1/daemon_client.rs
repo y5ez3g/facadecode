@@ -432,8 +432,8 @@ struct DeadlineWriter<'a> {
 
 impl Write for DeadlineWriter<'_> {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        self.writer
-            .set_write_timeout(Some(remaining(self.until)?))?;
+        let time = remaining(self.until)?;
+        allow_timeout_on_hangup(self.writer, self.writer.set_write_timeout(Some(time)))?;
         self.writer.write(buffer).map_err(transfer_error)
     }
 
@@ -659,6 +659,19 @@ mod tests {
         let hangup = Err(io::Error::from_raw_os_error(libc::EINVAL));
         allow_timeout_on_hangup(reader.get_ref(), hangup).unwrap();
         clear_client_timeouts(reader.get_ref()).unwrap();
+    }
+
+    #[test]
+    fn a_deadline_write_to_a_closed_peer_reports_a_transport_loss() {
+        let (mut client, peer) = UnixStream::pair().unwrap();
+        drop(peer);
+        let error = write_frame(
+            &mut client,
+            b"{}\n",
+            Some(Instant::now() + Duration::from_secs(1)),
+        )
+        .unwrap_err();
+        assert!(transient_transport(&error), "{error}");
     }
 
     #[test]

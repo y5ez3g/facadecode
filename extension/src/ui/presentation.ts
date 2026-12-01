@@ -17,7 +17,7 @@ const LOGOS: { readonly [cli: string]: { readonly name: string; readonly light: 
 	opencode: { name: 'OpenCode', light: 'opencode-light.svg', dark: 'opencode-dark.svg' },
 	pi: { name: 'Pi', light: 'pi.svg', dark: 'pi.svg' },
 	devin: { name: 'Devin', light: 'devin-light.svg', dark: 'devin-dark.svg' },
-	agent: { name: 'Cursor', light: 'cursor-light.svg', dark: 'cursor-dark.svg' },
+	grok: { name: 'Grok Build', light: 'grok-light.svg', dark: 'grok-dark.svg' },
 	'kiro-cli': { name: 'Kiro', light: 'kiro.svg', dark: 'kiro.svg' },
 	qoder: { name: 'Qoder', light: 'qoder.svg', dark: 'qoder.svg' },
 	omp: { name: 'Oh My Pi', light: 'omp.png', dark: 'omp.png' },

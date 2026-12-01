@@ -28,7 +28,9 @@ use tokio::time::Instant;
 
 use super::activity::{Activity, SessionActivity};
 use super::wire::{self, Reader};
-use super::{BeginSessionWork, RequestFailure, START_RECEIPT_WAIT, SessionWork, TargetReply};
+use super::{
+    BeginSessionWork, RequestFailure, START_RECEIPT_WAIT, SessionHold, SessionWork, TargetReply,
+};
 
 type Change = Result<Value, ErrorBody>;
 type Answer = Result<Reply, RequestFailure>;
@@ -305,6 +307,8 @@ struct State {
     watches: HashMap<u64, u64>,
     incoming: HashMap<u64, Inbound>,
     foreground: Option<SessionActivity>,
+    /// The daemon's work for the open session itself, from activation until it closes.
+    open_work: Option<SessionHold>,
 }
 
 enum Outgoing {
@@ -354,6 +358,7 @@ impl Peer {
                 watches: HashMap::new(),
                 incoming: HashMap::new(),
                 foreground: None,
+                open_work: None,
             }),
             outbox,
             stopped: watch::channel(false).0,
@@ -375,7 +380,18 @@ impl Peer {
         receipt
     }
 
-    pub(super) fn start_idle(&self) {
+    /// Starts the session's idle timer, and counts the open session as the daemon's work until it
+    /// closes, so the daemon stays while a reply can still come back over it.
+    pub(super) fn open(&self) {
+        let work = self
+            .begin_work
+            .as_ref()
+            .and_then(|begin| begin(SessionWork::Open));
+        let mut state = self.state.lock().unwrap();
+        if state.open {
+            state.open_work = work;
+        }
+        drop(state);
         self.activity.start();
     }
 
@@ -396,7 +412,7 @@ impl Peer {
         self.hold(SessionWork::Call).ok()
     }
 
-    /// Keeps this session from closing for being idle, without keeping the daemon awake.
+    /// Keeps this session from closing for being idle. The open session keeps the daemon awake.
     pub(super) fn hold_open(&self) -> Option<SessionActivity> {
         if *self.stopped.borrow() {
             return None;
@@ -531,7 +547,7 @@ impl Peer {
     }
 
     pub(super) fn close(&self) {
-        let (incoming, outgoing, foreground) = {
+        let (incoming, outgoing, foreground, open_work) = {
             let mut state = self.state.lock().unwrap();
             if !state.open {
                 return;
@@ -543,9 +559,11 @@ impl Peer {
                 std::mem::take(&mut state.incoming),
                 std::mem::take(&mut state.outgoing),
                 state.foreground.take(),
+                state.open_work.take(),
             )
         };
         drop(foreground);
+        drop(open_work);
         for (_, inbound) in incoming {
             inbound.cancel.send_replace(true);
         }

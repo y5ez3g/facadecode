@@ -154,7 +154,13 @@ fn ssh_args(transport: &SshTransport) -> &[String] {
 
 fn print_removed(removed: &MachineRemoveResult, given: &str) -> String {
     let name = display_name(removed.name.as_deref().unwrap_or(given));
-    println_or_end!("Removed the saved connection to {name}.");
+    // SEC-36: a machine known here without a saved connection still has its SSH authorization
+    // revoked; the daemon then returns no transport.
+    if removed.transport.is_some() {
+        println_or_end!("Removed the saved connection to {name}.");
+    } else {
+        println_or_end!("No saved connection to {name}.");
+    }
     if let Some(via) = &removed.via {
         println_or_end!("{name} is still reachable via {}.", display_name(via));
     }
@@ -370,8 +376,13 @@ impl SshSession {
 
 #[derive(Clone, Copy)]
 enum Bootstrap {
+    /// Serves after installing Facade Framework where it is missing or upgrading it where it is
+    /// older: `machine add` over its direct route.
     Serve,
+    /// Serves the build installed there, for the verified connection an add has just set up.
     InstalledServe,
+    /// Serves the build installed there for a foreground `machine connect`, which only wakes.
+    Connect,
     Admin(ssh::SshAdminMode),
 }
 
@@ -391,7 +402,7 @@ fn bootstrap_ssh(
     );
     let command = |shell| {
         let command = match bootstrap {
-            Bootstrap::Serve | Bootstrap::InstalledServe => {
+            Bootstrap::Serve | Bootstrap::InstalledServe | Bootstrap::Connect => {
                 ssh::remote_login_bootstrap_command(shell, home, build, true, may_install)
             }
             Bootstrap::Admin(mode) => ssh::remote_login_admin_command(shell, home, build, mode),
@@ -495,6 +506,11 @@ fn bootstrap_ssh(
             let destination = display_name(destination);
             return match bootstrap {
                 Bootstrap::Admin(_) => Err(HelperUnavailable(destination).into()),
+                Bootstrap::Connect => Err(anyhow::anyhow!(
+                    "Facade Framework is not installed on {destination}, and nothing was installed: \
+                     'facade machine connect' only wakes it. {}",
+                    machine_command_tip(target, "add", "Install it with")
+                )),
                 _ => Err(anyhow::anyhow!(
                     "The installed Facade Framework on {destination} cannot open this verified connection. Update Facade Framework there and try again."
                 )),
@@ -715,16 +731,22 @@ fn ssh_failure(destination: &str, ssh_args: &[String], why: &str) -> anyhow::Err
 }
 
 fn reconnect_tip(target: &SshTarget) -> String {
-    let prefix = ["facade", "machine", "connect"];
+    machine_command_tip(target, "connect", "Reconnect with")
+}
+
+/// `lead` and the `facade machine <subcommand>` command for `target`, with its home and the
+/// person's own SSH arguments, or those arguments one per line where they cannot be quoted.
+fn machine_command_tip(target: &SshTarget, subcommand: &str, lead: &str) -> String {
+    let prefix = ["facade", "machine", subcommand];
     let mut words = prefix.map(str::to_owned).to_vec();
     if let Some(home) = &target.home {
         words.extend(["--home".into(), home.clone()]);
     }
     words.extend(ssh::own_login_args(&target.ssh_args).iter().cloned());
     match repair_command(&words) {
-        Ok(command) => format!("Reconnect with '{command}'."),
+        Ok(command) => format!("{lead} '{command}'."),
         Err(words) => format!(
-            "Reconnect with 'facade machine connect' and these arguments, one per line:\n  {}",
+            "{lead} 'facade machine {subcommand}' and these arguments, one per line:\n  {}",
             words[prefix.len()..].join("\n  ")
         ),
     }
@@ -826,7 +848,7 @@ fn foreground(
     )
     .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
     let daemon = connect()?;
-    let session = bootstrap_ssh(&target, &words, Bootstrap::Serve, true)
+    let session = bootstrap_ssh(&target, &words, Bootstrap::Connect, true)
         .map_err(|error| target.explain_unidentified_login(error))?;
     let mut machine = String::new();
     relay_machine(

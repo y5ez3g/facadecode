@@ -1,8 +1,8 @@
 //! The agent operations that join several parts of the daemon: start, resume, stop, remove,
 //! rename, a run's exit, and the environment an agent's CLI started with. Each keeps the order the
-//! parts are called in (docs/framework/ARCHITECTURE.md): the number before the process, the process before
-//! the record, the record before the actor and the list, and the transaction before the list
-//! changes.
+//! parts are called in (docs/framework/islands/architecture.md): the number before the process,
+//! the process before the record, the record before the actor and the list, and the transaction
+//! before the list changes.
 
 use std::collections::{BTreeMap, hash_map::Entry};
 use std::sync::Arc;
@@ -39,6 +39,9 @@ use crate::{
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a resume waits for the ended run's exit to be saved and its session read.
 const PREVIOUS_RUN_TIMEOUT: Duration = Duration::from_secs(30);
+/// The launch note of a child kept at YOLO off by the agent that started it (SEC-9).
+const YOLO_OFF_FOR_CREATOR: &str = "Kept YOLO off for this run, though this machine's \
+    setting is on, because the agent that started it has YOLO off.";
 struct RunInstructions<'a> {
     address: String,
     folder: &'a str,
@@ -136,6 +139,8 @@ pub(crate) struct StartRequest {
     pub(crate) name: Option<String>,
     pub(crate) prompt: Option<String>,
     pub(crate) env: BTreeMap<String, String>,
+    /// `env` came from this machine's login shell rather than from a terminal.
+    pub(crate) from_login_shell: bool,
     pub(crate) cols: u16,
     pub(crate) rows: u16,
     pub(crate) colors: facade_screen::TerminalColors,
@@ -161,6 +166,8 @@ pub(crate) struct StopResult {
 
 pub(crate) struct RestartRequest {
     pub(crate) env: BTreeMap<String, String>,
+    /// `env` came from this machine's login shell rather than from a terminal.
+    pub(crate) from_login_shell: bool,
     pub(crate) unattended: bool,
     pub(crate) cols: u16,
     pub(crate) rows: u16,
@@ -412,7 +419,7 @@ impl Daemon {
             .create_local_worktree(Path::new(&destination.cwd), &branch)
             .await?;
         let start = async {
-            configured.find_program(&made.path, &settings, &args.env)?;
+            configured.find_program(&made.path, &settings, &args.env, args.from_login_shell)?;
             let destination = Destination {
                 cwd: made.path.clone(),
                 location_id: made.location_id,
@@ -473,7 +480,12 @@ impl Daemon {
             cwd: folder.to_string(),
             location_id: location_id(folder),
         };
-        configured.find_program(&destination.cwd, &settings, &args.env)?;
+        configured.find_program(
+            &destination.cwd,
+            &settings,
+            &args.env,
+            args.from_login_shell,
+        )?;
         Ok((settings, configured, destination))
     }
 
@@ -500,7 +512,15 @@ impl Daemon {
                 .await?;
             effect_time_left(origin.deadline)?;
         }
-        let yolo = settings.yolo;
+        // SEC-9: an agent's child has YOLO on only where this machine's setting and the agent's
+        // own run both have it on, so a run with YOLO off cannot widen its reach through a child.
+        // A person's start takes the setting.
+        let creator_yolo = !matches!(origin.caller, Caller::Agent { yolo: false, .. });
+        let yolo = settings.yolo && creator_yolo;
+        let notes = (settings.yolo && !creator_yolo)
+            .then(|| YOLO_OFF_FOR_CREATOR.to_owned())
+            .into_iter()
+            .collect();
         let policy = LaunchPolicy {
             origin: origin.launch,
             unattended: origin.unattended,
@@ -565,6 +585,7 @@ impl Daemon {
             policy,
             session: session.as_deref(),
             kind: RunKind::Start,
+            notes,
         };
         let prepared = self
             .prepare_run(
@@ -588,7 +609,7 @@ impl Daemon {
                 reservation,
                 &id,
                 agent::FIRST_RUN,
-                &prepared,
+                &mut prepared,
                 args.cols,
                 args.rows,
                 exit_sink(tx.clone()),
@@ -808,8 +829,7 @@ impl Daemon {
             self.runs.installed_run(&id, agent::FIRST_RUN)
         };
         self.watch_creator(&handle, watch_prompt).await;
-        // Listed now: the plugin's hold goes, and the session is followed.
-        prepared.let_go_of_plugin();
+        // Listed now: the session is followed.
         if self.runs.captures(&id) {
             self.runs.follow_session(
                 &id,
@@ -1271,8 +1291,15 @@ impl Daemon {
         let options = details.options.ok_or_else(|| {
             ErrorBody::internal(format!("the saved launch options for {id} are unavailable"))
         })?;
-        let resumed =
-            command_line::resume_entry(&settings, rule, &info.cli, &info.cwd, &args.env, options)?;
+        let resumed = command_line::resume_entry(
+            &settings,
+            rule,
+            &info.cli,
+            &info.cwd,
+            &args.env,
+            args.from_login_shell,
+            options,
+        )?;
         if rule.session.resume_requires_saved_session
             && crate::blocking_in_place(|| {
                 self.saved_session(rule, &info, &resumed.env, &resumed.words)
@@ -1297,6 +1324,7 @@ impl Daemon {
             },
             session: Some(&session),
             kind: RunKind::Resume,
+            notes: Vec::new(),
         };
         let mut prepared = self
             .prepare_run(
@@ -1339,7 +1367,7 @@ impl Daemon {
                 reservation,
                 &id,
                 number,
-                &prepared,
+                &mut prepared,
                 args.cols,
                 args.rows,
                 exit_sink(agent.mailbox()),
@@ -1397,7 +1425,6 @@ impl Daemon {
             self.runs.installed_run(&id, number)
         };
         let captures = prepared.captures;
-        prepared.let_go_of_plugin();
         if captures {
             self.runs.follow_session(
                 &id,

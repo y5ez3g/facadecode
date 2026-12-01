@@ -9,6 +9,8 @@ use super::projection::{self, Projection};
 
 pub(super) const LAUNCH_NOTES: &str = "launch-notes.json";
 const AUTOMATIC_TRUST: &str = "automatic-trust";
+/// Why the run's project entry could not be added as it started.
+const ENTRY_REFUSED: &str = "entry-refused";
 
 /// The private file plan carried by a prepared run. Only preparation interprets it.
 #[derive(Clone, Default)]
@@ -16,11 +18,11 @@ pub(crate) struct RunFiles {
     folder: Option<PathBuf>,
     session: Option<Option<String>>,
     contents: Vec<(String, String)>,
-    config_links: Vec<(PathBuf, PathBuf)>,
     projection: Option<Projection>,
 }
 
 impl RunFiles {
+    /// A new folder for a run of agent `id`: `<runs>/<id>/<random>`, which [`is_run_folder`] knows.
     pub(super) fn new(runs: &Path, id: &str) -> Self {
         let name = format!("{:016x}", facade_base::random_u64());
         Self {
@@ -39,15 +41,9 @@ impl RunFiles {
         self.folder.as_deref().expect("a rule has a run folder")
     }
 
-    pub(super) fn fill(
-        &mut self,
-        session: Option<Option<&str>>,
-        contents: Vec<(String, String)>,
-        config_links: Vec<(PathBuf, PathBuf)>,
-    ) {
+    pub(super) fn fill(&mut self, session: Option<Option<&str>>, contents: Vec<(String, String)>) {
         self.session = session.map(|value| value.map(str::to_owned));
         self.contents = contents;
-        self.config_links = config_links;
     }
 
     pub(super) fn project(&mut self, projection: Projection) {
@@ -89,19 +85,6 @@ impl RunFiles {
             write()
                 .map_err(|error| anyhow::anyhow!("could not write {}: {error}", path.display()))?;
         }
-        for (relative, original) in &self.config_links {
-            let alias = at.join(relative);
-            let parent = alias
-                .parent()
-                .expect("a run configuration alias has a parent");
-            private_folder(parent)?;
-            facade_base::files::link_config_entry(original, &alias).map_err(|error| {
-                anyhow::anyhow!(
-                    "could not link configuration entry {}: {error}",
-                    original.display()
-                )
-            })?;
-        }
         if let Some(projection) = &self.projection {
             projection.create(at)?;
         }
@@ -139,6 +122,12 @@ fn private_folder(path: &Path) -> io::Result<()> {
     facade_base::files::create_private_folder_all(path)
 }
 
+/// Whether `path` is where [`RunFiles::new`] puts a run's folder under `runs`. Both paths are
+/// canonical.
+pub(super) fn is_run_folder(runs: &Path, path: &Path) -> bool {
+    path.parent().and_then(Path::parent) == Some(runs)
+}
+
 pub(super) fn session_file(folder: &Path) -> PathBuf {
     folder.join(facade_rules::SESSION_FILE)
 }
@@ -160,6 +149,16 @@ pub(crate) fn note_automatic_trust(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Records why the run's project entry could not be added as it started, for its launch notes.
+pub(super) fn note_entry_refused(run: &Path, why: &str) -> io::Result<()> {
+    let mut file = facade_base::files::private_options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(run.join(ENTRY_REFUSED))?;
+    file.write_all(why.as_bytes())
+}
+
 pub(super) fn launch_notes(run: &Path) -> Vec<String> {
     let mut notes: Vec<String> = std::fs::read(run.join(LAUNCH_NOTES))
         .ok()
@@ -170,6 +169,11 @@ pub(super) fn launch_notes(run: &Path) -> Vec<String> {
             "Answered the workspace trust prompt because YOLO was on for this unattended launch."
                 .into(),
         );
+    }
+    if let Ok(why) = std::fs::read_to_string(run.join(ENTRY_REFUSED)) {
+        notes.push(format!(
+            "Could not give this run Facade's tools because {why}."
+        ));
     }
     notes
 }
@@ -217,6 +221,33 @@ pub(super) fn discard_unrecorded(runs: &Path, kept: &HashSet<String>) -> io::Res
 mod tests {
     use super::*;
 
+    /// The folder a run is given is a run folder; its agent's folder and a folder inside it are not.
+    #[test]
+    fn a_new_run_s_folder_is_a_run_folder() {
+        let runs = Path::new("/home/framework/runs");
+        let folder = RunFiles::new(runs, "a1").path().to_owned();
+        assert!(is_run_folder(runs, &folder));
+        assert!(!is_run_folder(runs, &runs.join("a1")));
+        assert!(!is_run_folder(runs, &folder.join("plugin")));
+        assert!(!is_run_folder(&runs.join("a1"), &folder));
+    }
+
+    /// A project entry refused as the run started shows in its launch notes, with why.
+    #[test]
+    fn a_refused_entry_shows_in_the_launch_notes() {
+        let run = crate::test_folder::TestFolder::new("run-entry-refused");
+        std::fs::write(run.join(LAUNCH_NOTES), r#"["Uses the facade server."]"#).unwrap();
+        assert_eq!(launch_notes(&run), ["Uses the facade server."]);
+        note_entry_refused(&run, "the file is not a JSON object Facade can read").unwrap();
+        assert_eq!(
+            launch_notes(&run),
+            [
+                "Uses the facade server.",
+                "Could not give this run Facade's tools because the file is not a JSON object Facade can read."
+            ]
+        );
+    }
+
     /// The run folders of agents without records go. Those of agents with records stay.
     #[test]
     fn a_run_without_a_record_loses_its_private_folder() {
@@ -247,7 +278,6 @@ mod tests {
         first.fill(
             Some(Some("86da4482-2bae-4a45-b193-a5664c19826a")),
             files.to_vec(),
-            vec![],
         );
         first.create().unwrap();
         assert_eq!(find(&runs, "a1"), Some(first.path().to_owned()));
@@ -270,7 +300,7 @@ mod tests {
                 file.display()
             );
         }
-        second.fill(None, vec![], vec![]);
+        second.fill(None, vec![]);
         second.create().unwrap();
         assert!(
             !session_file(second.path()).exists(),

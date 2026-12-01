@@ -846,6 +846,12 @@ mod tests {
     use crate::{HUMAN, Sender};
     use facade_screen::Screen;
 
+    /// Grok Build's rule: its MCP client replaces its first connection as it opens the session,
+    /// and its sign-in screen offers to continue signed out, which these tests use.
+    fn grok_rule() -> &'static facade_rules::Rule {
+        facade_rules::find("grok").unwrap().unwrap()
+    }
+
     use super::*;
 
     fn report(body: &str) -> StatusEvent {
@@ -1208,7 +1214,7 @@ mod tests {
     fn a_native_catalog_reconnect_uses_the_existing_startup_deadline() {
         let started = Instant::now();
         let mut agent = StateTracker::new(
-            facade_rules::find("agent").unwrap(),
+            Some(grok_rule()),
             started,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -1256,7 +1262,7 @@ mod tests {
     fn a_tool_connection_lost_after_use_reports_an_error_during_startup() {
         let started = Instant::now();
         let mut agent = StateTracker::new(
-            facade_rules::find("agent").unwrap(),
+            Some(grok_rule()),
             started,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -1617,14 +1623,16 @@ mod tests {
     fn a_sign_in_from_the_screen_state_reader_holds_the_tool_deadline() {
         let now = Instant::now();
         let mut agent = StateTracker::new(
-            facade_rules::find("agent").unwrap(),
+            Some(grok_rule()),
             now,
             Kept::new_run(ToolsGiven::Injected),
             None,
             None,
         );
         let mut screen = Screen::new(80, 24, 0);
-        screen.feed(b"    Press any key to log in...");
+        screen.feed(
+            "    Select ↑/↓ | Continue Enter | Continue signed out Esc | Quit Ctrl+q".as_bytes(),
+        );
         agent.observe(&screen);
         agent.asks(None, now);
 

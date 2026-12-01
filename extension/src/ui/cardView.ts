@@ -318,7 +318,7 @@ const AVATARS: { readonly [cli: string]: string } = {
 	opencode: 'avatar-opencode.png',
 	pi: 'avatar-pi.png',
 	devin: 'avatar-devin.png',
-	agent: 'avatar-cursor.png',
+	grok: 'avatar-grok.png',
 	'kiro-cli': 'avatar-kiro.png',
 	qoder: 'avatar-qoder.png',
 	omp: 'avatar-omp.png',

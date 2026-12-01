@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::agent::{AgentLabel, SessionMatch};
 use super::machine::{
     ExecutionOutcome, Kept, MachineIdConflict, MachineQueryResult, SshInteraction, Unavailable,
+    Unreached,
 };
 use super::message::{
     DeliveredVia, MessageRef, TextWritten, WindowDelivery, WindowDeliveryFailure,
@@ -103,6 +104,10 @@ pub struct ErrorData {
     /// take - the entry's name, such as `claude`. A client offers to open the settings file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry: Option<String>,
+    /// With `not_found` for a start whose CLI's program is not on the PATH it searched: that
+    /// program and, where the PATH came from a login shell, what to change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_not_on_path: Option<ProgramNotOnPath>,
     /// With `unavailable` when no member window took a message to `#human`: each window and why
     /// it could not take the message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,6 +118,10 @@ pub struct ErrorData {
     /// The original assigned message when its identity is known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_ref: Option<MessageRef>,
+    /// With `message_ref` after a reply wait: the message's address as the receipt gave it, such
+    /// as `m42@laptop`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_address: Option<String>,
     /// Delivery confirmed by the original send receipt before a result wait failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_via: Option<DeliveredVia>,
@@ -125,6 +134,9 @@ pub struct ErrorData {
     pub ssh_interaction: Option<SshInteraction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<Unavailable>,
+    /// With `unavailable` from a machine that is not connected: why it could not be reached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreached: Option<Unreached>,
     /// Complete references that matched a name or machine ID prefix.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<String>,
@@ -140,6 +152,17 @@ pub struct ErrorData {
     /// CLIs that can start here when the requested CLI is not configured.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub available_clis: Vec<String>,
+}
+
+/// A start's program that is not on the PATH it was looked for on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProgramNotOnPath {
+    /// The program looked for: the command its settings entry names, or its CLI's own program.
+    pub program: String,
+    /// Where that PATH came from a login shell without a terminal: which file the shell reads and
+    /// where to add the program's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_shell: Option<String>,
 }
 
 /// The recorded cause of an agent record's removal.
@@ -227,14 +250,17 @@ impl ErrorBody {
             keys_sent: None,
             kept: None,
             entry: None,
+            program_not_on_path: None,
             windows: None,
             window_delivery: None,
             message_ref: None,
+            message_address: None,
             delivered_via: None,
             record_removal: None,
             machine_id_conflict: None,
             ssh_interaction: None,
             unavailable: None,
+            unreached: None,
             candidates: Vec::new(),
             agents: Vec::new(),
             machines: Vec::new(),

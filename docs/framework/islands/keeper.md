@@ -1,11 +1,21 @@
 # Keeper
 
+## Guide
+
 One keeper per Facade home starts the CLIs, holds a copy of each CLI's terminal, and keeps a daemon
 running. Its terminal copies let a CLI survive a daemon crash or takeover. A replacement keeper can
 take over the CLIs that the daemon still holds. The `facade-keeper` crate in `framework/crates/keeper`
 runs as `facade keeper`.
 
-## Owns
+```mermaid
+flowchart LR
+    S["facade command or daemon<br/>(starts it)"] -->|launcher, startup channel| K["keeper<br/>facade keeper"]
+    D["daemon"] <-->|Keeper API v1 on the keeper socket| K
+    K -->|parent of, holds a terminal copy| C["CLIs"]
+    K -->|starts, watches| D
+```
+
+### What it owns
 
 - **The CLI processes.** Each CLI it starts is its child and leads a session and process group of its
   own; on Windows it runs in a pseudo console of its own and in a job of its own, which does not kill
@@ -25,35 +35,9 @@ runs as `facade keeper`.
 - **Its log**, `<home>/framework/logs/keeper.log`: its standard error, which whoever started it opened.
   The keeper keeps the last 30 days of this log through `facade_base::log::prune`.
 
-## Keeps
+### Boundaries
 
-- One thread, one wait: `poll` on Unix, an I/O completion port on Windows. No tokio, no locks, no
-  other threads, and no thread per CLI.
-- Only the process holding `keeper.lock` serves; a second keeper reports `contention` and exits.
-- The keeper accepts a connection after proving the daemon's user, PID and birth against
-  `framework/daemon.lock`. The daemon checks `framework/keeper.lock` before sending `hello`. A newly proved
-  connection replaces the previous one and starts a new handshake.
-- `hello` and each `call` require a JSON-RPC `id`. The first successful `hello` fixes the API version
-  for that connection. A call before hello or another hello after success returns `invalid_argument`.
-- A CLI starts with every signal at its default, no signal blocked, exactly the environment
-  `agent.start` gave, in its own session with the PTY as its controlling terminal.
-- A group signal is sent only after the leader's pid, birth and group prove the group is still
-  the CLI's. A forked CLI stays unreaped until its group is dealt with, so its IDs cannot be reused.
-- The keeper sends `changed` after the associated start, stop or sync response, and only on a link
-  that completed `hello`.
-- Base starts the selected daemon build. On Windows it can use the stable launcher after
-  verifying that it holds that build's bytes.
-- On Windows the keeper starts a published takeover immediately when it still holds a CLI, has
-  authenticated the departing daemon's first ping, observes its process exit with code 0, and
-  Base confirms a published build newer than the one in the clean-end note. Other restarts
-  follow the usual backoff.
-- The keeper exits when no daemon runs and it holds no CLI, and never otherwise except on
-  SIGTERM or SIGINT. On Windows it has no console, so nothing asks it to end; it is ended only by
-  `TerminateProcess`.
-- On Windows a daemon is started only once the one before it has ended, including one the
-  watchdog ended: only then may the next daemon take the terminals' pipe ends from it.
-
-## Never does
+It never does these:
 
 - Interpret a CLI, read a screen or terminal, touch the database, or know about messages,
   rules or settings.
@@ -68,45 +52,17 @@ runs as `facade keeper`.
 - Queue messages for a daemon that is not connected. A CLI end with nobody to tell is not reported;
   the next `hello` shows the CLI has ended.
 
-## Interface
+### Who it talks to
 
-**The `facade` program** (`crates/facade`):
+| Who | How | Where it is defined |
+| --- | --- | --- |
+| The `facade` program | Calls `facade_keeper::serve` for `facade keeper` | [Interface](#interface) |
+| A command or the daemon that starts it | The launcher and the startup report on `FACADE_STARTUP_CHANNEL` | [Interface](#interface) |
+| The daemon | One proved link on the keeper socket: Keeper API v1 calls, exit changes, terminal copies | [Keeper API](../spec/interfaces/keeper-api.md) |
+| The CLIs | Their parent: starts each in a PTY or pseudo console and signals its group | [How it works](#how-it-works) |
+| Base | Platform, protocol and log helpers | [Depends on](#depends-on) |
 
-- `facade keeper` calls `facade_keeper::serve() -> anyhow::Result<()>`. This is the crate's only
-  public item.
-
-**Whoever starts it**
-
-- A command that cannot reach the daemon and finds no daemon or keeper running
-  uses `facade_base::programs::start_keeper()` (`crates/facade/src/daemon_client.rs`).
-- The daemon uses `facade_base::service::launch` with the published `facade` launcher when it
-  replaces an ended keeper (`crates/daemon/src/runs/keeper_link`).
-- Both read the startup report on `FACADE_STARTUP_CHANNEL`: `started`, `contention` or
-  `failed <reason>`.
-
-**The daemon** uses the [keeper protocol](../../../framework/protocol/KEEPER.md), typed in
-`facade_base::api_v1::keeper`.
-
-- `hello {api_versions:[1]}` selects version `1` from the keeper's own support set. The result
-  gives the selected `api_version`, software `build` and held `agents`. A valid offer with no
-  common version returns `protocol_incompatible` with `details.supported_api_versions`.
-- The daemon sends `call {op,args}` to run `agent.start`, `agent.stop`, `agent.sync` or `daemon.ping`.
-  The response echoes the request ID and contains a result or a shared `ErrorBody`.
-- The keeper sends `changed {kind:"exit",agent_id,exit}` when a CLI ends, using the shared `ProcessExit`.
-- A successful `agent.start` response returns one terminal copy. An `agent.sync` request or successful
-  response can carry one copy. On macOS and Linux, `SCM_RIGHTS` carries a PTY master descriptor with
-  the first byte of the line. On Windows, the top-level `terminal` member names handles already
-  duplicated into the authenticated receiver's process. The receiver closes unused copies.
-
-**Programs it starts**
-
-- The selected daemon build through `facade_base::programs::start_daemon(framework, attempt)`.
-- The CLIs named by `agent.start`.
-
-**Environment it reads:** `FACADE_STARTUP_CHANNEL`, and `FACADE_HOME` through
-`facade_base::paths`.
-
-## Depends on
+#### Depends on
 
 - **`facade-base`:**
   - protocol uses `api_v1` for JSON-RPC and errors and `api_v1::keeper` for version negotiation and typed
@@ -130,9 +86,9 @@ runs as `facade keeper`.
   It copies `conpty.dll` and `OpenConsole.exe` into `<target dir>[/<triple>]/<profile>/conpty/`, and installation
   copies them into `framework/bin/<build>/conpty/`. Both architectures use the package folder's `LICENSE`.
 
-## Inside
+### How it works
 
-### Startup
+#### Startup
 
 `serve` takes the startup channel, closes every other inherited descriptor, creates the private
 home and takes `keeper.lock`. It then calls `Keeper::bind`, which:
@@ -147,7 +103,7 @@ Then `serve` reports `started`. Any failure before that is reported as `failed`.
 starts a daemon unless one already holds `daemon.lock`. That happens when a daemon started this
 keeper after the previous one ended.
 
-### The loop
+#### The loop
 
 ```mermaid
 flowchart TD
@@ -167,7 +123,7 @@ The keeper prunes its log on its first turn after startup, then once an hour. Th
 mechanism schedules it on Unix and Windows. Each turn handles its events and service deadlines
 before pruning. A prune failure is logged and the keeper continues.
 
-### What it holds
+#### What it holds
 
 `Keeper` (`keeper.rs`) holds the listener, the link, the supervisor, and the CLIs by agent ID.
 
@@ -180,7 +136,7 @@ stopped, its SIGKILL deadline. The `Tie` says how the keeper learns of the CLI's
 - `Blind`: synced where the system gives no such descriptor. Only a later stop or sync
   from the daemon deals with it.
 
-### Requests
+#### Requests
 
 The link reads complete lines and takes ownership of their resources. Both platform handlers use
 `runtime::admit` for hello order, API selection and operation decoding. It also checks which operations
@@ -203,14 +159,14 @@ its terminal copy when the operation calls for one. When an input line exceeds
   When the daemon gives the keeper a terminal for a CLI that already ended, the keeper acknowledges
   the sync and then reports `changed`.
 
-### Ends
+#### Ends
 
 When a CLI ends, the keeper kills the rest of its group if a stop was under way, while the unreaped
 leader still proves the group. Then it reaps the CLI, closes its master, drops it, and sends
 `changed` if a daemon said hello. A CLI that ends by itself leaves behind any processes it started,
 as closing a terminal does.
 
-### The daemon
+#### The daemon
 
 `Supervisor` (`supervisor.rs`) is either watching a daemon or waiting to start the next one.
 `due(now)` tells the loop what is owed.
@@ -226,7 +182,7 @@ as closing a terminal does.
 - **How the end is seen:** SIGCHLD for a daemon the keeper forked. For a daemon it found running,
   a process descriptor, or, where the system gives none, only its silence.
 
-### When the daemon changes
+#### When the daemon changes
 
 - **The daemon crashes or is killed by the watchdog.** The CLIs keep running on the keeper's
   masters. The next daemon says hello, learns from the response which CLIs the keeper holds, and
@@ -243,7 +199,7 @@ as closing a terminal does.
   birth, and syncs each CLI with `agent.sync`. When an adopted CLI later ends, the Unix keeper reports
   the observation time. The Windows keeper reads the exit code through the held process handle.
 
-### On Windows
+#### On Windows
 
 The same keeper, in `src/windows/`; the Unix modules are not built there.
 
@@ -291,7 +247,87 @@ The same keeper, in `src/windows/`; the Unix modules are not built there.
 - **The watchdog** ends a silent daemon with `TerminateProcess` and waits for its end to arrive
   before the backoff starts the next one.
 
-## Reading the code
+## Reference
+
+### Interface
+
+**The `facade` program** (`crates/facade`):
+
+- `facade keeper` calls `facade_keeper::serve() -> anyhow::Result<()>`. This is the crate's only
+  public item.
+
+**Whoever starts it**
+
+- A command that cannot reach the daemon and finds no daemon or keeper running
+  uses `facade_base::programs::start_keeper()` (`crates/facade/src/daemon_client.rs`).
+- The daemon uses `facade_base::service::launch` with the published `facade` launcher when it
+  replaces an ended keeper (`crates/daemon/src/runs/keeper_link`).
+- Both read the startup report on `FACADE_STARTUP_CHANNEL`: `started`, `contention` or
+  `failed <reason>`.
+
+**The daemon** uses the [keeper protocol](../spec/interfaces/keeper-api.md), typed in
+`facade_base::api_v1::keeper`.
+
+- `hello {api_versions:[1]}` selects version `1` from the keeper's own support set. The result
+  gives the selected `api_version`, software `build` and held `agents`. A valid offer with no
+  common version returns `protocol_incompatible` with `details.supported_api_versions`.
+- The daemon sends `call {op,args}` to run `agent.start`, `agent.stop`, `agent.sync` or `daemon.ping`.
+  The response echoes the request ID and contains a result or a shared `ErrorBody`.
+- The keeper sends `changed {kind:"exit",agent_id,exit}` when a CLI ends, using the shared `ProcessExit`.
+- A successful `agent.start` response returns one terminal copy. An `agent.sync` request or successful
+  response can carry one copy. On macOS and Linux, `SCM_RIGHTS` carries a PTY master descriptor with
+  the first byte of the line. On Windows, the top-level `terminal` member names handles already
+  duplicated into the authenticated receiver's process. The receiver closes unused copies.
+
+**Programs it starts**
+
+- The selected daemon build through `facade_base::programs::start_daemon(framework, attempt)`.
+- The CLIs named by `agent.start`.
+
+**Environment it reads:** `FACADE_STARTUP_CHANNEL`, and `FACADE_HOME` through
+`facade_base::paths`.
+
+### Invariants
+
+- One thread, one wait: `poll` on Unix, an I/O completion port on Windows. No tokio, no locks, no
+  other threads, and no thread per CLI.
+- Only the process holding `keeper.lock` serves; a second keeper reports `contention` and exits.
+- The keeper accepts a connection after proving the daemon's user, PID and birth against
+  `framework/daemon.lock`. The daemon checks `framework/keeper.lock` before sending `hello`. A newly proved
+  connection replaces the previous one and starts a new handshake.
+- `hello` and each `call` require a JSON-RPC `id`. The first successful `hello` fixes the API version
+  for that connection. A call before hello or another hello after success returns `invalid_argument`.
+- A CLI starts with every signal at its default, no signal blocked, exactly the environment
+  `agent.start` gave, in its own session with the PTY as its controlling terminal.
+- A group signal is sent only after the leader's pid, birth and group prove the group is still
+  the CLI's. A forked CLI stays unreaped until its group is dealt with, so its IDs cannot be reused.
+- The keeper sends `changed` after the associated start, stop or sync response, and only on a link
+  that completed `hello`.
+- Base starts the selected daemon build. On Windows it can use the stable launcher after
+  verifying that it holds that build's bytes.
+- On Windows the keeper starts a published takeover immediately when it still holds a CLI, has
+  authenticated the departing daemon's first ping, observes its process exit with code 0, and
+  Base confirms a published build newer than the one in the clean-end note. Other restarts
+  follow the usual backoff.
+- The keeper exits when no daemon runs and it holds no CLI, and never otherwise except on
+  SIGTERM or SIGINT. On Windows it has no console, so nothing asks it to end; it is ended only by
+  `TerminateProcess`.
+- On Windows a daemon is started only once the one before it has ended, including one the
+  watchdog ended: only then may the next daemon take the terminals' pipe ends from it.
+
+### Change guide
+
+- **Files.** The crate is `framework/crates/keeper/`; the Windows keeper is `src/windows/`. The wire types are
+  `facade_base::api_v1::keeper` in [base](base.md); request admission is `src/runtime.rs` `admit`, shared by both
+  platforms.
+- **Tests.** `cargo test --locked -p facade-keeper` and the scenarios
+  `cargo test --locked -p facade-scenarios --test keeper` from `framework/`, through `scripts/test-all.sh` as
+  [testing](../quality/testing.md) describes. A change to custody or replacement also runs the takeover scenarios in
+  `framework/tests/tests/upgrade.rs`.
+- **Docs.** The [Keeper API](../spec/interfaces/keeper-api.md) for wire changes, which follow the
+  [compatibility review](engineering.md#compatibility-contracts); this page for ownership, loop or platform changes.
+
+Read the code in this order:
 
 1. `src/lib.rs`: `serve`, from startup to `Keeper::run`.
 2. `src/keeper.rs`: `Keeper::turn`, the loop, then `collect_children`, `cli_ended` and
@@ -303,3 +339,13 @@ The same keeper, in `src/windows/`; the Unix modules are not built there.
 6. `src/link.rs` and `src/wake.rs`: the connection and the `poll`.
 7. On Windows, `src/windows/`: `mod.rs` (`Keeper::turn`, `completed`), `requests.rs`,
    `console.rs` (`ConPty::start`), `cli.rs`, `supervisor.rs`, `link.rs` and `port.rs`.
+
+### Pitfalls
+
+- **Windows services ended with the SSH session that woke them.** Windows OpenSSH ends every process left in the
+  session's job, so the keeper, daemon and agents ended when that session closed. Services now start with
+  `CREATE_BREAKAWAY_FROM_JOB`, and again without it only on access denied (#124 `aa9cd5ad0`, `616f849dc`,
+  `f9d225a45`; [fixes](../quality/fixes-2026-11.md#network-and-remote)).
+- **macOS group signals.** A process group whose members had all exited could return a permission error to the
+  signal call, so a normal stop recorded an error. `signal_group` now verifies the group and its exited members
+  first (#122 `c27abb6e0`).

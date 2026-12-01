@@ -1,7 +1,8 @@
-//! Checks the published schemas, references, and TypeScript against the typed registries.
+//! Checks the published schemas, TypeScript and the generated regions of the interface documents
+//! against the typed registries. The documents in `docs/framework/spec/interfaces/` are written by
+//! hand around their regions, each between `<!-- generated: NAME -->` and
+//! `<!-- end generated: NAME -->`.
 //! Regenerate with FACADE_REGENERATE=1 cargo test -p facade-base --test protocol_files.
-
-use std::path::PathBuf;
 
 use serde_json::json;
 
@@ -10,8 +11,8 @@ mod codegen;
 
 #[test]
 fn generated_protocol_files_match_rust_definitions() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../protocol");
-    let extension_ts = dir.join("../../extension/src/base/frameworkProtocol.ts");
+    let root = codegen::repository();
+    let extension_ts = root.join("extension/src/base/frameworkProtocol.ts");
     let files = codegen::generate_daemon_files()
         .into_iter()
         .chain(codegen::generate_keeper_files());
@@ -19,18 +20,18 @@ fn generated_protocol_files_match_rust_definitions() {
     for (name, text) in files {
         let expected = text.replace("\r\n", "\n");
         if regenerate {
-            std::fs::write(dir.join(name), &expected).unwrap();
-            if name == "protocol.ts" {
+            std::fs::write(root.join(name), &expected).unwrap();
+            if name == codegen::PROTOCOL_TS {
                 std::fs::write(&extension_ts, &expected).unwrap();
             }
         }
-        let kept = std::fs::read(dir.join(name)).unwrap_or_default();
+        let kept = std::fs::read(root.join(name)).unwrap_or_default();
         assert!(
             std::str::from_utf8(&kept).unwrap().replace("\r\n", "\n") == expected,
-            "framework/protocol/{name} differs from the Rust definitions. Run \
+            "{name} differs from the Rust definitions. Run \
              FACADE_REGENERATE=1 cargo test -p facade-base --test protocol_files"
         );
-        if name == "protocol.ts" {
+        if name == codegen::PROTOCOL_TS {
             assert_eq!(
                 kept,
                 std::fs::read(&extension_ts).unwrap(),

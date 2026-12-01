@@ -420,15 +420,26 @@ impl LifecycleActivity for Daemon {
     }
 }
 
+/// A machine that a lookup by name or number alone did not search, as its query left it.
+pub struct Unsearched<'a> {
+    pub name: &'a str,
+    /// It was sleeping and left asleep; otherwise it could not be reached.
+    pub sleeping: bool,
+    /// Why its query failed, where known.
+    pub error: Option<&'a str>,
+}
+
 /// What a lookup of `input` alone says about the machines it did not search, if any: the sleeping
-/// ones it left asleep and the ones it could not reach, each with its reason.
-pub fn unsearched_machines(
-    input: &str,
-    sleeping: &[&str],
-    unreachable: &[(&str, &str)],
-) -> Option<String> {
+/// ones it left asleep and the ones it could not reach, each with its reason. The daemon's
+/// not-found error and the Shell's both say it, so a person and a model read the same words.
+pub fn unsearched_machines(input: &str, machines: &[Unsearched<'_>]) -> Option<String> {
+    let sleeping: Vec<_> = machines
+        .iter()
+        .filter(|machine| machine.sleeping)
+        .map(|machine| machine.name)
+        .collect();
     let mut parts = Vec::new();
-    let skipped = match sleeping {
+    let skipped = match sleeping[..] {
         [] => None,
         [machine] => Some(format!(
             "{machine} is sleeping and was not searched; use {input}@{machine}"
@@ -444,9 +455,10 @@ pub fn unsearched_machines(
             "{skipped}, or run 'facade resume' to list the agents you can resume there"
         ));
     }
-    for (machine, reason) in unreachable {
+    for machine in machines.iter().filter(|machine| !machine.sleeping) {
+        let reason = machine.error.unwrap_or("it could not be reached");
         let reason = reason.trim_end_matches('.');
-        parts.push(format!("{machine} could not be searched: {reason}"));
+        parts.push(format!("{} could not be searched: {reason}", machine.name));
     }
     (!parts.is_empty()).then(|| parts.join(". "))
 }
@@ -655,7 +667,7 @@ async fn start_and_serve(
         daemon.settle_exit(agent.id().to_string(), exit, agent);
     }
     daemon.expire_agents(&kept_since(SystemTime::now())).await;
-    // A plugin whose runs ended while no daemon ran goes now.
+    // A plugin or project entry whose runs ended while no daemon ran goes now.
     daemon.runs.let_go_of_unused_plugins();
     daemon.runs.serve_keeper();
     if let Some(results) = daemon.messages.take_results() {
@@ -669,7 +681,9 @@ async fn start_and_serve(
     daemon.network.set_session_work(move |work| {
         let work = match work {
             network::SessionWork::Call => Work::Call,
-            network::SessionWork::Viewer | network::SessionWork::Foreground => Work::MachineSession,
+            network::SessionWork::Open
+            | network::SessionWork::Viewer
+            | network::SessionWork::Foreground => Work::MachineSession,
         };
         lifecycle
             .begin(work)
@@ -683,6 +697,7 @@ async fn start_and_serve(
         tokio::spawn(async move { daemon.serve_target(request).await });
         true
     });
+    // The names machines were last seen with, for errors about one that is not in the live table.
     let store = daemon.store.clone();
     daemon.network.set_machine_names(move |machine_id| {
         blocking_in_place(|| store.known_machine_names())

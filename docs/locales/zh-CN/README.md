@@ -86,9 +86,9 @@ Facade Extension 将你在本台计算机上打开的各 Facade Extension 窗口
 ## 从源码构建
 
 - **扩展：**将 [`extension/AGENTS.md`](../../../extension/AGENTS.md) 提供给你的编程 Agent 即可构建安装包。
-- **IDE：**将 [`docs/ide/RELEASE.md`](../../ide/RELEASE.md) 提供给你的编程 Agent 即可构建应用程序。
+- **IDE：**将 [`docs/ide/RELEASE.md`](../../ide/release.md) 提供给你的编程 Agent 即可构建应用程序。
 
-关于贡献指南和分支规范，请参阅 [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) 和 [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md)。
+关于贡献指南和分支规范，请参阅 [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) 和 [`docs/ide/ENGINEERING.md`](../../ide/engineering.md)。
 
 ## 反馈
 

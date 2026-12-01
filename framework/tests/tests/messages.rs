@@ -1049,7 +1049,8 @@ fn shell_receives_only_the_first_linked_reply_from_the_managed_recipient() {
     let output = output_within(shell, secs(10)).expect("the linked reply ends the command");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(output.stderr.is_empty(), "{}", stderr(&output));
-    assert_eq!(output.stdout, reply.as_bytes());
+    // The reply ends with a line break, so the shell's prompt starts on a line of its own.
+    assert_eq!(output.stdout, format!("{reply}\n").as_bytes());
 
     let duplicate = worker_tools.call("send_message", linked);
     assert_eq!(duplicate["status"], "failure", "{duplicate}");
@@ -1102,6 +1103,7 @@ fn a_guest_can_answer_shell_and_a_late_reply_exceeds_the_same_delivery_and_reply
     let output = output_within(shell, secs(10)).expect("the Guest reply ends the command");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(output.stderr.is_empty(), "{}", stderr(&output));
+    // A reply that ends with a line break gets no second one.
     assert_eq!(output.stdout, reply.as_bytes());
 
     let began = Instant::now();

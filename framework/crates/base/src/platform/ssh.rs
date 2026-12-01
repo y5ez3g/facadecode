@@ -409,6 +409,17 @@ pub fn dedicated_login_args(
     Ok(words)
 }
 
+/// Whether saved login arguments log in with Facade Framework's own key alone, as
+/// [`dedicated_login_args`] saves them: a refused login then means the other machine no longer
+/// accepts that key, or that the key file is gone here.
+pub fn uses_dedicated_key(saved: &[String]) -> bool {
+    saved.len() > DEDICATED_KEY_OPTIONS.len()
+        && saved
+            .iter()
+            .zip(DEDICATED_KEY_OPTIONS)
+            .all(|(word, option)| word == option)
+}
+
 /// The person's own arguments in login arguments that [`dedicated_login_args`] or
 /// [`trusted_login_args`] saved, without the options and key Facade put before them, for a command
 /// that can ask for a password again. Arguments saved any other way come back unchanged.

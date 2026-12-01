@@ -86,9 +86,9 @@ El IDE es una bifurcación (fork) de VS Code que se instala junto a su editor ac
 ## Compilación desde el código fuente
 
 - **Extensión:** Proporcione [`extension/AGENTS.md`](../../../extension/AGENTS.md) a su agente de programación para compilar el paquete.
-- **IDE:** Proporcione [`docs/ide/RELEASE.md`](../../ide/RELEASE.md) a su agente de programación para compilar la aplicación.
+- **IDE:** Proporcione [`docs/ide/RELEASE.md`](../../ide/release.md) a su agente de programación para compilar la aplicación.
 
-Para conocer las pautas de contribución y la disciplina de ramas, consulte [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) y [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md).
+Para conocer las pautas de contribución y la disciplina de ramas, consulte [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) y [`docs/ide/ENGINEERING.md`](../../ide/engineering.md).
 
 ## Comentarios y soporte
 

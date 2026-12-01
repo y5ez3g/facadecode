@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use facade_base::api_v1::daemon::SshInteraction;
 use facade_base::api_v1::{ErrorBody, MAX_LINE_BYTES};
+use facade_base::model::machine::Unreached;
 use facade_base::ssh::{
     BOOTSTRAP_INSTALL, BOOTSTRAP_READY, BOOTSTRAP_SERVE, BootstrapAction, REMOTE_BOOTSTRAP_BEGIN,
     RemoteLoginShell, RemoteProbe, RemoteSystem, SshMode, bootstrap_action, parse_remote_home,
@@ -147,14 +148,23 @@ impl Pipes {
             BootstrapAction::Serve => wire::in_time(pipes.serve(BOOTSTRAP_SERVE)).await,
             BootstrapAction::Install => pipes.serve(BOOTSTRAP_INSTALL).await,
             BootstrapAction::NeedsInstall => {
-                return Err(wire::error(
+                // Only a start or resume over a direct connection installs, so this holds for a
+                // query here, an operation, and any request a machine on the way forwards.
+                let mut error = wire::error(
                     "not_found",
                     format!(
-                        "Facade Framework is not installed on {}. Starting an agent there installs it.",
+                        "Facade Framework is not installed on {}, and nothing was installed. \
+                         Starting an agent there over a direct connection installs it, as does \
+                         adding the machine directly with 'facade machine add'.",
                         ssh.config.ssh_destination,
                     ),
-                )
-                .into());
+                );
+                wire::detail(
+                    &mut error,
+                    "unreached",
+                    serde_json::json!(Unreached::NotInstalled),
+                );
+                return Err(error.into());
             }
             BootstrapAction::UpgradeLocal => {
                 return Err(wire::error(

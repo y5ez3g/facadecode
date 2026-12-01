@@ -43,7 +43,7 @@ fn own_facade_line(test: &TestHome, cli: &str) {
             &server.to_string(),
         ),
         "devin" => write(test, ".config/devin/mcp_config.json", &server.to_string()),
-        "agent" => write(test, ".cursor/mcp.json", &server.to_string()),
+        "grok" => write(test, ".cursor/mcp.json", &server.to_string()),
         "kiro-cli" => write(test, ".kiro/settings/mcp.json", &server.to_string()),
         "qoder" => write(test, ".qoder/settings.json", &server.to_string()),
         "omp" => write(test, ".omp/agent/mcp.json", &server.to_string()),
@@ -56,7 +56,7 @@ fn own_facade_line(test: &TestHome, cli: &str) {
 #[test]
 fn a_run_beside_the_person_s_own_facade_line_gets_facade_s_tools() {
     for cli in [
-        "claude", "codex", "opencode", "pi", "muse", "agy", "devin", "agent", "kiro-cli", "qoder",
+        "claude", "codex", "opencode", "pi", "muse", "agy", "devin", "grok", "kiro-cli", "qoder",
         "omp",
     ] {
         let test = TestHome::new(&format!("beside-{cli}"));
@@ -127,7 +127,7 @@ fn has_no_facade_skill(test: &TestHome, cli: &str, run: &Value) -> bool {
         "codex" => !command.contains("--skill") && !folder.join(skill).exists(),
         "muse" | "opencode" | "pi" | "kiro-cli" => !folder.join(skill).exists(),
         "devin" | "qoder" => !command.contains("--skill") && !folder.join(skill).exists(),
-        "agent" => !folder.join("cursor-plugin").join(skill).exists(),
+        "grok" => !command.contains("--plugin-dir") && !folder.join(skill).exists(),
         "omp" => !folder.join("omp-facade").join(skill).exists(),
         "agy" => !test
             .project

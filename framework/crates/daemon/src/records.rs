@@ -222,7 +222,7 @@ impl OperationTarget {
                 }
                 Stop => Some((
                     Reason::Unsupported,
-                    "is a Guest and cannot be stopped by Facade",
+                    "is a Guest and cannot be stopped by Facade Framework",
                 )),
                 Remove => Some((Reason::Unsupported, "is a Guest and cannot be removed")),
                 Resume => Some((Reason::Unsupported, "is a Guest and cannot be resumed")),

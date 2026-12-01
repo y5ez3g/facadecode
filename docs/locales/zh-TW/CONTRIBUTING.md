@@ -14,7 +14,7 @@
 
 ## 程式碼
 
-這個儲存庫的運作方式寫在 [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md) 裡：如何設定建置環境、用哪些命令檢查變更，以及下列規則的完整版本。
+這個儲存庫的運作方式寫在 [`docs/ide/ENGINEERING.md`](../../ide/engineering.md) 裡：如何設定建置環境、用哪些命令檢查變更，以及下列規則的完整版本。
 
 - 從 `main` 建立分支，命名為 `feature/<number>-<name>`。
 - 只用合併，不用 rebase：功能審查通過後，以 `--no-ff` 合併進 `main`。

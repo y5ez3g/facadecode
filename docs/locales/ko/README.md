@@ -86,9 +86,9 @@ IDE 미리 보기 다운로드: [macOS (Apple silicon, .dmg)](https://github.com
 ## 소스에서 빌드
 
 - **확장 프로그램:** 패키지를 빌드하려면 코딩 에이전트에게 [`extension/AGENTS.md`](../../../extension/AGENTS.md)를 제공하세요.
-- **IDE:** 애플리케이션을 빌드하려면 코딩 에이전트에게 [`docs/ide/RELEASE.md`](../../ide/RELEASE.md)를 제공하세요.
+- **IDE:** 애플리케이션을 빌드하려면 코딩 에이전트에게 [`docs/ide/RELEASE.md`](../../ide/release.md)를 제공하세요.
 
-기여 가이드라인 및 브랜치 규칙에 대한 자세한 내용은 [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) 및 [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md)를 참조하세요.
+기여 가이드라인 및 브랜치 규칙에 대한 자세한 내용은 [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) 및 [`docs/ide/ENGINEERING.md`](../../ide/engineering.md)를 참조하세요.
 
 ## 피드백
 

@@ -304,9 +304,8 @@ impl Daemon {
     }
 
     pub(crate) fn restore_machine_connections(&self) -> anyhow::Result<()> {
-        let names = blocking_in_place(|| self.store.known_machine_names())?;
         for saved in blocking_in_place(|| self.store.saved_ssh())? {
-            let name = names.get(&saved.config.machine_id).cloned();
+            let name = self.network.kept_name(&saved.config.machine_id);
             self.network.restore_saved_ssh(saved, name);
         }
         for (id, route) in blocking_in_place(|| self.store.remembered_routes())? {
@@ -386,6 +385,8 @@ impl Daemon {
             })
             .collect();
         if found.is_empty() {
+            // A selector can name a machine seen before by any of its kept names, so this reads
+            // them all rather than one by ID through `Network::kept_name`.
             let known = blocking_in_place(|| self.store.known_machine_names())
                 .map_err(ErrorBody::internal)?;
             found.extend(known.into_iter().filter_map(|(machine_id, name)| {
@@ -425,7 +426,24 @@ impl Daemon {
         }
     }
 
+    /// Opens the route to `machine_id`, waking a sleeping machine with the Facade Framework it has.
+    /// It never installs or upgrades Facade Framework there: every operation but a start and a
+    /// resume onto that machine ([`Self::ensure_route_to_run`]) only wakes.
     pub(crate) async fn ensure_machine_route(
+        &self,
+        machine_id: &str,
+        caller: &wire::Caller,
+    ) -> Result<(), ErrorBody> {
+        self.network
+            .wake_installed_route(machine_id, caller)
+            .await
+            .map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
+    }
+
+    /// As [`Self::ensure_machine_route`] for what makes an agent run on `machine_id`, a start
+    /// there or a resume onto it: over a direct connection, it installs Facade Framework where it
+    /// is missing or upgrades it where it is older. A machine on the way only wakes.
+    pub(crate) async fn ensure_route_to_run(
         &self,
         machine_id: &str,
         caller: &wire::Caller,
@@ -436,13 +454,14 @@ impl Daemon {
             .map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
     }
 
-    /// The network knows names only for machines it can reach; name an unreachable one as it
-    /// was last seen.
+    /// The network names an unreachable machine as it was last seen where it builds the error
+    /// from the machine's identity; an error it built before it knew the name, from the live
+    /// table alone, gets that kept name here.
     fn named_machine(&self, machine_id: &str, mut error: ErrorBody) -> ErrorBody {
         if !error.message.contains(machine_id) {
             return error;
         }
-        let Some(name) = self.known_machine_name(machine_id) else {
+        let Some(name) = self.network.kept_name(machine_id) else {
             return error;
         };
         error.message = error.message.replace(machine_id, &name);
@@ -453,26 +472,6 @@ impl Daemon {
             machine.name = name;
         }
         error
-    }
-
-    fn known_machine_name(&self, machine_id: &str) -> Option<String> {
-        blocking_in_place(|| self.store.known_machine_names())
-            .ok()?
-            .remove(machine_id)
-    }
-
-    /// As [`Self::ensure_machine_route`] for a query: a sleeping machine on a direct route starts
-    /// the build it has, without installing or upgrading it. Later hops of a forwarded route wake
-    /// as before.
-    pub(crate) async fn query_machine_route(
-        &self,
-        machine_id: &str,
-        caller: &wire::Caller,
-    ) -> Result<(), ErrorBody> {
-        self.network
-            .wake_installed_route(machine_id, caller)
-            .await
-            .map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
     }
 
     pub(crate) fn machine_failure(&self, machine_id: &str, error: ErrorBody) -> ErrorBody {
@@ -494,7 +493,8 @@ impl Daemon {
                         .unwrap_or_else(|| MachineIdentity {
                             machine_id: machine_id.to_owned(),
                             name: self
-                                .known_machine_name(machine_id)
+                                .network
+                                .kept_name(machine_id)
                                 .unwrap_or_else(|| machine_id.to_owned()),
                         });
                     offline_machine(identity)
@@ -507,21 +507,27 @@ impl Daemon {
         error
     }
 
+    /// Removes the saved connection to a machine and, SEC-36, revokes the Facade Framework SSH
+    /// authorization this account gave it: the `# facade:<name>:<ID>` lines of its
+    /// authorized_keys. A machine known here that has no saved connection still has its lines
+    /// revoked, and the result then carries no transport; a machine never seen here is refused.
     pub(crate) async fn remove_machine(
         &self,
         args: wire::MachineRemoveArgs,
     ) -> Result<wire::MachineRemoveResult, ErrorBody> {
         let _changing = self.machine_changes.lock().await;
-        let (id, name) = if let Some(id) = args.expected_machine_id {
+        let (id, name, known) = if let Some(id) = args.expected_machine_id {
             if !is_uuid_v4(&id) {
                 return Err(ErrorBody::invalid_argument(
                     "expected_machine_id must be a full machine ID",
                 ));
             }
-            (id.clone(), id)
+            let known = self.network.kept_name(&id);
+            let name = known.clone().unwrap_or_else(|| id.clone());
+            (id, name, known.is_some())
         } else {
             let target = self.select_machine(machine_selector(&args.machine)?)?;
-            (target.machine_id, target.name)
+            (target.machine_id, target.name, true)
         };
         let machine_id = &id;
         if *machine_id == self.machine_id {
@@ -530,24 +536,28 @@ impl Daemon {
                 ErrorBody::invalid_argument("cannot remove the local machine"),
             ));
         }
-        let name = self
+        let live = self
             .network
             .machines()
             .into_iter()
-            .find(|machine| machine.machine_id == *machine_id)
-            .map_or(name, |machine| machine.name);
+            .find(|machine| machine.machine_id == *machine_id);
+        let known = known || live.is_some();
+        let name = live.map_or(name, |machine| machine.name);
         let saved = blocking_in_place(|| self.store.delete_connection(machine_id))
-            .map_err(ErrorBody::internal)?
-            .ok_or_else(|| {
-                self.machine_failure(
-                    machine_id,
-                    ErrorBody::new(
-                        Reason::NotFound,
-                        "this machine has no saved connection to remove",
-                    ),
-                )
-            })?;
-        self.network.remove_saved(machine_id);
+            .map_err(ErrorBody::internal)?;
+        if saved.is_none() && !known {
+            return Err(self.machine_failure(
+                machine_id,
+                ErrorBody::new(
+                    Reason::NotFound,
+                    "this machine has no saved connection to remove",
+                ),
+            ));
+        }
+        if saved.is_some() {
+            self.network.remove_saved(machine_id);
+        }
+        self.revoke_ssh_authorization(machine_id, &name);
         let route = self
             .network
             .machines()
@@ -560,9 +570,9 @@ impl Daemon {
             .and_then(|route| self.machine_address_part(&route[0]).ok());
         self.publish_machine_table();
         Ok(wire::MachineRemoveResult {
-            machine_id: saved.config.machine_id,
+            machine_id: id.clone(),
             name: Some(name),
-            transport: Some(wire::SshTransport {
+            transport: saved.map(|saved| wire::SshTransport {
                 ssh_destination: saved.config.ssh_destination,
                 ssh_args: saved.argv,
                 remote_home: saved.config.remote_home,
@@ -570,6 +580,34 @@ impl Daemon {
             reachable,
             via,
         })
+    }
+
+    /// SEC-36: revokes the lines this account's authorized_keys keeps for `machine_id`, under the
+    /// file's own lock, replacing the file whole with its permissions kept. Where the daemon
+    /// cannot write it, as a Windows Administrators file it is not elevated for, it logs why; the
+    /// Shell's remove then tries again and says what to do.
+    fn revoke_ssh_authorization(&self, machine_id: &str, name: &str) {
+        let revoked = blocking_in_place(|| {
+            let file = facade_base::ssh::authorization_file()?;
+            let revoked = file.revoke_peer(machine_id)?;
+            Ok::<_, anyhow::Error>((revoked, file.path().to_owned()))
+        });
+        match revoked {
+            Ok((true, path)) => crate::log(
+                "info",
+                &format!(
+                    "revoked the SSH authorization of machine {name} ({machine_id}) in {}",
+                    path.display()
+                ),
+            ),
+            Ok((false, _)) => {}
+            Err(error) => crate::log(
+                "warn",
+                &format!(
+                    "could not revoke the SSH authorization of machine {name} ({machine_id}): {error:#}"
+                ),
+            ),
+        }
     }
 
     pub(crate) async fn rename_local_machine(

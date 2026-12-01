@@ -97,6 +97,8 @@ pub(crate) struct RouteHold(#[allow(dead_code)] activity::SessionActivity);
 
 #[derive(Clone, Copy)]
 pub(crate) enum SessionWork {
+    /// The session itself, while it is open.
+    Open,
     Call,
     Viewer,
     Foreground,
@@ -212,14 +214,21 @@ impl Network {
         assert!(self.0.machine_names.set(Box::new(names)).is_ok());
     }
 
+    /// The name kept for `machine_id` from when this machine last saw it, for a machine that is
+    /// not in the live table: the one place that names one machine by its ID. Matching a machine
+    /// selector against every machine seen before reads the whole table instead
+    /// (`Daemon::select_machine`).
+    pub(crate) fn kept_name(&self, machine_id: &str) -> Option<String> {
+        self.0
+            .machine_names
+            .get()
+            .and_then(|names| names(machine_id))
+    }
+
     /// `machine` with its kept name where the live table knows only its ID.
     fn named(&self, mut machine: MachineIdentity) -> MachineIdentity {
         if machine.name == machine.machine_id
-            && let Some(name) = self
-                .0
-                .machine_names
-                .get()
-                .and_then(|names| names(&machine.machine_id))
+            && let Some(name) = self.kept_name(&machine.machine_id)
         {
             machine.name = name;
         }
@@ -511,7 +520,7 @@ impl Network {
             let next = &forward.route[0];
             if let Some(attempt) = route_attempt {
                 tokio::select! {
-                    result = self.open_saved_hop(next, attempt) => result?,
+                    result = self.open_saved_hop(next, attempt.passing_through()) => result?,
                     () = session::expires(deadline) => return Err(wire::unavailable(
                         identity, ExecutionOutcome::NotExecuted, wire::TIMEOUT_BEFORE_TARGET,
                     )),
@@ -768,6 +777,7 @@ impl Registered {
 
     fn activate_with_saved(&self, saved: Option<SavedSsh>) -> Result<(), ErrorBody> {
         let mut state = self.network.0.state.lock().unwrap();
+        let local = state.local.build.clone();
         let mut link = state.pending_links.remove(&self.id).expect("reserved link");
         if let Some(saved) = saved {
             link.origin = self
@@ -784,17 +794,23 @@ impl Registered {
                 .get_mut(machine_id)
                 .filter(|saved| saved.generation == *generation)
                 .ok_or_else(|| wire::error("cancelled", "The saved connection was replaced."))?;
-            saved.opened(self.id, &link.remote);
-        } else if let Some(saved) = state.saved.get_mut(&link.remote.machine_id) {
-            saved.seen(&link.remote);
+            if saved.opened(self.id, &link.remote, &local) {
+                self.network.start_attempt(saved, wake::RouteAttempt::Wake);
+            }
+        } else if let Some(saved) = state.saved.get_mut(&link.remote.machine_id)
+            && saved.seen(&link.remote, &local, None)
+            && !saved.connecting
+        {
+            // Another connection to an older machine serves what waited, but a start or resume
+            // there still upgrades it through its saved connection.
+            self.network.start_attempt(saved, wake::RouteAttempt::Wake);
         }
-        for id in state.equivalent_foreground_links(&link) {
-            self.network
-                .recheck_foreground_link(&mut state, id, self.id);
+        for id in state.equivalent_earlier_links(&link) {
+            self.network.recheck_earlier_link(&mut state, id, self.id);
         }
         state.clear_sleeping(&link.remote.machine_id);
         let events = &self.network.0.events;
-        self.peer.start_idle();
+        self.peer.open();
         let _ = events.send(Event::SessionOpened {
             session: self.id,
             machine: link.remote.clone(),

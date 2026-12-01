@@ -1,0 +1,444 @@
+# Architecture
+
+## Guide
+
+Facade Framework manages agents in one Facade home and provides Shell and Facade API v1's MCP entry point. This page
+is the map of its processes, their threads on each platform, the interfaces between them, the islands of the Rust
+workspace and the rules between islands. Each island has its own page in this folder; the
+[glossary](../glossary.md) defines the terms, and [overview](../spec/overview.md) says what the product is.
+
+### Processes
+
+```mermaid
+flowchart LR
+    P["facade commands"] -->|daemon protocol| D["daemon<br/>facade daemon"]
+    E["VS Code extension host"] -->|daemon protocol| D
+    K["keeper<br/>facade keeper"] -->|starts, watches| D
+    D -->|keeper protocol, terminals| K
+    K -->|parent of| C["CLIs, each in a PTY or pseudo console"]
+    C -->|runs, MCP over stdio| R["relay<br/>facade-mcp"]
+    R -->|relay hello, then MCP lines| D
+    C -->|runs| H["facade hook …"]
+    H -->|the run's session file| D
+    D <-->|daemon API through SSH| S["peer machine serve"]
+    S <-->|original peer frames| Q["peer daemon"]
+```
+
+Facade Framework runs at most one keeper and one daemon per Facade home. Each service holds a lock file in the home's `framework/` folder.
+Shell, the VS Code extension host and the MCP relay connect to Facade Framework for their home. Its daemon forwards
+requests over SSH when the target agent runs on another machine.
+
+| Process | Program | Lives | Threads |
+| --- | --- | --- | --- |
+| Command | `facade <command>` | One command. It connects to the daemon and starts services when the command permits | Blocking client. A cold start adds a process reaper. Attach and the foreground SSH bridge add workers for terminal I/O and forwarding. [Startup](../../../framework/crates/facade/src/daemon_client.rs) (`reach_daemon`) · [Attach](../../../framework/crates/facade/src/attach.rs) (`attach`) · [SSH client bridge](../../../framework/crates/facade/src/machine.rs) (`foreground`) |
+| Hook | `facade hook …`, run by a CLI | One hook call. It uses the run's files and exits 0 | The command and a worker for the [bounded stdin read](../../../framework/crates/facade/src/hooks.rs) (`read_json`) |
+| Keeper | `facade keeper` | While it holds a CLI or a daemon runs | One, around one `poll`, or on Windows one I/O completion port: no tokio, no locks |
+| Daemon | `facade daemon` | Until 30 seconds pass with no running agent, local client, open machine session or unfinished work | A tokio runtime (below) |
+| Relay | `facade-mcp`, run by a CLI or an MCP client | As long as its MCP client runs | One, around one `poll`; on Windows the loop around an I/O completion port, and one thread that reads standard input |
+| Editor | VS Code workspace extension host | A workspace's connection and its terminal views | The host's Node event loop and asynchronous daemon connection. [Editor entry and Attach](../../extension/engineering/architecture.md#61-one-local-facade-framework-connection-per-extension-host) |
+| Remote Shell | `facade machine serve`, run by SSH | The peer stream to the remote daemon | Blocking relay with a worker for the other direction. [Remote stdio bridge](../../../framework/crates/facade/src/machine.rs) (`serve_stdio`) |
+| CLI | `claude`, `codex`, … | Until it ends or is stopped | The CLI's own |
+
+**Starting.** A command connects to the daemon's socket. When nothing responds, no daemon holds the daemon lock and no
+keeper runs, it selects the programs: it installs its own build into `framework/bin/` only when that build ranks
+above the selected one or none is selected, and otherwise leaves the selected build in place
+(`framework/crates/base/src/platform/programs.rs` `start_keeper`). It then starts the keeper from the selected build through the launcher. The
+keeper starts the daemon, and the command says `hello` until the daemon responds, within the startup budget: 75
+seconds without progress and 180 seconds in all from the first claim
+(`framework/crates/base/src/platform/startup.rs` `NO_PROGRESS` and `TOTAL`). A start still waiting after 10 seconds reports its current stage on standard error. A service reports
+`started`, `contention` or `failed` to whoever started it, on a startup channel. The daemon accepts clients only after
+it has recovered every agent it can read. Nothing runs at login.
+
+**Programs.** `framework/bin/<build>/` holds each build's `facade` and `facade-mcp`; on Windows, `facade.exe`,
+`facade-mcp.exe` and `conpty\`, the ConPTY package every Windows build ships. Two launchers, `framework/bin/facade` and
+`framework/bin/facade-mcp` (with `.exe` on Windows), name the current build: symbolic links into it on macOS and Linux; on
+Windows, copies of its programs, pointed at another build by renaming the one in use aside and copying the new one in,
+with `framework/bin/current-build` naming the build. Runs are given launcher paths only, so a run's next hook or MCP server
+is always the current build's.
+
+An install or upgrade also checks the launchers in an existing `core/bin/` for configurations
+saved before the directory was renamed. While Core has active agents, both launchers keep serving
+Core and the installer names the agents to finish or stop before rerunning it. When Core is idle,
+the installer checks its service identities, stops the old daemon and lets the old keeper exit.
+It waits up to five seconds to reserve both Core locks, then updates both launchers to a Framework
+build that the old VS Code extension can start, and says nothing about it. When it cannot, it says
+why and that the launchers still start the earlier Facade until its agents end and the installer
+runs again. The saved records and programs remain in `core/`.
+
+**The keeper keeps the CLIs.** The keeper starts and supervises managed CLIs. On macOS and Linux each leads a session
+and process group of its own in a PTY. On Windows each runs in a pseudo console made through ConPTY, in a job of its
+own. The keeper and daemon retain native terminal copies, and the agent actor uses a copy for I/O. A replacement keeper
+can adopt a live CLI and watch it exit. The [Keeper API](../spec/interfaces/keeper-api.md)
+defines native custody and the platform details. A terminal outlives either service:
+
+- When the daemon ends, the keeper starts another, after 0.5 seconds, doubling after repeated failures up to 30
+  seconds. The new daemon takes the terminals back and recovers each screen from its log.
+- When the keeper ends, the daemon keeps every terminal and starts another keeper, which takes the CLIs over.
+- The daemon pings the keeper every second. A daemon silent for 15 seconds is killed and started again; a daemon
+  still starting has the shared startup budget until its first ping.
+
+**A newer build takes over.** The newer program negotiates the daemon API and offers independent daemon and keeper
+version sets to `daemon.upgrade`. The running daemon requires overlap with its daemon set before install and drain.
+When managed CLIs are still running, the current Keeper API version must be confirmed and present in the target
+Keeper set. The old daemon installs the compatible build, points the launchers at it, drains, sends clients `closing`
+and exits. With live runs, the same Keeper starts the replacement daemon and retains its CLIs and terminals. The
+replacement recovers records and screens. A version refusal leaves the running build, keeper and CLIs in place.
+
+The [daemon takeover](../spec/interfaces/daemon-api.md) and
+[keeper replacement](../spec/interfaces/keeper-api.md) references define version checks and the
+formal API support window for each endpoint.
+
+**A machine connects on demand.** A reachable list, a scoped stop or a lookup by bare agent name or number can
+probe saved SSH routes without waking a sleeping daemon. Only `machine add`, starting an agent on a machine and
+resuming a session onto it install Facade Framework there where it is missing or upgrade it where it is older, and
+only over the direct connection (`framework/crates/base/src/platform/ssh.rs` `bootstrap_action`;
+`framework/crates/daemon/src/network/wake.rs` `RouteAttempt::passing_through`). A start or resume upgrades such a
+machine even when it is already connected with an older build (`framework/crates/daemon/src/network/topology.rs`
+`Topology::runs_older`): the installer takes over that machine's services, so its agents keep running. If the upgrade
+fails, the start or resume fails with the install's error, while the open session keeps serving queries, sends and
+Attach, and a later start tries again (`framework/crates/daemon/src/network/saved.rs` `Saved::seen`). Every other
+operation, queries, operations on a running agent, `machine rename` and the foreground `machine connect` included,
+only wakes a machine with the build it has: an older build answers as it is, and a home without Facade Framework
+fails and names `machine add`. A machine in between only wakes the next one.
+A remote home whose build ranks above the local one is refused whatever the operation: SSH reports that the local
+installation needs an upgrade (`BootstrapAction::UpgradeLocal` in the same `ssh.rs`).
+In-flight calls, foreground connects and remote Attach watches keep their routes active, including on forwarding hops.
+A `send -r` that waits for its reply and a remote start that waits for its start result keep their direct sessions
+active until the result arrives or the wait ends, whether the connection is one-way, saved both ways or held by
+`machine connect`. A machine in between does not keep its own sessions for that wait; through it, use `machine connect`.
+Notices, start results and command-line replies open their route first, as a send does, waking the machine where needed.
+Without a usable route they fail once and are logged; nothing keeps or resends them.
+An idle saved session closes after 10 minutes (`IDLE_DELAY` in `framework/crates/daemon/src/network/activity.rs`),
+so within that time a reply from the other machine comes back even over a one-way connection; after that it needs
+`machine add --bidirectional` or `machine connect`. An open session counts as work for the daemons on both ends, so
+neither exits before it closes, even with no agents; their 30 idle seconds start when it closes
+(`framework/crates/daemon/src/network/session.rs` `Peer::open`, work `MachineSession`). The machine table keeps the
+saved settings for the next request.
+
+### The daemon's threads
+
+- **Runtime**: tokio's multi-thread runtime (`framework/crates/daemon/src/lib.rs` `run`). On macOS and Linux it has as many workers as the
+  machine's parallelism, at least 2 and at most 16, and 4 when the parallelism cannot be read. On Windows it has 2
+  workers, and its blocking pool has up to 10 threads, which end after 150 ms idle.
+- **Tasks** include one actor for each managed agent with its terminal, screen, state and typist, and one task for each
+  connection, call and watch. The layer also follows runs, Guests, results and long waits, sweeps expired data and
+  handles idle exit.
+- **Blocking work**: store writes, screen logs and checkpoints, state files and file preparation run on tokio's
+  blocking workers, or in place on a worker that first moves its other tasks away.
+- **Dedicated threads** read and write the keeper link. On Windows, the terminal I/O thread uses a completion port to
+  read and write the managed agents' terminals.
+
+The keeper's loop and its [Windows completion port](keeper.md#on-windows) are described in
+[keeper](keeper.md#the-loop), and the relay's loop in [relay](relay.md#how-it-works).
+
+### Interfaces between processes
+
+| Between | Interface | Defined in |
+| --- | --- | --- |
+| A client and the daemon | Daemon API v1 uses one JSON-RPC 2.0 object per line on `/tmp/facade-framework-<uid>/daemon-<key>.sock` or Windows `\\.\pipe\facade-framework-daemon-<key>`. Clients negotiate `api_versions` in `hello`, then use `call`, `watch`, `unwatch` and `cancel`. The daemon sends `changed` and `closing`. | [Daemon API](../spec/interfaces/daemon-api.md) |
+| The daemon and the keeper | Keeper API v1 negotiates its own version on the keeper socket. The daemon calls `agent.start`, `agent.stop`, `agent.sync` and `daemon.ping`, and the keeper reports exits with `changed`. The associated terminal is a PTY master or, on Windows, handles duplicated into the receiving process and carried in the same line. | [KEEPER](../spec/interfaces/keeper-api.md) |
+| A relay and the daemon | The connection starts with `hello` using `relay:1` and then exchanges MCP lines. The daemon verifies the actor and awaits typed operations in the same process. A planned `closing` confirms receipt of completed inbox reads and terminal inputs before the daemon switches builds. | [The relay](../spec/interfaces/daemon-api.md) |
+| A CLI and its relay | MCP over standard input and output, negotiated by its date-format `protocolVersion`. Facade API v1's MCP entry point supplies the instructions and catalog of eight tools. | [MCP](../spec/interfaces/mcp.md) |
+| A CLI and its hooks | The CLI runs `facade hook <event> …` with its hook input. The hook saves the session the input reports in the run's session file, which the daemon follows, and prints, in the CLI's own format, the instructions the run's start wrote | [facade](facade.md), [rules](rules.md) |
+| Two daemons | Daemon API v1 with an authenticated `machine` hello, followed by calls, watches and changes in both directions. A machine session runs over SSH to the installed `facade machine serve` and can forward traffic along a route. The API version determines compatibility. | [Machine sessions](../spec/interfaces/daemon-api.md) |
+| A CLI and the daemon | What the CLI draws in its terminal, and its own reports of what it does, the Program Status Protocol (OSC 7501) | [States](../spec/interfaces/daemon-api.md) |
+
+The protocols' types, framing and client live in [base](base.md); `framework/protocol/` is generated from them. The
+relay depends on no other Facade Framework crate, so it reckons the daemon's socket path itself, by the same rule as base;
+scenario tests that go through the relay keep the two the same.
+
+From `framework/` in an isolated checkout, build the programs and run the [relay scenario](../../../framework/tests/tests/mcp.rs)
+with a fresh `TMPDIR`. The scenario creates its Facade home there and starts the fake CLI.
+
+```sh
+cargo build &&
+  relay_test_tmp=$(mktemp -d) &&
+  TMPDIR="$relay_test_tmp" cargo test -p facade-scenarios --test mcp \
+    a_line_of_a_mebibyte_goes_through_the_relay_each_way -- --exact
+```
+
+The scenario sends a request with a method name 1 MiB long through the relay. The daemon replies with JSON-RPC error
+`-32601` and an error message longer than 1 MiB. The next `ping` on the same connection returns an empty object.
+
+The daemon owns the store, `framework/facade.db`. The daemon process writes and migrates it. The offline machine-name
+helper reads the committed local name from the existing store when the service sleeps. The home's files each have
+one owner island. See the [storage format and migrations](daemon.md#storage-format-and-migrations).
+
+### Islands
+
+An island owns its data and offers a few clear interfaces. Each crate is an island. Its modules are child islands,
+down to one file. The code outside an island's children is its layer.
+
+```text
+framework
+├── base       shared conventions: identity, paths, time, log
+│   ├── model       shared agent, machine, message, terminal and error types
+│   ├── protocol    API v1 framing, separate daemon and Keeper registries, the daemon client
+│   ├── platform    what Facade Framework asks of the operating system
+│   ├── settings    facade.json
+│   └── texts       what a model reads: instructions and tool definitions
+├── screen     a headless terminal for one agent
+├── rules      what Facade Framework knows of each CLI: rule files
+│   ├── command_line  program, arguments, model, effort, YOLO
+│   ├── compose       the launch command of a start or resume, in order
+│   ├── input         the input box and pastes
+│   ├── state         what the screen says of the agent's state
+│   ├── sessions      session files and the CLIs' session variables
+│   └── wiring        tools, hooks and plugins installed for a run
+├── keeper     starts and supervises CLIs, retains their native terminals
+│   └── runtime     shared request admission, launch arguments and timing
+├── relay      facade-mcp
+├── daemon     the agent list, the store, and the orders that join its parts
+│   ├── agent       one actor per agent
+│   │   ├── terminal    daemon-side I/O on a native copy, and waiting input
+│   │   ├── screen      the agent's screen and its log
+│   │   ├── state       the managed agent's state
+│   │   ├── typist      typing, and delivering messages into the input box
+│   │   ├── viewers     the clients watching the screen
+│   │   └── readiness   trust, tools and the first prompt
+│   ├── messages    message delivery and inbox coordination
+│   ├── store       SQLite records, transactions and migrations
+│   ├── runs        the CLI runs
+│   │   ├── keeper_link   the keeper connection and the runs it holds
+│   │   └── preparation   run folders, environment, plugins, session following
+│   ├── records     agent numbers, names and reach
+│   ├── windows     working locations and start preflight
+│   │   └── locations   private folder discovery, checks and Git worktree creation
+│   ├── network     SSH connections, machine sessions, routes and forwarding
+│   ├── guests      external MCP connections and Guest records
+│   ├── lifecycle   the daemon's own life: idle exit, a newer build's takeover, its log
+│   ├── server      client connections
+│   └── mcp         Facade Framework's MCP tools behind each relay
+└── facade     the facade program
+    ├── cli         command syntax and argument validation
+    ├── daemon_client  bounded Shell startup, connect and upgrade waits
+    ├── help        public help pages
+    ├── commands    agent commands and status
+    ├── attach      showing an agent's terminal
+    ├── hooks       what a CLI's hooks run
+    ├── machine     SSH commands and the remote endpoint
+    └── upgrade     stable installer and takeover results
+```
+
+### Rules
+
+#### Rules between islands
+
+1. **ARCH-1** **The parent orders effects across siblings.** It gives a child a narrow handle, a channel sender or a
+   closure. A child can use shared values and helpers from its layer or an explicit dependency in the parent's
+   approved interface. For example, Store uses the daemon layer's `StartKey` and samples the cutoff supplied by its
+   caller. The parent retains the Daemon. [Start receipt](../../../framework/crates/daemon/src/store/mod.rs) (`Store::find_start`)
+2. **ARCH-2** **A child reports up** with return values, with events on a channel its parent gave it (`RunEvent`,
+   `GuestEvent`), through a trait its parent implements (the server's `Service`), or through closures its parent gave
+   it (the MCP server's `ActorServices`).
+3. **ARCH-3** **Every piece of data has one owner.** Fields are private. Store owns SQL, migrations and transactions
+   on one connection. Each daemon part uses its table handle; the daemon layer decides when to publish a committed
+   result. Every file and folder in the home has one owner. [Storage](daemon.md#storage-format-and-migrations)
+4. **ARCH-4** **Rust visibility defines the available interface.** A parent declares its children privately and
+   exposes only the required items at the narrowest visibility. Review checks which modules use crate-visible items
+   against the parent's approved dependencies.
+5. **ARCH-5** **Locks.** Only the daemon nests locks, in the order [daemon](daemon.md) gives: its layer's
+   first, a part's after. The keeper and the relay take no locks: the keeper has one thread, and the relay one on
+   macOS and Linux and two on Windows, its loop and the thread that reads its standard input.
+6. **ARCH-6** **One place for each kind of knowledge.** Base's platform, Keeper and Relay own OS-specific process,
+   terminal and transport behavior. Shell's [repair-command formatter](../../../framework/crates/facade/src/errors.rs) (`repair_command`)
+   selects the quoting syntax displayed to the person. Rules owns CLI-specific behavior; Base holds the texts a model
+   reads. Records gives agent numbers, and messages gives message numbers.
+7. **ARCH-7** **Errors.** An island's interface returns the protocol's error, `ErrorBody` with a `Reason`, where a
+   client will see it.
+8. **ARCH-8** **Machine boundaries.** Agents and messages are known by their machine ID and number, never by a
+   process ID or a local path. A relay's process ID and start time only show that its connection is still the same
+   live relay. A machine session uses the same operations as a local caller, with its origin and target carried by
+   the protocol. Socket paths follow [Daemon API](../spec/interfaces/daemon-api.md). Connected clients, including
+   VS Code, get machine and agent data through the daemon protocol. Offline Shell help uses the daemon's read-only
+   local name helper; service status starts the daemon.
+
+#### Operations that span islands
+
+The daemon's layer calls its islands in a fixed order so state can be recovered or explained after an interruption.
+
+9. **ARCH-9** **Start.** Records assigns an agent number and runs asks the Keeper to start the CLI. The daemon commits
+   the launch and any first prompt together, creates the actor and establishes any prompt hold, publishes the run,
+   then starts prompt delivery.
+10. **ARCH-10** **Delivery.** The destination commits the inbox message before acknowledging acceptance. For managed
+    terminals, Messages persists paste start before the typist writes terminal bytes. A cancellation can withdraw a
+    message before paste start. A started paste continues. Settlement normally writes the outcome before
+    notification. An ordinary settlement write error still reports the observed outcome. A Guest read settles only
+    the messages returned with their content. A command-line result wait belongs to the originating connection. The
+    assigning machine checks the replying actor against the saved recipient before handing the first linked reply to
+    that wait.
+11. **ARCH-11** **Session.** The daemon commits a session report before it sends the session to the agent's actor. A
+    Shell list or resume query reads the current native name or preview for that session on the machine that holds
+    it.
+12. **ARCH-12** **Screen.** The actor records output and resize in its screen log before it applies them to the
+    terminal engine.
+13. **ARCH-13** **Removal.** The daemon confirms the running CLI exited before it deletes the record and inbox in one
+    transaction. It then publishes the removal and disposes of the actor, run, screen and run folders.
+14. **ARCH-14** **Guest connection.** The daemon assigns a number and saves a Guest's identity and YOLO setting before
+    listing it. Ending the connection removes the record and inbox together and settles the messages it has not
+    taken.
+15. **ARCH-15** **Starting a helper across machines.** The starter's machine reserves a message number for the first
+    prompt's result. The running machine commits the agent, prompt and reserved number in one transaction so a retry
+    finds the same receipt. A failed prompt uses the reserved number. Successful delivery clears it. Shell and VS Code
+    starts have no creator inbox.
+16. **ARCH-16** **Finishing a dedicated Shell Attach.** The server learns that the watched run has exited
+    independently of the dedicated Shell connection's outgoing buffer. It allows a short drain for the final screen
+    bytes and exit status, then closes the connection and releases its watch. Shared connections keep their
+    independent watches.
+
+#### Processes and services
+
+17. **ARCH-17** A Facade home runs at most one keeper and one daemon; each holds its lock in the home's `framework/`
+    folder.
+18. **ARCH-18** The daemon serves clients only after it has recovered every agent it can read.
+19. **ARCH-19** A run is only given launcher paths, never a build's program, so its next hook or MCP server is the
+    current build's.
+20. **ARCH-20** A terminal outlives either service: the keeper keeps it while the daemon is replaced, and the daemon
+    keeps it while the keeper is replaced.
+
+### Why it works this way
+
+- **A keeper apart from the daemon.** The keeper is small and rarely changes, so the CLIs and their terminals survive
+  a daemon crash, a watchdog kill and a takeover by a newer build. The daemon, which changes often, holds everything
+  else.
+- **A relay that knows almost nothing.** A CLI keeps the same `facade-mcp` process across Facade Framework upgrades, so
+  the relay knows only a small fixed contract and passes MCP lines through unchanged.
+- **A fixed order across islands.** Committing before publishing, and logging before applying, lets a replacement
+  daemon recover or explain every interrupted start, delivery, session, screen change and removal.
+- **Installation only over a direct connection.** Upgrading a machine reached through another one would change a
+  machine the person did not name; a machine in between only wakes the next one.
+
+### Not done
+
+- Nothing runs at login; services start on demand and exit when idle.
+- A keeper never replaces itself in place with another build; a new keeper build runs after the old keeper exited.
+- No operation other than the ones named under [Processes](#processes) installs or upgrades another machine, and
+  nothing downgrades one; a newer remote build is refused.
+- Notices, start results and command-line replies are not kept or resent when no route is usable.
+
+## Reference
+
+### Rules
+
+| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
+| --- | --- | --- | --- | --- |
+| ARCH-1 | WHEN an operation has effects in two sibling islands, THE parent island MUST order them and give each child only a narrow handle, channel sender or closure. | `framework/crates/daemon/src/lib.rs` `Daemon`; `framework/crates/daemon/src/store/mod.rs` `Store::find_start` | none | implemented |
+| ARCH-2 | WHEN a child island reports to its parent, THE child MUST use a return value, a channel its parent gave it, a trait its parent implements or closures its parent gave it. | `framework/crates/daemon/src/runs/mod.rs` `RunEvent`; `framework/crates/daemon/src/server/mod.rs` `Service` | none | implemented |
+| ARCH-3 | THE store MUST own all SQL, migrations and transactions on one connection, AND every file and folder in the home MUST have one owner island. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | none | implemented |
+| ARCH-4 | THE parent island MUST declare its children privately and expose only the items its siblings need, at the narrowest visibility. | each crate's `lib.rs` and `mod.rs` | none | implemented |
+| ARCH-5 | WHERE locks nest, THE daemon MUST take its layer's lock before a part's; THE keeper and THE relay MUST NOT take locks. | [daemon](daemon.md#invariants); `framework/crates/keeper/src/keeper.rs` `Keeper::turn`; `framework/crates/relay/src/relay.rs` `run` | none | implemented |
+| ARCH-6 | THE platform module of base, the keeper and the relay MUST own OS-specific behavior, AND rules MUST own CLI-specific behavior. | `framework/crates/base/src/platform/`; `framework/crates/rules/src/lib.rs` `find`; `framework/crates/facade/src/errors.rs` `repair_command` | none | implemented |
+| ARCH-7 | WHEN an island's interface fails where a client will see it, THE island MUST return the protocol's `ErrorBody` with a `Reason`. | `framework/crates/base/src/protocol/api_v1/frame.rs` `ErrorBody` | none | implemented |
+| ARCH-8 | THE daemon MUST identify agents and messages by machine ID and number, never by a process ID or a local path. | `framework/crates/base/src/protocol/address/` `selector`; `framework/crates/base/src/model/` | none | implemented |
+| ARCH-9 | WHEN an agent starts, THE daemon MUST commit the launch and any first prompt together before it creates the actor, publishes the run and starts prompt delivery. | `framework/crates/daemon/src/operations.rs` `Daemon::start_in` | `framework/tests/tests/prompts.rs` `start_agent_s_prompt_goes_first_without_a_success_notice`; `framework/tests/tests/reliability.rs` `a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart` | implemented |
+| ARCH-10 | WHEN a message is delivered to a managed terminal, THE daemon MUST commit the inbox message before acknowledging it AND persist paste start before the typist writes terminal bytes. | `framework/crates/daemon/src/delivery.rs` `Daemon::route_send`; `framework/crates/daemon/src/messages/handle.rs` `DeliveryHandle::begin_paste` | `framework/tests/tests/reliability.rs` `a_cancelled_send_whose_paste_has_not_begun_is_withdrawn_and_kept_nowhere`, `a_cancelled_send_whose_paste_began_goes_on` | implemented |
+| ARCH-11 | WHEN a CLI reports its session, THE daemon MUST commit the report before it sends the session to the agent's actor. | `framework/crates/daemon/src/runs/mod.rs` `RunEvent::Session` | `framework/tests/tests/resume.rs` `a_session_reported_while_no_daemon_ran_is_recorded_before_clients_are_served` | implemented |
+| ARCH-12 | WHEN output or a resize reaches an agent's screen, THE actor MUST record it in the screen log before the terminal engine applies it. | `framework/crates/daemon/src/agent/screen/` `LoggedScreen::feed` | `framework/crates/daemon/src/agent/screen/tests.rs` `a_crash_at_any_step_of_publishing_a_checkpoint_loses_nothing` | implemented |
+| ARCH-13 | WHEN an agent is removed, THE daemon MUST confirm its CLI exited before it deletes the record and inbox in one transaction. | `framework/crates/daemon/src/operations.rs` `Daemon::remove` | `framework/tests/tests/agents.rs` `remove_ends_a_running_agent_first_and_removes_an_ended_one` | implemented |
+| ARCH-14 | WHEN a Guest joins, THE daemon MUST save its number, identity and YOLO setting before listing it; WHEN its connection ends, THE daemon MUST remove the record and inbox together. | `framework/crates/daemon/src/guests/`; `framework/crates/daemon/src/store/guests.rs` `GuestTable::keep_guest` | `framework/tests/tests/guests.rs` `an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay` | implemented |
+| ARCH-15 | WHEN an agent starts a helper on another machine, THE starter's machine MUST reserve the first prompt's result number AND the running machine MUST commit the agent, prompt and reserved number in one transaction. | `framework/crates/daemon/src/store/messages.rs` `MessageTable::reserve_result_number`; `framework/crates/daemon/src/store/mod.rs` `Store::insert_launch_with_prompt` | `framework/tests/tests/machines.rs` `a_remote_childs_first_prompt_result_reaches_its_creator_once` | implemented |
+| ARCH-16 | WHEN the run watched by a dedicated Shell Attach exits, THE server MUST allow a short drain for the final screen bytes and exit status, then close the connection and release its watch. | `framework/crates/daemon/src/server/` `Service::watch_shell` | `framework/tests/tests/lifecycle.rs` `unread_dedicated_shell_attach_closes_and_allows_natural_idle_exit` | implemented |
+| ARCH-17 | THE keeper and THE daemon MUST each hold their home's service lock, so a home runs at most one of each. | `framework/crates/base/src/platform/service.rs` `lock_home` | `framework/tests/tests/lifecycle.rs` `commands_starting_facade_together_start_one_keeper_and_one_daemon`; `framework/tests/tests/keeper.rs` `a_second_daemon_loses_the_home_lock_and_changes_nothing` | implemented |
+| ARCH-18 | WHEN the daemon starts, THE daemon MUST NOT serve clients before it has recovered every agent it can read. | `framework/crates/daemon/src/recovery.rs` `recover` | `framework/tests/tests/recovery.rs` `a_hundred_agents_are_recovered_without_a_stall_kill_and_listed_all_at_once` | implemented |
+| ARCH-19 | WHEN a run is prepared, THE daemon MUST give it launcher paths only, never a build's own program. | `framework/crates/base/src/platform/programs.rs` `launcher` | `framework/tests/tests/commands.rs` `facade_runs_from_its_build_s_folder_and_runs_name_the_launchers` | implemented |
+| ARCH-20 | WHEN either service ends, THE other service MUST keep every terminal copy and hand it to the replacement. | `framework/crates/daemon/src/runs/keeper_link/mod.rs` `KeeperLink::take_back`; `framework/crates/keeper/src/runtime.rs` `admit` | `framework/tests/tests/keeper.rs` `a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal`; `framework/tests/tests/upgrade.rs` `an_attached_terminal_reconnects_through_a_takeover_and_its_keys_arrive_once` | implemented |
+
+### Crate index
+
+The dependency column lists direct Facade Framework crate dependencies. Run the acceptance selectors from `framework/` with
+`cargo test --locked` in an isolated checkout. See [test isolation](engineering.md#tests).
+
+| Island | Owns | Entry interface | Direct dependencies | Existing acceptance selector |
+| --- | --- | --- | --- | --- |
+| [`facade-base`](base.md) | Shared model, API contracts, paths, settings, text assets and native primitives | [`model`, `api_v1` and platform exports](../../../framework/crates/base/src/lib.rs) (`lib.rs`) | None | [`-p facade-base --test protocol_files`](../../../framework/crates/base/tests/protocol_files.rs) |
+| [`facade-screen`](screen.md) | Terminal state, scrollback, terminal replies and redraws | [`Screen` and `ScreenView`](../../../framework/crates/screen/src/lib.rs) | None | `-p facade-screen --lib` |
+| [`facade-rules`](rules.md) | CLI rule files, launch composition, input and state reading, sessions, hooks and plugins | [`entries`, `start_managed_launch_command`, `read_input`, `read_state` and `hook`](../../../framework/crates/rules/src/lib.rs) | `facade-base`, `facade-screen` | [`-p facade-rules --test input`](../../../framework/crates/rules/tests/input.rs), `-p facade-rules --test state` |
+| [`facade-keeper`](keeper.md) | CLI processes, native terminal custody and daemon supervision | [`facade_keeper::serve`](../../../framework/crates/keeper/src/lib.rs) and the independent [Keeper API](../spec/interfaces/keeper-api.md) | `facade-base` | [`-p facade-scenarios --test keeper`](../../../framework/tests/tests/keeper.rs) (`keeper_v1_handshake_and_native_terminal_ownership`) |
+| [`facade-relay`](relay.md) | MCP stdio transport, reconnect and replay | [`facade-mcp`](../../../framework/crates/relay/src/main.rs) and the [relay connection](../spec/interfaces/daemon-api.md) | None | [`-p facade-scenarios --test mcp`](../../../framework/tests/tests/mcp.rs) |
+| [`facade-daemon`](daemon.md) | Agent actors, the SQLite store, messages, working locations, guests, peer sessions and MCP tools | [`run`, `offline_machine_name` and `unsearched_machines`](../../../framework/crates/daemon/src/lib.rs), client and peer operations through the [Daemon API](../spec/interfaces/daemon-api.md) | `facade-base`, `facade-screen`, `facade-rules` | [`-p facade-scenarios --test protocol`](../../../framework/tests/tests/protocol.rs) |
+| [`facade`](facade.md) | Public Shell syntax and output, hooks, interactive Attach, installer and machine command entry points | [`facade` command dispatch](../../../framework/crates/facade/src/main.rs), including `daemon`, `keeper` and `machine serve` | `facade-base`, `facade-screen`, `facade-rules`, `facade-keeper`, `facade-daemon` | [`-p facade-scenarios --test cli --test help`](../../../framework/tests/tests/cli.rs) |
+
+### Interfaces inside the crates
+
+- **Base model and v1.** Shared runtime values live in `facade_base::model`. `api_v1` owns framing, the
+  daemon client and separate daemon and Keeper registries and negotiation. [Model source](../../../framework/crates/base/src/model/mod.rs) ·
+  [v1 source](../../../framework/crates/base/src/protocol/api_v1/mod.rs) ·
+  [Generated daemon schema](../../../framework/protocol/protocol.schema.json) ·
+  [Generated Keeper schema](../../../framework/protocol/keeper.schema.json).
+- **Daemon working locations.** The `windows` module exports `preflight`, `read_locations` and
+  `Windows::create_local_worktree` for folder discovery and agent starts. Its private `locations` child handles
+  folder checks and Git worktree creation. [Exports](../../../framework/crates/daemon/src/windows/mod.rs) ·
+  [Location request](../../../framework/crates/daemon/src/service.rs) (`Daemon::location_request`) ·
+  [Start preflight](../../../framework/crates/daemon/src/operations.rs) (`Daemon::check_local_start`).
+- **MCP catalog and relay.** The daemon binds each shipped tool definition to a typed action. The live catalog feeds
+  listing, validation, dispatch and send/read cancellation. The client controls when it exposes definitions to its
+  model. `initialize` supplies the managed instructions for verified runs that use server instructions. Other
+  verified runs get their managed instructions from a hook or extension and receive the Guest instructions during
+  `initialize`, as do unbound connections. The daemon supplies verified actor services and shares one deadline
+  across a call that requests waiting. The relay carries MCP lines.
+  [Catalog](../../../framework/crates/daemon/src/mcp/mod.rs) (`TOOLS`) ·
+  [Relay ingress](../../../framework/crates/daemon/src/mcp/lines.rs) (`RelayLines::take`) ·
+  [Instruction selection](../../../framework/crates/daemon/src/operations.rs) (`Daemon::instructions_for_current_run`) ·
+  [Relay golden case](../../../framework/tests/tests/mcp.rs) (`each_tool_responds_as_recorded`).
+
+### Thread model and call chains
+
+See the [daemon thread model](#the-daemons-threads), the [Keeper loop](keeper.md#the-loop) and its
+[Windows completion port](keeper.md#on-windows), and the [Relay loop](relay.md#invariants).
+The [cross-island operation order](#operations-that-span-islands) describes the daemon's commit and effect ordering.
+
+JSON-RPC IDs match replies and cancellation to calls on the issuing connection. Start and Send use a separate
+business `request_id` for a repeat after reconnect. Agent and message identities include the machine ID.
+See the [wire envelope](../spec/interfaces/daemon-api.md) and
+[send receipt rules](../spec/interfaces/daemon-api.md).
+
+To run a linked scenario by name, use `cargo test --locked -p facade-scenarios --test <target> <case> -- --exact`
+from `framework/`, using the test file stem and function name. The [two-build takeover case](../../../framework/tests/tests/upgrade.rs) (`a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover`)
+requires `--ignored` and a separately built higher executable in `FACADE_TEST_API_V1_NEXT`.
+
+| Chain | Owner and effect boundary | Existing scenario |
+| --- | --- | --- |
+| Start | Shell, VS Code or MCP invokes `agent.start`. The daemon resolves the machine scope. Keeper starts the CLI and holds its native terminal. The daemon commits the launch and any first prompt together, creates the actor and establishes any prompt hold, publishes the run, then starts prompt delivery. A foreground Shell start attaches to the exact target in the reply. [Shell call](../../../framework/crates/facade/src/commands.rs) (`start`) · [VS Code call](../../../extension/src/host/framework/agents.ts) (`FrameworkAgents::start`) · [Daemon dispatch](../../../framework/crates/daemon/src/service.rs) (`Daemon::dispatch_api_call`) · [Commit](../../../framework/crates/daemon/src/operations.rs) (`Daemon::start_in`) · [Actor and publication](../../../framework/crates/daemon/src/operations.rs) (`Daemon::start_in`) | [First prompt and one result](../../../framework/tests/tests/prompts.rs) (`start_agent_s_prompt_goes_first_without_a_success_notice`) · [Repeat start](../../../framework/tests/tests/reliability.rs) (`a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart`) |
+| Typed send and receipt | Typed `agent.send` goes to daemon delivery. Store keeps send routes, request receipts and inbox rows. Messages persists paste start before terminal bytes, under the same lock as withdrawal. A same-connection cancel can withdraw an unstarted paste. Its acknowledgment is separate from the send outcome. A forwarded cancel can leave the outcome unknown. Retry with the original `request_id`, arguments and destination within the documented hour. [Delivery](../../../framework/crates/daemon/src/delivery.rs) (`Daemon::route_send`) · [Paste admission](../../../framework/crates/daemon/src/messages/handle.rs) (`DeliveryHandle::begin_paste`) · [Forwarded cancel](../../../framework/crates/daemon/src/delivery.rs) (`Daemon::route_send`) · [Message contract](../spec/interfaces/daemon-api.md) | [Cancel at paste start](../../../framework/tests/tests/reliability.rs) (`a_cancelled_send_whose_paste_has_not_begun_is_withdrawn_and_kept_nowhere`) · [Committed paste](../../../framework/tests/tests/reliability.rs) (`a_cancelled_send_whose_paste_began_goes_on`) · [Relay cancellation](../../../framework/tests/tests/mcp.rs) (`a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered`) |
+| Attach, watch, resize and release | Shell or VS Code opens a v1 Attach watch. The agent actor uses the row and column minima of live viewer capacities. Resize checks ownership on the same connection. Forwarded resize also checks the holder's daemon boot ID. Unwatch or disconnect releases the watch and its capacity. [Shell Attach](../../../framework/crates/facade/src/attach.rs) (`attach`) · [Editor resize](../../../extension/src/host/framework/connection.ts) (`Link::startWatch`) · [Watch ownership](../../../framework/crates/daemon/src/server/connection.rs) (`Connection::resize_viewer`) · [Forwarded resize](../../../framework/crates/daemon/src/topics.rs) (`Daemon::resize_active_viewer`) · [Viewers](../../../framework/crates/daemon/src/agent/viewers.rs) (`Viewers::update_capacity`) | [Shared grid and owned resize](../../../framework/tests/tests/attach.rs) (`attach_views_share_the_smallest_grid_and_resize_only_owned_watches`) |
+| Machine SSH and wake | Shell Add opens an authenticated session. The daemon verifies the peer and commits a saved route before publication. Daemon network owns saved-route wake and idle release. Passive probes reach awake peers. Only Add, a start on a machine and a resume onto it install Facade Framework where it is missing or upgrade it where it is older, and only over the direct connection, even when the machine is already connected with an older build; a newer remote build is refused. Every other operation only wakes a machine with the build it has: queries, operations on an agent already running there, machine rename and a foreground connect. A machine in between only wakes the next one, whatever wake it is asked for, and a machine without Facade Framework is named with what installs it. A remote Attach keeps its saved route active while its watch is open. If SSH closes during the connect handshake, the local Shell bridge half-closes the Unix socket's write side and keeps the Windows pipe reader open for the result. [Shell Add](../../../framework/crates/facade/src/machine.rs) (`add`) · [Saved route](../../../framework/crates/daemon/src/machine_service.rs) (`Daemon::serve_machine_stream`) · [Wake and probe](../../../framework/crates/daemon/src/network/wake.rs) (`Network::ensure_route`) · [Native pipes](../../../framework/crates/base/src/platform/ssh.rs) (`ssh_pipe`) · [Local bridge](../../../framework/crates/facade/src/machine.rs) (`relay_machine`) | [Passive probe](../../../framework/tests/tests/machines.rs) (`cold_roster_and_local_lists_never_use_a_saved_ssh_route`) · [Saved watch lifetime](../../../framework/tests/tests/machines.rs) (`a_saved_watch_keeps_ssh_open_until_detach_and_idle_dials_nothing`) |
+| Daemon takeover and Keeper replacement | A common daemon API is required before install and drain. With live managed CLIs, the newer build must also support the confirmed Keeper API. A replacement daemon obtains its own terminal copy from Keeper. A replacement Keeper adopts a copy retained by the daemon. Shared admission allows a terminal only on an `agent.sync` request. The authenticated link transfers a Unix PTY descriptor or duplicates native handles into the Windows receiver. [Takeover](../../../framework/crates/daemon/src/lifecycle/takeover.rs) (`Lifecycle::take_over`) · [Daemon recovery](../../../framework/crates/daemon/src/runs/keeper_link/mod.rs) (`KeeperLink::take_back`) · [Keeper admission](../../../framework/crates/keeper/src/runtime.rs) (`admit`) · [Native transfer](../spec/interfaces/keeper-api.md) | [Protocol refusal](../../../framework/tests/tests/upgrade.rs) (`v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing`) · [Live Attach takeover](../../../framework/tests/tests/upgrade.rs) (`an_attached_terminal_reconnects_through_a_takeover_and_its_keys_arrive_once`) · [Keeper replacement](../../../framework/tests/tests/keeper.rs) (`a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal`) · [Native custody](../../../framework/tests/tests/keeper.rs) (`keeper_v1_handshake_and_native_terminal_ownership`) |
+
+### Invariants
+
+- A home has at most one keeper and one daemon (ARCH-17).
+- Every piece of data and every file in the home has one owner island (ARCH-3).
+- Committed before published, logged before applied: ARCH-9 to ARCH-16.
+- Only the direct connection installs or upgrades a machine, and only for `machine add`, a start there or a resume
+  onto it; a newer remote is refused.
+
+### Change guide
+
+- **A new cross-island dependency.** Check it against the owner and the parent's approved interface with the
+  reference checks in [engineering](engineering.md#islands); the bar raiser reviews it.
+- **A new process, thread or lock.** Update [Processes](#processes), [The daemon's threads](#the-daemons-threads) and
+  the island's page; keep the keeper and relay lock-free (ARCH-5).
+- **A new cross-island operation.** Give it its place in the [operation order](#operations-that-span-islands) and a
+  scenario test, and add an ARCH rule.
+- **Docs.** This page, the island pages, and the [Daemon API](../spec/interfaces/daemon-api.md) or
+  [Keeper API](../spec/interfaces/keeper-api.md) for wire changes.
+
+### Pitfalls
+
+- **Two copies of one rule.** The query wake rule, kept machine names and the "unsearched machines" words were each
+  written in several places and drifted; they now have one owner each (`4e9acba8c`, `87dfd88cc`).
+- **Installation through a hop.** A forwarded wake did not say what it served, so a machine reached through another
+  one could be installed or upgraded on that hop; `RouteAttempt::passing_through` now keeps installation to the direct
+  connection (`6f5b121e8`).
+- **Sessions that closed too soon.** Saved SSH sessions closed after 30 idle seconds, so a late reply over a one-way
+  connection was lost; they now stay for 10 minutes (`228273a5a`), and an open session keeps the daemons on both ends
+  running until it closes (`0c954b4e7`).
+- **A start that ran on an older build.** A start or resume onto a machine already connected with an older build ran
+  on that build (`46bf81a6b`); later, one waiting behind a query's connection, or whose upgrade failed, still could.
+  Both now upgrade or fail with the install's error (`0edc59821`).
+
+### Inconsistencies and open questions
+
+- **Rules without an automated check.** ARCH-1 to ARCH-8 are checked by review with the commands in
+  [engineering](engineering.md#islands); no test or CI job runs them. Options: run those commands in CI, or keep them
+  as review checks.
