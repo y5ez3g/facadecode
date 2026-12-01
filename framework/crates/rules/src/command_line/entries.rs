@@ -1230,19 +1230,18 @@ mod tests {
             assert_eq!(selected.resolve_program(&folder, &env).unwrap(), path);
         }
 
-        for (name, old_program) in [("qoder", "qodercli")] {
-            let old_path = executable(old_program);
-            std::fs::rename(executable(name), &old_path).unwrap();
-            let selected = select(&defaults, name, &folder, &env).unwrap();
-            let missing_program = selected.resolve_program(&folder, &env).unwrap_err();
-            assert_eq!(missing_program.data.reason, Reason::NotFound);
+        let (name, old_program) = ("qoder", "qodercli");
+        let old_path = executable(old_program);
+        std::fs::rename(executable(name), &old_path).unwrap();
+        let selected = select(&defaults, name, &folder, &env).unwrap();
+        let missing_program = selected.resolve_program(&folder, &env).unwrap_err();
+        assert_eq!(missing_program.data.reason, Reason::NotFound);
 
-            let configured = entries(&format!(
-                r#"{{"clis":{{"{name}":{{"program":"{old_program}"}}}}}}"#
-            ));
-            let selected = select(&configured, name, &folder, &env).unwrap();
-            assert_eq!(selected.resolve_program(&folder, &env).unwrap(), old_path);
-        }
+        let configured = entries(&format!(
+            r#"{{"clis":{{"{name}":{{"program":"{old_program}"}}}}}}"#
+        ));
+        let selected = select(&configured, name, &folder, &env).unwrap();
+        assert_eq!(selected.resolve_program(&folder, &env).unwrap(), old_path);
         for name in ["cursor", "cursor-agent", "kiro", "qodercli"] {
             let missing_name = select(&defaults, name, &folder, &env).unwrap_err();
             assert_eq!(missing_name.data.reason, Reason::NotFound, "{name}");
