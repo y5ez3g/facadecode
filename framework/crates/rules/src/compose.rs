@@ -59,6 +59,9 @@ pub struct CommandLine {
     pub plugin: Vec<(String, String)>,
     /// A native configuration file named relative to the workspace and owned by this run.
     pub workspace_file: Option<(PathBuf, String)>,
+    /// A project MCP file named relative to the folder the CLI starts in, and the `facade` server
+    /// the runs there share in it, which holds no run's identity: Devin's on Windows.
+    pub project_entry: Option<(PathBuf, serde_json::Value)>,
     /// How the CLI was given Facade Framework's tools.
     pub tools: Tools,
     /// A configuration file that names a Facade server, for connection diagnostics.
@@ -160,6 +163,7 @@ pub fn start_managed_launch_command(
         config_links: wiring.config_links,
         plugin: wiring.plugin,
         workspace_file: wiring.workspace_file,
+        project_entry: wiring.project_entry,
         tools,
         tools_config: wiring.tools_config,
         launch_notes: Vec::new(),
@@ -241,6 +245,7 @@ pub fn resume_managed_launch_command(
         config_links: wiring.config_links,
         plugin: wiring.plugin,
         workspace_file: wiring.workspace_file,
+        project_entry: wiring.project_entry,
         tools,
         tools_config: wiring.tools_config,
         launch_notes: Vec::new(),

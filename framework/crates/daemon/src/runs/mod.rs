@@ -125,6 +125,8 @@ pub(crate) struct PreparedRun {
     pub(crate) tools_config: Option<PathBuf>,
     /// The run's folder and what goes in it.
     pub(crate) files: RunFiles,
+    /// A project MCP file and the `facade` server the runs in its folder share in it.
+    pub(crate) project_entry: Option<(PathBuf, serde_json::Value)>,
     /// The request's kind: whether the run is the agent's first or a resume.
     pub(crate) kind: RunKind,
     credential_digest: Option<[u8; 32]>,
@@ -257,6 +259,10 @@ impl Runs {
         rows: u16,
         exits: ExitSink,
     ) -> Result<StartedRun, ErrorBody> {
+        if let Some((file, entry)) = &prepared.project_entry {
+            // After a resume let go of the previous run, so the entry stays through the resume.
+            crate::blocking_in_place(|| self.preparation.hold_entry(id, file, entry));
+        }
         let (command, cwd) = prepared.launch.clone().into_words();
         let args = StartArgs {
             agent_id: id.to_string(),
@@ -280,6 +286,9 @@ impl Runs {
                 prepared.credential_digest,
             )
             .await;
+        if launched.is_err() {
+            self.preparation.plugin_released(id);
+        }
         match &launched {
             Ok(_) => {}
             Err(_) if prepared.kind == RunKind::Start => self.preparation.remove_folders(id),

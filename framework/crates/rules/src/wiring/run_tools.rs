@@ -195,7 +195,7 @@ fn mcp_config(entry: Value) -> (String, String) {
 pub(super) fn unwire(cli: &str, env: &mut BTreeMap<String, String>) {
     match cli {
         "fake" => drop(env.remove(FAKE_SERVER)),
-        "agy" => drop(env.remove(AGY_RUN_TOKEN)),
+        "agy" | "devin" => drop(env.remove(AGY_RUN_TOKEN)),
         "opencode" => {
             let config = env
                 .get(OPENCODE_CONFIG)

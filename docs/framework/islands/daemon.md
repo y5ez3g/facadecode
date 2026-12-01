@@ -877,14 +877,18 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   [`StartArgs`](../../../framework/protocol/DAEMON.md#startargs) and `FACADE_HOME`. It owns private
   run folders `framework/runs/<agent>/<random>/`, with the session file, tool files and aliases to retained
   configuration entries; the Antigravity project plugins Facade Framework 0.0.1 placed, their ownership
-  records under `framework/plugin-claims/`, and the recovered runs using those plugins; one session follower
-  per running run.
+  records under `framework/plugin-claims/`, and the recovered runs using those plugins; the project
+  entry Devin's runs share on Windows and the runs using it; one session follower per running run.
 - **Keeps:** an agent has at most one run folder, and a folder name is never used again; a resume
   removes the earlier folders before it creates its own. Preparation places each Antigravity run's
   plugin in the run's private folder and passes its dedicated root to Antigravity, never writing the
   workspace; where the workspace has a `facade` plugin, the run's plugin takes another name and a
   discovery manifest in that root skips the workspace's.
-  Preparation removes that private plugin on run exit. A workspace plugin Facade Framework 0.0.1
+  Preparation removes that private plugin on run exit. A Devin run on Windows adds Facade Framework's
+  `facade` server to its folder's `.devin/mcp_config.local.json` as it starts, after a resume has
+  let go of the previous run, beside the person's content and unless the file already holds it.
+  The entry goes after the last run there that uses it, recovered runs included; one someone
+  changed stays. A workspace plugin Facade Framework 0.0.1
   placed goes only after the last recovered run using it ends, and only when its ownership record
   and current files still match.
   A run-owned workspace file has
@@ -901,7 +905,7 @@ A run's command line, environment, folder, plugin, workspace configuration and s
 - **Never does:** touch the registry or the keeper; commit a session itself.
 - **Interface** (runs only): `Preparation::new(folders, Arc<Held>, events)`,
   `prepare(RunRequest, managed_instructions: String) -> Result<PreparedRun, ErrorBody>`,
-  `replace_folders`, `recover_plugin`, `plugin_released`, `remove_folders`,
+  `replace_folders`, `recover_plugin`, `hold_entry`, `plugin_released`, `remove_folders`,
   `delete_folders_without_records`, `let_go_of_unused_plugins`, `follow_session`, `run_ended`,
   `session_followed(id, deadline)`, `end_session_following`, `read_session`, `has_unsaved_session`, `captures`; the types
   `RunFiles`, `FirstRead`. The test gate `before-plugin-let-go` is passed only when a

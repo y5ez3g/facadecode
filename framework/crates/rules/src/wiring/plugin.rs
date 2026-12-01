@@ -137,7 +137,7 @@ fn plugin_description(version: &str) -> String {
 /// credential from the CLI's environment, so the files hold no run's identity.
 pub fn plugin_files(program: &str, facade: &str) -> Vec<(String, String)> {
     let (launcher, args) = match SYSTEM {
-        System::Windows => windows_launcher(program),
+        System::Windows => windows_launcher(program, false),
         _ => {
             let script = format!(
                 r#"token=${AGY_RUN_TOKEN}
@@ -174,13 +174,20 @@ fn pretty(value: Value) -> String {
     format!("{value:#}\n")
 }
 
-/// Start the relay with inherited handles so PowerShell never handles its MCP bytes.
-fn windows_launcher(program: &str) -> (String, Vec<String>) {
+/// Start the relay with inherited handles so PowerShell never handles its MCP bytes. The relay
+/// takes the run's credential from the CLI's environment; where `required`, a CLI without it, such
+/// as a session the person starts, gets no relay and so no tools.
+pub(super) fn windows_launcher(program: &str, required: bool) -> (String, Vec<String>) {
     let program = powershell_word(program);
+    let required = if required {
+        "if (-not $token) { exit 1 }\n"
+    } else {
+        ""
+    };
     let script = format!(
         r#"$ErrorActionPreference = 'Stop'
 $token = $env:{AGY_RUN_TOKEN}
-$start = [System.Diagnostics.ProcessStartInfo]::new()
+{required}$start = [System.Diagnostics.ProcessStartInfo]::new()
 $start.FileName = {program}
 $start.UseShellExecute = $false
 $start.EnvironmentVariables.Remove('{AGY_RUN_TOKEN}')

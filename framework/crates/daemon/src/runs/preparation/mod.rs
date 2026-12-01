@@ -1,6 +1,7 @@
 //! Prepares a run without touching its keeper or actor. Run files, project plugins Facade Framework
 //! 0.0.1 placed and session followers each have one owner here; their locks never nest.
 
+mod entry;
 mod environment;
 mod folder;
 mod plugin;
@@ -31,6 +32,7 @@ pub(crate) struct Preparation {
     folders: PathBuf,
     held: Arc<Held>,
     plugins: Arc<plugin::Plugins>,
+    entries: entry::Entries,
     sessions: session::Sessions,
 }
 
@@ -43,6 +45,7 @@ impl Preparation {
     ) -> Preparation {
         Self {
             plugins: plugin::Plugins::new(folders.with_file_name("plugin-claims")),
+            entries: entry::Entries::default(),
             folders,
             held,
             sessions: session::Sessions::new(events),
@@ -89,6 +92,7 @@ impl Preparation {
                 tools: ToolsGiven::NotInjected,
                 tools_config: None,
                 files: RunFiles::default(),
+                project_entry: None,
                 kind: request.kind,
                 credential_digest: None,
             });
@@ -182,6 +186,7 @@ impl Preparation {
             files: mut contents,
             config_links,
             workspace_file,
+            project_entry,
             tools,
             tools_config,
             launch_notes,
@@ -189,6 +194,14 @@ impl Preparation {
             ..
         } = command_line;
         notes.extend(launch_notes);
+        let project_entry =
+            project_entry.map(|(relative, entry)| (Path::new(request.cwd).join(relative), entry));
+        if let Some((file, _)) = &project_entry {
+            notes.push(format!(
+                "Uses the facade server in {} that the Devin runs in this folder share, because Devin on Windows reads MCP servers only from its own and the project's files. It holds no run's identity, so a Devin session you start there yourself gets no Facade tools. Facade adds it where it is missing and removes it after the last of those runs.",
+                file.display()
+            ));
+        }
         notes.extend(environment::apply(
             &mut env,
             added,
@@ -276,6 +289,7 @@ impl Preparation {
             tools,
             tools_config,
             files,
+            project_entry,
             kind: request.kind,
             credential_digest,
         })
@@ -292,7 +306,8 @@ impl Preparation {
     }
 
     /// Restores a running agent's hold on the workspace plugin Facade Framework 0.0.1 placed for
-    /// it, after daemon recovery: a run without a private plugin uses one.
+    /// it, after daemon recovery: a run without a private plugin uses one. A run whose CLI shares
+    /// a project entry keeps using the one its folder holds.
     pub(crate) fn recover_plugin(&self, id: &str, rule: Option<&str>, cwd: &Path) {
         if rule.is_some_and(facade_rules::uses_folder_plugin)
             && !folder::find(&self.folders, id)
@@ -300,12 +315,27 @@ impl Preparation {
         {
             self.plugins.used(id, cwd);
         }
+        let program = self.held.facade_mcp();
+        if let Some((relative, entry)) =
+            rule.and_then(|rule| facade_rules::project_entry(rule, &program.to_string_lossy()))
+        {
+            self.entries.recovered(id, &cwd.join(relative), &entry);
+        }
     }
 
-    /// Drops a run's plugin reference and removes the unused plugin where it remains ours.
-    /// Blocking file work holds only the plugin lock.
+    /// Has run `id` use the project entry in `file`, adding it where it is missing. A failure is
+    /// logged: the run then has no Facade tools, which its readiness reports. Blocking.
+    pub(crate) fn hold_entry(&self, id: &str, file: &Path, entry: &serde_json::Value) {
+        if let Err(why) = self.entries.hold(id, file, entry) {
+            facade_base::log::write("daemon", "warn", &format!("#{id}: {why}"));
+        }
+    }
+
+    /// Drops a run's plugin and project entry references, and removes an unused plugin or entry
+    /// where it remains ours. Blocking file work holds only the plugin or entry lock.
     pub(crate) fn plugin_released(&self, id: &str) {
         self.plugins.released(id);
+        self.entries.released(id);
     }
 
     /// Retires files the CLI needed while running, while keeping its session report.
@@ -456,6 +486,7 @@ fn with_tools(program: &Path, composed: Option<CommandLine>) -> Option<CommandLi
     let mut command_line = composed?;
     if command_line.tools == facade_rules::Tools::Injected && !program.is_file() {
         command_line.tools_config = None;
+        command_line.project_entry = None;
         command_line.tools = facade_rules::Tools::NotGiven(format!(
             "there is no facade-mcp at {}",
             program.display()

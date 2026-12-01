@@ -721,6 +721,8 @@ session. It also defines the formats of Facade Framework's hooks.
     Antigravity's run plugin in the run's folder with `isolate_agy_plugin`, and removes a workspace
     plugin Facade Framework 0.0.1 placed using `uses_folder_plugin(cli)`, `PLUGIN_FOLDER` and
     `PLUGIN_MEMBERS`.
+  - `project_entry(cli, program)`: the project MCP file and the shared `facade` server of a CLI
+    whose runs in a folder share one, Devin's on Windows, which recovery counts again.
   - `runs_start_guest_entry`, `guest_entry_serves_run` and `session_ends_with_process` support
     the older running-session paths.
   - For `facade hook` (the facade crate's hooks): `hook`, pure functions of a hook's input and output:
@@ -736,7 +738,14 @@ Qoder can fire `SessionStart` before a person trusts a new folder. The first pro
 session in that case. A single `facade-mcp` entry named `facade` in the project's `.mcp.json`
 provides the path for a startup diagnostic if the managed relay is never verified. Devin uses a private
 configuration root with the native `devin/mcp_config.json` path and an in-process local agent. Its
-other existing config entries are linked into that root. Devin looks for project configuration up to
+other existing config entries are linked into that root. On Windows, where Devin takes that root
+from no variable and its `--config` carries no MCP servers, the run's server is instead an entry
+the runs in a folder share in that folder's `.devin/mcp_config.local.json`. The entry holds no
+identity: a launcher of `facade-mcp` takes the run's credential from `FACADE_RUN_TOKEN` in Devin's
+environment, which Devin passes to the servers it starts in-process, and starts no relay without
+it, so a Devin session the person starts there gets no tools. The daemon adds the entry beside the
+person's content and takes it out after the last run that uses it; a `facade` server of the
+person's own there is a conflict. Devin looks for project configuration up to
 the nearest Git or Jujutsu root. The launch checks the effective project entry named `facade`,
 following Devin's precedence. When that entry is a Claude, Cursor, OpenCode or Zed import that points
 to another installation or Facade home, the private configuration skips that import for the run.
