@@ -21,8 +21,9 @@ use regex::Regex;
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 use crate::{
-    BoxInput, CountedScroll, Editor, EditorBand, EditorLiveNotice, EditorNoticeContext, EditorRail,
-    Frame, InputRule, Menu, MenuLinePattern, Prompt, Question, Scrolled,
+    BoxInput, CountedScroll, CursorlessComposer, Editor, EditorBand, EditorLiveNotice,
+    EditorNoticeContext, EditorRail, Frame, InputRule, Menu, MenuLinePattern, Prompt, Question,
+    Scrolled,
 };
 
 pub use paste::{
@@ -940,8 +941,8 @@ impl<'a> Screen<'a> {
             };
             if let Some(cursor) = drawn {
                 self.cursor = cursor;
-            } else if *cursorless_composer
-                && let Some(cursor) = self.boxed_prompt_origin(prompt, alternate)
+            } else if let Some(composer) = cursorless_composer
+                && let Some(cursor) = self.boxed_prompt_origin(composer, prompt, alternate)
             {
                 if let Some(menu) = self.read_menu("the CLI has hidden its drawn cursor", None) {
                     return menu;
@@ -1645,7 +1646,9 @@ impl<'a> Screen<'a> {
                 return reading;
             }
             if let Some(composer) = &rule.composer
-                && let Some(reading) = self.in_composer(composer, cursor_visible, limit)
+                && let Some(band) = &rule.band
+                && let Some(reading) =
+                    self.in_composer(composer, &band.prompt, cursor_visible, limit)
             {
                 return reading;
             }
@@ -1865,12 +1868,10 @@ impl<'a> Screen<'a> {
         {
             return missing();
         }
-        if footer.split(" · ").any(|segment| {
-            matches!(
-                segment.trim(),
-                "Shell" | "Autopilot (limited)" | "esc exit shell mode"
-            )
-        }) {
+        if footer
+            .split(" · ")
+            .any(|segment| rail.other_modes.iter().any(|mode| mode == segment.trim()))
+        {
             return missing();
         }
         if !cursor_visible
@@ -2116,7 +2117,7 @@ impl<'a> Screen<'a> {
             &lines,
             &place,
             (None, None),
-            column <= start + 3,
+            column <= start + composer::NEAR_START,
         ))
     }
 
@@ -2424,20 +2425,26 @@ impl<'a> Screen<'a> {
     }
 
     /// Cursor redraws its colored composer without the inverse cell when the viewer loses focus.
-    /// Find the complete box immediately above its two footer rows. The terminal caret is parked
-    /// on the blank row after them, even when Cursor draws its own caret.
-    fn boxed_prompt_origin(&self, prompt: &str, alternate: Option<&str>) -> Option<(usize, usize)> {
+    /// Find the complete box above its footer rows, where the rule places them. The terminal caret
+    /// is parked on the blank row after them, even when Cursor draws its own caret.
+    fn boxed_prompt_origin(
+        &self,
+        composer: &CursorlessComposer,
+        prompt: &str,
+        alternate: Option<&str>,
+    ) -> Option<(usize, usize)> {
         let (column, row) = self.cursor;
-        let bottom = row.checked_sub(4)?;
+        let bottom = row.checked_sub(composer.caret_below)?;
+        let footer = row - composer.footer_rows;
         if column != 0
             || row >= self.height()
             || !self.blank(row)
-            || !self.blank(bottom + 1)
-            || !(bottom + 2..row).all(|y| {
+            || !(bottom + 1..footer).all(|y| self.blank(y))
+            || !(footer..row).all(|y| {
                 self.row(y)
                     .iter()
                     .find(|cell| draws(cell))
-                    .is_some_and(|cell| cell.column == 2 && cell.dim)
+                    .is_some_and(|cell| cell.column == composer.footer_column && cell.dim)
             })
         {
             return None;

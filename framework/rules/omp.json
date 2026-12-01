@@ -17,7 +17,11 @@
 		"band": { "top": "^(?:)? \\S", "prompt": "╰─ " },
 		"composer": {
 			"framed_status": "^╭─+ π .+─╮$",
+			"frame": { "side": "│", "edges": ["│", "█"], "corner": "╯" },
 			"footer": "^ π · \\S",
+			"rule": "─",
+			"sides": [{ "left": "▎" }, { "left": "▐", "edges": ["▌", "█"] }],
+			"prompt": "❯ ",
 			"hint": "⇧⇥ to change thinking effort"
 		},
 		"upper": "^(?:─{4,}|-{4,})$",

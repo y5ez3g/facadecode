@@ -424,10 +424,22 @@ pub enum InputRule {
         plain_hints: bool,
         /// The complete background-filled composer remains visible after it stops drawing a caret.
         #[serde(default)]
-        cursorless_composer: bool,
+        cursorless_composer: Option<CursorlessComposer>,
         #[serde(default)]
         menus: Vec<Menu>,
     },
+}
+
+/// Where a prompt-row CLI leaves its parked caret and footer under a composer box it drew without a
+/// caret: the caret at the start of a blank row `caret_below` rows under the box's last row, right
+/// under `footer_rows` dim rows whose text starts at `footer_column`, and blank rows between the box
+/// and the footer.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CursorlessComposer {
+    pub(crate) caret_below: usize,
+    pub(crate) footer_rows: usize,
+    pub(crate) footer_column: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -563,12 +575,48 @@ pub(crate) struct EditorBand {
     pub(crate) prompt: String,
 }
 
+/// The composer layouts other than the band. The framed one has its status in its upper border and
+/// its last row starts with the band's prompt. The others have their status line under the editor.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EditorComposer {
+    /// The upper border of the framed layout, with its status.
     pub(crate) framed_status: Pattern,
+    /// The framed layout's other borders.
+    pub(crate) frame: ComposerFrame,
+    /// The status line under the editor in the other layouts.
     pub(crate) footer: Pattern,
+    /// The glyph of a rule: a rule of it, or a blank row, may close the editor over its footer, and
+    /// one may stand before the frame's corner.
+    pub(crate) rule: String,
+    /// Layouts that draw a side in the first column of each of their rows.
+    pub(crate) sides: Vec<ComposerSide>,
+    /// The prompt of the layouts without a side: their first row starts with it, and their wrapped
+    /// rows with as many blank columns. The text of every layout but the framed one starts after it.
+    pub(crate) prompt: String,
     pub(crate) hint: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ComposerFrame {
+    /// The glyph in the first column of each row over the last.
+    pub(crate) side: String,
+    /// The glyphs that may end those rows in the last column.
+    pub(crate) edges: Vec<String>,
+    /// The glyph that ends the last row, in the last column.
+    pub(crate) corner: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ComposerSide {
+    /// The glyph in the first column of each row of the editor.
+    pub(crate) left: String,
+    /// The glyphs that may end each row in the last column. Without them, the text may reach the
+    /// last column.
+    #[serde(default)]
+    pub(crate) edges: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -581,6 +629,10 @@ pub(crate) struct EditorRail {
     pub(crate) hidden_cursor_in_rail: bool,
     #[serde(default)]
     pub(crate) working_footer: Option<Pattern>,
+    /// Segments of a matching footer, between ` · ` and without the spaces around them, that show
+    /// the editor is in a mode that takes no message.
+    #[serde(default)]
+    pub(crate) other_modes: Vec<String>,
     #[serde(default)]
     pub(crate) live_notice: Option<EditorLiveNotice>,
 }
@@ -1062,8 +1114,15 @@ impl InputRule {
                 if *plain_hints && !(*drawn_cursor && submission_hint.is_some()) {
                     return Err("plain_hints requires drawn_cursor and a submission_hint".into());
                 }
-                if *cursorless_composer && !*drawn_cursor {
-                    return Err("cursorless_composer requires drawn_cursor".into());
+                if let Some(composer) = cursorless_composer {
+                    if !*drawn_cursor {
+                        return Err("cursorless_composer requires drawn_cursor".into());
+                    }
+                    if composer.footer_rows == 0 || composer.caret_below <= composer.footer_rows {
+                        return Err(
+                            "cursorless_composer needs footer rows between box and caret".into(),
+                        );
+                    }
                 }
                 let visible = std::iter::once(prompt)
                     .chain(alternate_prompt)
@@ -1195,12 +1254,20 @@ impl Editor {
                         .into(),
                 );
             }
-            if rail.fallback_prompt.trim().is_empty()
-                || !rail.fallback_prompt.ends_with(' ')
-                || rail.fallback_prompt.chars().any(char::is_control)
-            {
+            if !visible_prompt(&rail.fallback_prompt) {
                 return Err(
                     "an editor rail needs a visible fallback prompt ending in a space".into(),
+                );
+            }
+            if rail.other_modes.iter().any(|mode| {
+                mode.is_empty()
+                    || mode.trim() != mode
+                    || mode.contains(" · ")
+                    || mode.chars().any(char::is_control)
+            }) {
+                return Err(
+                    "an editor rail's other modes need visible text without edge whitespace or ` · `"
+                        .into(),
                 );
             }
             if let Some(notice) = &rail.live_notice {
@@ -1223,14 +1290,14 @@ impl Editor {
                     "an editor status band requires a hardware cursor and unmarked scroll".into(),
                 );
             }
-            if band.prompt.trim().is_empty()
-                || !band.prompt.ends_with(' ')
-                || band.prompt.chars().any(char::is_control)
-            {
+            if !visible_prompt(&band.prompt) {
                 return Err(
                     "an editor status band needs a visible prompt ending in a space".into(),
                 );
             }
+        }
+        if let Some(composer) = &self.composer {
+            composer.check(self.band.is_some())?;
         }
         if self.most_rows == 0 {
             return Err("most_rows must be positive".into());
@@ -1255,6 +1322,32 @@ impl Editor {
         } else {
             Err("most_share must be more than 0 and at most 1".into())
         }
+    }
+}
+
+impl EditorComposer {
+    /// The framed layout's last row starts with the band's prompt.
+    fn check(&self, band: bool) -> Result<(), String> {
+        if !band {
+            return Err("an editor composer requires a status band, whose prompt it shares".into());
+        }
+        if !visible_prompt(&self.prompt) {
+            return Err("an editor composer needs a visible prompt ending in a space".into());
+        }
+        one_cell("composer.rule", &self.rule)?;
+        one_cell("composer.frame.corner", &self.frame.corner)?;
+        let sides = std::iter::once((&self.frame.side, &self.frame.edges))
+            .chain(self.sides.iter().map(|side| (&side.left, &side.edges)));
+        for (left, edges) in sides {
+            one_cell("a composer side", left)?;
+            for edge in edges {
+                one_cell("a composer edge", edge)?;
+            }
+        }
+        if self.frame.edges.is_empty() {
+            return Err("composer.frame.edges must list the glyphs that end its rows".into());
+        }
+        Ok(())
     }
 }
 
@@ -1332,6 +1425,11 @@ impl StatusGlyph {
         }
         Ok(())
     }
+}
+
+/// A prompt an editor's reader finds at the start of a row: visible, ending in a space.
+fn visible_prompt(prompt: &str) -> bool {
+    !prompt.trim().is_empty() && prompt.ends_with(' ') && !prompt.chars().any(char::is_control)
 }
 
 /// A marker the input's reader compares with one cell: one character, one column wide.
@@ -1729,6 +1827,53 @@ mod tests {
             ["--resume", "${session_id}$1"],
             "the ID is filled in once, as text"
         );
+    }
+
+    #[test]
+    fn the_input_layout_s_glyphs_modes_and_geometry_are_checked() {
+        let file = |cli: &str| FILES.iter().find(|(name, _)| *name == cli).unwrap().1;
+        let without_band: Vec<&str> = file("omp")
+            .lines()
+            .filter(|line| !line.contains("\"band\""))
+            .collect();
+        assert!(refusal("omp", &without_band.join("\n")).contains("requires a status band"));
+        for (cli, from, to, problem) in [
+            (
+                "omp",
+                r#""prompt": "❯ ","#,
+                r#""prompt": "❯","#,
+                "visible prompt",
+            ),
+            (
+                "omp",
+                r#""corner": "╯""#,
+                r#""corner": "─╯""#,
+                "frame.corner",
+            ),
+            ("omp", r#""left": "▎""#, r#""left": """#, "a composer side"),
+            ("omp", r#"["▌", "█"]"#, r#"["▌", "██"]"#, "a composer edge"),
+            ("omp", r#"["│", "█"]"#, "[]", "composer.frame.edges"),
+            ("copilot", r#"["Shell","#, r#"["Shell ","#, "other modes"),
+            (
+                "agent",
+                r#""caret_below": 4"#,
+                r#""caret_below": 2"#,
+                "footer rows",
+            ),
+            (
+                "agent",
+                r#""footer_rows": 2"#,
+                r#""footer_rows": 0"#,
+                "footer rows",
+            ),
+        ] {
+            let text = file(cli);
+            assert!(Rule::parse(cli, text).is_ok());
+            let malformed = text.replacen(from, to, 1);
+            assert_ne!(malformed, text, "{from}");
+            let refused = refusal(cli, &malformed);
+            assert!(refused.contains(problem), "{refused}");
+        }
     }
 
     #[test]

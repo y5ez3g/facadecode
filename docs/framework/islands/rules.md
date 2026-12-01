@@ -105,7 +105,7 @@ command line together. The children never use each other. They may use the layer
 `args`, `formats`, `find`, `rules` and `FILES`, read only.
 
 - `lib.rs`: `Rule` and the type of each section, `parse` and the checks. Each section checks
-  itself (`InputRule`, `PasteRule`, `Frame`, `Editor`, `StatusGlyph`, and the state mechanisms
+  itself (`InputRule`, `PasteRule`, `Frame`, `Editor`, `EditorComposer`, `StatusGlyph`, and the state mechanisms
   that read the screen). `Rule` returns the first problem and names the file. Also `find`, `rules`,
   the MCP keys and `console_typing`. Every child's public items are re-exported at the crate root.
 - `wrappers.rs`: `direct_command`, and the two wrappers it reads: Pi's `pi.cmd`, whole as Pi's
@@ -147,7 +147,7 @@ Rust regular expressions.
 | `launch` | literal arguments after the program, and arguments and environment for an unattended run |
 | `arguments` | how the CLI reads its arguments, and the options and keys Facade Framework sets itself |
 | `choices` | the arguments that give a model and an effort |
-| `input` | the layout of the input box: `frame`, `prompt`, `editor`, `box` or `prompt_row` |
+| `input` | the layout of the input box: `frame`, `prompt`, `editor`, `box` or `prompt_row`, with the glyphs, footer segments and rows its reader looks for |
 | `paste` | the settle time, submission key policy, time to show an empty input after submission, and visible controls and placeholders for a pasted message |
 | `session` | `capture` (`session_start` or `none`) and the `resume` arguments with `${session_id}` |
 | `status` | how Facade Framework reads the CLI's state from its screen or a report's words |
@@ -311,8 +311,11 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     position. Kiro's drawn cursor appears inside the synchronized composer update. The hidden
     terminal cursor moves after the update closes.
     After focus loss, Cursor can redraw without that inverse cell. `cursorless_composer` reads
-    the prompt in the complete colored box above the two footer rows and uses the dim native
-    hint to recognize an empty input. The box supplies the input start for reading text. A
+    the prompt in the complete colored box above the footer rows and uses the dim native
+    hint to recognize an empty input. Its `caret_below` counts the rows from the box's last row
+    to the parked caret at the start of a blank row, right under `footer_rows` dim rows whose text
+    starts at `footer_column`; the rows between the box and the footer are blank. Cursor's are 4,
+    2 and 2. The rule needs `drawn_cursor`, and at least one footer row under the box. The box supplies the input start for reading text. A
     probe or draft cleanup still requires a drawn caret.
     For an input row that may hold a hint or draft, the redraw check covers every drawn cell
     on the input row, including the prompt itself. A framed input must still have both borders.
@@ -329,7 +332,16 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     terminal cursor in that input, the colored three-column margin bounds the draft, including
     blank continuation rows. Box frames its input beneath a status row in the top border.
     Borderless, Rule, Claude, Rail and Field show their status under the editor. Each layout
-    separates the editor's gutter and border from draft text. The right-aligned thinking shortcut
+    separates the editor's gutter and border from draft text. The editor rule's `composer` names
+    their glyphs. For Box: `framed_status`, the upper border; `frame.side`, which starts each row
+    over the last, and `frame.edges`, which may end them in the last column; and `frame.corner`,
+    which ends the last row, whose start is the band's `prompt`. For the rest: the `footer`; the
+    `rule` glyph, a row of which, like a blank row, may close the editor over the footer, and one of
+    which may stand before Box's corner; `sides`, a `left` glyph in the first column of every row and
+    any `edges` that end each row, for Rail and Field; else the `prompt` (`❯ `) that starts the first
+    row, with as many blank columns under it. The text starts after the band's prompt in Box and
+    after the composer's prompt in the rest. A composer needs the band; each glyph is one cell, and
+    the prompt is visible and ends in a space. The right-aligned thinking shortcut
     is part of the editor chrome when the cursor is at the start of an empty row.
     Oh My Pi's Pi layout uses two horizontal rules. Band holds one
     more input row than Pi at the same terminal height. A full `unmarked` viewport reads
@@ -342,7 +354,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     the text before it. The reading leaves that out of the draft.
   - Copilot draws a colored rail or two plain full-width rules around its input. Both layouts
     require the hardware caret position and a recognized Interactive, Plan, Autopilot, or working
-    footer below the editor. Copilot parks the caret when it hides it on focus loss.
+    footer below the editor. Where a segment of that footer, between ` · `, is one of the rail's
+    `other_modes` (`Shell`, `Autopilot (limited)`, `esc exit shell mode`), the editor takes no
+    message and reads as no input box. Each mode is visible text without edge whitespace or ` · `. Copilot parks the caret when it hides it on focus loss.
     `hidden_cursor_in_rail` can use that position inside the complete editor after checking for a
     menu. Copilot can clear the editor and switch to a working footer in the same drawing.
     An empty row with the caret at its start shows the composer is clear. Visible text can
