@@ -31,8 +31,10 @@ sequenceDiagram
 ### Rules
 
 1. **KAPI-1** The daemon offers its enabled versions in `hello`; the keeper picks the highest common one and returns
-   it with its build and the agents it holds. A malformed offer is `-32602 invalid_argument`; a disjoint one is
-   `-32000 protocol_incompatible` with the keeper's `supported_api_versions`.
+   it with its build and the agents it holds: `agent_id`, `pid`, `birth`, and `stopping` when true. A malformed
+   offer is `-32602 invalid_argument`; a disjoint one is `-32000 protocol_incompatible` with the keeper's
+   `supported_api_versions`. After a disconnect, the daemon reconciles its records with the agents the next
+   `hello` lists.
 2. **KAPI-2** The link uses the keeper socket or pipe beside the daemon's, with the same home key. The keeper checks
    the peer's user, process ID and birth against `framework/daemon.lock`; the daemon checks the keeper against
    `framework/keeper.lock`. A newly admitted connection replaces the old one.
@@ -47,13 +49,15 @@ sequenceDiagram
 7. **KAPI-7** At most one terminal travels with a line: on a start response, a sync request or a sync response. On
    macOS and Linux it is one PTY master attached with `SCM_RIGHTS` to the line's first byte. On Windows the sender
    duplicates the handles into the receiver and lists them in a top-level `terminal` object: `input`, `output` and
-   `job`, and optionally `signal`. The receiver owns the copies and closes the ones it does not use.
+   `job`, and optionally `signal`. The receiver owns the copies and closes the ones it does not use. The transport
+   takes the handles off before the ordinary JSON-RPC decoder reads the line.
 8. **KAPI-8** `agent.stop` answers at once. On Unix the keeper sends SIGHUP to the CLI's process group, then SIGKILL
    when the CLI exits or three seconds pass; a repeated stop keeps the first deadline. On Windows the keeper
    releases its signal pipe copy and ends the CLI's job.
 9. **KAPI-9** A keeper that says `stop_receipts: true` accepts `creator_stop` with the process ID and birth the
    creator asked to stop, and records its acceptance in the run folder before it stops the CLI. The daemon sends
-   it only to such a keeper.
+   it only to such a keeper; with an older keeper it records the keeper's acknowledgement itself. An exit with
+   neither record can still earn the creator a notice after recovery.
 10. **KAPI-10** The keeper reports each end with an id-less `changed` of kind `exit`. On Unix only the keeper that
     started a CLI knows its code or signal; on Windows any keeper holding the process handle can read the code.
 11. **KAPI-11** The daemon pings once a second after `hello`. After 15 seconds without one the keeper kills the

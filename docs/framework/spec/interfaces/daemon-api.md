@@ -56,8 +56,9 @@ the agent checks permissions and runs it.
 12. **DAPI-12** The daemon where a request enters establishes the caller; the daemon holding the agent checks
     permissions before it acts. With YOLO off an agent reaches its own creation tree; with YOLO on, every agent.
     A managed agent reads YOLO at start and resume; a Guest keeps the value it read when it joined.
-13. **DAPI-13** `agent.list` defaults to the reachable scope. `local` uses no SSH; `machine` asks one machine and
-    can wake it; reachable asks the machines it can reach together and lists the failures beside the records.
+13. **DAPI-13** `agent.list` defaults to the reachable scope. `local` uses no SSH; `machine` asks one machine, can
+    wake it, and fails the call when that machine fails; reachable asks the machines it can reach together and
+    lists each failed machine beside the records.
 14. **DAPI-14** Only some queries wake sleeping machines: a person's status, CLI list and resume list, a model's
     agent list, and any query that names one machine. A person's or an editor's agent list leaves them asleep.
 15. **DAPI-15** Only `machine.connect`, `agent.start` on a machine and `agent.resume` onto a machine install or
@@ -151,6 +152,147 @@ the agent checks permissions and runs it.
 | Facade Extension or another editor | `ide` | the home's socket or pipe | those marked ide |
 | MCP relay `facade-mcp` | none: relay hello `relay: 1` | the same socket, before admission | MCP tool calls run for its verified actor (marked MCP actor) |
 | Another daemon | `machine` | `facade machine serve` over SSH | `advertise`, `forward` and the operations marked machine forward |
+
+### Details by area
+
+Each detail below belongs to the rule named at its end.
+
+**Connecting**
+
+- Offer a nonempty array of the versions the client enables; repeated values count once. A client that wakes the
+  daemon waits for a successful `hello` and reports a decoded refusal or permission failure. (DAPI-4, DAPI-7)
+- Keep request IDs within the integers JavaScript represents exactly. A Terminal or editor gives its own `kind` and
+  `build`; the relay's calls run as its verified actor. (DAPI-6, DAPI-8)
+
+**Addresses and queries**
+
+- `Pixel@gpu` can select `Pixel` on `gpu` or a reachable agent named `Pixel@gpu`; both readings follow the
+  operation's eligibility and reach. A lookup can find ended agents for operations that accept them. A name or
+  number alone probes saved routes without waking their daemons. (DAPI-10, DAPI-11)
+- Keep the full exact reference for a Pin, a terminal reconnect and a forwarded request against an agent already
+  resolved; show people the returned address. Machine selectors printed in results and errors can be copied back as
+  input. (DAPI-10)
+- In `agent.list`, `machines[].status` is the outcome of this query and `state` the observed connection state. A
+  holder gives `session_name` through the authenticated Terminal query `internal.agent_records` with
+  `active: true`; an older holder gives none, and `title` still describes the terminal. (DAPI-13, DAPI-17)
+- State can come from the CLI's own Program Status Protocol reports (OSC 7501) or from recognized screens. A wait's
+  detail can name a permission, a question or authentication. `said` records the latest observed submission with
+  its sender. (DAPI-19)
+- `watch agents` changes include `machine_state` (sync state, possibly with records) and `removed` (`machine_id`,
+  `agent_id`, `cause`). A client checking a pinned record also accepts `not_found` with
+  `details.record_removal` of `expired` or `removed`. (DAPI-19)
+- `location.list`, `cli.list` and `daemon.status` select one machine and default to local. Locations are known work
+  folders; CLI discovery uses the given folder and environment; status gives the home, settings path, build,
+  process IDs and local agent count, and for a Terminal every saved machine it tried, with the reason for each that
+  did not answer. (DAPI-14, DAPI-16)
+
+**Starts, stops and resumes**
+
+- `worktree` names a new branch created from `HEAD`. Set `folder_is_default` for an implicit folder, so a remote
+  start uses the executing machine's default. The result gives the agent and any prompt receipt; a worktree error
+  can name a surviving branch or path in `details.kept`. (DAPI-20)
+- A scoped stop also reports each machine's outcome. (DAPI-21)
+- `folder_scope` chooses the current folder or all managed record folders; it does not widen the CLI's saved-session
+  folder. A saved session's target holds the machine, CLI, session ID and absolute folder; pass it to
+  `agent.resume` with the runtime `size` and optional environment. Resume rows can carry `session_name`. (DAPI-22)
+
+**Messages**
+
+- Managed delivery presses Enter for a checked draft while the CLI works and at rest, initial prompts and recovered
+  drafts included. A Guest reads complete messages inline. (DAPI-24)
+- A delivery failure after inbox admission is reported as a Facade Framework message to a live, authenticated agent
+  sender. A replay, and a pending send across a takeover, keep the original send's notification decision.
+  A forwarding hop that only relays keeps `wait_for`. (DAPI-25, DAPI-26)
+- A command address can also be written `c42` on the recipient's machine, or with the legacy `#c` prefix; for a new
+  send a numbered command address wins over an agent name. The holder checks the original request and the replying
+  actor; an authenticated peer hands the reply to the origin with `internal.command_reply`. The reply's receipt shows
+  the canonical address in `message.to`. The waiting Shell gets `reply: {reference, text}` after confirmed
+  delivery; a wait that expires after delivery returns `reply_timeout`. A verified MCP actor waits in its own inbox
+  instead. (DAPI-27)
+- `from` is `command_line` or `facade` for those senders, and `from_name` shows `command line` or `Facade` where a
+  display name is given; neither takes a reply. (DAPI-27)
+- A request ID outside its hour, or a different one, may run again. The Shell gives an explicit wait call the same
+  absolute deadline as its connection, uses one exchange and drops the connection on a transport timeout; a replay
+  or takeover cannot reopen the original waiter. `cancel {id}` names the original request on the same connection;
+  once that request finishes it reports its real outcome. (DAPI-28)
+- A failed first prompt uses its reserved number and carries the agent's observed state and the input facts; a
+  delivered one leaves the number unused. A creator's own effective stop is reported in its stop call instead. A
+  Facade notice keeps its number after its delivery deadline: `read_messages` can take a notice that was never
+  submitted, and `last` or `after` show one whose submission is unconfirmed. (DAPI-29)
+
+**The relay**
+
+- The daemon can offer `request_context: true` in the relay hello result. A relay using it wraps each request as
+  `{"relay_request":{"first_line_ns":0,"replay":"first","cancelled":false},"request":{...}}`: the monotonic time it
+  first read the request, `replay` as `first`, `planned` (after a confirmed `closing`) or `interrupted` (after an
+  unconfirmed disconnect), and any pending cancellation. Older relays send plain MCP lines. Responses keep the
+  request's ID token exactly, escapes included. (DAPI-30)
+- Before `closing`, the daemon queues the replies for inbox pages and terminal input it has committed; the relay
+  writes them before it acknowledges, and the daemon settles the cancellations it received first. The daemon can
+  refuse the handover if the relay does not confirm in time. After an unexpected disconnect, an interrupted inbox read
+  reports that its result is unknown; read recent history with `last`. (DAPI-30, DAPI-42)
+
+**Terminal input and views**
+
+- Text uses bracketed paste when the terminal enabled it; keys use the active terminal modes. A success means the
+  input reached the terminal; `partial_input` gives `details.text_written` with optional `enter_written`, or
+  `keys_sent`. Raw bytes are standard Base64 with padding; a raw call may be a notification, and one with an ID is
+  acknowledged when it enters the daemon's memory queue. (DAPI-31)
+- Other input waits until a sequence finishes. An older v1 decoder refuses a sequence with `invalid_argument`
+  before any input reaches the terminal; a transparent forward keeps it whole. The Shell's check and the daemon's
+  admission count each paste's UTF-8 bytes and delimiters and each key's terminal bytes against the same 1 MiB.
+  (DAPI-31)
+- Apply the snapshot's `size` before decoding `redraw`; feed `output` and `redraw` bytes to one parser in arrival
+  order. A `redraw` replaces the visible screen and can change the size. `report_activity` asks for the `working`
+  flag and activity changes. Give the view's capacity in the watch and later through `attach.resize`. Start a new
+  watch for a new snapshot; the last view to leave leaves the grid at its size. (DAPI-32, DAPI-33)
+- Send `attach.shell` as the first operation after a Terminal hello that lists it. After a foreground start or
+  resume, release the command connection, open a fresh one, keep the exact target and `allow_ended`, and choose the
+  watch from the new hello; without the topic, use `attach`, reusing the command connection if it is open. The
+  dedicated connection accepts raw input to its target, resize or unwatch of its view, and connection controls; a
+  failed watch can be retried on a fresh connection. An already-ended exact snapshot is final. Remote holders are
+  watched through `attach`, which editors, older Shells and peers keep using. (DAPI-32)
+- A frame larger than the outbox is sent alone once the queue drains. Notifications wait behind the agent's pending
+  input instead of failing. (DAPI-34)
+- A verified editor can report foreground, background and cursor colors on `attach.resize`; they answer OSC 10, 11
+  and 12. After a reconnect, render the new snapshot before sending input, and discard keys typed while
+  disconnected. (DAPI-33)
+
+**Machines**
+
+- `foreground: true` in a machine hello registers a foreground connection while it stays open. Route updates after
+  the first can arrive as id-less `advertise` notifications; an id-less `machine.sleeping` comes from a verified
+  peer whose daemon is going idle. (DAPI-35)
+- Use exact references for agents already resolved. A forwarded Attach can return `view: {viewer, boot_id}` for the
+  holder's live view; the entry daemon uses it, with the original caller, for `internal.attach_resize`. The public
+  watch result carries only `watch` and `snapshot`. (DAPI-36)
+- The machine hello result lists the receiving daemon's operations. `internal.deliver_notice` carries error, exit
+  and failed-send facts; an older build answers it with its unknown-operation error and keeps serving the link. Its
+  caller is a verified Terminal of the source machine, the recipient belongs to the receiving daemon, and the source
+  agent (or the failed message and its target) belongs to the source machine; the receiving daemon checks that the
+  recipient is live and writes addresses in its own machine view. (DAPI-36)
+- A remote installation is first tried with its own `machine serve`, which negotiates the API; passive queries add
+  `--no-start`, and an authenticated exit 3 means its daemon sleeps. A missing installation is installed only with
+  explicit permission. The expected machine ID, given or inferred from a matching saved configuration, is checked on
+  the authenticated stream; with neither, a saved connection takes the verified peer ID. `connected` can carry
+  `machine.ssh_cleans_processes`, the peer's observed logout cleanup, which the Shell uses for its warning. (DAPI-37)
+- `machine.remove` can return the full saved configuration; with `expected_machine_id` it removes only that record
+  and answers `not_found` when it is missing. A two-way removal gives the authenticated peer ID on each side.
+  `ssh_interaction.command` is an argument array. (DAPI-38)
+
+**Errors, retries and takeover**
+
+- Codes: `-32700` parse error, `-32600` invalid request, `-32601` unknown method, `-32602` invalid arguments or
+  unknown operation, `-32000` a Facade Framework failure. (DAPI-39)
+- When only the message's assignment is known, an error gives the original reference alone; an MCP inbox
+  continuation can report `reply_timeout` with just the original message ID. With `execution: not_executed`, retry
+  within the original permissions and wake policy; with `outcome_unknown`, read the current state first. Retry a
+  start or send with its original request ID inside its hour, and only batch items known not to have run.
+  (DAPI-40)
+- On a successful takeover the same keeper keeps the CLIs and terminal handles; each client acknowledges `closing`
+  with an id-less `closing` and reconnects, starting its watches again with new snapshots. (DAPI-42)
+- A replacement keeper on Unix may see a CLI end without its code or signal; on Windows it reads the code from the
+  process handle. Screens restored with `terminal_closed` have no exit status. (DAPI-43)
 
 ### Scenarios
 
@@ -323,7 +465,7 @@ the agent checks permissions and runs it.
 | DAPI-10 | WHEN a target is a selector, THE daemon MUST read it as an agent number before a name, MUST accept the legacy `#` prefix and MUST NOT read a bare decimal as an agent number. | `framework/crates/base/src/protocol/address/selector.rs` `parse_agent_address` | `framework/tests/tests/commands.rs` `commands_resolve_agent_ids_numbers_and_names`; `framework/crates/base/src/protocol/address.rs` `id_selectors_are_the_shortest_that_select_one_machine` | implemented |
 | DAPI-11 | WHEN a name or unqualified number matches no single eligible agent, THE daemon MUST answer `ambiguous_reference` with candidates or `not_found` naming the machines it did not search; running agents MUST win over ended ones. | `framework/crates/daemon/src/network_operations.rs` `addressed_agent`, `name_unsearched` | `framework/crates/daemon/src/network_operations.rs` `a_name_not_found_names_the_sleeping_machines_it_skipped` | implemented |
 | DAPI-12 | WHEN an operation reaches the agent's holder, THE holder MUST check the caller's creation-tree root and YOLO before acting; THE daemon MUST read YOLO at each managed launch and at a Guest's first tool call. | `framework/crates/daemon/src/machine_service.rs` `agent_caller`; `framework/crates/daemon/src/service.rs` `agent_operation` | `framework/tests/tests/yolo.rs` `an_agent_whose_run_has_yolo_off_reaches_only_its_creation_tree`, `yolo_is_captured_at_each_launch_and_at_the_guests_first_tool_call` | implemented |
-| DAPI-13 | WHEN `agent.list` has no scope, THE daemon MUST query the reachable machines in parallel and return each machine's status beside the records; WHEN the scope is `local`, THE daemon MUST NOT use SSH. | `framework/crates/daemon/src/network_operations.rs` `list_active_agents`, `list_scoped_agents` | `framework/tests/tests/machines.rs` `reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones` | implemented |
+| DAPI-13 | WHEN `agent.list` has no scope, THE daemon MUST query the reachable machines in parallel and return each machine's status beside the records; WHEN the scope is `local`, THE daemon MUST NOT use SSH; WHEN the scope names a machine that fails, THE call MUST fail. | `framework/crates/daemon/src/network_operations.rs` `list_active_agents`, `list_scoped_agents` | `framework/tests/tests/machines.rs` `reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones` | implemented |
 | DAPI-14 | WHEN a query runs, THE daemon MUST wake sleeping machines only for a Terminal's status, CLI list and resume list, an MCP actor's agent list, and a query naming one machine. | `framework/crates/daemon/src/network_operations.rs` `Query::wakes` | `framework/crates/daemon/src/network_operations.rs` `a_query_wakes_the_machines_for_a_person_or_a_model_s_list` | implemented |
 | DAPI-15 | THE daemon MUST install or upgrade Facade Framework on a machine only for `machine.connect`, `agent.start` there and `agent.resume` onto it, over the direct connection; IF a woken machine has no installation, THEN THE daemon MUST answer `not_found` with `unreached: not_installed`. | `framework/crates/daemon/src/machine_service.rs` `ensure_machine_route`, `ensure_route_to_run` | `framework/tests/tests/machines.rs` `status_wakes_saved_machines_without_installing`, `a_query_that_names_a_machine_installs_nothing`, `operations_on_an_older_machine_s_agent_do_not_upgrade_it` | implemented |
 | DAPI-16 | WHILE an awake machine has not answered a Terminal's `cli.list` or resume list for 10 seconds, THE daemon MUST answer `unavailable` or name the machine as unanswered. | `framework/crates/daemon/src/network_operations.rs` `LIST_DEADLINE` | `framework/tests/tests/machines.rs` `resume_lists_other_machines_when_one_session_stops_answering` | implemented |
