@@ -1107,6 +1107,7 @@ fn status_wakes_saved_machines_without_installing() {
 }
 
 /// What a refusal says installs Facade Framework on a machine that has none.
+#[cfg(unix)]
 const INSTALLS_IT: &str = "Starting an agent there over a direct connection installs it, as does \
                            adding the machine directly with 'facade machine add'.";
 
@@ -1406,6 +1407,7 @@ fn a_foreground_connection_installs_nothing() {
 }
 
 /// laptop with a saved connection to devbox, which runs an older build with an agent of its own.
+#[cfg(unix)]
 struct OlderDevbox {
     local: TestHome,
     devbox: TestHome,
@@ -1418,6 +1420,7 @@ struct OlderDevbox {
     running: TestAgent,
 }
 
+#[cfg(unix)]
 impl OlderDevbox {
     fn open(name: &str) -> Self {
         let local = TestHome::new(&format!("{name}-local"));
