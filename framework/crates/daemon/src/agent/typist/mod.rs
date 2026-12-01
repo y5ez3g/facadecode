@@ -4195,14 +4195,9 @@ mod tests {
         terminal.step(&mut typist, start + Duration::from_secs(4), ANY);
         assert!(terminal.write_all().is_empty());
         terminal.reading = input(InputState::Draft, Some("first\n    second"));
-        let settled = terminal
-            .step(&mut typist, start + Duration::from_secs(5), ANY)
-            .unwrap();
-        assert!(terminal.write_all().is_empty());
-        terminal.step(&mut typist, settled, ANY);
-        assert_eq!(terminal.write_all(), b"\r");
+        let submitted = terminal.submit_draft(&mut typist, start + Duration::from_secs(5));
         terminal.reading = input(InputState::Usable, None);
-        terminal.step(&mut typist, settled, ANY);
+        terminal.step(&mut typist, submitted, ANY);
         assert_eq!(became(&post, number), TYPED);
     }
 
@@ -7015,7 +7010,7 @@ mod tests {
     fn the_enter_after_a_text_waits_for_its_cli_s_settle_time() {
         let post = test_messages();
         for (cli, text, pause) in [
-            ("muse", "one line", 350),
+            ("muse", "one line", 100 + 120),
             ("agy", "three\nshort\nlines", 100),
         ] {
             let mut typist = typist_for(cli, &post);
@@ -7474,7 +7469,7 @@ mod tests {
             post.delivery_handle().begin_paste(&[number], None);
             let proof = save_draft(&post, number, &terminal.reading);
             typist.finish_paste(vec![typing], None, proof);
-            let settled = now + Duration::from_millis(250);
+            let settled = now + Duration::from_millis(120);
             assert_eq!(terminal.step(&mut typist, now, ANY), Some(settled));
             assert!(terminal.write_all().is_empty());
             terminal.step(&mut typist, settled, ANY);

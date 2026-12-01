@@ -802,7 +802,7 @@ mod tests {
             settle_time_with(agy, "a\nb\nc", None, Some(45)),
             Duration::from_millis(3 * 45)
         );
-        assert_eq!(settle_time(rule("muse"), "a"), Duration::from_millis(250));
+        assert_eq!(settle_time(rule("muse"), "a"), Duration::from_millis(120));
     }
 
     #[test]

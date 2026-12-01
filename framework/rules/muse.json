@@ -29,7 +29,7 @@
 	"paste": {
 		"bracketed": true,
 		"backspace_unit": "grapheme",
-		"enter_ms": 250,
+		"enter_ms": 120,
 		"submit_clear_ms": 1782,
 		"retry_submit_ms": 1782,
 		"placeholders": [
