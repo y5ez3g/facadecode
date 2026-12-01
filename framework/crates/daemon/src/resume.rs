@@ -355,23 +355,23 @@ impl Daemon {
             {
                 continue;
             }
-            let saved = match facade_rules::find(rule_name).ok().flatten() {
-                Some(rule) if rule.session.resume_requires_saved_session => {
-                    let Some(saved) = self.native_session(rule, &info, &login).await else {
-                        continue;
-                    };
-                    Some(saved)
-                }
-                Some(rule) if include_labels && Instant::now() < label_deadline => {
-                    tokio::time::timeout_at(
-                        label_deadline,
-                        self.native_session(rule, &info, &login),
-                    )
+            // An agent of a CLI rule this build no longer has, as Cursor's `agent`, cannot be
+            // resumed, so it is not offered (LIFE-23).
+            let Some(rule) = facade_rules::find(rule_name).ok().flatten() else {
+                continue;
+            };
+            let saved = if rule.session.resume_requires_saved_session {
+                let Some(saved) = self.native_session(rule, &info, &login).await else {
+                    continue;
+                };
+                Some(saved)
+            } else if include_labels && Instant::now() < label_deadline {
+                tokio::time::timeout_at(label_deadline, self.native_session(rule, &info, &login))
                     .await
                     .ok()
                     .flatten()
-                }
-                _ => None,
+            } else {
+                None
             };
             let session_name = saved
                 .filter(|_| include_labels)

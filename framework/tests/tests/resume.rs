@@ -624,6 +624,56 @@ fn a_resumed_agent_keeps_its_id_name_and_session_and_starts_with_an_empty_screen
     assert_eq!(next.id, "a2", "a resume takes no agent number");
 }
 
+/// An ended agent of a CLI rule this build no longer has, as Cursor's `agent`, removed in 0.0.2, is
+/// not offered by `facade resume`; resuming it by name still says why it cannot (LIFE-23).
+#[test]
+fn resume_does_not_list_an_agent_whose_cli_rule_this_build_lacks() {
+    let home = TestHome::new("resume-gone-rule");
+    // A running agent keeps the keeper, which starts the next daemon after the crash below.
+    home.start_named_fake("worker", &[]);
+    let gone = home.start_named_fake("gone", &[("FAKECLI_SESSION", FIRST)]);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            inspected_agent(&home, &gone.address)["session"] == FIRST
+        }),
+        "the session was not recorded"
+    );
+    home.run_facade_ok(&["stop", &gone.address]);
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        inspected_agent(&home, &gone.address)["process"] == "ended"
+    }));
+    let listed = home.run_facade_ok(&["resume"]);
+    assert!(
+        Table::parse(&listed)
+            .row("REFERENCE", &gone.address)
+            .is_some(),
+        "{listed}"
+    );
+
+    rusqlite::Connection::open(home.path.join("framework/facade.db"))
+        .unwrap()
+        .execute(
+            "UPDATE agents SET rule = 'agent' WHERE agent_id = ?1",
+            [&gone.id],
+        )
+        .unwrap();
+    let old = home.kill_daemon();
+    home.wait_for_daemon_after(old, secs(30))
+        .expect("the keeper starts the next daemon");
+
+    let listed = home.run_facade_ok(&["resume"]);
+    assert!(
+        Table::parse(&listed)
+            .row("REFERENCE", &gone.address)
+            .is_none(),
+        "{listed}"
+    );
+    let refused = home.run_facade(&["resume", "-d", &gone.address]);
+    assert!(!refused.status.success());
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("is not in this build"), "{said}");
+}
+
 /// The Shell lists a stopped Agent and resumes its session and launch settings, attached by
 /// default or in the background with `-d`.
 #[test]

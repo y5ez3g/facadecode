@@ -156,9 +156,9 @@ flowchart TD
     the other side does not know is refused when that side decodes the request.
 48. **NET-48** A start or resume onto a machine that is connected directly, that this machine saved a connection
     to, and whose build is older reopens that saved connection with the full wake instead of using the open
-    session. The installer there takes over its services, so its agents keep running; the old session closes as
-    its daemon hands over, and an Attach over it ends with "Lost connection … Reattach with …" and can attach
-    again. Queries and operations on running agents keep using the open session.
+    session. The installer there takes over its services, so its agents keep running, and an Attach open there
+    keeps working while the old session closes as its daemon hands over. Queries and operations on running
+    agents keep using the open session.
 49. **NET-49** When that upgrade fails, the start or resume fails with the install's error, the one a failed
     install onto a machine without Facade Framework gives, and nothing runs on the older build. The open session
     keeps serving queries, sends and Attach, and a later start or resume tries again. An install that leaves the
@@ -276,8 +276,8 @@ Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framewo
   "Facade Framework is not installed on staging, and nothing was installed: 'facade machine connect' only wakes
   it. Install it with 'facade machine add staging'." (NET-34)
 - You listed devbox a minute ago, so a session is open, and devbox runs an older build. You run `facade start
-  --machine devbox codex`. devbox is upgraded first, its running agents keep running, and an Attach you had open
-  there ends with "Lost connection" and can attach again (NET-48).
+  --machine devbox codex`. devbox is upgraded first, and its running agents and an Attach you had open there keep
+  running (NET-48).
 - The same upgrade fails to download. You see the install's error and the manual command, nothing starts, and
   `facade list --machine devbox` and Attach still work over the open session (NET-49).
 - A saved machine loses power during `facade screen a3@devbox`. About 30 seconds later OpenSSH gives up and you
