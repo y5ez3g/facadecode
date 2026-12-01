@@ -711,7 +711,10 @@ impl FakeCli {
 
     /// Reports idle once it is ready and once each turn ends. Returns whether it reported.
     fn tick(&mut self) -> bool {
-        if self.grok_starting.is_some_and(|until| until <= Instant::now()) {
+        if self
+            .grok_starting
+            .is_some_and(|until| until <= Instant::now())
+        {
             self.grok_starting = None;
             return true;
         }
@@ -1015,7 +1018,10 @@ impl FakeCli {
             lower + 2
         ));
         let last = shown.last().map(String::as_str).unwrap_or_default();
-        let column = 7 + last.chars().map(|ch| ch.width().unwrap_or(0)).sum::<usize>();
+        let column = 7 + last
+            .chars()
+            .map(|ch| ch.width().unwrap_or(0))
+            .sum::<usize>();
         frame.push_str(&format!("\x1b[{};{column}H", upper + shown.len()));
     }
 
@@ -1089,7 +1095,10 @@ fn draw_grok_trust(frame: &mut String, cols: usize) {
     for (row, line) in [
         (15, "Do you trust the contents of this directory?"),
         (16, folder.as_str()),
-        (18, "Grok Build may run or modify contents in this directory,"),
+        (
+            18,
+            "Grok Build may run or modify contents in this directory,",
+        ),
         (19, "posing security risks."),
         (21, "Yes, proceed                 y"),
         (22, "No, quit                     n"),
@@ -1896,7 +1905,8 @@ fn run() -> anyhow::Result<()> {
         menu: None,
         cursor_hidden: false,
         composer_gate: std::env::var_os("FAKECLI_COMPOSER_GATE").map(PathBuf::from),
-        grok_trust: native == Some(Native::Grok) && std::env::var_os("FAKECLI_GROK_TRUST").is_some(),
+        grok_trust: native == Some(Native::Grok)
+            && std::env::var_os("FAKECLI_GROK_TRUST").is_some(),
         grok_starting: None,
         grok_start: milliseconds("FAKECLI_GROK_START_MS").unwrap_or(Duration::from_millis(500)),
         server_due: None,
@@ -1958,7 +1968,10 @@ fn run() -> anyhow::Result<()> {
     let named = (native == Some(Native::Grok))
         .then(|| option_value(&arguments, "-s").map(str::to_string))
         .flatten();
-    match (resumed, named.or_else(|| std::env::var("FAKECLI_SESSION").ok())) {
+    match (
+        resumed,
+        named.or_else(|| std::env::var("FAKECLI_SESSION").ok()),
+    ) {
         (Some(id), _) => app.select_session(Some(&id), "resume"),
         (None, Some(id)) => app.select_session(Some(&id), "startup"),
         (None, None) => {}

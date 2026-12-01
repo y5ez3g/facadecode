@@ -3809,7 +3809,10 @@ mod tests {
         let rule = "─".repeat(114);
         let lower = format!("  ╰{} Grok 4.7 ─╯", "─".repeat(103));
         let row = |text: &str| {
-            format!("\x1b[36;1H\x1b[2K  │ ❯ {text}\x1b[36;118H│\x1b[36;{}H", 7 + text.len())
+            format!(
+                "\x1b[36;1H\x1b[2K  │ ❯ {text}\x1b[36;118H│\x1b[36;{}H",
+                7 + text.len()
+            )
         };
         let empty = format!(
             "\x1b[35;1H  ╭{rule}╮{}\x1b[37;1H{lower}\x1b[39;1H  Shift+Tab:mode  │  \
@@ -3829,7 +3832,13 @@ mod tests {
         );
         actor.type_next();
         issue_delivery(&mut actor).await;
-        assert!(facade_rules::find("grok").unwrap().unwrap().paste.brackets_delivery());
+        assert!(
+            facade_rules::find("grok")
+                .unwrap()
+                .unwrap()
+                .paste
+                .brackets_delivery()
+        );
         expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
         let draft = synchronized(&row("a message"));
         read_output(&mut actor, &mut cli, draft.as_bytes()).await;
@@ -3855,7 +3864,10 @@ mod tests {
 
         let first = format!("\x1b[?2026h{}", row(""));
         read_output(&mut actor, &mut cli, first.as_bytes()).await;
-        assert!(settled.borrow().is_none(), "the empty box's frame is still open");
+        assert!(
+            settled.borrow().is_none(),
+            "the empty box's frame is still open"
+        );
         read_output(&mut actor, &mut cli, b"\x1b[?2026l").await;
         assert!(
             was_delivered(&settled),

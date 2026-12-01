@@ -3102,7 +3102,10 @@ fn grok_reads_a_scrolled_paste_by_its_scrollbar() {
     let view = grok_screen("pasted-4000-chars");
     let read = read_box(&rule.input, &view);
     assert_eq!(read.info.state, InputState::Draft, "{read:?}");
-    let hidden = read.info.hidden.expect("the scrollbar shows rows out of sight");
+    let hidden = read
+        .info
+        .hidden
+        .expect("the scrollbar shows rows out of sight");
     assert!(hidden.above > 0 && hidden.below == 0, "{hidden:?}");
     let draft = read.draft.as_deref().unwrap();
     assert!(!draft.contains(['│', '█', '▃']), "{draft}");
@@ -3137,7 +3140,8 @@ fn grok_reads_a_scrolled_paste_by_its_scrollbar() {
 fn grok_paste_placeholders_count_lines_and_kilobytes() {
     let rule = find("grok").unwrap().unwrap();
     let placeholder = |draft: &str, text: &str| shows_paste_placeholder(&rule.paste, draft, text);
-    let five = "Line one of a pasted message\nLine two of it\nLine three\nLine four\nLine five ends here";
+    let five =
+        "Line one of a pasted message\nLine two of it\nLine three\nLine four\nLine five ends here";
     let pasted = read_box(&rule.input, &grok_screen("pasted-5-lines"));
     assert_eq!(pasted.draft.as_deref(), Some("[Pasted: 5 lines]"));
     assert!(is_own_draft(&rule.paste, "[Pasted: 5 lines]", five, None));
@@ -3227,7 +3231,9 @@ fn grok_model_menu_holds_messages() {
 #[test]
 fn grok_probe_in_an_empty_box_reads_as_recorded() {
     let rule = &find("grok").unwrap().unwrap().input;
-    let before = read_box(rule, &grok_screen("empty-after-erase")).line.unwrap();
+    let before = read_box(rule, &grok_screen("empty-after-erase"))
+        .line
+        .unwrap();
     let space = read_box(rule, &grok_screen("space-in-empty"));
     assert!(space_taken(&before, &space), "{space:?}");
     let verdict = verdict_of(&before, &space);
@@ -3308,7 +3314,9 @@ fn drawn_cursor_rule(drawn: bool) -> InputRule {
 fn drawn_cursor_screen(empty: bool) -> ScreenView {
     let mut screen = Screen::new(80, 16, 0);
     let input = match empty {
-        true => "\x1b[10;3H\x1b[2m→ \x1b[0m\x1b[7mP\x1b[0m\x1b[2mlan, search, build anything\x1b[0m",
+        true => {
+            "\x1b[10;3H\x1b[2m→ \x1b[0m\x1b[7mP\x1b[0m\x1b[2mlan, search, build anything\x1b[0m"
+        }
         false => "\x1b[10;3H\x1b[2m→\x1b[0m\x1b[11;5Habcd\x1b[7m \x1b[0m",
     };
     screen.feed(format!("\x1b[?25l\x1b[5;3HTip: a line above{input}\x1b[16;1H").as_bytes());

@@ -21,9 +21,8 @@ use regex::Regex;
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 use crate::{
-    BoxInput, CountedScroll, Editor, EditorBand, EditorLiveNotice,
-    EditorNoticeContext, EditorRail, Frame, FrameSides, InputRule, Menu, MenuLinePattern, Prompt,
-    Question, Scrolled,
+    BoxInput, CountedScroll, Editor, EditorBand, EditorLiveNotice, EditorNoticeContext, EditorRail,
+    Frame, FrameSides, InputRule, Menu, MenuLinePattern, Prompt, Question, Scrolled,
 };
 
 pub use paste::{
@@ -515,7 +514,7 @@ fn without_sides(
             continue;
         }
         let drawn = || view.rows[top].iter().filter(|cell| draws(cell));
-        let (Some(left), Some(right)) = (drawn().next(), drawn().last()) else {
+        let (Some(left), Some(right)) = (drawn().next(), drawn().next_back()) else {
             continue;
         };
         let (left, right) = (left.column, right.column);
@@ -539,7 +538,10 @@ fn without_sides(
                     cells[i] = VisibleCell::new(" ", column, false, false, false, false);
                 }
             }
-            if let Scrolled::Scrollbar { thumb: glyphs, inset } = scrolled
+            if let Scrolled::Scrollbar {
+                thumb: glyphs,
+                inset,
+            } = scrolled
                 && let Some(column) = right.checked_sub(*inset)
                 && let Some(i) = at(cells, column)
                 && glyphs.iter().any(|glyph| glyph == cells[i].text())
@@ -2539,8 +2541,8 @@ impl<'a> Screen<'a> {
             .unwrap_or_else(|| self.height());
         let first = self.from(y, start);
         // A plain hint follows the blank drawn caret, which a draft's first letter would fill.
-        let plain_caret = plain_hints.is_some()
-            && first.first().is_some_and(|caret| caret.text() == " ");
+        let plain_caret =
+            plain_hints.is_some() && first.first().is_some_and(|caret| caret.text() == " ");
         if y + 1 == end
             && self.cursor_at(start, y)
             && unready_hint.is_some_and(|pattern| pattern.is_match(joined(first).trim()))

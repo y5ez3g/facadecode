@@ -301,7 +301,12 @@ const GROK: Provider = Provider {
     launch: &["--no-auto-update"],
     yolo: [
         &["--always-approve"],
-        &["--permission-mode", "default", "--allow", "MCPTool(facade__*)"],
+        &[
+            "--permission-mode",
+            "default",
+            "--allow",
+            "MCPTool(facade__*)",
+        ],
     ],
     id: UUID,
     // With YOLO off the run allows Facade Framework's own tools and no others; an unattended YOLO
@@ -710,7 +715,9 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     let args = stand.arguments();
     // Facade Framework names Grok Build's new session itself.
     let session = match provider.native {
-        Native::Grok => option_value(&args, "-s").expect("a named session").to_string(),
+        Native::Grok => option_value(&args, "-s")
+            .expect("a named session")
+            .to_string(),
         _ => session,
     };
     stand.is_wired("ada", &args, true, false);
@@ -1064,14 +1071,23 @@ fn grok_cannot_resume_a_session_without_a_prompt() {
     let stand = Stand::new(&GROK, "startup-only");
     let agent = stand.start(None, None, (120, 30));
     let args = stand.arguments();
-    let session = option_value(&args, "-s").expect("a named session").to_string();
+    let session = option_value(&args, "-s")
+        .expect("a named session")
+        .to_string();
     stand.reads("ada", "session", &session);
-    let live = stand.home.listed_agent("ada").expect("the running Grok Build");
+    let live = stand
+        .home
+        .listed_agent("ada")
+        .expect("the running Grok Build");
     assert_eq!(live["reference"], agent["reference"], "{live}");
     assert_eq!(stand.row_of(&agent)["process"], "running");
     let folder = grok_session(&stand.place.user, &session);
     let meta = grok_metadata(&folder);
-    assert_eq!(meta["workspacePaths"], json!([stand.place.project]), "{meta}");
+    assert_eq!(
+        meta["workspacePaths"],
+        json!([stand.place.project]),
+        "{meta}"
+    );
     assert!(meta.get("updatedAtMs").is_none(), "{meta}");
     assert!(!folder.join("session.sqlite").exists());
 
@@ -1152,7 +1168,11 @@ fn grok_accepts_typing_before_its_tools_connect() {
         "{}",
         term.text()
     );
-    assert!(wait_until(secs(5), || input() == "usable"), "{}", inspected());
+    assert!(
+        wait_until(secs(5), || input() == "usable"),
+        "{}",
+        inspected()
+    );
     term.send(b"first-");
     term.send(b"turn\r");
     assert!(
@@ -1191,8 +1211,7 @@ fn grok_accepts_typing_before_its_tools_connect() {
 
     term.send(b"/fake menu (Facade) List Agents\r");
     assert!(
-        term.wait_for(secs(5), |text| text
-            .contains("Allow (Facade) List Agents?")),
+        term.wait_for(secs(5), |text| text.contains("Allow (Facade) List Agents?")),
         "{}",
         term.text()
     );
@@ -1204,7 +1223,11 @@ fn grok_accepts_typing_before_its_tools_connect() {
         stand.row("ada")
     );
     term.send(b"\r");
-    assert!(wait_until(secs(5), || input() == "usable"), "{}", inspected());
+    assert!(
+        wait_until(secs(5), || input() == "usable"),
+        "{}",
+        inspected()
+    );
 
     term.send(b"\x1d");
     assert!(

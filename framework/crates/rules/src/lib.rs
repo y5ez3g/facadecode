@@ -1881,7 +1881,12 @@ mod tests {
             ("copilot", r#"["Shell","#, r#"["Shell ","#, "other modes"),
             ("grok", r#""left": "│""#, r#""left": "│ ""#, "sides.left"),
             ("grok", r#""▂", "▃""#, r#""▂▃""#, "scrolled.thumb"),
-            ("grok", r#""inset": 2"#, r#""inset": 0"#, "scrollbar needs sides"),
+            (
+                "grok",
+                r#""inset": 2"#,
+                r#""inset": 0"#,
+                "scrollbar needs sides",
+            ),
             (
                 "grok",
                 r#""sides": { "left": "│", "right": "│" },"#,

@@ -93,7 +93,9 @@ impl Native {
                     .with_context(|| format!("reading {}", file.display()))?;
                 let config: toml::Value = toml::from_str(&text)
                     .with_context(|| format!("{} is not TOML", file.display()))?;
-                let Some(server) = config.get("mcp_servers").and_then(|servers| servers.get("facade"))
+                let Some(server) = config
+                    .get("mcp_servers")
+                    .and_then(|servers| servers.get("facade"))
                 else {
                     return Ok(None);
                 };

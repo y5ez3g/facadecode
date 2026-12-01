@@ -66,10 +66,7 @@ fn muse_state_screens_read_as_recorded() {
 /// reading tells them.
 #[test]
 fn grok_state_screens_read_as_recorded() {
-    reads_as_recorded(
-        "grok",
-        &["blocked:permission", "idle", "none", "working"],
-    );
+    reads_as_recorded("grok", &["blocked:permission", "idle", "none", "working"]);
 }
 
 /// A CLI may move its cursor by tabs. One over a blank cell leaves it blank, and the screen reads as
@@ -122,6 +119,8 @@ fn clis_with_screen_based_state_read_their_screens() {
         .collect();
     assert_eq!(
         reading,
-        ["codex", "muse", "opencode", "devin", "grok", "kiro-cli", "qoder"]
+        [
+            "codex", "muse", "opencode", "devin", "grok", "kiro-cli", "qoder"
+        ]
     );
 }
