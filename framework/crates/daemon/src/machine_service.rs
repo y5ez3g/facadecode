@@ -436,13 +436,14 @@ impl Daemon {
             .map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
     }
 
-    /// The network knows names only for machines it can reach; name an unreachable one as it
-    /// was last seen.
+    /// The network names an unreachable machine as it was last seen where it builds the error
+    /// from the machine's identity; an error it built before it knew the name, from the live
+    /// table alone, gets that kept name here.
     fn named_machine(&self, machine_id: &str, mut error: ErrorBody) -> ErrorBody {
         if !error.message.contains(machine_id) {
             return error;
         }
-        let Some(name) = self.known_machine_name(machine_id) else {
+        let Some(name) = self.network.kept_name(machine_id) else {
             return error;
         };
         error.message = error.message.replace(machine_id, &name);
@@ -455,15 +456,8 @@ impl Daemon {
         error
     }
 
-    fn known_machine_name(&self, machine_id: &str) -> Option<String> {
-        blocking_in_place(|| self.store.known_machine_names())
-            .ok()?
-            .remove(machine_id)
-    }
-
-    /// As [`Self::ensure_machine_route`] for a query: a sleeping machine on a direct route starts
-    /// the build it has, without installing or upgrading it. Later hops of a forwarded route wake
-    /// as before.
+    /// As [`Self::ensure_machine_route`] for a query, which wakes a machine without installing on
+    /// it ([`crate::network_operations::Query::wakes`]).
     pub(crate) async fn query_machine_route(
         &self,
         machine_id: &str,
@@ -494,7 +488,8 @@ impl Daemon {
                         .unwrap_or_else(|| MachineIdentity {
                             machine_id: machine_id.to_owned(),
                             name: self
-                                .known_machine_name(machine_id)
+                                .network
+                                .kept_name(machine_id)
                                 .unwrap_or_else(|| machine_id.to_owned()),
                         });
                     offline_machine(identity)

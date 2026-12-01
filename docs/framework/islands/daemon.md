@@ -28,8 +28,9 @@ public `run()` entry point.
   machines that are already connected. A named operation that needs to start or use an Agent can
   follow a saved route and wake the target. Reachable `list` and scoped `stop` wait for parallel
   no-start probes and collect each machine's result. A person's reachable resume and `status`, and
-  a model's `list_agents`, wake each machine in parallel instead; the editor's queries still probe. An omitted resume scope selects the local machine. Remote stops in those
-  scopes use exact references on live routes. The machine table, local scopes and local removal
+  a model's `list_agents`, wake each machine in parallel instead; the editor's queries still probe.
+  `Query::wakes` states which queries wake, in one place. An omitted resume scope selects the
+  local machine. Remote stops in those scopes use exact references on live routes. The machine table, local scopes and local removal
   send no SSH.
 - The source establishes the caller. The running machine checks the caller's creation-tree root,
   YOLO and the operation's requirements. A stop, input or Attach uses a running managed agent.
@@ -106,9 +107,10 @@ public `run()` entry point.
 - After a passive probe finds the service sleeping, Shell can call `offline_machine_name()`
   to read the committed local machine name through Store. A read-only connection uses a
   retained WAL and SQLite's shared memory. A checkpointed database is opened as immutable.
-- `unsearched_machines(input, sleeping, unreachable)` is the sentence a lookup of `input` alone
-  adds for the machines it did not search: sleeping ones, and unreachable ones with their reasons.
-  The daemon's not-found error and Shell's both use it.
+- `unsearched_machines(input, machines)` is the sentence a lookup of `input` alone adds for the
+  machines it did not search, each an `Unsearched` that is sleeping or unreachable with its
+  reason, or "it could not be reached" without one. The daemon's not-found error and Shell's both
+  use it, so a person and a model read the same words.
 
 ## Storage format and migrations
 
@@ -947,8 +949,9 @@ the first hop. A query wake starts the first hop's installed build without insta
 newer installation fails with the reason. Later hops take the ordinary wake, the only one the machine
 request carries. A machine that cannot be reached because this one has no saved connection to it,
 or because the first hop on its saved route failed, gets a sentence naming it, and `unreached`
-says which, for the command line's advice. A waiter that asked for more than a failed attempt retries with the strongest attempt
-still waiting.
+says which, for the command line's advice. A machine that is not in the live table is named as it
+was last seen; `Network::kept_name` is the one place that reads that name. A waiter that asked
+for more than a failed attempt retries with the strongest attempt still waiting.
 
 A saved connection without a live session or an observed failure is `Disconnected`. Exit 3 from a
 no-start probe or an authenticated idle-exit notice records `Sleeping` in memory. SSH login and

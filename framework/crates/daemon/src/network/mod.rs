@@ -212,14 +212,19 @@ impl Network {
         assert!(self.0.machine_names.set(Box::new(names)).is_ok());
     }
 
+    /// The name kept for `machine_id` from when this machine last saw it, for a machine that is
+    /// not in the live table: the one place that names an unreachable machine.
+    pub(crate) fn kept_name(&self, machine_id: &str) -> Option<String> {
+        self.0
+            .machine_names
+            .get()
+            .and_then(|names| names(machine_id))
+    }
+
     /// `machine` with its kept name where the live table knows only its ID.
     fn named(&self, mut machine: MachineIdentity) -> MachineIdentity {
         if machine.name == machine.machine_id
-            && let Some(name) = self
-                .0
-                .machine_names
-                .get()
-                .and_then(|names| names(&machine.machine_id))
+            && let Some(name) = self.kept_name(&machine.machine_id)
         {
             machine.name = name;
         }

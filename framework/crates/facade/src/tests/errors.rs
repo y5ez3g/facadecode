@@ -489,3 +489,22 @@ fn an_unreached_machine_gets_the_advice_its_reason_calls_for() {
         )
     );
 }
+
+/// A machine that could not be searched reads the same to a person as to a model, including where
+/// its query gave no reason.
+#[test]
+fn an_unsearched_machine_reads_as_the_daemon_says_it() {
+    let missing = refusal(
+        "not_found",
+        "no agent \"Later\" was found. ssh-us could not be searched: it could not be reached",
+        json!({ "machines": [{
+            "machine_id": "us-id", "short_id": "us", "name": "ssh-us", "selector": "ssh-us",
+            "state": "connecting", "status": "error",
+        }] }),
+    );
+    assert_eq!(
+        words(&agent_failed(AgentCommand::Screen, "Later", missing.into())),
+        "error: No agent or guest matches \"Later\".\nssh-us could not be searched: it could not \
+         be reached."
+    );
+}

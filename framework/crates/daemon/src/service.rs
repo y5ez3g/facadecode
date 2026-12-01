@@ -43,7 +43,7 @@ use crate::delivery::{InputWait, SendControl};
 use crate::lifecycle::{Work, WorkGuard};
 use crate::machine_service::MachineStream;
 use crate::network_operations::{
-    LIST_DEADLINE, QueriedAgents, machine_query_result, machine_selector, require_person,
+    LIST_DEADLINE, QueriedAgents, Query, machine_query_result, machine_selector, require_person,
 };
 use crate::operations::StartOrigin;
 use crate::records::{self, LookupCandidate, OperationTarget, Reach};
@@ -1510,9 +1510,8 @@ impl Daemon {
             && let Some(id) = self.machine_for(api::single_machine(args.scope.take()).as_deref())?
             && id != self.machine_id
         {
-            // A person's CLI listing is a query, as in `facade status`; it installs nothing. The
-            // start that follows can.
-            let query = matches!(caller, Caller::Terminal { .. });
+            // A listing that does not wake for a query opens the route as the start that follows.
+            let query = Query::Clis.wakes(caller);
             if query {
                 self.query_machine_route(&id, caller).await?;
             } else {
@@ -1615,9 +1614,8 @@ impl Daemon {
             keeper_pid: self.runs.keeper_info().map(|keeper| keeper.pid),
             agent_count: self.active_count() as u64,
             machines: if !forwarded && matches!(caller, Caller::Terminal { .. }) {
-                // A person's `facade status` wakes each machine to list what it can start, and
-                // names the ones that could not be reached.
-                self.probe_machine_queries(None, caller, true, None)
+                // Lists what each machine can start, and names the ones that could not be reached.
+                self.probe_machine_queries(None, caller, Query::Status.wakes(caller), None)
                     .await?
                     .into_iter()
                     .map(|mut machine| {

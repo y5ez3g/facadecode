@@ -662,24 +662,25 @@ fn agent_failure(
             _ => "",
         };
         let message = format!("No {scope}agent or guest matches {}.", quoted(input));
+        // The daemon's words for the machines it did not search, the same a model reads.
         let machines = detail::<Vec<MachineQuery>>(body, "machines").unwrap_or_default();
-        let sleeping: Vec<_> = machines
+        let machines: Vec<_> = machines
             .iter()
-            .filter(|machine| machine.state == MachineState::Sleeping)
-            .map(|machine| machine.name.as_str())
-            .collect();
-        let reasons: Vec<_> = machines
-            .iter()
-            .filter(|machine| {
-                !matches!(machine.state, MachineState::Sleeping | MachineState::Online)
+            .filter(|machine| machine.state != MachineState::Online)
+            .map(|machine| {
+                let error = machine.error.as_deref().or(machine.ssh_error.as_deref());
+                (machine, error.map(single_line))
             })
-            .map(|machine| (machine.name.as_str(), machine_query_detail(machine)))
             .collect();
-        let unreachable: Vec<_> = reasons
+        let unsearched: Vec<_> = machines
             .iter()
-            .map(|(machine, reason)| (*machine, reason.as_str()))
+            .map(|(machine, error)| facade_daemon::Unsearched {
+                name: &machine.name,
+                sleeping: machine.state == MachineState::Sleeping,
+                error: error.as_deref(),
+            })
             .collect();
-        if let Some(sentence) = facade_daemon::unsearched_machines(input, &sleeping, &unreachable) {
+        if let Some(sentence) = facade_daemon::unsearched_machines(input, &unsearched) {
             // The sentence starts with a machine name, which keeps its own spelling.
             return Problem::Operation(format!("{message}\n{sentence}.")).into();
         }

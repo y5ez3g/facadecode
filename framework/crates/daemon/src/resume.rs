@@ -29,7 +29,7 @@ use tokio::time::Instant;
 use crate::agent::AgentHandle;
 use crate::api;
 use crate::messages::RESPONSE_GRACE;
-use crate::network_operations::{LIST_DEADLINE, machine_query_result, require_person};
+use crate::network_operations::{LIST_DEADLINE, Query, machine_query_result, require_person};
 use crate::operations::{RestartRequest, StartOrigin, StartRequest};
 use crate::records::{self, OperationTarget, Reach};
 use crate::service::{
@@ -178,11 +178,11 @@ impl Daemon {
         } else {
             self.machine_for(machine.as_deref())?
         };
-        // A person's resume list is a query, as in `facade status`: once a machine's route is open,
-        // it waits LIST_DEADLINE for that machine's sessions. A peer that went silent leaves its
-        // session open until the transport gives up, which can take minutes on the end that did
-        // not dial. Waking the machine is not bounded.
-        let wait = matches!(caller, Caller::Terminal { .. }).then_some(LIST_DEADLINE);
+        // Once a machine's route is open, a person's resume list waits LIST_DEADLINE for that
+        // machine's sessions, as a query does. A peer that went silent leaves its session open
+        // until the transport gives up, which can take minutes on the end that did not dial.
+        // Waking the machine is not bounded.
+        let wait = Query::Resume.wakes(caller).then_some(LIST_DEADLINE);
         if let Some(id) = selected.as_ref().filter(|id| *id != &self.machine_id) {
             self.ensure_machine_route(id, caller).await?;
             let (mut items, mut machines) = if named_records {
@@ -232,9 +232,7 @@ impl Daemon {
         }
 
         let rows = if reachable {
-            // A person's `facade resume` wakes each machine to find its saved sessions. An editor's
-            // list keeps to the machines that are awake.
-            let wake = matches!(caller, Caller::Terminal { .. });
+            let wake = Query::Resume.wakes(caller);
             self.probe_machine_queries(None, caller, wake, None).await?
         } else {
             self.public_machines()?
