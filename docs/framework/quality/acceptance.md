@@ -65,6 +65,21 @@ per-round-trip costs. A Windows machine joins when its packages can run unattend
 | R6 | State × action | Every state crossed with every action on one CLI in full, and the per-CLI flows on every fleet member |
 | R7 | Interfaces and docs | Every help page, option, example, MCP tool and field called; every claim in the Framework docs checked against an observed result |
 
+### Every release: each CLI from the home folder
+
+Before every release, on the candidate's final packages, on the Mac, one Linux VM and the Windows machine, each with
+a test Facade home:
+
+1. Record the bytes of, and back up, the person's CLI files that a run started in the home folder can touch:
+   - Grok Build: `~/.grok/config.toml` and `~/.grok/trusted_folders.toml`.
+   - The folders `~/.kiro/agents/`, `~/.devin/` and `~/.copilot/`.
+   - Single files: `~/.codex/config.toml`, `~/.claude.json` and `~/.cursor/mcp.json`.
+   - Every project folder a CLI may write in the home folder: `.grok`, `.kiro`, `.devin`, `.agents` and the like.
+2. In the home folder, start every CLI once in the foreground and once in the background. Send each agent one message,
+   wait for its reply, then stop it. A CLI that is not signed in is marked "not tested (not signed in)".
+3. After every agent has stopped, compare each recorded file and folder with its record. Nothing may be added or
+   changed beyond the settings and sessions the CLI saves itself. Report any difference before changing anything back.
+
 ### Scenarios
 
 - You have a candidate that changes delivery. The round runs R1 and R2 on every CLI and machine, injects the soak's
