@@ -74,7 +74,7 @@ pub struct ManagedServer<'a> {
 }
 
 /// The rule files of the CLIs Facade Framework starts, by name, in the order `facade` lists them.
-const FILES: [(&str, &str); 13] = [
+const FILES: [(&str, &str); 12] = [
     ("claude", include_str!("../../../rules/claude.json")),
     ("codex", include_str!("../../../rules/codex.json")),
     ("agy", include_str!("../../../rules/agy.json")),
@@ -82,12 +82,11 @@ const FILES: [(&str, &str); 13] = [
     ("opencode", include_str!("../../../rules/opencode.json")),
     ("pi", include_str!("../../../rules/pi.json")),
     ("devin", include_str!("../../../rules/devin.json")),
-    ("agent", include_str!("../../../rules/agent.json")),
+    ("grok", include_str!("../../../rules/grok.json")),
     ("kiro-cli", include_str!("../../../rules/kiro-cli.json")),
     ("qoder", include_str!("../../../rules/qoder.json")),
     ("omp", include_str!("../../../rules/omp.json")),
     ("copilot", include_str!("../../../rules/copilot.json")),
-    ("grok", include_str!("../../../rules/grok.json")),
 ];
 
 /// The test CLI's rule. Only debug builds carry it, as only they run the test gates: a release
@@ -916,8 +915,9 @@ impl<'de> Deserialize<'de> for Pattern {
 }
 
 impl Rule {
-    /// Reads one rule file, `<name>.json`, and checks it. Every problem names the file.
-    fn parse(name: &str, text: &str) -> Result<Rule, String> {
+    /// Reads one rule file, `<name>.json`, and checks it. Every problem names the file. Tests read
+    /// rules of CLIs no longer built in with it, to keep testing the features those used.
+    pub fn parse(name: &str, text: &str) -> Result<Rule, String> {
         serde_json::from_str::<Rule>(text)
             .map_err(|err| err.to_string())
             .and_then(|rule| rule.problem(name).map_or(Ok(rule), Err))
@@ -1767,8 +1767,8 @@ mod tests {
         assert_eq!(
             names,
             [
-                "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli",
-                "qoder", "omp", "copilot", "grok", "fake"
+                "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli",
+                "qoder", "omp", "copilot", "fake"
             ]
         );
         let names = |files: &[(&str, &str)]| {
@@ -1780,8 +1780,8 @@ mod tests {
         assert_eq!(
             names(&FILES),
             [
-                "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli",
-                "qoder", "omp", "copilot", "grok"
+                "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli",
+                "qoder", "omp", "copilot"
             ],
             "what a release carries"
         );
@@ -1884,18 +1884,6 @@ mod tests {
             ("omp", r#"["▌", "█"]"#, r#"["▌", "██"]"#, "a composer edge"),
             ("omp", r#"["│", "█"]"#, "[]", "composer.frame.edges"),
             ("copilot", r#"["Shell","#, r#"["Shell ","#, "other modes"),
-            (
-                "agent",
-                r#""caret_below": 4"#,
-                r#""caret_below": 2"#,
-                "footer rows",
-            ),
-            (
-                "agent",
-                r#""footer_rows": 2"#,
-                r#""footer_rows": 0"#,
-                "footer rows",
-            ),
         ] {
             let text = file(cli);
             assert!(Rule::parse(cli, text).is_ok());

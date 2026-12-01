@@ -54,7 +54,7 @@ pub const SESSION_VARIABLES: [(&str, &[&str]); 10] = [
     ("omp", &["PI_SESSION_ID"]),
     ("muse", &["MUSE_SESSION_ID", "MUSE_THREAD_ID"]),
     ("agy", &["ANTIGRAVITY_CONVERSATION_ID"]),
-    ("agent", &["CURSOR_CONVERSATION_ID", "CURSOR_REQUEST_ID"]),
+    ("grok", &["GROK_SESSION_ID"]),
     ("kiro-cli", &["KIRO_SESSION_ID"]),
     ("qoder", &["QODER_SESSION_ID"]),
 ];
@@ -233,13 +233,6 @@ impl Reported {
 pub fn session_from_hook(input: &[u8]) -> Option<Option<Reported>> {
     let input: serde_json::Value = serde_json::from_slice(input).ok()?;
     let event = input.get("hook_event_name")?.as_str()?;
-    if input["cursor_version"].is_string()
-        && event == "sessionStart"
-        && input["is_background_agent"] != true
-    {
-        let id = parse_session_id(input["conversation_id"].as_str()?)?;
-        return Some(Some(Reported::saved(&id)));
-    }
     if event != "SessionStart" {
         return None;
     }

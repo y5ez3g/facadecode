@@ -27,12 +27,16 @@ fn recorded(cli: &str) -> Vec<serde_json::Value> {
 /// Reads every recorded screen of `cli` with its rule, and checks that the recordings show every
 /// state the rule reads.
 fn reads_as_recorded(cli: &str) {
-    let rule = find(cli).unwrap().unwrap();
+    reads_input_as_recorded(cli, &find(cli).unwrap().unwrap().input);
+}
+
+/// Reads every recorded screen of `cli` with `input`, as [`reads_as_recorded`] does.
+fn reads_input_as_recorded(cli: &str, input: &InputRule) {
     let mut wrong = Vec::new();
     let mut states = Vec::new();
     let screens = recorded(cli);
     for screen in &screens {
-        let read = read_input(&rule.input, &view_of(screen));
+        let read = read_input(input, &view_of(screen));
         let expected = screen["expect"].as_str().unwrap();
         if read.state.as_str() != expected {
             wrong.push(format!(
@@ -42,9 +46,9 @@ fn reads_as_recorded(cli: &str) {
                 read.evidence
             ));
         }
-        assert_eq!(read.mechanism, Some(rule.input.mechanism()));
+        assert_eq!(read.mechanism, Some(input.mechanism()));
         let unsure = screen["unsure"] == true;
-        let boxed = read_box(&rule.input, &view_of(screen));
+        let boxed = read_box(input, &view_of(screen));
         if boxed.unsure != unsure || unsure && boxed.line.is_none() {
             wrong.push(format!(
                 "{}: unsure {}, with a row {}, expected unsure {unsure}",
@@ -423,7 +427,7 @@ fn copilot_s_other_modes_keep_messages_out_of_its_editor() {
 
 #[test]
 fn cursor_focus_out_keeps_the_empty_composer_usable() {
-    let input = &find("agent").unwrap().unwrap().input;
+    let input = &cursor_input();
     let mut screen = Screen::new(80, 24, 0);
     let paint = |hint: &str| {
         format!(
@@ -599,7 +603,7 @@ fn devin_model_selection_uses_the_search_prompt_and_confirmation_footer() {
 
 #[test]
 fn cursor_model_selection_takes_input_below_its_visible_prompt() {
-    let input = &find("agent").unwrap().unwrap().input;
+    let input = &cursor_input();
     let mut screen = facade_screen::Screen::new(120, 30, 0);
     let prompt = "  → \x1b[7m \x1b[27;2mPlan, search, build anything\x1b[0m";
     let panel = concat!(
@@ -627,7 +631,7 @@ fn cursor_model_selection_stays_open_while_its_filter_holds_text() {
     // and the window lost and regained focus; a message arrived between the "/" and "e" frames.
     // `inline`: "/model" typed key by key, then Enter opens the menu under the prompt, a typed
     // " g" filters it, and Esc closes it with the prompt's text left as a draft.
-    let input = &find("agent").unwrap().unwrap().input;
+    let input = &cursor_input();
     let frames: serde_json::Value =
         serde_json::from_str(include_str!("input/agent-model-filter-2026.11.22.json")).unwrap();
     let replay = |name: &str| {
@@ -666,7 +670,7 @@ fn cursor_model_selection_stays_open_while_its_filter_holds_text() {
 
 #[test]
 fn cursor_reads_the_dim_working_placeholder_but_keeps_a_draft() {
-    let input = &find("agent").unwrap().unwrap().input;
+    let input = &cursor_input();
     let mut screen = Screen::new(120, 30, 0);
     let hint = "    ctrl+c to stop";
     screen.feed(format!("  → \x1b[7mA\x1b[27;2mdd a follow-up{hint}\x1b[0m\x1b[?25l").as_bytes());
@@ -1344,9 +1348,17 @@ fn copilot_reads_a_one_line_login_notice_above_wrapped_context() {
 
 /// The live question reads as one, by its selected option and key help. Answered, it stays on the
 /// screen above a fresh input, which then reads by itself.
+/// Cursor's input rule before Grok Build replaced it, kept to test the input features it used:
+/// a drawn caret, a cursorless composer and menus below the prompt.
+fn cursor_input() -> InputRule {
+    let rule: serde_json::Value =
+        serde_json::from_str(include_str!("input/cursor-rule.json")).unwrap();
+    serde_json::from_value(rule["input"].clone()).unwrap()
+}
+
 #[test]
 fn cursor_screens_read_as_recorded() {
-    reads_as_recorded("agent");
+    reads_input_as_recorded("agent", &cursor_input());
 }
 
 fn cursor_screen(label: &str) -> ScreenView {
@@ -2230,7 +2242,7 @@ fn a_unicode_paste_tail_is_counted_after_the_last_drawn_grapheme() {
 /// there, or a second one, says nothing.
 #[test]
 fn only_one_drawn_cursor_in_cursor_s_input_reads_it() {
-    let rule = &find("agent").unwrap().unwrap().input;
+    let rule = &cursor_input();
     let state = |view: &ScreenView| read_input(rule, view).state;
     let empty = cursor_screen("empty");
     assert_eq!(state(&empty), InputState::Usable);
@@ -2263,7 +2275,7 @@ fn only_one_drawn_cursor_in_cursor_s_input_reads_it() {
 /// Only an opted-in rule with a hidden terminal cursor uses the drawn cursor.
 #[test]
 fn a_drawn_cursor_requires_an_opted_in_rule_with_a_hidden_terminal_cursor() {
-    let cursor = &find("agent").unwrap().unwrap().input;
+    let cursor = &cursor_input();
     let mut visible = cursor_screen("empty");
     visible.cursor_visible = true;
     mark(&mut visible, 9, 4..5, |cell| {

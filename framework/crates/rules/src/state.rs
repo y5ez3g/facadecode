@@ -376,20 +376,6 @@ mod tests {
     }
 
     #[test]
-    fn cursor_reads_the_dim_work_hint_and_leaves_identical_draft_text_alone() {
-        let estimate = |input| state_of("agent", &view(80, 20, input));
-        assert_eq!(
-            estimate("→ \x1b[2mPlan, search, build anything\x1b[0m\r\x1b[2C"),
-            Some(ScreenState::Idle)
-        );
-        assert_eq!(
-            estimate("→ \x1b[2mAdd a follow-up                   ctrl+c to stop\x1b[0m\r\x1b[2C"),
-            Some(ScreenState::Working)
-        );
-        assert_eq!(estimate("→ ctrl+c to stop"), Some(ScreenState::Idle));
-    }
-
-    #[test]
     fn a_rule_reads_state_only_around_the_input_its_mechanism_names() {
         let codex = FILES[1].1;
         let codex_rule: serde_json::Value = serde_json::from_str(codex).unwrap();

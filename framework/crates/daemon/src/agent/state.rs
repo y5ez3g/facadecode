@@ -846,6 +846,19 @@ mod tests {
     use crate::{HUMAN, Sender};
     use facade_screen::Screen;
 
+    /// Cursor's rule before Grok Build replaced it: its MCP client reconnects on startup and its
+    /// sign-in screen says to press a key, which these tests use.
+    fn cursor_rule() -> &'static facade_rules::Rule {
+        static RULE: std::sync::LazyLock<facade_rules::Rule> = std::sync::LazyLock::new(|| {
+            facade_rules::Rule::parse(
+                "agent",
+                include_str!("../../../rules/tests/input/cursor-rule.json"),
+            )
+            .unwrap()
+        });
+        &RULE
+    }
+
     use super::*;
 
     fn report(body: &str) -> StatusEvent {
@@ -1208,7 +1221,7 @@ mod tests {
     fn a_native_catalog_reconnect_uses_the_existing_startup_deadline() {
         let started = Instant::now();
         let mut agent = StateTracker::new(
-            facade_rules::find("agent").unwrap(),
+            Some(cursor_rule()),
             started,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -1256,7 +1269,7 @@ mod tests {
     fn a_tool_connection_lost_after_use_reports_an_error_during_startup() {
         let started = Instant::now();
         let mut agent = StateTracker::new(
-            facade_rules::find("agent").unwrap(),
+            Some(cursor_rule()),
             started,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -1617,7 +1630,7 @@ mod tests {
     fn a_sign_in_from_the_screen_state_reader_holds_the_tool_deadline() {
         let now = Instant::now();
         let mut agent = StateTracker::new(
-            facade_rules::find("agent").unwrap(),
+            Some(cursor_rule()),
             now,
             Kept::new_run(ToolsGiven::Injected),
             None,

@@ -434,8 +434,8 @@ fn start_and_resume_describe_the_native_effects_of_launch_overrides() {
         };
         for (cli, fragment, expected) in [
             (
-                "agent",
-                ".workspace-trusted marker in its data directory",
+                "grok",
+                "trusted_folders.toml in its home folder",
                 unattended && yolo.is_some(),
             ),
             (
