@@ -63,11 +63,6 @@ impl<'a> Notes<'a> {
             if self.rule.cli == "claude" {
                 self.push("This run's facade MCP server takes precedence over a same-name entry in the project or a parent folder.");
             }
-            if self.rule.cli == "copilot" {
-                self.push(
-                    "Copilot omits Facade's MCP server instructions from its default system prompt.",
-                );
-            }
         } else if command.tools == Tools::Injected {
             self.push("Used the existing Facade MCP server from the CLI configuration.");
         }
@@ -105,6 +100,9 @@ impl<'a> Notes<'a> {
             let purpose = match name.to_ascii_uppercase().as_str() {
                 "OPENCODE_CONFIG_CONTENT" => "to supply the run's MCP server and tool permissions",
                 "OPENCODE_CLI_CONFIG_CONTENT" => "to load the run's session reporting plugin",
+                "COPILOT_CUSTOM_INSTRUCTIONS_DIRS" => {
+                    "to load Facade's managed instructions from the run's private folder"
+                }
                 "FACADE_RUN_TOKEN" => "to authenticate the run's relay with a private credential",
                 "FAKECLI_SESSION_HOOK" => "to record the test CLI's native session",
                 "GROK_PROMPT_SUGGESTIONS" => {

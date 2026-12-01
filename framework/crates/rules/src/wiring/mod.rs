@@ -246,7 +246,7 @@ pub(crate) fn wire_managed(
         }
         "agy" => (run_tools::agy_managed(server, credential), uses_credential),
         "copilot" => (
-            copilot::tools(rule, words, server.cwd, &entry, environment),
+            copilot::tools(rule, words, server, &entry, environment),
             uses_credential,
         ),
         "devin" => (
@@ -379,13 +379,14 @@ pub(crate) fn remove_wiring_environment(cli: &str, env: &mut BTreeMap<String, St
     session_report::unhook(cli, env);
     run_tools::unwire(cli, env);
     if cli == "devin" {
-        restore_config_environment(env);
+        devin::restore_config_home(env);
     }
 }
 
-/// Restores the caller's configuration directory before another client uses its environment.
+/// START-57: Restores the caller's configuration before a Shell launch uses its environment.
 pub fn restore_config_environment(env: &mut BTreeMap<String, String>) {
     devin::restore_config_home(env);
+    copilot::unwire(env);
 }
 
 /// Whether wiring can set this exact variable and value for a run alone ([`Wiring::launch_env`]),

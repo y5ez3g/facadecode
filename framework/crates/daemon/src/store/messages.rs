@@ -179,6 +179,7 @@ pub(crate) enum PasteHeader {
     Legacy = 0,
     NumberFirst = 1,
     SenderLabels = 2,
+    ReplyGuidance = 3,
 }
 
 impl PasteHeader {
@@ -187,6 +188,7 @@ impl PasteHeader {
             0 => Some(Self::Legacy),
             1 => Some(Self::NumberFirst),
             2 => Some(Self::SenderLabels),
+            3 => Some(Self::ReplyGuidance),
             _ => None,
         }
     }
@@ -1029,7 +1031,7 @@ impl MessageTable {
                         params![
                             *first as i64,
                             *number as i64,
-                            PasteHeader::SenderLabels as i64
+                            PasteHeader::ReplyGuidance as i64
                         ],
                     )?;
                 }

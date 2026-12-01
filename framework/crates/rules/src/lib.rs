@@ -166,7 +166,7 @@ pub struct McpRule {
     /// A variable the CLI supplies to each of its stdio servers for the server's own session.
     #[serde(default)]
     pub session_env_key: Option<String>,
-    /// The CLI gets a managed run's instructions from its hook or extension.
+    /// The CLI supplies managed instructions through its own channel.
     #[serde(default)]
     pub managed_instructions_from_hook: bool,
 }
@@ -1594,7 +1594,7 @@ pub fn session_meta_keys() -> impl Iterator<Item = &'static str> {
     mcp_rules().filter_map(|mcp| mcp.session_meta_key.as_deref())
 }
 
-/// Whether this CLI gets a managed run's instructions from its hook or extension.
+/// Whether this CLI gets a managed run's instructions through its native wiring.
 pub fn managed_instructions_from_hook(cli: &str) -> bool {
     matches!(find(cli), Ok(Some(rule)) if rule.mcp.managed_instructions_from_hook)
 }
@@ -2196,7 +2196,7 @@ mod tests {
     }
 
     /// What each CLI's MCP client does that Facade Framework's server answers to: where a tool call names its
-    /// session and which managed runs get their instructions through a hook or extension.
+    /// session and which CLIs supply managed instructions through their own channel.
     #[test]
     fn each_cli_s_rule_says_what_its_mcp_client_does() {
         let opencode = find("opencode").unwrap().unwrap();
@@ -2218,6 +2218,6 @@ mod tests {
             .map(|rule| rule.cli.as_str())
             .filter(|cli| managed_instructions_from_hook(cli))
             .collect();
-        assert_eq!(from_hook, ["agy", "muse", "pi"]);
+        assert_eq!(from_hook, ["agy", "muse", "pi", "copilot"]);
     }
 }

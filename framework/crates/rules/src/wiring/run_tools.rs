@@ -189,13 +189,15 @@ fn mcp_config(entry: Value) -> (String, String) {
 }
 
 /// Takes out of `env`, the environment a run of `cli` started with, what gave it Facade Framework's tools:
-/// the test CLI's variables, and Facade Framework's server and permission in OpenCode's inline configuration.
+/// the test CLI's variables, Copilot's instructions directory, and Facade Framework's server and
+/// permission in OpenCode's inline configuration.
 /// Remove the old OpenCode skill entry when it names a file in a run folder of `FACADE_AGENT`
 /// under `FACADE_HOME`.
 pub(super) fn unwire(cli: &str, env: &mut BTreeMap<String, String>) {
     match cli {
         "fake" => drop(env.remove(FAKE_SERVER)),
         "agy" | "devin" | "grok" | "kiro-cli" => drop(env.remove(RUN_TOKEN)),
+        "copilot" => super::copilot::unwire(env),
         "opencode" => {
             let config = env
                 .get(OPENCODE_CONFIG)

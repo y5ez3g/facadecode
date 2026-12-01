@@ -1,29 +1,33 @@
-//! Copilot's private MCP override and the local plugin that reports its session.
+//! Copilot's private MCP override and instructions, and the plugin that reports its session.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use facade_base::system::{SYSTEM, System, env_var};
 use serde::Deserialize;
 use serde_json::json;
 
 use super::config_files::read_config;
 use super::servers::{Entry, SERVER, claude_entry};
-use super::{MergedSettings, SessionReport, Wiring};
+use super::{MergedSettings, Server, SessionReport, Wiring};
 use crate::Rule;
 use crate::config_dirs::copilot_config_dir;
 use crate::formats::{powershell_word, shell_word};
 
 const MCP_CONFIG: &str = "copilot-mcp.json";
 const PLUGIN: &str = "copilot-session";
+const INSTRUCTIONS_DIR: &str = "copilot-instructions";
+const INSTRUCTIONS_DIRS_ENV: &str = "COPILOT_CUSTOM_INSTRUCTIONS_DIRS";
 
 /// Copilot's highest-priority MCP override names Facade Framework's server for the run, so it wins over a
 /// `facade` server in any other source. Its tools stay loaded: when Copilot defers them behind tool search,
 /// a later turn's search no longer lists the tools an earlier turn loaded, and the model says it has no
-/// `send_message`.
+/// `send_message`. START-5, START-34: Copilot reads the managed instructions from the run's
+/// private custom instructions directory.
 pub(super) fn tools(
     rule: &Rule,
     words: &[String],
-    cwd: &Path,
+    server: &Server<'_>,
     entry: &Entry<'_>,
     environment: &BTreeMap<String, String>,
 ) -> Wiring {
@@ -32,14 +36,57 @@ pub(super) fn tools(
     entry["tools"] = json!(["*"]);
     entry["deferTools"] = json!("never");
     let config = json!({ "mcpServers": { SERVER: entry } });
+    let folder = server.folder.join(INSTRUCTIONS_DIR);
+    let dirs = match env_var(environment, INSTRUCTIONS_DIRS_ENV) {
+        Some(dirs) => format!("{dirs},{}", folder.display()),
+        None => folder.to_string_lossy().into_owned(),
+    };
     Wiring {
         args: vec![format!("--allow-tool={SERVER}")],
-        files: vec![(MCP_CONFIG.into(), format!("{config:#}\n"))],
-        launch_notes: disabled_notice(rule, words, cwd, environment)
+        files: vec![
+            (MCP_CONFIG.into(), format!("{config:#}\n")),
+            (
+                format!("{INSTRUCTIONS_DIR}/.github/instructions/facade.instructions.md"),
+                server.instructions.to_owned(),
+            ),
+        ],
+        env: vec![(INSTRUCTIONS_DIRS_ENV.into(), dirs)],
+        launch_notes: disabled_notice(rule, words, server.cwd, environment)
             .into_iter()
             .map(str::to_owned)
             .collect(),
         ..Wiring::default()
+    }
+}
+
+/// START-57: Removes the source run's instructions directory from a child's environment.
+pub(super) fn unwire(env: &mut BTreeMap<String, String>) {
+    let (Some(home), Some(agent), Some(dirs)) = (
+        env_var(env, "FACADE_HOME"),
+        env_var(env, "FACADE_AGENT"),
+        env_var(env, INSTRUCTIONS_DIRS_ENV),
+    ) else {
+        return;
+    };
+    let runs = Path::new(home).join("framework/runs").join(agent);
+    let kept: Vec<_> = dirs
+        .split(',')
+        .filter(|dir| {
+            let dir = Path::new(dir);
+            !(dir.ends_with(INSTRUCTIONS_DIR)
+                && dir.parent().and_then(Path::parent) == Some(runs.as_path()))
+        })
+        .collect();
+    let value = (!kept.is_empty()).then(|| kept.join(","));
+    if value.as_deref() == Some(dirs) {
+        return;
+    }
+    env.retain(|name, _| match SYSTEM {
+        System::Unix => name != INSTRUCTIONS_DIRS_ENV,
+        System::Windows => !name.eq_ignore_ascii_case(INSTRUCTIONS_DIRS_ENV),
+    });
+    if let Some(value) = value {
+        env.insert(INSTRUCTIONS_DIRS_ENV.into(), value);
     }
 }
 

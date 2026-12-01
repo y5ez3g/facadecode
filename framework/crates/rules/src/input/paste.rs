@@ -660,7 +660,7 @@ mod tests {
     fn a_placeholder_rule_alone_does_not_enable_legacy_split_pastes() {
         let fake = rule("fake");
         let prefix = "📨 Message ";
-        let lines = "m1 from command line\nhi";
+        let lines = "m1 from command line · no reply address: answer in your terminal\nhi";
         assert!(is_own_draft(fake, "[Pasted text #1 +1 lines]", lines, None));
         assert!(!is_legacy_split_paste(
             fake,

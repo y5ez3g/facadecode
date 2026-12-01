@@ -388,7 +388,8 @@ impl Daemon {
                         .rule()
                         .is_some_and(facade_rules::managed_instructions_from_hook)
                     {
-                        (None, handle)
+                        // MCP-2, START-5: The run's own channel supplies its instructions.
+                        (Some(String::new()), handle)
                     } else {
                         let instructions =
                             blocking_in_place(|| daemon.instructions_for_current_run(&info))?;

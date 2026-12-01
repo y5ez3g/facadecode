@@ -1115,7 +1115,7 @@ fn a_start_prompt_is_delivered_at_the_30_second_startup_cutoff() {
     );
     assert_eq!(
         home.submitted_messages(),
-        ["📨 Message m1 from command line\nsay hi"]
+        ["📨 Message m1 from command line · no reply address: answer in your terminal\nsay hi"]
     );
     let row = home.agent_from_watch("ada").unwrap();
     assert_eq!(row["tools_state"], "unavailable", "{row}");
@@ -1163,7 +1163,7 @@ fn the_tools_connect_once_the_cli_has_asked_for_them() {
     );
     assert_eq!(
         home.submitted_messages(),
-        ["📨 Message m1 from command line\nsay hi"]
+        ["📨 Message m1 from command line · no reply address: answer in your terminal\nsay hi"]
     );
     assert_eq!(
         home.agent_from_watch("ada").unwrap()["tools_state"],
@@ -1194,7 +1194,9 @@ fn a_start_and_send_from_an_agent_s_terminal_come_from_the_command_line() {
     );
     assert_eq!(
         home.submitted_messages(),
-        ["📨 Message m1 from command line\nfrom the boss "]
+        [
+            "📨 Message m1 from command line · no reply address: answer in your terminal\nfrom the boss "
+        ]
     );
     let child = wire.call("agent.inspect", json!({ "target": "child" }));
     assert_eq!(
@@ -1298,8 +1300,8 @@ fn a_facade_command_in_an_agent_s_terminal_starts_with_its_own_environment() {
     );
 }
 
-/// A Muse Code run gets Facade Framework's server by `-c` for the run alone, with a hook that gives the model
-/// its instructions, unless a project MCP file it reads names a `facade` server, beside which Muse
+/// MCP-2, START-5: A Muse Code run gets its server by `-c` and its instructions through a hook,
+/// unless a project MCP file it reads names a `facade` server, beside which Muse
 /// Code would refuse to run: then it starts without the tools, and the file stays as it is. A
 /// stand-in `muse` keeps its arguments.
 #[test]
@@ -1360,6 +1362,10 @@ fn a_muse_code_run_gets_its_server_by_c_unless_its_project_names_one() {
         home.agent_from_watch("ada").unwrap()["tools_state"],
         "connecting"
     );
+    let args: Vec<_> = args.iter().map(|arg| arg.as_str().unwrap()).collect();
+    let relay = McpTestClient::relay(&home, &args, &[]);
+    assert_eq!(relay.initialized()["result"]["instructions"], "");
+    drop(relay);
 
     let mine = r#"{ "mcpServers": { "facade": { "command": "mine" } } }"#;
     std::fs::write(home.project.join(".mcp.json"), mine).unwrap();
@@ -1859,7 +1865,8 @@ fn a_start_prompt_to_antigravity_goes_once_its_tools_are_ready() {
         ],
     );
     assert!(started["result"].is_object(), "{started}");
-    let prompt = "📨 Message m1 from command line\nsay hi";
+    let prompt =
+        "📨 Message m1 from command line · no reply address: answer in your terminal\nsay hi";
     assert!(
         wait_until(secs(30), || home
             .submitted_messages()

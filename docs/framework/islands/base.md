@@ -437,15 +437,16 @@ What a model reads at Facade API v1's MCP entry point in `framework/crates/base/
 - **Keeps** one table for `tools/list` and `tools/call`. `for_connection` tells a Guest how to read
   incoming replies and notices after sending. `for_managed` explains how to answer a `📨 Message`
   using `send_message` with the sender's address and the message number. It also explains the
-  unnumbered `🔔` notices. The first line gives each role its whole message flow. A Guest sends
-  first and repeats 30-second reads while awaiting replies. A managed agent copies the address
-  and message number from an addressed message and answers an unaddressed one in its terminal.
+  unnumbered `🔔` notices. The managed first line gives the whole reply rule in at most 250
+  characters for Codex. A Guest repeats 30-second reads while awaiting replies and answers a new
+  message using the inbox row. A managed agent copies the address and ID from an addressed message's
+  reply clause and passes its answer as `text`. It answers an unaddressed message in its terminal.
   It omits `reply_to` for a new message and ends its turn while waiting for replies to arrive as input.
   The managed instructions end with the run's reach under its saved YOLO setting, address,
   creator, folder and machine.
 - **Never keeps** a text used only by tests.
-- **Input:** the daemon supplies `ManagedRun` from the agent's run. MCP `initialize` and run hooks
-  use the instructions according to the CLI's rule.
+- **Input:** the daemon supplies `ManagedRun` from the agent's run. The CLI's rule selects MCP
+  `initialize`, a run hook, an extension or a CLI-specific file to deliver the managed instructions.
 - **Interface:** `instructions::{for_connection, for_managed, Creator, ManagedRun}` and
   `tools::DEFINITIONS`.
   The [Facade Framework MCP contract](../spec/interfaces/mcp.md)

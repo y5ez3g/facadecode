@@ -2,15 +2,18 @@
 
 use crate::model::terminal::display_name;
 
-const MANAGED: &str = r##"Facade managed agent. Reply to 📨 with send_message(to=parenthesized address, reply_to=message number, text=answer). With no address, answer in the terminal. Omit reply_to on new sends. Replies arrive as input. End your turn to wait without reading.
-"📨 Message m42 from Ada (a2@devbox) · in reply to m17" is Ada's m42, answering your m17. A waiting Shell request shows "from command line (c44@devbox)". Copy that address into to exactly as shown. Plain "from command line" has no reply address. Use the message number or its full address for reply_to.
-A 🔔 Facade notice cannot be replied to. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies. Judge its result from its work. A notice that could not be typed in can still be read with read_messages.
-send_message returns once the message is queued. start_agent returns at launch. If your next step depends on replies, end this turn. The incoming replies resume the same task. Keep track of replies across turns and finish when they have all arrived. Use read_messages to recover messages Facade could not type into your input. If your client has tool search, load the Facade tools you need in one search."##;
+// MSG-11, MCP-2, MCP-11, MCP-12: Codex shows the first line when it defers the tool group.
+const MANAGED: &str = r#"Facade managed agent. Each 📨 line ends with how to answer: "only send_message reaches the sender: answer with send_message(to=…, reply_to=…, text=…)" means call it so, your answer as text; "no reply address" means answer in your terminal.
+A 🔔 line is a Facade notice: use it for your task and never reply to it. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies; judge its result from its work.
+To start a conversation, call send_message without reply_to. When you have sent a message or started an agent and need the answer, end your turn: replies arrive as input and resume the same task. Do not call read_messages to wait. Keep track of the replies you expect and finish when all have arrived.
+Call read_messages only after a notice says a message could not be typed into your input. send_message returns once the message is queued; start_agent returns at launch. If your client has tool search, load the Facade tools you need in one search."#;
 
-/// The instructions for a connection that receives the Guest text at initialization.
+/// MCP-2, MCP-12: The instructions for a Guest at initialization.
 pub fn for_connection() -> String {
-    r#"You are a Facade Guest. send_message returns once queued. Send all your messages first. Receive replies only with read_messages({"timeout_seconds":30}). If replies are still pending, call it again.
-Your first tool call gives this connection its own address and inbox. Follow the managed instructions for calls through a managed agent's server. send_message returns the inbox receipt. read_messages returns replies and notices. An unread message is withdrawn after about 30 seconds; notices stay.
+    r#"You are a Facade Guest. Nothing is typed into your input: read_messages is the only way you receive replies and messages.
+- After you send messages, call read_messages({"timeout_seconds":30}) to get the replies, and call it again until every reply has arrived.
+- To receive messages sent to you, call read_messages({"timeout_seconds":30}), then answer each with send_message(to=<its from>, reply_to=<its id>, text=<your answer>).
+Your first tool call gives this connection its own address and inbox. Follow the managed instructions for calls through a managed agent's server. send_message returns once the message is queued. An unread message is withdrawn after about 30 seconds; notices stay.
 If a reply is slow, read_screen shows what that agent is doing. If your client has tool search, load the Facade tools you need in one search."#
         .to_owned()
 }
@@ -64,51 +67,61 @@ pub fn qualify_managed_tools(instructions: &str, prefix: &str) -> String {
     let Some(facts) = instructions.strip_prefix(MANAGED) else {
         return instructions.to_owned();
     };
+    // The quote names the literal on the pasted line. Only the tool calls use the server prefix.
+    let (quoted_header, guidance) = MANAGED
+        .split_once(" means call it ")
+        .expect("managed reply rule");
     let qualified = ["send_message", "read_messages", "start_agent"]
         .into_iter()
-        .fold(MANAGED.to_owned(), |text, tool| {
+        .fold(guidance.to_owned(), |text, tool| {
             text.replace(tool, &format!("{prefix}{tool}"))
         });
-    qualified + facts
+    format!("{quoted_header} means call {prefix}send_message {qualified}{facts}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// MCP-2: Codex shows at most 250 characters of the first line before it loads the tools.
     #[test]
-    fn the_first_line_gives_each_role_the_complete_message_flow() {
-        let managed = MANAGED.lines().next().unwrap();
-        for text in [
-            "send_message(to=parenthesized address, reply_to=message number",
-            "answer in the terminal",
-            "Omit reply_to on new sends",
-            "Replies arrive as input",
-            "End your turn to wait without reading",
-        ] {
-            assert!(managed.contains(text), "{text}");
-        }
+    fn the_first_line_gives_codex_the_complete_reply_rule() {
+        let first = MANAGED.lines().next().unwrap();
+        assert!(first.chars().count() <= 250, "{first}");
+        assert!(first.contains(
+            r#""only send_message reaches the sender: answer with send_message(to=…, reply_to=…, text=…)" means call it so, your answer as text"#
+        ));
+        assert!(first.ends_with(r#""no reply address" means answer in your terminal."#));
+    }
 
+    /// MCP-2, MCP-12: The Guest learns to use its inbox both to wait for replies and to answer.
+    #[test]
+    fn the_guest_instructions_give_both_inbox_flows() {
         let guest = for_connection();
-        let guest = guest.lines().next().unwrap();
-        for text in [
-            "send_message returns once queued",
-            "Send all your messages first",
-            r#"only with read_messages({"timeout_seconds":30})"#,
-            "still pending, call it again",
-        ] {
-            assert!(guest.contains(text), "{text}");
-        }
+        let mut lines = guest.lines();
+        assert!(
+            lines
+                .next()
+                .unwrap()
+                .contains("only way you receive replies and messages")
+        );
+        assert!(lines.next().unwrap().contains(
+            r#"call read_messages({"timeout_seconds":30}) to get the replies, and call it again until every reply has arrived."#
+        ));
+        assert!(lines.next().unwrap().contains(
+            r#"call read_messages({"timeout_seconds":30}), then answer each with send_message(to=<its from>, reply_to=<its id>, text=<your answer>)."#
+        ));
     }
 
     #[test]
     fn qualifying_managed_tools_keeps_run_facts_verbatim() {
         let instructions = format!("{MANAGED}\nThe working directory is /tmp/send_message.");
         let text = qualify_managed_tools(&instructions, "mcp__facade_managed__");
-        assert!(text.contains("mcp__facade_managed__send_message(to="));
+        assert!(text.contains(
+            r#""only send_message reaches the sender: answer with send_message(to=…, reply_to=…, text=…)" means call mcp__facade_managed__send_message so, your answer as text"#
+        ));
         assert!(text.contains("mcp__facade_managed__read_messages"));
         assert!(text.contains("mcp__facade_managed__start_agent"));
-        assert!(!text.contains("with send_message("));
         assert!(text.ends_with("The working directory is /tmp/send_message."));
     }
 
@@ -198,9 +211,9 @@ mod tests {
             yolo: false,
         };
         assert_eq!(
-            for_managed("a3@devbox", &run).lines().nth(2),
+            for_managed("a3@devbox", &run).lines().nth(1),
             Some(
-                "A 🔔 Facade notice cannot be replied to. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies. Judge its result from its work. A notice that could not be typed in can still be read with read_messages."
+                "A 🔔 line is a Facade notice: use it for your task and never reply to it. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies; judge its result from its work."
             )
         );
     }

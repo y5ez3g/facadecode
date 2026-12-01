@@ -207,10 +207,10 @@ read every rule file, so a release never carries one that fails its checks.
   relays log for such a Guest.
 - `restore_config_environment(env)`: puts back the configuration folder that a Devin run an earlier
   build started replaced, in the environment a child launch from that run uses; runs now leave it
-  as it is. Shell uses it too.
+  as it is. It also removes a Copilot run's instructions directory for Shell child launches.
 - `session_meta_keys`: the keys in which CLI tool calls name their sessions.
 - `managed_instructions_from_hook(cli)` identifies the rules whose managed runs get their
-  instructions from a hook or extension.
+  instructions from a hook, extension or CLI-specific instructions file.
 
 **facade** (`facade hook …`, and finding the agent of a command's terminal)
 - `hook`: what each CLI's hooks print and the keys their input uses, and `hook::title_command`,
@@ -236,8 +236,10 @@ read every rule file, so a release never carries one that fails its checks.
   run time: each CLI's hook form, `${folder_toml}`, console typing and the wrappers. On Unix,
   every command line, hook command, file and path is as it was before Windows.
 - Copilot gets Facade Framework's server through `--additional-mcp-config`, its highest-priority MCP definition.
-  The launch notes describe Copilot's default filtering of MCP server instructions. They also report when the native
-  `--disable-mcp-server` option or Copilot's `settings.json` disables this server.
+  It reads the managed instructions from the run's `copilot-instructions/.github/instructions/facade.instructions.md`.
+  Its `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` includes the person's directories followed by the run's directory.
+  Child launches remove the source run's directory. The launch notes describe this wiring and report when
+  `--disable-mcp-server` or Copilot's `settings.json` disables the server (START-5, START-34, START-57).
 - Every read of a variable of a CLI's environment goes through `facade_base::system::env_var`
   (names without case on Windows), and the home folder the CLIs use is
   `facade_base::system::home_folder_in` (Unix `HOME`, Windows `USERPROFILE`).

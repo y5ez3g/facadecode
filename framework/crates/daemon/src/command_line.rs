@@ -310,8 +310,8 @@ pub(crate) fn creator_environment(
     let Some(mut env) = read else {
         return Err("its CLI is not running");
     };
-    env.retain(|name, _| !name.eq_ignore_ascii_case("FACADE_AGENT"));
     crate::runs::restore_launch_environment(&mut env, rule);
+    env.retain(|name, _| !name.eq_ignore_ascii_case("FACADE_AGENT"));
     Ok(env)
 }
 
@@ -494,6 +494,33 @@ mod tests {
         assert_eq!(
             creator_environment(None, Some(fake)),
             Err("its CLI is not running")
+        );
+    }
+
+    /// START-57: The source agent ID identifies the private directory Copilot added.
+    #[test]
+    fn a_copilot_child_keeps_only_the_person_s_instruction_directories() {
+        let read = BTreeMap::from([
+            ("FACADE_HOME".into(), "/home/.facade".into()),
+            ("FACADE_AGENT".into(), "a1".into()),
+            (
+                "COPILOT_CUSTOM_INSTRUCTIONS_DIRS".into(),
+                "/person,/home/.facade/framework/runs/a1/1f/copilot-instructions,/project".into(),
+            ),
+        ]);
+        let copilot = facade_rules::find("copilot").unwrap().unwrap();
+        let inherited = creator_environment(Some(read.clone()), Some(copilot)).unwrap();
+        assert_eq!(
+            inherited["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"],
+            "/person,/project"
+        );
+        assert!(!inherited.contains_key("FACADE_AGENT"));
+
+        let mut shell = read;
+        facade_rules::restore_config_environment(&mut shell);
+        assert_eq!(
+            shell["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"],
+            "/person,/project"
         );
     }
 }

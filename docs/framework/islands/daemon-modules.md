@@ -47,14 +47,16 @@ delivery state. A managed terminal confirms delivery when the CLI takes the mess
 input after submission. A Guest confirms delivery by taking the message from its inbox.
 Both use the same deadline.
 
-A managed terminal sees `📨 Message mN from <sender>` above the body. Replies append
+A managed terminal sees `📨 Message mN from <sender>` above the body. Replies add
 ` · in reply to mN`, with a machine selector when the original message is remote. A command-line
-request sent with a reply wait carries a `cN@machine` address. A notice starts with
-`🔔 Facade (cannot reply) ·` on its first line. Its record number is available in the inbox.
+request sent with a reply wait carries a `cN@machine` address. The header ends with the
+`send_message` call with the address and ID to copy and `text=…` for the answer, or with the instruction
+to answer in the terminal (MSG-11). A notice starts with `🔔 Facade (cannot reply) ·` on its first line.
+Its record number is available in the inbox.
 
-At paste start, the daemon records the header version alongside the paste number. Version 2 adds
-the sender label to the notice heading and writes command addresses as `cN@machine`. Recovery
-renders the recorded format, including versions 0 and 1, before matching the draft or calculating
+At paste start, the daemon records the header version alongside the paste number. Version 3 adds
+reply guidance. Version 2 added the notice sender label and the `cN@machine` command address.
+Recovery renders the recorded format before matching the draft or calculating
 how many keys erase it. Pastes without a version use the two older spellings. Older or revoked
 observations provide no authority to press a key. A Claude draft
 from an older run can show a typed header prefix before its

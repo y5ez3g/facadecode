@@ -1,4 +1,4 @@
-//! The MCP text must fit the clients' model-context limits.
+//! MCP-2, MCP-3: The MCP text must fit the clients' model-context limits.
 
 use facade_base::{instructions, tools};
 use serde_json::Value;
@@ -25,9 +25,11 @@ fn model_texts_fit_client_limits() {
         guest.len() <= 1000,
         "the Guest instructions exceed 1,000 UTF-8 bytes"
     );
-    let first = guest.lines().next().unwrap();
+    let mut guest_lines = guest.lines();
+    let first = guest_lines.next().unwrap();
     assert!(first.chars().count() <= 250);
-    assert!(first.contains("read_messages") && first.contains("timeout_seconds"));
+    assert!(first.contains("read_messages"));
+    assert!(guest_lines.next().unwrap().contains("timeout_seconds"));
 
     let machine = "m🧭".repeat(3000);
     let address = format!("a3@{machine}");
@@ -55,7 +57,7 @@ fn model_texts_fit_client_limits() {
         // Some clients send only the first line to the model.
         let first = fixed.lines().next().unwrap();
         assert!(first.chars().count() <= 250);
-        assert!(first.contains("send_message") && first.contains("End your turn"));
+        assert!(first.contains("send_message") && first.contains("answer in your terminal"));
 
         let long = instructions::for_managed(
             &address,

@@ -102,14 +102,14 @@
       "idempotentHint": false,
       "openWorldHint": false
     },
-    "description": "Send one message. Managed terminal agents end their turn to receive replies.\nReturns once the message is in the recipient's inbox. For a Guest, read_messages returns replies. Delivery has a 30-second deadline. A managed CLI must take the message from its input, a Guest must read it. A failed delivery sends you a notice. data.id is the full message address, such as m42@devbox.",
+    "description": "Send one message to an agent or Guest.\nTo answer a 📨 line that ends with \"only send_message reaches the sender: answer with send_message(to=…, reply_to=…, text=…)\", pass exactly that to and reply_to. Omit reply_to to start a new conversation.\nReturns once the message is in the recipient's inbox; delivery has a 30-second deadline, and a failed delivery sends you a notice. A managed agent ends its turn to receive replies; a Guest receives them with read_messages. data.id is the full message address.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "to": {
           "type": "string",
           "minLength": 1,
-          "description": "Copy the sender's address exactly when replying. A waiting Shell request can show c44@devbox. Plain command line and Facade notices take no reply. To send a new message, use an agent ID such as a3, a full address such as a3@devbox, or the agent's name."
+          "description": "The address to send to. To answer, copy the to from the 📨 line exactly. For a new message: an agent's ID, full address or name, as list_agents shows it."
         },
         "text": {
           "type": "string",
@@ -119,7 +119,7 @@
         "reply_to": {
           "type": "string",
           "minLength": 1,
-          "description": "The message you answer, such as m42 or m42@devbox. Use the address it came from as to."
+          "description": "The message you answer, as the 📨 line shows it. Omit it for a new message."
         }
       },
       "required": [
@@ -137,7 +137,7 @@
       "idempotentHint": false,
       "openWorldHint": false
     },
-    "description": "Read your inbox. If a 📨 message arrived as input, end your turn to await replies.\nA Guest awaits replies and notices here. Returned unread messages are marked delivered. last, after and reply_to also return delivered ones. Messages read here are not typed into your input. For a Guest, an unread message is withdrawn after about 30 seconds. Each row's id is its message number. Reply using a sender address in from. Plain command line and notices from Facade take no reply. Their from values are command_line and facade, and from_name gives the display name.",
+    "description": "Receive messages from your inbox.\nA Guest receives every reply and message only here: pass {\"timeout_seconds\":30} to wait, and call again until the replies you expect have arrived. A managed agent receives messages as input instead: it ends its turn to wait, and calls this only after a notice says a message could not be typed in.\nReturned unread messages are marked delivered; last, after and reply_to also return delivered ones. Each row's id is its message number. Answer a row with send_message to its from address and reply_to its id; rows from command_line or facade take no reply, and from_name gives the display name. For a Guest, an unread message is withdrawn after about 30 seconds.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -162,7 +162,7 @@
           "minimum": 0,
           "maximum": 30,
           "default": 0,
-          "description": "Seconds to wait for a message. Guests awaiting replies pass {\"timeout_seconds\":30}. Managed terminals take an immediate snapshot at 0."
+          "description": "Seconds to wait for a message. A Guest waiting for replies passes 30; a managed agent passes 0."
         }
       },
       "required": [],

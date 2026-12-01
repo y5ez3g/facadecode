@@ -280,12 +280,16 @@ impl Daemon {
 
     /// Projects durable machine IDs into the references read on this machine's terminal.
     pub(crate) fn message_text(&self, message: &Message) -> String {
-        self.render_message_text(message, PasteHeader::SenderLabels)
+        self.render_message_text(message, PasteHeader::ReplyGuidance)
     }
 
-    /// Renders the heading used for this paste, including after daemon takeover.
+    /// MSG-11: Renders the heading used for this paste, including after daemon takeover.
     pub(crate) fn render_message_text(&self, message: &Message, header: PasteHeader) -> String {
         let legacy = header == PasteHeader::Legacy;
+        let sender_labels = matches!(
+            header,
+            PasteHeader::SenderLabels | PasteHeader::ReplyGuidance
+        );
         if message.from == FACADE {
             let projected = message.result.as_ref().and_then(|result| {
                 self.machine_identities()
@@ -302,12 +306,12 @@ impl Daemon {
                     format!("🔔 {first} · {id}\n{rest}")
                 };
             }
-            if header == PasteHeader::SenderLabels {
+            if sender_labels {
                 return format!("🔔 {FACADE_LABEL} (cannot reply) · {text}");
             }
             return format!("🔔 {text}");
         }
-        let sender = if matches!(message.from.as_str(), "human" | "command_line") {
+        let (sender, address) = if matches!(message.from.as_str(), "human" | "command_line") {
             let command_line = if legacy {
                 "the command line"
             } else {
@@ -319,14 +323,10 @@ impl Daemon {
                     .unwrap_or_else(|_| self.machine_id.clone());
                 let address =
                     addresses::format_command_reply_address(&message.message_id, &machine);
-                let marker = if header == PasteHeader::SenderLabels {
-                    ""
-                } else {
-                    "#"
-                };
-                format!("{command_line} ({marker}{address})")
+                let marker = if sender_labels { "" } else { "#" };
+                (format!("{command_line} ({marker}{address})"), Some(address))
             } else {
-                command_line.to_owned()
+                (command_line.to_owned(), None)
             }
         } else {
             let from = AgentRef {
@@ -343,7 +343,7 @@ impl Daemon {
                     addresses::format_agent_address(&from.agent_id, &from.machine_id)
                 }
             });
-            message.from_name.as_ref().map_or_else(
+            let sender = message.from_name.as_ref().map_or_else(
                 || address.clone(),
                 |name| {
                     format!(
@@ -351,7 +351,8 @@ impl Daemon {
                         facade_base::model::terminal::display_name(name)
                     )
                 },
-            )
+            );
+            (sender, Some(address))
         };
         let reply = message
             .reply_to
@@ -381,9 +382,22 @@ impl Daemon {
                 message.message_id, message.text
             );
         }
+        let id = &message.message_id;
+        let answer = if header == PasteHeader::ReplyGuidance {
+            match address {
+                Some(address) => {
+                    format!(
+                        " · only send_message reaches the sender: answer with send_message(to=\"{address}\", reply_to=\"{id}\", text=…)"
+                    )
+                }
+                None => " · no reply address: answer in your terminal".to_owned(),
+            }
+        } else {
+            String::new()
+        };
         format!(
-            "📨 Message {} from {sender}{reply}\n{}",
-            message.message_id, message.text
+            "📨 Message {id} from {sender}{reply}{answer}\n{}",
+            message.text
         )
     }
 
