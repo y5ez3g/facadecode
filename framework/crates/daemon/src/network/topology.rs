@@ -44,6 +44,8 @@ pub(super) struct Saved {
         oneshot::Sender<Result<ConnectedMachine, ErrorBody>>,
     )>,
     pub(super) connecting: bool,
+    /// The attempt under way can install or upgrade, for a start or resume that needs it.
+    pub(super) installing: bool,
     pub(super) name: Option<String>,
     pub(super) last_seen: Option<SystemTime>,
     pub(super) failure: Option<FailedAttempt>,

@@ -777,6 +777,7 @@ impl Registered {
 
     fn activate_with_saved(&self, saved: Option<SavedSsh>) -> Result<(), ErrorBody> {
         let mut state = self.network.0.state.lock().unwrap();
+        let local = state.local.build.clone();
         let mut link = state.pending_links.remove(&self.id).expect("reserved link");
         if let Some(saved) = saved {
             link.origin = self
@@ -793,9 +794,16 @@ impl Registered {
                 .get_mut(machine_id)
                 .filter(|saved| saved.generation == *generation)
                 .ok_or_else(|| wire::error("cancelled", "The saved connection was replaced."))?;
-            saved.opened(self.id, &link.remote);
-        } else if let Some(saved) = state.saved.get_mut(&link.remote.machine_id) {
-            saved.seen(&link.remote);
+            if saved.opened(self.id, &link.remote, &local) {
+                self.network.start_attempt(saved, wake::RouteAttempt::Wake);
+            }
+        } else if let Some(saved) = state.saved.get_mut(&link.remote.machine_id)
+            && saved.seen(&link.remote, &local, None)
+            && !saved.connecting
+        {
+            // Another connection to an older machine serves what waited, but a start or resume
+            // there still upgrades it through its saved connection.
+            self.network.start_attempt(saved, wake::RouteAttempt::Wake);
         }
         for id in state.equivalent_earlier_links(&link) {
             self.network.recheck_earlier_link(&mut state, id, self.id);

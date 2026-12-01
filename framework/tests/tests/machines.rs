@@ -1405,86 +1405,233 @@ fn a_foreground_connection_installs_nothing() {
     );
 }
 
+/// laptop with a saved connection to devbox, which runs an older build with an agent of its own.
+struct OlderDevbox {
+    local: TestHome,
+    devbox: TestHome,
+    devbox_id: String,
+    /// The tested build, which an upgrade selects.
+    current: Value,
+    older: String,
+    running: TestAgent,
+}
+
+impl OlderDevbox {
+    fn open(name: &str) -> Self {
+        let local = TestHome::new(&format!("{name}-local"));
+        let devbox = TestHome::new(&format!("{name}-devbox"));
+        install_machine_ssh(
+            &[("laptop", &local), ("devbox", &devbox)],
+            &test_binaries().facade,
+        );
+        name_machine(&local, "laptop");
+        let devbox_id = name_machine(&devbox, "devbox");
+        add_saved(&local, "devbox", &devbox);
+        let current = devbox.hello_result().unwrap()["build"].clone();
+
+        // From now on devbox runs an older build, with an agent of its own.
+        local.kill_home_processes();
+        devbox.kill_home_processes();
+        std::fs::remove_dir_all(devbox.path.join("framework/bin")).unwrap();
+        let older = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+        let played = devbox.folder().join("older-build");
+        let program = install_script(
+            &played,
+            "facade",
+            &format!(
+                "#!/bin/sh\nFACADE_TEST_BUILD='{older}' FACADE_TEST_PROGRAM=\"$0\" exec '{}' \"$@\"\n",
+                test_binaries().facade.display()
+            ),
+        );
+        install_program(&played, "facade-mcp", &test_binaries().mcp);
+        let selected = devbox
+            .command(&program)
+            .args(["daemon", "--install-only"])
+            .output()
+            .unwrap();
+        assert!(selected.status.success(), "{}", stderr(&selected));
+        let started = devbox
+            .command(&program)
+            .args(["start", "-d", "--name", "running", "fake"])
+            .output()
+            .unwrap();
+        assert!(started.status.success(), "{}", stderr(&started));
+        let running = devbox.started_agent(&stdout(&started));
+        assert_eq!(devbox.hello_result().unwrap()["build"], older.as_str());
+        Self {
+            local,
+            devbox,
+            devbox_id,
+            current,
+            older,
+            running,
+        }
+    }
+
+    /// Opens laptop's session to devbox with a query, which uses the build devbox has.
+    fn connect(&self) {
+        self.local.run_facade_ok(&["list", "--machine", "devbox"]);
+        wait_for_route(&self.local, &self.devbox_id, &[&self.devbox_id]);
+    }
+
+    /// devbox's installer selects the tested build, which takes over its services. Without it,
+    /// the SSH fixture has no download.
+    fn install_succeeds(&self) {
+        install_script(
+            &self.devbox.folder().join("fixture-bin"),
+            "curl",
+            &format!(
+                "#!/bin/sh\nprintf '%s' \"exec '{}' daemon --takeover\"\nprintf 200\n",
+                test_binaries().facade.display()
+            ),
+        );
+    }
+
+    fn start(&self, name: &str) -> std::process::Output {
+        self.local
+            .run_facade(&["start", "-d", "--machine", "devbox", "--name", name, "fake"])
+    }
+
+    fn build(&self) -> Value {
+        self.devbox.hello_result().unwrap()["build"].clone()
+    }
+}
+
 /// A start onto a machine that is already connected but runs an older build first upgrades it
 /// over its saved connection, through the installer, which takes over its services; the start then
 /// runs there, and the agents already running there keep running.
 #[cfg(unix)]
 #[test]
 fn a_start_upgrades_an_older_machine_it_is_already_connected_to() {
-    let local = TestHome::new("upgrade-connected-local");
-    let devbox = TestHome::new("upgrade-connected-devbox");
-    install_machine_ssh(
-        &[("laptop", &local), ("devbox", &devbox)],
-        &test_binaries().facade,
-    );
-    name_machine(&local, "laptop");
-    let devbox_id = name_machine(&devbox, "devbox");
-    add_saved(&local, "devbox", &devbox);
-    let current = devbox.hello_result().unwrap()["build"].clone();
-
-    // From now on devbox runs an older build, with an agent of its own.
-    local.kill_home_processes();
-    devbox.kill_home_processes();
-    std::fs::remove_dir_all(devbox.path.join("framework/bin")).unwrap();
-    let older = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
-    let played = devbox.folder().join("older-build");
-    let program = install_script(
-        &played,
-        "facade",
-        &format!(
-            "#!/bin/sh\nFACADE_TEST_BUILD='{older}' FACADE_TEST_PROGRAM=\"$0\" exec '{}' \"$@\"\n",
-            test_binaries().facade.display()
-        ),
-    );
-    install_program(&played, "facade-mcp", &test_binaries().mcp);
-    let selected = devbox
-        .command(&program)
-        .args(["daemon", "--install-only"])
-        .output()
-        .unwrap();
-    assert!(selected.status.success(), "{}", stderr(&selected));
-    let started = devbox
-        .command(&program)
-        .args(["start", "-d", "--name", "running", "fake"])
-        .output()
-        .unwrap();
-    assert!(started.status.success(), "{}", stderr(&started));
-    let running = devbox.started_agent(&stdout(&started));
-    assert_eq!(devbox.hello_result().unwrap()["build"], older.as_str());
-
-    // laptop connects to the older devbox as it is, with a query.
-    local.run_facade_ok(&["list", "--machine", "devbox"]);
-    wait_for_route(&local, &devbox_id, &[&devbox_id]);
-    // devbox's installer selects the tested build, which takes over its services.
-    install_script(
-        &devbox.folder().join("fixture-bin"),
-        "curl",
-        &format!(
-            "#!/bin/sh\nprintf '%s' \"exec '{}' daemon --takeover\"\nprintf 200\n",
-            test_binaries().facade.display()
-        ),
-    );
-
-    let fresh = local.run_facade(&[
-        "start",
-        "-d",
-        "--machine",
-        "devbox",
-        "--name",
-        "fresh",
-        "fake",
-    ]);
+    let machines = OlderDevbox::open("upgrade-connected");
+    machines.connect();
+    machines.install_succeeds();
+    let fresh = machines.start("fresh");
     assert_eq!(
         fresh.status.code(),
         Some(0),
         "{}{}\n{}",
         stdout(&fresh),
         stderr(&fresh),
-        devbox.daemon_log()
+        machines.devbox.daemon_log()
     );
-    assert_eq!(devbox.hello_result().unwrap()["build"], current);
-    assert!(alive(&running.process), "{}", devbox.daemon_log());
-    assert!(devbox.agent_from_watch("fresh").is_some());
+    assert_eq!(machines.build(), machines.current);
+    assert!(
+        alive(&machines.running.process),
+        "{}",
+        machines.devbox.daemon_log()
+    );
+    assert!(machines.devbox.agent_from_watch("fresh").is_some());
+}
+
+/// An upgrade that fails fails the start with the install's own error and runs nothing on the
+/// older build. The open session still serves queries and Attach, and a later start tries again.
+#[cfg(unix)]
+#[test]
+fn a_start_whose_upgrade_fails_says_why_and_the_open_session_still_serves() {
+    let machines = OlderDevbox::open("upgrade-fails");
+    machines.connect();
+    let refused = machines.start("fresh");
+    let said = stderr(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("Could not download Facade Framework installer.")
+            && said.contains(" manually on devbox, run:"),
+        "{said}"
+    );
+    assert_eq!(machines.build(), machines.older.as_str());
+    assert!(machines.devbox.agent_from_watch("fresh").is_none());
+
+    let listed = machines.local.run_facade(&["list", "--machine", "devbox"]);
+    assert_eq!(listed.status.code(), Some(0), "{}", stderr(&listed));
+    assert!(stdout(&listed).contains("running"), "{}", stdout(&listed));
+    let mut viewer = TestTerminal::spawn(
+        machines
+            .local
+            .command(&test_binaries().facade)
+            .args(["attach", &machines.running.address]),
+        100,
+        30,
+    );
+    assert!(
+        viewer.wait_for(LOADED_TIMEOUT, |screen| screen.contains("❯")),
+        "{}",
+        viewer.text()
+    );
+    viewer.send(b"\x1d");
+    assert!(
+        viewer
+            .wait_exit(LOADED_TIMEOUT)
+            .is_some_and(|status| status.success())
+    );
+
+    machines.install_succeeds();
+    let fresh = machines.start("fresh");
+    assert_eq!(fresh.status.code(), Some(0), "{}", stderr(&fresh));
+    assert_eq!(machines.build(), machines.current);
+    assert!(alive(&machines.running.process));
+}
+
+/// A start that joins a weaker connection attempt under way, here a query's, still upgrades the
+/// older machine once that attempt connects, rather than running on its build.
+#[cfg(unix)]
+#[test]
+fn a_start_behind_a_query_s_connection_still_upgrades_the_older_machine() {
+    let machines = OlderDevbox::open("upgrade-race");
+    machines.install_succeeds();
+    // Hold devbox's SSH logins so the query's connection is still under way when the start comes.
+    let hold = machines.devbox.folder().join("ssh-hold");
+    std::fs::write(&hold, []).unwrap();
+    let query = machines
+        .local
+        .command(&test_binaries().facade)
+        .args(["list", "--machine", "devbox"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(
+        wait_until(LOADED_TIMEOUT, || !ssh_attempts(&machines.devbox)
+            .is_empty()),
+        "the query did not dial devbox"
+    );
+    let start = machines
+        .local
+        .command(&test_binaries().facade)
+        .args([
+            "start",
+            "-d",
+            "--machine",
+            "devbox",
+            "--name",
+            "fresh",
+            "fake",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Give the start time to wait on the query's connection before devbox answers.
+    std::thread::sleep(secs(3));
+    std::fs::remove_file(&hold).unwrap();
+    let queried = query.wait_with_output().unwrap();
+    assert_eq!(queried.status.code(), Some(0));
+    let started = start.wait_with_output().unwrap();
+    assert_eq!(
+        started.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&started),
+        stderr(&started)
+    );
+    assert_eq!(machines.build(), machines.current);
+    assert!(
+        alive(&machines.running.process),
+        "{}",
+        machines.devbox.daemon_log()
+    );
 }
 
 /// A resume from another machine starts with that machine's login environment, as a start there
