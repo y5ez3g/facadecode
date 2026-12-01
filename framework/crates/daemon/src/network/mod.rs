@@ -97,6 +97,8 @@ pub(crate) struct RouteHold(#[allow(dead_code)] activity::SessionActivity);
 
 #[derive(Clone, Copy)]
 pub(crate) enum SessionWork {
+    /// The session itself, while it is open.
+    Open,
     Call,
     Viewer,
     Foreground,
@@ -800,7 +802,7 @@ impl Registered {
         }
         state.clear_sleeping(&link.remote.machine_id);
         let events = &self.network.0.events;
-        self.peer.start_idle();
+        self.peer.open();
         let _ = events.send(Event::SessionOpened {
             session: self.id,
             machine: link.remote.clone(),

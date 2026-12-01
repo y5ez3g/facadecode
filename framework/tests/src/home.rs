@@ -98,6 +98,9 @@ pub const SHELL_CLI: &str = "sh";
 /// The settings entry of the fake CLI as a custom program: [`TestHome::start_plain`].
 const PLAIN_CLI: &str = "plain";
 
+/// How long a machine session stays open after its last work in a test home.
+const SESSION_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// What a running agent's terminal takes in the daemon: its actor's handles on it, and its run's.
 pub const TERMINAL_HANDLES: usize = if cfg!(windows) { 6 + 4 } else { 2 + 1 };
 
@@ -359,7 +362,10 @@ impl TestHome {
             ("CODEX_HOME", under(".codex")),
             // Machine sessions close after 30 idle seconds here, not the shipped ten minutes, so
             // the tests of the idle close stay quick.
-            ("FACADE_TEST_SESSION_IDLE_MS", "30000".into()),
+            (
+                "FACADE_TEST_SESSION_IDLE_MS",
+                SESSION_IDLE.as_millis().to_string(),
+            ),
         ];
         env.extend(home_variables(&user));
         env
@@ -880,12 +886,16 @@ impl TestHome {
     }
 
     /// Waits for both service sockets to disappear, then confirms both processes ended. Starts no
-    /// service while waiting. The daemon exits after 30 idle seconds, and a service removes its
-    /// socket as the last thing it does: the waits leave room above both for a loaded machine.
+    /// service while waiting. The daemon exits after 30 idle seconds, once any machine session it
+    /// has open closed after its own 30 idle seconds here, and a service removes its socket as the
+    /// last thing it does: the waits leave room above both for a loaded machine.
     pub fn wait_for_idle_exit(&self) {
         assert!(
-            wait_until(LOADED_TIMEOUT, || !socket_exists(&self.daemon_socket())
-                && !socket_exists(&self.keeper_socket())),
+            wait_until(LOADED_TIMEOUT + SESSION_IDLE, || !socket_exists(
+                &self.daemon_socket()
+            ) && !socket_exists(
+                &self.keeper_socket()
+            )),
             "services did not exit: {}\n{}",
             self.daemon_log(),
             self.keeper_log()

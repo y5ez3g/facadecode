@@ -9,11 +9,12 @@ use tokio::time::Instant;
 use super::{SessionHold, session};
 
 /// How long a machine session stays open once its last work ends, on each end: ten minutes, so a
-/// reply from the other machine still comes back over a connection only this one can open.
+/// reply from the other machine still comes back over a connection only this one can open. The
+/// open session counts as its daemon's work, so the daemon stays for it.
 const IDLE_DELAY: Duration = Duration::from_secs(10 * 60);
 
 /// The idle delay, which a debug build lets a test set through `FACADE_TEST_SESSION_IDLE_MS`.
-fn idle_delay() -> Duration {
+pub(super) fn idle_delay() -> Duration {
     #[cfg(debug_assertions)]
     {
         static SET: std::sync::LazyLock<Option<Duration>> = std::sync::LazyLock::new(|| {
@@ -107,8 +108,8 @@ impl Drop for SessionActivity {
 mod tests {
     use super::*;
 
-    /// A session outlives the daemon's own 30 idle seconds by far, so a reply over a one-way
-    /// connection has ten minutes to come back.
+    /// A session outlives the daemon's own 30 idle seconds by far, and keeps its daemon until it
+    /// closes, so a reply over a one-way connection has ten minutes to come back.
     #[test]
     fn a_session_stays_open_ten_minutes_after_its_last_work() {
         assert_eq!(IDLE_DELAY, Duration::from_secs(600));

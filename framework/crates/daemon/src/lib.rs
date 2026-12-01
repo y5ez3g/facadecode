@@ -681,7 +681,9 @@ async fn start_and_serve(
     daemon.network.set_session_work(move |work| {
         let work = match work {
             network::SessionWork::Call => Work::Call,
-            network::SessionWork::Viewer | network::SessionWork::Foreground => Work::MachineSession,
+            network::SessionWork::Open
+            | network::SessionWork::Viewer
+            | network::SessionWork::Foreground => Work::MachineSession,
         };
         lifecycle
             .begin(work)

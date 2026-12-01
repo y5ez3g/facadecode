@@ -1837,9 +1837,18 @@ fn ended_after(
     ended
 }
 
+/// How long after the session's close the daemon that served it ended. A daemon with no other work
+/// stays while its machine session is open, then runs its own 30 idle seconds.
+fn daemon_end_after_session(session: Option<Duration>, daemon: Option<Duration>) -> Duration {
+    let (Some(session), Some(daemon)) = (session, daemon) else {
+        panic!("the session ended {session:?} and the daemon {daemon:?}");
+    };
+    daemon.saturating_sub(session)
+}
+
 /// A and both ends of their on-demand session have been idle about 29 seconds when B's `act`
-/// reaches A over it. A's daemon and the session then each run a full 30 seconds again, and end on
-/// their own.
+/// reaches A over it. The session then runs a full 30 seconds again and closes on its own, and A's
+/// daemon, which stays while the session is open, ends 30 seconds after the close.
 fn an_idle_machine_runs_30_seconds_again_after(name: &str, act: impl FnOnce(&OnDemand)) {
     let machines = OnDemand::open(name);
     std::thread::sleep(secs(27).saturating_sub(machines.quiet.elapsed()));
@@ -1850,18 +1859,24 @@ fn an_idle_machine_runs_30_seconds_again_after(name: &str, act: impl FnOnce(&OnD
     );
     act(&machines);
     let acted = Instant::now();
-    let ended = ended_after(
+    let [daemon, session] = ended_after(
         acted,
-        secs(60),
+        secs(100),
         &[&|| alive(&machines.a_daemon), &|| machines.session_open()],
+    )[..] else {
+        unreachable!()
+    };
+    assert!(
+        session.is_some_and(|end| end >= Duration::from_millis(29_500) && end <= secs(45)),
+        "the session ended {session:?} after laptop's request, not 30 seconds later: {}",
+        machines.a.daemon_log()
     );
-    for (what, end) in ["devbox's daemon", "the session"].into_iter().zip(ended) {
-        assert!(
-            end.is_some_and(|end| end >= Duration::from_millis(29_500) && end <= secs(45)),
-            "{what} ended {end:?} after laptop's request, not 30 seconds later: {}",
-            machines.a.daemon_log()
-        );
-    }
+    let after = daemon_end_after_session(session, daemon);
+    assert!(
+        after >= secs(28) && after <= secs(45),
+        "devbox's daemon ended {after:?} after the session, not 30 seconds later: {}",
+        machines.a.daemon_log()
+    );
 }
 
 /// An agent list query from B renews A's idle time and the session's.
@@ -1885,54 +1900,65 @@ fn a_machine_table_sync_gives_an_idle_machine_and_its_session_30_seconds_again()
     });
 }
 
-/// With no traffic but its transport's own keepalives, an on-demand session and daemons with no
-/// other work end on time.
+/// With no traffic but its transport's own keepalives, an on-demand session closes on time. Both
+/// daemons, with no agent and no other work, stay while it is open, on the end that dialed and on
+/// the one serving it, and each ends 30 idle seconds after the close.
 #[test]
 fn an_idle_on_demand_session_and_idle_daemons_end_on_time() {
     let machines = OnDemand::open("idle-session");
-    let ended = ended_after(
+    let [a_daemon, b_daemon, session] = ended_after(
         machines.quiet,
-        secs(60),
+        secs(100),
         &[
             &|| alive(&machines.a_daemon),
             &|| alive(&machines.b_daemon),
             &|| machines.session_open(),
         ],
+    )[..] else {
+        unreachable!()
+    };
+    let logs = || format!("{}\n{}", machines.b.daemon_log(), machines.a.daemon_log());
+    assert!(
+        session.is_some_and(|end| end >= secs(20) && end <= secs(45)),
+        "the session ended {session:?} after the last request: {}",
+        logs()
     );
-    for (what, end) in ["devbox's daemon", "laptop's daemon", "the session"]
-        .into_iter()
-        .zip(ended)
-    {
+    for (what, daemon) in [("devbox's daemon", a_daemon), ("laptop's daemon", b_daemon)] {
+        let after = daemon_end_after_session(session, daemon);
         assert!(
-            end.is_some_and(|end| end >= secs(20) && end <= secs(45)),
-            "{what} ended {end:?} after the last request: {}\n{}",
-            machines.b.daemon_log(),
-            machines.a.daemon_log()
+            after >= secs(28) && after <= secs(45),
+            "{what} ended {after:?} after the session closed, not 30 seconds later: {}",
+            logs()
         );
     }
 }
 
 /// A connected editor keeps its daemon running with no agent, while the idle on-demand session
-/// that daemon opened still closes on its own and the other daemon, with no work, ends.
+/// that daemon opened still closes on its own and the other daemon, with no work, ends after it.
 #[test]
 fn an_editor_keeps_its_daemon_while_an_idle_on_demand_session_closes() {
     let machines = OnDemand::open("editor-session");
     let mut editor = DaemonTestClient::open(&machines.b);
     let hello = editor.hello("ide", DAEMON_API_VERSIONS, json!({}));
     assert_eq!(hello["result"]["api_version"], 1, "{hello}");
-    let ended = ended_after(
+    let [daemon, session] = ended_after(
         machines.quiet,
-        secs(60),
+        secs(100),
         &[&|| alive(&machines.a_daemon), &|| machines.session_open()],
+    )[..] else {
+        unreachable!()
+    };
+    assert!(
+        session.is_some_and(|end| end >= secs(20) && end <= secs(45)),
+        "the session ended {session:?} after the last request: {}",
+        machines.b.daemon_log()
     );
-    for (what, end) in ["devbox's daemon", "the session"].into_iter().zip(ended) {
-        assert!(
-            end.is_some_and(|end| end >= secs(20) && end <= secs(45)),
-            "{what} ended {end:?} after the last request: {}",
-            machines.b.daemon_log()
-        );
-    }
-    std::thread::sleep(secs(45).saturating_sub(machines.quiet.elapsed()));
+    let after = daemon_end_after_session(session, daemon);
+    assert!(
+        after >= secs(28) && after <= secs(45),
+        "devbox's daemon ended {after:?} after the session closed: {}",
+        machines.a.daemon_log()
+    );
     assert!(alive(&machines.b_daemon), "{}", machines.b.daemon_log());
     let listed = editor.call_ok("machine.list", json!({}));
     assert!(

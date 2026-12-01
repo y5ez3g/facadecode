@@ -92,7 +92,8 @@ active until the result arrives or the wait ends, whether the connection is one-
 Notices, start results and command-line replies open their route first, as a send does, waking the machine where needed.
 Without a usable route they fail once and are logged; nothing keeps or resends them.
 An idle saved session closes after 10 minutes, so within that time a reply from the other machine comes back even over a
-one-way connection; after that it needs `machine add --bidirectional` or `machine connect`. The machine table keeps the
+one-way connection; after that it needs `machine add --bidirectional` or `machine connect`. An open session counts as
+work for the daemons on both ends, so neither exits before it closes, even with no agents. The machine table keeps the
 saved settings for the next request.
 
 ### The daemon's threads

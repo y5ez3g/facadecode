@@ -68,9 +68,9 @@ public `run()` entry point.
   keeper link's copy, before it asks the keeper to stop. Batch stop uses that same path and reports
   each selected Agent's outcome. Scope stops report connected Guests as skipped.
 - The service opens after recovery has listed the readable agents. Thirty consecutive idle seconds
-  allow it to exit. A running Agent, a connected Guest, an ordinary client or current work keeps
-  it active. Foreground SSH, in-flight calls, live terminal watches and machine table sync count
-  as machine work.
+  allow it to exit. A running Agent, a connected Guest, an ordinary client, an open machine session
+  or current work keeps it active. Foreground SSH, in-flight calls, live terminal watches and
+  machine table sync count as machine work.
 
 ## Interface
 
@@ -988,8 +988,10 @@ Explicit temporary SSH connect keeps work on both daemons. Calls and live termin
 participating session, including the forwarding hops. Machine table sync over an open session
 counts as work on each end. The sender holds the session while queuing the sync, and the receiver
 holds it while processing the table. At each end, the session restarts its 10-minute idle timer
-and the daemon its own 30-second one when their last work ends, so a reply over a one-way
-connection can still come back for 10 minutes. SSH keepalives, roster sync and local `daemon.ping`
+when its last work ends. The open session itself counts as its daemon's work on both ends, the one
+that dialed and the one serving it, so a daemon with no agents stays while the session is open and a
+reply over a one-way connection can still come back for 10 minutes. The daemon's own 30-second
+idle timer starts when the session closes. SSH keepalives, roster sync and local `daemon.ping`
 let the timers keep running.
 
 On a foreground SSH reconnect, publish the newly authenticated route immediately. Remove older
@@ -1026,7 +1028,8 @@ lines to the person's clients. Base owns the shared `framework/clean-end` note.
   A relay verified by a private run credential stops counting as activity when that run ends.
   The daemon still waits for its connection to close before it exits. This lets the idle interval
   run while Oh My Pi's shared MCP host closes an ended session's relay.
-  A long-lived machine watch or foreground connection counts while active. Takeover settlement
+  An open machine session counts until it closes, on both ends
+  ([`Peer::open`](../../../framework/crates/daemon/src/network/session.rs#L385), work `MachineSession`). Takeover settlement
   waits for the existing calls and run changes it can complete.
 - `take_over(UpgradeArgs, activity)` checks and stages the build. It freezes MCP effects and waits
   for the relay connections to confirm `closing` and settle earlier cancellations. Each `closing`

@@ -272,7 +272,8 @@ facade machine rename devbox build-box
 - **On-demand connections.** A saved SSH session closes after 10 idle minutes. Within that time a reply from the
   other machine comes back even over a one-way connection; after that it needs `facade machine add
   --bidirectional` or `facade machine connect`. Foreground connections, active Attach views and requests in
-  progress keep it active. A named start or exact remote resume can wake the
+  progress keep it active. While the session is open, the daemons on both ends stay running, even with no agents.
+  A named start or exact remote resume can wake the
   destination and any intermediate machines. `facade status`, the `facade resume` list and `list_agents` wake
   every machine they can reach. The default list and scoped remote stop leave sleeping daemons idle.
 - **Machine list.** `facade machine list` reads the saved table with zero SSH. It distinguishes a disconnected
@@ -414,8 +415,8 @@ daemon takeover keeps the keeper and its CLIs running while clients reconnect. S
   Facade Framework-backed extension ships the programs for its host and can install them into the selected
   Facade home offline. The selected home supplies the programs for the extension's commands. If another program
   is named `facade`, PATH determines which executable the shell starts.
-- **Lifetime.** Services start on demand and exit after 30 idle seconds. Running agents, foreground
-  connections, active Attach views and requests in progress keep the services in use.
+- **Lifetime.** Services start on demand and exit after 30 idle seconds. Running agents, open machine sessions,
+  foreground connections, active Attach views and requests in progress keep the services in use.
 - **Upgrade.** `facade upgrade` checks for a newer stable build for the current home before downloading the
   installer. `facade upgrade --version X.Y.Z` selects a release within the same build order. When the active
   services pass the compatibility check, the new daemon takes over and the agents keep running.

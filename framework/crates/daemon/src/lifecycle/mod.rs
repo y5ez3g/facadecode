@@ -1,4 +1,4 @@
-//! The daemon exits after 30 consecutive idle seconds. Work includes client connections, active
+//! The daemon exits after 30 consecutive idle seconds. Work includes client connections, open
 //! machine sessions, starts, stops, calls, sends, handovers and exits being saved. A running agent,
 //! a listed Guest, the keeper starting or a screen checkpoint being written also keeps it awake.
 //!
@@ -55,7 +55,7 @@ pub(crate) enum Work {
     Connection,
     /// A transport whose verified credential can only act for a run that has ended.
     EndedRunRelay,
-    /// Active machine work or a foreground machine connection.
+    /// An open machine session, on either end, until it closes after its own idle delay.
     MachineSession,
     Start,
     Handover,
@@ -89,7 +89,7 @@ impl Work {
         match self {
             Work::Connection => "a client is connected",
             Work::EndedRunRelay => "an ended run's relay is still connected",
-            Work::MachineSession => "a machine session is active",
+            Work::MachineSession => "a machine session is open",
             Work::Start => "an agent is starting",
             Work::Handover => "runs are being handed to the keeper",
             Work::Stop => "an agent is being stopped",
