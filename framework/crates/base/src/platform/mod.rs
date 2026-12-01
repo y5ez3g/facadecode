@@ -4,6 +4,7 @@
 //! unless their documentation says otherwise, and the code of each system sits beside them.
 
 pub mod clipboard;
+pub mod clock;
 pub mod console;
 #[cfg(unix)]
 pub mod descriptors;

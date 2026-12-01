@@ -45,10 +45,18 @@ impl DeliveryHandle {
         if granted.is_empty() {
             return Some(granted);
         }
+        facade_base::perf_mark!(
+            "c1.commit.paste.start",
+            facade_base::perf::MessageKey(granted[0])
+        );
         if let Err(err) = blocking_in_place(|| self.0.table.begin_paste(&granted)) {
             warn(&format!("{err:#}; it is not typed now"));
             return None;
         }
+        facade_base::perf_mark!(
+            "c1.commit.paste.end",
+            facade_base::perf::MessageKey(granted[0])
+        );
         pause_for_test("after-paste-commit");
         for number in &granted {
             if let Some(delivery) = open.agents.get_mut(number) {

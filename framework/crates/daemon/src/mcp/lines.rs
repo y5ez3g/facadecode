@@ -281,9 +281,17 @@ pub(super) async fn respond(
         } => (id, method, params, call, send_turn),
     };
     let answer = match method.as_str() {
-        "initialize" => initialize(relay, &params).await,
+        "initialize" => {
+            let answer = initialize(relay, &params).await;
+            facade_base::perf_mark!("c4.mcp.initialize", relay.perf_agent());
+            answer
+        }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(list_tools(relay, params.get("_meta")).await),
+        "tools/list" => {
+            let answer = Ok(list_tools(relay, params.get("_meta")).await);
+            facade_base::perf_mark!("c4.mcp.tools_list", relay.perf_agent());
+            answer
+        }
         "tools/call" => {
             call.output = output.map(|(outbox, link)| ReplyTarget::new(outbox, link, id.clone()));
             call_tool(relay, params, &call, send_turn).await?

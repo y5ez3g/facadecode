@@ -17,6 +17,7 @@
 mod daemon;
 mod jsonrpc;
 mod lines;
+mod perf;
 mod relay;
 mod socket;
 mod startup;
@@ -53,5 +54,8 @@ fn main() -> ExitCode {
             .and_then(|cwd| cwd.into_os_string().into_string().ok()),
         reconnect: false,
     };
-    relay::run(destination, hello)
+    perf::start(&destination.home);
+    let code = relay::run(destination, hello);
+    perf::finish();
+    code
 }

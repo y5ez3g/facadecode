@@ -397,6 +397,13 @@ pub fn launch_with_startup(
     let _forks = fork_lock();
     let (channel, their_end) = std::io::pipe()?;
     let mut command = service_command(service, program, words, &their_end, log, attempt, lease)?;
+    crate::perf_count!(
+        match service {
+            Service::Keeper => "spawn.keeper",
+            Service::Daemon => "spawn.daemon",
+        },
+        1
+    );
     let child = command.spawn()?;
     drop(their_end);
     Ok(Candidate {
@@ -793,7 +800,10 @@ impl ServiceProcess {
     /// releases the process handle immediately.
     pub fn reap_in_background(self) {
         #[cfg(unix)]
-        std::thread::spawn(move || self.wait());
+        std::thread::spawn(move || {
+            crate::perf_thread!();
+            self.wait()
+        });
         #[cfg(windows)]
         drop(self);
     }

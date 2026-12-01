@@ -456,7 +456,20 @@ pub fn with_paste_text(paste: &PasteRule, draft: &str, texts: &[String]) -> Stri
 
 /// How long a message's own draft shows before submission, including the wait for each line.
 pub fn settle_time(paste: &PasteRule, text: &str) -> Duration {
-    Duration::from_millis(paste.enter_ms + line_count(text) as u64 * paste.line_ms)
+    settle_time_with(paste, text, None, None)
+}
+
+/// [`settle_time`], with the supplied waits replacing the corresponding rule settings (MSG-34).
+pub fn settle_time_with(
+    paste: &PasteRule,
+    text: &str,
+    enter_ms: Option<u64>,
+    line_ms: Option<u64>,
+) -> Duration {
+    Duration::from_millis(
+        enter_ms.unwrap_or(paste.enter_ms)
+            + line_count(text) as u64 * line_ms.unwrap_or(paste.line_ms),
+    )
 }
 
 /// Lines end at `\n`, `\r` or `\r\n`.

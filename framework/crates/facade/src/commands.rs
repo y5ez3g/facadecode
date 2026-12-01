@@ -85,11 +85,18 @@ pub(crate) fn start(
         model: None,
         effort: None,
     };
+    let requested = facade_base::perf_now!();
     let (started, _) = client
         .call_with_request_id::<AgentStart>(args, false)
         .map_err(|error| {
             errors::start_failed(cli, selected.as_deref(), worktree.as_deref(), error)
         })?;
+    facade_base::perf_mark_at!(
+        requested,
+        "c4.shell.request",
+        started.agent.reference.agent_id
+    );
+    facade_base::perf_mark!("c4.shell.answer", started.agent.reference.agent_id);
     if terminal.view.is_some() {
         return Ok(Some(shown(&started.agent, Opening::Started)));
     }
@@ -473,6 +480,8 @@ pub(crate) fn send(
     wait_for: SendWait,
     timeout: u16,
     until: Instant,
+    // When the command began and when it was connected, for a measurement build's records.
+    [started, connected]: [u64; 2],
 ) -> anyhow::Result<()> {
     let args = SendArgs {
         to: AgentTarget::Selector(to.clone()),
@@ -483,6 +492,7 @@ pub(crate) fn send(
         wait_for: Some(wait_for),
         allow_unsupported_receipt: true,
     };
+    let requested = facade_base::perf_now!();
     let mut replaying = false;
     let result = loop {
         let time_left_ms = until.saturating_duration_since(Instant::now()).as_millis() as u64;
@@ -522,6 +532,11 @@ pub(crate) fn send(
         }
     }
     .map_err(|error| errors::send_failed(wait_for, &to, timeout, error))?;
+    let key = &result.message.message_id;
+    facade_base::perf_mark_at!(started, "c1.shell.start", key);
+    facade_base::perf_mark_at!(connected, "c1.shell.connected", key);
+    facade_base::perf_mark_at!(requested, "c1.shell.request", key);
+    facade_base::perf_mark!("c1.shell.answer", key);
     match wait_for {
         SendWait::Inbox => {
             let recipient = result.recipient.as_ref().map_or_else(
@@ -535,6 +550,7 @@ pub(crate) fn send(
         }
         SendWait::Result => {
             if let Some(reply) = result.reply.as_ref() {
+                facade_base::perf_mark!("c2.shell.reply", result.message.message_id);
                 print_or_end!("{}", ending_line(&reply.text));
             } else {
                 errors::delivery_receipt(&result, &to, timeout)?;
@@ -542,6 +558,7 @@ pub(crate) fn send(
             }
         }
     }
+    facade_base::perf_mark!("c1.shell.exit", result.message.message_id);
     Ok(())
 }
 

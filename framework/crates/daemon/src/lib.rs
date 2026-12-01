@@ -474,6 +474,7 @@ pub fn run() -> anyhow::Result<()> {
     let mut channel = StartupChannel::take();
     base_service::close_inherited(channel.as_ref(), None)
         .map_err(|err| failed(&mut channel, err.into()))?;
+    facade_base::perf::start("daemon");
     facade_base::limits::raise_open_files();
     let workers = if cfg!(windows) {
         2
@@ -487,10 +488,16 @@ pub fn run() -> anyhow::Result<()> {
         .worker_threads(workers)
         .thread_name("facade-worker")
         .enable_all();
+    #[cfg(feature = "perf")]
+    builder
+        .on_thread_start(facade_base::perf::thread_started)
+        .on_thread_stop(facade_base::perf::thread_stopped);
     #[cfg(windows)]
     builder
         .max_blocking_threads(10)
         .thread_keep_alive(Duration::from_millis(150));
+    #[cfg(feature = "perf")]
+    apply_perf_runtime_overrides(&mut builder).map_err(|err| failed(&mut channel, err))?;
     let runtime = builder
         .build()
         .map_err(|err| failed(&mut channel, err.into()))?;
@@ -507,6 +514,34 @@ pub fn run() -> anyhow::Result<()> {
                 failed(&mut channel, err)
             })
     })
+}
+
+#[cfg(feature = "perf")]
+fn apply_perf_runtime_overrides(builder: &mut tokio::runtime::Builder) -> anyhow::Result<()> {
+    use std::num::NonZeroUsize;
+
+    if let Some(workers) = perf_number::<NonZeroUsize>("FACADE_PERF_WORKERS")? {
+        builder.worker_threads(workers.get());
+    }
+    if let Some(max) = perf_number::<NonZeroUsize>("FACADE_PERF_BLOCKING_MAX")? {
+        builder.max_blocking_threads(max.get());
+    }
+    if let Some(ms) = perf_number("FACADE_PERF_BLOCKING_KEEPALIVE_MS")? {
+        builder.thread_keep_alive(Duration::from_millis(ms));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "perf")]
+fn perf_number<T: std::str::FromStr>(name: &str) -> anyhow::Result<Option<T>> {
+    match std::env::var(name) {
+        Ok(value) => value
+            .parse()
+            .map(Some)
+            .map_err(|_| anyhow::anyhow!("{name} has an invalid numeric value")),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(err) => Err(anyhow::anyhow!("could not read {name}: {err}")),
+    }
 }
 
 /// Reports a failed start on the startup channel, which the starting command prints.
@@ -548,6 +583,7 @@ async fn start_and_serve(
             return Ok(());
         }
     }
+    facade_base::perf_mark!("c6.daemon.locked", "");
     let startup = startup.as_ref().expect("the daemon holds its lock");
     lifecycle::take_clean_end(&framework);
     let program = facade_base::programs::install_running()?;
@@ -567,6 +603,7 @@ async fn start_and_serve(
             Vec::new()
         }
     };
+    facade_base::perf_mark!("c6.daemon.keeper_found", "");
     startup.advance("opening the store")?;
     let progress = recovery::RecoveryProgress::start();
     let opened = {
@@ -577,6 +614,7 @@ async fn start_and_serve(
             .collect();
         tokio::task::spawn_blocking(move || Store::open(&framework, &ids)).await??
     };
+    facade_base::perf_mark!("c6.daemon.store_open", "");
     progress.advance();
     startup.advance("store opened")?;
     let store = opened.store.clone();
@@ -660,6 +698,7 @@ async fn start_and_serve(
             }
         }
     };
+    facade_base::perf_mark!("c6.daemon.recovered", "");
     startup.advance("records recovered")?;
     daemon.restore_guests()?;
     daemon.take_up_messages(&recovered_prompts).await?;
@@ -677,6 +716,7 @@ async fn start_and_serve(
     tokio::spawn(sweep_every_hour(daemon.clone()));
     // Clients are accepted only after recovery, so that they see every readable agent.
     let listener = server::bind()?;
+    facade_base::perf_mark!("c6.daemon.listening", "");
     let lifecycle = daemon.lifecycle.clone();
     daemon.network.set_session_work(move |work| {
         let work = match work {
@@ -718,6 +758,7 @@ async fn start_and_serve(
             .exit_when_idle(daemon.clone(), closing, observed_paused),
     );
     server::serve(listener, daemon, closed, paused, || {
+        facade_base::perf_mark!("c6.daemon.accepting", "");
         startup.ready()?;
         if let Some(channel) = channel.take() {
             channel.started();

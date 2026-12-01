@@ -6,6 +6,10 @@ license.workspace = true
 rust-version.workspace = true
 description = "CLI rules: how each CLI starts, reports and resumes its session, and draws its message input."
 
+[features]
+# Measurement builds: performance records, and the `fake` rule as in debug builds.
+perf = ["facade-base/perf"]
+
 [dependencies]
 facade-base.workspace = true
 facade-screen.workspace = true

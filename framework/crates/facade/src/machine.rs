@@ -105,6 +105,8 @@ pub(crate) fn run(
             no_start,
         }) => {
             select_home(decode_home(home_hex, home)?);
+            // The home the connection names, which can differ from the one at the start.
+            facade_base::perf::start("serve");
             return serve_stdio(
                 BufReader::new(io::stdin()),
                 io::stdout().lock(),
@@ -252,9 +254,11 @@ fn serve_stdio(
     else {
         return Ok(0);
     };
+    facade_base::perf_mark!("c6.serve.hello", "");
     let Some(mut socket) = serve_socket(wake)? else {
         return Ok(3);
     };
+    facade_base::perf_mark!("c6.serve.daemon", "");
     socket.write_all(&line)?;
     let mut from_daemon = BufReader::new(socket.try_clone()?);
     let mut reply = Vec::new();
@@ -276,6 +280,7 @@ fn serve_stdio(
     };
     output.write_all(&reply)?;
     output.flush()?;
+    facade_base::perf_mark!("c6.serve.answered", "");
     if !accepted {
         return Ok(0);
     }

@@ -75,6 +75,7 @@ fn prepare(
     lease: Option<File>,
 ) -> anyhow::Result<Option<Keeper>> {
     service::close_inherited(channel, lease.as_ref())?;
+    facade_base::perf::start("keeper");
     service::gate_for_test("startup-before-keeper-lock");
     let framework = service::create_private_home()?;
     let startup = Attempt::inherited(&framework);
@@ -90,7 +91,9 @@ fn prepare(
         attempt.record("keeper", "keeper lock acquired")?;
     }
     drop(lease);
-    Keeper::bind(framework, startup).map(Some)
+    let keeper = Keeper::bind(framework, startup).map(Some);
+    facade_base::perf_mark!("c6.keeper.listening", "");
+    keeper
 }
 
 /// Writes a line to the keeper's log.

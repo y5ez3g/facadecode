@@ -462,8 +462,15 @@ impl Daemon {
     ) -> Result<wire::SendResult, ErrorBody> {
         // Admission uses the addressing and storage state. Release that frame before waiting
         // for terminal delivery, retaining only the saved receipt and what settles it.
+        let received = facade_base::perf_now!();
         let receipt = Box::pin(self.admit_send(caller, args, incoming, cancel, control)).await?;
-        receipt.await
+        let result = receipt.await;
+        if let Ok(sent) = &result {
+            let key = &sent.message.message_id;
+            facade_base::perf_mark_at!(received, "c1.daemon.received", key);
+            facade_base::perf_mark!("c1.daemon.answer", key);
+        }
+        result
     }
 
     async fn admit_send<'a>(
@@ -941,6 +948,7 @@ impl Daemon {
                 "the command-line reply was cancelled before handoff",
             ));
         }
+        facade_base::perf_mark!("c2.reply.received", original.message_id);
         let reference = self.messages.reserve_result()?;
         let sender = sender_from(caller, self.caller_name(caller));
         let owed_reply = reply_key(&request.origin_machine, &request.request_id);
@@ -1312,6 +1320,7 @@ impl Daemon {
                 Some(due.at.clone()),
             )
         };
+        let saving = facade_base::perf_now!();
         let saved = self.messages.post_with_route(
             message,
             args.request_id.as_deref(),
@@ -1321,7 +1330,14 @@ impl Daemon {
         )?;
         drop((binding, turn));
         let (message, mut settled) = match saved {
-            Posted::New(message, settled) => (message, settled),
+            Posted::New(message, settled) => {
+                facade_base::perf_mark_at!(saving, "c1.commit.inbox.start", message.message_id);
+                facade_base::perf_mark!("c1.commit.inbox.end", message.message_id);
+                if let Some(original) = &message.reply_to {
+                    facade_base::perf_mark!("c2.reply.saved", original, messages::number(&message));
+                }
+                (message, settled)
+            }
             // A call with the same ID kept its message first: this one joins it.
             Posted::Earlier(earlier) => {
                 drop(admission);
@@ -1835,6 +1851,7 @@ impl Daemon {
         deadline: tokio::time::Instant,
     ) -> bool {
         let number = messages::number(message);
+        facade_base::perf_mark!("c1.daemon.handed", message.message_id);
         let typing = MessageTyping::new(
             self.message_text(message),
             number,
@@ -1969,6 +1986,7 @@ async fn finish_command_send(
             return Err(failed(Reason::ReplyTimeout, format!("No reply to {} before the deadline. The message was delivered.", result.id)));
         }
     };
+    facade_base::perf_mark!("c2.daemon.reply", original.message_id);
     if answer.original != original {
         return Err(failed(
             Reason::Unavailable,

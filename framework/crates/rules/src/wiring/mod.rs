@@ -270,7 +270,7 @@ pub(crate) fn wire_managed(
             uses_credential,
         ),
         "omp" => (omp::tools(server, &entry), uses_credential),
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "perf"))]
         "fake" => (run_tools::fake_run(server, &entry), uses_credential),
         _ => return Ok(None),
     };

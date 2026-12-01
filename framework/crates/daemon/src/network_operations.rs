@@ -627,18 +627,20 @@ impl Daemon {
         request: wire::ForwardParams,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Value, ErrorBody> {
-        self.network
+        facade_base::perf_mark!("c6.request.sent", target);
+        let answer = self
+            .network
             .call_with_receipt(target, request, deadline)
-            .await
-            .map(|(value, _)| value)
-            .map_err(|failure| {
-                let error = self.project_remote_error(api::received_error(failure.into()));
-                if error.data.unavailable.is_some() || error.data.ssh_interaction.is_some() {
-                    self.machine_failure(target, error)
-                } else {
-                    error
-                }
-            })
+            .await;
+        facade_base::perf_mark!("c6.request.answer", target);
+        answer.map(|(value, _)| value).map_err(|failure| {
+            let error = self.project_remote_error(api::received_error(failure.into()));
+            if error.data.unavailable.is_some() || error.data.ssh_interaction.is_some() {
+                self.machine_failure(target, error)
+            } else {
+                error
+            }
+        })
     }
 
     pub(crate) async fn serve_target(self: &Arc<Self>, request: TargetRequest) {

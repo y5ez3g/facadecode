@@ -261,6 +261,7 @@ impl Runs {
         rows: u16,
         exits: ExitSink,
     ) -> Result<StartedRun, ErrorBody> {
+        facade_base::perf_mark!("c4.run.ready", id, number);
         if let Some(entry) = &prepared.project_entry {
             // On a resume, the previous run's release has already taken the entry out where no
             // other run used it; this run's hold puts it back.
@@ -280,6 +281,7 @@ impl Runs {
                 rows: rows.max(1),
             },
         };
+        facade_base::perf_mark!("c4.keeper.asked", id, number);
         let launched = self
             .link
             .send_start(
@@ -294,6 +296,8 @@ impl Runs {
             .await;
         if launched.is_err() {
             self.preparation.plugin_released(id);
+        } else {
+            facade_base::perf_mark!("c4.keeper.started", id, number);
         }
         match &launched {
             Ok(_) => {}

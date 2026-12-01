@@ -252,6 +252,7 @@ impl Session {
         std::thread::Builder::new()
             .name("keeper-writer".into())
             .spawn(move || {
+                facade_base::perf_thread!();
                 for (line, carried) in queued {
                     if let Err(error) = writing.send(&line, carried.as_ref()) {
                         facade_base::log::write(
@@ -269,18 +270,25 @@ impl Session {
         let reader_io = Arc::clone(&session.io);
         std::thread::Builder::new()
             .name("keeper-reader".into())
-            .spawn(move || match read(reading, &reader_io) {
-                Ok(()) => {
-                    reader_io.disconnect(None);
-                    facade_base::log::write("daemon", "warn", "the keeper closed its connection");
-                }
-                Err(error) => {
-                    reader_io.disconnect(Some(&error));
-                    facade_base::log::write(
-                        "daemon",
-                        "warn",
-                        &format!("the keeper connection failed: {error:#}"),
-                    );
+            .spawn(move || {
+                facade_base::perf_thread!();
+                match read(reading, &reader_io) {
+                    Ok(()) => {
+                        reader_io.disconnect(None);
+                        facade_base::log::write(
+                            "daemon",
+                            "warn",
+                            "the keeper closed its connection",
+                        );
+                    }
+                    Err(error) => {
+                        reader_io.disconnect(Some(&error));
+                        facade_base::log::write(
+                            "daemon",
+                            "warn",
+                            &format!("the keeper connection failed: {error:#}"),
+                        );
+                    }
                 }
             })
             .map_err(connection_io)?;

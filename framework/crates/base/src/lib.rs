@@ -7,7 +7,8 @@
 //!   console ([`system`], [`unix_process`], [`terminal`], [`terminal_lines`], [`sockets`],
 //!   [`service`], [`programs`], [`files`], [`console`], [`paths`]).
 //! - The settings file ([`settings`]), and the texts a model reads ([`instructions`], [`tools`]).
-//! - Here: which build this is, the Facade home, timestamps and the log line.
+//! - Here: which build this is, the Facade home, timestamps and the log line, and the records
+//!   of measurement builds ([`perf`]).
 
 mod build;
 mod line;
@@ -20,6 +21,7 @@ pub mod key_input;
 pub mod log;
 pub mod model;
 pub mod paths;
+pub mod perf;
 pub mod process;
 pub mod settings;
 pub mod start;

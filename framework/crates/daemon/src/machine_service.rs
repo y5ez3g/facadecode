@@ -434,10 +434,10 @@ impl Daemon {
         machine_id: &str,
         caller: &wire::Caller,
     ) -> Result<(), ErrorBody> {
-        self.network
-            .wake_installed_route(machine_id, caller)
-            .await
-            .map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
+        facade_base::perf_mark!("c6.route.begin", machine_id);
+        let route = self.network.wake_installed_route(machine_id, caller).await;
+        facade_base::perf_mark!("c6.route.ready", machine_id);
+        route.map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
     }
 
     /// As [`Self::ensure_machine_route`] for what makes an agent run on `machine_id`, a start

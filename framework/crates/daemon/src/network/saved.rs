@@ -210,8 +210,12 @@ impl Network {
         .await?;
         let mut read = Reader::new(read);
         let mut introduced = false;
+        let machine = config.machine_id.as_str();
         let handshaken = async {
+            facade_base::perf_mark!("c6.hello.sent", machine);
+            facade_base::perf_count!("ssh.wait", 1);
             let remote = wire::introduce(&mut read, &mut write, local, false).await?;
+            facade_base::perf_mark!("c6.hello.answer", machine);
             introduced = true;
             expected(&remote.machine, Some(&config.machine_id))?;
             let origin = Origin::Saved {
@@ -219,10 +223,13 @@ impl Network {
                 generation,
                 source: ssh_source(&config.ssh_destination, config.remote_home.as_deref()),
             };
+            facade_base::perf_count!("ssh.wait", 1);
             let (registered, output) = self
                 .handshake(&mut read, &mut write, remote, origin)
                 .await?;
+            facade_base::perf_mark!("c6.tables.answer", machine);
             registered.activate()?;
+            facade_base::perf_mark!("c6.active", machine);
             Ok::<_, ErrorBody>((registered, output))
         }
         .await;

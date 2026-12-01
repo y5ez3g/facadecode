@@ -908,6 +908,12 @@ pub(crate) struct Typist {
     probed: HashMap<Vec<LineCell>, ProbeVerdict>,
     /// The run's start waits on an input a probe may tell.
     probe_wanted: bool,
+    /// The wait before Enter of the current delivery, in place of the rule's; only a measurement
+    /// build sets it (`facade_rules::perf_enter_ms`).
+    enter_ms: Option<u64>,
+    /// The per-line wait a measurement build sets for the current delivery.
+    #[cfg(feature = "perf")]
+    line_ms: Option<u64>,
 }
 
 impl Typist {
@@ -936,6 +942,9 @@ impl Typist {
             unechoed: None,
             probed: HashMap::new(),
             probe_wanted: false,
+            enter_ms: None,
+            #[cfg(feature = "perf")]
+            line_ms: None,
         }
     }
 
@@ -1143,6 +1152,13 @@ impl Typist {
                     batch.draft.hold_until = now + draw.unwrap_or(SLOWEST_DRAW);
                 }
                 batch.submissions += 1;
+                if let Some(message) = batch.messages.first() {
+                    facade_base::perf_mark!(
+                        "c1.typist.enter",
+                        facade_base::perf::MessageKey(message.number),
+                        batch.submissions
+                    );
+                }
                 #[cfg(debug_assertions)]
                 crate::gate_for_test("message-enter-written");
             }
@@ -1283,6 +1299,7 @@ impl Typist {
                     .zip(messages.first())
                     .map(|(proof, first)| (first.number, proof));
                 let text = joined(&messages);
+                self.read_settle_overrides();
                 let hold_until = self.holds_keys_until(Instant::now(), &text);
                 let mut draft = DraftCheck::new(text, hold_until, false);
                 draft.previous = previous_text.map(|text| PasteDraft { text });
@@ -1890,8 +1907,30 @@ impl Typist {
     fn holds_keys_until(&self, now: Instant, text: &str) -> Instant {
         let settles = self
             .paste_rule()
-            .map_or(Duration::ZERO, |rule| facade_rules::settle_time(rule, text));
+            .map_or(Duration::ZERO, |rule| self.settle_time(rule, text));
         now + console_time(self.console, text) + settles + SLOWEST_DRAW
+    }
+
+    /// How long a delivery's draft of `text` shows before its Enter.
+    fn settle_time(&self, rule: &PasteRule, text: &str) -> Duration {
+        #[cfg(feature = "perf")]
+        let line_ms = self.line_ms;
+        #[cfg(not(feature = "perf"))]
+        let line_ms = None;
+        facade_rules::settle_time_with(rule, text, self.enter_ms, line_ms)
+    }
+
+    /// Reads the measurement waits for this delivery.
+    fn read_settle_overrides(&mut self) {
+        self.enter_ms = self
+            .rule
+            .and_then(|rule| facade_rules::perf_enter_ms(&rule.cli));
+        #[cfg(feature = "perf")]
+        {
+            self.line_ms = self
+                .rule
+                .and_then(|rule| facade_rules::perf_line_ms(&rule.cli));
+        }
     }
 
     fn record_write(&mut self, offset: u64, length: usize) -> &mut Receipt {
@@ -2164,6 +2203,7 @@ impl Typist {
                 if granted.is_empty() {
                     return Step::wait((!self.inbox.is_empty()).then_some(now));
                 }
+                self.read_settle_overrides();
                 let mut text = next.text.clone();
                 if !next.prompt && needs_paste_space(&text) {
                     text.push(' ');
@@ -2306,6 +2346,12 @@ impl Typist {
             .expect("the batch owns its delivery write");
         match kind {
             DeliveryWrite::Paste => {
+                if let Some(message) = batch.messages.first() {
+                    facade_base::perf_mark!(
+                        "c1.typist.paste",
+                        facade_base::perf::MessageKey(message.number)
+                    );
+                }
                 batch.erase = None;
                 batch.draft.stable = None;
                 batch.draft.shown = None;
@@ -2450,7 +2496,14 @@ impl Typist {
             cleanup.report = Some((until, batch.outcome(outcome)));
             return self.check_cleanup(batch, cleanup, rule, seen, now, may_write);
         }
+        let observed = draft.observed;
         draft.observed |= own || (draft.edited && reading.draft.is_some());
+        if !observed && draft.observed {
+            facade_base::perf_mark!(
+                "c1.typist.draft",
+                facade_base::perf::MessageKey(batch.messages[0].number)
+            );
+        }
         // What is left of the paste: its draft, or, once it showed, an empty input.
         let left = if own {
             Some(reading.draft.clone())
@@ -2477,9 +2530,14 @@ impl Typist {
                 draft.shown.clone_from(&left);
             }
             draft.stable = Some((now, left));
+            facade_base::perf_mark!(
+                "c1.typist.wait",
+                facade_base::perf::MessageKey(batch.messages[0].number),
+                self.settle_time(rule, &draft.paste.text).as_millis()
+            );
         }
         let since = draft.stable.as_ref().map_or(now, |(since, _)| *since);
-        let settled = since + facade_rules::settle_time(rule, &draft.paste.text);
+        let settled = since + self.settle_time(rule, &draft.paste.text);
         let settled = settled.max(paused.unwrap_or(now));
         if now >= settled && !own {
             // Someone else took the paste out of the input.
@@ -2535,6 +2593,13 @@ impl Typist {
         let deadline = batch.deadline().expect("unconfirmed submission");
         let reading = &seen.current;
         if let Some(outcome) = batch.confirmed_submission(&seen, deadline) {
+            if let Some(message) = batch.messages.first() {
+                facade_base::perf_mark!(
+                    "c1.typist.cleared",
+                    facade_base::perf::MessageKey(message.number),
+                    batch.submissions
+                );
+            }
             return self.settle_delivery(&batch.messages, outcome);
         }
         if now < deadline
@@ -2545,6 +2610,7 @@ impl Typist {
             return self.settle_delivery(&batch.messages, batch.outcome(Self::uncleared(true)));
         }
         if now >= deadline {
+            facade_base::perf_count!("typist.submit_failed", 1);
             if batch.draft.reveal == PasteReveal::Attempted {
                 return self.settle_delivery(&batch.messages, batch.outcome(Self::uncleared(true)));
             }
@@ -2581,12 +2647,13 @@ impl Typist {
                 if retry.is_some_and(|retry| now >= retry)
                     && (!self.checks_paste_end(rule) || batch.draft.sees_paste_end(rule, reading))
                 {
+                    facade_base::perf_count!("typist.retry_submit", 1);
                     return self.send_submission(batch);
                 }
             } else if !batch.replaced {
                 let until = now + RESPONSE_GRACE;
                 let text = &batch.draft.paste.text;
-                if until + console_time(self.console, text) + facade_rules::settle_time(rule, text)
+                if until + console_time(self.console, text) + self.settle_time(rule, text)
                     < deadline
                     && let Some(count) =
                         batch

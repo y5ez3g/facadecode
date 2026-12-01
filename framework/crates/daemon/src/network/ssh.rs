@@ -102,13 +102,17 @@ impl Pipes {
         control_dir: Option<&Path>,
     ) -> Result<Self, FailedAttempt> {
         let home = ssh.config.remote_home.as_deref();
+        let machine = ssh.config.machine_id.as_str();
+        facade_base::perf_mark!("c6.connect.begin", machine);
         let identified = saved_login_system(ssh).await;
+        facade_base::perf_mark!("c6.login_probe.end", machine);
         let system = identified.unwrap_or(RemoteSystem::Unix);
         let args = ssh_login_args(&ssh.argv, SshMode::Saved, control_dir, system)
             .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
         let mut command = Command::from(facade_base::programs::command("ssh"));
         // Keep OpenSSH's diagnostics recognizable while retaining their original text.
         command.args(args).env("LC_ALL", "C");
+        facade_base::perf_mark!("c6.ssh.spawn", machine);
         let mut pipes = Self::spawn(command).map_err(|error| {
             let reason = if error.kind() == io::ErrorKind::NotFound {
                 "not_found"
@@ -118,6 +122,7 @@ impl Pipes {
             wire::error(reason, format!("Could not start SSH: {error}"))
         })?;
         let (shell, remote_home, probe) = match wire::in_time(pipes.probe(
+            machine,
             system,
             home,
             build,
@@ -144,6 +149,7 @@ impl Pipes {
                 ssh.config.ssh_destination,
             ))
         })?;
+        facade_base::perf_mark!("c6.serve.sent", machine);
         let ready = match action {
             BootstrapAction::Serve => wire::in_time(pipes.serve(BOOTSTRAP_SERVE)).await,
             BootstrapAction::Install => pipes.serve(BOOTSTRAP_INSTALL).await,
@@ -177,7 +183,10 @@ impl Pipes {
             }
         };
         match ready {
-            Ok(()) => Ok(pipes),
+            Ok(()) => {
+                facade_base::perf_mark!("c6.serve.ready", machine);
+                Ok(pipes)
+            }
             Err(error) => {
                 let diagnostics = pipes.finish().await;
                 let sleeping = !wake
@@ -229,6 +238,7 @@ impl Pipes {
 
     async fn probe(
         &mut self,
+        machine: &str,
         system: RemoteSystem,
         home: Option<&str>,
         build: &str,
@@ -236,21 +246,25 @@ impl Pipes {
         may_install: bool,
     ) -> Result<(RemoteLoginShell, String, RemoteProbe), ErrorBody> {
         self.send(remote_platform_probe(system)).await?;
+        facade_base::perf_mark!("c6.platform.sent", machine);
         let shell = find_login_line(
             &mut self.read,
             parse_remote_platform,
             "SSH closed before identifying the remote login shell.",
         )
         .await?;
+        facade_base::perf_mark!("c6.platform.answer", machine);
         let command = remote_login_bootstrap_command(shell, home, build, wake, may_install)
             .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
         self.send(command.as_bytes()).await?;
+        facade_base::perf_mark!("c6.bootstrap.sent", machine);
         find_login_line(
             &mut self.read,
             |line| (line == REMOTE_BOOTSTRAP_BEGIN).then_some(()),
             "SSH closed before the remote Facade bootstrap began.",
         )
         .await?;
+        facade_base::perf_mark!("c6.bootstrap.begun", machine);
         let line = read_control(&mut self.read).await?.ok_or_else(|| {
             wire::error(
                 "unavailable",
@@ -270,10 +284,13 @@ impl Pipes {
         })?;
         let probe = parse_remote_probe(line)
             .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
+        facade_base::perf_mark!("c6.bootstrap.answer", machine);
         Ok((shell, home, probe))
     }
 
     async fn send(&mut self, bytes: &[u8]) -> Result<(), ErrorBody> {
+        // Each line sent here waits for its answer.
+        facade_base::perf_count!("ssh.wait", 1);
         self.write.write_all(bytes).await.map_err(wire::io_error)?;
         self.write.flush().await.map_err(wire::io_error)
     }

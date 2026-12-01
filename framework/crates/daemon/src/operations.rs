@@ -303,6 +303,20 @@ impl Daemon {
         args: StartRequest,
         origin: StartOrigin,
     ) -> Result<Started, ErrorBody> {
+        let received = facade_base::perf_now!();
+        let started = self.start_requested(args, origin).await;
+        if let Ok(started) = &started {
+            facade_base::perf_mark_at!(received, "c4.daemon.received", started.agent.agent_id);
+            facade_base::perf_mark!("c4.daemon.answer", started.agent.agent_id);
+        }
+        started
+    }
+
+    async fn start_requested(
+        self: &Arc<Self>,
+        args: StartRequest,
+        origin: StartOrigin,
+    ) -> Result<Started, ErrorBody> {
         let Some(request_id) = args.request_id.clone() else {
             return self.start_once(args, origin, None).await;
         };

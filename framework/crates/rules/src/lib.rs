@@ -41,9 +41,9 @@ pub use input::{
     could_be_paste_prefix, draft_backspace_count, is_full_draft, is_legacy_split_paste,
     is_own_draft, is_own_paste_tail, is_own_recovered_draft, is_paste_placeholder, is_same_draft,
     moved_input, read_box, read_box_after_paint, read_box_for_screen, read_box_for_typing,
-    read_box_with_redraw, read_draft, read_input, restored, settle_time, shape_of,
-    shows_original_text, shows_paste_end, shows_paste_placeholder, shows_whole, space_taken,
-    verdict_of, with_paste_text,
+    read_box_with_redraw, read_draft, read_input, restored, settle_time, settle_time_with,
+    shape_of, shows_original_text, shows_paste_end, shows_paste_placeholder, shows_whole,
+    space_taken, verdict_of, with_paste_text,
 };
 pub use sessions::{
     Reported, SESSION_FILE, SESSION_VARIABLES, SavedSession, SessionFile, WriteFailure,
@@ -89,11 +89,11 @@ const FILES: [(&str, &str); 12] = [
     ("copilot", include_str!("../../../rules/copilot.json")),
 ];
 
-/// The test CLI's rule. Only debug builds carry it, as only they run the test gates: a release
-/// starts no test program.
-#[cfg(debug_assertions)]
+/// The test CLI's rule. Only debug and measurement builds carry it, as only they run test
+/// programs: a release starts none.
+#[cfg(any(debug_assertions, feature = "perf"))]
 const TEST_FILES: [(&str, &str); 1] = [("fake", include_str!("../../../rules/fake.json"))];
-#[cfg(not(debug_assertions))]
+#[cfg(not(any(debug_assertions, feature = "perf")))]
 const TEST_FILES: [(&str, &str); 0] = [];
 
 /// One CLI's rule: one rule file, read and checked.
@@ -240,6 +240,43 @@ pub struct ConsoleTyping {
     pub records_above_bmp: bool,
     /// The key a line break goes as, pressed, for a CLI whose Enter submits.
     pub line_break: Option<KeyRecord>,
+}
+
+/// In a measurement build, the wait before Enter, in milliseconds, that replaces the rule's
+/// `enter_ms` for CLI `cli`: the number in `<FACADE_HOME>/perf/enter-ms-<cli>`, else the one in
+/// `<FACADE_HOME>/perf/enter-ms`. None where neither file holds a number, and in every other
+/// build.
+pub fn perf_enter_ms(cli: &str) -> Option<u64> {
+    #[cfg(feature = "perf")]
+    {
+        let folder = facade_base::paths::facade_home().ok()?.join("perf");
+        perf_wait_ms(&folder, "enter-ms", cli)
+    }
+    #[cfg(not(feature = "perf"))]
+    {
+        let _ = cli;
+        None
+    }
+}
+
+/// The measurement build's per-line wait in milliseconds, read from `perf/line-ms-<cli>`
+/// or `perf/line-ms` in the Facade home.
+#[cfg(feature = "perf")]
+pub fn perf_line_ms(cli: &str) -> Option<u64> {
+    let folder = facade_base::paths::facade_home().ok()?.join("perf");
+    perf_wait_ms(&folder, "line-ms", cli)
+}
+
+#[cfg(feature = "perf")]
+fn perf_wait_ms(folder: &std::path::Path, setting: &str, cli: &str) -> Option<u64> {
+    let read = |name: &str| -> Option<u64> {
+        std::fs::read_to_string(folder.join(name))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    };
+    read(&format!("{setting}-{cli}")).or_else(|| read(setting))
 }
 
 /// How to type into `rule`'s CLI where it reads console input records: Some only on Windows, for a
@@ -1625,6 +1662,27 @@ pub(crate) mod test_folder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "perf")]
+    #[test]
+    fn measurement_files_override_the_per_line_settle_time() {
+        // MSG-34 uses the measured per-line wait for each line of the draft.
+        let folder = test_folder::TestFolder::new("perf-line-wait");
+        let agy = find("agy").unwrap().unwrap();
+        let settle = || {
+            settle_time_with(
+                &agy.paste,
+                "first\r\nsecond",
+                Some(0),
+                perf_wait_ms(&folder, "line-ms", &agy.cli),
+            )
+        };
+        assert_eq!(settle(), Duration::from_millis(90));
+        std::fs::write(folder.join("line-ms"), "7\n").unwrap();
+        assert_eq!(settle(), Duration::from_millis(14));
+        std::fs::write(folder.join("line-ms-agy"), "0\n").unwrap();
+        assert_eq!(settle(), Duration::ZERO);
+    }
 
     fn claude() -> String {
         FILES[0].1.to_string()

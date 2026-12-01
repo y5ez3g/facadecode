@@ -173,6 +173,13 @@ pub fn launch_with_startup(
     attempt: Option<&Attempt>,
     lease: Option<&File>,
 ) -> anyhow::Result<Candidate> {
+    crate::perf_count!(
+        match service {
+            Service::Keeper => "spawn.keeper",
+            Service::Daemon => "spawn.daemon",
+        },
+        1
+    );
     let framework = create_private_home()?;
     let log_path = framework.join("logs").join(service.log_name());
     let log = OpenOptions::new()

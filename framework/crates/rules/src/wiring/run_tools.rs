@@ -170,7 +170,7 @@ pub(super) fn agy_managed(server: &Server, credential: Option<&str>) -> Wiring {
 }
 
 /// The debug CLI reads the same stdio entry shape as an actual MCP client.
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "perf"))]
 pub(super) fn fake_run(server: &Server, entry: &Entry) -> Wiring {
     let config = mcp_config(super::servers::agy_entry(entry));
     Wiring {

@@ -8,6 +8,8 @@ description = "Facade Framework's shared conventions: both protocols, platform s
 
 [features]
 test-support = []
+# Measurement builds: performance records, see `perf`.
+perf = []
 
 [dependencies]
 anyhow.workspace = true

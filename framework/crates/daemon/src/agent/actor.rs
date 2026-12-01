@@ -237,6 +237,10 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         exit_sent: false,
         drain_deadline: None,
         run: FIRST_RUN,
+        #[cfg(feature = "perf")]
+        output_recorded: None,
+        #[cfg(feature = "perf")]
+        key_echo: (0, None),
         next_run: None,
         early_exit: None,
         pending_size: None,
@@ -314,6 +318,16 @@ impl DeliveryFrames {
     }
 }
 
+/// How far a measurement build followed the person's last key input.
+#[cfg(feature = "perf")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyEcho {
+    Queued,
+    Written,
+    Read,
+    Shown,
+}
+
 struct HeldInput {
     came: Instant,
     input: Input,
@@ -382,6 +396,12 @@ struct Actor {
     /// When to tell viewers the exit though the run's output has not all been read.
     drain_deadline: Option<Instant>,
     run: u64,
+    /// The last run whose first output a measurement build recorded.
+    #[cfg(feature = "perf")]
+    output_recorded: Option<u64>,
+    /// A measurement build's count of the person's key inputs, and the last one's echo stage.
+    #[cfg(feature = "perf")]
+    key_echo: (u64, Option<KeyEcho>),
     /// The pending run and requested size. Its exit may arrive before its terminal.
     next_run: Option<(u64, Size)>,
     early_exit: Option<(ProcessExit, bool, Option<AgentRef>)>,
@@ -811,6 +831,7 @@ impl Actor {
             || (self.state.native_wait().is_none() && self.input_gate.blocks_delivery());
         if handed_over && !needs_redraw {
             // The log is whole: the screen says now what the CLI shows of its status.
+            facade_base::perf_mark!("c4.status.armed", self.id, 2);
             self.screen_status_at = Some(Instant::now());
         } else {
             self.terminal.set_size(cols.saturating_sub(1).max(1), rows);
@@ -1149,6 +1170,12 @@ impl Actor {
         }
         match input {
             external @ (Input::Raw(_) | Input::Typed(_)) => {
+                #[cfg(feature = "perf")]
+                if matches!(external, Input::Raw(_)) {
+                    self.key_echo.0 += 1;
+                    self.key_echo.1 = Some(KeyEcho::Queued);
+                    facade_base::perf_mark!("c3.daemon.key", self.id, self.key_echo.0);
+                }
                 let came = Instant::now();
                 self.ordered_input |= external.is_sequence();
                 let startup_menu_keys = self.untouched_input
@@ -1374,7 +1401,11 @@ impl Actor {
                 }
             }
             TerminalEvent::ReadFailed(error) => self.terminal_read_failed(error),
-            TerminalEvent::Wrote => self.wrote_input(),
+            TerminalEvent::Wrote => {
+                #[cfg(feature = "perf")]
+                self.key_echo_reached(KeyEcho::Queued, KeyEcho::Written, "c3.terminal.written");
+                self.wrote_input();
+            }
             TerminalEvent::DeliveryIssued { offset, wrote } => {
                 let pending = self
                     .pending_delivery
@@ -1475,7 +1506,23 @@ impl Actor {
     }
 
     /// The CLI wrote: into the log and the screen, then to everyone who follows it.
+    /// Marks the person's last key input reaching `next` from `from`.
+    #[cfg(feature = "perf")]
+    fn key_echo_reached(&mut self, from: KeyEcho, next: KeyEcho, stage: &'static str) {
+        if self.key_echo.1 == Some(from) {
+            self.key_echo.1 = (next != KeyEcho::Shown).then_some(next);
+            facade_base::perf_mark!(stage, self.id, self.key_echo.0);
+        }
+    }
+
     fn take_output(&mut self) {
+        #[cfg(feature = "perf")]
+        self.key_echo_reached(KeyEcho::Written, KeyEcho::Read, "c3.echo.read");
+        #[cfg(feature = "perf")]
+        if self.output_recorded != Some(self.run) {
+            self.output_recorded = Some(self.run);
+            facade_base::perf_mark!("c4.cli.output", self.id, self.run);
+        }
         self.apply_output();
         self.follow_output();
     }
@@ -1518,6 +1565,10 @@ impl Actor {
         let (fed, drew_input) = self.feed_cli_output(&output);
         if !earlier && drew_input {
             self.input_drawn_at = Some(received);
+        }
+        #[cfg(feature = "perf")]
+        if !fed.viewer_output.is_empty() && self.viewers.is_watched() {
+            self.key_echo_reached(KeyEcho::Read, KeyEcho::Shown, "c3.view.sent");
         }
         self.viewers.show(&fed);
         self.take_parsed(fed);
@@ -1932,8 +1983,10 @@ impl Actor {
         self.queue_replies(fed.query_replies);
         self.state_changed |= !fed.status.is_empty();
         if self.state.reads_screen() || self.input_rule.is_some() {
-            self.screen_status_at
-                .get_or_insert_with(|| Instant::now() + SCREEN_STATUS_DELAY);
+            self.screen_status_at.get_or_insert_with(|| {
+                facade_base::perf_mark!("c4.status.armed", self.id);
+                Instant::now() + SCREEN_STATUS_DELAY
+            });
         }
     }
 
@@ -3428,9 +3481,12 @@ impl Actor {
             .synchronized_update_deadline()
             .is_some()
         {
+            // A frame is still open: the read waits again.
+            facade_base::perf_mark!("c4.status.armed", self.id, 1);
             self.screen_status_at = Some(Instant::now() + SCREEN_STATUS_DELAY);
             return;
         }
+        facade_base::perf_mark!("c4.status.read", self.id);
         let screen = self
             .screen
             .as_ref()
@@ -3515,6 +3571,13 @@ impl Actor {
             && info.said == said
             && info.tools_state == reading.tools
             && info.tools_reason == reading.tools_reason;
+        if info.state != reading.state && reading.state == ManagedAgentState::Idle {
+            if self.state.has_report_evidence() {
+                facade_base::perf_mark!("c4.idle.report", self.id, self.run);
+            } else {
+                facade_base::perf_mark!("c4.idle.screen", self.id, self.run);
+            }
+        }
         (info.state, info.state_detail, info.said) = (reading.state, reading.detail, said);
         (info.tools_state, info.tools_reason) = (reading.tools, reading.tools_reason);
         let trouble = Trouble::observe(info);

@@ -1154,6 +1154,7 @@ pub fn keep_redirected_output_private() -> io::Result<()> {
 
 /// Starts OpenSSH with pipes for its input and output and the caller's choice of standard error.
 pub fn spawn_ssh(mut command: Command) -> io::Result<(Child, ChildStdin, ChildStdout)> {
+    crate::perf_count!("spawn.ssh", 1);
     #[cfg(windows)]
     {
         let stdio = ssh_stdio()?;
@@ -1180,6 +1181,7 @@ pub fn spawn_ssh_async(
     async_process::ChildStdin,
     async_process::ChildStdout,
 )> {
+    crate::perf_count!("spawn.ssh", 1);
     command.stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
     {

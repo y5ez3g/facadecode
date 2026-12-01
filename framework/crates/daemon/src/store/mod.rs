@@ -274,10 +274,25 @@ impl Store {
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(unreadable)?;
-        #[cfg(windows)]
-        connection
-            .pragma_update(None, "cache_size", -128)
-            .map_err(unreadable)?;
+        // The store sets its connection's page-cache target (ARCH-3).
+        #[cfg(any(windows, feature = "perf"))]
+        {
+            let cache_kib = cfg!(windows).then_some(128);
+            #[cfg(feature = "perf")]
+            let cache_kib = {
+                let measured: Option<i32> = super::perf_number("FACADE_PERF_SQLITE_CACHE_KIB")?;
+                anyhow::ensure!(
+                    measured.is_none_or(|kib| kib > 0),
+                    "FACADE_PERF_SQLITE_CACHE_KIB must be positive"
+                );
+                measured.or(cache_kib)
+            };
+            if let Some(kib) = cache_kib {
+                connection
+                    .pragma_update(None, "cache_size", -kib)
+                    .map_err(unreadable)?;
+            }
+        }
         if !has_tables {
             initialize(&mut connection, held)
                 .map_err(|err| anyhow::anyhow!("could not initialize {}: {err}", path.display()))?;
@@ -320,7 +335,12 @@ impl Store {
         let mut connection = self.connection.lock().unwrap();
         let done = connection.transaction().and_then(|transaction| {
             let value = work(&transaction)?;
+            let committing = facade_base::perf_now!();
             transaction.commit()?;
+            facade_base::perf_count!(
+                "sqlite.commit",
+                facade_base::perf::now_ns().saturating_sub(committing)
+            );
             Ok(value)
         });
         done.map_err(|err| anyhow::anyhow!("could not {}: {err}", what()))
@@ -333,7 +353,18 @@ impl Store {
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> anyhow::Result<T> {
         let connection = self.connection.lock().unwrap();
-        work(&connection).map_err(|err| anyhow::anyhow!("could not {}: {err}", what()))
+        // A measurement build counts a statement that changed rows as a commit, timed with it.
+        #[cfg(feature = "perf")]
+        let (changes, began) = (connection.total_changes(), facade_base::perf::now_ns());
+        let result = work(&connection);
+        #[cfg(feature = "perf")]
+        if connection.total_changes() != changes {
+            facade_base::perf::count(
+                "sqlite.commit",
+                facade_base::perf::now_ns().saturating_sub(began),
+            );
+        }
+        result.map_err(|err| anyhow::anyhow!("could not {}: {err}", what()))
     }
 
     /// Releases SQLite's unused pager memory. Blocks.

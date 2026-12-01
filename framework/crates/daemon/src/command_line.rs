@@ -186,6 +186,7 @@ impl Configured {
             .stderr(Stdio::null())
             .kill_on_drop(true);
         let limit = Duration::from_secs(2);
+        facade_base::perf_count!("spawn.version", 1);
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(_) => return Ok(()),

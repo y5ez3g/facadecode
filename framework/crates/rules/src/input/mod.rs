@@ -28,8 +28,8 @@ use crate::{
 pub use paste::{
     could_be_paste_prefix, draft_backspace_count, is_full_draft, is_legacy_split_paste,
     is_own_draft, is_own_paste_tail, is_own_recovered_draft, is_paste_placeholder, is_same_draft,
-    settle_time, shows_original_text, shows_paste_end, shows_paste_placeholder, shows_whole,
-    with_paste_text,
+    settle_time, settle_time_with, shows_original_text, shows_paste_end, shows_paste_placeholder,
+    shows_whole, with_paste_text,
 };
 pub use probe::{ProbeVerdict, moved_input, restored, shape_of, space_taken, verdict_of};
 

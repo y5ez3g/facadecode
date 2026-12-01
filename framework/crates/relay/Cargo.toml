@@ -10,6 +10,10 @@ description = "facade-mcp, the relay that passes each MCP line between a CLI and
 name = "facade-mcp"
 path = "src/main.rs"
 
+[features]
+# Measurement builds: performance records, as `facade_base::perf` writes them.
+perf = []
+
 [dependencies]
 serde_json.workspace = true
 sha2.workspace = true

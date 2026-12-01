@@ -92,6 +92,7 @@ impl Cli {
         unsafe {
             command.pre_exec(own_terminal);
         }
+        facade_base::perf_count!("spawn.cli", 1);
         let child = command.spawn().map_err(|err| {
             ErrorBody::new(
                 Reason::Unavailable,

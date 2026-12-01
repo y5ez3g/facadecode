@@ -86,6 +86,24 @@ impl fmt::Display for ExitText<'_> {
     }
 }
 
+/// Measurement builds count allocations; see `facade_base::perf`.
+#[cfg(feature = "perf")]
+#[global_allocator]
+static ALLOCATOR: facade_base::perf::CountingAlloc = facade_base::perf::CountingAlloc;
+
+/// The process name of `command`'s performance records. None for the keeper and the daemon,
+/// which start their records once they have closed what they inherited.
+fn perf_process(command: &Command) -> Option<&'static str> {
+    Some(match command {
+        Command::Keeper | Command::Daemon { .. } => return None,
+        Command::Hook { .. } => "hook",
+        Command::Machine {
+            action: MachineAction::Serve(_),
+        } => "serve",
+        _ => "shell",
+    })
+}
+
 fn main() {
     facade_base::take_test_build();
     if std::env::var_os("FACADE_HOME").is_none_or(|home| home.is_empty()) {
@@ -114,6 +132,9 @@ fn main() {
         print_help(help::page("").expect("root help page"));
         std::process::exit(0)
     };
+    if let Some(process) = perf_process(&command) {
+        facade_base::perf::start(process);
+    }
     // A command whose output is closed early, as by `facade list | head`, ends without an error,
     // like other shell tools: by SIGPIPE where the system has it, else through `write_or_end`. The
     // services and SSH streams handle broken pipes themselves so the command can report the
@@ -150,6 +171,7 @@ fn main() {
         }
     });
     daemon_client::acknowledge_startup_failure();
+    facade_base::perf::finish();
     std::process::exit(code)
 }
 
@@ -612,9 +634,20 @@ fn run(command: Command) -> anyhow::Result<i32> {
             timeout,
             ..
         } => {
+            let started = facade_base::perf_now!();
             let until = Instant::now() + Duration::from_secs(u64::from(timeout));
             let mut client = daemon_client::connect_or_start_until(until)?;
-            commands::send(&mut client, to, text, wait_for, timeout, until).map(done)
+            let connected = facade_base::perf_now!();
+            commands::send(
+                &mut client,
+                to,
+                text,
+                wait_for,
+                timeout,
+                until,
+                [started, connected],
+            )
+            .map(done)
         }
         Command::Rename {
             target: Target { agent },
