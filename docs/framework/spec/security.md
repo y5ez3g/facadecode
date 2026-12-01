@@ -32,7 +32,8 @@ flowchart LR
 1. **SEC-1** Each start and resume reads YOLO from the `facade.json` of the machine that runs the agent. YOLO is on
    when the file is missing or empty. A file that cannot be read refuses the launch. The run keeps the value it read.
 2. **SEC-2** With YOLO on, every launch gets the rule's work options, whoever started it. With YOLO off, the CLI's
-   normal approvals and sandbox apply, and Oh My Pi gets its explicit ask mode.
+   normal approvals and sandbox apply, Oh My Pi gets its explicit ask mode, and Grok Build its default mode with only
+   Facade's tools allowed.
 3. **SEC-3** Startup trust options need YOLO on and an unattended launch: MCP `start_agent`, `facade start -d` or
    `facade resume -d`. A start forwarded to another machine uses that machine's setting, within SEC-9.
 4. **SEC-4** The daemon answers a CLI's folder trust question only for such a launch. It answers only while the
@@ -68,8 +69,8 @@ flowchart LR
     call, logged once without the token, and never joins as a Guest. Its handshake and tool list still answer.
 20. **SEC-20** After a daemon restart, a run's digest is restored only for the same process and run number.
 21. **SEC-21** The token reaches the relay in a file in the run's private folder, on the CLI's command line or in
-    its environment, as each CLI needs. Antigravity's plugin and Devin's shared project entry on Windows hold no
-    token. Their launcher reads it from the environment.
+    its environment, as each CLI needs. Antigravity's plugin and the project entry that Devin's and Grok Build's runs
+    share hold no token. Their launcher reads it from the environment.
 22. **SEC-22** The daemon never keeps `FACADE_RUN_TOKEN` from a relay's environment. A launch from inside a run drops
     the run's identity variables and wiring.
 23. **SEC-23** The shown launch command and the launch notes put `<redacted>` where the token would be.
@@ -110,6 +111,19 @@ flowchart LR
 40. **SEC-40** An agent reaches the machines that are connected now, those reachable through them and those with
     a remembered route. Only a direct connection installs Facade Framework.
 41. **SEC-41** The managed instructions tell the model its reach.
+42. **SEC-42** Devin and Grok Build read MCP servers only from their own files and the project's, so their runs in a
+    folder share one `facade` entry in the project's file: `.devin/mcp_config.local.json`, or `[mcp_servers.facade]`
+    in `.grok/config.toml`. The entry holds no token and no agent ID. It is added while runs use it and taken out
+    after the last one, and the person's own content stays. A `facade` server of the person's own there, or a file
+    Facade cannot change without losing what is in it, leaves the run without tools, and its launch notes say why.
+43. **SEC-43** The entry's launcher starts no relay without a run token of the right form. A `${…}` that the CLI
+    passed on unexpanded counts as none. A Devin or Grok Build session that the person starts in that folder
+    therefore gets no Facade tools.
+44. **SEC-44** Where `~/.claude.json` or a Cursor `mcp.json` names a `facade` server, a Grok Build run turns off
+    Grok Build's import of it, so that no second relay starts beside the run's.
+45. **SEC-45** A settings problem shows a string it received only for a setting with fixed choices: `yolo`, and a
+    CLI entry's `type`, `icon` and `enabled`. Any other string shows as "a string", because the problem can reach a
+    model through `start_agent` and the string can be a key.
 
 ### What YOLO adds, per CLI
 
@@ -123,7 +137,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 | Antigravity (`agy`) | `--mode accept-edits --dangerously-skip-permissions`; setting `enableTerminalSandbox: false` | setting `trustedWorkspaces: [<folder>]` | none | nothing | setting `permissions.allow` |
 | GitHub Copilot CLI (`copilot`) | `--allow-all` | none | "Do you trust the files in this folder?": `1. Yes` | nothing | `--allow-tool=facade` |
 | Devin (`devin`) | `--permission-mode dangerous` | `--respect-workspace-trust=false` | none | nothing | setting `permissions.allow: mcp__facade__*` |
-| Cursor Agent (`agent`) | `--force --sandbox disabled` | `--trust` | none | nothing | none written (open question 1) |
+| Grok Build (`grok`) | `--always-approve` | `--trust` | none | `--permission-mode default --allow MCPTool(facade__*)` | with YOLO off, `--allow MCPTool(facade__*)`; with YOLO on, `--always-approve` |
 | Kiro (`kiro-cli`) | `--trust-all-tools` | `--trust-workspace` | trust-all-tools warning: `Yes, I accept` | nothing | profile rule allowing `<server>/*` |
 | Muse Code (`muse`) | `--disable-approval --disable-sandbox` | `--trust-workspace` | none | nothing | `PermissionRequest` hook allows the run's Facade tools |
 | Oh My Pi (`omp`) | `--approval-mode yolo` | none | none | `--approval-mode always-ask` | setting `tools.approval` per Facade tool |
@@ -152,8 +166,9 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 | Muse Code | `-c mcpServers.facade=...` on the command line. There is none when Muse Code's own settings already name Facade's server: the run is then proved natively (SEC-25) |
 | OpenCode | `OPENCODE_CONFIG_CONTENT` in the CLI's environment |
 | Antigravity | `FACADE_RUN_TOKEN` in the CLI's environment. The `/bin/sh` or PowerShell launcher of the run's private plugin passes it on |
-| Devin | On Windows, `FACADE_RUN_TOKEN` and the project's shared `.devin/mcp_config.local.json` entry, whose launcher exits without a token. Elsewhere, a configuration in the run's private folder, unless a Facade entry Devin already has serves the run and proves it natively |
-| GitHub Copilot CLI, Cursor Agent, Kiro, Pi, Oh My Pi, Qoder | a file in the run's private folder |
+| Devin | `FACADE_RUN_TOKEN` in the CLI's environment. The project's shared `.devin/mcp_config.local.json` entry passes it to its launcher (SEC-42, SEC-43), unless a Facade entry Devin already has serves the run and proves it natively |
+| Grok Build | `FACADE_RUN_TOKEN` in the CLI's environment. The project's shared `[mcp_servers.facade]` table in `.grok/config.toml` passes it and `FACADE_HOME` to its launcher as `${…}` references (SEC-42, SEC-43) |
+| GitHub Copilot CLI, Kiro, Pi, Oh My Pi, Qoder | a file in the run's private folder |
 | any run with a token | the relay's own command line: `facade-mcp --run-credential <token>` |
 
 ### Machine commands and SSH authorization
@@ -196,18 +211,22 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
   authorized_keys go. Your key stays on devbox until you run `remove --bidirectional` or delete it there.
 - gpu once added your machine with a password, and you never saved a connection to gpu. You run
   `facade machine remove gpu`. gpu's key leaves your authorized_keys, and you see "No saved connection to gpu."
+- You run `grok` yourself in a folder where an agent runs Grok Build. Your session reads the same `facade` table in
+  `.grok/config.toml`, but your environment holds no run token, so its launcher starts no relay and your session
+  has no Facade tools.
 
 ### Why it works this way
 
 - **The OS user is the boundary.** Any process of the user can read the run folders and open the daemon socket as a
-  Shell. The run token tells runs apart, so a nested session or a stray relay never acts as the wrong agent. It does
+  Shell. The run token tells runs apart, so a nested session or a stray relay does not act as the wrong agent where
+  the token travels in the run's own files or arguments (open question 8 covers a token in the environment). It does
   not guard against code that runs as the same user.
 - **The relay checks the user before it speaks.** Its hello carries the CLI's whole environment, which may hold API
   keys. It goes only to the user's own daemon.
 - **Only digests are kept.** The store and launch notes never hold a token that would work.
-- **Shared entries carry no token.** Devin's Windows project entry serves every run in the folder, so each run's
-  token comes from its own environment, and a person's own session there gets no tools. Antigravity's plugin works
-  the same way, though each run now loads its own copy (open question 8).
+- **Shared entries carry no token.** The project entry of Devin and Grok Build serves every run in the folder, so
+  each run's token comes from its own environment, and a person's own session there gets no tools. Antigravity's
+  plugin works the same way, though each run loads its own copy (open question 8).
 - **Machines trust each other fully.** A saved connection is an SSH login to the account, which can already run any
   command there. A limit inside Facade Framework would not stop it, so the trust note says "even with YOLO off".
 - **One marked key per Facade home.** The marker names the machine ID, so removal and rollback touch only Facade's
@@ -242,7 +261,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 | SEC-3 | WHEN a launch is unattended (MCP `start_agent`, Shell `start -d` or `resume -d`) AND the executing home has YOLO on, THE rules MUST add `yolo.startup`; otherwise THE rules MUST NOT add it. | `framework/crates/rules/src/compose.rs` `LaunchPolicy::startup_folder`, `place_overrides`, `wire`; `framework/crates/daemon/src/service.rs` `Daemon::start_request` | `framework/tests/tests/yolo/launch.rs` `attended_shell_starts_leave_trust_and_updates_to_the_person`, `a_forwarded_mcp_start_keeps_agent_policy_and_uses_the_destination_yolo` | implemented |
 | SEC-4 | WHEN a run may answer trust (YOLO on and unattended) AND the rule's question, trusting answer and its selection are on a still screen, THE daemon MUST press the rule's keys once and log it; IF the run may not, THEN THE daemon MUST NOT answer. | `framework/crates/daemon/src/agent/readiness.rs` `Readiness::begin`, `TrustStart::advance`; `framework/crates/daemon/src/operations.rs` `Daemon::start_in` | `framework/crates/daemon/src/agent/tests.rs` `only_an_allowed_run_answers_and_only_the_trust_question_with_its_selection_on_yes`; `framework/tests/tests/yolo.rs` `an_agent_start_answers_claude_s_trust_question_once_when_the_target_home_permits_it` | implemented |
 | SEC-5 | IF a `clis` entry's `args` holds an option or `-c` key the rule reserves, THEN THE settings check MUST report "…, which Facade sets or decides itself; remove it". | `framework/crates/rules/src/args.rs` `ArgsGrammar::problems` | `framework/crates/rules/src/args.rs` `an_option_facade_sets_or_decides_is_refused_in_every_spelling_its_cli_takes` | implemented |
-| SEC-6 | WHEN the rules give a run Facade's tools, THE rules MUST write the CLI's allowance for those tools in either YOLO mode, where the wiring has one. | `framework/crates/rules/src/wiring/run_tools.rs` `claude_run`, `agy_managed`; `framework/crates/rules/src/wiring/servers.rs` `codex_entry`, `opencode_allow`; `framework/crates/rules/src/wiring/hook.rs` `approval_output` | `framework/crates/rules/src/compose/tools_tests.rs` `claude_gets_a_server_file_of_the_run_its_tools_allowed_and_no_project_facade_server`, `codex_gets_overrides_with_its_tools_approved_and_a_longer_wait_for_the_server` | implemented |
+| SEC-6 | WHEN the rules give a run Facade's tools, THE rules MUST write the CLI's allowance for those tools in either YOLO mode, where the wiring has one. | `framework/crates/rules/src/wiring/run_tools.rs` `claude_run`, `agy_managed`; `framework/crates/rules/src/wiring/servers.rs` `codex_entry`, `opencode_allow`; `framework/crates/rules/src/wiring/hook.rs` `approval_output`; `framework/rules/grok.json` `yolo.off_args` | `framework/crates/rules/src/compose/tools_tests.rs` `claude_gets_a_server_file_of_the_run_its_tools_allowed_and_no_project_facade_server`, `codex_gets_overrides_with_its_tools_approved_and_a_longer_wait_for_the_server` | implemented |
 | SEC-7 | WHEN a relay joins as a Guest, THE daemon MUST commit this machine's YOLO as the Guest's snapshot (false when the settings cannot be read) and MUST keep an existing snapshot for that Guest. | `framework/crates/daemon/src/guests/mod.rs` `guest_yolo`, `Guests::keep_member`; `framework/crates/daemon/src/store/guests.rs` `GuestTable::keep_snapshot` | `framework/tests/tests/yolo.rs` `a_guest_takes_yolo_from_the_settings_file_as_it_joins_for_its_reach`, `yolo_is_captured_at_each_launch_and_at_the_guests_first_tool_call` | implemented |
 | SEC-8 | WHEN a caller names an agent, THE daemon MUST resolve it within reach (person or YOLO on: all; YOLO off: same root agent and root machine), MUST refuse an ID outside reach with "<id> is out of reach: with YOLO off you reach only your creation tree; nothing was done", and MUST NOT match a name outside reach. | `framework/crates/daemon/src/records.rs` `Reach::from`, `Reach::reaches`, `Reach::refusal`, `lookup` | `framework/crates/daemon/src/records.rs` `yolo_off_reaches_the_creation_tree_and_yolo_on_and_the_person_reach_every_agent`, `a_reference_resolves_within_reach`; `framework/tests/tests/yolo.rs` `an_agent_whose_run_has_yolo_off_reaches_only_its_creation_tree` | implemented |
 | SEC-9 | WHEN an agent starts an agent, THE daemon MUST record the caller as creator and its root as the new root, and MUST give the child YOLO on only if both the executing home's setting and the caller's YOLO are on, adding a launch note when the caller kept it off; WHEN a person starts one, THE daemon MUST make it its own root and take the setting. | `framework/crates/daemon/src/operations.rs` `Daemon::start_in`; `framework/crates/daemon/src/runs/preparation/mod.rs` `Preparation::compose` | `framework/tests/tests/yolo.rs` `a_run_with_yolo_off_starts_its_children_with_yolo_off`, `a_child_joins_its_creator_s_tree_and_the_person_s_start_heads_its_own`; `framework/tests/tests/yolo/launch.rs` `a_forwarded_mcp_start_keeps_agent_policy_and_uses_the_destination_yolo` | implemented |
@@ -257,7 +276,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 | SEC-18 | WHEN a start or resume gives a run Facade's tools, THE daemon MUST make a new token of 256 bits from the OS random source, pass it to the relay only as `--run-credential`, and keep for verification only its SHA-256 digest, in memory and in the store. | `framework/crates/daemon/src/runs/preparation/mod.rs` `new_credential`, `Preparation::compose`; `framework/crates/daemon/src/runs/mod.rs` `credential_digest`; `framework/crates/daemon/src/store/mod.rs` `write_launch`, `Store::record_restart` | `framework/tests/tests/lines.rs` `facade_mcp_serves_a_line_with_words_this_build_does_not_know`; `framework/crates/rules/src/compose/tools_tests.rs` `the_test_cli_runs_the_server_itself` | implemented |
 | SEC-19 | WHEN a relay presents a token, THE daemon MUST act for the installed running run with that digest; WHILE that run is starting, THE daemon MUST wait up to 10 seconds, then refuse with "…still starting; try again"; IF the run ended, THEN THE daemon MUST refuse with "…no longer available"; IF no run has it, THEN THE daemon MUST answer `initialize` and the tool list as for a Guest, MUST refuse every tool call with "this relay's run credential matches no run…", MUST log that once for the relay without the token, and MUST NOT join the relay as a Guest. | `framework/crates/daemon/src/runs/keeper_link/registry.rs` `RunRegistry::verify_credential`, `RunRegistry::credential_state`; `framework/crates/daemon/src/relays.rs` `Daemon::relay_run`, `unknown_credential` | `framework/tests/tests/guests.rs` `a_relay_whose_run_credential_matches_no_run_is_refused_and_never_a_guest`; `framework/crates/daemon/src/runs/mod.rs` `verifying_a_relay_credential_uses_the_daemon_runtime` | implemented |
 | SEC-20 | WHEN a recovered daemon restores a run's digest, THE daemon MUST restore it only for the held agent whose PID, birth and run number match the stored record. | `framework/crates/daemon/src/runs/keeper_link/registry.rs` `RunRegistry::restore_credential`; `framework/crates/daemon/src/store/mod.rs` `Store::relay_run` | none | implemented |
-| SEC-21 | WHERE a server entry holds no run identity (Antigravity's plugin; Devin's project entry on Windows, shared by the folder's runs), THE rules MUST keep the token out of the entry and in `FACADE_RUN_TOKEN`, and THE launcher MUST unset it, pass it as `--run-credential` (Windows: only 64 lowercase hex digits) and, for Devin, exit without one. | `framework/crates/rules/src/wiring/plugin.rs` `plugin_files`; `framework/crates/rules/src/wiring/servers.rs` `windows_launcher`; `framework/crates/rules/src/wiring/devin.rs` `tools`; `framework/crates/rules/src/wiring/mod.rs` `wire_managed` | `framework/crates/rules/src/wiring/devin.rs` `devin_on_windows_shares_a_project_entry_without_the_run_s_identity`; `framework/tests/tests/mcp.rs` `an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_turn` | implemented |
+| SEC-21 | WHERE a server entry holds no run identity (Antigravity's plugin; the project entry of Devin and Grok Build, SEC-42), THE rules MUST keep the token out of the entry and in `FACADE_RUN_TOKEN`, and THE launcher MUST unset it and pass it as `--run-credential`; for a project entry it MUST start no relay without one (SEC-43). | `framework/crates/rules/src/wiring/plugin.rs` `plugin_files`; `framework/crates/rules/src/wiring/servers.rs` `launcher`, `windows_launcher`; `framework/crates/rules/src/wiring/devin.rs` `tools`; `framework/crates/rules/src/wiring/grok.rs` `tools`; `framework/crates/rules/src/wiring/mod.rs` `wire_managed` | `framework/crates/rules/src/wiring/devin.rs` `devin_runs_share_a_project_entry_without_the_run_s_identity`; `framework/crates/rules/src/wiring/grok.rs` `a_run_shares_the_project_entry_unless_the_person_has_a_facade_table`; `framework/tests/tests/mcp.rs` `an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_turn` | implemented |
 | SEC-22 | WHEN a relay says hello, THE daemon MUST drop `FACADE_RUN_TOKEN` (any case) from the environment it keeps; WHEN a launch inherits a run's environment, THE daemon MUST remove the run's identity variables and the rule's wiring. | `framework/crates/daemon/src/relays.rs` `Daemon::accept_relay`; `framework/crates/daemon/src/runs/preparation/environment.rs` `clean_inherited`, `keep`; `framework/crates/rules/src/wiring/run_tools.rs` `unwire` | `framework/crates/rules/src/compose/tools_tests.rs` `a_child_launch_does_not_carry_the_run_s_token`; `framework/crates/daemon/src/runs/preparation/environment.rs` `agent_environment_removes_session_state_and_preserves_user_settings` | implemented |
 | SEC-23 | THE daemon MUST replace the token with `<redacted>` in the shown and stored launch command and in the tools-not-given launch note, THE rules MUST describe added arguments in launch notes by option name or key, giving a value only from a fixed list of modes, and MUST omit the token from `CommandLine`'s debug form, and THE daemon MUST log a failed tools-presence check without details. | `framework/crates/daemon/src/runs/preparation/mod.rs` `shown_command`, `Preparation::compose`; `framework/crates/rules/src/compose.rs` `CommandLine` (`fmt`); `framework/crates/rules/src/args.rs` `ArgsGrammar::describe_added`; `framework/crates/daemon/src/mcp/verified.rs` `Verified::prepare_presence` | none | implemented |
 | SEC-24 | WHEN a run starts, THE daemon MUST create `<home>/framework/runs/<id>/<16 random hex>/` with folders 0700 and new files 0600 on Unix. | `framework/crates/daemon/src/runs/preparation/folder.rs` `RunFiles::new`, `RunFiles::create`; `framework/crates/base/src/platform/files.rs` `private_options`, `create_private_folder_all` | `framework/crates/daemon/src/runs/preparation/folder.rs` `a_run_s_folder_is_new_and_private_and_only_one_counts` | implemented |
@@ -278,6 +297,10 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 | SEC-39 | WHEN a forwarded call arrives, THE daemon MUST accept it only if the caller's machine is the authenticated peer or one the peer routes to, the route starts here, and its hops are UUIDv4 IDs with no repeat and no return to the origin; THE daemon MUST then serve it as that caller. | `framework/crates/daemon/src/network/mod.rs` `Network::receive` | none | implemented |
 | SEC-40 | THE daemon MUST treat as reachable the machines in its live table (direct sessions and advertised path vectors) and those with a remembered route, MUST open saved hops along a route on demand, and MUST install or upgrade only over a direct connection for `machine add`, a start or a resume onto that machine. | `framework/crates/daemon/src/network/routes.rs` `through`; `framework/crates/daemon/src/network/wake.rs` `RouteAttempt::passing_through`, `Network::remember_route`; `framework/crates/daemon/src/machine_service.rs` `Daemon::ensure_machine_route`, `Daemon::ensure_route_to_run` | `framework/tests/tests/machines.rs` `a_start_through_another_machine_installs_nothing_behind_it`, `ensure_route_reopens_the_intermediates_saved_hop`, `a_query_that_names_a_machine_installs_nothing` | implemented |
 | SEC-41 | WHEN a managed run starts, THE daemon MUST end its instructions with "YOLO is on: you can reach agents on all reachable machines." or "YOLO is off: you can reach only your start chain: its first agent and every agent started under it." | `framework/crates/base/src/texts/instructions.rs` `for_managed` | `framework/crates/base/src/texts/instructions.rs` `the_instructions_say_what_the_run_s_yolo_reaches` | implemented |
+| SEC-42 | WHERE a CLI reads MCP servers only from its own and the project's files (Devin, Grok Build), THE rules MUST give its runs in a folder one shared `facade` entry in the project's file (JSON `.devin/mcp_config.local.json`, or a TOML `[mcp_servers.facade]` table in `.grok/config.toml` that lists `FACADE_RUN_TOKEN` and `FACADE_HOME` as `${…}` references) holding no token or agent ID, THE daemon MUST add it while runs use it and take it out after the last, keeping the person's content, and IF the file names a `facade` server of the person's own or cannot be changed without losing its content, THEN THE rules MUST leave the file as it is and the run without tools, saying why in its launch notes. | `framework/crates/rules/src/wiring/project_entry.rs` `ProjectEntry::add`, `ProjectEntry::take_out`, `ProjectEntry::toml_block`, `shared_server`; `framework/crates/rules/src/wiring/devin.rs` `project_entry`; `framework/crates/rules/src/wiring/grok.rs` `project_entry`; `framework/crates/daemon/src/runs/preparation/entry.rs` `Entries::hold` | `framework/crates/rules/src/wiring/project_entry.rs` `an_entry_goes_in_and_out_of_the_file_in_each_format`, `a_toml_entry_lists_the_variables_its_launcher_reads`; `framework/crates/rules/src/wiring/grok.rs` `a_run_shares_the_project_entry_unless_the_person_has_a_facade_table`; `framework/crates/daemon/src/runs/preparation/entry.rs` `the_person_s_file_and_folder_stay_as_they_were`, `a_file_facade_cannot_read_or_a_server_of_the_person_s_keeps_the_entry_out` | implemented |
+| SEC-43 | WHEN the shared entry's launcher starts, THE launcher MUST start no relay unless the CLI's environment gives `FACADE_RUN_TOKEN` as 64 lowercase hex digits (none, or a `${…}` passed on unexpanded, counts as no token), so that a session the person starts in that folder gets no Facade tools. | `framework/crates/rules/src/wiring/servers.rs` `launcher`, `windows_launcher` | `framework/crates/rules/src/wiring/servers.rs` `a_required_launcher_starts_no_relay_without_the_run_s_credential` | implemented |
+| SEC-44 | WHEN a Grok Build run starts where `~/.claude.json` or a Cursor `mcp.json` (the person's or the project's) names a `facade` server, THE rules MUST set `GROK_CLAUDE_MCPS_ENABLED=0` or `GROK_CURSOR_MCPS_ENABLED=0` for the run, so that Grok Build starts no second relay beside the run's. | `framework/crates/rules/src/wiring/grok.rs` `imports_off` | `framework/crates/rules/src/wiring/grok.rs` `imports_that_name_facade_are_turned_off_for_the_run` | implemented |
+| SEC-45 | WHEN a settings problem says what it received, THE settings reader MUST show a string only for a setting with fixed choices (`yolo`; an entry's `type`, `icon` and `enabled`) and MUST show any other string as "a string". | `framework/crates/base/src/settings.rs` `Json::shown`, `Json::shown_choice`, `parse`; `framework/crates/rules/src/command_line/entries.rs` `Reader::fill`, `Reader::added_type` | `framework/crates/rules/src/command_line/entries.rs` `a_problem_never_shows_a_string_of_a_free_form_setting` | implemented |
 
 ### Invariants
 
@@ -298,7 +321,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
   `framework/crates/rules/src/command_line/yolo.rs` `YoloRule::check` checks it, and
   `framework/crates/rules/src/compose.rs` `rule_args` and `wire` apply it. Run `cargo test -p facade-rules`, then
   `framework/tests/tests/yolo.rs` and `framework/tests/tests/yolo/launch.rs`. Update the YOLO table here and
-  "Permissions and YOLO" in `docs/PRODUCT.md`.
+  "Permissions and YOLO" in `docs/product.md`.
 - **Reach:** `framework/crates/daemon/src/records.rs` `Reach`. It is enforced in
   `framework/crates/daemon/src/service.rs` `Daemon::local_target`, `framework/crates/daemon/src/network_operations.rs`
   `Daemon::local_agent_records`, `framework/crates/daemon/src/topics.rs` `Daemon::watch_agent_records`,
@@ -310,15 +333,16 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
   `framework/crates/daemon/src/relays.rs` and `framework/crates/daemon/src/mcp/verified.rs`. Run
   `framework/crates/rules/src/compose/tools_tests.rs`, `framework/tests/tests/mcp.rs` and
   `framework/tests/tests/guests.rs`.
-- **A new CLI:** where its MCP entry is shared by several runs, carry the token in `FACADE_RUN_TOKEN` through a launcher
-  (SEC-21). Where a person's own entry may serve the run, give its rule `mcp.native_relay_chain` and a session key
-  (SEC-25).
+- **A new CLI:** where it reads MCP servers only from its own and the project's files, give it the shared entry of
+  `framework/crates/rules/src/wiring/project_entry.rs` `ProjectEntry` (JSON or TOML) with `shared_server`, which
+  carries the token in `FACADE_RUN_TOKEN` through the launcher (SEC-21, SEC-42, SEC-43). Where a person's own entry
+  may serve the run, give its rule `mcp.native_relay_chain` and a session key (SEC-25).
 - **authorized_keys:** `framework/crates/base/src/platform/ssh/`, `framework/crates/facade/src/machine/` and
   `framework/crates/daemon/src/machine_service.rs` `Daemon::remove_machine`.
   Run the `authorization` module of `framework/tests/tests/machines.rs`, which is Unix only, and check Windows by
   hand (open question 11).
 - **Safety notes:** `framework/crates/facade/src/machine.rs` and `framework/crates/facade/src/machine/admin.rs`.
-  Update the tests that quote them (SEC-35) and "Machines" in `docs/PRODUCT.md`.
+  Update the tests that quote them (SEC-35) and "Machines" in `docs/product.md`.
 
 ### Pitfalls
 
@@ -338,16 +362,15 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 
 ### Inconsistencies and open questions
 
-1. **Cursor Agent and Pi get no Facade tool allowance.** `framework/crates/rules/src/wiring/cursor.rs` `tools` says
-   "The CLI still enforces its existing tool call permissions", and Pi's wiring writes no allowance either.
-   `docs/PRODUCT.md` says Facade's tool prompts are waived in both modes. With YOLO off, these CLIs may ask the person
-   before each Facade tool call, but the code cannot confirm it. Options: write an allowance, or document the
-   exception.
+1. **Pi gets no Facade tool allowance.** Pi's wiring in `framework/crates/rules/src/wiring/run_tools.rs`
+   `pi_run` writes none, while `docs/product.md` says Facade's tool prompts are waived in both modes. With YOLO off,
+   Pi may ask the person before each Facade tool call, but the code cannot confirm it. Options: write an allowance, or
+   document the exception.
 2. **The Shell acts as the person inside an agent's terminal.**
    `framework/crates/base/src/protocol/api_v1/daemon_client.rs` `DaemonClient::connect` always says hello as
    `terminal`, and `framework/crates/daemon/src/server/connection.rs` `Connection::hello` accepts any declared
    kind. YOLO off therefore binds only the MCP tools. A CLI that may run commands can bypass it. This is documented in
-   `docs/PRODUCT.md`. Options: keep it; or mark Shell calls made with `FACADE_AGENT` set.
+   `docs/product.md`. Options: keep it; or mark Shell calls made with `FACADE_AGENT` set.
 3. **A default remove leaves this machine's key on the other machine.**
    `framework/crates/daemon/src/machine_service.rs` `Daemon::remove_machine` revokes only local lines, and
    `framework/tests/tests/machines.rs` `authorization::failed_return_proof_rolls_back_just_the_return_and_leaves_the_forward_saved`
@@ -369,11 +392,13 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
     redacts the token in the tools-not-given launch note, but logs the same reason unredacted in "#<id>'s CLI was not
     given Facade's tools: …". No current reason is known to contain the token. Options: redact the log line too; keep
     it.
-8. **Antigravity's plugin is no longer shared.** Since `be5e8d7a2` every run loads its plugin from its private folder,
-    but `framework/crates/rules/src/wiring/servers.rs` `RUN_TOKEN` still calls it an entry "that the runs in a folder
-    share", and the token still travels in `FACADE_RUN_TOKEN`. The CLI's child processes inherit that variable,
-    as OpenCode's inherit `OPENCODE_CONFIG_CONTENT`. Options: keep the environment route; or write the token into
-    the run's own plugin files.
+8. **Tokens in the environment reach child processes.** Antigravity, Devin and Grok Build runs carry the token in
+   `FACADE_RUN_TOKEN` (`framework/crates/rules/src/wiring/servers.rs` `RUN_TOKEN`), and OpenCode runs carry it in
+   `OPENCODE_CONFIG_CONTENT`, so every process the CLI starts inherits it. A Devin or Grok Build session that an agent
+   starts itself in its folder reads the same project entry and passes the parent's token on, so it acts as the
+   parent run instead of joining as a Guest. This is read from the code, not tested. Options: keep the environment
+   route; remove the variable from what the CLI's own commands inherit, where the CLI allows it; check that a relay
+   with a token descends from its run's process.
 9. **The installed key allows a full login (known issue).**
    `framework/crates/base/src/platform/ssh/authorization.rs` `AuthorizationFile::authorize` appends
    `<key> # facade:<name>:<ID>` with no `restrict`, `command=` or `from=` option. Until a remove revokes it, the other
