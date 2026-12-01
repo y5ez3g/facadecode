@@ -2,16 +2,6 @@
   "version": 2,
   "cases": [
     {
-      "id": "extension/configuration-framework/adapter/agent",
-      "assertion": "Add a differently named Cursor entry with type agent. Verify it launches the independently configured fake executable with the Cursor adapter and does not inherit changes from the canonical built-in.",
-      "stage": "pr",
-      "existing_tests": [
-        "framework/tests/tests/configuration.rs:108",
-        "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
-      ]
-    },
-    {
       "id": "extension/configuration-framework/adapter/agy",
       "assertion": "Add a differently named Antigravity entry with type agy. Verify it launches the independently configured fake executable with the Antigravity adapter and does not inherit changes from the canonical built-in.",
       "stage": "pr",
@@ -64,6 +54,16 @@
     {
       "id": "extension/configuration-framework/adapter/devin",
       "assertion": "Add a differently named Devin entry with type devin. Verify it launches the independently configured fake executable with the Devin adapter and does not inherit changes from the canonical built-in.",
+      "stage": "pr",
+      "existing_tests": [
+        "framework/tests/tests/configuration.rs:108",
+        "framework/tests/tests/configuration.rs:166",
+        "extension/src/test/integration/journey.it.ts:171"
+      ]
+    },
+    {
+      "id": "extension/configuration-framework/adapter/grok",
+      "assertion": "Add a differently named Grok Build entry with type grok. Verify it launches the independently configured fake executable with the Grok Build adapter and does not inherit changes from the canonical built-in.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
@@ -132,16 +132,6 @@
       ]
     },
     {
-      "id": "extension/configuration-framework/built-in/agent",
-      "assertion": "With no added entry, discover the built-in Cursor under its canonical ID agent. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
-      "stage": "pr",
-      "existing_tests": [
-        "framework/tests/tests/configuration.rs:108",
-        "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
-      ]
-    },
-    {
       "id": "extension/configuration-framework/built-in/agy",
       "assertion": "With no added entry, discover the built-in Antigravity under its canonical ID agy. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
@@ -192,6 +182,16 @@
     {
       "id": "extension/configuration-framework/built-in/devin",
       "assertion": "With no added entry, discover the built-in Devin under its canonical ID devin. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
+      "stage": "pr",
+      "existing_tests": [
+        "framework/tests/tests/configuration.rs:108",
+        "framework/tests/tests/configuration.rs:166",
+        "extension/src/test/integration/journey.it.ts:171"
+      ]
+    },
+    {
+      "id": "extension/configuration-framework/built-in/grok",
+      "assertion": "With no added entry, discover the built-in Grok Build under its canonical ID grok. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
