@@ -710,22 +710,15 @@ impl Daemon {
             }
             (agent, _) => agent,
         };
-        let (candidate, session_env) = if let Some((cli, id)) = &session_selector {
+        let (candidate, session_env, from_login_shell) = if let Some((cli, id)) = &session_selector
+        {
             let folder = args.target.folder.clone().or_else(|| {
                 (!forwarded)
                     .then(|| facade_base::system::env_var(&args.env, "PWD").map(str::to_owned))
                     .flatten()
             });
-            let (env, folder) = self
-                .launch_context(
-                    folder,
-                    if forwarded {
-                        BTreeMap::new()
-                    } else {
-                        args.env.clone()
-                    },
-                )
-                .await?;
+            let (given, from_login_shell) = resume_environment(forwarded, &args.env);
+            let (env, folder) = self.launch_context(folder, given).await?;
             let path = Path::new(&folder);
             if !path.is_absolute() || !path.is_dir() {
                 return Err(ErrorBody::invalid_argument(format!(
@@ -751,9 +744,13 @@ impl Daemon {
                 }
                 return Err(error);
             }
-            (matches.first().map(|(_, item)| item.clone()), env)
+            (
+                matches.first().map(|(_, item)| item.clone()),
+                env,
+                from_login_shell,
+            )
         } else {
-            (None, BTreeMap::new())
+            (None, BTreeMap::new(), false)
         };
         let agent = match (agent, candidate) {
             (Ok(agent), Some(session)) => {
@@ -787,7 +784,7 @@ impl Daemon {
                             name: None,
                             prompt: None,
                             env: session_env,
-                            from_login_shell: false,
+                            from_login_shell,
                             cols: args.cols,
                             rows: args.rows,
                             colors: args
@@ -1107,6 +1104,22 @@ impl Daemon {
     }
 }
 
+/// The environment a saved session resumes with, for `launch_context`, and whether that takes this
+/// machine's login environment instead: a resume from another machine brings none of its own, so
+/// a program missing from the login shell's PATH gets the same advice as a start there.
+fn resume_environment(
+    forwarded: bool,
+    env: &BTreeMap<String, String>,
+) -> (BTreeMap<String, String>, bool) {
+    let given = if forwarded {
+        BTreeMap::new()
+    } else {
+        env.clone()
+    };
+    let from_login_shell = given.is_empty();
+    (given, from_login_shell)
+}
+
 fn session_selector<'a>(
     input: &'a str,
     agent: &Result<AgentRef, ErrorBody>,
@@ -1177,5 +1190,23 @@ fn session_match(candidate: &ResumeCandidate) -> SessionMatch {
         id: candidate.session.clone(),
         cli: candidate.cli.clone(),
         title: candidate.title.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A resume from another machine, or one that brings no environment, takes this machine's
+    /// login environment and says so, as a start does; one with its own environment keeps it.
+    #[test]
+    fn a_resume_without_an_environment_of_its_own_reads_the_login_shell() {
+        let env = BTreeMap::from([("PATH".to_string(), "/opt/bin".to_string())]);
+        assert_eq!(resume_environment(true, &env), (BTreeMap::new(), true));
+        assert_eq!(
+            resume_environment(false, &BTreeMap::new()),
+            (BTreeMap::new(), true)
+        );
+        assert_eq!(resume_environment(false, &env), (env.clone(), false));
     }
 }
