@@ -5040,7 +5040,7 @@ fn shell_receives_a_linked_reply_from_a_managed_agent_across_machines() {
     let output = shell.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(output.stderr.is_empty(), "{}", stderr(&output));
-    assert_eq!(output.stdout, reply.as_bytes());
+    assert_eq!(output.stdout, format!("{reply}\n").as_bytes());
     assert!(origin.submitted_messages().is_empty());
 }
 
@@ -5112,7 +5112,13 @@ fn shell_command_reply_addresses_work_between_old_and_new_daemons() {
         }
         let output = shell.wait_with_output().unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
-        assert_eq!(stdout(&output), "Mixed-build reply.");
+        // An earlier Shell writes the reply without a final line break.
+        let line_break = if caller == current.as_path() {
+            "\n"
+        } else {
+            ""
+        };
+        assert_eq!(stdout(&output), format!("Mixed-build reply.{line_break}"));
         assert_eq!(origin.hello_result().unwrap()["build"], origin_build);
         assert_eq!(peer.hello_result().unwrap()["build"], peer_build);
         println!("v1 {origin_build} over {peer_build} via {prefix}1@peer");
@@ -5659,7 +5665,7 @@ fn a_one_way_send_waiting_for_a_late_reply_keeps_its_session() {
     }
     let output = shell.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert_eq!(output.stdout, b"Tests passed");
+    assert_eq!(output.stdout, b"Tests passed\n");
 
     let [ended] = ended_after(replied, secs(60), &[&|| serves_a_session(&machines.a)])[..] else {
         unreachable!()

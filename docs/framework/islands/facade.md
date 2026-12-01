@@ -49,7 +49,8 @@ idle. Shell prints confirmed stops before reporting failed items and machines. A
 
 `send` confirms that Facade Framework saved the message in the recipient's inbox. With `-w` or `--wait-delivery`, it
 confirms delivery to the managed terminal or a Guest's inbox read. With `-r` or `--wait-reply`, it writes
-the first linked reply from the original recipient, preserving the reply's text and line endings.
+the first linked reply from the original recipient, preserving the reply's text and line endings. A reply
+without a final line break gets one, as does `screen`'s text, so the shell's prompt starts on its own line.
 `-t` or `--timeout` sets the total wait from 1 to 300 seconds, with a default of 30. The budget starts
 after argument validation and applies to connection startup, target resolution, delivery, reply, and receipt
 as applicable to the selected wait.

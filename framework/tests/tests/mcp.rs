@@ -825,7 +825,8 @@ fn a_long_screen_is_complete_and_inline() {
     assert_eq!(wire["text"], tail, "{wire}");
     assert_eq!(
         home.run_facade_ok(&["screen", &target.address, "--lines", "4"]),
-        facade_base::model::terminal::plain(tail)
+        format!("{}\n", facade_base::model::terminal::plain(tail)),
+        "the screen ends with a line break, so the shell's prompt starts on a line of its own"
     );
 
     let mut guest = McpTestClient::spawn(&home, home.command(&test_binaries().mcp));
@@ -875,7 +876,10 @@ fn a_long_screen_is_complete_and_inline() {
     let shell = home.run_facade_ok(&["screen", "long", "--lines", "200"]);
     assert_eq!(
         shell,
-        facade_base::model::terminal::plain(screen["text"].as_str().unwrap())
+        format!(
+            "{}\n",
+            facade_base::model::terminal::plain(screen["text"].as_str().unwrap())
+        )
     );
 
     let address = after["data"]["address"].as_str().expect("an agent address");

@@ -163,8 +163,8 @@ sleeping machines it skipped, suggesting `<AGENT>@<MACHINE>` or `facade resume`,
   second for one that does not say it has finished. The CLI chooses its own theme for a color without an answer.
 - An agent started by a managed agent through MCP `start_agent` inherits the caller's terminal colors, including
   across machines and through every generation. An agent started by a Guest uses the CLI's default theme.
-- `facade screen [-n <lines>] <agent>` reads the last lines of the screen and scrollback as text. It also reads the
-  last screen of an ended agent.
+- `facade screen [-n <lines>] <agent>` reads the last lines of the screen and scrollback as text, ending with a line
+  break. It also reads the last screen of an ended agent.
 - `facade type <agent> "hello" -k Enter "again" -k Enter` pastes text and presses keys in the given order.
   Quote each text argument that contains spaces. Facade Framework queues the sequence as one input operation.
   `facade type --help` lists the key names.
@@ -176,7 +176,8 @@ sleeping machines it skipped, suggesting `<AGENT>@<MACHINE>` or `facade resume`,
 ## Messages and tools
 
 `facade send <RECIPIENT> <TEXT>` sends as the command line and prints a receipt when Facade Framework saves the message in the
-recipient's inbox. Add `-w` to wait for delivery or `-r` to print the first linked reply from the recipient. `-t` sets
+recipient's inbox. Add `-w` to wait for delivery or `-r` to print the first linked reply from the recipient, ending
+with a line break. `-t` sets
 the total command budget from 1 to 300 seconds, with a default of 30. Each invocation takes a recipient and text.
 When a reply wait expires, the command reports the outcome and exits with status 1.
 

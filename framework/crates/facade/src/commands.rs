@@ -388,9 +388,18 @@ pub(crate) fn screen(client: &mut DaemonClient, agent: String, lines: u16) -> an
         let agent = errors::agent_label(screen.name.as_deref(), &screen.address);
         eprintln!("{agent} has no terminal output yet.");
     } else {
-        print_or_end!("{text}");
+        print_or_end!("{}", ending_line(&text));
     }
     Ok(())
+}
+
+/// `text` ending with a line break, so that the shell's prompt starts on a line of its own.
+fn ending_line(text: &str) -> Cow<'_, str> {
+    if text.ends_with('\n') {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(format!("{text}\n"))
+    }
 }
 
 pub(crate) fn type_input(
@@ -555,7 +564,7 @@ pub(crate) fn send(
         }
         SendWait::Result => {
             if let Some(reply) = result.reply.as_ref() {
-                print_or_end!("{}", reply.text);
+                print_or_end!("{}", ending_line(&reply.text));
             } else {
                 errors::delivery_receipt(&result, &to, timeout)?;
                 anyhow::bail!("the daemon returned delivery without a reply");
