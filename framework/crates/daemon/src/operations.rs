@@ -163,6 +163,8 @@ pub(crate) struct StopResult {
 
 pub(crate) struct RestartRequest {
     pub(crate) env: BTreeMap<String, String>,
+    /// `env` came from this machine's login shell rather than from a terminal.
+    pub(crate) from_login_shell: bool,
     pub(crate) unattended: bool,
     pub(crate) cols: u16,
     pub(crate) rows: u16,
@@ -1277,8 +1279,15 @@ impl Daemon {
         let options = details.options.ok_or_else(|| {
             ErrorBody::internal(format!("the saved launch options for {id} are unavailable"))
         })?;
-        let resumed =
-            command_line::resume_entry(&settings, rule, &info.cli, &info.cwd, &args.env, options)?;
+        let resumed = command_line::resume_entry(
+            &settings,
+            rule,
+            &info.cli,
+            &info.cwd,
+            &args.env,
+            args.from_login_shell,
+            options,
+        )?;
         if rule.session.resume_requires_saved_session
             && crate::blocking_in_place(|| {
                 self.saved_session(rule, &info, &resumed.env, &resumed.words)

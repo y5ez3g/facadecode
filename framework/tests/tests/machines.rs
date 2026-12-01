@@ -1487,6 +1487,99 @@ fn a_start_upgrades_an_older_machine_it_is_already_connected_to() {
     assert!(devbox.agent_from_watch("fresh").is_some());
 }
 
+/// A resume from another machine starts with that machine's login environment, as a start there
+/// does. Where the CLI is not on that PATH, a saved session and an ended agent both say so, with
+/// the file the login shell reads, rather than that no session matches.
+#[cfg(unix)]
+#[test]
+fn a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_path() {
+    const SESSION: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
+    let local = TestHome::new("resume-path-local");
+    let remote = TestHome::new("resume-path-devbox");
+    install_machine_ssh(
+        &[("laptop", &local), ("devbox", &remote)],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    let remote_id = name_machine(&remote, "devbox");
+    let ada_session = "77bc3b1c-ba9c-41c3-9043-1a5c63e71b77";
+    let ada = remote.start_fake_with("Ada", &[("FAKECLI_SESSION", ada_session)]);
+    assert!(wait_until(LOADED_TIMEOUT, || remote
+        .inspect_agent(&ada.address)["agent"]["session"]
+        == ada_session));
+    remote.run_facade_ok(&["stop", &ada.address]);
+    add_saved(&local, "devbox", &remote);
+    // devbox keeps a Claude conversation in its project; its Claude and test CLI entries name
+    // a program its login shell's PATH lacks.
+    std::fs::write(
+        remote.path.join("facade.json"),
+        json!({ "clis": {
+            "claude": { "type": "claude", "program": "no-such-cli" },
+            "fake": { "program": "no-such-cli" },
+        } })
+        .to_string(),
+    )
+    .unwrap();
+    let project = remote.project.to_str().unwrap();
+    let project_name: String = project
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+        .collect();
+    let history = remote
+        .user_home()
+        .join(".claude/projects")
+        .join(project_name);
+    std::fs::create_dir_all(&history).unwrap();
+    std::fs::write(
+        history.join(format!("{SESSION}.jsonl")),
+        format!(
+            "{}\n",
+            json!({
+                "type": "user", "sessionId": SESSION, "cwd": project,
+                "message": { "role": "user", "content": "resume this saved conversation" }
+            })
+        ),
+    )
+    .unwrap();
+    let login_advice = |message: &str| {
+        message.contains("was not found on the login shell's PATH in ")
+            && message.contains("Facade reads PATH from ")
+            && message.contains(" as a login shell without a terminal")
+    };
+
+    let saved = connect(&local).call(
+        "agent.resume",
+        json!({
+            "target": {
+                "kind": "session", "machine_id": remote_id, "cli": "claude",
+                "session": SESSION, "folder": project,
+            },
+            "size": { "cols": 80, "rows": 24 },
+        }),
+    );
+    assert_eq!(saved["error"]["data"]["reason"], "not_found", "{saved}");
+    assert!(
+        login_advice(saved["error"]["message"].as_str().unwrap_or_default()),
+        "{saved}"
+    );
+    assert_eq!(
+        saved["error"]["data"]["details"]["program_not_on_path"]["program"], "no-such-cli",
+        "{saved}"
+    );
+
+    let agent = local.run_facade(&["resume", "-d", &ada.address]);
+    let said = stderr(&agent);
+    assert_eq!(agent.status.code(), Some(1), "{said}");
+    assert!(
+        said.starts_with(&format!(
+            "error: Could not resume Ada ({}). no-such-cli was not found on PATH. Facade reads \
+             PATH from ",
+            ada.address
+        )) && said.contains(" as a login shell without a terminal"),
+        "{said}"
+    );
+}
+
 #[test]
 fn a_foreground_connection_keeps_both_daemons_awake_until_it_closes() {
     let local = TestHome::new("foreground-laptop");

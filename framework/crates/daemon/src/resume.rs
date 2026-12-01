@@ -398,7 +398,7 @@ impl Daemon {
             && include_sessions
         {
             let (environment, _) = self.resume_login(&login).await?;
-            let sessions = self.saved_candidates(folder, environment.clone(), None)?;
+            let sessions = self.saved_candidates(folder, environment.clone(), None, true)?;
             let mut listed = BTreeSet::new();
             for candidate @ (rule, item) in &sessions {
                 let key = (rule.clone(), item.session.clone());
@@ -725,7 +725,8 @@ impl Daemon {
                     "{folder} is not an available folder"
                 )));
             }
-            let candidates = self.saved_candidates(path, env.clone(), *cli)?;
+            // A session whose CLI cannot start here is still found, so the start says why.
+            let candidates = self.saved_candidates(path, env.clone(), *cli, false)?;
             let matches: Vec<_> = matching_sessions(&candidates, id, exact_session.is_none())
                 .filter(|(rule, item)| {
                     !held.iter().any(|(held_rule, session, _)| {
@@ -832,17 +833,14 @@ impl Daemon {
         }
 
         let handle = self.local_target(caller, &agent, OperationTarget::Resume)?;
-        let (env, _) = self
-            .launch_context(
-                Some(handle.info().cwd),
-                if forwarded { BTreeMap::new() } else { args.env },
-            )
-            .await?;
+        let (given, from_login_shell) = resume_environment(forwarded, &args.env);
+        let (env, _) = self.launch_context(Some(handle.info().cwd), given).await?;
         let resumed = self
             .resume(
                 &handle,
                 RestartRequest {
                     env,
+                    from_login_shell,
                     unattended: args.unattended,
                     cols: args.cols,
                     rows: args.rows,
@@ -1052,11 +1050,14 @@ impl Daemon {
             .collect()
     }
 
+    /// The saved sessions in `folder` of the configured CLIs, or of `cli` alone. With
+    /// `runnable_only`, as for a listing, only those whose program starts there with `env`.
     fn saved_candidates(
         &self,
         folder: &Path,
         env: BTreeMap<String, String>,
         cli: Option<&str>,
+        runnable_only: bool,
     ) -> Result<Vec<(String, ResumeCandidate)>, ErrorBody> {
         let settings = command_line::read_settings()?;
         let entries = entries::read(&settings);
@@ -1072,7 +1073,7 @@ impl Daemon {
                 let effective = entry.environment(&env);
                 if !entry.enabled
                     || !entry.problems_with(&env).is_empty()
-                    || entry.resolve_program(folder, &effective).is_err()
+                    || (runnable_only && entry.resolve_program(folder, &effective).is_err())
                 {
                     continue;
                 }

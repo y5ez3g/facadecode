@@ -237,13 +237,16 @@ pub(crate) struct Resumed {
 
 /// The entry an agent of `rule`, that ran entry `cli`, resumes with in `cwd` and environment
 /// `env`: refused where the entry is gone, its settings stop it, its program cannot run there,
-/// or it runs another CLI now. A resume takes no model or effort of its own.
+/// or it runs another CLI now. Where `from_login_shell`, `env` came from the login shell, and a
+/// program missing from its PATH says which file that shell reads, as for a start. A resume takes
+/// no model or effort of its own.
 pub(crate) fn resume_entry(
     settings: &Settings,
     rule: &'static Rule,
     cli: &str,
     cwd: &str,
     env: &BTreeMap<String, String>,
+    from_login_shell: bool,
     saved: LaunchOptions,
 ) -> Result<Resumed, ErrorBody> {
     let all = entries::read(settings);
@@ -258,8 +261,12 @@ pub(crate) fn resume_entry(
         return Err(ErrorBody::new(Reason::Unavailable, message));
     };
     entries::select(&all, cli, Path::new(cwd), env)?;
+    let hint = from_login_shell.then(|| login_shell_hint(env)).flatten();
     let env = entry.environment(env);
-    let program = blocking_in_place(|| entry.resolve_program(Path::new(cwd), &env))?;
+    let program = blocking_in_place(|| match &hint {
+        Some(hint) => entry.resolve_program_from_login_shell(Path::new(cwd), &env, hint),
+        None => entry.resolve_program(Path::new(cwd), &env),
+    })?;
     let runs_now = entry.kind.and_then(|kind| kind.rule());
     if runs_now.is_none_or(|now| now.cli != rule.cli) {
         let now = runs_now.map_or("a program", |now| now.display_name.as_str());

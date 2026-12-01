@@ -584,6 +584,17 @@ fn agent_failure(
     };
     let reason = body.data.reason.as_str();
     let diagnostic = service_words(&body.message);
+    // A resume whose CLI is not on the PATH says so, and where to add it, as a start does.
+    if matches!(command, AgentCommand::Resume)
+        && let Some(missing) = detail::<ProgramNotOnPath>(body, "program_not_on_path")
+    {
+        let target = agents.first().map_or_else(|| quoted(input), label);
+        return Problem::Operation(format!(
+            "Could not resume {target}. {}",
+            not_on_path(missing)
+        ))
+        .into();
+    }
     let sessions = detail::<Vec<SessionMatch>>(body, "sessions").unwrap_or_default();
     if reason == "ambiguous_reference" && !sessions.is_empty() && agents.is_empty() {
         let rows: Vec<_> = sessions
