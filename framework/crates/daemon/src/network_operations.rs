@@ -992,4 +992,38 @@ mod tests {
         let error = name_unsearched(refused, "Later", &one);
         assert_eq!(error.message, "that agent is outside your creation tree");
     }
+
+    /// A name alone that misses because a machine runs a newer build reaches the client with that
+    /// machine in `machines`, so the command line says why, as `facade list` does.
+    #[test]
+    fn a_name_not_found_keeps_the_unsearched_machines_on_the_wire() {
+        let newer = MachineQueryResult {
+            machine_id: "eu-id".into(),
+            short_id: "eu".into(),
+            name: "ssh-eu".into(),
+            selector: "ssh-eu".into(),
+            build: None,
+            state: MachineState::Unreachable,
+            status: MachineQueryStatus::Unavailable,
+            last_seen: None,
+            ssh_error: None,
+            error: Some(
+                "Facade Framework on sshlab@eu is newer than local build 0.0.2. Upgrade local \
+                 Facade Framework and retry."
+                    .into(),
+            ),
+        };
+        let not_found = ErrorBody::new(Reason::NotFound, "no agent \"mix-eu\" was found");
+        let wire = api::project_error(name_unsearched(not_found, "mix-eu", &[newer]));
+        assert_eq!(wire.data.reason, "not_found");
+        let machines = &wire.data.details.as_ref().expect("details")["machines"];
+        assert_eq!(machines[0]["name"], "ssh-eu");
+        assert_eq!(machines[0]["state"], "unreachable");
+        assert!(
+            machines[0]["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("is newer than local build")),
+            "{machines}"
+        );
+    }
 }

@@ -58,7 +58,8 @@ pub(crate) fn project_error(error: ErrorBody) -> api_v1::ErrorBody {
     let reason = reason.as_str().unwrap_or("internal");
     let allowed: &[&str] = match reason {
         "invalid_argument" => &["available_clis"],
-        "not_found" => &["record_removal", "agents"],
+        // A lookup by name or number alone names the machines it could not search.
+        "not_found" => &["record_removal", "agents", "machines"],
         "session_not_found" => &["sessions"],
         "ambiguous_reference" => &["candidates", "agents", "machines", "sessions"],
         "ended" | "unsupported" => &["agents"],

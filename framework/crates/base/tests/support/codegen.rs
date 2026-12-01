@@ -577,7 +577,8 @@ const DAEMON_REASONS: &[(&str, &str)] = &[
     ),
     (
         "not_found",
-        "No matching record. Details may include agents and record_removal (expired or removed).",
+        "No matching record. Details may include agents, record_removal (expired or removed) and, for a \
+         name or number alone, the machines it could not search.",
     ),
     (
         "session_not_found",

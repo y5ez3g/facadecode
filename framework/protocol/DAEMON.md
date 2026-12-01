@@ -565,7 +565,7 @@ Operations available to `call`. Set `op` to the name and `args` to its arguments
 | Reason | When |
 |---|---|
 | `invalid_argument` | A malformed request or invalid parameters. Details may include available_clis. |
-| `not_found` | No matching record. Details may include agents and record_removal (expired or removed). |
+| `not_found` | No matching record. Details may include agents, record_removal (expired or removed) and, for a name or number alone, the machines it could not search. |
 | `session_not_found` | No matching saved session. Details may include sessions. |
 | `ambiguous_reference` | Several objects match. Details may include candidates, agents, machines or sessions. |
 | `ended` | The agent ended. Details may include agents. |

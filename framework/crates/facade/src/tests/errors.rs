@@ -176,6 +176,25 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
         "error: No active agent or guest matches \"us-pi\".\nssh-us could not be searched: \
          Could not reach laptop: it is not connected."
     );
+    // A machine running a newer build is named with why, and to upgrade this one, as in list.
+    for command in [AgentCommand::Send, AgentCommand::Attach] {
+        let newer = refusal(
+            "not_found",
+            "no agent \"mix-eu\" was found. ssh-eu could not be searched",
+            json!({ "machines": [{
+                "machine_id": "eu-id", "short_id": "eu", "name": "ssh-eu", "selector": "ssh-eu",
+                "state": "unreachable", "status": "unavailable",
+                "error": "Facade Framework on sshlab@eu is newer than local build 0.0.2. Upgrade \
+                          local Facade Framework and retry.",
+            }] }),
+        );
+        assert_eq!(
+            words(&agent_failed(command, "mix-eu", newer.into())),
+            "error: No active agent or guest matches \"mix-eu\".\nssh-eu could not be searched: \
+             Facade Framework on sshlab@eu is newer than local build 0.0.2. Upgrade local Facade \
+             Framework and retry."
+        );
+    }
     let missing = agent_failed(
         AgentCommand::Stop,
         "nobody",
