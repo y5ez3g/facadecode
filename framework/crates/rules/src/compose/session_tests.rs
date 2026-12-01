@@ -348,7 +348,7 @@ fn person_yolo_adds_each_cli_s_work_arguments_and_settings() {
 }
 
 #[test]
-fn cursor_and_qoder_resumes_use_their_run_update_settings() {
+fn grok_and_qoder_resumes_use_their_run_update_settings() {
     let session = "019a2b3c-4d5e-4f60-8172-839405a6b7c8";
     let qoder_options = words(&[
         "--settings",
@@ -361,8 +361,8 @@ fn cursor_and_qoder_resumes_use_their_run_update_settings() {
                 yolo,
                 ..PERSON
             };
-            let cursor = resume_managed_launch_command(
-                rule("agent"),
+            let grok = resume_managed_launch_command(
+                rule("grok"),
                 session,
                 &[],
                 Some(&report()),
@@ -372,17 +372,18 @@ fn cursor_and_qoder_resumes_use_their_run_update_settings() {
             )
             .unwrap();
             assert!(
-                cursor
-                    .command
+                grok.command
                     .windows(2)
                     .any(|pair| pair == ["--resume", session])
             );
+            assert!(grok.command.iter().any(|arg| arg == "--no-auto-update"));
+            assert!(!grok.command.iter().any(|arg| arg == "-s"));
+            assert_eq!(grok.new_session, None);
             assert_eq!(
-                cursor
-                    .command
-                    .iter()
-                    .any(|arg| arg == "--disable-auto-update"),
-                unattended
+                grok.launch_env
+                    .get("GROK_PROMPT_SUGGESTIONS")
+                    .map(String::as_str),
+                Some("0")
             );
             let qoder = resume_managed_launch_command(
                 rule("qoder"),
@@ -1088,4 +1089,86 @@ fn a_hook_command_s_text_stays_one_word_and_one_toml_string() {
         "1.0",
         "a float stays a float"
     );
+}
+
+/// Facade picks a new Grok Build session's ID and gives it with `-s`, so the run's session is
+/// known from its launch; a start without a session report picks none.
+#[test]
+fn a_grok_start_picks_its_session_id() {
+    let start = |session: Option<&SessionReport<'_>>| {
+        start_managed_launch_command(
+            rule("grok"),
+            &words(&["fix it"]),
+            session,
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        )
+    };
+    let report = report();
+    let first = start(Some(&report));
+    let id = first.new_session.clone().unwrap();
+    assert_eq!(crate::parse_session_id(&id).as_deref(), Some(id.as_str()));
+    assert_eq!(&id[14..15], "4", "a version 4 UUID: {id}");
+    assert!(first.captures);
+    assert_eq!(
+        first.command,
+        words(&[
+            "grok",
+            "--no-auto-update",
+            "--permission-mode",
+            "default",
+            "--allow",
+            "MCPTool(facade__*)",
+            "-s",
+            &id,
+            "fix it",
+        ])
+    );
+    assert!(
+        first
+            .launch_notes
+            .iter()
+            .any(|note| note.contains("an ID Facade picked")),
+        "{:?}",
+        first.launch_notes
+    );
+    assert_ne!(start(Some(&report)).new_session, Some(id));
+    let unreported = start(None);
+    assert_eq!(unreported.new_session, None);
+    assert!(!unreported.command.iter().any(|arg| arg == "-s"));
+}
+
+/// With YOLO on, Grok Build approves every tool; only an unattended start trusts the folder for
+/// the person, who answers Grok Build's trust question in an attended one.
+#[test]
+fn grok_yolo_approves_every_tool_and_trusts_only_unattended() {
+    let folder = Path::new(YOLO_FOLDER);
+    for unattended in [false, true] {
+        let launch = start_managed_launch_command(
+            rule("grok"),
+            &[],
+            None,
+            None,
+            &BTreeMap::new(),
+            LaunchPolicy {
+                unattended,
+                yolo: Some(folder),
+                ..PERSON
+            },
+        );
+        assert!(launch.command.iter().any(|arg| arg == "--always-approve"));
+        assert!(!launch.command.iter().any(|arg| arg == "--permission-mode"));
+        assert_eq!(
+            launch.command.iter().any(|arg| arg == "--trust"),
+            unattended
+        );
+        assert_eq!(
+            launch
+                .launch_notes
+                .iter()
+                .any(|note| note.contains("trusted_folders.toml")),
+            unattended
+        );
+    }
 }
