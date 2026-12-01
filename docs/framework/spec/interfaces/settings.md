@@ -56,20 +56,24 @@ read. Nothing rewrites an existing file.
     built-in type, an option that replaces Facade Framework's own choices, or exits before a managed session can
     start, is a problem. A `custom` program gets its `args` unchanged.
 12. **SET-12** `model` and `effort` are kept only for types that take them from Facade Framework; `custom` and
-    `opencode` take neither, and Cursor (`agent`) and Devin take no effort. A start's own model or effort wins over
+    `opencode` take neither, and Devin and Grok Build (`grok`) take no effort. A start's own model or effort wins over
     the entry's; a blank value is a problem.
 13. **SET-13** `program` is a name looked up on the run's `PATH`, or a path; without it the type's own program is
     used. A `custom` entry needs one. A program that cannot be found is reported with the `PATH` searched and the
     setting to change.
 14. **SET-14** An entry's `command` is read as `program`, as files written for Facade Extension 0.1.5 have it. An
     entry with both keys reports a conflict and asks to keep `program`.
-15. **SET-15** An added entry whose name a newer built-in now uses (for example `agent` or `kiro-cli`) keeps its own
+15. **SET-15** An added entry whose name a newer built-in now uses (for example `grok` or `kiro-cli`) keeps its own
     type when that type is `custom` or one of the earlier built-ins: `claude`, `codex`, `agy`, `muse`, `opencode`
     or `pi`.
 16. **SET-16** A resume runs the entry its agent started with, with the entry's current program, arguments and
     environment. A resume whose entry is gone, turned off, wrong or of another type is refused.
 17. **SET-17** The Shell's start and resume, MCP `start_agent` and the CLI lists of `facade status` and
     `list_agents` use the same reading, validation and refusal.
+18. **SET-18** Cursor's CLI (`agent`) is no longer built in, and nothing migrates its entry: Grok Build (`grok`)
+    takes its place among the built-ins and in the template. A `clis.agent` entry now adds a CLI named `agent`, so
+    one that edited Cursor's (no `type`, or `"type": "agent"`) is one unavailable entry with its problem, and one of
+    type `custom` still runs its own program.
 
 ### Top-level settings
 
@@ -84,8 +88,8 @@ read. Nothing rewrites an existing file.
 
 | Field | Value | Default |
 | --- | --- | --- |
-| `type` | A built-in ID (`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `agent`, `kiro-cli`, `qoder`, `omp`, `copilot`) or `custom` | A built-in's own key: that type, and no other. An added CLI: required |
-| `icon` | A built-in ID, or one of 16 robots `facade-red` … `facade-graphite` | The type's icon; `facade-pearl` for `custom` |
+| `type` | A built-in ID (`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`, `copilot`) or `custom` | A built-in's own key: that type, and no other. An added CLI: required |
+| `icon` | A built-in ID (`grok` for Grok Build), or one of 16 robots `facade-red` … `facade-graphite` | The type's icon; `facade-pearl` for `custom` |
 | `program` | A program name or path, nonblank, without NUL | The type's program on `PATH`; required for `custom` |
 | `args` | Array of strings without NUL | `[]` |
 | `env` | Object of variable names to a string or `null` | `{}` |
@@ -107,6 +111,7 @@ read. Nothing rewrites an existing file.
 | Facade Extension 0.1.5 | `"command": "..."` in an entry | As `program`; the file is left as it is |
 | Any version | Both `command` and `program` | A problem in that entry: keep `program` |
 | A version before a CLI became built in | An added entry named like the new built-in, with type `custom` or an earlier built-in | Keeps its own type and program |
+| A version with Cursor's CLI built in | `clis.agent` editing Cursor's entry, or `"type": "agent"` | An added CLI named `agent` with a problem: `clis.agent.type is missing; set it to the CLI it runs: …`, or `… must be one of …; received "agent"`; listed as unavailable. Nothing migrates to `grok` |
 
 ### Scenarios
 
@@ -134,7 +139,7 @@ read. Nothing rewrites an existing file.
 
 - No per-call or per-entry YOLO.
 - No reload of running agents when the file changes.
-- No migration that rewrites `command` to `program`.
+- No migration that rewrites `command` to `program`, and none from Cursor's `agent` entry to Grok Build's `grok`.
 - No API keys or provider URLs as fields: each CLI's own configuration, or `env`, holds them.
 
 ## Reference
@@ -160,6 +165,7 @@ read. Nothing rewrites an existing file.
 | SET-15 | WHEN an added entry's key is now a newer built-in's ID and its type is `custom` or an earlier built-in, THE rules MUST keep the entry's own type. | `framework/crates/rules/src/command_line/entries.rs` `uses_previous_type`, `previously_built_in` | `framework/crates/rules/src/command_line/entries.rs` `a_configured_entry_can_keep_its_type_when_a_new_rule_takes_its_name` | implemented |
 | SET-16 | WHEN an agent resumes, THE daemon MUST use its original entry as configured now, and MUST refuse a gone, disabled, wrong or retyped entry. | `framework/crates/daemon/src/operations.rs` `resume`; `framework/crates/rules/src/command_line/entries.rs` `select` | `framework/tests/tests/configuration.rs` `a_resume_runs_its_start_s_args_and_refuses_an_entry_retyped_or_gone`, `a_resume_refuses_an_entry_turned_off_or_wrong` | implemented |
 | SET-17 | THE Shell, MCP `start_agent` and the CLI lists MUST use the same entry selection and refusal. | `framework/crates/rules/src/command_line/entries.rs` `select`; `framework/crates/daemon/src/command_line.rs` | `framework/tests/tests/configuration.rs` `start_agent_and_the_cli_catalog_use_the_settings_file`, `a_start_an_entry_refuses_names_the_entry` | implemented |
+| SET-18 | WHERE an entry is keyed `agent`, THE rules MUST read it as an added CLI: IF it has no valid `type`, THEN it MUST be listed as unavailable with its problem; THE rules MUST NOT migrate it to `grok`. | `framework/crates/rules/src/lib.rs` `FILES`; `framework/crates/rules/src/command_line/entries.rs` `Reader::added_type` | `framework/crates/rules/src/command_line/entries.rs` `an_entry_s_type_is_its_built_in_s_or_one_it_names`, `a_configured_entry_can_keep_its_type_when_a_new_rule_takes_its_name` | implemented |
 
 ### Invariants
 
@@ -190,6 +196,8 @@ read. Nothing rewrites an existing file.
 - Code comments in `framework/crates/base/src/settings.rs` and `framework/crates/rules/src/command_line/entries.rs`
   cite Facade Extension's `CONFIGURATION-x.y` and `RULES-4.3` numbers. Effect: a reader is sent to the Extension's
   document for Facade Framework's rule. Options: cite SET- IDs there, or keep both.
+- SET-18 has no test that reads a `clis.agent` entry itself; the tests cover a missing type and an old type
+  (`cursor`, `kiro`) on another key. Option: add the `agent` key to `an_entry_s_type_is_its_built_in_s_or_one_it_names`.
 - `docs/extension/features/CONFIGURATION.md` sections 1–6 describe the earlier implementation, including VS Code
   terminal layers in `env`. Effect: its environment order differs from Facade Framework's. Options: a line there
   pointing here, when the Extension documents are aligned.

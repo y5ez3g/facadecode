@@ -56,9 +56,11 @@ reach Facade Framework. A command then connects to the daemon of its Facade home
 10. **SHELL-10** `start` and `resume` carry the Shell's environment and current folder to the daemon. Variables
     whose name or value is not UTF-8 are left out and named on standard error.
 11. **SHELL-11** `start [-n NAME] [--machine MACHINE] [--workdir DIRECTORY] [--worktree BRANCH] [-d] <CLI>
-    [CLI_ARGS]...` runs a built-in or configured CLI. In the foreground it opens the agent's terminal; with `-d`
-    it prints the name and reference, and the worktree's path when one was made. Without a CLI it lists the CLIs
-    it can start and exits 2. `--workdir` cannot be empty.
+    [CLI_ARGS]...` runs a built-in or configured CLI. The built-in names are `claude`, `codex`, `agy`, `muse`,
+    `opencode`, `pi`, `devin`, `grok` (Grok Build), `kiro-cli`, `qoder`, `omp` (Oh My Pi) and `copilot` (GitHub
+    Copilot CLI); `facade.json` can add others. In the foreground it opens the agent's terminal; with `-d` it prints
+    the name and reference, and the worktree's path when one was made. Without a CLI it lists the CLIs it can start
+    and exits 2. `--workdir` cannot be empty.
 12. **SHELL-12** `list`, `stop` and `resume` take at most one scope. `--local` uses no SSH; `--machine MACHINE`
     asks that machine; `stop --all` stops every running managed agent on the reachable machines. Two scopes, a
     scope with agents, or a `resume` scope with a reference or `-d`, is a usage error.

@@ -46,8 +46,8 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 9. **STORE-9** Each agent's screen lives in `framework/screens/<agent>/`: numbered checkpoint and log generations,
    `current` naming the published generation, and `state`. A damaged checkpoint falls back to the generation before
    it; a crash inside the last log record drops only that record.
-10. **STORE-10** A run's private folder is `framework/runs/<agent>/<random>/`: the session file, the tool files and
-    the run's links to configuration. An agent has at most one; a resume removes the earlier one first, and a folder
+10. **STORE-10** A run's private folder is `framework/runs/<agent>/<random>/`: the session file and the run's own
+    settings and tool files. An agent has at most one; a resume removes the earlier one first, and a folder
     name is never reused.
 11. **STORE-11** The logs are `framework/logs/daemon.log` and `framework/logs/keeper.log`. Lines older than 30 days
     are pruned; the daemon's clients can read its last 200 lines.
@@ -67,7 +67,7 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 | `facade.json` | Base settings | Settings ([settings](settings.md)) |
 | `framework/facade.db`, `-wal`, `-shm` | Daemon store | The SQLite store |
 | `framework/screens/<agent>/` | Daemon agent screen and state | `<g>.checkpoint` (size, redraw with scrollback, SHA-256), `<g>.log` (output, resize and update-end records), `current`, `state` |
-| `framework/runs/<agent>/<random>/` | Daemon runs | Private run folder: session file, tool files, configuration links, the keeper's stop receipt |
+| `framework/runs/<agent>/<random>/` | Daemon runs | Private run folder: session file, the run's settings and tool files, the keeper's stop receipt |
 | `framework/plugin-claims/` | Daemon runs | Ownership records of Antigravity project plugins placed by Facade Framework 0.0.1 |
 | `framework/results/` | Daemon MCP | Result files from older builds, deleted when unused |
 | `framework/logs/` | Daemon lifecycle, keeper | `daemon.log`, `keeper.log` |
@@ -134,6 +134,8 @@ The steps run in this order in one transaction (`migrate`), which then writes `u
   before a format change.
 - No sharing of one store between homes or machines.
 - No import of the earlier implementation's runtime store: it stays where it was.
+- No record in the home of a project shared entry (Devin's and Grok Build's `facade` server in a project file): the
+  daemon keeps what the file held in memory, so after a daemon restart a run's end takes out only Facade's entry.
 
 ## Reference
 

@@ -96,7 +96,9 @@ managed agent whose run started the relay, or a Guest that the connection become
 
 `list_agents` rows: an agent has `id`, `name`, `type` (`managed` or `guest`), `state`, `cli`, `title` when the CLI
 set one, `folder` and `started_at`; a machine has `machine_id`, `short_id`, `name`, `selector`, `state`, `status`,
-and when known `build`, `last_seen`, `ssh_error`, `error`, `clis` or `cli_error`. A `prompt` or message text is
+and when known `build`, `last_seen`, `ssh_error`, `error`, `clis` or `cli_error`. A `cli` is a built-in name
+(`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`, `copilot`) or one a
+machine's settings add. A `prompt` or message text is
 nonblank, up to 8,000 characters and 540 lines. Key names: Enter, Esc, Tab, Shift+Tab, Backspace, Delete, Up,
 Down, Left, Right, Home, End, PageUp, PageDown, Space, Ctrl+A to Ctrl+Z, or one non-control character; names
 ignore case.
