@@ -64,7 +64,8 @@ flowchart LR
 18. **SEC-18** Each start or resume that gives Facade's tools makes a new 256-bit run token. The daemon keeps only
     its SHA-256 digest.
 19. **SEC-19** A relay with a token acts for the running run whose digest matches. For a run still starting, it
-    waits up to 10 seconds. For an ended run, it is refused. With an unknown token, it joins as a Guest.
+    waits up to 10 seconds. For an ended run, it is refused. A token that matches no run is refused at every tool
+    call, logged once without the token, and never joins as a Guest. Its handshake and tool list still answer.
 20. **SEC-20** After a daemon restart, a run's digest is restored only for the same process and run number.
 21. **SEC-21** The token reaches the relay in a file in the run's private folder, on the CLI's command line or in
     its environment, as each CLI needs. Antigravity's plugin and Devin's shared project entry on Windows hold no
@@ -75,8 +76,8 @@ flowchart LR
 24. **SEC-24** Each run's private folder is new and random. On Unix its folders are 0700 and its files 0600.
 25. **SEC-25** A relay without a token acts for a managed run only when its process ancestry, host executables and
     session evidence match that run. Each request must match again.
-26. **SEC-26** A relay that proves no run joins as a Guest at its first tool call. The Guest is known by its relay
-    process and leaves when the relay does.
+26. **SEC-26** A relay that presents no token and proves no run joins as a Guest at its first tool call. The Guest
+    is known by its relay process and leaves when the relay does.
 27. **SEC-27** Each tool call acts only for the actor its relay connection proved, and only while that run or Guest
     is current.
 28. **SEC-28** A Guest has the same eight tools as a managed agent. Others can inspect it, rename it and message it
@@ -200,7 +201,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 - **Only digests are kept.** The store and launch notes never hold a token that would work.
 - **Shared entries carry no token.** Devin's Windows project entry serves every run in the folder, so each run's
   token comes from its own environment, and a person's own session there gets no tools. Antigravity's plugin works
-  the same way, though each run now loads its own copy (open question 10).
+  the same way, though each run now loads its own copy (open question 9).
 - **Machines trust each other fully.** A saved connection is an SSH login to the account, which can already run any
   command there. A limit inside Facade Framework would not stop it, so the trust note says "even with YOLO off".
 - **One marked key per Facade home.** The marker names the machine ID, so removal and rollback touch only Facade's
@@ -242,14 +243,14 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 | SEC-16 | IF a hello of kind `mcp` arrives without the relay contract, THEN THE daemon MUST refuse it and end the connection; WHEN a `terminal` or `ide` hello arrives, THE daemon MUST act for the person. | `framework/crates/daemon/src/server/connection.rs` `Connection::hello`; `framework/crates/daemon/src/machine_service.rs` `Daemon::local_caller` | `framework/tests/tests/protocol.rs` `invalid_offers_and_external_mcp_are_refused_before_admission` | implemented |
 | SEC-17 | WHEN a relay says hello, THE daemon MUST identify it by the socket's peer PID and that process's birth, and IF either cannot be read, THEN THE daemon MUST refuse with "the relay's process cannot be read". | `framework/crates/daemon/src/relays.rs` `relay_process`, `Daemon::accept_relay` | none | implemented |
 | SEC-18 | WHEN a start or resume gives a run Facade's tools, THE daemon MUST make a new token of 256 bits from the OS random source, pass it to the relay only as `--run-credential`, and keep for verification only its SHA-256 digest, in memory and in the store. | `framework/crates/daemon/src/runs/preparation/mod.rs` `new_credential`, `Preparation::compose`; `framework/crates/daemon/src/runs/mod.rs` `credential_digest`; `framework/crates/daemon/src/store/mod.rs` `write_launch`, `Store::record_restart` | `framework/tests/tests/lines.rs` `facade_mcp_serves_a_line_with_words_this_build_does_not_know`; `framework/crates/rules/src/compose/tools_tests.rs` `the_test_cli_runs_the_server_itself` | implemented |
-| SEC-19 | WHEN a relay presents a token, THE daemon MUST act for the installed running run with that digest; WHILE that run is starting, THE daemon MUST wait up to 10 seconds, then refuse with "…still starting; try again"; IF the run ended, THEN THE daemon MUST refuse with "…no longer available"; IF no run has it, THEN THE daemon MUST join the relay as a Guest. | `framework/crates/daemon/src/runs/keeper_link/registry.rs` `RunRegistry::verify_credential`, `RunRegistry::credential_state`; `framework/crates/daemon/src/relays.rs` `Daemon::relay_run` | `framework/crates/daemon/src/runs/mod.rs` `verifying_a_relay_credential_uses_the_daemon_runtime` | implemented |
+| SEC-19 | WHEN a relay presents a token, THE daemon MUST act for the installed running run with that digest; WHILE that run is starting, THE daemon MUST wait up to 10 seconds, then refuse with "…still starting; try again"; IF the run ended, THEN THE daemon MUST refuse with "…no longer available"; IF no run has it, THEN THE daemon MUST answer `initialize` and the tool list as for a Guest, MUST refuse every tool call with "this relay's run credential matches no run…", MUST log that once for the relay without the token, and MUST NOT join the relay as a Guest. | `framework/crates/daemon/src/runs/keeper_link/registry.rs` `RunRegistry::verify_credential`, `RunRegistry::credential_state`; `framework/crates/daemon/src/relays.rs` `Daemon::relay_run`, `unknown_credential` | `framework/tests/tests/guests.rs` `a_relay_whose_run_credential_matches_no_run_is_refused_and_never_a_guest`; `framework/crates/daemon/src/runs/mod.rs` `verifying_a_relay_credential_uses_the_daemon_runtime` | implemented |
 | SEC-20 | WHEN a recovered daemon restores a run's digest, THE daemon MUST restore it only for the held agent whose PID, birth and run number match the stored record. | `framework/crates/daemon/src/runs/keeper_link/registry.rs` `RunRegistry::restore_credential`; `framework/crates/daemon/src/store/mod.rs` `Store::relay_run` | none | implemented |
 | SEC-21 | WHERE a server entry holds no run identity (Antigravity's plugin; Devin's project entry on Windows, shared by the folder's runs), THE rules MUST keep the token out of the entry and in `FACADE_RUN_TOKEN`, and THE launcher MUST unset it, pass it as `--run-credential` (Windows: only 64 lowercase hex digits) and, for Devin, exit without one. | `framework/crates/rules/src/wiring/plugin.rs` `plugin_files`; `framework/crates/rules/src/wiring/servers.rs` `windows_launcher`; `framework/crates/rules/src/wiring/devin.rs` `tools`; `framework/crates/rules/src/wiring/mod.rs` `wire_managed` | `framework/crates/rules/src/wiring/devin.rs` `devin_on_windows_shares_a_project_entry_without_the_run_s_identity`; `framework/tests/tests/mcp.rs` `an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_turn` | implemented |
 | SEC-22 | WHEN a relay says hello, THE daemon MUST drop `FACADE_RUN_TOKEN` (any case) from the environment it keeps; WHEN a launch inherits a run's environment, THE daemon MUST remove the run's identity variables and the rule's wiring. | `framework/crates/daemon/src/relays.rs` `Daemon::accept_relay`; `framework/crates/daemon/src/runs/preparation/environment.rs` `clean_inherited`, `keep`; `framework/crates/rules/src/wiring/run_tools.rs` `unwire` | `framework/crates/rules/src/compose/tools_tests.rs` `a_child_launch_does_not_carry_the_run_s_token`; `framework/crates/daemon/src/runs/preparation/environment.rs` `agent_environment_removes_session_state_and_preserves_user_settings` | implemented |
 | SEC-23 | THE daemon MUST replace the token with `<redacted>` in the shown and stored launch command and in the tools-not-given launch note, THE rules MUST describe added arguments in launch notes by option name or key, giving a value only from a fixed list of modes, and MUST omit the token from `CommandLine`'s debug form, and THE daemon MUST log a failed tools-presence check without details. | `framework/crates/daemon/src/runs/preparation/mod.rs` `shown_command`, `Preparation::compose`; `framework/crates/rules/src/compose.rs` `CommandLine` (`fmt`); `framework/crates/rules/src/args.rs` `ArgsGrammar::describe_added`; `framework/crates/daemon/src/mcp/verified.rs` `Verified::prepare_presence` | none | implemented |
 | SEC-24 | WHEN a run starts, THE daemon MUST create `<home>/framework/runs/<id>/<16 random hex>/` with folders 0700 and new files 0600 on Unix. | `framework/crates/daemon/src/runs/preparation/folder.rs` `RunFiles::new`, `RunFiles::create`; `framework/crates/base/src/platform/files.rs` `private_options`, `create_private_folder_all` | `framework/crates/daemon/src/runs/preparation/folder.rs` `a_run_s_folder_is_new_and_private_and_only_one_counts` | implemented |
 | SEC-25 | WHEN a relay without a token calls, THE daemon MUST bind it to a managed run only if the relay's ancestors match the rule's `native_relay_chain` up to the run's recorded process, the host executables match, and the session evidence matches; IF two runs match or evidence differs, THEN THE daemon MUST refuse with "this request does not match the relay's managed session", on every request. | `framework/crates/daemon/src/relays.rs` `Daemon::native_relay_run`, `native_host_matches`, `native_session_matches`; `framework/crates/daemon/src/mcp/verified.rs` `Verified::actor` | `framework/tests/tests/mcp.rs` `a_native_relay_binds_only_to_the_cli_that_is_its_exact_parent`, `a_native_relay_waits_for_session_evidence_and_the_catalog_can_establish_its_run`; `framework/crates/daemon/src/mcp/lines.rs` `every_native_managed_call_requires_its_session_evidence` | implemented |
-| SEC-26 | WHEN a relay that proves no run makes its first tool call, THE daemon MUST join it as a Guest known by its relay process, commit its number and YOLO before listing it, and end it when the relay disconnects without answering `closing`. | `framework/crates/daemon/src/relays.rs` `Daemon::join_relay_guest`, `RelayConnection::ended` | `framework/tests/tests/guests.rs` `an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay`, `a_session_nested_in_a_run_of_its_own_cli_is_a_guest_of_its_own` | implemented |
+| SEC-26 | WHEN a relay that presents no run token and proves no run makes its first tool call, THE daemon MUST join it as a Guest known by its relay process, commit its number and YOLO before listing it, and end it when the relay disconnects without answering `closing`. | `framework/crates/daemon/src/relays.rs` `Daemon::join_relay_guest`, `RelayConnection::ended` | `framework/tests/tests/guests.rs` `an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay`, `a_session_nested_in_a_run_of_its_own_cli_is_a_guest_of_its_own` | implemented |
 | SEC-27 | WHEN a tool call runs, THE daemon MUST act only for the actor bound to that relay connection, and IF that run or Guest is no longer current, THEN THE daemon MUST answer "this relay's run has ended". | `framework/crates/daemon/src/relays.rs` `attached_actor`, `BoundActor::current` | `framework/tests/tests/guests.rs` `a_started_agent_s_commands_act_for_it_not_for_the_guest_that_started_it`, `a_guest_cannot_fetch_another_guests_pending_reply` | implemented |
 | SEC-28 | THE daemon MUST give Guests and managed agents the same eight tools, and IF a call would type into, read, stop, remove or resume a Guest, THEN THE daemon MUST refuse it. | `framework/crates/daemon/src/mcp/verified_tools.rs` `dispatch`; `framework/crates/daemon/src/records.rs` `OperationTarget::rejection` | `framework/tests/tests/mcp.rs` `each_tool_responds_through_a_relay_connection_as_its_golden_file_records` | implemented |
 | SEC-29 | WHEN a local agent starts an agent, THE daemon MUST launch it with the caller's CLI environment less what the rule added, or with a Guest's relay environment, kept in memory only; WHEN a start goes to another machine, THE daemon MUST send only the launch context (terminal colors and the unattended flag), and THE executing daemon MUST use its login environment. | `framework/crates/daemon/src/operations.rs` `Daemon::environment_of`; `framework/crates/daemon/src/service.rs` `Daemon::start_request`, `launch_environment` | `framework/tests/tests/guests.rs` `a_guest_starts_an_agent_with_its_cli_s_environment`; `framework/tests/tests/yolo/launch.rs` `a_managed_callers_environment_reuse_removes_its_generated_updater_switch` | implemented |
@@ -302,7 +303,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
   (SEC-25).
 - **authorized_keys:** `framework/crates/base/src/platform/ssh/` and `framework/crates/facade/src/machine/`.
   Run the `authorization` module of `framework/tests/tests/machines.rs`, which is Unix only, and check Windows by
-  hand (open question 11).
+  hand (open question 10).
 - **Safety notes:** `framework/crates/facade/src/machine.rs` and `framework/crates/facade/src/machine/admin.rs`.
   Update the tests that quote them (SEC-35) and "Machines" in `docs/PRODUCT.md`.
 
@@ -356,19 +357,16 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
    `private_options` and `make_private` do nothing on Windows, and `is_private` is always true there. Run files and
    the store inherit the Facade home's access list. Options: set an owner-only access list, as the SSH files already
    get.
-8. **An unknown token joins as a Guest.** `framework/crates/daemon/src/relays.rs` `Daemon::relay_run` maps a token
-   that no run holds to a Guest. A stale entry with an old token shows a Guest instead of the agent, and gives no
-   error. Options: refuse with a clear error; keep it.
-9. **One log line is not redacted.** `framework/crates/daemon/src/runs/preparation/mod.rs` `Preparation::compose`
+8. **One log line is not redacted.** `framework/crates/daemon/src/runs/preparation/mod.rs` `Preparation::compose`
     redacts the token in the tools-not-given launch note, but logs the same reason unredacted in "#<id>'s CLI was not
     given Facade's tools: …". No current reason is known to contain the token. Options: redact the log line too; keep
     it.
-10. **Antigravity's plugin is no longer shared.** Since `be5e8d7a2` every run loads its plugin from its private folder,
+9. **Antigravity's plugin is no longer shared.** Since `be5e8d7a2` every run loads its plugin from its private folder,
     but `framework/crates/rules/src/wiring/servers.rs` `RUN_TOKEN` still calls it an entry "that the runs in a folder
     share", and the token still travels in `FACADE_RUN_TOKEN`. The CLI's child processes inherit that variable,
     as OpenCode's inherit `OPENCODE_CONFIG_CONTENT`. Options: keep the environment route; or write the token into
     the run's own plugin files.
-11. **Rules with no test:** SEC-13 (machine list without SSH details), SEC-14 (socket folder and pipe access list),
+10. **Rules with no test:** SEC-13 (machine list without SSH details), SEC-14 (socket folder and pipe access list),
     SEC-15 (the relay's same-user check), SEC-17 (an unreadable relay process), SEC-20 (restoring a digest after a
     restart), SEC-23 (redaction), SEC-33 (Windows `administrators_authorized_keys`; scenario tests run SSH on Unix
     only) and SEC-39 (checks on forwarded routes). Options: add tests where a change would otherwise go

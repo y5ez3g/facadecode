@@ -840,6 +840,60 @@ fn an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay(
     );
 }
 
+/// SEC-19: a relay that presents a run credential no run holds is never taken for a Guest. Its
+/// MCP handshake and tool list answer as a Guest's do, but every tool call is refused with the
+/// reason and nothing joins the roster; the daemon logs the refusal once, without the credential.
+/// A relay without a credential still joins as a Guest.
+#[test]
+fn a_relay_whose_run_credential_matches_no_run_is_refused_and_never_a_guest() {
+    let home = TestHome::new("stale-credential");
+    home.start_named_fake("ada", &[]);
+    let credential = "5eed".repeat(16);
+    let mut command = home.command(&test_binaries().mcp);
+    command.args(["--run-credential", &credential]);
+    let mut stale = McpTestClient::spawn(&home, command);
+    let initialized = stale.initialized();
+    assert!(
+        initialized["result"]["instructions"].is_string(),
+        "{initialized}"
+    );
+    let tools = stale.request("tools/list", json!({}));
+    assert_eq!(
+        tools["result"]["tools"].as_array().map(Vec::len),
+        Some(8),
+        "{tools}"
+    );
+    for _ in 0..2 {
+        let refused = stale.call("list_agents", json!({}));
+        assert_eq!(
+            (&refused["status"], &refused["reason"]),
+            (&json!("failure"), &json!("refused")),
+            "{refused}"
+        );
+        assert!(
+            refused["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("this relay's run credential matches no run"),
+            "{refused}"
+        );
+    }
+    assert!(guest_rows(&home).is_empty(), "{:?}", guest_rows(&home));
+    let log = home.daemon_log();
+    assert_eq!(
+        log.matches("presented a run credential that matches no run")
+            .count(),
+        1,
+        "{log}"
+    );
+    assert!(
+        !log.contains(&credential),
+        "the log keeps the credential out"
+    );
+    let (_, joined) = member(&home);
+    assert_eq!(joined["type"], "guest", "{joined}");
+}
+
 /// A recipient leaving before it reads sends a failure notice with the original number.
 #[test]
 fn a_guest_leaving_before_read_keeps_the_admitted_message_id() {
