@@ -45,7 +45,7 @@ impl Preparation {
     ) -> Preparation {
         Self {
             plugins: plugin::Plugins::new(folders.with_file_name("plugin-claims")),
-            entries: entry::Entries::default(),
+            entries: entry::Entries::new(folders.with_file_name("project-entries")),
             folders,
             held,
             sessions: session::Sessions::new(events),
@@ -381,6 +381,7 @@ impl Preparation {
     /// Cleans plugins no recovered run uses. Blocking, with the plugin lock held during changes.
     pub(crate) fn let_go_of_unused_plugins(&self) {
         self.plugins.unused();
+        self.entries.unused();
     }
 
     /// Starts a session follower for this run. Takes only the follower lock; commits go by event.
@@ -592,5 +593,35 @@ mod tests {
             shown,
             "the relay refused --run-credential <redacted> in the project file"
         );
+    }
+
+    /// A run whose project entry file is a symbolic link starts without Facade's tools, and its
+    /// launch notes say why.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_entry_file_gives_the_run_no_tools_and_a_launch_note() {
+        let home = crate::test_folder::TestFolder::new("preparation-linked-entry");
+        let source = home.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("facade"), "facade").unwrap();
+        let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
+        let runs = home.join("framework").join("runs");
+        let preparation = Preparation::new(runs.clone(), held, mpsc::unbounded_channel().0);
+        let run = runs.join("a1").join("run");
+        std::fs::create_dir_all(&run).unwrap();
+        let cwd = home.join("project");
+        let entry = facade_rules::project_entry("devin", "facade-mcp").unwrap();
+        let file = cwd.join(&entry.file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(home.join("their-config.json"), &file).unwrap();
+        assert!(!preparation.hold_entry("a1", &cwd, &entry));
+        let notes = folder::launch_notes(&run);
+        assert!(
+            notes.iter().any(|note| note
+                .starts_with("Could not give this run Facade's tools because ")
+                && note.contains("is a symbolic link")),
+            "{notes:?}"
+        );
+        assert!(std::fs::symlink_metadata(&file).unwrap().is_symlink());
     }
 }
