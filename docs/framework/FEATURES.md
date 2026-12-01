@@ -332,7 +332,8 @@ See [Machine sessions](../../framework/protocol/DAEMON.md#machine-sessions).
   `framework/`. The former runtime store stays in its original directory.
 - `facade upgrade` checks the stable build against the current home's selection before downloading the installer.
   `facade upgrade --version X.Y.Z` reads the BUILD marker of the `framework/X.Y.Z` release and falls back
-  to the historical `extension/X.Y.Z` release. Both routes pin the exact build when installing. The installed
+  to the historical `extension/X.Y.Z` release. A version that neither route has on GitHub or facadecode.com fails
+  with one message that names the HTTP 404 and asks to check the version. Both routes pin the exact build when installing. The installed
   build takes over a running Facade Framework when its compatibility
   checks pass, keeping agents running.
 - `facade status` reports, in four parts, the state (versions and active agent count), the local home, settings

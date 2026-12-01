@@ -515,7 +515,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
             newer_version(),
             "c".repeat(40)
         );
-        for (status, body) in [(404, ""), (200, other.as_str()), (200, CURRENT_BUILD)] {
+        for (status, body) in [(200, other.as_str()), (200, CURRENT_BUILD)] {
             let home = TestHome::new("upgrade-unverified");
             let sources = Releases::new(&home);
             sources.response("github-fixed", status, body);
@@ -529,11 +529,41 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
             let error = stderr(&output);
             assert!(error.contains("facade-framework-version.txt"), "{error}");
             assert!(error.contains("matching release archive"), "{error}");
+            assert!(!error.contains(".:"), "one message: {error}");
             let mut expected = fixed_marker_requests(CURRENT);
             expected.extend(legacy_marker_requests(CURRENT));
             assert_eq!(sources.requests(), expected);
             assert!(!home.path.join("framework").exists());
         }
+    }
+
+    /// A version neither origin has under either tag is reported once, with what to do.
+    #[test]
+    fn a_fixed_upgrade_to_a_missing_version_says_so_once() {
+        let home = TestHome::new("upgrade-missing-version");
+        let sources = Releases::new(&home);
+        for route in [
+            "github-fixed",
+            "mirror-fixed",
+            "github-legacy-fixed",
+            "mirror-legacy-fixed",
+        ] {
+            sources.response(route, 404, "");
+        }
+        let version = newer_version();
+        let output = sources.upgrade(&home, &["--version", &version]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert!(output.stdout.is_empty(), "{}", stdout(&output));
+        assert_eq!(
+            stderr(&output),
+            format!(
+                "error: Could not upgrade Facade Framework to {version}: there is no such release on GitHub or facadecode.com (HTTP 404). Check the version, or run 'facade upgrade' for the latest release.\n"
+            )
+        );
+        let mut expected = fixed_marker_requests(&version);
+        expected.extend(legacy_marker_requests(&version));
+        assert_eq!(sources.requests(), expected);
+        assert!(!home.path.join("framework").exists());
     }
 
     #[test]
