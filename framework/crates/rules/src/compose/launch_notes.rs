@@ -205,7 +205,7 @@ impl<'a> Notes<'a> {
         }
         if let Some(entry) = &command.project_entry {
             self.push(format!(
-                "Added Facade's facade server to {} in the workspace where it is missing. The Devin runs in this folder share it, because Devin on Windows reads MCP servers only from its own and the project's files. It holds no run's identity, so a Devin session you start there yourself sees a facade server that does not start. Facade takes it out after the last of those runs.",
+                "Added Facade's facade server to {} in the workspace where it is missing. The runs of this CLI in this folder share it, because the CLI reads MCP servers only from its own and the project's files. It holds no run's identity, so a session you start there yourself sees a facade server that does not start. Facade takes it out after the last of those runs, and puts back what the file held.",
                 entry.file.display()
             ));
         }

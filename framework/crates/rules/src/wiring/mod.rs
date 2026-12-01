@@ -25,6 +25,7 @@ pub use muse::MuseEffort;
 mod kiro;
 mod omp;
 mod plugin;
+mod project_entry;
 mod qoder;
 mod run_tools;
 pub(crate) use run_tools::is_wiring_env_value;
@@ -39,11 +40,11 @@ use serde_json::Value;
 
 use crate::{ManagedServer, RUN_CREDENTIAL_ARG, Rule};
 
-pub use devin::ProjectEntry;
 pub use plugin::{
     AGY_PLUGIN_ROOT, PLUGIN_FOLDER, PLUGIN_MEMBERS, isolate_agy_plugin, plugin_files,
     uses_folder_plugin,
 };
+pub use project_entry::{EntryFormat, ProjectEntry};
 pub use session_report::SessionReport;
 pub(crate) use session_report::{Hooked, install_hook};
 
@@ -51,7 +52,7 @@ pub(crate) use session_report::{Hooked, install_hook};
 /// file: Devin's on Windows. None for any other.
 pub fn project_entry(cli: &str, program: &str) -> Option<ProjectEntry> {
     match cli {
-        "devin" => devin::project_entry(facade_base::system::SYSTEM, program),
+        "devin" => Some(devin::project_entry(program)),
         _ => None,
     }
 }

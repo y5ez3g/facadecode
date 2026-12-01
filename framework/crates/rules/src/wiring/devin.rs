@@ -1,7 +1,8 @@
-//! Devin reads its user MCP file from the platform configuration directory, including when
-//! the main configuration was selected by --config. On Windows it takes that directory from no
-//! variable, and --config carries no MCP servers, so there the run's server is an entry the runs
-//! in a folder share in the project's personal MCP file.
+//! Devin reads MCP servers only from its own user file and the project's files: its --config
+//! carries none, and on Windows no variable selects its configuration folder. The run's server is
+//! an entry the runs in a folder share in the project's personal MCP file
+//! ([`super::project_entry`]), and the run's settings, with its session hook and tool approval,
+//! go in a file of the run's that --config names.
 
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
@@ -12,9 +13,8 @@ use facade_base::system::{SYSTEM, System, env_var};
 use serde_json::{Map, Value, json};
 
 use super::config_files::{project_folders, read_config};
-use super::servers::{
-    Entry, RUN_TOKEN, SERVER, agy_entry, is_server_program, runs_facade_mcp, windows_launcher,
-};
+use super::project_entry::ProjectEntry;
+use super::servers::{Entry, RUN_TOKEN, SERVER, is_server_program, launcher, runs_facade_mcp};
 use super::{MergedSettings, Server, Wiring};
 use crate::config_dirs::devin_config_dir;
 use crate::formats::parse_jsonc;
@@ -23,14 +23,14 @@ const CONFIG_HOME: &str = match SYSTEM {
     System::Unix => "XDG_CONFIG_HOME",
     System::Windows => "APPDATA",
 };
+/// Where a run started by an earlier build kept the configuration folder it replaced.
 const ORIGINAL_HOME: &str = "FACADE_DEVIN_ORIGINAL_CONFIG_HOME";
-const RUN_CONFIG: &str = "devin-config";
-const USER_SETTINGS: &str = "devin-config/devin/config.json";
-const USER_MCP: &str = "devin-config/devin/mcp_config.json";
+/// The run's settings file, which --config names.
+const RUN_SETTINGS: &str = "devin-settings.json";
 const LOCAL_SETTINGS: &str = ".devin/config.local.json";
 const SHARED_SETTINGS: &str = ".devin/config.json";
 const PROJECT_SETTINGS: [&str; 2] = [LOCAL_SETTINGS, SHARED_SETTINGS];
-/// The project's personal MCP file, which holds the server a folder's runs share on Windows.
+/// The project's personal MCP file, which holds the server a folder's runs share.
 pub(super) const PROJECT_ENTRY_FILE: &str = ".devin/mcp_config.local.json";
 
 #[derive(Clone, Copy)]
@@ -104,106 +104,20 @@ fn object_at<'a>(
         .ok_or_else(|| format!("{place} has a {key} that is not an object"))
 }
 
-/// The `facade` server the runs in a folder share in [`PROJECT_ENTRY_FILE`] on Windows: a launcher
-/// of `program` that takes the run's credential from Devin's environment, which Devin passes to
-/// the servers it starts in-process, and starts no relay without it.
+/// The `facade` server the runs in a folder share in [`PROJECT_ENTRY_FILE`]: a launcher of
+/// `program` that takes the run's credential from Devin's environment, which Devin passes to the
+/// servers it starts in-process, and starts no relay without it.
 pub(super) fn shared_entry(program: &str) -> Value {
-    let (command, args) = windows_launcher(program, true);
+    let (command, args) = launcher(program, true);
     json!({ "command": command, "args": args })
 }
 
-/// The entry the runs of `program` in a folder share on `system`: on Windows, where Devin takes its
-/// configuration folder from no variable and its `--config` carries no MCP servers. None elsewhere,
-/// where each run has its own configuration folder.
-pub(super) fn project_entry(system: System, program: &str) -> Option<ProjectEntry> {
-    (system == System::Windows)
-        .then(|| ProjectEntry::new(PROJECT_ENTRY_FILE, shared_entry(program)))
+/// The entry the Devin runs of `program` in a folder share.
+pub(super) fn project_entry(program: &str) -> ProjectEntry {
+    ProjectEntry::json(PROJECT_ENTRY_FILE, shared_entry(program))
 }
 
-/// A `facade` server the runs in a folder share in a project MCP file of plain JSON, under
-/// `mcpServers`: Devin's [`PROJECT_ENTRY_FILE`] on Windows. It holds no run's identity. The daemon
-/// keeps the file; this says what the entry looks like in its text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProjectEntry {
-    /// The file, relative to the folder the runs start in.
-    pub file: PathBuf,
-    server: Value,
-}
-
-impl ProjectEntry {
-    pub fn new(file: impl Into<PathBuf>, server: Value) -> ProjectEntry {
-        ProjectEntry {
-            file: file.into(),
-            server,
-        }
-    }
-
-    /// The `bytes` of `file` with the entry added, None where they hold the entry already, or why
-    /// the run cannot have it: a `facade` server of the person's own, or a file that is not a plain
-    /// JSON object, which Facade cannot change without losing what the person wrote in it. No
-    /// bytes are a file that does not exist.
-    pub fn add(&self, file: &Path, bytes: Option<&[u8]>) -> Result<Option<String>, String> {
-        let refused = |why: &str| {
-            format!(
-                "{} {why}; Facade leaves it as it is, and the run has no Facade tools",
-                file.display()
-            )
-        };
-        let mut config = match bytes {
-            None => Map::new(),
-            Some(bytes) => plain_object(bytes).map_err(|why| refused(&why))?,
-        };
-        let servers = config
-            .entry("mcpServers")
-            .or_insert_with(|| json!({}))
-            .as_object_mut()
-            .ok_or_else(|| refused("has an mcpServers that is not an object"))?;
-        match servers.get(SERVER) {
-            // An identical entry is one this Facade home wrote for an earlier run here: its
-            // launcher names this home's facade-mcp and starts no relay without a run's token,
-            // so no entry of the person's own is ever the same.
-            Some(theirs) if *theirs == self.server => Ok(None),
-            Some(_) => Err(refused(&format!(
-                "names a {SERVER} server that is not Facade's"
-            ))),
-            None => {
-                servers.insert(SERVER.into(), self.server.clone());
-                Ok(Some(format!("{:#}\n", Value::Object(config))))
-            }
-        }
-    }
-
-    /// Whether `bytes` hold the entry, which then this Facade home wrote: its launcher names this
-    /// home's facade-mcp and starts no relay without a run's token, so no entry of the person's own
-    /// is ever the same.
-    pub fn is_in(&self, bytes: &[u8]) -> bool {
-        plain_object(bytes).is_ok_and(|config| config["mcpServers"][SERVER] == self.server)
-    }
-
-    /// `bytes` without the entry, and whether nothing else is left in them but an empty
-    /// `mcpServers`. None where they do not hold the entry, as someone changed it.
-    pub fn take_out(&self, bytes: &[u8]) -> Option<(String, bool)> {
-        let mut config = plain_object(bytes).ok()?;
-        let servers = config.get_mut("mcpServers")?.as_object_mut()?;
-        if servers.get(SERVER) != Some(&self.server) {
-            return None;
-        }
-        servers.shift_remove(SERVER);
-        let empty = servers.is_empty() && config.len() == 1;
-        Some((format!("{:#}\n", Value::Object(config)), empty))
-    }
-}
-
-/// `bytes` as a JSON object without comments or trailing commas, the one form Facade can write
-/// back keeping all of the person's content.
-fn plain_object(bytes: &[u8]) -> Result<Map<String, Value>, String> {
-    match serde_json::from_slice(bytes) {
-        Ok(Value::Object(config)) => Ok(config),
-        _ => Err("is not a plain JSON object, which Facade could change without losing what is written in it".into()),
-    }
-}
-
-/// `credential` is the run's, which a server entry the runs in a folder share takes from Devin's
+/// `credential` is the run's, which the entry the runs in a folder share takes from Devin's
 /// environment.
 pub(super) fn tools(
     server: &Server<'_>,
@@ -211,17 +125,7 @@ pub(super) fn tools(
     credential: Option<&str>,
     environment: &BTreeMap<String, String>,
 ) -> Result<Wiring, String> {
-    tools_on(SYSTEM, server, entry, credential, environment)
-}
-
-fn tools_on(
-    system: System,
-    server: &Server<'_>,
-    entry: &Entry<'_>,
-    credential: Option<&str>,
-    environment: &BTreeMap<String, String>,
-) -> Result<Wiring, String> {
-    let (mut settings, mut mcp) = user_settings(server.cwd, environment)?;
+    let (mut settings, mcp) = user_settings(server.cwd, environment)?;
     let (tools_config, launch_notes) = effective_relay(
         server.cwd,
         entry,
@@ -239,69 +143,30 @@ fn tools_on(
     if !allow.contains(&grant) {
         allow.push(grant);
     }
-    if let Some(shared) = project_entry(system, entry.program) {
-        // A Facade server the project already gives the run serves it through Devin's child MCP
-        // host; otherwise the runs here share the project entry, which has to fit in its file.
-        let project_entry = match tools_config {
-            Some(_) => None,
-            None => {
-                let file = server.cwd.join(&shared.file);
-                let bytes = match std::fs::read(&file) {
-                    Ok(bytes) => Some(bytes),
-                    Err(error) if error.kind() == ErrorKind::NotFound => None,
-                    Err(error) => {
-                        return Err(format!("{} could not be read: {error}", file.display()));
-                    }
-                };
-                shared.add(&file, bytes.as_deref())?;
-                Some(shared)
-            }
-        };
-        return Ok(Wiring {
-            settings: Some(settings),
-            env: credential
-                .map(|value| vec![(RUN_TOKEN.into(), value.into())])
-                .unwrap_or_default(),
-            project_entry,
-            tools_config,
-            launch_notes,
-            ..Wiring::default()
-        });
-    }
-    let servers = object_at(&mut mcp, "mcpServers", "the user MCP configuration")?;
-    servers.insert(SERVER.into(), agy_entry(entry));
-
-    let mut config_links = Vec::new();
-    if let Some(user) = devin_config_dir(environment).map(|path| server.cwd.join(path)) {
-        let root = user
-            .parent()
-            .expect("Devin's folder has a configuration root");
-        config_links.extend(config_aliases(root, Path::new(RUN_CONFIG), &["devin"])?);
-        config_links.extend(config_aliases(
-            &user,
-            Path::new(RUN_CONFIG).join("devin").as_path(),
-            &["config.json", "mcp_config.json"],
-        )?);
-    }
-    let overlay = server
-        .folder
-        .join(RUN_CONFIG)
-        .to_string_lossy()
-        .into_owned();
-    let original = serde_json::to_string(&(&overlay, env_var(environment, CONFIG_HOME)))
-        .expect("a configuration directory variable is JSON");
-    let config_key = environment
-        .keys()
-        .find(|key| config_key(key))
-        .map_or(CONFIG_HOME, String::as_str);
+    // A Facade server the project already gives the run serves it through Devin's child MCP host;
+    // otherwise the runs here share the project entry, which has to fit in its file.
+    let project_entry = match tools_config {
+        Some(_) => None,
+        None => {
+            let shared = project_entry(entry.program);
+            let file = server.cwd.join(&shared.file);
+            let bytes = match std::fs::read(&file) {
+                Ok(bytes) => Some(bytes),
+                Err(error) if error.kind() == ErrorKind::NotFound => None,
+                Err(error) => {
+                    return Err(format!("{} could not be read: {error}", file.display()));
+                }
+            };
+            shared.add(&file, bytes.as_deref())?;
+            Some(shared)
+        }
+    };
     Ok(Wiring {
         settings: Some(settings),
-        env: vec![
-            (config_key.into(), overlay),
-            (ORIGINAL_HOME.into(), original),
-        ],
-        files: vec![(USER_MCP.into(), format!("{mcp:#}\n"))],
-        config_links,
+        env: credential
+            .map(|value| vec![(RUN_TOKEN.into(), value.into())])
+            .unwrap_or_default(),
+        project_entry,
         tools_config,
         launch_notes,
         ..Wiring::default()
@@ -504,41 +369,8 @@ fn same_path(first: &Path, second: &Path) -> bool {
             .is_ok_and(|first| second.canonicalize().is_ok_and(|second| first == second))
 }
 
-fn config_aliases(
-    source: &Path,
-    destination: &Path,
-    replaced: &[&str],
-) -> Result<Vec<(PathBuf, PathBuf)>, String> {
-    let error = |error| {
-        format!(
-            "could not read Devin's configuration directory {} ({error})",
-            source.display()
-        )
-    };
-    let entries = match std::fs::read_dir(source) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(why) => return Err(error(why)),
-    };
-    let mut aliases = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(error)?;
-        let name = entry.file_name();
-        if !replaced.iter().any(|item| {
-            if SYSTEM == System::Windows {
-                name.to_str()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(item))
-            } else {
-                name == *item
-            }
-        }) {
-            aliases.push((destination.join(name), entry.path()));
-        }
-    }
-    Ok(aliases)
-}
-
-/// Another Facade Framework run gets the original user config root, even if it was unset.
+/// A child launch from a run an earlier build started gets back the configuration folder that run
+/// replaced, even if it was unset. Runs now leave it as it is.
 pub(super) fn restore_config_home(environment: &mut BTreeMap<String, String>) {
     let Some(original) = environment.remove(ORIGINAL_HOME) else {
         return;
@@ -568,7 +400,7 @@ fn user_settings(
     environment: &BTreeMap<String, String>,
 ) -> Result<(Value, Value), String> {
     let user = devin_config_dir(environment).map(|path| cwd.join(path));
-    let mut settings = user
+    let settings = user
         .as_ref()
         .map(|dir| read_object(&dir.join("config.json")))
         .transpose()?
@@ -578,13 +410,9 @@ fn user_settings(
         .map(|dir| read_object(&dir.join("mcp_config.json")))
         .transpose()?
         .unwrap_or_else(|| json!({}));
-    // Move old-style user entries into the run's sibling file. No migration has to write to the
-    // user's config, and the current dedicated MCP settings take precedence over legacy entries.
-    if let Some(legacy) = settings
-        .as_object_mut()
-        .expect("read_object checked")
-        .remove("mcpServers")
-    {
+    // Old-style user entries in the settings stay there, for Devin to read as it does; the dedicated
+    // MCP settings take precedence over them where both name a server.
+    if let Some(legacy) = settings.get("mcpServers").cloned() {
         let legacy = legacy
             .as_object()
             .ok_or("the user configuration's mcpServers is not an object")?;
@@ -604,7 +432,7 @@ pub(super) fn settings(
     environment: &BTreeMap<String, String>,
 ) -> Option<MergedSettings> {
     let (mut settings, name) = match &wiring.settings {
-        Some(settings) => (settings.clone(), USER_SETTINGS),
+        Some(settings) => (settings.clone(), RUN_SETTINGS),
         None => (
             devin_config_dir(environment)
                 .map(|path| read_object(&cwd.join(path).join("config.json")))
@@ -649,26 +477,12 @@ mod tests {
     use crate::RUN_CREDENTIAL_ARG;
     use crate::test_folder::TestFolder;
 
-    /// The script of an encoded PowerShell launcher.
-    fn script(entry: &Value) -> String {
-        let bytes = facade_base::base64::decode(entry["args"][3].as_str().unwrap()).unwrap();
-        let (pairs, _) = bytes.as_chunks::<2>();
-        String::from_utf16(
-            &pairs
-                .iter()
-                .copied()
-                .map(u16::from_le_bytes)
-                .collect::<Vec<_>>(),
-        )
-        .unwrap()
-    }
-
-    /// On Windows the runs in a folder share one project entry, which holds no run's identity:
-    /// the run's credential reaches the relay through Devin's environment, and the launcher starts
-    /// no relay without it.
+    /// On every system the Devin runs in a folder share one project entry, which holds no run's
+    /// identity: the run's credential reaches the launcher through Devin's environment. The run
+    /// keeps no configuration folder of its own, and its settings go in a file --config names.
     #[test]
-    fn devin_on_windows_shares_a_project_entry_without_the_run_s_identity() {
-        let home = TestFolder::new("rules-devin-windows-entry");
+    fn devin_runs_share_a_project_entry_without_the_run_s_identity() {
+        let home = TestFolder::new("rules-devin-entry");
         let cwd = home.join("project");
         std::fs::create_dir_all(&cwd).unwrap();
         let environment = BTreeMap::from([(
@@ -678,133 +492,58 @@ mod tests {
         let folder = home.join("run");
         let run_env = [("FACADE_HOME".to_string(), "/home/.facade".to_string())];
         let server = Server {
-            program: "C:/facade/bin/facade-mcp.exe",
+            program: "/opt/facade/bin/facade-mcp",
             env: &run_env,
             folder: &folder,
             instructions: "Instructions",
             cwd: &cwd,
-            facade: "C:/facade/bin/facade.exe",
+            facade: "/opt/facade/bin/facade",
         };
+        let token = "0123456789abcdef".repeat(4);
         let entry = Entry {
             program: server.program,
-            args: vec![RUN_CREDENTIAL_ARG.into(), "run-token-1".into()],
+            args: vec![RUN_CREDENTIAL_ARG.into(), token.clone()],
             env: &run_env,
         };
-        let windows = || {
-            tools_on(
-                System::Windows,
-                &server,
-                &entry,
-                Some("run-token-1"),
-                &environment,
-            )
-        };
-        let wiring = windows().unwrap();
-        let shared = shared_entry(server.program);
-        assert_eq!(
-            wiring.project_entry,
-            Some(ProjectEntry::new(PROJECT_ENTRY_FILE, shared.clone()))
-        );
-        assert_eq!(shared["command"], "powershell.exe");
-        assert!(shared.get("env").is_none(), "{shared}");
-        let launcher = script(&shared);
-        assert!(
-            launcher.contains("C:/facade/bin/facade-mcp.exe"),
-            "{launcher}"
-        );
-        assert!(
-            launcher.contains("if (-not $token) { exit 1 }"),
-            "{launcher}"
-        );
-        assert!(!shared.to_string().contains("run-token-1"));
-        assert_eq!(
-            wiring.env,
-            [(RUN_TOKEN.to_string(), "run-token-1".to_string())]
-        );
+        let wire = || tools(&server, &entry, Some(&token), &environment);
+        let wiring = wire().unwrap();
+        let shared = project_entry(server.program);
+        assert_eq!(wiring.project_entry, Some(shared.clone()));
+        assert_eq!(shared.file, Path::new(PROJECT_ENTRY_FILE));
+        let added = shared.add(Path::new("f"), None).unwrap().unwrap();
+        let server_entry: Value = serde_json::from_str(&added).unwrap();
+        let server_entry = &server_entry["mcpServers"][SERVER];
+        assert!(server_entry.get("env").is_none(), "{server_entry}");
+        assert!(!added.contains(&token));
+        assert!(added.contains("facade-mcp"));
+        assert_eq!(wiring.env, [(RUN_TOKEN.to_string(), token.clone())]);
         assert!(wiring.files.is_empty() && wiring.config_links.is_empty());
         assert_eq!(
             wiring.settings.unwrap()["permissions"]["allow"],
             json!(["mcp__facade__*"])
         );
-        // macOS and Linux keep the private configuration root.
-        let unix = tools_on(
-            System::Unix,
-            &server,
-            &entry,
-            Some("run-token-1"),
-            &environment,
-        )
-        .unwrap();
-        assert!(unix.project_entry.is_none());
-        assert!(unix.files.iter().any(|(name, _)| name == USER_MCP));
 
         // A later run in the folder shares the entry an earlier one added, beside the person's.
         let file = cwd.join(PROJECT_ENTRY_FILE);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let mut config =
-            json!({ "mcpServers": { "db": { "command": "db-mcp" }, "facade": shared } });
+        let mut config: Value = serde_json::from_str(&added).unwrap();
+        config["mcpServers"]["db"] = json!({ "command": "db-mcp" });
         std::fs::write(&file, config.to_string()).unwrap();
-        assert_eq!(
-            windows().unwrap().project_entry,
-            Some(ProjectEntry::new(
-                PROJECT_ENTRY_FILE,
-                shared_entry(server.program)
-            ))
-        );
+        assert_eq!(wire().unwrap().project_entry, Some(shared));
 
         // A facade server of the person's own there takes precedence: the run has no tools.
         config["mcpServers"]["facade"] = json!({ "command": "their-server" });
         std::fs::write(&file, config.to_string()).unwrap();
-        let why = windows().map(|_| ()).unwrap_err();
+        let why = wire().map(|_| ()).unwrap_err();
         assert!(why.contains("not Facade's"), "{why}");
 
         // A file Devin reads but Facade could not write back whole, as it has a comment, is left
         // as it is, and the run has no tools; Facade does not find out only as it writes.
         let commented = "{\n  // the person's note\n  \"mcpServers\": {}\n}";
         std::fs::write(&file, commented).unwrap();
-        let why = windows().map(|_| ()).unwrap_err();
+        let why = wire().map(|_| ()).unwrap_err();
         assert!(why.contains("not a plain JSON object"), "{why}");
         assert!(why.contains("the run has no Facade tools"), "{why}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), commented);
-    }
-
-    /// The entry goes into a file beside the person's content and comes out of it as it went in;
-    /// a server of the person's own, or a file Facade could not write back whole, keeps it out.
-    #[test]
-    fn a_project_entry_goes_in_and_out_of_the_file_s_text() {
-        let entry = ProjectEntry::new(PROJECT_ENTRY_FILE, json!({ "command": "launcher" }));
-        let file = Path::new("project").join(PROJECT_ENTRY_FILE);
-        let added = entry.add(&file, None).unwrap().unwrap();
-        assert!(entry.is_in(added.as_bytes()));
-        assert_eq!(entry.add(&file, Some(added.as_bytes())), Ok(None));
-        assert!(entry.take_out(added.as_bytes()).unwrap().1);
-
-        let theirs = r#"{"mcpServers":{"db":{"command":"db-mcp"}},"note":"mine"}"#;
-        let added = entry.add(&file, Some(theirs.as_bytes())).unwrap().unwrap();
-        let (rest, empty) = entry.take_out(added.as_bytes()).unwrap();
-        assert!(!empty);
-        assert_eq!(
-            serde_json::from_str::<Value>(&rest).unwrap(),
-            serde_json::from_str::<Value>(theirs).unwrap()
-        );
-
-        let changed = added.replace("launcher", "edited");
-        assert!(!entry.is_in(changed.as_bytes()));
-        assert!(entry.take_out(changed.as_bytes()).is_none());
-        let own = r#"{"mcpServers":{"facade":{"command":"their-server"}}}"#;
-        let why = entry.add(&file, Some(own.as_bytes())).unwrap_err();
-        assert!(
-            why.contains("not Facade's") && why.contains("no Facade tools"),
-            "{why}"
-        );
-        for unread in [
-            "{ // a comment\n}",
-            "[]",
-            "{\"mcpServers\": []}",
-            "{\"a\": 1,}",
-        ] {
-            let why = entry.add(&file, Some(unread.as_bytes())).unwrap_err();
-            assert!(why.starts_with(&file.display().to_string()), "{why}");
-        }
     }
 }
