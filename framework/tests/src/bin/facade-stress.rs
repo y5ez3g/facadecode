@@ -21,6 +21,23 @@
 //! machine (D6.9): a measure more than 20% worse, and worse by more than its noise floor, fails.
 //! The program exits 1 when a target or the comparison fails, naming what failed, and 2 when the
 //! baseline is of another shape.
+//!
+//! Performance suites: `--suite core|scale|stress|quick --out <folder> [--samples 150] [--role <machine role>]
+//! [--bin-dir <folder>] [--perf] [--stand-in grok] [--levels 1,10,50,100] [--flooders 100]
+//! [--only s1,c2,s3,s5] [--flood-seconds 600] [--r3-cooldown 0] [--idle-seconds 60] [--enter-need-ms 0] [--load-agents 20]
+//! [--load-seconds 3600] [--rest-seconds 1200] [--warmup-seconds 300] [--sample-seconds 30]
+//! [--baseline <summary.json>]` write
+//! samples, a manifest, a summary and a table to
+//! `--out` (see `suites.rs`). `--bin-dir` runs the installed build there, its `facade` and
+//! `facade-mcp`, with this workspace's fake CLI; `--perf` marks a measurement build, whose
+//! processes then write their records under the test home's `perf` folder. `--enter-need-ms` is
+//! the wait before Enter the CLI really needs, part of S1's unavoidable time (the rule's own wait
+//! is only noted). `--summarize <folder> [--enter-need-ms <n>]` writes a folder's summary and table
+//! again, with another such wait in files named after it, and `--compare <summary> <baseline summary>` writes
+//! `compare.json` beside the first.
+
+#[path = "facade-stress/suites.rs"]
+mod suites;
 
 #[cfg(unix)]
 use std::io::{Read, Write};
@@ -71,6 +88,10 @@ struct Options {
     large: usize,
     json: Option<String>,
     baseline: Option<String>,
+    suite: Option<suites::SuiteOptions>,
+    summarize: Option<String>,
+    compare: Option<(String, String)>,
+    enter_need_ms: Option<f64>,
 }
 
 fn options() -> Options {
@@ -80,6 +101,32 @@ fn options() -> Options {
         large: 0,
         json: None,
         baseline: None,
+        suite: None,
+        summarize: None,
+        compare: None,
+        enter_need_ms: None,
+    };
+    let mut suite = suites::SuiteOptions {
+        suite: String::new(),
+        samples: 150,
+        out: std::path::PathBuf::new(),
+        role: "unnamed".into(),
+        bin_dir: None,
+        perf: false,
+        stand_in: "grok".into(),
+        levels: vec![1, 10, 50, 100],
+        flooders: 100,
+        flood_seconds: 600,
+        idle_seconds: 60,
+        enter_need_ms: 0.0,
+        load_agents: 20,
+        load_seconds: 3600,
+        rest_seconds: 1200,
+        warmup_seconds: 300,
+        sample_seconds: 30,
+        baseline: None,
+        r3_cooldown_seconds: 0,
+        only: Vec::new(),
     };
     let mut args = std::env::args_os()
         .skip(1)
@@ -92,7 +139,58 @@ fn options() -> Options {
         };
         match arg.as_str() {
             "--agents" => options.agents = number("--agents"),
-            "--flooders" => options.flooders = number("--flooders"),
+            "--flooders" => {
+                options.flooders = number("--flooders");
+                suite.flooders = options.flooders;
+            }
+            "--suite" => suite.suite = args.next().expect("--suite takes a name"),
+            "--samples" => suite.samples = number("--samples"),
+            "--flood-seconds" => suite.flood_seconds = number("--flood-seconds") as u64,
+            "--idle-seconds" => suite.idle_seconds = number("--idle-seconds") as u64,
+            "--out" => suite.out = args.next().expect("--out takes a folder").into(),
+            "--role" => suite.role = args.next().expect("--role takes a name"),
+            "--bin-dir" => suite.bin_dir = args.next().map(Into::into),
+            "--perf" => suite.perf = true,
+            "--stand-in" => suite.stand_in = args.next().expect("--stand-in takes a CLI"),
+            "--levels" => {
+                suite.levels = args
+                    .next()
+                    .expect("--levels takes numbers")
+                    .split(',')
+                    .map(|n| n.trim().parse().expect("--levels takes numbers"))
+                    .collect()
+            }
+            "--enter-need-ms" => {
+                let need = number("--enter-need-ms") as f64;
+                suite.enter_need_ms = need;
+                options.enter_need_ms = Some(need);
+            }
+            "--only" => {
+                suite.only = args
+                    .next()
+                    .expect("--only takes parts: s1,c2,s3,s5")
+                    .split(',')
+                    .map(|part| part.trim().to_string())
+                    .collect();
+                for part in &suite.only {
+                    assert!(
+                        ["s1", "c2", "s3", "s5"].contains(&part.as_str()),
+                        "--only takes s1, c2, s3 and s5, not {part}"
+                    );
+                }
+            }
+            "--r3-cooldown" => suite.r3_cooldown_seconds = number("--r3-cooldown") as u64,
+            "--load-agents" => suite.load_agents = number("--load-agents"),
+            "--load-seconds" => suite.load_seconds = number("--load-seconds") as u64,
+            "--rest-seconds" => suite.rest_seconds = number("--rest-seconds") as u64,
+            "--warmup-seconds" => suite.warmup_seconds = number("--warmup-seconds") as u64,
+            "--sample-seconds" => suite.sample_seconds = number("--sample-seconds") as u64,
+            "--summarize" => options.summarize = args.next(),
+            "--compare" => {
+                let summary = args.next().expect("--compare takes two summaries");
+                let baseline = args.next().expect("--compare takes two summaries");
+                options.compare = Some((summary, baseline));
+            }
             "--large" => options.large = number("--large"),
             "--json" => options.json = args.next(),
             "--baseline" => options.baseline = args.next(),
@@ -100,6 +198,14 @@ fn options() -> Options {
                 panic!("unknown option {other}; see the comment at the top of facade-stress.rs")
             }
         }
+    }
+    if !suite.suite.is_empty() {
+        suite.baseline = options.baseline.clone().map(Into::into);
+        assert!(
+            !suite.out.as_os_str().is_empty(),
+            "--suite needs --out <folder>"
+        );
+        options.suite = Some(suite);
     }
     options
 }
@@ -447,7 +553,41 @@ fn compare(report: &Value, baseline: &Value) -> Result<Vec<String>, String> {
 }
 
 fn main() {
-    let options = options();
+    let mut options = options();
+    if let Some(folder) = &options.summarize {
+        let folder = std::path::Path::new(folder);
+        let summary = match options.enter_need_ms {
+            Some(need) => {
+                facade_scenarios::perf::summarize_folder_with(folder, &[("enter_need_ms", need)])
+            }
+            None => facade_scenarios::perf::summarize_folder(folder),
+        }
+        .expect("the folder's samples");
+        print!("{}", facade_scenarios::perf::table(&summary));
+        return;
+    }
+    if let Some((summary, baseline)) = &options.compare {
+        let read = |path: &str| -> Value {
+            serde_json::from_str(&std::fs::read_to_string(path).expect("the summary"))
+                .expect("the summary is JSON")
+        };
+        let compared = facade_scenarios::perf::compare(&read(summary), &read(baseline));
+        let out = std::path::Path::new(summary).with_file_name("compare.json");
+        facade_scenarios::perf::write_json(&out, &compared).expect("compare.json is written");
+        println!("written to {}", out.display());
+        return;
+    }
+    if let Some(suite) = options.suite.take() {
+        if let Some(folder) = &suite.bin_dir {
+            let programs =
+                std::env::temp_dir().join(format!("facade-perf-programs-{}", std::process::id()));
+            use_installed_build(folder, &programs);
+        }
+        // Under Cargo the first use of the programs builds them: before any timer starts.
+        test_binaries();
+        suites::run(suite);
+        return;
+    }
     // Under Cargo the first use of the programs builds them: before any timer starts.
     test_binaries();
     let mut report = json!({

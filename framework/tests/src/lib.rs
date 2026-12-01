@@ -13,6 +13,7 @@ mod connections;
 mod home;
 mod machines;
 mod mcp;
+pub mod perf;
 mod providers;
 mod system;
 mod terminal;
