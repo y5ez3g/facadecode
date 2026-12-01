@@ -150,10 +150,12 @@ mod tests {
         let cwd = folder.join("project");
         std::fs::create_dir_all(home_folder.join(".cursor")).unwrap();
         std::fs::create_dir_all(&cwd).unwrap();
-        let environment = BTreeMap::from([(
-            "HOME".to_string(),
-            home_folder.to_string_lossy().into_owned(),
-        )]);
+        // The person's home folder: HOME on macOS and Linux, USERPROFILE on Windows.
+        let home_path = home_folder.to_string_lossy().into_owned();
+        let environment = BTreeMap::from([
+            ("HOME".to_string(), home_path.clone()),
+            ("USERPROFILE".to_string(), home_path),
+        ]);
         assert!(imports_off(&cwd, &environment).is_empty());
 
         std::fs::write(

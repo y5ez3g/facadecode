@@ -103,6 +103,20 @@ impl Given<'_> {
                 assert_eq!(script.file_name().unwrap(), "kiro-relay.ps1");
                 std::fs::read_to_string(script).unwrap()
             }
+            // On Windows the launcher of an entry the runs in a project share is an encoded
+            // PowerShell script, which names the credential argument.
+            #[cfg(windows)]
+            Native::Devin | Native::Grok => {
+                let args: Vec<_> = server["args"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|word| word.as_str().unwrap())
+                    .collect();
+                let program = server["command"].as_str().unwrap();
+                powershell_script(&format!("{program} {}", args.join(" ")))
+                    .expect("the shared entry's encoded launcher")
+            }
             _ => words,
         }
     }
