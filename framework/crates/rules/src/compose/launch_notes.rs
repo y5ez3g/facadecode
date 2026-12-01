@@ -111,6 +111,15 @@ impl<'a> Notes<'a> {
                 }
                 "FACADE_RUN_TOKEN" => "to authenticate the run's relay with a private credential",
                 "FAKECLI_SESSION_HOOK" => "to record the test CLI's native session",
+                "GROK_PROMPT_SUGGESTIONS" => {
+                    "to turn off Grok Build's suggested prompts, which it draws in the input box"
+                }
+                "GROK_CLAUDE_MCPS_ENABLED" => {
+                    "because ~/.claude.json names a facade server, which Grok Build would otherwise import and start beside the run's. Grok Build imports none of the servers in ~/.claude.json for this run"
+                }
+                "GROK_CURSOR_MCPS_ENABLED" => {
+                    "because Cursor's mcp.json names a facade server, which Grok Build would otherwise import and start beside the run's. Grok Build imports none of the servers in Cursor's mcp.json for this run"
+                }
                 "PI_SKIP_VERSION_CHECK" => {
                     "to skip Pi's own version check for this unattended launch. Pi may still check configured extension packages for updates"
                 }
@@ -144,6 +153,8 @@ impl<'a> Notes<'a> {
         match cli {
             "agy" => self.push("Added a title command to record the native conversation."),
             "agent" => self.push("Added a sessionStart hook to record the native conversation."),
+            "grok" if command.new_session.is_some() => self.push("Started a new Grok Build session with an ID Facade picked, to record the native conversation."),
+            "grok" => (),
             "opencode" => self.push("Added a session plugin to record the native conversation."),
             "pi" => self.push("Added a session_start hook to record the native conversation."),
             "fake" => self.push("Added a test hook to record the native conversation."),
@@ -197,6 +208,7 @@ impl<'a> Notes<'a> {
                 "agy" | "devin" | "omp" => settings_applied,
                 "kiro-cli" => command.workspace_file.is_some(),
                 "claude" | "codex" | "copilot" | "opencode" | "qoder" => true,
+                "grok" => self.policy.yolo.is_none(),
                 _ => false,
             };
             if permission_applied {
@@ -204,8 +216,18 @@ impl<'a> Notes<'a> {
             }
         }
         if let Some(entry) = &command.project_entry {
+            let (name, why) = match cli {
+                "grok" => (
+                    "Grok Build",
+                    "Grok Build takes no MCP server for one run alone",
+                ),
+                _ => (
+                    "Devin",
+                    "Devin on Windows reads MCP servers only from its own and the project's files",
+                ),
+            };
             self.push(format!(
-                "Added Facade's facade server to {} in the workspace where it is missing. The Devin runs in this folder share it, because Devin on Windows reads MCP servers only from its own and the project's files. It holds no run's identity, so a Devin session you start there yourself sees a facade server that does not start. Facade takes it out after the last of those runs.",
+                "Added Facade's facade server to {} in the workspace where it is missing. The {name} runs in this folder share it, because {why}. It holds no run's identity, so a {name} session you start there yourself sees a facade server that does not start. Facade takes it out after the last of those runs.",
                 entry.file.display()
             ));
         }
@@ -234,6 +256,7 @@ impl<'a> Notes<'a> {
         }
         match cli {
             "claude" if settings_applied => self.push("Configured Claude to skip the dangerous mode confirmation because YOLO is on for this unattended launch."),
+            "grok" => self.push("Configured Grok Build to trust the starting folder because YOLO is on for this unattended launch. Grok Build saves the folder in trusted_folders.toml in its home folder. Later Grok Build sessions there inherit that trust."),
             "agent" => self.push("Configured Cursor to trust the starting folder because YOLO is on for this unattended launch. For a new workspace, Cursor saves a .workspace-trusted marker in its data directory. Later Cursor sessions there inherit that trust."),
             "codex" | "kiro-cli" | "muse" => self.push("Configured the CLI to trust the starting folder because YOLO is on for this unattended launch."),
             "devin" => self.push("Bypassed Devin's workspace trust check because YOLO is on for this unattended launch."),

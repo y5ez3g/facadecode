@@ -105,8 +105,8 @@ impl Preparation {
             file: &session_file,
             cwd: Path::new(request.cwd),
         };
-        let captures = request.session.is_some()
-            || rule.session.capture == facade_rules::Capture::SessionStart;
+        let captures =
+            request.session.is_some() || rule.session.capture != facade_rules::Capture::None;
         let report = captures.then_some(&report);
         let credential_args = [RUN_CREDENTIAL_ARG.to_owned(), new_credential()];
         let [_, credential] = &credential_args;
@@ -183,6 +183,7 @@ impl Preparation {
             env: added,
             launch_env,
             captures,
+            new_session,
             files: mut contents,
             config_links,
             workspace_file,
@@ -211,10 +212,11 @@ impl Preparation {
         if let Some(program) = request.program {
             launch.program = program.to_owned();
         }
-        // A chosen saved session belongs to this run until the CLI reports a change.
+        // A chosen saved session belongs to this run until the CLI reports a change, as does the
+        // new session Facade picked for a CLI whose session is captured at launch.
         let session = match request.session {
             Some(session) => Some(Some(session)),
-            None => captures.then_some(None),
+            None => captures.then_some(new_session.as_deref()),
         };
         if session.is_some() {
             notes.push(format!("Wrote {} in the run's private folder to track the native conversation. Facade removes it when the agent resumes or is removed.", facade_rules::SESSION_FILE));

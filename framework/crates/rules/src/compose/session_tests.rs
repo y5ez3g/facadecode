@@ -78,6 +78,7 @@ fn a_start_runs_the_program_the_rule_s_arguments_the_hook_then_the_person_s_word
         env: Vec::new(),
         launch_env: BTreeMap::new(),
         captures: false,
+        new_session: None,
         files: Vec::new(),
         config_links: Vec::new(),
         plugin: Vec::new(),

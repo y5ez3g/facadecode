@@ -1570,7 +1570,7 @@ mod tests {
             .filter(|entry| !entry.problems.is_empty())
             .map(|entry| (entry.name.as_str(), &entry.problems[..]))
             .collect();
-        let types = "claude, codex, agy, muse, opencode, pi, devin, agent, kiro-cli, qoder, omp, copilot, custom";
+        let types = "claude, codex, agy, muse, opencode, pi, devin, agent, kiro-cli, qoder, omp, copilot, grok, custom";
         assert_eq!(
             said,
             [
@@ -1765,7 +1765,7 @@ mod tests {
         let icons = [
             &[
                 "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli",
-                "qoder", "omp", "copilot",
+                "qoder", "omp", "copilot", "grok",
             ][..],
             &ROBOTS,
         ]

@@ -74,7 +74,7 @@ pub struct ManagedServer<'a> {
 }
 
 /// The rule files of the CLIs Facade Framework starts, by name, in the order `facade` lists them.
-const FILES: [(&str, &str); 12] = [
+const FILES: [(&str, &str); 13] = [
     ("claude", include_str!("../../../rules/claude.json")),
     ("codex", include_str!("../../../rules/codex.json")),
     ("agy", include_str!("../../../rules/agy.json")),
@@ -87,6 +87,7 @@ const FILES: [(&str, &str); 12] = [
     ("qoder", include_str!("../../../rules/qoder.json")),
     ("omp", include_str!("../../../rules/omp.json")),
     ("copilot", include_str!("../../../rules/copilot.json")),
+    ("grok", include_str!("../../../rules/grok.json")),
 ];
 
 /// The test CLI's rule. Only debug builds carry it, as only they run the test gates: a release
@@ -359,6 +360,10 @@ pub struct CommandLineRule {
     /// The nonpersistent updater switches for unattended starts and resumes.
     #[serde(default)]
     pub agent_env: BTreeMap<String, String>,
+    /// Variables every start and resume of the CLI sets for the run alone, as Grok Build's
+    /// `GROK_PROMPT_SUGGESTIONS`. Like `agent_env`, a child launch gets back what they replaced.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
 }
 
 /// How the CLI's session is reported and resumed.
@@ -370,6 +375,10 @@ pub struct SessionRule {
     /// stands for its ID.
     #[serde(default)]
     pub resume: Option<Vec<String>>,
+    /// The arguments that start a new session with the ID Facade Framework picks, for a CLI whose
+    /// session is captured at launch; `${session_id}` stands for the ID.
+    #[serde(default)]
+    pub new: Option<Vec<String>>,
     /// A stopped managed run can resume only if the CLI has saved the session in its history.
     #[serde(default)]
     pub resume_requires_saved_session: bool,
@@ -383,6 +392,9 @@ pub enum Capture {
     /// session-start hook, which runs `facade hook session-start`, or through a plugin or extension
     /// of the run's.
     SessionStart,
+    /// Facade Framework picks a new session's ID and gives it to the CLI with `session.new`, as
+    /// Grok Build's `--session-id`; the run's session file records it at launch.
+    Launch,
     /// The CLI does not report its session.
     None,
 }
@@ -993,7 +1005,26 @@ impl Rule {
             Capture::None if resume.is_some() => {
                 Err("session.resume needs a captured session".into())
             }
+            Capture::None if self.session.new.is_some() => {
+                Err("session.new needs a session captured at launch".into())
+            }
             Capture::None => Ok(()),
+            Capture::Launch => {
+                let new = self
+                    .session
+                    .new
+                    .as_deref()
+                    .ok_or("a CLI whose session is captured at launch needs session.new")?;
+                command_line::check_resume(new).map_err(|_| {
+                    "session.new must name ${session_id} exactly once and nothing else to fill in"
+                })?;
+                let resume =
+                    resume.ok_or("a CLI whose session is captured needs session.resume")?;
+                command_line::check_resume(resume)
+            }
+            Capture::SessionStart if self.session.new.is_some() => {
+                Err("session.new needs a session captured at launch".into())
+            }
             Capture::SessionStart => {
                 let resume =
                     resume.ok_or("a CLI whose session is captured needs session.resume")?;
@@ -1489,13 +1520,14 @@ pub fn is_launch_env_value(name: &str, value: &str) -> bool {
         rules.iter().any(|rule| {
             [
                 &rule.launch.agent_env,
+                &rule.launch.env,
                 &rule.yolo.work.env,
                 &rule.yolo.startup.env,
             ]
             .iter()
             .any(|env| env.get(name).is_some_and(|generated| generated == value))
         })
-    })
+    }) || wiring::is_launch_switch(name, value)
 }
 
 /// Whether this generated wiring value needs the original user value restored on a child launch.
@@ -1736,7 +1768,7 @@ mod tests {
             names,
             [
                 "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli",
-                "qoder", "omp", "copilot", "fake"
+                "qoder", "omp", "copilot", "grok", "fake"
             ]
         );
         let names = |files: &[(&str, &str)]| {
@@ -1749,7 +1781,7 @@ mod tests {
             names(&FILES),
             [
                 "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli",
-                "qoder", "omp", "copilot"
+                "qoder", "omp", "copilot", "grok"
             ],
             "what a release carries"
         );

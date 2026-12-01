@@ -50,6 +50,9 @@ pub struct CommandLine {
     pub launch_env: BTreeMap<String, String>,
     /// The CLI reports its session to the run's session file.
     pub captures: bool,
+    /// The ID of the new session Facade Framework picked and gave the CLI, for a CLI whose session
+    /// is captured at launch: the run's session file records it from the start.
+    pub new_session: Option<String>,
     /// The files the run's folder holds for the CLI: each name and its text.
     pub files: Vec<(String, String)>,
     /// Aliases inside the private run folder to the user's existing configuration entries.
@@ -113,6 +116,10 @@ pub fn start_managed_launch_command(
     let reports = wiring::report_session(&rule.cli, &mut wiring, session, server);
     let hooked = hook(rule, words, session, &wiring, environment);
     let mut command = rule_args(rule, policy.yolo);
+    let new_session = session.and_then(|_| new_session(rule));
+    if let Some((_, args)) = &new_session {
+        command.extend(args.iter().cloned());
+    }
     let (hook_args, rest) = (hooked.args, hooked.rest);
     notes.arguments(&command[1..]);
     notes.arguments(&hook_args);
@@ -133,7 +140,10 @@ pub fn start_managed_launch_command(
         environment,
     );
     // A CLI that reports its session through its settings reports it only where they merged.
-    let captures = wiring.captures || hooked.reported || (reports && !merged.is_empty());
+    let captures = wiring.captures
+        || hooked.reported
+        || (reports && !merged.is_empty())
+        || new_session.is_some();
     let after_words = wiring.takes_values_to_next_option && hook_args.is_empty();
     notes.arguments(&wiring.args);
     notes.settings_arguments(&merged);
@@ -161,6 +171,7 @@ pub fn start_managed_launch_command(
         env: [hooked.env, wiring.env].concat(),
         launch_env,
         captures,
+        new_session: new_session.map(|(id, _)| id),
         files: [wiring.files, hooked.files, settings_files].concat(),
         config_links: wiring.config_links,
         plugin: wiring.plugin,
@@ -245,6 +256,7 @@ pub fn resume_managed_launch_command(
         env: [hooked.env, wiring.env].concat(),
         launch_env,
         captures,
+        new_session: None,
         files: [wiring.files, hooked.files, settings_files].concat(),
         config_links: wiring.config_links,
         plugin: wiring.plugin,
@@ -306,11 +318,11 @@ fn wire(
     };
     wiring.profile_name = profile.unwrap_or_default();
     wiring.unattended = policy.unattended;
-    let mut launch_env = if policy.unattended {
-        rule.launch.agent_env.clone()
-    } else {
-        BTreeMap::new()
-    };
+    let mut launch_env = rule.launch.env.clone();
+    if policy.unattended {
+        launch_env.extend(rule.launch.agent_env.clone());
+    }
+    launch_env.extend(std::mem::take(&mut wiring.launch_env));
     for (change, folder) in [
         (&rule.yolo.work, policy.yolo),
         (&rule.yolo.startup, policy.startup_folder()),
@@ -365,6 +377,33 @@ fn hook(
             reported: false,
         },
     }
+}
+
+/// A new session's ID and the arguments that give it to the CLI, for a CLI whose session is
+/// captured at launch: a random UUID, version 4.
+fn new_session(rule: &Rule) -> Option<(String, Vec<String>)> {
+    if rule.session.capture != crate::Capture::Launch {
+        return None;
+    }
+    let new = rule.session.new.as_deref()?;
+    let id = random_uuid();
+    Some((id.clone(), crate::command_line::resume_args(new, &id)))
+}
+
+/// A random UUID, version 4, in lowercase.
+fn random_uuid() -> String {
+    let high = facade_base::random_u64();
+    let low = facade_base::random_u64();
+    let high = (high & !0xf000) | 0x4000;
+    let low = (low & !(0b11 << 62)) | (0b10 << 62);
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        high >> 32,
+        (high >> 16) & 0xffff,
+        high & 0xffff,
+        low >> 48,
+        low & 0xffff_ffff_ffff
+    )
 }
 
 /// The program, the rule's own arguments, and the selected approval mode.
