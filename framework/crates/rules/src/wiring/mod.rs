@@ -7,7 +7,7 @@
 //! where the CLI can approve one server's. A managed relay entry carries
 //! the run credential in its server arguments and uses `FACADE_HOME` to find the daemon. Two
 //! entries hold no identity: Antigravity's plugin, which each run loads from its own private
-//! folder, and Devin's project entry on Windows, which the runs in a folder share and so is not for
+//! folder, and a project entry, which the runs in a folder share and so is not for
 //! the run alone. Their launcher takes the run's credential from `FACADE_RUN_TOKEN` in the CLI's
 //! environment. A relay without a credential can prove its session to the daemon where the CLI
 //! supplies that evidence.
@@ -49,7 +49,8 @@ pub use session_report::SessionReport;
 pub(crate) use session_report::{Hooked, install_hook};
 
 /// The `facade` server of `program` that the runs of `cli` in a folder share in a project MCP
-/// file: Devin's on Windows. None for any other.
+/// file, for a CLI that reads MCP servers only from its own files and the project's. None for any
+/// other.
 pub fn project_entry(cli: &str, program: &str) -> Option<ProjectEntry> {
     match cli {
         "devin" => Some(devin::project_entry(program)),
@@ -156,7 +157,7 @@ pub(crate) struct Wiring {
     /// One native configuration file read from the workspace, named relative to its root.
     pub(crate) workspace_file: Option<(PathBuf, String)>,
     /// The `facade` server the runs in the folder the CLI starts in share in a project MCP file.
-    /// It holds no run's identity. Devin's on Windows.
+    /// It holds no run's identity.
     pub(crate) project_entry: Option<ProjectEntry>,
 }
 

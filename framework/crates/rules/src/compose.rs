@@ -58,7 +58,7 @@ pub struct CommandLine {
     /// A native configuration file named relative to the workspace and owned by this run.
     pub workspace_file: Option<(PathBuf, String)>,
     /// The `facade` server the runs in the folder the CLI starts in share in a project MCP file,
-    /// which holds no run's identity: Devin's on Windows.
+    /// which holds no run's identity.
     pub project_entry: Option<wiring::ProjectEntry>,
     /// How the CLI was given Facade Framework's tools.
     pub tools: Tools,

@@ -305,8 +305,9 @@
 		// What Facade Framework always adds:
 		// - Facade Framework passes --config with a run copy of your Devin configuration that adds a session
 		//   hook, which writes down which conversation the agent is in, and allows Facade Framework's tools.
-		// - Facade Framework sets XDG_CONFIG_HOME, or APPDATA on Windows, to a run folder that holds your other
-		//   configuration entries and a devin/mcp_config.json that adds Facade Framework's server.
+		// - Facade Framework adds its facade server to .devin/mcp_config.local.json in the working directory
+		//   where it is missing. The agents in that folder share it, and it holds no agent's identity. After
+		//   the last of them, Facade Framework puts back what the file held.
 		// - Facade Framework passes --process-model in-process so Devin runs its local agent in its own process.
 		// - To resume an existing agent, Facade Framework passes --resume <id>.
 		//

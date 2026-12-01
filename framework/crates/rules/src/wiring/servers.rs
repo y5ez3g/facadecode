@@ -15,7 +15,7 @@ pub(super) const SERVER: &str = "facade";
 /// The variable in which a CLI's environment carries the run's credential to a launcher of the
 /// server, for a server entry that holds no run's identity: Antigravity's plugin, which each run
 /// loads from its own private folder but a process that inherits the run's environment can load
-/// too, and Devin's project entry on Windows, which the runs in a folder share. The launcher removes
+/// too, and a project entry, which the runs in a folder share. The launcher removes
 /// it from the relay's environment.
 pub(super) const RUN_TOKEN: &str = "FACADE_RUN_TOKEN";
 /// The action pattern OpenCode uses for the server's tools.

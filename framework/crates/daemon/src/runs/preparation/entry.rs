@@ -1,11 +1,10 @@
 //! A project shared entry: Facade Framework's `facade` server in a project MCP file of a CLI's, which
-//! the runs in that folder share while any of them runs (Devin's, and Grok Build's). The entry holds
-//! no run's identity. Rules say what the entry looks like in the file; this keeps the file. The
-//! person's own content stays: after the last run that uses the entry, a file unchanged since
-//! Facade wrote it gets back what it held before, and a changed one loses only Facade's entry.
-//! Only a file or folder that did not exist before Facade's first write goes. A record of each
-//! write in the Facade home lets a daemon that starts again, or a newer build that takes over,
-//! do the same.
+//! the runs in that folder share while any of them runs. The entry holds no run's identity. Rules
+//! say what the entry looks like in the file; this keeps the file. The person's own content stays:
+//! after the last run that uses the entry, a file unchanged since Facade wrote it gets back what it
+//! held before, and a changed one loses only Facade's entry. Only a file or folder that did not
+//! exist before Facade's first write goes. A record of each write in the Facade home lets a daemon
+//! that starts again, or a newer build that takes over, do the same.
 
 use std::collections::HashMap;
 use std::fs;
