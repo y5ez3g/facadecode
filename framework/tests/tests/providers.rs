@@ -289,7 +289,8 @@ const GROK: Provider = Provider {
     cli: "grok",
     display_name: "Grok Build",
     native: Native::Grok,
-    launch: &["--no-auto-update"],
+    // `--no-auto-update` goes only to unattended launches.
+    launch: &[],
     yolo: [
         &["--always-approve"],
         &[

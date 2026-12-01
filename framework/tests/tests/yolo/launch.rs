@@ -286,8 +286,8 @@ fn check_cli(
             let allow = (!yolo).then_some("MCPTool(facade__*)");
             assert_eq!(option(args, "--allow"), allow);
             assert_eq!(has("--trust"), startup);
-            // Grok Build never updates itself under Facade Framework, attended or not.
-            assert!(has("--no-auto-update"));
+            // Grok Build's updater is turned off only for an unattended launch.
+            assert_eq!(has("--no-auto-update"), unattended);
         }
         "kiro-cli" => {
             assert_eq!(has("--trust-all-tools"), yolo);
