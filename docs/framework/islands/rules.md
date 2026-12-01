@@ -664,7 +664,8 @@ session. It also defines the formats of Facade Framework's hooks.
   - A run that replaces OpenCode's inline configuration saves the original value in its private
     run folder. `FACADE_LAUNCH_ENV` carries a short reference and a fingerprint for a child launch.
     A run without that record uses legacy cleanup, which removes the old tool allowance and
-    leaves the native permission list intact.
+    leaves the native permission list intact. A child launch that cannot read the saved value
+    keeps the inherited one for the same cleanup, and the daemon logs it.
   - Codex's session-start hook is trusted under its synthetic session-flags layer: `/<session-flags>/config.toml`
     on Unix and `C:\<session-flags>\config.toml` on Windows, with a literal `C:` regardless of the run's drive.
     Hooks already in `hooks.json` keep Codex's one-time review.

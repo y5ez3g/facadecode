@@ -21,6 +21,7 @@ pub(crate) struct RunFiles {
 }
 
 impl RunFiles {
+    /// A new folder for a run of agent `id`: `<runs>/<id>/<random>`, which [`is_run_folder`] knows.
     pub(super) fn new(runs: &Path, id: &str) -> Self {
         let name = format!("{:016x}", facade_base::random_u64());
         Self {
@@ -139,6 +140,12 @@ fn private_folder(path: &Path) -> io::Result<()> {
     facade_base::files::create_private_folder_all(path)
 }
 
+/// Whether `path` is where [`RunFiles::new`] puts a run's folder under `runs`. Both paths are
+/// canonical.
+pub(super) fn is_run_folder(runs: &Path, path: &Path) -> bool {
+    path.parent().and_then(Path::parent) == Some(runs)
+}
+
 pub(super) fn session_file(folder: &Path) -> PathBuf {
     folder.join(facade_rules::SESSION_FILE)
 }
@@ -216,6 +223,17 @@ pub(super) fn discard_unrecorded(runs: &Path, kept: &HashSet<String>) -> io::Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The folder a run is given is a run folder; its agent's folder and a folder inside it are not.
+    #[test]
+    fn a_new_run_s_folder_is_a_run_folder() {
+        let runs = Path::new("/home/framework/runs");
+        let folder = RunFiles::new(runs, "a1").path().to_owned();
+        assert!(is_run_folder(runs, &folder));
+        assert!(!is_run_folder(runs, &runs.join("a1")));
+        assert!(!is_run_folder(runs, &folder.join("plugin")));
+        assert!(!is_run_folder(&runs.join("a1"), &folder));
+    }
 
     /// The run folders of agents without records go. Those of agents with records stay.
     #[test]
