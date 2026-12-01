@@ -119,7 +119,7 @@ always use paste markers, while `facade type` and `type_text` bracket only when 
 | CLI | Screen, synchronized updates (DEC 2026) | Cursor the rule reads | Terminal notes and quirks |
 | --- | --- | --- | --- |
 | Antigravity (`agy`) | Not recorded | No cursor field | Nothing terminal-specific in its rule |
-| Claude Code (`claude`) | Not recorded | Hidden terminal cursor inside a complete frame (`hidden_cursor_in_frame`); menus drawn over the frame | Status glyph in the title (`status_glyph`); first run asks "Choose the text style that looks best with your terminal" |
+| Claude Code (`claude`) | Not recorded | Hidden terminal cursor inside a complete frame (`hidden_cursor_in_frame`). Menus can overlay the frame. | The upper input border can show history on the left or a session or custom agent name on the right (TERM-56). The title has a status glyph (`status_glyph`). First run asks "Choose the text style that looks best with your terminal". |
 | Codex (`codex`) | Not recorded | No cursor field | Paced typing on Windows (`console`); hides its cursor while you browse its transcript; "Select Syntax Theme" menu |
 | Copilot (`copilot`) | Not recorded | Visible terminal cursor (`hardware_cursor`); a hidden cursor parked in its rail after focus loss | Places its cursor right after closing a synchronized update |
 | Devin (`devin`) | Not recorded | No cursor field | Startup question "Detected dark theme but configured for light. Switch?" |

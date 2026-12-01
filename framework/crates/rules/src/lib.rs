@@ -486,6 +486,8 @@ pub struct Frame {
     pub alternate_prompt: Option<String>,
     /// The cell after the prompt glyph.
     pub gap: String,
+    /// The upper rule of a complete frame (TERM-56, MSG-29). Claude can place a name before
+    /// a single dash at the right edge or its history label after three dashes at the left.
     pub upper: Pattern,
     pub lower: Pattern,
     pub scrolled: Scrolled,

@@ -77,7 +77,28 @@ fn reads_as_recorded(cli: &str) {
 
 #[test]
 fn claude_screens_read_as_recorded() {
+    // TERM-56, MSG-29. The 2.1.333 Mac recordings show a session name on the right and history
+    // on the left. The fixtures keep the composer rows and cursor from the screen log.
     reads_as_recorded("claude");
+}
+
+#[test]
+fn claude_output_separators_do_not_read_as_input() {
+    // TERM-56, MSG-29. Claude's consent and tool approval screens also draw horizontal rules.
+    let rule = find("claude").unwrap().unwrap();
+    let screens = recorded("claude");
+    for label in [
+        "claude-2.1.312/permission",
+        "claude-2.1.332/bypass-consent-yes",
+    ] {
+        let screen = screens
+            .iter()
+            .find(|screen| screen["label"] == label)
+            .unwrap();
+        let reading = read_box_for_typing(&rule.input, &view_of(screen), true);
+        assert_eq!(reading.info.state, InputState::Interaction, "{label}");
+        assert!(reading.line.is_none(), "{label}");
+    }
 }
 
 #[test]

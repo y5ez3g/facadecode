@@ -14,7 +14,7 @@
 		"dim_cursor_hint": "Press up to edit queued messages",
 		"prompt": "❯",
 		"gap": "\u00a0",
-		"upper": "^(?:─+|─{3} [^─]+ ─+)$",
+		"upper": "^(?:─+|─{3} [^─]+ ─+|─+ [^─]+ ─)$",
 		"lower": "^─+$",
 		"scrolled": { "position": "rules", "above": "^─{3} ↑ (\\d+) more ─+$", "below": "^─{3} ↓ (\\d+) more ─+$" },
 		"menus": [
