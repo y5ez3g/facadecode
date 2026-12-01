@@ -19,7 +19,7 @@ use facade_base::api_v1::daemon::{
 };
 use facade_base::api_v1::daemon_client::{Cut, DaemonClient, upgrading};
 use facade_base::api_v1::{NoArgs, Size};
-use facade_base::model::agent::{HowEnded, WaitKind};
+use facade_base::model::agent::{HowEnded, StateReason, ToolsReason, WaitKind};
 use facade_base::model::terminal::{display_line, plain};
 use facade_base::time::parse_iso_time;
 use unicode_width::UnicodeWidthStr;
@@ -774,7 +774,17 @@ pub(crate) fn state_words(agent: &AgentInfo) -> String {
         .as_deref()
         .map(single_line)
         .filter(|text| !text.trim().is_empty())
-        .or_else(|| detail.reason.map(|reason| reason.words().to_owned()));
+        .or_else(|| {
+            detail
+                .reason
+                .map(|reason| match (reason, agent.tools_reason) {
+                    // A run Facade gave no tools on purpose says so, not that its tools fail.
+                    (StateReason::ToolsUnavailable, Some(ToolsReason::NotGiven)) => {
+                        ToolsReason::NotGiven.words().to_owned()
+                    }
+                    _ => reason.words().to_owned(),
+                })
+        });
     let kind = match detail.kind {
         Some(WaitKind::Permission) => Some("permission"),
         Some(WaitKind::Question) => Some("question"),

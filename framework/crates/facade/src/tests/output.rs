@@ -176,6 +176,14 @@ fn every_state_has_its_words() {
             "Error (Out of credits)",
         ),
         (
+            json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable", "tools_reason": "not_given" }),
+            "Error (Facade gave its CLI no tools; its launch notes say why)",
+        ),
+        (
+            json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable", "tools_reason": "disconnected" }),
+            "Error (its CLI cannot use the Facade tools it was given)",
+        ),
+        (
             ended(json!({ "code": 0, "at": at }), "stopped"),
             "Ended (stopped by Facade Framework)",
         ),
