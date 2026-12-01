@@ -206,6 +206,8 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   On Windows, the foreground command keeps its output capture pipes private before starting the
   process that holds the saved SSH link.
   `system::hostname` and `system::login_environment` supply the host name and login environment.
+  `system::login_shell` names the shell that reads it, and `system::login_path_hint` says which
+  file zsh or bash reads for its PATH as a login shell without a terminal and which it skips.
 - `model` groups shared runtime and stored data for agents, machines, messages, terminals and
   errors. `model::agent` provides shared agent identity and session validation.
   `model::message` validates message text and formats delivery receipts. A command-line reply
@@ -351,7 +353,7 @@ The daemon and keeper types and framing, and a blocking daemon client.
 ### platform
 
 What Facade Framework asks of the operating system. `framework/crates/base/src/platform/`.
-- **Owns:** which system this is (`system.rs`); the socket paths and the client's socket
+- **Owns:** which system this is, its login shell and the files that shell reads (`system.rs`); the socket paths and the client's socket
   (`socket_paths.rs`); the daemon's listener (`sockets.rs`); the services' locks, logs and start
   (`service.rs`); `framework/bin/` (`programs.rs`); process observation, groups, environments and
   `FORK_LOCK` (`unix_process.rs`); terminals (`terminal.rs`); on Windows, the terminal I/O

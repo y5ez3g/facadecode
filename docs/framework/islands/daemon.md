@@ -215,7 +215,8 @@ Changes to the stored contract follow the [compatibility review](../ENGINEERING.
 ## Depends on
 
 - [Base](base.md) for protocol types and framing, addresses, paths, settings, process identity,
-  file permissions, service locks and the instructions given to models.
+  file permissions, service locks, the login shell and the files it reads, and the instructions
+  given to models.
 - [Screen](screen.md) for the terminal grid and [Rules](rules.md) for launches, input, state,
   private tool configuration and the CLI's saved sessions.
 
@@ -234,7 +235,7 @@ Changes to the stored contract follow the [compatibility review](../ENGINEERING.
 | `machine_service.rs`, `network_operations.rs` | Authorize and register machine streams, track routes and resolve requests to stable targets. |
 | `relays.rs`, `service.rs` | Establish relay actors and serve both local and forwarded operations. `service.rs` takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
 | `recovery.rs` | Reconnects to keeper-held runs, restores screens and recovers pending deliveries. |
-| `command_line.rs` | Resolves launch environment, settings and program. `cli.list` uses the same resolver as start. |
+| `command_line.rs` | Resolves launch environment, settings and program. `cli.list` uses the same resolver as start. A program missing from a login shell's PATH takes Base's `system::login_path_hint`. |
 | `waits.rs` | Reports a managed run's trouble to its live agent creator, including across machines. |
 
 The daemon holds the service lock while it recovers. It reconnects to the keeper, opens and migrates

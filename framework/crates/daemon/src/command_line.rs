@@ -133,46 +133,11 @@ pub(crate) fn from_login_shell(mut error: ErrorBody, env: &BTreeMap<String, Stri
     } else {
         format!("\n{rest}")
     };
-    error.message = format!("{first}. {}{rest}", login_path_hint(&shell, env));
+    error.message = format!(
+        "{first}. {}{rest}",
+        facade_base::system::login_path_hint(&shell, env)
+    );
     error
-}
-
-/// Where `shell`, started as a login shell without a terminal, takes its PATH from.
-fn login_path_hint(shell: &Path, env: &BTreeMap<String, String>) -> String {
-    let name = shell.file_name().unwrap_or_default().to_string_lossy();
-    let (reads, skips) = match name.as_ref() {
-        "zsh" => {
-            let folder = facade_base::system::env_var(env, "ZDOTDIR")
-                .filter(|folder| !folder.is_empty())
-                .map_or_else(
-                    || "~".to_string(),
-                    |folder| folder.trim_end_matches('/').to_string(),
-                );
-            let skips = format!(" but not {folder}/.zshrc");
-            (format!("{folder}/.zprofile"), skips)
-        }
-        "bash" => {
-            // bash reads the first of these that exists. Ubuntu's ~/.profile loads ~/.bashrc,
-            // which stops at its check for a terminal; another ~/.bashrc may have no such check.
-            let home = facade_base::system::home_folder_in(env);
-            let file = [".bash_profile", ".bash_login"]
-                .into_iter()
-                .find(|file| home.as_ref().is_some_and(|home| home.join(file).is_file()))
-                .unwrap_or(".profile");
-            let skips = "; what ~/.bashrc sets after its check for a terminal does not apply";
-            (format!("~/{file}"), skips.to_string())
-        }
-        _ => {
-            return format!(
-                "Facade reads PATH from {name} as a login shell without a terminal. Add the CLI's \
-                 folder to PATH where {name} sets it for login shells."
-            );
-        }
-    };
-    format!(
-        "Facade reads PATH from {name} as a login shell without a terminal, which reads \
-         {reads}{skips}. Add the CLI's folder to PATH in {reads}."
-    )
 }
 
 impl Configured {
@@ -505,39 +470,6 @@ mod tests {
     fn a_program_missing_from_the_login_shell_s_path_names_the_file_to_change() {
         let home = crate::test_folder::TestFolder::new("login-path-hint");
         let env = BTreeMap::from([("HOME".to_string(), home.to_str().unwrap().to_string())]);
-        let hint =
-            |shell: &str, env: &BTreeMap<String, String>| login_path_hint(Path::new(shell), env);
-        assert_eq!(
-            hint("/usr/bin/zsh", &env),
-            "Facade reads PATH from zsh as a login shell without a terminal, which reads \
-             ~/.zprofile but not ~/.zshrc. Add the CLI's folder to PATH in ~/.zprofile."
-        );
-        let mut zdotdir = env.clone();
-        zdotdir.insert("ZDOTDIR".into(), "/home/me/.config/zsh/".into());
-        assert!(
-            hint("/bin/zsh", &zdotdir).ends_with(
-                "reads /home/me/.config/zsh/.zprofile but not /home/me/.config/zsh/.zshrc. Add \
-                 the CLI's folder to PATH in /home/me/.config/zsh/.zprofile."
-            ),
-            "{}",
-            hint("/bin/zsh", &zdotdir)
-        );
-        assert_eq!(
-            hint("/bin/bash", &env),
-            "Facade reads PATH from bash as a login shell without a terminal, which reads \
-             ~/.profile; what ~/.bashrc sets after its check for a terminal does not apply. Add \
-             the CLI's folder to PATH in ~/.profile."
-        );
-        std::fs::write(home.join(".bash_profile"), "").unwrap();
-        assert!(
-            hint("/bin/bash", &env).ends_with("Add the CLI's folder to PATH in ~/.bash_profile.")
-        );
-        assert_eq!(
-            hint("/usr/bin/fish", &env),
-            "Facade reads PATH from fish as a login shell without a terminal. Add the CLI's folder \
-             to PATH where fish sets it for login shells."
-        );
-
         let Some(shell) = facade_base::system::login_shell() else {
             return;
         };
@@ -551,7 +483,7 @@ mod tests {
             format!(
                 "claude was not found on the login shell's PATH in /home/me, and clis.claude does \
                  not name its location. {}\nAvailable CLIs: codex.",
-                login_path_hint(&shell, &env)
+                facade_base::system::login_path_hint(&shell, &env)
             )
         );
         let other = ErrorBody::new(Reason::NotFound, "the folder /work is not available");
