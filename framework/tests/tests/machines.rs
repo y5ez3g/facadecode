@@ -1405,6 +1405,88 @@ fn a_foreground_connection_installs_nothing() {
     );
 }
 
+/// A start onto a machine that is already connected but runs an older build first upgrades it
+/// over its saved connection, through the installer, which takes over its services; the start then
+/// runs there, and the agents already running there keep running.
+#[cfg(unix)]
+#[test]
+fn a_start_upgrades_an_older_machine_it_is_already_connected_to() {
+    let local = TestHome::new("upgrade-connected-local");
+    let devbox = TestHome::new("upgrade-connected-devbox");
+    install_machine_ssh(
+        &[("laptop", &local), ("devbox", &devbox)],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    let devbox_id = name_machine(&devbox, "devbox");
+    add_saved(&local, "devbox", &devbox);
+    let current = devbox.hello_result().unwrap()["build"].clone();
+
+    // From now on devbox runs an older build, with an agent of its own.
+    local.kill_home_processes();
+    devbox.kill_home_processes();
+    std::fs::remove_dir_all(devbox.path.join("framework/bin")).unwrap();
+    let older = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+    let played = devbox.folder().join("older-build");
+    let program = install_script(
+        &played,
+        "facade",
+        &format!(
+            "#!/bin/sh\nFACADE_TEST_BUILD='{older}' FACADE_TEST_PROGRAM=\"$0\" exec '{}' \"$@\"\n",
+            test_binaries().facade.display()
+        ),
+    );
+    install_program(&played, "facade-mcp", &test_binaries().mcp);
+    let selected = devbox
+        .command(&program)
+        .args(["daemon", "--install-only"])
+        .output()
+        .unwrap();
+    assert!(selected.status.success(), "{}", stderr(&selected));
+    let started = devbox
+        .command(&program)
+        .args(["start", "-d", "--name", "running", "fake"])
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{}", stderr(&started));
+    let running = devbox.started_agent(&stdout(&started));
+    assert_eq!(devbox.hello_result().unwrap()["build"], older.as_str());
+
+    // laptop connects to the older devbox as it is, with a query.
+    local.run_facade_ok(&["list", "--machine", "devbox"]);
+    wait_for_route(&local, &devbox_id, &[&devbox_id]);
+    // devbox's installer selects the tested build, which takes over its services.
+    install_script(
+        &devbox.folder().join("fixture-bin"),
+        "curl",
+        &format!(
+            "#!/bin/sh\nprintf '%s' \"exec '{}' daemon --takeover\"\nprintf 200\n",
+            test_binaries().facade.display()
+        ),
+    );
+
+    let fresh = local.run_facade(&[
+        "start",
+        "-d",
+        "--machine",
+        "devbox",
+        "--name",
+        "fresh",
+        "fake",
+    ]);
+    assert_eq!(
+        fresh.status.code(),
+        Some(0),
+        "{}{}\n{}",
+        stdout(&fresh),
+        stderr(&fresh),
+        devbox.daemon_log()
+    );
+    assert_eq!(devbox.hello_result().unwrap()["build"], current);
+    assert!(alive(&running.process), "{}", devbox.daemon_log());
+    assert!(devbox.agent_from_watch("fresh").is_some());
+}
+
 #[test]
 fn a_foreground_connection_keeps_both_daemons_awake_until_it_closes() {
     let local = TestHome::new("foreground-laptop");

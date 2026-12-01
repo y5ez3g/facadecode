@@ -188,6 +188,16 @@ impl Topology {
         self.direct_link(machine).map(|link| &link.peer)
     }
 
+    /// Whether `machine` is connected directly over its saved connection and runs a build that
+    /// ranks lower than this one's: a start or a resume onto it upgrades it.
+    pub(super) fn runs_older(&self, machine: &str) -> bool {
+        self.saved.contains_key(machine)
+            && self.direct_link(machine).is_some_and(|link| {
+                facade_base::compare_builds(&link.remote.build, &self.local.build)
+                    == Some(std::cmp::Ordering::Less)
+            })
+    }
+
     pub(super) fn direct_link(&self, machine: &str) -> Option<&Link> {
         let selected = self.selected.get(machine)?;
         if selected.row.route.as_ref()?.len() != 1 {

@@ -158,7 +158,12 @@ impl Network {
     ) -> Result<(), ErrorBody> {
         let (route, identity) = {
             let state = self.0.state.lock().unwrap();
-            if machine_id == state.local.machine_id || state.route(machine_id).is_some() {
+            // An open route serves as it is, except to upgrade an older machine an agent will run
+            // on: that reopens its saved connection through the install path.
+            let upgrade = attempt == RouteAttempt::Wake && state.runs_older(machine_id);
+            if machine_id == state.local.machine_id
+                || (state.route(machine_id).is_some() && !upgrade)
+            {
                 return Ok(());
             }
             let identity = state.identity(machine_id);

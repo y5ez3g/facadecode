@@ -104,7 +104,8 @@ impl Network {
         attempt: RouteAttempt,
         waiter: Waiter,
     ) {
-        if let Some(link) = state.direct_link(machine_id) {
+        let upgrade = attempt == RouteAttempt::Wake && state.runs_older(machine_id);
+        if !upgrade && let Some(link) = state.direct_link(machine_id) {
             let _ = waiter.send(Ok(link.remote.clone()));
             return;
         }
@@ -269,6 +270,17 @@ impl Network {
         };
         saved.connecting = false;
         if let Some(remote) = live {
+            // An upgrade that failed leaves the open session; whoever waited uses its build.
+            if attempt == RouteAttempt::Wake {
+                facade_base::log::write(
+                    "daemon",
+                    "warn",
+                    &format!(
+                        "could not install or upgrade Facade Framework on {}, which keeps build {}: {}",
+                        config.ssh_destination, remote.build, failure.error.message
+                    ),
+                );
+            }
             saved.seen(&remote);
             return;
         }

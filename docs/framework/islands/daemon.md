@@ -961,7 +961,13 @@ the local machine and observes the table from each authenticated session. At sta
 saved connections and remembered routes. An operation dials on demand and concurrent requests for
 the same saved connection share its attempt slot. A passive probe uses `--no-start` at each hop.
 A start or resume can start a remote service along a saved route and install or upgrade the
-machine it runs on when that machine is the first hop. Every other wake starts the installed build
+machine it runs on when that machine is the first hop. Where that machine is already connected
+over its saved connection but runs a build that ranks lower (`Topology::runs_older`), the start or
+resume reopens the saved connection through the install path: the installer takes over the
+machine's services, so its agents keep running, and the old session closes as its daemon hands
+over. Calls it admitted finish first; an Attach on it ends and can reattach; a request that arrives
+while it hands over is refused before admission. If the upgrade fails, the start or resume uses
+the open session and its build, and the log says why. Every other wake starts the installed build
 without installing; a missing or newer installation fails with the reason, a missing one as
 `not_found` with `unreached` set to `not_installed`. A machine on the way only wakes the next one,
 whatever wake the forwarded request asks for: `RouteAttempt::passing_through` keeps installation to

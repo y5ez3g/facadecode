@@ -294,7 +294,8 @@ Shell and VS Code launches. See the [product description](../PRODUCT.md) and
   a named agent start can wake it through a saved route, including any needed intermediate machines. `facade status`,
   the `facade resume` list and MCP `list_agents` wake every machine they can reach at once and wait for the answers.
   Only `machine add`, `start --machine` and resuming a session onto a machine install Facade Framework there where it
-  is missing or upgrade it where it is older, and only over the direct connection. Every other operation only wakes a
+  is missing or upgrade it where it is older, and only over the direct connection, even when that machine is already
+  connected; its agents keep running through the upgrade. Every other operation only wakes a
   machine with the build it has: queries such as `list --machine` and `resume --machine`, operations on an agent
   already running there such as `send`, `attach`, `screen`, `type`, `stop` and `rename`, and `machine rename`. A
   machine in between only wakes the next one. An older build answers as it is, and a machine without Facade Framework
