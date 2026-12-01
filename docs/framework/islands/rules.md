@@ -607,8 +607,8 @@ a folder (`sessions.rs` and `sessions/history/`).
 session. It also defines the formats of Facade Framework's hooks.
 
 - **Owns:** the knowledge of each CLI's entry points, chosen by rule name: how it takes an MCP server (a file or `-c`
-  overrides for the run alone, inline settings, an extension, or for Antigravity a plugin in
-  `PLUGIN_FOLDER` of the folder it starts in, shared by the runs there); how it approves one server's tools; where it
+  overrides for the run alone, inline settings, an extension, or for Antigravity a plugin in an
+  additional workspace root of the run's own folder); how it approves one server's tools; where it
   reads its user and project settings; how it reports its session (a session-start hook, a title command, a
   plugin, an extension, or for the test CLI a variable); the files a run's folder holds for it (the server
   settings and the instructions at `INSTRUCTIONS_FILE`) and each CLI's
@@ -623,7 +623,7 @@ session. It also defines the formats of Facade Framework's hooks.
     deferred exposure. The person's Pi configuration governs exposure for their own entries.
   - Facade Framework reads and changes only entries it wrote. A server is Facade Framework's when its program is `facade-mcp`, whatever its
     arguments; a hook when its command is `facade hook …` for that CLI; a whole file when it starts with Facade Framework's
-    marker line. An Antigravity workspace plugin has a private ownership record written when Facade Framework creates its files.
+    marker line. An Antigravity workspace plugin Facade Framework 0.0.1 placed has a private ownership record, by which the daemon still removes it.
   - A server named `facade` that runs a different program takes precedence, and the reason goes
     back as `Tools::NotGiven`. Codex checks its base configuration, the selected profile, and
     the `.codex/config.toml` of each folder from the Git checkout's root down to the launch
@@ -631,7 +631,7 @@ session. It also defines the formats of Facade Framework's hooks.
     The files of a project that is untrusted, or not yet trusted, are not read. Codex merges
     overrides field by field, and the diagnostic names the file that supplied the effective
     conflicting field.
-    Antigravity calls the project plugin's server `facade_facade`, so it
+    Antigravity calls the run's plugin's server `facade_facade`, so it
     can load both servers. Muse Code can use a configured relay from this installation and pass the
     CLI's session evidence. Trusted project `.mcp.json` files take precedence over user settings in
     `$XDG_CONFIG_HOME/muse/settings.json`. Without an absolute `XDG_CONFIG_HOME`, the fallback is
@@ -668,14 +668,19 @@ session. It also defines the formats of Facade Framework's hooks.
     or `tui.json`, then appends the run's session plugin. The CLI's child processes inherit this
     overlay with the environment. Facade Framework removes the run's session plugin when it uses that
     environment to start another agent.
-  - Antigravity shares a matching workspace plugin between runs. A process that loads the plugin and
-    inherits another run's credential can attach to that run. When the workspace already has a different
-    Facade Framework plugin, `--add-dir` points to a private workspace root containing `facaderun` and a discovery
-    manifest that excludes the competing `facade` plugin. This run uses the `facaderun_facade` MCP server.
+  - Each Antigravity run reads its plugin, `facade`, from a private workspace root in the run's folder
+    that `--add-dir` names, and uses the `facade_facade` MCP server: Antigravity reads MCP servers only
+    from plugins and its global configuration, and names a plugin's server after the plugin. Facade
+    Framework writes nothing in the workspace. Where the workspace has a `facade` plugin, such as one
+    Facade Framework 0.0.1 placed or the Facade Extension's, the run's plugin is `facaderun`, with the
+    `facaderun_facade` server and the run's `facade_facade` permission rules applied to it, and that
+    root also holds a discovery manifest that excludes the workspace's. A process that loads the plugin
+    and inherits another run's credential can attach to that run.
   - Settings of the person's that Facade Framework cannot read stay as they are, for the CLI to report; Facade Framework then adds nothing
     to them, and the run reports no session that way.
-  - The daemon writes managed settings into the run's folder. It places and cleans up the shared
-    Antigravity plugin under the plugin lock, and retires the private plugin with its run.
+  - The daemon writes managed settings into the run's folder and retires the private Antigravity
+    plugin with its run. Under the plugin lock, it removes a workspace plugin Facade Framework 0.0.1
+    placed after the last run that uses it.
   - `remove_wiring_environment` takes the run's tools and session-reporting entries out of the
     environment Facade Framework uses to start another agent. It also removes Facade Framework's old OpenCode skill
     path from inherited inline configuration.
@@ -713,8 +718,9 @@ session. It also defines the formats of Facade Framework's hooks.
     and `remove_wiring_environment(cli, env)`, behind `Rule::remove_wiring_environment`.
   - Daemon run preparation supplies `ManagedServer` (the `Server` configuration and this run's
     MCP arguments) and `SessionReport` (`facade`, session file, cwd). It writes and cleans up
-    Antigravity's folder plugin using `uses_folder_plugin(cli)`, `plugin_files(program, facade)`,
-    `plugin_version(manifest)`, `PLUGIN_FOLDER` and `PLUGIN_MEMBERS`.
+    Antigravity's run plugin in the run's folder with `isolate_agy_plugin`, and removes a workspace
+    plugin Facade Framework 0.0.1 placed using `uses_folder_plugin(cli)`, `PLUGIN_FOLDER` and
+    `PLUGIN_MEMBERS`.
   - `runs_start_guest_entry`, `guest_entry_serves_run` and `session_ends_with_process` support
     the older running-session paths.
   - For `facade hook` (the facade crate's hooks): `hook`, pure functions of a hook's input and output:
@@ -758,7 +764,7 @@ keeps its own configuration and tools.
 `mod.rs` selects the wiring for each CLI. `servers` and `run_tools` build the run's server entry
 and tool configuration. `conflicts` checks for the person's own `facade` server. `settings`
 merges the person's Antigravity `--settings` and Muse Code `-c hooks=` with the run's settings.
-`session_report` builds session-reporting hooks, `plugin` builds the shared Antigravity plugin,
+`session_report` builds session-reporting hooks, `plugin` builds the Antigravity run's plugin,
 and `config_files` locates a CLI's settings. `hook` defines the inputs and outputs of hooks.
 
 ## Reading the code

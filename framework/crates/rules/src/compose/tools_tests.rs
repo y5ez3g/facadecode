@@ -1412,7 +1412,7 @@ fn antigravity_gets_the_plugin_and_its_tools_allowed_beside_the_person_s_own_rul
     assert_eq!(relay["env"], json!({}));
     assert!(
         agy.plugin.iter().all(|(_, text)| !text.contains(RUN_TOKEN)),
-        "the shared plugin contains no run credential"
+        "the plugin contains no run credential"
     );
     let command = by_system(
         "'/opt/facade' hook instructions agy",

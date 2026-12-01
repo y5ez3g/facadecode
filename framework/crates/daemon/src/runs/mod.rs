@@ -45,8 +45,7 @@ use preparation::Preparation;
 
 pub(crate) use keeper_link::{KeeperOnly, StartReservation};
 pub(crate) use preparation::{
-    FirstRead, PluginHold, RunFiles, clean_inherited, note_automatic_trust,
-    restore_launch_environment,
+    FirstRead, RunFiles, clean_inherited, note_automatic_trust, restore_launch_environment,
 };
 
 /// Where a run's exit goes: set up by the daemon at launch, it hands the exit to the agent's actor.
@@ -124,21 +123,11 @@ pub(crate) struct PreparedRun {
     pub(crate) tools: ToolsGiven,
     /// Where the CLI reads an existing server it uses for the run.
     pub(crate) tools_config: Option<PathBuf>,
-    /// Facade Framework's plugin in the folder the CLI starts in, held until the agent is listed.
-    pub(crate) plugin: Option<PluginHold>,
     /// The run's folder and what goes in it.
     pub(crate) files: RunFiles,
     /// The request's kind: whether the run is the agent's first or a resume.
     pub(crate) kind: RunKind,
     credential_digest: Option<[u8; 32]>,
-}
-
-impl PreparedRun {
-    /// The agent is listed as running: lets go of the plugin hold, as the run now counts as a user
-    /// of the plugin.
-    pub(crate) fn let_go_of_plugin(&mut self) {
-        drop(self.plugin.take());
-    }
 }
 
 /// Whether a run is the agent's first run or a resume of it. A start that continues a session is
@@ -292,10 +281,6 @@ impl Runs {
             )
             .await;
         match &launched {
-            Ok(_) if prepared.plugin.is_some() => {
-                self.preparation
-                    .plugin_used(id, Path::new(&prepared.launch.folder));
-            }
             Ok(_) => {}
             Err(_) if prepared.kind == RunKind::Start => self.preparation.remove_folders(id),
             Err(_) => self.preparation.retire_run_files(id),

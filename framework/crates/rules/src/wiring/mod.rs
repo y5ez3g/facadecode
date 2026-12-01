@@ -3,8 +3,8 @@
 //! name. The legacy integration module also describes the entries the old commands wrote.
 //!
 //! A run's CLI gets `facade-mcp`, Facade Framework's MCP server, in its own configuration for the run alone,
-//! or for Antigravity in a plugin of the folder it starts in, shared by the runs there; with its
-//! tools approved in advance where the CLI can approve one server's. A managed relay entry carries
+//! for Antigravity in a plugin in the run's private folder; with its tools approved in advance
+//! where the CLI can approve one server's. A managed relay entry carries
 //! the run credential in its server arguments and uses `FACADE_HOME` to find the daemon. A relay
 //! without a credential can prove its session to the daemon where the CLI supplies that evidence.
 
@@ -38,7 +38,7 @@ use crate::{ManagedServer, RUN_CREDENTIAL_ARG, Rule};
 pub(crate) use devin::user_dir as devin_config_dir;
 pub use plugin::{
     AGY_PLUGIN_ROOT, PLUGIN_FOLDER, PLUGIN_MEMBERS, isolate_agy_plugin, plugin_files,
-    plugin_version, uses_folder_plugin,
+    uses_folder_plugin,
 };
 pub use session_report::SessionReport;
 pub(crate) use session_report::{Hooked, install_hook};
@@ -132,8 +132,8 @@ pub(crate) struct Wiring {
     pub(crate) last_wins: Option<&'static str>,
     /// The run's own hook commands, keyed by event.
     pub(crate) hooks: Vec<(String, String)>,
-    /// The files of the plugin the CLI reads in [`PLUGIN_FOLDER`] of the folder it starts in,
-    /// shared by the runs there: each name and its text. Antigravity's.
+    /// The files of the plugin the CLI reads from a workspace root in the run's private folder:
+    /// each name and its text. Antigravity's.
     pub(crate) plugin: Vec<(String, String)>,
     /// The Facade Framework program and session file for Antigravity's title command.
     pub(crate) title: Option<(String, PathBuf)>,

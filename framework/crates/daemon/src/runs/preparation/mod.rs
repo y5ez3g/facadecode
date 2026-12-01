@@ -1,5 +1,5 @@
-//! Prepares a run without touching its keeper or actor. Run files, project plugins and session
-//! followers each have one owner here; their locks never nest.
+//! Prepares a run without touching its keeper or actor. Run files, project plugins Facade Framework
+//! 0.0.1 placed and session followers each have one owner here; their locks never nest.
 
 mod environment;
 mod folder;
@@ -24,7 +24,6 @@ use crate::ToolsGiven;
 
 pub(crate) use environment::{clean_inherited, restore_launch_environment};
 pub(crate) use folder::{RunFiles, note_automatic_trust};
-pub(crate) use plugin::PluginHold;
 pub(crate) use session::FirstRead;
 
 /// Owns preparation's folders, plugin references and session followers. Its locks are leaves.
@@ -89,7 +88,6 @@ impl Preparation {
                 captures: false,
                 tools: ToolsGiven::NotInjected,
                 tools_config: None,
-                plugin: None,
                 files: RunFiles::default(),
                 kind: request.kind,
                 credential_digest: None,
@@ -165,36 +163,14 @@ impl Preparation {
         ) {
             return Err(muse_effort_error(muse_effort, request.policy.origin));
         }
-        let plugin = if command_line.plugin.is_empty() {
-            None
-        } else {
-            let (plugins, cwd, contents) = (
-                self.plugins.clone(),
-                PathBuf::from(request.cwd),
-                command_line.plugin.clone(),
+        if !command_line.plugin.is_empty() {
+            facade_rules::isolate_agy_plugin(
+                rule,
+                &mut command_line,
+                Path::new(request.cwd),
+                files.path(),
             );
-            let placed = tokio::task::spawn_blocking(move || plugins.hold(&cwd, &contents))
-                .await
-                .unwrap_or_else(|error| Err(format!("the plugin could not be placed: {error}")));
-            match placed {
-                Ok(Some(hold)) => Some(hold),
-                Ok(None) => {
-                    facade_rules::isolate_agy_plugin(
-                        rule,
-                        &mut command_line,
-                        Path::new(request.cwd),
-                        files.path(),
-                    );
-                    None
-                }
-                Err(why) => {
-                    command_line = compose(false)
-                        .expect("a command line that already composed still composes");
-                    command_line.tools = facade_rules::Tools::NotGiven(why);
-                    None
-                }
-            }
-        };
+        }
         let credential_digest = (command_line.uses_run_credential
             && command_line.tools == facade_rules::Tools::Injected)
             .then(|| credential_digest(credential));
@@ -227,9 +203,6 @@ impl Preparation {
             notes.push(format!(
                 "Could not give this run Facade's tools because {why}."
             ));
-        }
-        if let Some(hold) = &plugin {
-            notes.extend(hold.launch_notes.iter().cloned());
         }
         let mut launch = StartCommand::from_words(command, request.cwd.to_owned());
         if let Some(program) = request.program {
@@ -302,7 +275,6 @@ impl Preparation {
             captures,
             tools,
             tools_config,
-            plugin,
             files,
             kind: request.kind,
             credential_digest,
@@ -319,18 +291,14 @@ impl Preparation {
         prepared.files.create().map_err(ErrorBody::internal)
     }
 
-    /// Records a run's plugin reference, under the plugin lock.
-    pub(crate) fn plugin_used(&self, id: &str, cwd: &Path) {
-        self.plugins.used(id, cwd);
-    }
-
-    /// Restores a running agent's hold on the workspace plugin after daemon recovery.
+    /// Restores a running agent's hold on the workspace plugin Facade Framework 0.0.1 placed for
+    /// it, after daemon recovery: a run without a private plugin uses one.
     pub(crate) fn recover_plugin(&self, id: &str, rule: Option<&str>, cwd: &Path) {
         if rule.is_some_and(facade_rules::uses_folder_plugin)
             && !folder::find(&self.folders, id)
                 .is_some_and(|run| run.join(facade_rules::AGY_PLUGIN_ROOT).is_dir())
         {
-            self.plugin_used(id, cwd);
+            self.plugins.used(id, cwd);
         }
     }
 

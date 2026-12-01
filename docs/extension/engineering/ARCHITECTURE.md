@@ -273,8 +273,8 @@ spells it with, as VS Code lowercases a Windows drive letter.
 
 `extension/` is the extension's root: README, CHANGELOG, AGENTS, licenses/notices, package manifest, lock, tsconfig and
 .nvmrc; the paths below are relative to it. The repository ignores `.agents/` and tracks nothing in it outside the IDE's
-`ide/` folder: the product injects `.agents/skills/facade` into project folders for Codex and Muse Code and
-`.agents/plugins/facade` for Antigravity, so a committed `facade` skill or plugin would conflict under CLIS-2.2;
+`ide/` folder: the product injects `.agents/skills/facade` into project folders for Codex and Muse Code, so a
+committed `facade` skill would conflict under CLIS-2.2, and Antigravity skips a project's `facade` plugin;
 repository-owned skills never use the `facade` name. The extension has no shared `.vscode/` configuration. Build, test
 and packaging run through repository scripts; optional developer-local editor settings are not prerequisites and never
 replace the isolated test profiles in group 5. `docs/extension/` at the repository root: the complete maintained

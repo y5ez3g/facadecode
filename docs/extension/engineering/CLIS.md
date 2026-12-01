@@ -307,7 +307,7 @@ Each built-in receives the `facade` server, the skill and an approval of Facade 
 | --- | --- | --- | --- |
 | Claude Code | Per-run `--mcp-config` file | Per-run `--plugin-dir` plugin | `--allowedTools mcp__facade` |
 | Codex | Per-run `-c mcp_servers.facade.*` overrides | Project `.agents/skills/facade/SKILL.md` | `default_tools_approval_mode="approve"` |
-| Antigravity | Project plugin `.agents/plugins/facade`, shared; its PreInvocation hook supplies run-private ephemeral initialization context through the run environment | In that plugin | `mcp(facade_facade/*)` added to the person's own rules in its session `--settings` |
+| Antigravity | Per-run plugin `facade` in an additional workspace root (`--add-dir`) of the run's private folder, `facaderun` where the project has a `facade` plugin of its own; its PreInvocation hook supplies run-private ephemeral initialization context through the run environment | In that plugin | `mcp(facade_facade/*)`, or `mcp(facaderun_facade/*)` beside a project's `facade` plugin, added to the person's own rules in its session `--settings` |
 | Muse Code | Per-run `-c mcpServers.facade` with `"mode": "optional"`, on Windows too, where Facade Extension starts its native program (2.4); where its program starts through cmd.exe, which cannot carry that JSON, a `facade` entry merged into the project's `.mcp.json`, shared, without `mode`, which in a project file Muse Code takes for a configuration error that turns off all its servers; the same entry takes the place of a `facade` server the run's own folder's `.mcp.json` already names, beside which Muse Code refuses a `-c` one. Its SessionStart hook supplies the run-private initialization context, except through cmd.exe | Project `.agents/skills/facade/SKILL.md` | Its own approvals: it has no rule for one server's tools |
 | OpenCode | Per-run `OPENCODE_CONFIG_CONTENT`, on the person's own, with `--standalone` | Per-run file as `instructions` | `facade_*` allowed, after the person's own rules |
 | Pi | Per-run extension, `-e`, that registers it with its tools given directly and supplies the same initialization instructions in its own native prompt section under MCP-6.2 | Its resource-discovery hook supplies the per-run skill only when Pi has not already loaded a byte-identical Facade Extension skill | It has no approvals |
@@ -744,9 +744,13 @@ adapter details. The editor uses RULES-6.6 for settings and LIFECYCLE-5.4 for Re
 
 ### 6.2 MCP configuration for Antigravity and OpenCode
 
-**Facade Framework configures the Facade Extension MCP server through Antigravity's project plugin and OpenCode's launch environment.**
+**Facade Framework configures the Facade Extension MCP server through Antigravity's per-run plugin and OpenCode's launch environment.**
 
-Antigravity loads the shared project plugin at `.agents/plugins/facade/`. The server uses the run identity from
+Antigravity loads the run's plugin, `facade`, from an additional workspace root (`--add-dir`) in the run's
+private folder, and Facade Framework writes nothing in the project. Antigravity reads MCP servers only from
+plugins and its global configuration and names a plugin's server after the plugin, so the server is
+`facade_facade`. A `facade` plugin already in the project stays as it is: the run's plugin is then `facaderun`,
+and a discovery manifest in that root has Antigravity skip the project's. The server uses the run identity from
 the Antigravity launch environment. Another Antigravity process that inherits that environment and loads the
 plugin can be recognized as the same managed run.
 

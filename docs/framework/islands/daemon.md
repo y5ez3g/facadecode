@@ -782,8 +782,8 @@ runs, each run's terminal and exit, its files and plugin, and the session its CL
 `framework/crates/daemon/src/runs/`.
 
 - **Owns:** the connection to the keeper; the registry of runs whose terminal the daemon holds;
-  starts not yet registered; each run's exit-saving task; run folders in `framework/runs/`; Facade Framework's
-  plugin in project folders; session following.
+  starts not yet registered; each run's exit-saving task; run folders in `framework/runs/`; the
+  Antigravity plugins Facade Framework 0.0.1 placed in project folders; session following.
 - **Keeps:** a run keeps only its first exit, and an exit carries its run number, so an old run's
   exit never reaches a new one. A run is registered before `start` returns, before the daemon
   commits it. No lock is held while a handle, an `ExitSink` or the event sender is called.
@@ -804,8 +804,7 @@ runs, each run's terminal and exit, its files and plugin, and the session its CL
     `previous_run_ended(id, timeout)` and `replace_folders(id, &prepared)`, then
     `start(reservation, id, number, &prepared, cols, rows, ExitSink)`. `StartedRun` returns the
     process identity, terminal and optional relay verifier for the daemon to commit.
-    Once listed or resumed, `installed_run(id, number)` returns any early exit. The caller then invokes
-    `prepared.let_go_of_plugin()`.
+    Once listed or resumed, `installed_run(id, number)` returns any early exit.
   - Stop and end: `stop(id) -> Result<bool, ErrorBody>` (true: it was running and the keeper was
     asked); `record_exit(id, exit) -> ExitRecorded { known, committed }`, called with the agent list
     locked; `keep_exit_task(id, task, listed)`; `release(id)`; `abandon(id)`; `remove(id)`;
@@ -819,8 +818,9 @@ runs, each run's terminal and exit, its files and plugin, and the session its CL
     daemon may not exit), `keeper_info()`, `keeper_api_version()`.
 
 `runs/mod.rs` joins its two child islands and calls them one after the other, never holding a lock
-of one while calling the other. `start` has keeper_link register the run, then tells preparation
-the run uses the plugin of its folder. `record_exit` records the exit in keeper_link, then tells
+of one while calling the other. `start` has keeper_link register the run. A recovered
+Antigravity run that uses a plugin Facade Framework 0.0.1 placed counts as that plugin's user.
+`record_exit` records the exit in keeper_link, then tells
 preparation the run ended, so its session is read once more. A run let go of by `release`,
 `remove` or its exit as a cleanup run is let go of as a plugin user too. `previous_run_ended` waits,
 under one deadline, for the exit-saving task, the last session read, and keeper_link letting go of
@@ -876,17 +876,17 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   rule of `env` in
   [`StartArgs`](../../../framework/protocol/DAEMON.md#startargs) and `FACADE_HOME`. It owns private
   run folders `framework/runs/<agent>/<random>/`, with the session file, tool files and aliases to retained
-  configuration entries; Antigravity project plugins that this installation placed, their ownership records
-  under `framework/plugin-claims/`, and the starts and runs using those plugins; one session follower per running run.
+  configuration entries; the Antigravity project plugins Facade Framework 0.0.1 placed, their ownership
+  records under `framework/plugin-claims/`, and the recovered runs using those plugins; one session follower
+  per running run.
 - **Keeps:** an agent has at most one run folder, and a folder name is never used again; a resume
-  removes the earlier folders before it creates its own. Antigravity shares the workspace plugin
-  when its manifest, MCP entry and hook match. A plugin recorded by this installation can keep its
-  prior version description as long as its other contents match. If the directory is vacant,
-  preparation creates its plugin there. If it holds a different Facade plugin, preparation places
-  the current one in the run's private folder and passes its dedicated root to Antigravity.
-  Preparation removes that private plugin on run exit. It removes a workspace plugin only after
-  the last start or run using it ends, and only
-  when the ownership record and current files still match. Recovery uses the same ownership record.
+  removes the earlier folders before it creates its own. Preparation places each Antigravity run's
+  plugin in the run's private folder and passes its dedicated root to Antigravity, never writing the
+  workspace; where the workspace has a `facade` plugin, the run's plugin takes another name and a
+  discovery manifest in that root skips the workspace's.
+  Preparation removes that private plugin on run exit. A workspace plugin Facade Framework 0.0.1
+  placed goes only after the last recovered run using it ends, and only when its ownership record
+  and current files still match.
   A run-owned workspace file has
   a private ownership record with its canonical workspace, relative path and content digest. Preparation
   publishes a complete file without replacing existing content. It removes the owned file, and the folders
@@ -901,11 +901,11 @@ A run's command line, environment, folder, plugin, workspace configuration and s
 - **Never does:** touch the registry or the keeper; commit a session itself.
 - **Interface** (runs only): `Preparation::new(folders, Arc<Held>, events)`,
   `prepare(RunRequest, managed_instructions: String) -> Result<PreparedRun, ErrorBody>`,
-  `replace_folders`, `plugin_used`, `plugin_released`, `remove_folders`,
+  `replace_folders`, `recover_plugin`, `plugin_released`, `remove_folders`,
   `delete_folders_without_records`, `let_go_of_unused_plugins`, `follow_session`, `run_ended`,
   `session_followed(id, deadline)`, `end_session_following`, `read_session`, `has_unsaved_session`, `captures`; the types
-  `RunFiles`, `PluginHold`, `FirstRead`. The test gate `before-plugin-let-go` is passed only when a
-  run that used the plugin lets go of it.
+  `RunFiles`, `FirstRead`. The test gate `before-plugin-let-go` is passed only when a
+  run that used a 0.0.1 plugin lets go of it.
 
 ### records
 

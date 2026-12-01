@@ -153,10 +153,10 @@ export default function (pi) {{
     }
 }
 
-/// Antigravity: the plugin in [`super::PLUGIN_FOLDER`] of the folder the run starts in, shared by
-/// the runs there, which holds no run's identity: the run's variables reach its server and hook
-/// through the CLI's environment. Its tools are allowed for the run by `--settings`, beside the
-/// person's own rules.
+/// Antigravity: a plugin the run reads from a workspace root in its private folder
+/// ([`super::isolate_agy_plugin`]), which holds no run's identity: the run's variables reach its
+/// server and hook through the CLI's environment. Its tools are allowed for the run by
+/// `--settings`, beside the person's own rules.
 pub(super) fn agy_managed(server: &Server, credential: Option<&str>) -> Wiring {
     Wiring {
         settings: Some(json!({ "permissions": { "allow": [ALLOW_TOOLS] } })),

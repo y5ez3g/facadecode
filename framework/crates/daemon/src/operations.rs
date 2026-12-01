@@ -815,8 +815,7 @@ impl Daemon {
             self.runs.installed_run(&id, agent::FIRST_RUN)
         };
         self.watch_creator(&handle, watch_prompt).await;
-        // Listed now: the plugin's hold goes, and the session is followed.
-        prepared.let_go_of_plugin();
+        // Listed now: the session is followed.
         if self.runs.captures(&id) {
             self.runs.follow_session(
                 &id,
@@ -1404,7 +1403,6 @@ impl Daemon {
             self.runs.installed_run(&id, number)
         };
         let captures = prepared.captures;
-        prepared.let_go_of_plugin();
         if captures {
             self.runs.follow_session(
                 &id,

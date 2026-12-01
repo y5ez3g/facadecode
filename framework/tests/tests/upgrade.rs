@@ -1903,16 +1903,57 @@ fn an_agent_that_goes_quiet_too_late_leaves_no_clean_end() {
     );
 }
 
-/// Facade Framework's plugin, which the build before wrote in the folder of an Antigravity run, stays as the
-/// run has it through a takeover and through a start beside it, as every run keeps the files of the
-/// build that started it. It goes with the last run that uses it, and the next start places the new
-/// build's.
+/// The Antigravity plugin Facade Framework 0.0.1 placed in `project` for a run, with the ownership
+/// record it wrote under `framework/plugin-claims`. Returns each plugin file and its bytes.
+fn place_0_0_1_plugin(home: &TestHome, project: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    use sha2::{Digest, Sha256};
+
+    let project = facade_base::files::real_path(project).unwrap();
+    let folder = project.join(facade_rules::PLUGIN_FOLDER);
+    std::fs::create_dir_all(&folder).unwrap();
+    let stamp = |path: &Path| {
+        let metadata = std::fs::symlink_metadata(path).unwrap();
+        json!({
+            "modified": metadata.modified().unwrap(),
+            "created": metadata.created().ok(),
+            "size": metadata.len(),
+        })
+    };
+    let mut files = Vec::new();
+    let mut members = Vec::new();
+    for (name, mut text) in facade_rules::plugin_files("old/bin/facade-mcp", "old/bin/facade") {
+        if name == "plugin.json" {
+            text =
+                r#"{"name":"facade","description":"Facade Code Framework 0.0.1: start agents."}"#
+                    .into();
+        }
+        let file = folder.join(&name);
+        std::fs::write(&file, &text).unwrap();
+        let digest: [u8; 32] = Sha256::digest(&text).into();
+        members.push(json!({ "name": name, "stamp": stamp(&file), "digest": digest }));
+        files.push((file, text.into_bytes()));
+    }
+    let claim = json!({
+        "project": project, "parents": 2, "folder": stamp(&folder), "members": members,
+    });
+    let claims = home.path.join("framework/plugin-claims");
+    std::fs::create_dir_all(&claims).unwrap();
+    let key = Sha256::digest(project.as_os_str().as_encoded_bytes());
+    std::fs::write(
+        claims.join(format!("{key:x}.json")),
+        serde_json::to_vec(&claim).unwrap(),
+    )
+    .unwrap();
+    files
+}
+
+/// The plugin Facade Framework 0.0.1 placed in the folder of an Antigravity run stays as the run has
+/// it through a takeover and through a start beside it, which reads its own plugin from its private
+/// folder and skips that one. The plugin goes with the last run that uses it.
 #[test]
-fn an_antigravity_run_keeps_its_plugin_through_a_takeover_and_the_next_start_places_the_new_build_s()
- {
+fn an_antigravity_run_keeps_the_plugin_0_0_1_placed_through_a_takeover_until_it_ends() {
     let home = TestHome::new("takeoverplugin");
     let old = &test_binaries().facade;
-    let old_version = CURRENT;
     let programs = home.folder().join("programs");
     std::fs::create_dir_all(&programs).unwrap();
     install_program(&programs, "agy", &test_binaries().fakecli);
@@ -1949,18 +1990,23 @@ fn an_antigravity_run_keeps_its_plugin_through_a_takeover_and_the_next_start_pla
             .unwrap();
         assert!(stopped.status.success(), "{name}: {}", stderr(&stopped));
     };
-    let plugin = home.project.join(".agents/plugins/facade");
-    let version = || std::fs::read_to_string(plugin.join("plugin.json")).unwrap_or_default();
+    let run_folder = |name: &str| {
+        let address = home.agent_from_watch(name).unwrap()["address"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let (id, _) = address.split_once('@').unwrap();
+        facade_rules::run_folder(&home.path.join("framework/runs"), id).unwrap()
+    };
+    let unchanged = |files: &[(PathBuf, Vec<u8>)]| {
+        files
+            .iter()
+            .all(|(file, bytes)| std::fs::read(file).ok().as_ref() == Some(bytes))
+    };
     start(old, "ada");
-    assert!(
-        version().contains(&format!("Facade Code Framework {old_version}")),
-        "{}",
-        version()
-    );
-    let original = facade_rules::PLUGIN_MEMBERS
-        .iter()
-        .map(|name| (plugin.join(name), std::fs::read(plugin.join(name)).unwrap()))
-        .collect::<Vec<_>>();
+    // Ada's run as 0.0.1 left it: no private plugin, and the workspace plugin with its record.
+    std::fs::remove_dir_all(run_folder("ada").join(facade_rules::AGY_PLUGIN_ROOT)).unwrap();
+    let original = place_0_0_1_plugin(&home, &home.project);
     let listed = home
         .command(&program)
         .arg("list")
@@ -1972,26 +2018,19 @@ fn an_antigravity_run_keeps_its_plugin_through_a_takeover_and_the_next_start_pla
         "{}",
         stderr(&listed)
     );
-    assert!(
-        version().contains(&format!("Facade Code Framework {old_version}")),
-        "the run keeps its plugin: {}",
-        version()
-    );
+    assert!(unchanged(&original), "the run keeps its plugin");
     start(&program, "bea");
+    assert!(unchanged(&original), "a start beside the run leaves it");
+    let private = run_folder("bea").join(facade_rules::AGY_PLUGIN_ROOT);
     assert!(
-        version().contains(&format!("Facade Code Framework {old_version}")),
-        "a start beside the run leaves it: {}",
-        version()
+        private
+            .join(".agents/plugins/facaderun/plugin.json")
+            .is_file()
     );
-    stop("ada");
-    assert!(
-        version().contains(&format!("Facade Code Framework {old_version}")),
-        "bea's run uses it still: {}",
-        version()
-    );
-    for (file, bytes) in original {
-        assert_eq!(std::fs::read(&file).unwrap(), bytes, "{}", file.display());
-    }
+    let discovery: Value =
+        serde_json::from_slice(&std::fs::read(private.join(".agents/plugins.json")).unwrap())
+            .unwrap();
+    assert_eq!(discovery, json!({"exclude": ["facade"]}));
     assert!(
         wait_until(LOADED_TIMEOUT, || home
             .agent_from_watch("bea")
@@ -1999,21 +2038,16 @@ fn an_antigravity_run_keeps_its_plugin_through_a_takeover_and_the_next_start_pla
         "{}",
         home.screen("bea")
     );
-    stop("bea");
+    stop("ada");
     assert!(
-        wait_until(secs(15), || !plugin.exists()),
+        wait_until(secs(15), || !home.project.join(".agents").exists()),
         "the plugin goes with its last run: {}",
         home.daemon_log()
     );
-    start(&program, "cy");
+    assert!(private.is_dir(), "bea keeps its own plugin");
+    stop("bea");
     assert!(
-        version().contains(&format!("Facade Code Framework {}", newer_version())),
-        "the next start places the new build's: {}",
-        version()
-    );
-    stop("cy");
-    assert!(
-        wait_until(secs(15), || !plugin.exists()),
+        wait_until(secs(15), || !private.exists()),
         "and it goes with its run: {}",
         home.daemon_log()
     );
