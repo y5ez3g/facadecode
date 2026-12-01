@@ -291,12 +291,13 @@ Shell and VS Code launches. See the [product description](../PRODUCT.md) and
   runs. SSH prompts appear in the command's terminal.
 - Saved connections are opened on demand. A saved machine without running work can sleep. Explicit operations such as
   a named agent start can wake it through a saved route, including any needed intermediate machines. `facade status`,
-  the `facade resume` list and MCP `list_agents` wake every machine they can reach at once and wait for the answers. A
-  query never installs or upgrades Facade Framework, whether or not it names a machine: these, `list --machine` and
-  `resume --machine` start the build a directly saved machine has. An older build answers as it is, and a machine
-  without Facade Framework is named with what installs it. Only starting an agent on a machine (`start --machine`) or
-  resuming a session onto it installs or upgrades Facade Framework there. A machine reached through another one still
-  gets a full wake on that hop. Once a machine is awake, `facade status` waits up to 10 seconds for its CLIs and
+  the `facade resume` list and MCP `list_agents` wake every machine they can reach at once and wait for the answers.
+  Only `machine add`, `start --machine` and resuming a session onto a machine install Facade Framework there where it
+  is missing or upgrade it where it is older, and only over the direct connection. Every other operation only wakes a
+  machine with the build it has: queries such as `list --machine` and `resume --machine`, operations on an agent
+  already running there such as `send`, `attach`, `screen`, `type`, `stop` and `rename`, and `machine rename`. A
+  machine in between only wakes the next one. An older build answers as it is, and a machine without Facade Framework
+  is named with what installs it. Once a machine is awake, `facade status` waits up to 10 seconds for its CLIs and
   `facade resume` for its sessions, and both name a machine that did not answer in time. `list_agents` answers within
   its own 10 seconds with the machines that answered.
 - SSH selects the program from the requested remote home. An explicit connection to a missing or lower-ranked

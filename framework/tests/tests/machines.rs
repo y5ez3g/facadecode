@@ -1074,7 +1074,7 @@ fn status_wakes_saved_machines_without_installing() {
     assert!(
         refused.starts_with(
             "error: Could not list the CLIs on \"staging\": Facade Framework is not installed on "
-        ) && refused.contains("Starting an agent there installs it.")
+        ) && refused.contains(INSTALLS_IT)
             && refused
                 .contains("Name the CLI to start, such as 'facade start --machine staging codex'."),
         "{refused}"
@@ -1106,10 +1106,14 @@ fn status_wakes_saved_machines_without_installing() {
     );
 }
 
+/// What a refusal says installs Facade Framework on a machine that has none.
+const INSTALLS_IT: &str = "Starting an agent there over a direct connection installs it, as does \
+                           adding the machine directly with 'facade machine add'.";
+
 /// A query that names a machine wakes it with the Facade Framework it has and installs nothing:
 /// `list --machine` and `resume --machine` list an older build as it is, and for a machine
-/// without Facade Framework say that nothing was installed and what installs it. A start there
-/// still installs.
+/// without Facade Framework say that nothing was installed and what installs it. A start there,
+/// over the direct connection, still installs.
 #[cfg(unix)]
 #[test]
 fn a_query_that_names_a_machine_installs_nothing() {
@@ -1184,13 +1188,7 @@ fn a_query_that_names_a_machine_installs_nothing() {
         assert_eq!(refused.status.code(), Some(1), "{command:?}: {said}");
         assert!(
             said.starts_with("error: Facade Framework is not installed on ")
-                && said.contains(
-                    ", and nothing was installed. Starting an agent there installs it.\n"
-                )
-                && said.ends_with(
-                    "To install it, start an agent there, such as 'facade start --machine staging \
-                     codex', or add the machine again with 'facade machine add'.\n"
-                ),
+                && said.ends_with(&format!(", and nothing was installed. {INSTALLS_IT}\n")),
             "{command:?}: {said}"
         );
         assert!(missing.hello_result().is_none());
@@ -1213,6 +1211,120 @@ fn a_query_that_names_a_machine_installs_nothing() {
             "{machine}: {said}"
         );
     }
+}
+
+/// Operations on an agent already running on an older machine wake it with the build it has: a
+/// send and an Attach work, and nothing upgrades it.
+#[cfg(unix)]
+#[test]
+fn operations_on_an_older_machine_s_agent_do_not_upgrade_it() {
+    let local = TestHome::new("older-ops-local");
+    let older = TestHome::new("older-ops-devbox");
+    install_machine_ssh(
+        &[("laptop", &local), ("devbox", &older)],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    name_machine(&older, "devbox");
+    let worker = older.start_fake("worker");
+    add_saved(&local, "devbox", &older);
+    // From now on devbox reports an earlier build and then serves with the tested one.
+    let older_build = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+    let older_program = older.path.join("framework/bin/facade");
+    let older_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' 'facade {older_build}'; exit 0; fi\nexec '{}' \"$@\"\n",
+        test_binaries().facade.display()
+    );
+    std::fs::remove_file(&older_program).unwrap();
+    install_script(older_program.parent().unwrap(), "facade", &older_script);
+
+    // Each operation opens a new session, which checks the build devbox has.
+    local.kill_home_processes();
+    local.run_facade_ok(&["send", &worker.address, "from laptop"]);
+    assert_eq!(
+        std::fs::read_to_string(&older_program).unwrap(),
+        older_script,
+        "the send upgraded devbox"
+    );
+
+    local.kill_home_processes();
+    let mut viewer = TestTerminal::spawn(
+        local
+            .command(&test_binaries().facade)
+            .args(["attach", &worker.address]),
+        100,
+        30,
+    );
+    assert!(
+        viewer.wait_for(LOADED_TIMEOUT, |screen| screen.contains("❯")),
+        "{}",
+        viewer.text()
+    );
+    viewer.send(b"\x1d");
+    assert!(
+        viewer
+            .wait_exit(LOADED_TIMEOUT)
+            .is_some_and(|status| status.success())
+    );
+    assert_eq!(
+        std::fs::read_to_string(&older_program).unwrap(),
+        older_script,
+        "the Attach upgraded devbox"
+    );
+}
+
+/// Only the machine a start runs on, reached directly, is installed. A start through another
+/// machine to one without Facade Framework fails, says so and what installs it, and installs
+/// nothing there.
+#[cfg(unix)]
+#[test]
+fn a_start_through_another_machine_installs_nothing_behind_it() {
+    let origin = TestHome::new("hop-install-origin");
+    let middle = TestHome::new("hop-install-middle");
+    let provider = TestHome::new("hop-install-provider");
+    install_machine_ssh(
+        &[
+            ("origin", &origin),
+            ("middle", &middle),
+            ("provider", &provider),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let middle_id = name_machine(&middle, "middle");
+    let provider_id = name_machine(&provider, "provider");
+    add_saved(&middle, "provider", &provider);
+    wait_for_route(&middle, &provider_id, &[&provider_id]);
+    add_saved(&origin, "middle", &middle);
+    wait_for_route(&origin, &provider_id, &[&middle_id, &provider_id]);
+
+    // Provider loses its installation and its session, so the start must reach it again by SSH.
+    provider.kill_home_processes();
+    let provider_program = provider.path.join("framework/bin/facade");
+    std::fs::remove_file(&provider_program).unwrap();
+    std::fs::remove_file(provider.user_home().join(".local/bin/facade")).unwrap();
+    assert!(
+        wait_until(secs(30), || machine_json(&origin, &provider_id)
+            .is_none_or(|row| row.get("route").is_none())),
+        "{}",
+        origin.daemon_log()
+    );
+
+    let started = origin.run_facade(&["start", "-d", "--machine", "provider", "fake"]);
+    let said = stderr(&started);
+    assert_eq!(started.status.code(), Some(1), "{said}");
+    assert!(
+        said.starts_with(
+            "error: Could not start \"fake\" on provider. Facade Framework is not installed on "
+        ) && said.contains(&format!(", and nothing was installed. {INSTALLS_IT}"))
+            && !said.contains("download"),
+        "{said}"
+    );
+    assert!(
+        !provider_program.exists(),
+        "the start installed on provider"
+    );
+    assert!(provider.hello_result().is_none());
 }
 
 #[test]

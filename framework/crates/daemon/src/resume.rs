@@ -184,7 +184,7 @@ impl Daemon {
         // Waking the machine is not bounded.
         let wait = Query::Resume.wakes(caller).then_some(LIST_DEADLINE);
         if let Some(id) = selected.as_ref().filter(|id| *id != &self.machine_id) {
-            self.query_machine_route(id, caller).await?;
+            self.ensure_machine_route(id, caller).await?;
             let (mut items, mut machines) = if named_records {
                 let reply = self
                     .network_call::<wire::InternalResumeRecords>(id, caller, NoArgs {}, wait)
@@ -998,7 +998,7 @@ impl Daemon {
         colors: Option<&LaunchColors>,
         unattended: bool,
     ) -> Result<wire::ResumeResult, ErrorBody> {
-        self.ensure_machine_route(id, caller).await?;
+        self.ensure_route_to_run(id, caller).await?;
         let expected_agent = match &target {
             wire::ResumeTarget::Agent { reference } => Some(reference.agent_id.clone()),
             _ => None,

@@ -426,7 +426,24 @@ impl Daemon {
         }
     }
 
+    /// Opens the route to `machine_id`, waking a sleeping machine with the Facade Framework it has.
+    /// It never installs or upgrades Facade Framework there: every operation but a start and a
+    /// resume onto that machine ([`Self::ensure_route_to_run`]) only wakes.
     pub(crate) async fn ensure_machine_route(
+        &self,
+        machine_id: &str,
+        caller: &wire::Caller,
+    ) -> Result<(), ErrorBody> {
+        self.network
+            .wake_installed_route(machine_id, caller)
+            .await
+            .map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
+    }
+
+    /// As [`Self::ensure_machine_route`] for what makes an agent run on `machine_id`, a start
+    /// there or a resume onto it: over a direct connection, it installs Facade Framework where it
+    /// is missing or upgrades it where it is older. A machine on the way only wakes.
+    pub(crate) async fn ensure_route_to_run(
         &self,
         machine_id: &str,
         caller: &wire::Caller,
@@ -455,19 +472,6 @@ impl Daemon {
             machine.name = name;
         }
         error
-    }
-
-    /// As [`Self::ensure_machine_route`] for a query, which wakes a machine without installing on
-    /// it ([`crate::network_operations::Query::wakes`]).
-    pub(crate) async fn query_machine_route(
-        &self,
-        machine_id: &str,
-        caller: &wire::Caller,
-    ) -> Result<(), ErrorBody> {
-        self.network
-            .wake_installed_route(machine_id, caller)
-            .await
-            .map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
     }
 
     pub(crate) fn machine_failure(&self, machine_id: &str, error: ErrorBody) -> ErrorBody {

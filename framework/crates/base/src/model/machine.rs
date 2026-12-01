@@ -216,7 +216,8 @@ pub enum Unreached {
     NoSavedConnection,
     /// The saved connection to the first machine on its route failed.
     SavedHop,
-    /// Facade Framework is not installed there, and the request, a query, installs nothing.
+    /// Facade Framework is not installed there, and the request, which only wakes, installed
+    /// nothing.
     NotInstalled,
 }
 

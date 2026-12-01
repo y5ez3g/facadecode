@@ -518,7 +518,7 @@ impl Network {
             let next = &forward.route[0];
             if let Some(attempt) = route_attempt {
                 tokio::select! {
-                    result = self.open_saved_hop(next, attempt) => result?,
+                    result = self.open_saved_hop(next, attempt.passing_through()) => result?,
                     () = session::expires(deadline) => return Err(wire::unavailable(
                         identity, ExecutionOutcome::NotExecuted, wire::TIMEOUT_BEFORE_TARGET,
                     )),

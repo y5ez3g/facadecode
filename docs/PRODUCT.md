@@ -68,8 +68,11 @@ Facade Extension
 - **A Facade home is one installation.** Its programs, data and services belong to that home. Its installed
   Shell and relay select that home by default. Set `FACADE_HOME` to select a different home.
 - **Newer builds replace older builds.** Compare the numeric version first, then the source commit time.
-  Equal ranks keep the selected build. Install, upgrade, VS Code and SSH share this order. When the remote
-  home ranks higher, SSH reports that the local installation needs an upgrade.
+  Equal ranks keep the selected build. Install, upgrade, VS Code and SSH share this order. Over SSH, only
+  `facade machine add`, a start on a machine and a resume onto it upgrade an older remote build, over the direct
+  connection; every other operation works with the build the remote machine has. Only the person upgrades the
+  local machine, with the installer, `facade upgrade` or the Facade Extension. When the remote home ranks
+  higher, SSH reports that the local installation needs an upgrade.
 - **Product waits use 30 seconds.** This applies to startup, stop, resume, messages and the watchdog.
   Shell defaults to 30 seconds for `facade send --timeout` and lets you choose up to 300 seconds.
 
@@ -252,11 +255,12 @@ facade machine rename devbox build-box
 - **Remote installation.** SSH probes the executable in the selected remote home. Add or Connect installs the
   exact local build when that home needs an installation or an upgrade. An equally ranked build proceeds to the
   daemon handshake. If the remote build ranks higher, upgrade your local home first. Passive probes leave sleeping
-  services and installations alone. A query never installs or upgrades Facade Framework, whether or not it names a
-  machine: `facade status`, `facade list --machine`, the `facade resume` list with or without `--machine` and
-  `list_agents` wake a directly saved machine with the build it has, and name a machine without one or with a
-  newer build. Only starting an agent on a machine (`facade start --machine`) or resuming a session onto it
-  installs or upgrades Facade Framework there. See [Folders and machines](framework/FEATURES.md#folders-and-machines).
+  services and installations alone. Only `facade machine add`, `facade start --machine` and resuming a session
+  onto a machine install Facade Framework there where it is missing or upgrade it where it is older, and only
+  over the direct connection. Every other operation, such as `facade status`, `list --machine`, the `facade
+  resume` list, `list_agents`, a send or Attach to an agent already running there and `facade machine rename`,
+  only wakes a machine with the build it has, and names one without Facade Framework or with a newer build. A
+  machine in between only wakes the next one. See [Folders and machines](framework/FEATURES.md#folders-and-machines).
 - **Facade home.** Use `--home` to select a remote Facade home other than `~/.facade`.
 - **WSL and Dev Containers.** Each is a separate machine. Facade Framework inside the environment uses its own local
   Facade Framework. To connect from outside, configure SSH in that environment and add it from the other machine.

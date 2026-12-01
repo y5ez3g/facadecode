@@ -19,15 +19,24 @@ use super::{Network, SessionId, wire};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum RouteAttempt {
     Passive,
-    /// Starts the Facade Framework installed on the first hop and never installs or updates it.
-    /// Later hops take the ordinary wake, the only one the machine request can ask for.
+    /// Starts the Facade Framework installed on the machine and never installs or upgrades it.
     WakeInstalled,
+    /// Also installs Facade Framework where it is missing and upgrades it where it is older: only
+    /// for the machine a start or resume will run an agent on, over a direct connection.
     Wake,
 }
 
 impl RouteAttempt {
+    /// The attempt a forwarded `internal.ensure_route` asks for.
     pub(super) fn new(wake: bool) -> Self {
         if wake { Self::Wake } else { Self::Passive }
+    }
+
+    /// The attempt on a machine reached through another, or on a machine on the way to the
+    /// target: it may wake that machine but never installs or upgrades it. This is the one place
+    /// that keeps installation to the direct connection.
+    pub(super) fn passing_through(self) -> Self {
+        self.min(Self::WakeInstalled)
     }
 
     fn request(self, route: Vec<String>, caller: Caller) -> ForwardParams {
@@ -163,7 +172,12 @@ impl Network {
         };
         let identity = self.named(identity);
         let first = &route[0];
-        if let Err(error) = self.open_saved_hop(first, attempt).await {
+        let first_attempt = if route.len() == 1 {
+            attempt
+        } else {
+            attempt.passing_through()
+        };
+        if let Err(error) = self.open_saved_hop(first, first_attempt).await {
             return Err(if route.len() > 1 {
                 through_saved_hop(identity, first, error)
             } else {

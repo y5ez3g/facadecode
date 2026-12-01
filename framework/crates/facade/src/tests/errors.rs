@@ -509,12 +509,13 @@ fn an_unsearched_machine_reads_as_the_daemon_says_it() {
     );
 }
 
-/// A query that found no Facade Framework on the machine it names says that nothing was installed,
-/// and the command line adds what installs it.
+/// A query that found no Facade Framework on the machine it names shows the service's words alone:
+/// they say that nothing was installed and what installs it.
 #[test]
 fn a_query_without_an_installation_says_what_installs_it() {
     let missing = "Facade Framework is not installed on sshlab@staging, and nothing was installed. \
-                   Starting an agent there installs it.";
+                   Starting an agent there over a direct connection installs it, as does adding \
+                   the machine directly with 'facade machine add'.";
     for command in ["list", "resume"] {
         let refused = refusal(
             "not_found",
@@ -523,10 +524,7 @@ fn a_query_without_an_installation_says_what_installs_it() {
         );
         assert_eq!(
             words(&query_failed(command, Some("staging"), refused.into())),
-            format!(
-                "error: {missing}\nTo install it, start an agent there, such as 'facade start \
-                 --machine staging codex', or add the machine again with 'facade machine add'."
-            )
+            format!("error: {missing}")
         );
     }
 }

@@ -378,16 +378,6 @@ pub(crate) fn query_failed(
             return problem.into();
         }
         let unreached = detail(body, "unreached");
-        if unreached == Some(Unreached::NotInstalled) {
-            // A query installs nothing; say what does.
-            let machine = single_line(machine);
-            return Problem::Operation(format!(
-                "{}\nTo install it, start an agent there, such as 'facade start --machine {machine} \
-                 codex', or add the machine again with 'facade machine add'.",
-                single_line(&service_words(&body.message))
-            ))
-            .into();
-        }
         if matches!(
             body.data.reason.as_str(),
             "unavailable" | "ssh_interaction_required"

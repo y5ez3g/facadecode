@@ -827,7 +827,7 @@ impl Daemon {
                 args.folder = None;
             }
             if effect_time_left(deadline).is_ok() {
-                self.ensure_machine_route(&machine, caller).await?;
+                self.ensure_route_to_run(&machine, caller).await?;
             }
             let has_key = args.request_id.is_some();
             let start_result =
@@ -1510,18 +1510,12 @@ impl Daemon {
             && let Some(id) = self.machine_for(api::single_machine(args.scope.take()).as_deref())?
             && id != self.machine_id
         {
-            // A listing that does not wake for a query opens the route as the start that follows.
-            let query = Query::Clis.wakes(caller);
-            if query {
-                self.query_machine_route(&id, caller).await?;
-            } else {
-                self.ensure_machine_route(&id, caller).await?;
-            }
+            self.ensure_machine_route(&id, caller).await?;
             args.env = None;
-            // Once the route is open, the listing waits LIST_DEADLINE, as a query waits for each
-            // machine's records. A peer that went silent leaves its session open until the
-            // transport gives up, which can take minutes on the end that did not dial.
-            let wait = query.then_some(LIST_DEADLINE);
+            // Once the route is open, a person's listing waits LIST_DEADLINE, as a query waits
+            // for each machine's records. A peer that went silent leaves its session open until
+            // the transport gives up, which can take minutes on the end that did not dial.
+            let wait = Query::Clis.wakes(caller).then_some(LIST_DEADLINE);
             return self
                 .network_call::<wire::CliList>(&id, caller, args, wait)
                 .await;

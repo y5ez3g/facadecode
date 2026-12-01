@@ -55,7 +55,8 @@ impl Query {
     /// Whether `caller`'s query wakes each sleeping machine it asks. Such a wake starts the
     /// Facade Framework installed there and never installs or upgrades it
     /// ([`crate::network::Network::wake_installed_route`]): a query never installs. Only what
-    /// makes an agent run on a machine, a start there or a resume onto it, may install. A person's
+    /// makes an agent run on a machine, a start there or a resume onto it over the direct
+    /// connection, may install ([`Daemon::ensure_route_to_run`]). A person's
     /// status, CLI listing and resume wake the machines, and so does a model's list of every
     /// machine's agents, which also shows what each can start. A person's or an editor's list of
     /// running agents leaves sleeping machines asleep, since they run none, as do the editor's
@@ -145,7 +146,7 @@ impl Daemon {
                     });
                 }
                 let selected = self
-                    .query_agents(caller, Some(&target.machine_id), false, true)
+                    .query_agents(caller, Some(&target.machine_id), false, false)
                     .await?
                     .agents;
                 let Some(literal) = literal_name else {
@@ -188,8 +189,8 @@ impl Daemon {
     }
 
     /// The agent records of `machine`, or of every machine this one knows. Another named machine
-    /// is woken first: for a query, with the build it has (`Query::wakes`); for an operation on
-    /// one of its agents (`may_install`), as a start would, which can install there.
+    /// is woken first with the build it has; for a resume onto it (`may_install`), as a start
+    /// would, which can install there.
     pub(crate) async fn query_agents(
         self: &Arc<Self>,
         caller: &Caller,
@@ -201,9 +202,9 @@ impl Daemon {
             && machine != self.machine_id
         {
             if may_install {
-                self.ensure_machine_route(machine, caller).await?;
+                self.ensure_route_to_run(machine, caller).await?;
             } else {
-                self.query_machine_route(machine, caller).await?;
+                self.ensure_machine_route(machine, caller).await?;
             }
         }
         let rows: Vec<_> = self
@@ -584,7 +585,7 @@ impl Daemon {
     ) -> Result<Value, ErrorBody> {
         let deadline = Instant::now() + START_RECEIPT_WAIT;
         let receipt = async {
-            self.ensure_machine_route(target, caller).await?;
+            self.ensure_route_to_run(target, caller).await?;
             self.call_peer(
                 target,
                 wire::ForwardParams {

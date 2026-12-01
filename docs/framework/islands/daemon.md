@@ -30,8 +30,9 @@ public `run()` entry point.
   machine's result. A person's reachable resume and `status`, and a model's `list_agents`, wake each
   machine in parallel instead; the editor's queries still probe. `Query::wakes` states which queries
   wake, in one place. A query that names a machine, `list --machine` or `resume --machine`, wakes it the
-  same way. No query installs or upgrades Facade Framework. A start on a machine, a resume onto it and
-  an operation on one of its agents open its route with the wake that can install. An omitted resume
+  same way. `ensure_machine_route` only wakes a machine with the build it has, for queries, operations
+  on its agents and machine rename alike; only a start on a machine and a resume onto it take
+  `ensure_route_to_run`, which installs or upgrades over the direct connection. An omitted resume
   scope selects the local machine. Remote stops in those scopes use exact references on live routes. The
   machine table, local scopes and local removal send no SSH.
 - The source establishes the caller. The running machine checks the caller's creation-tree root,
@@ -958,11 +959,12 @@ The network owns machine handshakes, routes, forwarded calls and saved SSH trans
 the local machine and observes the table from each authenticated session. At startup it restores
 saved connections and remembered routes. An operation dials on demand and concurrent requests for
 the same saved connection share its attempt slot. A passive probe uses `--no-start` at each hop.
-An explicit waking operation can start a remote service along a saved route and install or upgrade
-the first hop. A query wake starts the first hop's installed build without installing; a missing or
-newer installation fails with the reason, a missing one as `not_found` with `unreached` set to
-`not_installed`. Later hops take the ordinary wake, the only one the machine
-request carries. A machine that cannot be reached because this one has no saved connection to it,
+A start or resume can start a remote service along a saved route and install or upgrade the
+machine it runs on when that machine is the first hop. Every other wake starts the installed build
+without installing; a missing or newer installation fails with the reason, a missing one as
+`not_found` with `unreached` set to `not_installed`. A machine on the way only wakes the next one,
+whatever wake the forwarded request asks for: `RouteAttempt::passing_through` keeps installation to
+the direct connection. A machine that cannot be reached because this one has no saved connection to it,
 or because the first hop on its saved route failed, gets a sentence naming it, and `unreached`
 says which, for the command line's advice. A machine that is not in the live table is named as it
 was last seen; `Network::kept_name` is the one place that gives that name for a machine ID, in

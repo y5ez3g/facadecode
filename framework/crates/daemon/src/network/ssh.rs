@@ -148,12 +148,14 @@ impl Pipes {
             BootstrapAction::Serve => wire::in_time(pipes.serve(BOOTSTRAP_SERVE)).await,
             BootstrapAction::Install => pipes.serve(BOOTSTRAP_INSTALL).await,
             BootstrapAction::NeedsInstall => {
-                // A model reads only this sentence; the command line adds what to run.
+                // Only a start or resume over a direct connection installs, so this holds for a
+                // query here, an operation, and any request a machine on the way forwards.
                 let mut error = wire::error(
                     "not_found",
                     format!(
                         "Facade Framework is not installed on {}, and nothing was installed. \
-                         Starting an agent there installs it.",
+                         Starting an agent there over a direct connection installs it, as does \
+                         adding the machine directly with 'facade machine add'.",
                         ssh.config.ssh_destination,
                     ),
                 );
