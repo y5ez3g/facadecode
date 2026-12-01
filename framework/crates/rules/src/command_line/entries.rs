@@ -5,8 +5,8 @@
 //! `type` or, with type `custom`, as a bare program in a terminal with nothing from Facade Framework.
 //!
 //! Entries never borrow from each other: a CLI added with type `codex` ignores the `codex` entry.
-//! A mistake therefore disables only the entry it is in. It is reported by setting path, never
-//! by the value written there, with its place in the settings file.
+//! A mistake therefore disables only the entry it is in. It is reported by setting path and the
+//! value received there, as settings problems show it, with its place in the settings file.
 
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
@@ -630,7 +630,7 @@ impl Entry {
                         "{} must be an object of type, icon, program, args, env, model, effort and \
                      enabled; received {}",
                         reader.setting,
-                        other.kind()
+                        other.shown()
                     ),
                 ),
             }
@@ -816,7 +816,7 @@ impl Reader<'_> {
                     Some(other.at),
                     format!(
                         "enabled must be true or false; received {}",
-                        other.json.kind()
+                        other.json.shown()
                     ),
                 );
             }
@@ -867,7 +867,7 @@ impl Reader<'_> {
             Some(written.at),
             format!(
                 "type must be one of {allowed}; received {}",
-                written.json.kind()
+                written.json.shown()
             ),
         );
         None
@@ -884,7 +884,7 @@ impl Reader<'_> {
                 format!("{key} contains a NUL character, which it cannot hold")
             }
             Json::String(text) => return Some(text.clone()),
-            other => format!("{key} must be a string; received {}", other.kind()),
+            other => format!("{key} must be a string; received {}", other.shown()),
         };
         self.say_at(Some(written.at), problem);
         None
@@ -900,7 +900,7 @@ impl Reader<'_> {
                 Some(written.at),
                 format!(
                     "args must be an array of strings; received {}",
-                    written.json.kind()
+                    written.json.shown()
                 ),
             );
             return Vec::new();
@@ -916,7 +916,7 @@ impl Reader<'_> {
                 other => {
                     self.say_at(Some(item.at), format!(
                         "args[{index}] must be a string; received {}",
-                        other.kind()
+                        other.shown()
                     ));
                 }
             }
@@ -949,7 +949,7 @@ impl Reader<'_> {
                 Some(written.at),
                 format!(
                     "env must be an object of variable names to strings or null; received {}",
-                    written.json.kind()
+                    written.json.shown()
                 ),
             );
             return Vec::new();
@@ -977,7 +977,7 @@ impl Reader<'_> {
                 )),
                 other => self.say_at(Some(variable.value.at), format!(
                     "env.{name} must be a string or null; received {}",
-                    other.kind()
+                    other.shown()
                 )),
             }
         }
@@ -1021,7 +1021,7 @@ impl Reader<'_> {
             Some(written.at),
             format!(
                 "icon must be one of {allowed}; received {}",
-                written.json.kind()
+                written.json.shown()
             ),
         );
         None
@@ -1559,7 +1559,7 @@ mod tests {
 
     /// An entry's type: a built-in's is its own, which type may repeat but not change; an added one
     /// names a built-in or custom, and custom needs a command. A wrong type is said by the types it
-    /// can be, never by what it holds.
+    /// can be and the value it holds.
     #[test]
     fn an_entry_s_type_is_its_built_in_s_or_one_it_names() {
         let read = entries(
@@ -1592,14 +1592,14 @@ mod tests {
                     "b",
                     &[at(
                         92,
-                        &format!("clis.b.type must be one of {types}; received string")
+                        &format!(r#"clis.b.type must be one of {types}; received "sk-live-1""#)
                     )][..]
                 ),
                 (
                     "c",
                     &[at(
                         120,
-                        &format!("clis.c.type must be one of {types}; received number")
+                        &format!("clis.c.type must be one of {types}; received 7")
                     )][..]
                 ),
                 (
@@ -1616,12 +1616,12 @@ mod tests {
             let invalid = select(&configured, "old", Path::new("."), &BTreeMap::new()).unwrap_err();
             assert_eq!(invalid.data.reason, Reason::InvalidSettings);
             assert!(invalid.message.ends_with(&format!(
-                "clis.old.type must be one of {types}; received string"
+                r#"clis.old.type must be one of {types}; received "{old_type}""#
             )));
         }
     }
 
-    /// A value of the wrong kind is said by its setting path and its JSON type, in the order read,
+    /// A value of the wrong kind is said by its setting path and the value received, in the order read,
     /// and nothing of it is used or replaced by a default.
     #[test]
     fn a_value_of_the_wrong_kind_is_said_by_its_place_and_kind_in_the_order_read() {
@@ -1638,15 +1638,12 @@ mod tests {
                  env, model, effort, enabled"
                 ),
                 at(43, "clis.pi.command is empty; set it, or leave it out"),
-                at(65, "clis.pi.args[1] must be a string; received number"),
+                at(65, "clis.pi.args[1] must be a string; received 2"),
                 at(
                     68,
                     "clis.pi.args[2] contains a NUL character, which is not permitted in arguments"
                 ),
-                at(
-                    110,
-                    "clis.pi.env.BAD must be a string or null; received number"
-                ),
+                at(110, "clis.pi.env.BAD must be a string or null; received 1"),
                 at(
                     113,
                     "clis.pi.env contains invalid environment variable name \"\""
@@ -1660,11 +1657,11 @@ mod tests {
                     "clis.pi.env.NUL contains a NUL character, which is not permitted in \
                  environment variables"
                 ),
-                at(172, "clis.pi.model must be a string; received number"),
+                at(172, "clis.pi.model must be a string; received 7"),
                 at(185, "clis.pi.effort is empty; set it, or leave it out"),
                 at(
                     200,
-                    "clis.pi.enabled must be true or false; received string"
+                    r#"clis.pi.enabled must be true or false; received "yes""#
                 ),
             ]
         );
@@ -1685,7 +1682,7 @@ mod tests {
             [at(
                 20,
                 "clis.codex must be an object of type, icon, program, args, env, model, effort and \
-                 enabled; received array"
+                 enabled; received an array"
             )]
         );
         assert_eq!(
@@ -1693,7 +1690,7 @@ mod tests {
             [
                 at(
                     29,
-                    "clis.codex.args must be an array of strings; received string"
+                    r#"clis.codex.args must be an array of strings; received "--search""#
                 ),
                 at(
                     48,
@@ -1707,7 +1704,7 @@ mod tests {
             [at(
                 28,
                 "clis.codex.env must be an object of variable names to strings or null; \
-                 received array"
+                 received an array"
             )]
         );
     }
@@ -1788,14 +1785,14 @@ mod tests {
                     "muse".into(),
                     vec![at(
                         122,
-                        &format!("clis.muse.icon must be one of {icons}; received number")
+                        &format!("clis.muse.icon must be one of {icons}; received 7")
                     )]
                 ),
                 (
                     "pi".into(),
                     vec![at(
                         89,
-                        &format!("clis.pi.icon must be one of {icons}; received string")
+                        &format!(r#"clis.pi.icon must be one of {icons}; received "facade-cyan""#)
                     )]
                 ),
                 ("codex".into(), vec![]),
@@ -1829,7 +1826,7 @@ mod tests {
         assert_eq!(invalid.data.entry.as_deref(), Some("codex"));
         assert_eq!(
             invalid.message,
-            format!("{FILE}:2:47: clis.codex.args[0] must be a string; received number")
+            format!("{FILE}:2:47: clis.codex.args[0] must be a string; received 42")
         );
         assert_eq!(select(&read, "mine", folder, &env).unwrap().name, "mine");
         let clis = r#"{"tool": {"type": "custom", "command": "tool", "args": ["run", "--yolo", "--", "x", ""]}, "mine": {"type": "codex", "args": ["--yolo"]}}"#;
