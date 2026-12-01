@@ -846,17 +846,10 @@ mod tests {
     use crate::{HUMAN, Sender};
     use facade_screen::Screen;
 
-    /// Cursor's rule before Grok Build replaced it: its MCP client reconnects on startup and its
-    /// sign-in screen says to press a key, which these tests use.
-    fn cursor_rule() -> &'static facade_rules::Rule {
-        static RULE: std::sync::LazyLock<facade_rules::Rule> = std::sync::LazyLock::new(|| {
-            facade_rules::Rule::parse(
-                "agent",
-                include_str!("../../../rules/tests/input/cursor-rule.json"),
-            )
-            .unwrap()
-        });
-        &RULE
+    /// Grok Build's rule: its MCP client replaces its first connection as it opens the session,
+    /// and its sign-in screen asks how to sign in, which these tests use.
+    fn grok_rule() -> &'static facade_rules::Rule {
+        facade_rules::find("grok").unwrap().unwrap()
     }
 
     use super::*;
@@ -1221,7 +1214,7 @@ mod tests {
     fn a_native_catalog_reconnect_uses_the_existing_startup_deadline() {
         let started = Instant::now();
         let mut agent = StateTracker::new(
-            Some(cursor_rule()),
+            Some(grok_rule()),
             started,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -1269,7 +1262,7 @@ mod tests {
     fn a_tool_connection_lost_after_use_reports_an_error_during_startup() {
         let started = Instant::now();
         let mut agent = StateTracker::new(
-            Some(cursor_rule()),
+            Some(grok_rule()),
             started,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -1630,14 +1623,14 @@ mod tests {
     fn a_sign_in_from_the_screen_state_reader_holds_the_tool_deadline() {
         let now = Instant::now();
         let mut agent = StateTracker::new(
-            Some(cursor_rule()),
+            Some(grok_rule()),
             now,
             Kept::new_run(ToolsGiven::Injected),
             None,
             None,
         );
         let mut screen = Screen::new(80, 24, 0);
-        screen.feed(b"    Press any key to log in...");
+        screen.feed(b"  Choose a sign-in method");
         agent.observe(&screen);
         agent.asks(None, now);
 

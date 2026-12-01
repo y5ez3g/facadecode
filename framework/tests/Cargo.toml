@@ -19,6 +19,7 @@ crossterm.workspace = true
 serde_json.workspace = true
 rusqlite.workspace = true
 sha2.workspace = true
+toml.workspace = true
 unicode-width.workspace = true
 
 [dev-dependencies]
@@ -30,7 +31,6 @@ libc.workspace = true
 nix.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-toml.workspace = true
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",

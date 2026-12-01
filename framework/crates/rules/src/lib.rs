@@ -912,9 +912,8 @@ impl<'de> Deserialize<'de> for Pattern {
 }
 
 impl Rule {
-    /// Reads one rule file, `<name>.json`, and checks it. Every problem names the file. Tests read
-    /// rules of CLIs no longer built in with it, to keep testing the features those used.
-    pub fn parse(name: &str, text: &str) -> Result<Rule, String> {
+    /// Reads one rule file, `<name>.json`, and checks it. Every problem names the file.
+    fn parse(name: &str, text: &str) -> Result<Rule, String> {
         serde_json::from_str::<Rule>(text)
             .map_err(|err| err.to_string())
             .and_then(|rule| rule.problem(name).map_or(Ok(rule), Err))
