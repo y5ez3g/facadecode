@@ -136,6 +136,9 @@ impl Network {
         if !saved.connecting {
             self.start_attempt(saved, attempt);
             state.publish(&self.0.events, None);
+        } else if attempt == RouteAttempt::Wake && !saved.installing {
+            // A start or resume waits behind a weaker attempt, which cannot upgrade the machine.
+            facade_base::service::mark_for_test("wake-behind-weaker-attempt");
         }
     }
 

@@ -1413,6 +1413,8 @@ struct OlderDevbox {
     /// The tested build, which an upgrade selects.
     current: Value,
     older: String,
+    /// devbox's program, which plays the older build.
+    program: std::path::PathBuf,
     running: TestAgent,
 }
 
@@ -1464,8 +1466,35 @@ impl OlderDevbox {
             devbox_id,
             current,
             older,
+            program,
             running,
         }
+    }
+
+    /// An agent that ran on devbox's older build, with a session, and ended.
+    fn ended_agent(&self, name: &str) -> TestAgent {
+        let session = "77bc3b1c-ba9c-41c3-9043-1a5c63e71b77";
+        let started = self
+            .devbox
+            .command(&self.program)
+            .args(["start", "-d", "--name", name, "fake"])
+            .env("FAKECLI_SESSION", session)
+            .output()
+            .unwrap();
+        assert!(started.status.success(), "{}", stderr(&started));
+        let agent = self.devbox.started_agent(&stdout(&started));
+        assert!(wait_until(LOADED_TIMEOUT, || self
+            .devbox
+            .inspect_agent(&agent.address)["agent"]["session"]
+            == session));
+        let stopped = self
+            .devbox
+            .command(&self.program)
+            .args(["stop", &agent.address])
+            .output()
+            .unwrap();
+        assert!(stopped.status.success(), "{}", stderr(&stopped));
+        agent
     }
 
     /// Opens laptop's session to devbox with a query, which uses the build devbox has.
@@ -1572,6 +1601,32 @@ fn a_start_whose_upgrade_fails_says_why_and_the_open_session_still_serves() {
     assert!(alive(&machines.running.process));
 }
 
+/// A resume onto a machine that is already connected but runs an older build upgrades it first,
+/// as a start does, and the agents already running there keep running.
+#[cfg(unix)]
+#[test]
+fn a_resume_upgrades_an_older_machine_it_is_already_connected_to() {
+    let machines = OlderDevbox::open("upgrade-resume");
+    let ada = machines.ended_agent("Ada");
+    machines.connect();
+    machines.install_succeeds();
+    let resumed = machines.local.run_facade(&["resume", "-d", &ada.address]);
+    assert_eq!(
+        resumed.status.code(),
+        Some(0),
+        "{}{}\n{}",
+        stdout(&resumed),
+        stderr(&resumed),
+        machines.devbox.daemon_log()
+    );
+    assert_eq!(machines.build(), machines.current);
+    assert!(
+        alive(&machines.running.process),
+        "{}",
+        machines.devbox.daemon_log()
+    );
+}
+
 /// A start that joins a weaker connection attempt under way, here a query's, still upgrades the
 /// older machine once that attempt connects, rather than running on its build.
 #[cfg(unix)]
@@ -1579,6 +1634,14 @@ fn a_start_whose_upgrade_fails_says_why_and_the_open_session_still_serves() {
 fn a_start_behind_a_query_s_connection_still_upgrades_the_older_machine() {
     let machines = OlderDevbox::open("upgrade-race");
     machines.install_succeeds();
+    // laptop's daemon marks when the start waits behind the query's connection.
+    machines
+        .local
+        .start_facade_with(&[("FACADE_TEST_GATES", "marks")]);
+    let behind = machines
+        .local
+        .path
+        .join("framework/reached-wake-behind-weaker-attempt");
     // Hold devbox's SSH logins so the query's connection is still under way when the start comes.
     let hold = machines.devbox.folder().join("ssh-hold");
     std::fs::write(&hold, []).unwrap();
@@ -1613,8 +1676,11 @@ fn a_start_behind_a_query_s_connection_still_upgrades_the_older_machine() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    // Give the start time to wait on the query's connection before devbox answers.
-    std::thread::sleep(secs(3));
+    assert!(
+        wait_until(secs(30), || behind.exists()),
+        "the start did not wait behind the query's connection: {}",
+        machines.local.daemon_log()
+    );
     std::fs::remove_file(&hold).unwrap();
     let queried = query.wait_with_output().unwrap();
     assert_eq!(queried.status.code(), Some(0));
