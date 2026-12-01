@@ -37,6 +37,8 @@ impl Isolation {
                     allowed.split(PATH_SEPARATOR).any(|ok| ok == folder) || inside(folder)
                 })
             }
+            // A timing switch for the test's own Facade Framework, not a folder.
+            "FACADE_TEST_SESSION_IDLE_MS" => true,
             _ => inside(value),
         }
     }
