@@ -454,7 +454,7 @@ pub fn with_paste_text(paste: &PasteRule, draft: &str, texts: &[String]) -> Stri
     given + &draft[copied..]
 }
 
-/// How long a message's own draft shows before submission, including the wait for each line.
+/// How long a message's own draft shows before submission, including the wait for each line (MSG-34).
 pub fn settle_time(paste: &PasteRule, text: &str) -> Duration {
     settle_time_with(paste, text, None, None)
 }
@@ -797,9 +797,10 @@ mod tests {
         let text = " \r\nfirst\r\nsecond\nthird\r\n ";
         assert!(is_own_draft(opencode, "[Pasted ~3 lines]", text, None));
         assert!(!is_own_draft(opencode, "[Pasted ~5 lines]", text, None));
+        // MSG-34 adds the per-line wait even when the fixed wait is zero.
         assert_eq!(
-            settle_time(agy, "a\nb\nc"),
-            Duration::from_millis(80 + 3 * 45)
+            settle_time_with(agy, "a\nb\nc", None, Some(45)),
+            Duration::from_millis(3 * 45)
         );
         assert_eq!(settle_time(rule("muse"), "a"), Duration::from_millis(250));
     }

@@ -2539,12 +2539,12 @@ impl Typist {
         let since = draft.stable.as_ref().map_or(now, |(since, _)| *since);
         let settled = since + self.settle_time(rule, &draft.paste.text);
         let settled = settled.max(paused.unwrap_or(now));
-        if now >= settled && !own {
-            // Someone else took the paste out of the input.
-            let outcome = draft.unsubmitted(batch.submissions > 0);
-            return self.settle_delivery(&batch.messages, batch.outcome(outcome));
-        }
+        // Pending person input can still prove submission (MSG-35, MSG-39).
         if now >= settled && may_write {
+            if !own {
+                let outcome = draft.unsubmitted(batch.submissions > 0);
+                return self.settle_delivery(&batch.messages, batch.outcome(outcome));
+            }
             #[cfg(debug_assertions)]
             if crate::store::failing_for_test("hold-message-enter") {
                 self.batch = Some(batch);
@@ -3256,6 +3256,22 @@ mod tests {
             writes: BoxWrites,
             submitted: Option<&BoxReading>,
         ) -> Option<Instant> {
+            let step = self.offer_step(typist, now, modes, writes, submitted);
+            if let Some(intent) = step.delivery {
+                typist.delivery_issued(intent, self.queued.len() as u64, step.write.len());
+            }
+            self.queued.extend(step.write);
+            step.wake
+        }
+
+        fn offer_step(
+            &mut self,
+            typist: &mut Typist,
+            now: Instant,
+            modes: Modes,
+            writes: BoxWrites,
+            submitted: Option<&BoxReading>,
+        ) -> Step {
             typist.wrote(self.written as u64);
             let reading = self.reading.clone();
             if typist
@@ -3271,7 +3287,7 @@ mod tests {
                 && !typist.batch.as_ref().is_some_and(|batch| batch.interrupted))
             .then_some(observed_at);
             typist.note_erasure_write(self.written as u64);
-            let step = typist.step(
+            typist.step(
                 now,
                 self.written as u64,
                 self.queued.len() as u64,
@@ -3288,12 +3304,20 @@ mod tests {
                     empty_after_write,
                     awaiting_after_interaction: false,
                 },
-            );
-            if let Some(intent) = step.delivery {
-                typist.delivery_issued(intent, self.queued.len() as u64, step.write.len());
-            }
-            self.queued.extend(step.write);
-            step.wake
+            )
+        }
+
+        /// Writes Enter once the visible draft has settled (MSG-34).
+        fn submit_draft(&mut self, typist: &mut Typist, shown: Instant) -> Instant {
+            let sent = if let Some(wake) = self.step(typist, shown, ANY) {
+                assert!(self.write_all().is_empty());
+                self.step(typist, wake, ANY);
+                wake
+            } else {
+                shown
+            };
+            assert_eq!(self.write_all(), b"\r");
+            sent
         }
 
         /// Writes everything queued to the terminal and returns it.
@@ -5924,7 +5948,13 @@ mod tests {
             typist.deliver(next);
             if shown_before {
                 terminal.reading = own();
-                terminal.step(&mut typist, deadline - Duration::from_millis(10), ANY);
+                terminal.step_after(
+                    &mut typist,
+                    deadline - Duration::from_millis(10),
+                    ANY,
+                    BoxWrites::ObserveOnly,
+                    None,
+                );
             }
             let mut overdue = Overdue {
                 post,
@@ -6666,11 +6696,7 @@ mod tests {
         );
         terminal.step(&mut typist, start + Duration::from_millis(10), ANY);
         terminal.reading = input(InputState::Draft, Some("[Pasted text #1 +1 lines]"));
-        let wake = terminal
-            .step(&mut typist, start + Duration::from_secs(1), ANY)
-            .unwrap();
-        terminal.step(&mut typist, wake, ANY);
-        assert_eq!(terminal.write_all(), b"\r");
+        terminal.submit_draft(&mut typist, start + Duration::from_secs(1));
         terminal.reading = input(InputState::Usable, None);
         terminal.step(&mut typist, start + Duration::from_secs(2), ANY);
         assert_eq!(became(&post, number), TYPED);
@@ -6891,11 +6917,7 @@ mod tests {
         );
         terminal.step(&mut typist, start + Duration::from_millis(510), ANY);
         terminal.reading = input(InputState::Draft, Some("short"));
-        let wake = terminal
-            .step(&mut typist, start + Duration::from_secs(1), ANY)
-            .unwrap();
-        terminal.step(&mut typist, wake, ANY);
-        assert_eq!(terminal.write_all(), b"\r");
+        terminal.submit_draft(&mut typist, start + Duration::from_secs(1));
         terminal.reading = input(InputState::Usable, None);
         let now = start + Duration::from_secs(2);
         terminal.step(&mut typist, now, ANY);
@@ -6975,11 +6997,7 @@ mod tests {
         );
         terminal.step(&mut typist, start + Duration::from_millis(510), ANY);
         terminal.reading = input(InputState::Draft, Some("first"));
-        let wake = terminal
-            .step(&mut typist, start + Duration::from_secs(1), ANY)
-            .unwrap();
-        terminal.step(&mut typist, wake, ANY);
-        assert_eq!(terminal.write_all(), b"\r");
+        terminal.submit_draft(&mut typist, start + Duration::from_secs(1));
         terminal.reading = input(InputState::Usable, None);
         let now = start + Duration::from_secs(2);
         terminal.step(&mut typist, now, ANY);
@@ -6992,14 +7010,14 @@ mod tests {
         );
     }
 
-    /// A text's Enter waits a tenth of a second and its CLI's settle time after the text reached
-    /// the terminal: Muse Code's 250 ms, and Antigravity's 80 ms and 45 ms a line (CLIS-2.1).
+    /// A text call waits 100 ms plus the CLI's settle time (MSG-34) after its paste reaches
+    /// the terminal before pressing Enter.
     #[test]
     fn the_enter_after_a_text_waits_for_its_cli_s_settle_time() {
         let post = test_messages();
         for (cli, text, pause) in [
             ("muse", "one line", 350),
-            ("agy", "three\nshort\nlines", 100 + 80 + 3 * 45),
+            ("agy", "three\nshort\nlines", 100),
         ] {
             let mut typist = typist_for(cli, &post);
             let mut terminal = Terminal::default();
@@ -7217,10 +7235,7 @@ mod tests {
                 Some("📨 Message from the command line · m1\nhello".to_owned()),
                 save_draft(&post, number, &terminal.reading),
             );
-            let wake = terminal.step(&mut typist, start, ANY).unwrap();
-            assert!(terminal.write_all().is_empty());
-            terminal.step(&mut typist, wake, ANY);
-            assert_eq!(terminal.write_all(), b"\r", "{shown}");
+            terminal.submit_draft(&mut typist, start);
             terminal.reading = input(InputState::Usable, None);
             terminal.step(&mut typist, start + Duration::from_secs(1), ANY);
             assert_eq!(became(&post, number), TYPED);
@@ -7277,9 +7292,7 @@ mod tests {
         let wake = terminal.step(&mut typist, start, ANY).unwrap();
         assert!(terminal.write_all().is_empty());
         terminal.reading = input(InputState::Draft, Some(previous));
-        let same = terminal.step(&mut typist, wake, ANY).unwrap();
-        terminal.step(&mut typist, same, ANY);
-        assert_eq!(terminal.write_all(), b"\r");
+        terminal.submit_draft(&mut typist, wake);
         terminal.reading = input(InputState::Usable, None);
         terminal.step(&mut typist, start + Duration::from_secs(1), ANY);
         assert_eq!(became(&post, number), TYPED);
@@ -7610,10 +7623,7 @@ mod tests {
         let wake = terminal.step(&mut typist, start, ANY).unwrap();
         assert!(terminal.write_all().is_empty());
         terminal.reading = reading;
-        let settled = terminal.step(&mut typist, wake, ANY).unwrap();
-        assert!(terminal.write_all().is_empty());
-        terminal.step(&mut typist, settled, ANY);
-        assert_eq!(terminal.write_all(), b"\r");
+        terminal.submit_draft(&mut typist, wake);
         terminal.reading = input(InputState::Usable, None);
         terminal.step(&mut typist, start + Duration::from_secs(1), ANY);
         assert_eq!(became(&post, number), TYPED);
@@ -8157,11 +8167,24 @@ mod tests {
         original.deliver(typing);
         terminal.step(&mut original, start, ANY);
         assert!(!terminal.write_all().is_empty());
+        // Leave any proposed Enter unissued across the redraw and restart.
         terminal.reading = draw(80, text.len());
-        terminal.step(&mut original, start + Duration::from_millis(1), ANY);
+        terminal.offer_step(
+            &mut original,
+            start + Duration::from_millis(1),
+            ANY,
+            BoxWrites::Allowed,
+            None,
+        );
         assert!(post.paste_messages(number).unwrap().draft.is_some());
         terminal.reading = draw(40, split_at);
-        terminal.step(&mut original, start + Duration::from_millis(2), ANY);
+        terminal.offer_step(
+            &mut original,
+            start + Duration::from_millis(2),
+            ANY,
+            BoxWrites::Allowed,
+            None,
+        );
         assert!(terminal.write_all().is_empty());
         drop(original);
 

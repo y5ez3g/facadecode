@@ -4468,7 +4468,6 @@ mod tests {
     ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
         let (mut actor, cli, settled) = waiting_for_the_paste_frame(folder).await;
         draw_input(&mut actor, "a message");
-        actor.type_next();
         let over = actor.read_screen_input();
         assert_eq!(over.draft.as_deref(), Some("a message"));
         actor.terminal.push(b"\r");
@@ -4477,6 +4476,7 @@ mod tests {
         actor
             .submitting
             .push_back(Submitting::sent(Some(over), Vec::new(), through));
+        actor.type_next();
         draw_input(&mut actor, "");
         (actor, cli, settled)
     }
@@ -5193,13 +5193,13 @@ mod tests {
     }
 
     async fn issue_automatic_enter(actor: &mut Actor, cli: &mut TestCli) {
-        tokio::time::pause();
-        if actor.terminal.queued() == 0 {
+        if actor.pending_delivery.is_none() {
+            tokio::time::pause();
             let wake = actor.typist_at.expect("wait for the draft to settle");
             tokio::time::advance(wake.saturating_duration_since(Instant::now())).await;
             actor.type_next();
+            tokio::time::resume();
         }
-        tokio::time::resume();
         assert_eq!(pending_delivery_bytes(actor), 1);
         write_input(actor).await;
         expect_cli_input(cli, b"\r");

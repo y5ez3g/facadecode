@@ -1670,13 +1670,17 @@ mod tests {
     fn measurement_files_override_the_per_line_settle_time() {
         // MSG-34 uses the measured per-line wait for each line of the draft.
         let folder = test_folder::TestFolder::new("perf-line-wait");
-        let agy = find("agy").unwrap().unwrap();
+        let paste = PasteRule {
+            enter_ms: 80,
+            line_ms: 45,
+            ..PasteRule::default()
+        };
         let settle = || {
             settle_time_with(
-                &agy.paste,
+                &paste,
                 "first\r\nsecond",
                 Some(0),
-                perf_wait_ms(&folder, "line-ms", &agy.cli),
+                perf_wait_ms(&folder, "line-ms", "agy"),
             )
         };
         assert_eq!(settle(), Duration::from_millis(90));

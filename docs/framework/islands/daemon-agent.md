@@ -303,7 +303,8 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     ending or a paste marker. The typist takes that evidence from Rules, including the written
     tail when a changed last glyph needs a following space or line break. Recovery matches
     the text or paste placeholder. An external edit ends automatic submission and cleanup authority.
-    A person's Enter can still prove that they submitted the whole message. Unread frames keep
+    A person's Enter can still prove that they submitted the whole message. If the draft disappears
+    while the actor checks that Enter, the delivery stays pending (MSG-35, MSG-39). Unread frames keep
     settle time running. A partial redraw ending inside the same live paste marker also keeps
     that time. Submission still requires the whole marker. A readable change restarts the wait.
     Enter submits a checked draft during Working, at rest, at startup and after recovery.

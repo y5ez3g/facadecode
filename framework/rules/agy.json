@@ -28,8 +28,8 @@
 	"paste": {
 		"bracketed": true,
 		"backspace_unit": "grapheme",
-		"enter_ms": 80,
-		"line_ms": 45,
+		"enter_ms": 0,
+		"line_ms": 0,
 		"submit_clear_ms": 290,
 		"retry_submit_ms": 290,
 		"placeholders": [

@@ -3917,7 +3917,7 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
     let step = |old: &mut Typist, now, terminal: &mut Terminal, screen: &Screen| {
         let written = terminal.written();
         old.note_erasure_write(written);
-        let step = old.step(now, written, written, modes, BoxWrites::Allowed, &|| {
+        old.step(now, written, written, modes, BoxWrites::Allowed, &|| {
             InputObservation {
                 current: facade_rules::read_box(&rule.input, &screen.view()),
                 native_wait: None,
@@ -3929,16 +3929,18 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
                 empty_after_write: None,
                 awaiting_after_interaction: false,
             }
-        });
-        if let Some(kind) = step.delivery {
-            old.delivery_issued(kind, written, step.write.len());
-        }
-        step.write
+        })
     };
     let deadline = start + Duration::from_secs(1);
     old.deliver(typing(deadline));
     screen.feed(draw("").as_bytes());
     let paste = step(&mut old, start, &mut terminal, &screen);
+    old.delivery_issued(
+        paste.delivery.unwrap(),
+        terminal.written(),
+        paste.write.len(),
+    );
+    let paste = paste.write;
     assert_eq!(paste, format!("\x1b[200~{wire}\x1b[201~").as_bytes());
     terminal.push(&paste);
     assert!(matches!(
@@ -3951,16 +3953,24 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
     assert_eq!(cli.reads_within(paste.len(), Duration::from_secs(5)), paste);
 
     screen.feed(draw(&wire).as_bytes());
-    assert!(
-        step(
-            &mut old,
-            start + Duration::from_millis(1),
-            &mut terminal,
-            &screen
-        )
-        .is_empty()
+    // Leave any proposed Enter unissued so the draft is still there at the deadline.
+    let draft = step(
+        &mut old,
+        start + Duration::from_millis(1),
+        &mut terminal,
+        &screen,
     );
+    assert!(matches!(
+        draft.delivery,
+        None | Some(typist::DeliveryWrite::Submit)
+    ));
     let cleanup = step(&mut old, deadline, &mut terminal, &screen);
+    old.delivery_issued(
+        cleanup.delivery.unwrap(),
+        terminal.written(),
+        cleanup.write.len(),
+    );
+    let cleanup = cleanup.write;
     assert_eq!(
         cleanup,
         vec![0x7f; initial_keys.unwrap_or_else(|| text.chars().count()) + 1]
