@@ -47,6 +47,8 @@ files in `framework/rules/`. It is a library; it starts no program.
 **daemon**
 - `find(name) -> Result<Option<&'static Rule>, String>`, `rules()`: the rule a CLI name selects.
 - `Rule`: the rule file as typed fields; `Rule::resume_args`, `Rule::remove_wiring_environment`.
+  `Rule::check_managed_options` refuses a start's words, or the saved words a resume replays,
+  that hold an option of the rule's `arguments.standalone`.
 - `start_managed_launch_command(rule, words, session, server, environment, policy) -> CommandLine`
   builds the run's command line, environment, private files and plugin files. Its optional
   `workspace_file` gives the daemon a path relative to the launch folder and the contents
@@ -114,7 +116,13 @@ command line together. The children never use each other. They may use the layer
   channel its installer chose. A file that is not exactly that is base's to start.
 - `args.rs`: how a CLI reads its arguments, from the rule's `arguments` section. A `Reader` walks
   the words into pieces (option, override, positional, end of options). `problems` refuses
-  options and settings keys (Codex's config keys) Facade Framework sets itself in an entry's `args`; `found`, `overrides`,
+  options and settings keys (Codex's config keys) Facade Framework sets itself in an entry's `args`;
+  it also refuses the options of `standalone`, which only a standalone launch takes, saying what
+  a managed run needs that they turn off (Pi's `--no-extensions` and `-ne`, Oh My Pi's
+  `--trusted-extension`). `Rule::check_managed_options` reads the same list for a start's and a
+  resume's words. `exits_at` finds the options of `exits`, with which the CLI prints its output
+  and exits before a session starts (Antigravity's help and version); it reads every word as
+  written, since Antigravity looks for them before its other arguments. `found`, `overrides`,
   `holds` and `end_of_options` serve command_line and wiring. `problems_at` gives the setting reader
   the source index of each problem. `choice_value` finds the value of a model or effort option,
   including the short forms its CLI accepts.
@@ -145,7 +153,7 @@ Rust regular expressions.
 |---|---|
 | `cli`, `display_name`, `program` | the name (same as the file), the name people know, the program on `PATH` |
 | `launch` | literal arguments after the program, and arguments and environment for an unattended run |
-| `arguments` | how the CLI reads its arguments, and the options and keys Facade Framework sets itself |
+| `arguments` | how the CLI reads its arguments, the options and keys Facade Framework sets itself, the options only a standalone launch takes (`standalone`), and the options that print and exit (`exits`) |
 | `choices` | the arguments that give a model and an effort |
 | `input` | the layout of the input box: `frame`, `prompt`, `editor`, `box` or `prompt_row`, with the glyphs, footer segments and rows its reader looks for |
 | `paste` | the settle time, submission key policy, time to show an empty input after submission, and visible controls and placeholders for a pasted message |

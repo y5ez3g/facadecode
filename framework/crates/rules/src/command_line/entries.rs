@@ -237,23 +237,6 @@ fn same_variable(one: &str, other: &str) -> bool {
     }
 }
 
-/// Antigravity checks these options before parsing its other arguments. Its version option
-/// has no value, while --help=... also prints help for a search pattern.
-fn agy_output_options<'a>(
-    rule: &Rule,
-    args: &'a [String],
-) -> impl Iterator<Item = (usize, &'a str)> {
-    let args = if rule.cli == "agy" { args } else { &[] };
-    args.iter().enumerate().filter_map(|(index, arg)| {
-        let option = match arg.as_str() {
-            option @ ("--help" | "-help" | "-h" | "--version" | "-version") => option,
-            arg if arg.starts_with("--help=") => "--help",
-            _ => return None,
-        };
-        Some((index, option))
-    })
-}
-
 impl Entry {
     fn error(&self, reason: Reason, problem: String) -> ErrorBody {
         let mut error = ErrorBody::new(reason, problem);
@@ -487,10 +470,13 @@ impl Entry {
         words.extend_from_slice(&self.args);
         words.extend_from_slice(args);
         let rule = self.kind.and_then(|kind| kind.rule());
-        if let Some((_, option)) = rule.and_then(|rule| agy_output_options(rule, &words).next()) {
+        if let Some(rule) = rule
+            && let Some((_, option)) = rule.arguments.exits_at(&words).next()
+        {
+            let cli = &rule.display_name;
             return Err(self.error(
                 Reason::InvalidArgument,
-                format!("Antigravity's {option} exits before a managed session can start. Run Antigravity directly for this output."),
+                format!("{cli}'s {option} exits before a managed session can start. Run {cli} directly for this output."),
             ));
         }
         let [model, effort] = match rule {
@@ -911,7 +897,7 @@ impl Reader<'_> {
             for (index, problem) in rule.arguments.problems_at(&args, &path) {
                 self.say(Some(items[index].at), problem);
             }
-            for (index, option) in agy_output_options(rule, &args) {
+            for (index, option) in rule.arguments.exits_at(&args) {
                 self.say(
                     Some(items[index].at),
                     format!("{path}[{index}] uses {option}, which exits before a managed session can start"),
@@ -1929,5 +1915,45 @@ mod tests {
                 .reason,
             Reason::Unsupported
         );
+    }
+
+    /// Antigravity prints its help or version and exits before a managed session can start. Its
+    /// rule's `exits` options are refused wherever they stand among a start's words and in an
+    /// entry's `args`. `--version=false` gives the flag a value, and the session starts.
+    #[test]
+    fn antigravity_s_help_and_version_are_refused_before_a_managed_session() {
+        let agy = entry("agy", r#"{"agy": {}}"#);
+        for (words, option) in [
+            (&["--help"][..], "--help"),
+            (&["--project", "--help"], "--help"),
+            (&["--help=mcp"], "--help"),
+            (&["-h"], "-h"),
+            (&["-version"], "-version"),
+            (&["--", "--version"], "--version"),
+        ] {
+            let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+            let refusal = agy.launch_options(None, None, &words).unwrap_err();
+            assert_eq!(refusal.data.reason, Reason::InvalidArgument, "{words:?}");
+            assert_eq!(
+                refusal.message,
+                format!(
+                    "Antigravity's {option} exits before a managed session can start. Run \
+                     Antigravity directly for this output."
+                )
+            );
+        }
+        assert!(
+            agy.launch_options(None, None, &["--version=false".into()])
+                .is_ok()
+        );
+        assert_eq!(
+            problems("agy", r#"{"args": ["--version"]}"#),
+            [at(
+                28,
+                "clis.agy.args[0] uses --version, which exits before a managed session can start"
+            )]
+        );
+        let codex = entry("codex", r#"{"codex": {}}"#);
+        assert!(codex.launch_options(None, None, &["--help".into()]).is_ok());
     }
 }

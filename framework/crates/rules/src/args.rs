@@ -1,9 +1,9 @@
 //! How each CLI reads its arguments, as its rule file's `arguments` describes it: options with
 //! their values, configuration overrides, arguments that are no option's, and the end of the
 //! options. Facade Framework reads a settings entry's `args` this way (CONFIGURATION-3.1, CLIS-3.1): they may
-//! hold no option or configuration key Facade Framework sets or decides itself, and no task, file or folder,
-//! which Facade Framework gives the CLI itself. An entry of type `custom` has its arguments passed as they
-//! are.
+//! hold no option or configuration key Facade Framework sets or decides itself, no option only a
+//! standalone launch takes, and no task, file or folder, which Facade Framework gives the CLI itself.
+//! An entry of type `custom` has its arguments passed as they are.
 
 use serde::Deserialize;
 
@@ -13,6 +13,8 @@ use serde::Deserialize;
 /// | field | what it lists |
 /// |---|---|
 /// | `reserved` | the options Facade Framework sets or decides itself, in all their spellings |
+/// | `standalone` | options only a standalone launch takes, and what a managed run needs that they turn off |
+/// | `exits` | options the CLI looks for before its others, wherever they stand, to print and exit |
 /// | `attached` | reserved short options that take a value glued on, `-mgpt-5` |
 /// | `config` | override options such as Codex's `-c`, and the keys Facade Framework owns |
 /// | `variadic` | options that take values up to the next option, `--add-dir a b` |
@@ -24,6 +26,10 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct ArgsGrammar {
     pub reserved: Vec<String>,
+    #[serde(default)]
+    pub standalone: Option<Standalone>,
+    #[serde(default)]
+    pub exits: Vec<String>,
     #[serde(default)]
     pub attached: Vec<String>,
     #[serde(default)]
@@ -42,6 +48,16 @@ pub struct ArgsGrammar {
 
 fn equals_gives_a_value() -> bool {
     true
+}
+
+/// Options that only a standalone launch of the CLI takes, as Pi's `--no-extensions`: a managed
+/// run needs what they turn off. An entry's `args`, a start's words and the words a resume replays
+/// cannot hold them. `needs` says what the run needs, as `Managed Pi needs …` goes on.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Standalone {
+    pub options: Vec<String>,
+    pub needs: String,
 }
 
 /// Override `options` (`-c`, `--config`) and the keys among them that are Facade Framework's, `reserved`.
@@ -124,6 +140,8 @@ enum Written {
 enum Refused {
     /// An option Facade Framework sets or decides itself, as the grammar names it, or `--`.
     Option { index: usize, option: String },
+    /// An option only a standalone launch takes, as the grammar names it.
+    Standalone { index: usize, option: String },
     /// A configuration key Facade Framework sets itself.
     Key { index: usize, key: String },
     /// An argument that is no option's value.
@@ -176,11 +194,22 @@ impl ArgsGrammar {
 
     /// The problems with the index of their source argument.
     pub(crate) fn problems_at(&self, args: &[String], setting: &str) -> Vec<(usize, String)> {
+        let needs = self
+            .standalone
+            .as_ref()
+            .map_or("", |them| them.needs.as_str());
         let say = |refused: Refused| match refused {
             Refused::Option { index, option } => (
                 index,
                 format!(
                     "{setting}[{index}] is {option}, which Facade sets or decides itself; remove it"
+                ),
+            ),
+            Refused::Standalone { index, option } => (
+                index,
+                format!(
+                    "{setting}[{index}] is {option}, which is for a standalone launch: a managed \
+                     run needs {needs}; remove it"
                 ),
             ),
             Refused::Key { index, key } => (
@@ -201,6 +230,10 @@ impl ArgsGrammar {
     /// The arguments Facade Framework refuses, read as the CLI reads them. After `--` every argument is
     /// refused, since Facade Framework places the end of the options itself, before the task it gives.
     fn refused(&self, args: &[String]) -> Vec<Refused> {
+        let standalone = self
+            .standalone
+            .as_ref()
+            .map_or(&[][..], |them| &them.options);
         let reserved_key = |key: &str| {
             !key.is_empty()
                 && self.config.as_ref().is_some_and(|config| {
@@ -223,7 +256,11 @@ impl ArgsGrammar {
                 }
                 Kind::Option { .. } => self
                     .named_in(&args[index], &self.reserved)
-                    .map(|option| Refused::Option { index, option }),
+                    .map(|option| Refused::Option { index, option })
+                    .or_else(|| {
+                        self.named_in(&args[index], standalone)
+                            .map(|option| Refused::Standalone { index, option })
+                    }),
             })
             .collect()
     }
@@ -249,6 +286,22 @@ impl ArgsGrammar {
             }
         }
         found
+    }
+
+    /// Each option of `exits` in `args`, with its index. The CLI looks for them before it reads its
+    /// other arguments, so each argument counts as written, in an option's value or after `--` too.
+    /// An option listed with a final `=` also counts with any value after it.
+    pub fn exits_at<'a>(&'a self, args: &'a [String]) -> impl Iterator<Item = (usize, &'a str)> {
+        args.iter().enumerate().filter_map(move |(index, arg)| {
+            let option = self
+                .exits
+                .iter()
+                .find_map(|option| match option.strip_suffix('=') {
+                    Some(name) => arg.starts_with(option.as_str()).then_some(name),
+                    None => (arg == option).then_some(option.as_str()),
+                })?;
+            Some((index, option))
+        })
     }
 
     /// The configuration overrides in `args`, in order, with their keys and values (CLIS-3.1), as
@@ -657,7 +710,9 @@ mod tests {
             .refused(&args)
             .into_iter()
             .map(|refused| match refused {
-                Refused::Option { index, option } => format!("{index}:{option}"),
+                Refused::Option { index, option } | Refused::Standalone { index, option } => {
+                    format!("{index}:{option}")
+                }
                 Refused::Key { index, key } => format!("{index}:{key}"),
                 Refused::Positional { index } => format!("{index}:positional"),
             })
@@ -779,6 +834,32 @@ mod tests {
                 ]
             ),
             ["0:--permission-profile", "2:--approval-judge"]
+        );
+    }
+
+    /// An option only a standalone launch takes is refused in an entry's `args` for what the
+    /// managed run needs, never as one Facade Framework sets itself.
+    #[test]
+    fn an_option_only_a_standalone_launch_takes_is_refused_for_what_the_run_needs() {
+        let problems = |cli: &str, args: &[&str]| {
+            let grammar = &find(cli).unwrap().unwrap().arguments;
+            let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            grammar.problems(&args, &format!("clis.{cli}.args"))
+        };
+        assert_eq!(
+            problems("pi", &["--model", "m", "--no-extensions"]),
+            [
+                "clis.pi.args[0] is --model, which Facade sets or decides itself; remove it",
+                "clis.pi.args[2] is --no-extensions, which is for a standalone launch: a managed \
+                 run needs its built-in MCP extension; remove it"
+            ]
+        );
+        assert_eq!(
+            problems("omp", &["--trusted-extension=./mine.mjs"]),
+            [
+                "clis.omp.args[0] is --trusted-extension, which is for a standalone launch: a \
+                 managed run needs its session extension; remove it"
+            ]
         );
     }
 

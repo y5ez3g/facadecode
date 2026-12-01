@@ -111,8 +111,8 @@ pub struct Rule {
     /// What every command line of the CLI adds.
     #[serde(default)]
     pub launch: CommandLineRule,
-    /// How the CLI reads its arguments, and which of them Facade Framework sets or decides itself: what an
-    /// entry's `args` cannot hold (CLIS-3.1).
+    /// How the CLI reads its arguments, which of them Facade Framework sets or decides itself, and
+    /// which a managed run cannot take: what an entry's `args` cannot hold (CLIS-3.1).
     pub arguments: args::ArgsGrammar,
     /// The arguments that give the CLI a model and an effort (CLIS-1.4). A CLI that names none
     /// takes neither from Facade Framework.
