@@ -6,7 +6,8 @@
 
 - **Grok Build:** Run Grok Build agents with `facade start grok`. Grok Build replaces Cursor's CLI (`agent`), which
   Facade Framework no longer runs. While Grok Build agents run in a folder, the project's `.grok/config.toml` holds a
-  `facade` server for them, removed after the last one ends. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
+  `facade` server for them, removed after the last one ends. A `clis.agent` entry left in your `facade.json` shows as
+  one unavailable CLI with a settings problem; remove it. ([#125](https://github.com/y5ez3g/facadecode/pull/125))
 - Wake sleeping machines for `facade status`, `facade resume` and MCP `list_agents`, and list their CLIs and agents.
   ([#124](https://github.com/y5ez3g/facadecode/pull/124))
 - Install or upgrade Facade Framework on another machine only for `facade machine add`, a start on that machine or a
@@ -37,7 +38,6 @@
 - Refuse a relative `--home` as a usage error. ([#124](https://github.com/y5ez3g/facadecode/pull/124))
 - Say why another machine's CLIs could not be listed when `facade start --machine` names no CLI.
   ([#124](https://github.com/y5ez3g/facadecode/pull/124))
-
 - **Antigravity:** Keep Facade's plugin in the agent's private folder instead of writing `.agents/plugins/facade` into
   your project, and remove the one Facade Framework 0.0.1 left there after its last agent ends. The server is still
   called `facade_facade`, because Antigravity reads MCP servers only from plugins and its global configuration.

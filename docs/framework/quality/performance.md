@@ -44,7 +44,8 @@ Medians over latency sets 2 and 3: warm, with each `machine connect` held, Shell
 | `start -d` (the command) | 17 ms | 67 ms | 255 ms | 189 ms | 1-2 RTT |
 | `start -d` to Idle | 0.55 s | 0.70 s | 1.55 s | 1.19 s | includes each machine's own CLI start, not separated |
 
-**Cold connect.** With the connection idle for more than 30 seconds and the remote daemon running, the first
+**Cold connect.** After the idle connection closed (measured when sessions closed after 30 idle seconds; they now
+stay 10 minutes) and with the remote daemon running, the first
 `send -w` took 0.78 s to US, 2.6 s to Asia and 2.95 s to EU: about 20 round trips plus 0.2 s. This cost is accepted for
 0.0.2.
 

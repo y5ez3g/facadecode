@@ -7,7 +7,7 @@ daemon. `facade machine add` saves an SSH connection to another machine, one way
 `facade machine connect` holds a temporary one. Requests can travel through a third machine. This page covers
 when an SSH session opens, what keeps it open and when it closes, which commands wake another machine and which
 install or upgrade Facade Framework there, how one build replaces another, and what works between machines of
-different builds. It describes the code at the PR3 head `0edc59821`. Code is cited as file plus symbol; the
+different builds. It describes the code of Facade Framework 0.0.2. Code is cited as file plus symbol; the
 Reference table carries the code and the test for each rule.
 
 ```mermaid
@@ -330,8 +330,8 @@ Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framewo
   (`framework/crates/daemon/src/network/session.rs` `Peer::read()`).
 - No downgrade (`framework/crates/base/src/platform/programs.rs` `Bin::should_select()`).
 - `facade upgrade` does not upgrade other machines (`framework/crates/facade/src/upgrade.rs` `run()`).
-- No install through another machine, and no install by a query, an operation on a running agent or `machine
-  connect`
+- No install through another machine (a machine in between that still runs 0.0.1 can install on the machine
+  behind it), and no install by a query, an operation on a running agent or `machine connect`
   (`framework/crates/daemon/src/network/wake.rs` `RouteAttempt::passing_through()`,
   `framework/crates/daemon/src/machine_service.rs` `Daemon::ensure_machine_route()`).
 - A machine in the middle does not keep its own session for a result wait
@@ -443,7 +443,7 @@ Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framewo
   `cargo test -p facade-daemon network`; `ci/test_native_install.py` for the installers.
 - Docs: `docs/framework/islands/architecture.md` (A machine connects on demand),
   `docs/framework/spec/interfaces/daemon-api.md` (DAPI-15), `docs/framework/spec/overview.md`,
-  `docs/framework/islands/daemon.md`, `docs/PRODUCT.md`, `framework/CHANGELOG.md`, and this page.
+  `docs/framework/islands/daemon.md`, `docs/product.md`, `framework/CHANGELOG.md`, and this page.
 
 ### Pitfalls
 
@@ -482,17 +482,16 @@ Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framewo
    person upgrades it, while the decided rule says older and newer builds work together in both directions.
    Options: (a) keep refusing; (b) serve a newer build when the API version matches, in every way of opening;
    (c) serve it for probes and wakes only and refuse a start or resume; (d) as (b), and tell the person this
-   machine is older. The PR3 team estimates (b) at about a day: the API version is known only after the machine
-   hello, v1 types reject unknown fields, and mixed builds are tested only with the local machine newer.
+   machine is older. Decided 2026-11-30: (a), keep refusing with a clear message; it is a known issue of 0.0.2.
 2. **Who may upgrade this machine.** Current: another machine's `machine add`, start or resume onto this one over
    a direct connection installs or upgrades it (NET-45), and a `facade` program outside any home's
    `framework/bin` hands the daemon over to its newer build (`framework/crates/base/src/platform/programs.rs`
    `run_in_selected_home()`, `framework/crates/facade/src/daemon_client.rs` `connect_with_takeover()`). The decided
    rule says the local machine is upgraded only by the person, through an install script, `facade upgrade` or the
    Facade Extension. The Facade Extension's own install path was not traced for this page. Effect: the rule can be
-   read as forbidding what the start rule allows. Options: (a) read "the person" as the person on either machine;
-   (b) refuse an install on a machine that has its own saved connection back; (c) take over only from programs in
-   a home's `framework/bin`.
+   read as forbidding what the start rule allows. Decided 2026-11-30: on its own machine only the person upgrades
+   Facade Framework; another machine upgrades it only through `machine add`, a start or a resume over a direct
+   connection (NET-9, NET-45).
 3. **`start_agent` on a machine that needs a long install does not start.** Current: NET-31
    (`framework/crates/daemon/src/service.rs` `Daemon::start_request()`). Effect: the install happens, the agent does
    not start, and the model reads that the outcome is unknown. Options: (a) keep; (b) count the 30 s window from

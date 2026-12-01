@@ -147,7 +147,7 @@ the wiring in [rules](rules.md); a person can also write one by hand with only t
 
 - Standard input and output: MCP, one JSON-RPC message per line.
 - Environment: `FACADE_HOME` overrides the relay's installation home. The home selection and fallback follow
-  DAEMON.md. A nonempty relative `FACADE_HOME` exits 1. The whole UTF-8 environment goes into the hello.
+  the [daemon API](../spec/interfaces/daemon-api.md). A nonempty relative `FACADE_HOME` exits 1. The whole UTF-8 environment goes into the hello.
 - Arguments: any. Wiring passes words such as `--guest codex`, which the daemon reads from the hello. A `--socket
   <path>` that older entries still carry is passed on like any other word.
 - Exit codes: 0 once its input ended, or could not be read any more, and every request had its response, or its

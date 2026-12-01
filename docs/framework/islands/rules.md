@@ -449,13 +449,11 @@ session. It also defines the formats of Facade Framework's hooks.
     Facade Framework 0.0.1 placed or the Facade Extension's, the run's plugin is `facaderun`, with the
     `facaderun_facade` server and the run's `facade_facade` permission rules applied to it, and that
     root also holds a discovery manifest that excludes the workspace's.
-  - Two kinds of server entry hold no run's identity: Antigravity's plugin, which each run loads from
-    its own private folder, and the project entry that the runs in a folder share, for Devin and
-    Grok Build.
-    Their launcher takes the run's credential from `FACADE_RUN_TOKEN` in the CLI's environment. A
-    process that inherits that variable and starts the entry, as a CLI started from the run's own
-    shell would, attaches to that run; Facade Framework takes the variable out of the environment it
-    uses to start another agent.
+  - Two kinds of server entry hold no run's identity, Antigravity's plugin and the project entry of
+    Devin and Grok Build; their launcher and its credential follow SEC-21, SEC-42 and SEC-43 in
+    [security](../spec/security.md). A process that inherits `FACADE_RUN_TOKEN` and starts the entry,
+    as a CLI started from the run's own shell would, attaches to that run; Facade Framework takes the
+    variable out of the environment it uses to start another agent.
   - Settings of the person's that Facade Framework cannot read stay as they are, for the CLI to report; Facade Framework then adds nothing
     to them, and the run reports no session that way.
   - The daemon writes managed settings into the run's folder and retires the private Antigravity
@@ -516,13 +514,9 @@ session. It also defines the formats of Facade Framework's hooks.
     `BACKGROUND_JOB_VARIABLE`; and `integration::session_status_file`, `INSTRUCTIONS_FILE` and
     `session_ends_with_process`.
 
-Grok Build takes Facade Framework's server from a project entry the runs in a folder share:
-`[mcp_servers.facade]` in the project's `.grok/config.toml`, since it has no option that gives one run
-a server and a private `GROK_HOME` would move its sign-in, sessions, trust and memory with it. Grok
-Build gives a project server none of its environment unless the entry lists it, so the table's `env`
-lists `FACADE_RUN_TOKEN` and `FACADE_HOME` as references to its own (`${FACADE_RUN_TOKEN}`,
-`${FACADE_HOME}`); a variable that is not set reaches the launcher as the literal reference, which it
-takes as none. The run's instructions go in `--rules`. Grok Build also imports MCP servers from
+Grok Build takes Facade Framework's server from the project entry in `.grok/config.toml` (SEC-42,
+SEC-43), since it has no option that gives one run a server and a private `GROK_HOME` would move its
+sign-in, sessions, trust and memory with it. The run's instructions go in `--rules`. Grok Build also imports MCP servers from
 `~/.claude.json` and Cursor's `mcp.json`; where either names a `facade` server, the run turns that
 import off (`GROK_CLAUDE_MCPS_ENABLED` or `GROK_CURSOR_MCPS_ENABLED` set to `0`), so that the
 person's entry does not start a second server beside the run's. Facade Framework picks a new
@@ -537,13 +531,8 @@ servers only from its own user file and the project's files: its `--config` carr
 Windows no variable selects its configuration folder. On every system the run's server is an entry
 the runs in a folder share in that folder's `.devin/mcp_config.local.json`, and the run's settings,
 with its session hook and tool approval, go in a file of the run's that `--config` names. The entry
-holds no identity: a launcher of `facade-mcp` takes the run's credential from `FACADE_RUN_TOKEN` in
-Devin's environment, which Devin passes to the servers it starts in-process, and starts no relay
-without it, so a Devin session the person starts there sees a `facade` server that does not start.
-Rules check the file as they compose the launch and say how the entry goes into and out of it
-(`ProjectEntry`): only a plain JSON object, which Facade can write back keeping all of the person's
-content, takes it, and a `facade` server of the person's own there is a conflict. The daemon adds the
-entry and takes it out after the last run that uses it. Devin looks for project configuration up to
+follows SEC-42 and SEC-43; Devin passes its environment, with the run's credential, to the servers it
+starts in-process. Devin looks for project configuration up to
 the nearest Git or Jujutsu root. The launch checks the effective project entry named `facade`,
 following Devin's precedence. When that entry is a Claude, Cursor, OpenCode or Zed import that points
 to another installation or Facade home, the run's settings skip that import for the run.

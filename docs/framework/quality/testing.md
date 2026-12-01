@@ -84,7 +84,7 @@ actual base revision for the same comparison locally.
 ```sh
 python3 -B -m unittest discover -s ci
 python3 -B ci/acceptance.py catalog
-python3 -B ci/acceptance.py table | diff -u docs/CI-ACCEPTANCE.md -
+python3 -B ci/acceptance.py table | diff -u docs/process/ci-acceptance.md -
 ```
 
 To run one scenario by name, use `cargo test --locked -p facade-scenarios --test <target> <case> -- --exact` from
