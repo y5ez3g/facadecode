@@ -494,7 +494,7 @@ prescribing project workflow or a particular turn ending.
 Shared skill/config files contain no personalized context. A client that does not expose server instructions to the
 model receives the same instructions through its run-private native context hook; Pi uses a dedicated system-prompt
 section in its existing per-run extension, Muse uses SessionStart additionalContext from its private session hook,
-and Antigravity uses a PreInvocation ephemeral message from its per-run plugin hook. That hook contains no run identity;
+and Antigravity uses a PreInvocation ephemeral message from its shared plugin hook. That hook contains no run identity;
 the same run environment as its MCP server supplies the private context, including after native resume. Transient
 context must not accumulate in conversation history across invocations.
 These preserve existing instructions and hooks and add no user message or model turn.

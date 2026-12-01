@@ -273,8 +273,8 @@ spells it with, as VS Code lowercases a Windows drive letter.
 
 `extension/` is the extension's root: README, CHANGELOG, AGENTS, licenses/notices, package manifest, lock, tsconfig and
 .nvmrc; the paths below are relative to it. The repository ignores `.agents/` and tracks nothing in it outside the IDE's
-`ide/` folder: the product injects `.agents/skills/facade` into project folders for Codex and Muse Code, so a
-committed `facade` skill would conflict under CLIS-2.2, and Antigravity skips a project's `facade` plugin;
+`ide/` folder: the product injects `.agents/skills/facade` into project folders for Codex and Muse Code and
+`.agents/plugins/facade` for Antigravity, so a committed `facade` skill or plugin would conflict under CLIS-2.2;
 repository-owned skills never use the `facade` name. The extension has no shared `.vscode/` configuration. Build, test
 and packaging run through repository scripts; optional developer-local editor settings are not prerequisites and never
 replace the isolated test profiles in group 5. `docs/extension/` at the repository root: the complete maintained
@@ -328,7 +328,7 @@ The minimum editor is VS Code 1.105 (`engines.vscode` is `^1.105.0` in both comp
 feature-detected or raises the declared minimum, never called unguarded. Facade Extension is published to the Marketplace and
 Open VSX only when the owner asks. The workspace and window components share the Extension release
 version, 0.1.6. The workspace manifest declares its companion Framework as
-`facadeFrameworkVersion`, currently 0.0.2. Packaging checks the window component against the
+`facadeFrameworkVersion`, currently 0.0.1. Packaging checks the window component against the
 Extension version, the native programs against the declared Framework version, and
 `src/base/frameworkProtocol.ts` against the Framework's protocol. The extension host sends the
 declared version in its Framework hello. `scripts/release.mjs version <product>/<version>` changes

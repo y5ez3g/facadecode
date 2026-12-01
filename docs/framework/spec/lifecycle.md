@@ -457,3 +457,12 @@ for example `--test lifecycle --test resume`, and unit tests the same way with `
    told). The forwarded resume of LIFE-28 is now tested by
    `framework/tests/tests/machines.rs` `a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_path`.
 10. **Not confirmed in code here:** how long `framework/startup/` keeps its attempts; `startup.md` owns it.
+11. **Ended agents of a removed CLI rule.** Cursor's rule `agent` was removed in 0.0.2 with no migration (owner
+    decision). An ended Cursor agent with a recorded session is still listed by `facade resume`
+    (`framework/crates/daemon/src/resume.rs` `Daemon::local_resume_candidates` checks only that a rule name is
+    stored) and its label says resumable, because `has_rule` is only whether a rule name is stored
+    (`framework/crates/daemon/src/service.rs` `Daemon::lookup_candidate`; `framework/crates/daemon/src/records.rs`
+    `LookupCandidate::label`). Resuming it fails with "<id>'s CLI rule agent is not in this build"
+    (`framework/crates/daemon/src/operations.rs` `Daemon::resume`). Effect: a person is offered a resume that cannot
+    work, until the record expires after 30 days (LIFE-20). Options: (a) hide agents whose rule is missing and mark
+    them not resumable; (b) keep as is. Decided for 0.0.2: (b), with a release note.
