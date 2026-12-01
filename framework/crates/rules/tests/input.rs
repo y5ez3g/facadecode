@@ -3088,7 +3088,8 @@ fn grok_reads_its_input_between_the_sides_of_its_box() {
 }
 
 /// Grok Build's stable build, 1.0.97 on Windows, draws the same input in a square box with a `>`
-/// prompt: its drafts and its empty box read as the unified build's do.
+/// prompt: its drafts and its empty box read as the unified build's do. Its approval card, a `│`
+/// band with a `>` before the action, waits for permission.
 #[test]
 fn grok_stable_reads_its_square_box() {
     let rule = &find("grok").unwrap().unwrap().input;
@@ -3102,10 +3103,32 @@ fn grok_stable_reads_its_square_box() {
             "right side of the square\nbox drawn by the stable build of Grok"
         ))
     );
-    for label in ["idle", "cleared", "working", "done"] {
+    // Unlike the unified build, the stable build keeps keys typed while it starts its session, and
+    // an Enter then submits: recorded on Windows, its box takes input as soon as it is drawn.
+    for label in [
+        "idle",
+        "cleared",
+        "working",
+        "done",
+        "starting",
+        "starting-mcp",
+        "ready",
+    ] {
         let empty = read_box(rule, &stable(label));
         assert_eq!(empty.info.state, InputState::Usable, "{label}: {empty:?}");
         assert_eq!(empty.line.as_ref().map(|line| line.cursor), Some((6, 35)));
+    }
+    for (label, kind) in [
+        ("trust", WaitKind::Permission),
+        ("shell-approval", WaitKind::Permission),
+    ] {
+        let read = read_box(rule, &stable(label));
+        assert_eq!(
+            (read.info.state, read.wait_kind),
+            (InputState::Interaction, Some(kind)),
+            "{label}: {}",
+            read.info.evidence
+        );
     }
 }
 

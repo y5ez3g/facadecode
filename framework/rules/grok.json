@@ -31,6 +31,11 @@
 				"hint": { "pattern": "^  [0-9]+/[0-9]+:select  │ " },
 				"wait_kind": "permission"
 			},
+			{
+				"selected": "^  │  >  \\S",
+				"hint": { "pattern": "^  [0-9]+/[0-9]+:select  │ " },
+				"wait_kind": "permission"
+			},
 			{ "selected": "^ *Choose a sign-in method$", "wait_kind": "auth" }
 		]
 	},

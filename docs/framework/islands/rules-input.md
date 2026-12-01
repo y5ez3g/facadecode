@@ -91,7 +91,10 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     cursor and reads wrapped rows using that prompt's margin.
   - Grok Build draws its input in a rounded box with a `❯` prompt in its unified build, and in a
     square box with a `>` prompt in its stable build (1.0.97); its `upper`, `lower` and
-    `alternate_prompt` take both. Each has a side glyph at each end of every row between the
+    `alternate_prompt` take both; the stable build's approval card, a `│` band with `>` before the
+    action over the `N/N:select` hint, waits for permission like the unified build's `┃ › Allow`
+    card. The stable build keeps keys typed while it starts its session, so its box is usable as
+    soon as it is drawn. Each has a side glyph at each end of every row between the
     rules. The frame rule's `sides` names them, `left` in the column where the upper rule starts
     and `right` in the one where it ends, and the reader blanks them on every row down to the lower
     rule before it reads the frame; the right end is found from the back of the row. Its
