@@ -13,6 +13,7 @@ perf = ["facade-base/perf"]
 [dependencies]
 facade-base.workspace = true
 facade-screen.workspace = true
+memchr.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde-saphyr = { version = "=2.2.0", default-features = false, features = ["deserialize"] }

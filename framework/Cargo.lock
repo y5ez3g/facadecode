@@ -464,6 +464,7 @@ version = "0.0.2"
 dependencies = [
  "facade-base",
  "facade-screen",
+ "memchr",
  "regex",
  "rusqlite",
  "serde",
