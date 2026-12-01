@@ -285,8 +285,10 @@ Shell and VS Code launches. See the [product description](../PRODUCT.md) and
   runs. SSH prompts appear in the command's terminal.
 - Saved connections are opened on demand. A saved machine without running work can sleep. Explicit operations
   such as a named agent start can wake it through a saved route, including any needed intermediate machines.
-  `facade status`, `facade resume` and MCP `list_agents` wake every machine they can reach at once and wait for
-  the answers. They start the build a directly saved machine has and never install or upgrade it. Once a
+  `facade status`, the `facade resume` list and MCP `list_agents` wake every machine they can reach at once and
+  wait for the answers. They start the build a directly saved machine has and never install or upgrade it. A command
+  that names a machine, such as `list --machine`, `resume --machine` or `start --machine`, opens that machine's
+  route and may install or upgrade Facade Framework there. Once a
   machine is awake, `facade status` waits up to 10 seconds for its CLIs and `facade resume` for its sessions,
   and both name a machine that did not answer in time. `list_agents` answers within its own 10 seconds with the
   machines that answered.

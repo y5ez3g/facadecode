@@ -252,8 +252,10 @@ facade machine rename devbox build-box
 - **Remote installation.** SSH probes the executable in the selected remote home. Add or Connect installs the
   exact local build when that home needs an installation or an upgrade. An equally ranked build proceeds to the
   daemon handshake. If the remote build ranks higher, upgrade your local home first. Passive probes leave sleeping
-  services and installations alone. `facade status`, `facade resume` and `list_agents` wake a saved machine with
-  the build it has and never install or upgrade it; they name a machine without one or with a newer build. See [Folders and machines](framework/FEATURES.md#folders-and-machines).
+  services and installations alone. `facade status`, the `facade resume` list and `list_agents` wake a directly
+  saved machine with the build it has and never install or upgrade it; they name a machine without one or with a
+  newer build. A command that names a machine, such as `list --machine`, `resume --machine` or `start --machine`,
+  may install or upgrade Facade Framework there. See [Folders and machines](framework/FEATURES.md#folders-and-machines).
 - **Facade home.** Use `--home` to select a remote Facade home other than `~/.facade`.
 - **WSL and Dev Containers.** Each is a separate machine. Facade Framework inside the environment uses its own local
   Facade Framework. To connect from outside, configure SSH in that environment and add it from the other machine.
@@ -262,8 +264,8 @@ facade machine rename devbox build-box
   use the name, an unambiguous eight-character ID prefix or the full ID.
 - **On-demand connections.** A saved SSH session closes after 30 idle seconds. Foreground connections, active
   Attach views and requests in progress keep it active. A named start or exact remote resume can wake the
-  destination and any intermediate machines. `facade status`, `facade resume` and `list_agents` wake every
-  machine they can reach. The default list and scoped remote stop leave sleeping daemons idle.
+  destination and any intermediate machines. `facade status`, the `facade resume` list and `list_agents` wake
+  every machine they can reach. The default list and scoped remote stop leave sleeping daemons idle.
 - **Machine list.** `facade machine list` reads the saved table with zero SSH. It distinguishes a disconnected
   machine, confirmed sleep, a connection failure and required SSH login. Agent commands report failures to
   query other machines on stderr.

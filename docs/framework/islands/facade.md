@@ -33,7 +33,7 @@ platform's SIGPIPE behavior or handles a failed write.
 
 Facade Framework supplies copyable agent references such as `a5@laptop` and message IDs such as `m42@laptop`.
 An unqualified `list` queries reachable machines on demand and leaves sleeping machines idle. `list --machine`
-waits for the named machine and can wake it. `resume` wakes the machines it can reach, shows ended agents with
+waits for the named machine and can wake it, installing or upgrading Facade Framework there if needed. `resume` wakes the machines it can reach, shows ended agents with
 resumable sessions and lists independent CLI sessions from the current folder. An awake machine has 10 seconds to send its
 sessions, and one that does not is named. A named `resume --machine` lists managed agents on that
 machine and provides references that include its selector. `list --local` and `resume --local` stay on this
