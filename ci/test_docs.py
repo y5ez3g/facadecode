@@ -58,7 +58,7 @@ class DocsCheckTest(unittest.TestCase):
 
     def test_only_code_in_the_checked_folders_counts(self):
         for path in ('framework/rules/claude.json', 'framework/vendor/vte/src/lib.rs', 'extension/scripts/l10n.mjs',
-                     'docs/framework/notes.md', 'framework/CHANGELOG.md'):
+                     'docs/framework/notes.md'):
             self.write(path, rule('NET', 1))
         self.write('framework/rules/claude.toml', f'# {rule("START", 2)}\n')
         self.assertEqual(set(cited_rules(self.root)), {rule('START', 2)})

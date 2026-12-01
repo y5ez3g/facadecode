@@ -11,11 +11,13 @@ modeled on the releases of [uv](https://github.com/astral-sh/uv/releases),
 
 | Place | What it holds |
 | --- | --- |
-| [`framework/CHANGELOG.md`](../../framework/CHANGELOG.md) and [`extension/CHANGELOG.md`](../../extension/CHANGELOG.md) | Every version of that product, newest first, with `## Unreleased` at the top |
-| [GitHub Release](https://github.com/y5ez3g/facadecode/releases) | A short summary of one version and how to install it |
+| [GitHub Release](https://github.com/y5ez3g/facadecode/releases) | Both products: a short summary of one version and how to install it. For Facade Framework it is the only place. |
+| [`extension/CHANGELOG.md`](../../extension/CHANGELOG.md) | Facade Extension only, for the stores: every version, newest first, with `## Unreleased` at the top |
 | Changelog tab on VS Code Marketplace | `extension/CHANGELOG.md` from the published VSIX. Later edits appear only with the next published version. |
 
 ## Changelog
+
+Only Facade Extension keeps a changelog.
 
 ```markdown
 ## Unreleased
@@ -68,13 +70,12 @@ The title is the product and version: `Facade Framework 0.0.2` or `Facade Extens
 the product owner approves the text, add it to the GitHub Release. A publish run stops before uploading anything if
 the text is still empty, and it never changes the text.
 
-**Keep the page short.** Aim for 150 words outside code blocks, and never go over 200. The full list of changes belongs
-in the changelog. Use these parts, in this order, and leave out any that would be empty.
+**Keep the page short.** Aim for 150 words outside code blocks, and never go over 200. For Facade Extension, the full
+list of changes belongs in its changelog. Use these parts, in this order, and leave out any that would be empty.
 
 1. **Opening.** One or two sentences on what matters most. Put security fixes first
    and say who should update.
-2. **What's new.** Up to five points on what people will notice most. Combine related fixes into one point. If the
-   changelog has more detail, end with a link to this version there.
+2. **What's new.** Up to five points on what people will notice most. Combine related fixes into one point.
 3. **Known issues.** Leave this out unless the product owner asks for it. If it is included, use four sentences or
    fewer and link to the fixes.
 4. **Install.** Only the standard commands below, then one line on supported systems.
@@ -129,6 +130,6 @@ release page.
 The text of an earlier release can be made clearer. Its version, tag, files and dates stay the same.
 
 - Keep what was true for that version. Don't add features or fixes that came later.
-- Change `CHANGELOG.md` first, then shorten the GitHub text to match this standard.
+- For Facade Extension, change `extension/CHANGELOG.md` first, then shorten the GitHub text to match this standard.
 - Remove dates, checksums, source commits and build details from the GitHub text.
 - Get the product owner's approval before changing GitHub.

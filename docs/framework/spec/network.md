@@ -443,7 +443,7 @@ Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framewo
   `cargo test -p facade-daemon network`; `ci/test_native_install.py` for the installers.
 - Docs: `docs/framework/islands/architecture.md` (A machine connects on demand),
   `docs/framework/spec/interfaces/daemon-api.md` (DAPI-15), `docs/framework/spec/overview.md`,
-  `docs/framework/islands/daemon.md`, `docs/product.md`, `framework/CHANGELOG.md`, and this page.
+  `docs/framework/islands/daemon.md`, `docs/product.md`, and this page.
 
 ### Pitfalls
 
