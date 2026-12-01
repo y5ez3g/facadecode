@@ -553,7 +553,8 @@ impl Runs {
         self.preparation.delete_folders_without_records(kept);
     }
 
-    /// After recovery: lets go of Facade Framework's plugin in each folder no run uses any more.
+    /// After recovery: lets go of Facade Framework's plugin, and puts back the project entry file,
+    /// in each folder no run uses any more.
     pub(crate) fn let_go_of_unused_plugins(&self) {
         self.preparation.let_go_of_unused_plugins();
     }

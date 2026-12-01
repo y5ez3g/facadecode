@@ -378,7 +378,8 @@ impl Preparation {
         }
     }
 
-    /// Cleans plugins no recovered run uses. Blocking, with the plugin lock held during changes.
+    /// Cleans plugins, and puts back project entry files, that no recovered run uses. Blocking,
+    /// with the plugin or entry lock held during changes.
     pub(crate) fn let_go_of_unused_plugins(&self) {
         self.plugins.unused();
         self.entries.unused();
