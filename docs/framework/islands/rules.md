@@ -618,13 +618,11 @@ session. It also defines the formats of Facade Framework's hooks.
     marker line. An Antigravity workspace plugin has a private ownership record written when Facade Framework creates its files.
   - A server named `facade` that runs a different program takes precedence, and the reason goes
     back as `Tools::NotGiven`. Codex checks its base configuration, the selected profile, and
-    project layers that are trusted or can be loaded by accepting the first trust prompt.
-    Codex's current stack and the stack it may load after accepting trust must each allow the
-    managed server because the session overrides carry over. The Git checkout can supply the
-    trust decision even when the configured project markers
-    limit the project files to a subdirectory. The run can use its managed server in a restricted
-    project when the active configuration allows it. Codex merges overrides field by field, and
-    the diagnostic names the file that supplied the effective conflicting field.
+    the `.codex/config.toml` of each folder from the Git checkout's root down to the launch
+    folder when the project is trusted, in that configuration or by the run's own startup trust.
+    The files of a project that is untrusted, or not yet trusted, are not read. Codex merges
+    overrides field by field, and the diagnostic names the file that supplied the effective
+    conflicting field.
     Antigravity calls the project plugin's server `facade_facade`, so it
     can load both servers. Muse Code can use a configured relay from this installation and pass the
     CLI's session evidence. Trusted project `.mcp.json` files take precedence over user settings in

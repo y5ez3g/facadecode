@@ -1266,6 +1266,79 @@ fn a_facade_server_of_the_person_s_own_withholds_tools_only_where_it_conflicts()
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// What Codex's `facade` server is, as its layers stack: the run's tools, else why not.
+fn codex_tools(cwd: &Path, given: &[&str], home: &Path) -> Tools {
+    launch_in(cwd, "codex", given, &[("HOME", home.to_str().unwrap())]).tools
+}
+
+/// Codex stacks the selected profile's file over its configuration. A profile whose `facade`
+/// server runs another program leaves the run without Facade Framework's tools and names the
+/// profile; without that profile the run is given them.
+#[test]
+fn codex_withholds_the_tools_beside_a_facade_server_of_the_selected_profile() {
+    let root = scratch("codexprofile");
+    let (home, cwd) = (root.join("home"), root.join("project"));
+    std::fs::create_dir_all(&cwd).unwrap();
+    write(
+        home.join(".codex/config.toml"),
+        "[mcp_servers.facade]\ncommand = \"/usr/local/bin/facade-mcp\"\n",
+    );
+    let profile = home.join(".codex/work.config.toml");
+    write(
+        profile.clone(),
+        "[mcp_servers.facade]\ncommand = \"mine\"\n",
+    );
+    let refusal = format!(
+        "{} names a facade server that is not Facade's; Facade leaves it as it is, and the run \
+         has no Facade tools",
+        profile.display()
+    );
+    for given in [&["--profile", "work"][..], &["-p", "work"]] {
+        assert_eq!(
+            codex_tools(&cwd, given, &home),
+            Tools::NotGiven(refusal.clone()),
+            "{given:?}"
+        );
+    }
+    assert_eq!(codex_tools(&cwd, &[], &home), Tools::Injected);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Codex reads a trusted project's `.codex/config.toml` files, from the Git checkout's root down
+/// to the folder it starts in, over its own configuration. A `facade` server there that runs
+/// another program leaves the run without the tools and names the file; an untrusted project's
+/// files are not read.
+#[test]
+fn codex_withholds_the_tools_beside_a_facade_server_of_a_trusted_project() {
+    let root = scratch("codextrusted");
+    let (home, repository) = (root.join("home"), root.join("repository"));
+    let cwd = repository.join("app");
+    std::fs::create_dir_all(&cwd).unwrap();
+    write(repository.join(".git/HEAD"), "ref: refs/heads/main\n");
+    let project = repository.join(".codex/config.toml");
+    write(
+        project.clone(),
+        "[mcp_servers.facade]\ncommand = \"mine\"\n",
+    );
+    let trust = |level: &str| {
+        let key = json!(repository.to_string_lossy());
+        let text = format!("[projects.{key}]\ntrust_level = \"{level}\"\n");
+        write(home.join(".codex/config.toml"), &text);
+    };
+    trust("trusted");
+    assert_eq!(
+        codex_tools(&cwd, &[], &home),
+        Tools::NotGiven(format!(
+            "{} names a facade server that is not Facade's; Facade leaves it as it is, and the \
+             run has no Facade tools",
+            project.display()
+        ))
+    );
+    trust("untrusted");
+    assert_eq!(codex_tools(&cwd, &[], &home), Tools::Injected);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 /// The guest extension `facade integration add pi` writes, as it writes it, registers Facade Framework's
 /// server only where Facade Framework did not start Pi: a run beside it is given the tools.
 #[test]

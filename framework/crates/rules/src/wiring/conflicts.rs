@@ -82,8 +82,9 @@ fn claude_servers(cwd: &Path, environment: &BTreeMap<String, String>) -> Vec<(St
     found
 }
 
-/// Codex merges a named MCP table field by field, including when supplied as one `-c` table.
-/// Keep the effective user entry and the native ability to reload a project on first trust.
+/// Codex merges a named MCP table field by field, layer over layer: its configuration, the
+/// selected profile, then each `.codex/config.toml` from the project's root down to the folder it
+/// starts in, where the project is trusted. Its project root is the nearest Git checkout.
 pub(super) fn codex_conflict(
     rule: &Rule,
     words: &[String],
@@ -109,29 +110,8 @@ pub(super) fn codex_conflict(
         .chain(profile)
         .filter_map(|file| Some((read_codex_config(&file)?, file)))
         .collect();
-    let marker_override =
-        match rule
-            .arguments
-            .choice_value(words, &[], Some("project_root_markers"))
-        {
-            Some(ChoiceValue::Override(value)) => format!("project_root_markers={value}")
-                .parse::<toml::Table>()
-                .ok(),
-            _ => None,
-        };
-    let markers = marker_override
-        .iter()
-        .chain(configs.iter().rev().map(|(config, _)| config))
-        .find_map(|config| config.get("project_root_markers"))
-        .and_then(toml::Value::as_array)
-        .map_or_else(
-            || vec![".git"],
-            |array| array.iter().filter_map(toml::Value::as_str).collect(),
-        );
-    let root = cwd
-        .ancestors()
-        .find(|dir| markers.iter().any(|marker| codex_marker(dir, marker)))
-        .unwrap_or(cwd);
+    let root = cwd.ancestors().find(|dir| git_checkout(dir)).unwrap_or(cwd);
+    // The run trusts its startup folder itself; else a folder's own entry decides, then the root's.
     let trust = |dir: &Path| {
         if startup_folder == Some(dir) {
             return Some("trusted");
@@ -154,22 +134,10 @@ pub(super) fn codex_conflict(
                 })
             })
     };
-    // A configured project root limits where Codex loads files. An ordinary Git checkout
-    // can still supply the saved trust decision when that root is a subfolder.
-    let root_trust = trust(root).or_else(|| {
-        cwd.ancestors()
-            .find(|dir| codex_marker(dir, ".git"))
-            .filter(|dir| dir.join(".git").is_dir())
-            .and_then(&trust)
-    });
-    // An undecided workspace can load these layers when the person chooses Trust and continue.
-    let can_confirm_trust = trust(cwd).or(root_trust).is_none();
+    let root_trust = trust(root);
     let mut projects = Vec::new();
     for dir in cwd.ancestors().take_while(|dir| dir.starts_with(root)) {
-        let level = trust(dir).or(root_trust);
-        let trusted = level == Some("trusted");
-        let loads = trusted || (can_confirm_trust && level.is_none());
-        if !loads {
+        if trust(dir).or(root_trust) != Some("trusted") {
             continue;
         }
         let dot_codex = dir.join(".codex");
@@ -182,29 +150,15 @@ pub(super) fn codex_conflict(
         }
         let file = dot_codex.join("config.toml");
         if let Some(config) = read_codex_config(&file) {
-            projects.push((config, file, trusted));
+            projects.push((config, file));
         }
     }
-
-    let conflict = |after_trust| {
-        let project_layers = projects
-            .iter()
-            .rev()
-            .filter(|(_, _, trusted)| after_trust || *trusted)
-            .map(|(config, file, _)| (config, file.as_path()));
-        let user_layers = configs
-            .iter()
-            .map(|(config, file)| (config, file.as_path()));
-        codex_mcp_conflict(&base_file, user_layers.chain(project_layers))
-    };
-    // The native CLI keeps the same session overrides when it reloads after first trust.
-    conflict(false).or_else(|| {
-        if projects.iter().any(|(_, _, trusted)| !trusted) {
-            conflict(true)
-        } else {
-            None
-        }
-    })
+    let user_layers = configs.iter();
+    let project_layers = projects.iter().rev();
+    let layers = user_layers
+        .chain(project_layers)
+        .map(|(config, file)| (config, file.as_path()));
+    codex_mcp_conflict(&base_file, layers)
 }
 
 fn codex_mcp_conflict<'a>(
@@ -266,12 +220,14 @@ fn codex_mcp_conflict<'a>(
         })
 }
 
-fn codex_marker(dir: &Path, marker: &str) -> bool {
-    let path = dir.join(marker);
-    if marker == ".git" && path.is_dir() {
-        path.join("HEAD").exists()
+/// Whether `dir` holds a Git checkout: a `.git` folder with its `HEAD`, or a linked worktree's
+/// `.git` file.
+fn git_checkout(dir: &Path) -> bool {
+    let git = dir.join(".git");
+    if git.is_dir() {
+        git.join("HEAD").exists()
     } else {
-        path.exists()
+        git.exists()
     }
 }
 
