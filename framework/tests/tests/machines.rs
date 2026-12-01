@@ -3341,9 +3341,10 @@ mod authorization {
         kept_key(&local, &remote_keys, "laptop", &local_id);
     }
 
-    /// SEC-36: a remove through the daemon alone, as Facade Extension or any protocol client
-    /// sends it, revokes the removed machine's key here; the Shell's default remove does the
-    /// same on the other end, without SSH.
+    /// SEC-36, SEC-37: a remove through the daemon alone, as Facade Extension or any protocol
+    /// client sends it, revokes the removed machine's key here. A `remove --bidirectional` from the
+    /// other end afterwards still succeeds: the machine that already refuses its key has nothing
+    /// left to remove, and its own end is cleaned without logging in again.
     #[test]
     fn a_remove_at_the_daemon_boundary_revokes_the_removed_machine_s_key() {
         let local = TestHome::new("no-return-laptop");
@@ -3364,23 +3365,28 @@ mod authorization {
             "the daemon revoked laptop's key on devbox"
         );
 
-        let attempts = ssh_attempts(&remote);
-        let removed = local.run_facade(&["machine", "remove", "devbox"]);
-        assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+        let removed = local.run_facade(&["machine", "remove", "--bidirectional", "devbox"]);
+        assert_eq!(
+            removed.status.code(),
+            Some(0),
+            "{}\n{}",
+            stdout(&removed),
+            stderr(&removed)
+        );
         assert_eq!(
             stdout(&removed),
-            "Removed the saved connection to devbox.\n"
+            "Removed the saved connection to devbox.\ndevbox no longer accepts this machine's \
+             Facade Framework SSH key, so nothing is left to remove there.\n"
         );
-        assert!(removed.stderr.is_empty(), "{}", stderr(&removed));
-        assert_eq!(
-            ssh_attempts(&remote),
-            attempts,
-            "the default remove is local"
-        );
+        assert!(!stderr(&removed).contains("error:"), "{}", stderr(&removed));
         assert_eq!(
             fs::read_to_string(&local_keys.authorized).unwrap(),
             local_keys.initial,
             "devbox's key on laptop went with its saved connection"
+        );
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial
         );
     }
 
