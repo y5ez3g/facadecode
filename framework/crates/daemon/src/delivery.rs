@@ -73,12 +73,15 @@ struct SendOrigin<'a> {
     sender: Sender,
     admission: Option<SendAdmission>,
     relay: Option<Arc<RelayLink>>,
-    binding: Option<RelaySave<'a>>,
+    binding: Option<RouteSave<'a>>,
 }
 
-type SaveTurn<'a> = (tokio::sync::MutexGuard<'a, ()>, OwnedRwLockReadGuard<()>);
+type SaveTurn<'a> = (
+    tokio::sync::MutexGuard<'a, ()>,
+    Option<OwnedRwLockReadGuard<()>>,
+);
 
-struct RelaySave<'a> {
+struct RouteSave<'a> {
     _turn: SaveTurn<'a>,
     route: SendRouteBinding,
 }
@@ -239,33 +242,36 @@ impl Daemon {
         relay: Option<&RelayLink>,
     ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
         if relay.is_some() {
-            Some(self.relay_send_store.lock().await)
+            Some(self.send_store.lock().await)
         } else {
             None
         }
     }
 
-    /// Neither the store turn nor the handover permit is held while waiting for the other.
+    /// Serializes route saves (MSG-4). A relay also needs a handover permit. Neither is held
+    /// while waiting for the other.
     async fn send_save_turn(
         &self,
         relay: Option<&RelayLink>,
         until: Instant,
         cancel: &mut Cancel,
-    ) -> Result<Option<SaveTurn<'_>>, ErrorBody> {
-        let Some(relay) = relay else { return Ok(None) };
+    ) -> Result<SaveTurn<'_>, ErrorBody> {
         loop {
             let store = tokio::select! {
                 biased;
                 () = cancel.requested() => return Err(send_cancelled_before_save()),
                 () = tokio::time::sleep_until(until) => return Err(send_before_deadline()),
-                store = self.relay_send_store.lock() => store,
+                store = self.send_store.lock() => store,
+            };
+            let Some(relay) = relay else {
+                return Ok((store, None));
             };
             if let Some(effect) = relay.try_effect()? {
                 send_time_left(until)?;
                 if cancel.is_requested() {
                     return Err(send_cancelled_before_save());
                 }
-                return Ok(Some((store, effect)));
+                return Ok((store, Some(effect)));
             }
             drop(store);
             drop(send_effect(Some(relay), until, cancel).await?);
@@ -640,33 +646,31 @@ impl Daemon {
                         let turn = self
                             .send_save_turn(control.relay.as_deref(), due.instant, &mut cancel)
                             .await?;
-                        match turn {
-                            Some(turn) if route.recipient.machine_id == self.machine_id => {
-                                // Recheck after the lookup. An earlier attempt with this ID may
-                                // have saved while the address was being resolved.
-                                let retained = crate::blocking_in_place(|| {
-                                    table.send_target(
-                                        &sender.from,
-                                        request,
-                                        target,
-                                        send_route_cutoff,
-                                    )
-                                })
-                                .map_err(ErrorBody::internal)?;
-                                if let Some(retained) = retained {
-                                    (retained, true)
-                                } else {
-                                    binding = Some(RelaySave {
-                                        _turn: turn,
-                                        route: SendRouteBinding {
-                                            target: target.into(),
-                                            route: route.clone(),
-                                        },
-                                    });
-                                    (route, false)
-                                }
+                        if route.recipient.machine_id == self.machine_id {
+                            // Recheck under the save turn. An earlier attempt with this ID may
+                            // have saved while the address was being resolved (MSG-4).
+                            let retained = crate::blocking_in_place(|| {
+                                table.send_target(&sender.from, request, target, send_route_cutoff)
+                            })
+                            .map_err(ErrorBody::internal)?;
+                            if let Some(retained) = retained {
+                                (retained, true)
+                            } else {
+                                // Keep the route with the inbox message before a receipt or
+                                // paste can follow (MSG-2, MSG-10).
+                                binding = Some(RouteSave {
+                                    _turn: turn,
+                                    route: SendRouteBinding {
+                                        target: target.into(),
+                                        route: route.clone(),
+                                    },
+                                });
+                                (route, false)
                             }
-                            _turn => crate::blocking_in_place(|| {
+                        } else {
+                            // A remote inbox may accept the message before we see its answer.
+                            // Make the route durable before forwarding (MSG-45).
+                            let pinned = crate::blocking_in_place(|| {
                                 table.keep_send_target(
                                     &sender.from,
                                     request,
@@ -675,7 +679,9 @@ impl Daemon {
                                     send_route_cutoff,
                                 )
                             })
-                            .map_err(ErrorBody::internal)?,
+                            .map_err(ErrorBody::internal)?;
+                            drop(turn);
+                            pinned
                         }
                     } else {
                         (route, false)
@@ -1282,11 +1288,12 @@ impl Daemon {
             );
             return Err(self.with_agent_error(&to, error).into());
         }
-        let turn = if binding.is_none() {
-            self.send_save_turn(relay.as_deref(), due.instant, &mut cancel)
-                .await?
-        } else {
-            None
+        let turn = match (binding.is_none(), relay.as_deref()) {
+            (true, Some(relay)) => Some(
+                self.send_save_turn(Some(relay), due.instant, &mut cancel)
+                    .await?,
+            ),
+            _ => None,
         };
         if args.wait_for.is_some() {
             send_time_left(due.instant)?;

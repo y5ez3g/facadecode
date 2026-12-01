@@ -142,8 +142,8 @@ the private reply receipt. The persisted original remains identifiable after the
   The recipient retains the original receipt, including withdrawals and settlements from removed
   inboxes, for one hour. The origin retains the stable target for that hour plus the delivery
   budget, so the earlier binding covers a receipt dated at the destination.
-  A local MCP send commits its route and message number in the same transaction. Cross-machine
-  sends keep their route before forwarding.
+  A local Shell or MCP send commits its route and message number in the same transaction
+  (MSG-2, MSG-4, MSG-10). Cross-machine sends keep their route before forwarding (MSG-45).
   A private receipt is available to retry lookup. Inbox and history queries only see visible mail.
 - `MessageTable` gives Post the stored records and the settlement transaction. The actor submits
   paste and delivery facts through `DeliveryHandle`, and relays read through `Messages::read_inbox`.

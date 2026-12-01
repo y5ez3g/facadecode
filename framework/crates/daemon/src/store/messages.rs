@@ -1858,29 +1858,15 @@ mod tests {
         );
     }
 
-    /// A message takes its number in the transaction that writes it: one that cannot be written
-    /// takes none.
+    /// The first local Shell send keeps its route, message and number together (MSG-2, MSG-4, MSG-10).
     #[test]
-    fn a_message_and_its_number_are_written_together() {
-        let store = Store::in_memory();
-        assert_eq!(
-            store
-                .insert_message(&message(0, "a2"), None)
-                .unwrap()
-                .into_message()
-                .message_id,
-            "m1"
-        );
-        store
-            .connection
-            .lock()
-            .unwrap()
-            .execute_batch(
-                "CREATE TRIGGER refuse BEFORE INSERT ON messages BEGIN \
-                 SELECT RAISE(ABORT, 'refused'); END;",
-            )
-            .unwrap();
-        let message = message(0, "a2");
+    fn a_local_shell_send_and_its_route_and_number_survive_together() {
+        let framework = Facade::new("shell-route");
+        let message = Message {
+            from: "command_line".into(),
+            from_name: None,
+            ..message(0, "a2")
+        };
         let request = RequestId {
             id: "routed",
             since: "2000-01-01T00:00:00.000Z",
@@ -1896,8 +1882,7 @@ mod tests {
                 reply: None,
             },
         };
-        let routes = store.message_table();
-        let retained = || {
+        let retained = |routes: &MessageTable| {
             routes
                 .send_target(
                     &message.from,
@@ -1907,31 +1892,60 @@ mod tests {
                 )
                 .unwrap()
         };
-        assert!(
-            routes
-                .insert_message(&message, Some(request), false, Some(&binding))
-                .is_err()
-        );
-        assert!(
-            retained().is_none(),
-            "a failed message leaves no route or number"
-        );
-        store
-            .connection
-            .lock()
-            .unwrap()
-            .execute_batch("DROP TRIGGER refuse")
-            .unwrap();
-        assert_eq!(
-            routes
-                .insert_message(&message, Some(request), false, Some(&binding))
+        {
+            let store = framework.open();
+            assert_eq!(
+                store
+                    .insert_message(&message, None)
+                    .unwrap()
+                    .into_message()
+                    .message_id,
+                "m1"
+            );
+            store
+                .connection
+                .lock()
                 .unwrap()
-                .into_message()
-                .message_id,
-            "m2",
-            "the refused message took no number"
+                .execute_batch(
+                    "CREATE TRIGGER refuse BEFORE INSERT ON messages BEGIN \
+                     SELECT RAISE(ABORT, 'refused'); END;",
+                )
+                .unwrap();
+            // The pin and counter update ran, but the inbox insert was interrupted.
+            assert!(
+                store
+                    .message_table()
+                    .insert_message(&message, Some(request), false, Some(&binding))
+                    .is_err()
+            );
+        }
+        {
+            let store = framework.open();
+            let routes = store.message_table();
+            assert!(retained(&routes).is_none());
+            assert!(routes.message(2).unwrap().is_none());
+            store
+                .connection
+                .lock()
+                .unwrap()
+                .execute_batch("DROP TRIGGER refuse")
+                .unwrap();
+            assert!(matches!(
+                routes.insert_message(&message, Some(request), false, Some(&binding)).unwrap(),
+                Kept::New(kept) if kept.message_id == "m2"
+            ));
+        }
+        let routes = framework.open().message_table();
+        assert!(retained(&routes).is_some_and(|route| route == binding.route));
+        let retry = Message {
+            text: "changed retry text".into(),
+            ..message.clone()
+        };
+        assert!(
+            matches!(routes.insert_message(&retry, Some(request), false, None).unwrap(),
+                     Kept::Earlier(kept) if kept.message.message_id == "m2" && kept.message.text == message.text)
         );
-        assert!(retained().is_some_and(|route| route == binding.route));
+        assert!(routes.message(3).unwrap().is_none());
     }
 
     /// Every field of a message, its delivery and its paste survive a reopen.
