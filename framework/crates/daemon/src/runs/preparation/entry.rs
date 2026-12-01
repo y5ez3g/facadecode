@@ -114,7 +114,8 @@ impl Entries {
             .get(&file)
             .cloned()
             .or_else(|| self.read_record(&file));
-        // An identical entry is this home's (`ProjectEntry::is_in`), which the run started with.
+        // An entry of this home's values is this home's, however the file lays it out
+        // (`ProjectEntry::is_in`), which the run started with.
         if entry.is_in(&current) || written.as_ref().is_some_and(|it| it.left(&current)) {
             if let Some(written) = written {
                 state.written.insert(file.clone(), written);
@@ -463,6 +464,45 @@ mod tests {
                 entry.format()
             );
         }
+    }
+
+    /// Grok Build saves its settings to `~/.grok/config.toml`, the project file of a run in the
+    /// home folder, laying the whole file out again while runs use it. A later run shares Facade's
+    /// table, a daemon that starts again still counts the run on it, and after the last run only
+    /// that table comes out: the settings Grok Build saved stay (SEC-42, STORE-16).
+    #[test]
+    fn a_toml_file_the_cli_saved_again_loses_only_facade_s_table() {
+        let (_home, cwd) = project("entry-saved-by-cli");
+        let server = json!({
+            "command": "/bin/sh",
+            "args": ["-c", "token=$FACADE_RUN_TOKEN\nexec \"$1\"", "facade-mcp"],
+        });
+        let entry = ProjectEntry::toml(".grok/config.toml", server);
+        let file = cwd.join(&entry.file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "[cli]\nchannel = \"unified\"\n").unwrap();
+        let settings = "[cli]\nchannel = \"unified\"\n\n[ui]\npermission_mode = \"ask\"\n";
+        let saved_by_cli = format!(
+            "{settings}\n[mcp_servers.facade]\ncommand = \"/bin/sh\"\nargs = [\n    \"-c\",\n    \
+             \"\"\"\ntoken=$FACADE_RUN_TOKEN\nexec \"$1\"\"\"\",\n    \"facade-mcp\",\n]\n\n\
+             [mcp_servers.facade.env]\nFACADE_RUN_TOKEN = \"${{FACADE_RUN_TOKEN}}\"\n\
+             FACADE_HOME = \"${{FACADE_HOME}}\"\n"
+        );
+        let entries = Entries::new(records(&cwd));
+        entries.hold("a1", &cwd, &entry).unwrap();
+        fs::write(&file, &saved_by_cli).unwrap();
+        entries.hold("a2", &cwd, &entry).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), saved_by_cli, "shared");
+        entries.released("a1");
+        entries.released("a2");
+        assert_eq!(fs::read_to_string(&file).unwrap(), settings);
+
+        entries.hold("a3", &cwd, &entry).unwrap();
+        fs::write(&file, &saved_by_cli).unwrap();
+        let recovered = Entries::new(records(&cwd));
+        recovered.recovered("a3", &cwd, &entry);
+        recovered.released("a3");
+        assert_eq!(fs::read_to_string(&file).unwrap(), settings);
     }
 
     #[test]

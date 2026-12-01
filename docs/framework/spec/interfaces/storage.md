@@ -85,9 +85,9 @@ pipes on Windows (DAPI-1).
 ### Project entry records
 
 A CLI that reads MCP servers only from its own files and the project's gets Facade Framework's `facade` server as a
-project entry, which the runs in a folder share: Devin's `.devin/mcp_config.local.json`. Before each write of an
-entry, the daemon records it in `framework/project-entries/<key>.json`, where `<key>` is the SHA-256, in hex, of the
-file's path under its folder's real path. A record is JSON, written whole by rename, and readable by its user alone:
+project entry, which the runs in a folder share: Devin's `.devin/mcp_config.local.json` and Grok Build's
+`.grok/config.toml`. Before each write of an entry, the daemon records it in `framework/project-entries/<key>.json`,
+where `<key>` is the SHA-256, in hex, of the file's path under its folder's real path. A record is JSON, written whole by rename, and readable by its user alone:
 `original` may hold keys of the person's.
 
 | Field | Holds |
@@ -191,7 +191,7 @@ The steps run in this order in one transaction (`migrate`), which then writes `u
 | STORE-13 | WHILE the daemon runs, IT MUST sweep expired records every hour. | `framework/crates/daemon/src/lib.rs` `sweep_every_hour`, `SWEEP_INTERVAL` | `framework/tests/tests/mcp.rs` `a_starting_daemon_deletes_result_files_no_one_can_use` | implemented |
 | STORE-14 | WHEN Facade Framework creates a file or folder in the home, IT MUST make it readable by its user alone. | `framework/crates/base/src/platform/files.rs` `private_options`, `create_private_folder_all` | `framework/tests/tests/lifecycle.rs` `a_writable_home_is_used_as_it_is_and_a_lock_keeps_its_inode_when_made_private` | implemented |
 | STORE-15 | WHEN a stored format changes, THE change MUST have the owner's approval, a migration or refusal, and a reopen test with a store from a supported earlier build. | process: the compatibility review in [engineering](../../islands/engineering.md) | none | decided |
-| STORE-16 | WHEN the daemon writes a project entry, IT MUST first record the file's earlier bytes or absence, whether it made the folder, and the bytes written; WHEN the file's last run ends, also while no daemon ran, THE daemon MUST put back the earlier bytes or absence where the file holds the bytes written, and delete the record. | `framework/crates/daemon/src/runs/preparation/entry.rs` `Entries::hold`, `recovered`, `unused`, `released` | `framework/crates/daemon/src/runs/preparation/entry.rs` `a_daemon_that_starts_again_puts_back_exactly_what_the_file_held`, `a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts` | implemented |
+| STORE-16 | WHEN the daemon writes a project entry, IT MUST first record the file's earlier bytes or absence, whether it made the folder, and the bytes written; WHEN the file's last run ends, also while no daemon ran, THE daemon MUST put back the earlier bytes or absence where the file holds the bytes written, and delete the record. | `framework/crates/daemon/src/runs/preparation/entry.rs` `Entries::hold`, `recovered`, `unused`, `released` | `framework/crates/daemon/src/runs/preparation/entry.rs` `a_daemon_that_starts_again_puts_back_exactly_what_the_file_held`, `a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts`, `a_toml_file_the_cli_saved_again_loses_only_facade_s_table` | implemented |
 
 ### Invariants
 

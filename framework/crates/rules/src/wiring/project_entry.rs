@@ -5,9 +5,9 @@
 //! entry looks like in the file's bytes, in one of two formats; the daemon keeps the file, counts
 //! the runs using it, and restores what the person had.
 //!
-//! An entry identical to the one this says is this Facade home's: its launcher names this home's
-//! facade-mcp and starts no relay without a run's token, so no entry of the person's own is ever
-//! the same.
+//! An entry of the values this says is this Facade home's, however its file lays them out: its
+//! launcher names this home's facade-mcp and starts no relay without a run's token, so no entry of
+//! the person's own is ever the same.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -36,8 +36,11 @@ pub(super) fn shared_server(program: &str) -> Value {
 pub enum EntryFormat {
     /// `mcpServers.facade` in a file holding one plain JSON object, written back whole.
     Json,
-    /// A `[mcp_servers.facade]` table appended to a TOML file as a block of text, and taken out
-    /// as it went in: the person's own text is never written again.
+    /// A `[mcp_servers.facade]` table appended to a TOML file as a block of text. The entry is the
+    /// table of Facade's values however the file lays it out, as the CLI may save the file again
+    /// in a layout of its own while runs use it (SEC-42). It comes out as it went in, or, where the
+    /// CLI saved the file again, as that table alone: the other settings stay as the CLI laid them
+    /// out, though comments just above the table go with it and line breaks are written as `\n`.
     Toml,
 }
 
@@ -128,9 +131,9 @@ impl ProjectEntry {
                 let Some(bytes) = bytes else {
                     return Ok(Some(block));
                 };
-                let text = toml_text(bytes).map_err(|why| refused(&why))?;
-                if names_facade(text) {
-                    return if text.contains(&block) {
+                let (text, config) = toml_config(bytes).map_err(|why| refused(&why))?;
+                if facade_table(&config).is_some() {
+                    return if self.holds(&config) {
                         Ok(None)
                     } else {
                         Err(refused(&foreign()))
@@ -143,7 +146,7 @@ impl ProjectEntry {
                 };
                 let added = format!("{text}{separator}{block}");
                 // An `mcp_servers` written as an inline table cannot take another table.
-                toml_text(added.as_bytes()).map_err(|_| {
+                toml_config(added.as_bytes()).map_err(|_| {
                     refused("has an mcp_servers that Facade cannot add its server to")
                 })?;
                 Ok(Some(added))
@@ -157,9 +160,7 @@ impl ProjectEntry {
             EntryFormat::Json => {
                 plain_object(bytes).is_ok_and(|config| config["mcpServers"][SERVER] == self.server)
             }
-            EntryFormat::Toml => {
-                toml_text(bytes).is_ok_and(|text| text.contains(&self.toml_block()))
-            }
+            EntryFormat::Toml => toml_config(bytes).is_ok_and(|(_, config)| self.holds(&config)),
         }
     }
 
@@ -178,19 +179,47 @@ impl ProjectEntry {
                 Some((format!("{:#}\n", Value::Object(config)), empty))
             }
             EntryFormat::Toml => {
-                let text = toml_text(bytes).ok()?;
+                let (text, config) = toml_config(bytes).ok()?;
+                if !self.holds(&config) {
+                    return None;
+                }
                 let block = self.toml_block();
-                let at = text.rfind(&block)?;
-                let (before, after) = (&text[..at], &text[at + block.len()..]);
-                // The blank line Facade put before its block goes with it.
-                let before = before
-                    .strip_suffix('\n')
-                    .filter(|_| before.ends_with("\n\n"));
-                let rest = format!("{}{after}", before.unwrap_or(&text[..at]));
+                let rest = match text.rfind(&block) {
+                    Some(at) => {
+                        let (before, after) = (&text[..at], &text[at + block.len()..]);
+                        // The blank line Facade put before its block goes with it.
+                        let before = before
+                            .strip_suffix('\n')
+                            .filter(|_| before.ends_with("\n\n"));
+                        format!("{}{after}", before.unwrap_or(&text[..at]))
+                    }
+                    // The CLI saved the file again in a layout of its own: the table goes with
+                    // its subtables and the comments just above them, and the other settings
+                    // stay as the CLI laid them out, with `\n` line breaks.
+                    None => {
+                        let mut document: toml_edit::DocumentMut = text.parse().ok()?;
+                        document
+                            .get_mut("mcp_servers")?
+                            .as_table_like_mut()?
+                            .remove(SERVER)?;
+                        document.to_string()
+                    }
+                };
                 let empty = rest.trim().is_empty();
                 Some((rest, empty))
             }
         }
+    }
+
+    /// Whether the TOML `config` holds the entry: a `facade` table of Facade's values, however
+    /// the file lays it out.
+    fn holds(&self, config: &toml::Table) -> bool {
+        let ours = self
+            .toml_block()
+            .parse::<toml::Table>()
+            .ok()
+            .and_then(|block| facade_table(&block).cloned());
+        facade_table(config).is_some_and(|theirs| Some(theirs) == ours.as_ref())
     }
 
     /// The TOML table of the entry, as Facade appends it.
@@ -229,22 +258,18 @@ fn plain_object(bytes: &[u8]) -> Result<Map<String, Value>, String> {
     }
 }
 
-/// `bytes` as TOML text, which Facade appends to and takes its block out of as it is.
-fn toml_text(bytes: &[u8]) -> Result<&str, String> {
+/// `bytes` as TOML text, which Facade appends to and takes its entry out of, and what it holds.
+fn toml_config(bytes: &[u8]) -> Result<(&str, toml::Table), String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "is not TOML text".to_string())?;
-    text.parse::<toml::Table>()
+    let config = text
+        .parse::<toml::Table>()
         .map_err(|_| "is not TOML Facade can read".to_string())?;
-    Ok(text)
+    Ok((text, config))
 }
 
-/// Whether the TOML `text` names a `facade` server under `mcp_servers`.
-fn names_facade(text: &str) -> bool {
-    text.parse::<toml::Table>().is_ok_and(|config| {
-        config
-            .get("mcp_servers")
-            .and_then(|servers| servers.get(SERVER))
-            .is_some()
-    })
+/// The `facade` server the TOML `config` names under `mcp_servers`.
+fn facade_table(config: &toml::Table) -> Option<&toml::Value> {
+    config.get("mcp_servers")?.get(SERVER)
 }
 
 #[cfg(test)]
@@ -299,8 +324,8 @@ mod tests {
     }
 
     /// In each format, the entry goes into a file beside the person's content and comes out of it
-    /// as it went in; an identical entry is this home's; a server of the person's own, or a file
-    /// Facade could not add to, keeps it out.
+    /// as it went in; an entry of the same values is this home's; a server of the person's own, or a
+    /// file Facade could not add to, keeps it out.
     #[test]
     fn an_entry_goes_in_and_out_of_the_file_in_each_format() {
         for (format, name) in FORMATS {
@@ -395,5 +420,54 @@ mod tests {
         let (rest, empty) = entry.take_out(added.as_bytes()).unwrap();
         assert!(!empty);
         assert_eq!(rest, "model = \"m\"\n");
+    }
+
+    /// Grok Build saves its settings to `~/.grok/config.toml`, the project file of a run in the
+    /// home folder, laying the whole file out again: here as Grok Build 2.0.6 saved it, with a
+    /// setting of its own above Facade's table and the environment as a table of its own. The
+    /// table is still this home's entry, which a later run shares, and only it comes out; the rest
+    /// stays as Grok Build saved it (SEC-42).
+    #[test]
+    fn a_toml_entry_the_cli_saved_in_its_own_layout_is_still_facade_s() {
+        let script = "token=$FACADE_RUN_TOKEN\nunset FACADE_RUN_TOKEN\n\
+            if [ -n \"$token\" ]; then exec \"$1\" --run-credential \"$token\"; fi\nexec \"$1\"";
+        let relay = "/home/me/.facade/framework/bin/facade-mcp";
+        let entry = ProjectEntry::toml(
+            ".grok/config.toml",
+            json!({ "command": "/bin/sh", "args": ["-c", script, "facade-mcp", relay] }),
+        );
+        let theirs = "[cli]\nchannel = \"unified\"\n\n[cli.channels.unified]\nbinary = \"agent\"\n\n\
+            [[cli.channels.unified.sources]]\nurl = \"https://example.com/a\"\n\n\
+            [[cli.channels.unified.sources]]\nurl = \"https://example.com/b\"\n\n\
+            [ui]\npermission_mode = \"ask\"\n";
+        let facade = format!(
+            "[mcp_servers.facade]\ncommand = \"/bin/sh\"\nargs = [\n    \"-c\",\n    \"\"\"\n\
+             token=$FACADE_RUN_TOKEN\nunset FACADE_RUN_TOKEN\n\
+             if [ -n \"$token\" ]; then exec \"$1\" --run-credential \"$token\"; fi\n\
+             exec \"$1\"\"\"\",\n    \"facade-mcp\",\n    \"{relay}\",\n]\n\n\
+             [mcp_servers.facade.env]\nFACADE_RUN_TOKEN = \"${{FACADE_RUN_TOKEN}}\"\n\
+             FACADE_HOME = \"${{FACADE_HOME}}\"\n"
+        );
+        let db = "[mcp_servers.db]\ncommand = \"db-mcp\"\n";
+        let file = Path::new(".grok/config.toml");
+        for (saved, rest) in [
+            (format!("{theirs}\n{facade}"), theirs.to_string()),
+            // A server of the person's after it stays too.
+            (
+                format!("{theirs}\n{facade}\n{db}"),
+                format!("{theirs}\n{db}"),
+            ),
+        ] {
+            assert!(!saved.contains(&entry.toml_block()), "{saved}");
+            assert!(entry.is_in(saved.as_bytes()), "{saved}");
+            assert_eq!(entry.add(file, Some(saved.as_bytes())), Ok(None), "shared");
+            assert_eq!(entry.take_out(saved.as_bytes()), Some((rest, false)));
+        }
+        // A value of Facade's changed makes the table the person's.
+        let changed = format!("{theirs}\n{facade}").replace("FACADE_HOME}", "OTHER}");
+        assert!(!entry.is_in(changed.as_bytes()));
+        assert!(entry.take_out(changed.as_bytes()).is_none());
+        let why = entry.add(file, Some(changed.as_bytes())).unwrap_err();
+        assert!(why.contains("not Facade's"), "{why}");
     }
 }

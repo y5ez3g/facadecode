@@ -503,9 +503,14 @@ session. It also defines the formats of Facade Framework's hooks.
     runs in a folder share one in a project MCP file, Devin's and Grok Build's, which recovery
     counts again. `ProjectEntry` names the file and its format (`EntryFormat`: `Json` for
     `mcpServers.facade` in a plain JSON object written back whole, `Toml` for a
-    `[mcp_servers.facade]` table appended to a TOML file as a block of text and taken out as it went
-    in, so the person's TOML is never written again) and says how the entry goes into and out of
-    its bytes (`add`, `is_in`, `take_out`); the daemon keeps the file.
+    `[mcp_servers.facade]` table appended to a TOML file as a block of text) and says how the entry
+    goes into and out of its bytes (`add`, `is_in`, `take_out`); the daemon keeps the file. The TOML
+    entry is the table of Facade's values however the file lays it out, since the CLI may save the
+    file again in a layout of its own while runs use it, as Grok Build saves its settings to
+    `~/.grok/config.toml`, the project file of a run in the home folder. It comes out as it went in,
+    or, where the CLI saved the file again, as that table alone (`toml_edit`): the other settings
+    stay as the CLI laid them out, though comments just above the table go with it and line breaks
+    are written as `\n`.
   - `runs_start_guest_entry`, `guest_entry_serves_run` and `session_ends_with_process` support
     the older running-session paths.
   - For `facade hook` (the facade crate's hooks): `hook`, pure functions of a hook's input and output:

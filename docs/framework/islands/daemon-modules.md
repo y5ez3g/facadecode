@@ -263,8 +263,9 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   Framework's `facade` server to its folder's project file as it starts, after a resume has let go
   of the previous run, beside the person's content and unless the file already holds it: Devin's
   `.devin/mcp_config.local.json` as JSON, written back whole, and Grok Build's `.grok/config.toml`
-  as a TOML table appended as a block of text and taken out as it went in, so the person's TOML is
-  never written again. The file's format comes from Rules (`ProjectEntry`), and the entry tests run
+  as a TOML table appended as a block of text, known by its values however the file lays it out and
+  taken out alone, so the person's other settings stay, also where Grok Build saved its settings to
+  that file meanwhile (`~/.grok/config.toml`, the project file of a run in the home folder). The file's format comes from Rules (`ProjectEntry`), and the entry tests run
   every behavior in both formats. Runs are counted by the folder's real path,
   so two spellings of one folder share one entry. An entry that cannot be added then leaves the
   run without Facade's tools, as its launch notes say. Each insertion takes the file's bytes just
