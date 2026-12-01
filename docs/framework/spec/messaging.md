@@ -114,6 +114,9 @@ flowchart TD
     tools; Just done; Working (held one second after it stops); Starting; Idle; Error (showed nothing); Unknown.
 49. **MSG-49** A turn that ends while nobody watches shows Just done until someone attaches.
 50. **MSG-50** Waiting for you and Error are published at once; other state changes within 200 ms.
+51. **MSG-51** Grok Build takes no message while `Starting session…` shows above its box or its `/model` menu is
+    open; its trust question and tool approval cards wait for permission. Its `[Pasted: N lines]` and
+    `[Pasted: N KB]` placeholders count as the message's own paste, and Enter follows 80 ms after the paste.
 
 ### Ways to send
 
@@ -179,7 +182,7 @@ All twelve rules paste with brackets; the settle time before Enter is `enter_ms`
 | pi | `editor` | 80 ms; retry after 514 ms | empty frame | joined emoji measured as two columns, as Pi draws them; tool downloads read unknown; Pi's own question editor is an interaction | state from reports only | `framework/rules/pi.json` `"provisioning"`, `framework/crates/rules/tests/input.rs` `pi_reads_its_draft_after_joined_emoji` |
 | omp | `editor` (band, composer) | 80 ms; one Enter | empty frame | grey prediction left out of the draft and probed, also after recovery | one Enter; reports come from Facade Framework's extension | `framework/crates/rules/src/input/mod.rs` `without_prediction()`, `framework/crates/daemon/src/agent/actor.rs` `omp_probes_its_prediction_after_daemon_recovery_and_delivers` |
 | copilot | `editor` (rail) | no settle time; one Enter | empty frame | reads during work by its working footer; the run's MCP entry sets `deferTools: never` so later turns keep `send_message` | one Enter, 0 ms settle | `framework/crates/rules/src/wiring/copilot.rs` `tools()`, `framework/crates/daemon/src/agent/actor.rs` `copilot_submits_from_an_empty_editor_while_working` |
-| agent (Cursor) | `prompt_row` | 250 ms; one Enter | empty frame | model picker: an interaction while its filter holds text, a draft after Esc; the dim working placeholder is usable; an inferred input never reads empty | one Enter | `framework/rules/agent.json` `"below_prompt"`, `framework/crates/rules/tests/input.rs` `cursor_model_selection_stays_open_while_its_filter_holds_text` |
+| grok | `frame` (a side on each row, a scrollbar) | 80 ms; one Enter | empty frame | `Starting session…` above the box: not ready; the trust question and an MCP tool approval card: permission waits; "Choose a sign-in method": a sign-in wait; the `/model` menu leaves the command in the box as a draft, so messages wait; a paste of 4 lines or more shows as `[Pasted: N lines]`, one over 10,000 bytes as `[Pasted: N KB]`; a scrolled paste is read by its scrollbar (MSG-51) | one Enter | `framework/rules/grok.json` `"waiting_above"`, `framework/crates/rules/tests/input.rs` `grok_model_menu_holds_messages` |
 | kiro-cli | `prompt_row` | 120 ms; one Enter | submission hint | while busy the working hint is probed and the message goes in; Tab reveals a collapsed paste; "Initializing" waits | a collapsed paste left at the deadline blocks later messages | `framework/rules/kiro-cli.json` `"submission_hint"`, `framework/crates/rules/tests/input.rs` `kiro_can_probe_its_working_composer` |
 | qoder | `frame` | 100 ms; one Enter | submission hint after its own Enter | a late probe echo is taken back; "Resuming session..." waits | one Enter | `framework/rules/qoder.json` `"waiting_above"`, `framework/crates/rules/tests/input.rs` `qoder_draws_a_late_probe_space_where_its_input_started` |
 | devin | `frame` | 100 ms; one Enter | submission hint | fresh hints are probed after menus and after recovery | one Enter | `framework/rules/devin.json` `"submission_hint"`, `framework/crates/rules/tests/input.rs` `devin_only_accepts_the_colored_working_hint_for_submission` |
@@ -240,7 +243,7 @@ All twelve rules paste with brackets; the settle time before Enter is `enter_ms`
 
 - `send_message` returns at the inbox: a managed agent receives replies as input only after its turn ends, so a
   send that waited would hold the turn that must end (`framework/crates/base/src/texts/instructions.rs` `MANAGED`;
-  `docs/framework/FIXES-2026-11.md` row "MCP sending").
+  `docs/framework/quality/fixes-2026-11.md` row "MCP sending").
 - A draft is never typed over: it may be the person's work, and Enter would submit both
   (`framework/crates/base/src/model/message.rs` `DeliveryFailure`).
 - Only the screen proves delivery: CLIs drop, queue or swallow an Enter, so the typist waits for an empty frame or
@@ -256,7 +259,7 @@ All twelve rules paste with brackets; the settle time before Enter is `enter_ms`
 - Notices stay because they report facts about other agents that must remain readable
   (`framework/crates/daemon/src/store/messages.rs` `UNSUBMITTED_NOTICE`).
 - The redraw nudge exists because a CLI that prints only changed cells shows nothing new after recovery unless its
-  size changes (`framework/crates/daemon/src/agent/actor.rs` `begin()`; `docs/framework/FIXES-2026-11.md` row "Muse
+  size changes (`framework/crates/daemon/src/agent/actor.rs` `begin()`; `docs/framework/quality/fixes-2026-11.md` row "Muse
   Code after a daemon restart or takeover").
 - Sessions stay open 10 minutes so a reply can come back over a connection only one machine can open
   (`framework/crates/daemon/src/network/activity.rs` `IDLE_DELAY`).
@@ -332,6 +335,7 @@ All twelve rules paste with brackets; the settle time before Enter is `enter_ms`
 | MSG-48 | THE daemon MUST decide the state in this order: Ended; blocked or error evidence; a question or menu; unavailable tools; Just done; Working, held 1 s; Starting; Idle; Error (`not_ready`); Unknown. | `framework/crates/daemon/src/agent/state.rs` `StateTracker::read()` | `framework/crates/daemon/src/agent/state.rs` `each_state_comes_before_the_ones_after_it` | implemented |
 | MSG-49 | WHEN a turn ends while no viewer is attached and the run was asked something, THE daemon MUST show Just done until a viewer attaches. | `framework/crates/daemon/src/agent/state.rs` `TurnProgress::advance()`, `framework/crates/daemon/src/agent/actor.rs` `add_viewer()` | `framework/tests/tests/states.rs` `a_turn_is_working_then_just_done_until_a_terminal_shows_the_agent` | implemented |
 | MSG-50 | WHEN the state becomes Waiting for you or Error, THE daemon MUST publish it at once, and SHOULD coalesce other changes for 200 ms. | `framework/crates/daemon/src/agent/actor.rs` `publish_state()` | `framework/tests/tests/states.rs` `a_wait_for_the_person_is_published_at_once` | implemented |
+| MSG-51 | WHILE Grok Build shows `Starting session…` above its box (not ready) or its `/model` menu (a draft), or its trust question or a tool approval card (permission waits), THE typist MUST NOT paste; THE typist MUST take `[Pasted: N lines]` (N lines without a final line break, for 4 lines or more) and `[Pasted: N KB]` (N whole thousands of UTF-8 bytes, over 10,000 bytes) as the message's own paste, press one Enter 80 ms after the paste, and confirm by a complete frame with the box empty. | `framework/rules/grok.json` `waiting_above`, `placeholders`, `enter_ms`; `framework/crates/rules/src/input/paste.rs` `shows_paste_placeholder`, `settle_time` | `framework/crates/rules/tests/input.rs` `grok_takes_no_message_while_it_starts_its_session`, `grok_model_menu_holds_messages`, `grok_trust_and_tool_approval_wait_for_permission`, `grok_paste_placeholders_count_lines_and_kilobytes`; `framework/crates/daemon/src/agent/actor.rs` `grok_delivery_confirms_the_empty_box_after_a_complete_frame`; `framework/tests/tests/providers.rs` `messages_of_every_size_reach_grok` | implemented |
 
 ### Invariants
 
@@ -364,18 +368,18 @@ All twelve rules paste with brackets; the settle time before Enter is `enter_ms`
 - Across machines: `framework/crates/daemon/src/network_operations.rs`, `framework/crates/daemon/src/machine_service.rs`,
   `framework/crates/daemon/src/network/activity.rs`, `framework/crates/daemon/src/result_waits.rs`.
 - Tests, from `framework/`: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `scripts/test-all.sh` (`docs/framework/TESTING.md`). Focused suites: `framework/crates/rules/tests/input.rs` (screen
+  `scripts/test-all.sh` (`docs/framework/quality/testing.md`). Focused suites: `framework/crates/rules/tests/input.rs` (screen
   recordings, `replay_screen_log`), `framework/tests/tests/messages.rs`, `framework/tests/tests/notices.rs`,
   `framework/tests/tests/guests.rs`, `framework/tests/tests/reliability.rs`, `framework/tests/tests/prompts.rs`,
   `framework/tests/tests/states.rs`, `framework/tests/tests/upgrade.rs`, `framework/tests/tests/machines.rs`. A
   per-CLI rule change comes with a recorded screen log replayed in `framework/crates/rules/tests/input.rs`.
-- Documents: `docs/framework/FEATURES.md` (Messages and tools), `docs/framework/islands/daemon.md`,
-  `docs/framework/islands/rules.md`, `framework/protocol/DAEMON.md` (`agent.send`), `docs/framework/GLOSSARY.md`,
-  `docs/framework/FIXES-2026-11.md`, and this file.
+- Documents: `docs/framework/spec/interfaces/shell.md` and `docs/framework/spec/interfaces/mcp.md` (messages and tools), `docs/framework/islands/daemon.md`,
+  `docs/framework/islands/rules.md`, `docs/framework/spec/interfaces/daemon-api.md` (`agent.send`), `docs/framework/glossary.md`,
+  `docs/framework/quality/fixes-2026-11.md`, and this file.
 
 ### Pitfalls
 
-Rows of `docs/framework/FIXES-2026-11.md`, with their commits:
+Rows of `docs/framework/quality/fixes-2026-11.md`, with their commits:
 
 - "Muse Code after a daemon restart or takeover" (`be1f47d1c`): the 200 ms nudge ended before Muse redrew, so idle
   Muse agents took no messages; the composer nudge now waits for output.
@@ -386,8 +390,9 @@ Rows of `docs/framework/FIXES-2026-11.md`, with their commits:
   hints without color, and after turn output moved the input.
 - "Qoder" (`4217c8608`, `157ab7dbb`, `dc54fbee9`, `144988b21`): after a slow start every message failed as not empty,
   and a taken message could read unconfirmed.
-- "Cursor, Pi, Devin, Copilot, Oh My Pi, OpenCode and Qoder" (`d8f0f2a3a`, `d520b5c35`, `8a21d5ba3`, `a5ab289a1`): an
-  open model menu read as idle or unknown, so a message went into the menu.
+- Model menus of Pi, Devin, Copilot, Oh My Pi, OpenCode and Qoder (`d8f0f2a3a`, `d520b5c35`, `8a21d5ba3`,
+  `a5ab289a1`): an open model menu read as idle or unknown, so a message went into the menu. Grok Build's `/model`
+  menu reads as a draft from the start (`framework/crates/rules/tests/input.rs` `grok_model_menu_holds_messages`).
 - "Claude Code" not logged in (`0954dc47e`, `b213f160b`): the agent showed Idle and got a typed message.
 - "Claude Code first run" (`eac4a3b4d`): menus without a wait kind gave the starter no notice.
 - "MCP sending" (`e4b8c65d0`, `98c36bc4c`): a managed sender could wait for a reply already routed to its terminal.
@@ -436,8 +441,8 @@ Rows of `docs/framework/FIXES-2026-11.md`, with their commits:
 | 31 | `ManagedAgentState` says Starting means nothing shown yet; the code also stays Starting while tools connect (`framework/crates/base/src/model/agent.rs` `ManagedAgentState`). | The doc is narrower than the behavior. | Fix the doc. |
 | 32 | `docs/framework/islands/rules.md` lists a "submission key policy" for `paste`; `PasteRule` has no such field (`framework/crates/rules/src/lib.rs` `PasteRule`). | Stale doc. | Fix the doc. |
 | 33 | `docs/framework/islands/rules.md` says a probe is never judged from time; the daemon needs two readings 100 ms apart and gives up after 2 s (`framework/crates/daemon/src/agent/typist/probe.rs` `PROBE_READ`, `PROBE_STILL`). | Misleading wording. | Fix the doc. |
-| 34 | `docs/framework/GLOSSARY.md` says results cover "an agent waiting"; only a failed first prompt writes one (`framework/crates/daemon/src/messages/settle.rs` `result_message()`). | Stale glossary. | Fix the glossary. |
+| 34 | `docs/framework/glossary.md` says results cover "an agent waiting"; only a failed first prompt writes one (`framework/crates/daemon/src/messages/settle.rs` `result_message()`). | Stale glossary. | Fix the glossary. |
 | 35 | `typed_text()` renders `🔔 first line · #id`, unlike the daemon's header, and only tests call it (`framework/crates/base/src/model/message.rs` `typed_text()`). | Dead or misleading code. | Remove it or match the header. |
 | 36 | `SCREEN_STATUS_DELAY` says output "settles"; the screen is read 200 ms after the first unread output (`framework/crates/daemon/src/agent/actor.rs` `SCREEN_STATUS_DELAY`). | Misleading comment. | Fix the comment; wait for quiet output. |
-| 37 | FEATURES.md and the tool text say 30 seconds; the deadline is 29.5 s from the save (`framework/crates/daemon/src/lib.rs` `DELIVERY_TIME`). | Small mismatch. | Keep; say 29.5 s. |
+| 37 | The MCP interface (`docs/framework/spec/interfaces/mcp.md` MCP-11) and the tool text say 30 seconds; the deadline is 29.5 s from the save (`framework/crates/daemon/src/lib.rs` `DELIVERY_TIME`). | Small mismatch. | Keep; say 29.5 s. |
 | 38 | Partly covered rules: MSG-8 (no test of the Shell path), MSG-12 (only a command-line original is tested), MSG-47 (only the constant is tested). | Regressions could pass the suite. | Add tests. |
