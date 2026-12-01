@@ -712,9 +712,12 @@ fn a_started_agent_s_commands_act_for_it_not_for_the_guest_that_started_it() {
     let home = TestHome::new("guestinherit");
     let host = home.start_named_fake("host", &[]);
     let facade = sh_path(&test_binaries().facade);
+    // The whole names of the session variables the Guest's relay is given below, so that
+    // another variable that only contains the text, such as FACADE_TEST_SESSION_IDLE_MS, is not
+    // counted.
     let script = format!(
-        "env | grep -c _SESSION_ID; echo STARTED; read go; {facade} send {} from-the-helper; \
-         sleep 60",
+        "env | grep -cE '^(OPENCODE_SESSION_ID|CLAUDE_CODE_SESSION_ID)='; echo STARTED; read go; \
+         {facade} send {} from-the-helper; sleep 60",
         host.address
     );
     // The helper is a custom program whose entry gives it the script.
