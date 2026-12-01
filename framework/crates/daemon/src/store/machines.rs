@@ -288,6 +288,7 @@ mod tests {
                 ssh_args TEXT
              );
              INSERT INTO saved_connections VALUES ('peer', 'lab', NULL, '[\"lab\"]');
+             CREATE TABLE agents (agent_id TEXT PRIMARY KEY);
              PRAGMA user_version = 7;",
         )
         .unwrap();

@@ -267,9 +267,10 @@ The daemon's layer calls its islands in a fixed order so state can be recovered 
     the messages returned with their content. A command-line result wait belongs to the originating connection. The
     assigning machine checks the replying actor against the saved recipient before handing the first linked reply to
     that wait.
-11. **ARCH-11** **Session.** The daemon commits a session report before it sends the session to the agent's actor. A
-    Shell list or resume query reads the current native name or preview for that session on the machine that holds
-    it.
+11. **ARCH-11** **Session.** The daemon commits a session report before it sends the session to the agent's actor. The
+    machine that holds the agent reads the session's native name or preview when the session is captured, at each
+    turn end and when the agent ends, and keeps it in the agent's record; list, inspect, subscription and resume
+    queries give the recorded name (DAPI-17).
 12. **ARCH-12** **Screen.** The actor records output and resize in its screen log before it applies them to the
     terminal engine.
 13. **ARCH-13** **Removal.** The daemon confirms the running CLI exited before it deletes the record and inbox in one

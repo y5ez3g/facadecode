@@ -81,8 +81,9 @@ resumable sessions and lists independent CLI sessions from the current folder. A
 sessions, and one that does not is named. A named `resume --machine` lists managed agents on that
 machine and provides references that include its selector. `list --local` and `resume --local` stay on this
 machine and open zero SSH connections even if they start the local daemon.
-Both tables show the latest native session name or the existing session preview in `SESSION`. A missing session name
-or preview displays as `-`. `facade status <AGENT>` shows the session name or preview from the same daemon lookup in
+Both tables show the native session name or preview in `SESSION`: an agent's from its record, which follows the CLI's at
+the session's capture, each turn end and the agent's end (DAPI-17), and a saved session's from the CLI's files. A missing session name
+or preview displays as `-`. `facade status <AGENT>` shows the session name or preview from the same agent record in
 `Session` and the full native session ID in `Session ID`. Each field shows `-` when its value is absent. A saved session's `REFERENCE`
 shows the daemon's selector for resuming it from the current folder, or the full session ID if the reply has no selector.
 

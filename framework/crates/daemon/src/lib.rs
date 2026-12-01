@@ -721,6 +721,7 @@ async fn start_and_serve(
         tokio::spawn(delivery::deliver_results(daemon.clone(), results));
     }
     tokio::spawn(follow_runs(daemon.clone(), run_events_rx));
+    tokio::spawn(follow_turn_ends(daemon.clone(), daemon.changes.subscribe()));
     tokio::spawn(sweep_every_hour(daemon.clone()));
     // Clients are accepted only after recovery, so that they see every readable agent.
     let listener = server::bind()?;
@@ -801,8 +802,52 @@ async fn follow_runs(daemon: Arc<Daemon>, mut events: mpsc::UnboundedReceiver<Ru
                 tokio::spawn(async move {
                     let saved = daemon.record_session(&id, run, session).await;
                     let _ = committed.send(saved);
+                    if saved {
+                        daemon.learn_session_name(&id, true).await;
+                    }
                 });
             }
+            RunEvent::SessionConfirmed { id, run } => {
+                if daemon
+                    .get_agent(&id)
+                    .is_some_and(|agent| agent.run() == run)
+                {
+                    let daemon = daemon.clone();
+                    tokio::spawn(async move { daemon.learn_session_name(&id, false).await });
+                }
+            }
+        }
+    }
+}
+
+/// Reads a managed agent's native session name into its record at each turn end: once it was
+/// working, when it is just done or idle (DAPI-17). A missed change waits for the next turn end.
+async fn follow_turn_ends(daemon: Arc<Daemon>, mut changes: broadcast::Receiver<AgentsUpdate>) {
+    use facade_base::model::agent::ManagedAgentState;
+
+    let mut working = HashSet::new();
+    loop {
+        match changes.recv().await {
+            Ok(AgentsUpdate::Updated { agent }) if !agent.guest => {
+                if agent.state == ManagedAgentState::Working {
+                    working.insert(agent.agent_id);
+                } else if working.remove(&agent.agent_id)
+                    && matches!(
+                        agent.state,
+                        ManagedAgentState::Idle | ManagedAgentState::JustDone
+                    )
+                {
+                    let daemon = daemon.clone();
+                    tokio::spawn(async move {
+                        daemon.learn_session_name(&agent.agent_id, false).await;
+                    });
+                }
+            }
+            Ok(AgentsUpdate::Removed { agent_id, .. }) => {
+                working.remove(&agent_id);
+            }
+            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(broadcast::error::RecvError::Closed) => return,
         }
     }
 }

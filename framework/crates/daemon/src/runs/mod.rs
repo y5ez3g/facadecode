@@ -86,6 +86,9 @@ pub(crate) enum RunEvent {
         session: Option<String>,
         committed: oneshot::Sender<bool>,
     },
+    /// Run `run` of agent `id` first reported the session its record already holds, as a resume
+    /// does: Facade reads the session's native name then (DAPI-17).
+    SessionConfirmed { id: String, run: u64 },
 }
 
 /// What a run needs to be prepared: the CLI's rule and settings, where it starts, and who starts

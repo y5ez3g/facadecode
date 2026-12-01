@@ -1079,6 +1079,10 @@ impl Daemon {
             daemon.lifecycle.clear_exit_delay();
             let mut settled = agent.settled();
             let _ = settled.wait_for(|settled| *settled).await;
+            // DAPI-17: the agent's end is the last moment its session name is read.
+            let reader = daemon.clone();
+            let ended = id.clone();
+            tokio::spawn(async move { reader.learn_session_name(&ended, false).await });
             daemon.release_ended_run(&id).await;
             drop(saving);
         });

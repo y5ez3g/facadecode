@@ -119,7 +119,7 @@ alone because `original` may hold the person's keys.
 | Tables | Key | Keeps |
 | --- | --- | --- |
 | `machine`, `numbers`, `message_numbers` | singletons | This machine's UUID and name; the next agent and message numbers |
-| `agents`, `agent_removals` | `agent_id` | Managed runs: launch facts and options (`launch_options`, `launch_command`), session, creation tree, YOLO, exit, start receipt, run authentication (`run_auth_version`, birth, credential digest), `creator_stop`; removals marked expired or removed |
+| `agents`, `agent_removals` | `agent_id` | Managed runs: launch facts and options (`launch_options`, `launch_command`), session and its nullable native `session_name` (DAPI-17), creation tree, YOLO, exit, start receipt, run authentication (`run_auth_version`, birth, credential digest), `creator_stop`; removals marked expired or removed |
 | `guests` | `agent_id` | Guests: session, last heard, YOLO read when it joined |
 | `messages`, `send_routes` | number; `(sender, request_id, target)` | Inbox, delivery, paste and result facts, reply markers; repeat-send routes for the request hour |
 | `saved_connections`, `known_machines`, `remembered_routes` | `machine_id` | SSH destination, remote home, normalized arguments and nullable `remote_reader` (`unix_command`, `unix_shell` or `windows_shell`); last name and contact; remembered hops. A null reader uses discovery on the next dial (NET-54). |
@@ -147,17 +147,24 @@ alone because `original` may hold the person's keys.
 | below 5 | `messages.command_line_reply`, default false |
 | below 6 | `messages.notify_failure`, default false |
 | below 7 | `agents.creator_stop`, `messages.paste_header`, `messages.paste_draft` |
-| below 8 | `saved_connections.remote_reader`, nullable (NET-54) |
+| below 8 | 8 adds `saved_connections.remote_reader` and `agents.session_name`, both nullable (NET-54, DAPI-17) |
 
 The steps run in this order in one transaction (`migrate`), which then writes `user_version` 8.
+A new store creates the first tables and then runs the same steps, so a new store and a migrated
+one have the same tables. A store at version 7 keeps its rows, and `agents.session_name` starts
+null until the daemon reads the name again.
 Facade Framework 0.0.1 and 0.0.2 skip that transaction for a store at or above their own
-`user_version`. Their saved-route queries name the columns they use, so a stopped schema 8 store
-can be reopened by either release. (NET-54, STORE-4, STORE-15)
+`user_version`. Their saved-route queries, and their `INSERT` and `UPDATE` statements on `agents`,
+name the columns they use, and they read agent rows by column name, so a stopped schema 8 store
+can be reopened by either release. A name such a release leaves is read again at the agent's next
+capture, turn end or end. (NET-54, DAPI-17, STORE-4, STORE-5, STORE-15)
 
 ### Scenarios
 
 - You upgrade from a build whose store is version 4. One transaction migrates it to 8 and preserves your saved
   machines, sessions and message receipts.
+- You upgrade from Facade Framework 0.0.2 (version 7). Your ended agents keep their records; their session names
+  stay empty until each is read again, at its resume's capture, a turn end or its end.
 - You stop an agent and come back after 31 days. Its record, screen and inbox are gone; its reference reads as
   expired.
 - Facade Framework crashes while writing a screen. On restart the agent's screen comes back from the last good
@@ -187,7 +194,7 @@ can be reopened by either release. (NET-54, STORE-4, STORE-15)
 | STORE-1 | THE daemon and keeper MUST keep a home's state under that home: `facade.json` and `framework/`. | `framework/crates/base/src/paths.rs` `framework_dir`; `framework/crates/base/src/settings.rs` `settings_file` | `framework/tests/tests/configuration.rs` `facade_home_selects_only_its_own_settings_and_agents` | implemented |
 | STORE-2 | WHILE the daemon holds the service lock, IT MUST be the only writer of `facade.db`, through one WAL connection with full synchronization. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | `framework/tests/tests/keeper.rs` `a_second_daemon_loses_the_home_lock_and_changes_nothing` | implemented |
 | STORE-3 | THE store MUST record its format in `user_version`, independent of the API versions. | `framework/crates/daemon/src/store/mod.rs` `SCHEMA_VERSION` | `framework/crates/daemon/src/store/mod.rs` `records_numbers_and_exits_survive_a_reopen_and_a_number_is_never_handed_out_twice` | implemented |
-| STORE-4 | WHEN the store is older than `SCHEMA_VERSION`, THE daemon MUST migrate it and write `user_version` in one transaction; IF the migration fails, THEN THE daemon MUST roll back and not open. | `framework/crates/daemon/src/store/mod.rs` `Store::open`, `migrate` | `framework/tests/tests/upgrade.rs` `a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened`; `framework/tests/tests/resume.rs` `a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume` | implemented |
+| STORE-4 | WHEN the store is older than `SCHEMA_VERSION`, THE daemon MUST migrate it and write `user_version` in one transaction; IF the migration fails, THEN THE daemon MUST roll back and not open. | `framework/crates/daemon/src/store/mod.rs` `Store::open`, `migrate` | `framework/tests/tests/upgrade.rs` `a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened`; `framework/tests/tests/resume.rs` `a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume`; `framework/crates/daemon/src/store/mod.rs` `a_version_seven_store_gains_an_empty_session_name_and_matches_a_new_store` | implemented |
 | STORE-5 | IF a row cannot be read, THEN THE daemon MUST leave it as it is and keep its agent ID reserved. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | `framework/crates/daemon/src/store/mod.rs` `a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent`, `a_database_that_cannot_be_read_is_an_error_not_an_empty_store` | implemented |
 | STORE-6 | IF a nonempty store lacks `saved_connections`, THEN THE daemon MUST refuse it before WAL setup and leave its files unchanged. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | `framework/crates/daemon/src/store/mod.rs` `an_old_development_store_is_rejected_without_updating_it` | implemented |
 | STORE-7 | THE store MUST NOT hand out an agent or message number twice, and a new store MUST start above the numbers the keeper holds. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | `framework/crates/daemon/src/store/mod.rs` `a_new_store_numbers_agents_above_the_keeper_s_and_records_none_of_them`, `message_numbers_and_new_names_survive_a_reopen` | implemented |

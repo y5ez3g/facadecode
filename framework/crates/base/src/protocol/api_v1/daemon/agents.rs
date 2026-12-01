@@ -729,6 +729,9 @@ pub struct AgentInfo {
     pub tools_state: ToolsState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools_reason: Option<ToolsReason>,
+    /// The native session name its record holds (DAPI-17). Absent before Facade read one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_name: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -885,6 +888,96 @@ pub enum AgentsChange {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// `AgentInfo` exactly as Facade Framework 0.0.2 (tag `framework/0.0.2`) declares it.
+    #[derive(Debug, Deserialize)]
+    #[allow(dead_code)]
+    struct ReleasedAgentInfo {
+        reference: AgentRef,
+        address: String,
+        #[serde(rename = "type")]
+        kind: AgentKind,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unreachable: bool,
+        name: String,
+        cli: String,
+        args: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        cwd: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pid: Option<u32>,
+        process: ProcessState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        size: Option<Size>,
+        created_at: String,
+        started_at: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        creator_kind: Option<CreatorKind>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        creator: Option<AgentRef>,
+        root: AgentRef,
+        yolo: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        exit: Option<ProcessExit>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        state: AgentState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        state_detail: Option<StateDetail>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        said: Option<Said>,
+        tools_state: ToolsState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tools_reason: Option<ToolsReason>,
+    }
+
+    /// DAPI-17, DAPI-19: `session_name` is a new optional field of `AgentInfo`. A 0.0.2 decoder
+    /// reads a row or a change that carries it and ignores it; a row without a name omits it.
+    #[test]
+    fn a_released_decoder_reads_an_agent_carrying_its_session_name() {
+        let agent = json!({
+            "reference": { "machine_id": "fixture", "agent_id": "a1" },
+            "address": "a1@fixture", "type": "managed", "name": "Pixel", "cli": "claude",
+            "args": [], "cwd": "/work", "process": "ended",
+            "created_at": "2026-12-01T00:00:00.000Z", "started_at": "2026-12-01T00:00:00.000Z",
+            "root": { "machine_id": "fixture", "agent_id": "a1" }, "yolo": false,
+            "session": "86da4482-2bae-4a45-b193-a5664c19826a", "state": "ended",
+            "tools_state": "not_injected", "session_name": "Fix the login page",
+        });
+        let current: AgentInfo = serde_json::from_value(agent.clone()).unwrap();
+        assert_eq!(current.session_name.as_deref(), Some("Fix the login page"));
+        assert_eq!(serde_json::to_value(&current).unwrap(), agent);
+        let released: ReleasedAgentInfo = serde_json::from_value(agent.clone()).unwrap();
+        assert_eq!(released.name, "Pixel");
+        let change = json!({ "kind": "updated", "agent": agent });
+        #[derive(Deserialize)]
+        #[serde(tag = "kind", rename_all = "snake_case")]
+        enum ReleasedChange {
+            Updated { agent: Box<ReleasedAgentInfo> },
+        }
+        let ReleasedChange::Updated { agent } = serde_json::from_value(change).unwrap();
+        assert_eq!(
+            agent.session.as_deref(),
+            Some("86da4482-2bae-4a45-b193-a5664c19826a")
+        );
+        let unnamed = AgentInfo {
+            session_name: None,
+            ..current
+        };
+        assert!(
+            serde_json::to_value(&unnamed)
+                .unwrap()
+                .get("session_name")
+                .is_none()
+        );
+    }
 
     #[test]
     fn a_change_of_a_kind_this_build_does_not_know_is_skipped_and_the_next_one_still_reads() {
