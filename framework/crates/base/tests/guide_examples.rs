@@ -1,13 +1,15 @@
-//! Validates each reference example against its endpoint schema, tracking the request or watch
-//! that selects the concrete result or change type. No services or operating-system handles are opened.
+//! Validates each example in the daemon and keeper interface documents against its endpoint schema,
+//! tracking the request or watch that selects the concrete result or change type. An example is a
+//! fenced block whose info string is `jsonl` and its lane. No services or operating-system handles
+//! are opened.
 
 use std::collections::{HashMap, HashSet};
 
 use facade_base::api_v1::{self, Notification, Response, daemon, keeper};
 use serde_json::{Value, json};
 
-const DAEMON_GUIDE: &str = include_str!("../../../protocol/DAEMON.md");
-const KEEPER_GUIDE: &str = include_str!("../../../protocol/KEEPER.md");
+const DAEMON_GUIDE: &str = include_str!("../../../../docs/framework/spec/interfaces/daemon-api.md");
+const KEEPER_GUIDE: &str = include_str!("../../../../docs/framework/spec/interfaces/keeper-api.md");
 
 struct Schema(Value);
 
@@ -240,6 +242,7 @@ impl Exchange {
                     Lane::Keeper | Lane::WindowsKeeper => "KeeperRequest",
                 };
                 schema.named(definition, line)?;
+                check_upgrade_versions(line)?;
                 if self.requests.insert(id, line.clone()).is_some() {
                     return Err(format!("request ID {id} is already in flight"));
                 }
@@ -428,6 +431,20 @@ impl Exchange {
             .check(result, value)
             .map_err(|error| format!("result for {op}: {error}"))
     }
+}
+
+/// An example upgrade declares the API versions this build supports, as a real one does.
+fn check_upgrade_versions(line: &Value) -> Result<(), String> {
+    if line["params"]["op"] != "daemon.upgrade" {
+        return Ok(());
+    }
+    let args = &line["params"]["args"];
+    if args["daemon_api_versions"] != json!(daemon::SUPPORTED_API_VERSIONS)
+        || args["keeper_api_versions"] != json!(keeper::SUPPORTED_API_VERSIONS)
+    {
+        return Err("an upgrade example must declare this build's API versions".into());
+    }
+    Ok(())
 }
 
 fn check_wire_codec(line: &Value) -> Result<(), String> {
