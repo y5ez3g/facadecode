@@ -202,9 +202,7 @@ impl Preparation {
             &mut contents,
         ));
         if let facade_rules::Tools::NotGiven(why) = &tools {
-            let why = why
-                .replace(credential.as_str(), "<redacted>")
-                .replace(['\r', '\n'], " ");
+            let why = redacted(why, credential);
             notes.push(format!(
                 "Could not give this run Facade's tools because {why}."
             ));
@@ -268,7 +266,11 @@ impl Preparation {
                 facade_base::log::write(
                     "daemon",
                     "warn",
-                    &format!("#{}'s CLI was not given Facade's tools: {why}", request.id),
+                    &format!(
+                        "#{}'s CLI was not given Facade's tools: {}",
+                        request.id,
+                        redacted(&why, credential)
+                    ),
                 );
                 ToolsGiven::NotGiven
             }
@@ -480,6 +482,13 @@ fn shown_command(
     Some(shown)
 }
 
+/// `why`, a reason the run was not given its tools, on one line and without the run's credential,
+/// for its launch notes and the daemon log.
+fn redacted(why: &str, credential: &str) -> String {
+    why.replace(credential, "<redacted>")
+        .replace(['\r', '\n'], " ")
+}
+
 fn new_credential() -> String {
     use facade_base::random_u64;
 
@@ -566,4 +575,23 @@ async fn started_directly(
         launch.args.splice(..0, words);
     }
     launch
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A reason the run has no tools goes into its launch notes and the daemon log on one line,
+    /// without the run's credential.
+    #[test]
+    fn a_reason_without_tools_never_shows_the_run_s_credential() {
+        let credential = new_credential();
+        let why = format!("the relay refused --run-credential {credential}\nin the project file");
+        let shown = redacted(&why, &credential);
+        assert!(!shown.contains(&credential), "{shown}");
+        assert_eq!(
+            shown,
+            "the relay refused --run-credential <redacted> in the project file"
+        );
+    }
 }
