@@ -2530,6 +2530,159 @@ fn oh_my_pi_reads_the_native_band_and_guards_the_full_viewport() {
     assert!(before_end.paste_tail.is_none());
 }
 
+/// Oh My Pi 19.1.1's other composer layouts, from the rows the QA composer case set (d36df12e2)
+/// recorded at 80 columns: each with its empty input, where the thinking hint ends 1 (Box, Field),
+/// 2 (Rail) or 0 columns before the input's end, and with a draft. The styles and the cursor are
+/// synthetic: a colored `π`, a colored key and a dim label, the cursor where the input starts or
+/// after the draft. Two-row Box and Field drafts follow the reader's layouts. The Box rows start
+/// with the rule's prompt, so a change of that prompt alone fails here.
+#[test]
+fn oh_my_pi_reads_its_composer_layouts() {
+    let rule = &find("omp").unwrap().unwrap().input;
+    let rule_row = "─".repeat(80);
+    let top = format!("╭── π > Local QA Model {}╮", "─".repeat(56));
+    let footer = "\x1b[38;5;75mπ\x1b[39m · Local QA Model · ◫ 26.2%/33K ⟲";
+    let hint = "\x1b[38;5;75m⇧⇥\x1b[39m \x1b[2mto change thinking effort\x1b[22m";
+    let read = |rows: &[&str], cursor: (usize, usize)| {
+        let mut screen = Screen::new(80, 24, 0);
+        let first = 25 - rows.len();
+        for (index, row) in rows.iter().enumerate() {
+            screen.feed(format!("\x1b[{};1H{row}", first + index).as_bytes());
+        }
+        screen.feed(format!("\x1b[{};{}H", cursor.1, cursor.0).as_bytes());
+        read_box(rule, &screen.view())
+    };
+    // Each layout's rows over the screen's end, with the input's first cell's column and row
+    // counted from 1, for its empty input and its draft.
+    let field_row = |text: &str| format!("▐ {text:<77}▌");
+    let layouts = [
+        (
+            "Box",
+            vec![top.clone(), format!("╰─\x1b[24;50H{hint}\x1b[24;79H─╯")],
+            vec![top.clone(), format!("╰─ {:<75}─╯", "QA_HELD_BOX")],
+            (4, 24),
+            "QA_HELD_BOX",
+        ),
+        (
+            "Field",
+            vec![
+                format!("▐\x1b[22;51H{hint}\x1b[22;80H▌"),
+                String::new(),
+                format!(" {footer}"),
+            ],
+            vec![
+                field_row("QA_HELD_FIELD"),
+                String::new(),
+                format!(" {footer}"),
+            ],
+            (3, 22),
+            "QA_HELD_FIELD",
+        ),
+        (
+            "Rail",
+            vec![
+                format!("▎\x1b[22;51H{hint}"),
+                String::new(),
+                format!(" {footer}"),
+            ],
+            vec!["▎ QA_HELD_RAIL".into(), String::new(), format!(" {footer}")],
+            (3, 22),
+            "QA_HELD_RAIL",
+        ),
+        (
+            "Rule",
+            vec![
+                rule_row.clone(),
+                format!("❯\x1b[22;53H{hint}"),
+                String::new(),
+                format!(" {footer}"),
+            ],
+            vec![
+                rule_row.clone(),
+                "❯ QA_HELD_RULE".into(),
+                String::new(),
+                format!(" {footer}"),
+            ],
+            (3, 22),
+            "QA_HELD_RULE",
+        ),
+        (
+            "Claude",
+            vec![
+                rule_row.clone(),
+                format!("❯\x1b[22;53H{hint}"),
+                rule_row.clone(),
+                format!(" {footer}"),
+            ],
+            vec![
+                rule_row.clone(),
+                "❯ QA_HELD_CLAUDE".into(),
+                rule_row.clone(),
+                format!(" {footer}"),
+            ],
+            (3, 22),
+            "QA_HELD_CLAUDE",
+        ),
+        (
+            "Borderless",
+            vec![format!("❯\x1b[23;53H{hint}"), format!(" {footer}")],
+            vec!["❯ QA_HELD_BORDERLESS".into(), format!(" {footer}")],
+            (3, 23),
+            "QA_HELD_BORDERLESS",
+        ),
+    ];
+    for (layout, empty, drafted, (column, row), text) in &layouts {
+        let empty: Vec<&str> = empty.iter().map(String::as_str).collect();
+        let reading = read(&empty, (*column, *row));
+        assert_eq!(
+            reading.info.state,
+            InputState::Usable,
+            "{layout}: {}",
+            reading.info.evidence
+        );
+        let drafted: Vec<&str> = drafted.iter().map(String::as_str).collect();
+        let reading = read(&drafted, (column + text.len(), *row));
+        assert_eq!(
+            reading.info.state,
+            InputState::Draft,
+            "{layout}: {}",
+            reading.info.evidence
+        );
+        assert_eq!(reading.draft.as_deref(), Some(*text), "{layout}");
+    }
+
+    let two_rows = [
+        (
+            vec![
+                top.clone(),
+                format!("│  {:<76}│", "first"),
+                format!("╰─ {:<75}─╯", "last"),
+            ],
+            (8, 24),
+        ),
+        (
+            vec![
+                field_row("first"),
+                field_row("last"),
+                String::new(),
+                format!(" {footer}"),
+            ],
+            (7, 22),
+        ),
+    ];
+    for (rows, cursor) in &two_rows {
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let reading = read(&rows, *cursor);
+        assert_eq!(
+            reading.info.state,
+            InputState::Draft,
+            "{}",
+            reading.info.evidence
+        );
+        assert_eq!(reading.draft.as_deref(), Some("first\nlast"));
+    }
+}
+
 #[test]
 fn menus_match_logical_lines_after_terminal_wrapping() {
     let claude = find("claude").unwrap().unwrap();
