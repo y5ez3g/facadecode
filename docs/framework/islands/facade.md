@@ -274,8 +274,9 @@ A valid hello and its reply cross the relay byte for byte, and the session conti
 A passive `machine serve --no-start` returns 3 when Facade Framework is sleeping. The relay carries the
 authenticated peer's idle notification for Facade Framework to handle.
 
-SSH probes the program in the selected remote home. A missing or lower-ranked installation uses the pinned
-installer when that operation permits it. A higher-ranked installation asks the person to upgrade the local
+SSH probes the program in the selected remote home. For `add`, a missing or lower-ranked installation uses
+the pinned installer. `connect` serves the build installed there and installs nothing; a home without one
+fails with the `machine add` command that installs it. A higher-ranked installation asks the person to upgrade the local
 home. The machine hello still verifies the daemon API and identity. The platform commands live in Base and
 the installer contract is shared with the background connection path. A hidden SSH
 administration entry handles enrollment and reciprocal removal over an already authenticated login. Add and

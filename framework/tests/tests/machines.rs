@@ -1327,6 +1327,77 @@ fn a_start_through_another_machine_installs_nothing_behind_it() {
     assert!(provider.hello_result().is_none());
 }
 
+/// `machine connect` only wakes the other machine with the Facade Framework it has: an older build
+/// connects as it is, and a home without Facade Framework is refused with what installs it, and
+/// nothing is installed. `machine add` still installs over its direct route.
+#[cfg(unix)]
+#[test]
+fn a_foreground_connection_installs_nothing() {
+    let local = TestHome::new("connect-install-local");
+    let older = TestHome::new("connect-install-older");
+    let missing = TestHome::new("connect-install-missing");
+    install_machine_ssh(
+        &[
+            ("laptop", &local),
+            ("devbox", &older),
+            ("staging", &missing),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    let older_id = name_machine(&older, "devbox");
+    name_machine(&missing, "staging");
+    for home in [&older, &missing] {
+        home.kill_home_processes();
+    }
+    // The older machine reports an earlier build and then serves with the tested one.
+    let older_build = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+    let older_program = older.path.join("framework/bin/facade");
+    let older_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' 'facade {older_build}'; exit 0; fi\nexec '{}' \"$@\"\n",
+        test_binaries().facade.display()
+    );
+    std::fs::remove_file(&older_program).unwrap();
+    install_script(older_program.parent().unwrap(), "facade", &older_script);
+    let missing_program = missing.path.join("framework/bin/facade");
+    std::fs::remove_file(&missing_program).unwrap();
+    std::fs::remove_file(missing.user_home().join(".local/bin/facade")).unwrap();
+
+    let link = MachineLink::open(&local, "devbox", &older);
+    wait_for_route(&local, &older_id, &[&older_id]);
+    assert_eq!(
+        std::fs::read_to_string(&older_program).unwrap(),
+        older_script,
+        "connect upgraded devbox"
+    );
+    drop(link);
+
+    let home = missing.path.to_str().unwrap();
+    let refused = local.run_facade(&["machine", "connect", "--home", home, "staging"]);
+    let said = stderr(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains(&format!(
+            "Facade Framework is not installed on staging, and nothing was installed: 'facade \
+             machine connect' only wakes it. Install it with 'facade machine add --home {home} \
+             staging'."
+        )),
+        "{said}"
+    );
+    assert!(!missing_program.exists(), "connect installed on staging");
+    assert!(missing.hello_result().is_none());
+
+    // An add over its direct route still installs; the fixture has no download for it.
+    let added = local.run_facade(&["machine", "add", "--home", home, "staging"]);
+    let said = stderr(&added);
+    assert_eq!(added.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("Could not install Facade Framework ")
+            && said.contains(" manually on staging, run:"),
+        "{said}"
+    );
+}
+
 #[test]
 fn a_foreground_connection_keeps_both_daemons_awake_until_it_closes() {
     let local = TestHome::new("foreground-laptop");

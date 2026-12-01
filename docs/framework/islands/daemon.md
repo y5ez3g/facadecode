@@ -96,6 +96,7 @@ public `run()` entry point.
   that keeper, with their stable references and labels.
 - A machine hello or a foreground `machine.connect` transfers its flushed connection to the network
   session. Authentication, probe, installation when needed and serve use that same SSH session.
+  Shell installs only for an Add; a temporary Connect serves the build the other machine has.
   A saved connect verifies any explicit or inferred expected machine ID during the handshake.
   An ordinary v1 Terminal save can update settings for the ID learned on that authenticated
   session. The daemon commits the saved arguments, destination, remote home and machine name

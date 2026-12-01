@@ -288,7 +288,8 @@ Shell and VS Code launches. See the [product description](../PRODUCT.md) and
   start new ones, even with YOLO off. Without `--bidirectional`, Add says that the other machine's agents can reach
   this one only while a connection is open, and gives the `machine connect` command that keeps one open.
 - `facade machine connect [--home <PATH>] <SSH_ARGS>...` opens a two-way connection while the foreground command
-  runs. SSH prompts appear in the command's terminal.
+  runs. SSH prompts appear in the command's terminal. Connect only wakes the other machine with the build it has:
+  where that home has no Facade Framework, it installs nothing and says that `machine add` installs it.
 - Saved connections are opened on demand. A saved machine without running work can sleep. Explicit operations such as
   a named agent start can wake it through a saved route, including any needed intermediate machines. `facade status`,
   the `facade resume` list and MCP `list_agents` wake every machine they can reach at once and wait for the answers.
@@ -300,8 +301,8 @@ Shell and VS Code launches. See the [product description](../PRODUCT.md) and
   is named with what installs it. Once a machine is awake, `facade status` waits up to 10 seconds for its CLIs and
   `facade resume` for its sessions, and both name a machine that did not answer in time. `list_agents` answers within
   its own 10 seconds with the machines that answered.
-- SSH selects the program from the requested remote home. An explicit connection to a missing or lower-ranked
-  installation installs the exact local build for the remote platform. An equally ranked installation proceeds
+- SSH selects the program from the requested remote home. `machine add` to a missing or lower-ranked
+  installation installs the exact local build for the remote platform; `machine connect` uses the build there. An equally ranked installation proceeds
   to the daemon API handshake. A higher remote build requires a local upgrade. Passive probes use
   `machine serve --no-start` for eligible installations and report installations that need attention.
 - To prepare an SSH machine offline, keep its release archive and `SHA256SUMS` together. Run the installer with

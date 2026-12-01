@@ -150,7 +150,7 @@ For a terminal, local status also wakes each saved machine and lists every machi
 `machines`, with the reason for each that did not answer. A terminal's `cli.list` for another
 machine wakes it the same way, as does an `agent.list` or `agent.resume_list` scoped to another
 machine, whoever calls it. They start the build a directly saved machine has. Only
-`machine.connect` (Add), `agent.start` on a machine and `agent.resume` onto it install Facade
+a saved `machine.connect` (Add), `agent.start` on a machine and `agent.resume` onto it install Facade
 Framework there where it is missing or upgrade it where it is older, and only over the direct
 connection; every other operation only wakes. A machine that forwards a request only wakes the
 next machine, whatever `internal.ensure_route` asks. A machine without Facade Framework fails as

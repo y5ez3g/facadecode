@@ -252,13 +252,15 @@ facade machine rename devbox build-box
   authorization for the peer with zero SSH. With `--bidirectional`, it verifies the peer's identity and tries
   to remove the return connection and its authorization before completing local cleanup. Shell reports each
   side's outcome and returns 1 if either side could not be confirmed.
-- **Remote installation.** SSH probes the executable in the selected remote home. Add or Connect installs the
-  exact local build when that home needs an installation or an upgrade. An equally ranked build proceeds to the
-  daemon handshake. If the remote build ranks higher, upgrade your local home first. Passive probes leave sleeping
+- **Remote installation.** SSH probes the executable in the selected remote home. Add installs the exact local
+  build when that home needs an installation or an upgrade. Connect only wakes: it uses an older build as it is,
+  and where the home has no Facade Framework it installs nothing and says that Add installs it. An equally
+  ranked build proceeds to the daemon handshake. If the remote build ranks higher, upgrade your local home first. Passive probes leave sleeping
   services and installations alone. Only `facade machine add`, `facade start --machine` and resuming a session
   onto a machine install Facade Framework there where it is missing or upgrade it where it is older, and only
   over the direct connection. Every other operation, such as `facade status`, `list --machine`, the `facade
-  resume` list, `list_agents`, a send or Attach to an agent already running there and `facade machine rename`,
+  resume` list, `list_agents`, a send or Attach to an agent already running there, `facade machine rename` and
+  `facade machine connect`,
   only wakes a machine with the build it has, and names one without Facade Framework or with a newer build. A
   machine in between only wakes the next one. See [Folders and machines](framework/FEATURES.md#folders-and-machines).
 - **Facade home.** Use `--home` to select a remote Facade home other than `~/.facade`.
