@@ -203,6 +203,17 @@ impl<'a> Notes<'a> {
                 "you configured and servers OMP imported."
             ));
             self.push("Set paste.largeMenuThreshold to 0 so long pastes go directly into the OMP editor as attachments.");
+            if command.files.iter().any(|(name, contents)| {
+                name == "omp-settings.yaml"
+                    && serde_json::from_str::<Value>(contents)
+                        .is_ok_and(|settings| settings.get("disabledExtensions").is_some())
+            }) {
+                self.push(concat!(
+                    "Set disabledExtensions to mcp:facade so OMP does not start the facade server ",
+                    "it imports from .codex/config.toml in the starting folder, which would join as a Guest. ",
+                    "This run's list replaces a disabledExtensions list in your OMP settings."
+                ));
+            }
         }
         if settings_applied && self.policy.unattended {
             match cli {

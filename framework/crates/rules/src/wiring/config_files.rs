@@ -17,6 +17,11 @@ pub(super) fn read_config(file: &Path) -> Option<Value> {
     parse_jsonc(&std::fs::read_to_string(file).ok()?).ok()
 }
 
+/// A Codex configuration file's TOML, or None where it is missing or cannot be read.
+pub(super) fn read_codex_config(file: &Path) -> Option<toml::Table> {
+    std::fs::read_to_string(file).ok()?.parse().ok()
+}
+
 /// The home folder of `environment`.
 pub(super) fn home(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
     home_folder_in(environment)

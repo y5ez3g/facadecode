@@ -12,7 +12,7 @@ use facade_base::files::real_path;
 use serde_json::Value;
 
 use super::config_files::{
-    MCP_FILE, folder_named, home, muse_settings_file, project_files, read_config,
+    MCP_FILE, folder_named, home, muse_settings_file, project_files, read_codex_config, read_config,
 };
 use super::integration::written_by_facade;
 use super::servers::{SERVER, is_server_program, runs_facade_mcp};
@@ -229,10 +229,6 @@ fn git_checkout(dir: &Path) -> bool {
     } else {
         git.exists()
     }
-}
-
-fn read_codex_config(file: &Path) -> Option<toml::Table> {
-    std::fs::read_to_string(file).ok()?.parse().ok()
 }
 
 /// An extension Pi loads that registers a `facade` server: Pi does not start at all beside a second

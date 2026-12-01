@@ -651,9 +651,13 @@ session. It also defines the formats of Facade Framework's hooks.
   - Oh My Pi can expose a project's `facade` server alongside the run's `facade-managed:facade`
     server. The project reply diagnostic uses the path of a matching Facade entry in the current
     project's `.omp/mcp.json`, `.omp/.mcp.json`, `.cursor/mcp.json`, `mcp.json`, `.mcp.json` or
-    `.codex/config.toml`, and names the managed command. Oh My Pi reads that Codex file from the
-    folder it starts in, so a run in the home folder exposes the person's own Codex `facade` entry.
-    An entry without `FACADE_HOME` counts, because it uses the run's home.
+    `.codex/config.toml`, and names the managed command. An entry without `FACADE_HOME` counts,
+    because it uses the run's home. Oh My Pi reads that Codex file from the folder it starts in,
+    which in the home folder is the person's own Codex configuration. Where the file names an
+    enabled `facade` server that runs `facade-mcp`, the run's settings overlay sets
+    `disabledExtensions` to `["mcp:facade"]`, so Oh My Pi does not start that relay, which has no
+    run credential and would join as a Guest. Oh My Pi does not merge this list: the run's
+    replaces a `disabledExtensions` list in the person's own settings, as the launch notes say.
   - OpenCode gives the managed run's `facade` server priority through `OPENCODE_CONFIG_CONTENT`.
     Its tool allowance follows the user's rules in the run's inline configuration, in `permissions`
     when that configuration uses OpenCode's native list or `permission` for the legacy map.
@@ -742,8 +746,9 @@ and an extension that reports session and turn changes. The extension quiets suc
 notices for the managed server. OMP keeps its own tool command notifications and shows connection
 failures. The overlay runs MCP servers inside the managed OMP process with `mcp.shared: false`
 and keeps that run's MCP servers alive while idle with `mcp.idleStopMinutes: 0`. It stages long
-pastes in the editor as attachments and turns off OMP and marketplace updates for unattended
-launches. Oh My Pi selects its input layout from its settings.
+pastes in the editor as attachments, turns off OMP and marketplace updates for unattended
+launches, and disables the `facade` server imported from `.codex/config.toml` as described above.
+Oh My Pi selects its input layout from its settings.
 Kiro starts as `kiro-cli chat --v3` and reads a projected workspace profile. Its
 private launcher holds the relay credential. A
 managed profile can be recreated under its saved name when another Facade Framework agent resumes that session.

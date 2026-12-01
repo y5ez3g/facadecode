@@ -364,7 +364,7 @@ pub(crate) fn merged_settings(
         "devin" if wiring.settings.is_some() || !wiring.hooks.is_empty() => {
             folder.and_then(|folder| devin::settings(wiring, &words, cwd, folder, environment))
         }
-        "omp" => folder.map(|folder| omp::settings(rule, wiring, &words, folder)),
+        "omp" => folder.map(|folder| omp::settings(rule, wiring, &words, cwd, folder)),
         _ => None,
     };
     merged.unwrap_or(MergedSettings {

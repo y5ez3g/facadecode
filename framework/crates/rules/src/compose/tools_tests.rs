@@ -2379,3 +2379,47 @@ fn oh_my_pi_names_the_codex_facade_entry_it_reads_in_the_home_folder() {
     }
     assert_eq!(crate::project_guest_reply("codex", &home, &run_home), None);
 }
+
+#[test]
+fn oh_my_pi_does_not_start_the_codex_facade_entry_it_imports_in_the_home_folder() {
+    let home = scratch("omp-codex-disabled");
+    let overlay = |launch: &CommandLine| -> Value {
+        let (_, text) = launch
+            .files
+            .iter()
+            .find(|(name, _)| name == "omp-settings.yaml")
+            .unwrap();
+        serde_json::from_str(text).unwrap()
+    };
+    let note = "Set disabledExtensions to mcp:facade";
+    let codex = home.join(".codex/config.toml");
+    let other = "[mcp_servers.node_repl]\ncommand = \"node_repl\"\n";
+    for contents in [None, Some(other.to_string())] {
+        if let Some(contents) = &contents {
+            write(codex.clone(), contents);
+        }
+        let launch = launch_in(&home, "omp", &[], &[]);
+        assert_eq!(
+            overlay(&launch).get("disabledExtensions"),
+            None,
+            "{contents:?}"
+        );
+        assert!(!launch.launch_notes.join("\n").contains(note));
+    }
+
+    let facade = format!(
+        "{other}\n[mcp_servers.facade]\ncommand = '{}'\n",
+        home.join(".facade/core/bin/facade-mcp").display()
+    );
+    write(codex, &facade);
+    let launch = launch_in(&home, "omp", &[], &[]);
+    let settings = overlay(&launch);
+    assert_eq!(settings["disabledExtensions"], json!(["mcp:facade"]));
+    assert!(settings["tools"]["approval"].is_object());
+    let notes = launch.launch_notes.join("\n");
+    assert!(notes.contains(note), "{notes}");
+    assert!(
+        notes.contains("This run's list replaces a disabledExtensions list in your OMP settings."),
+        "{notes}"
+    );
+}
