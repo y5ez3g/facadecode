@@ -260,7 +260,8 @@ impl Runs {
         exits: ExitSink,
     ) -> Result<StartedRun, ErrorBody> {
         if let Some(entry) = &prepared.project_entry {
-            // After a resume let go of the previous run, so the entry stays through the resume.
+            // On a resume, the previous run's release has already taken the entry out where no
+            // other run used it; this run's hold puts it back.
             let cwd = Path::new(&prepared.launch.folder);
             if !crate::blocking_in_place(|| self.preparation.hold_entry(id, cwd, entry)) {
                 prepared.tools = ToolsGiven::NotGiven;
