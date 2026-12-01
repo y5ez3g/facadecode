@@ -10,7 +10,7 @@ import path from 'path';
 import { caseIds, coverage } from './acceptance.ts';
 
 const root = path.resolve(import.meta.dirname, '../../..');
-const SPECS = ['WORKSPACE.md', 'ACTIVITY-BAR.md', 'WORKTREE.md', 'IDENTITY.md'];
+const SPECS = ['workspace.md', 'activity-bar.md', 'worktree.md', 'identity.md'];
 const TEST_ROOTS = ['src', 'extensions', 'build/lib/test', 'test'];
 const SKIPPED = new Set(['node_modules', 'out', '.build', 'dist', 'fixtures']);
 const MANUAL = 'test/facade/manualAcceptance.json';
