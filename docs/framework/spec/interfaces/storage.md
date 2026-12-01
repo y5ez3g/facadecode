@@ -59,6 +59,9 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 14. **STORE-14** Files Facade Framework creates in the home are readable by their user alone.
 15. **STORE-15** A change to a stored table, encoding, ID or receipt key needs the owner's approval, a migration or
     a defined refusal, and a test that reopens a store written by a supported earlier build.
+16. **STORE-16** Before the daemon writes a project entry, it records in `framework/project-entries/` what the file
+    held and what the write leaves. After the file's last run, across daemon restarts and takeovers, a file that still
+    holds what Facade wrote gets back exactly what it held, and the record is deleted.
 
 ### Home layout
 
@@ -69,6 +72,7 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 | `framework/screens/<agent>/` | Daemon agent screen and state | `<g>.checkpoint` (size, redraw with scrollback, SHA-256), `<g>.log` (output, resize and update-end records), `current`, `state` |
 | `framework/runs/<agent>/<random>/` | Daemon runs | Private run folder: session file, tool files, configuration links, the keeper's stop receipt |
 | `framework/plugin-claims/` | Daemon runs | Ownership records of Antigravity project plugins placed by Facade Framework 0.0.1 |
+| `framework/project-entries/` | Daemon runs | Records of Facade's writes to project entry files ([project entry records](#project-entry-records)) |
 | `framework/results/` | Daemon MCP | Result files from older builds, deleted when unused |
 | `framework/logs/` | Daemon lifecycle, keeper | `daemon.log`, `keeper.log` |
 | `framework/daemon.lock`, `framework/keeper.lock` | Base service | Each service's lock: its process ID and birth |
@@ -77,6 +81,34 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 
 Sockets are outside the home: `/tmp/facade-framework-<uid>/daemon-<key>.sock` and the keeper's beside it, or named
 pipes on Windows (DAPI-1).
+
+### Project entry records
+
+A CLI that reads MCP servers only from its own files and the project's gets Facade Framework's `facade` server as a
+project entry, which the runs in a folder share: Devin's `.devin/mcp_config.local.json`. Before each write of an
+entry, the daemon records it in `framework/project-entries/<key>.json`, where `<key>` is the SHA-256, in hex, of the
+file's path under its folder's real path. A record is JSON, written whole by rename, and readable by its user alone:
+`original` may hold keys of the person's.
+
+| Field | Holds |
+| --- | --- |
+| `version` | The record's format, now 1 |
+| `file` | The entry file's absolute path |
+| `original` | The file's bytes just before the write, in base64; `null` where the file did not exist |
+| `folder_made` | Whether one of Facade's writes made the file's folder |
+| `written` | The bytes the write left in the file, in base64 |
+
+- **The last run's end.** A file that still holds the `written` bytes gets back `original`, or goes with the folder
+  Facade made. A changed file loses only Facade's entry. The record is then deleted.
+- **Restart and takeover.** Recovery reads the record of each file a running run uses, so a restarted daemon, or a
+  newer build that takes over, puts the file back the same way. By the record it also knows an entry an earlier
+  build wrote in other words.
+- **Leftovers.** After recovery, each record whose file no running run uses is handled as if the file's last run had
+  just ended, with no entry to take out of a changed file; the record is deleted. A record this build cannot read
+  stays.
+- **Older and newer builds.** A build that does not know the folder ignores it. A record of another `version`, or
+  one that cannot be read, counts as missing: at the last run's end only Facade's entry comes out of the file, as
+  from a changed file.
 
 ### Store tables
 
@@ -100,6 +132,7 @@ pipes on Windows (DAPI-1).
 | Run folder | While its agent's record exists, until the next resume | Resume, removal, recovery cleanup |
 | Log lines | 30 days | Hourly prune by each service |
 | `results/` files | Screens 30 days; message files while their first message is kept; agent lists kept | Hourly sweep |
+| Project entry record | While a run uses its file | The file's last run's end; daemon start after recovery |
 
 ### Migrations
 
@@ -156,6 +189,7 @@ The steps run in this order in one transaction (`migrate`), which then writes `u
 | STORE-13 | WHILE the daemon runs, IT MUST sweep expired records every hour. | `framework/crates/daemon/src/lib.rs` `sweep_every_hour`, `SWEEP_INTERVAL` | `framework/tests/tests/mcp.rs` `a_starting_daemon_deletes_result_files_no_one_can_use` | implemented |
 | STORE-14 | WHEN Facade Framework creates a file or folder in the home, IT MUST make it readable by its user alone. | `framework/crates/base/src/platform/files.rs` `private_options`, `create_private_folder_all` | `framework/tests/tests/lifecycle.rs` `a_writable_home_is_used_as_it_is_and_a_lock_keeps_its_inode_when_made_private` | implemented |
 | STORE-15 | WHEN a stored format changes, THE change MUST have the owner's approval, a migration or refusal, and a reopen test with a store from a supported earlier build. | process: the compatibility review in [engineering](../../islands/engineering.md) | none | decided |
+| STORE-16 | WHEN the daemon writes a project entry, IT MUST first record the file's earlier bytes or absence, whether it made the folder, and the bytes written; WHEN the file's last run ends, also while no daemon ran, THE daemon MUST put back the earlier bytes or absence where the file holds the bytes written, and delete the record. | `framework/crates/daemon/src/runs/preparation/entry.rs` `Entries::hold`, `recovered`, `unused`, `released` | `framework/crates/daemon/src/runs/preparation/entry.rs` `a_daemon_that_starts_again_puts_back_exactly_what_the_file_held`, `a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts` | implemented |
 
 ### Invariants
 
