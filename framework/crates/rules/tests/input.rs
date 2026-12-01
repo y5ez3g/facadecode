@@ -398,6 +398,29 @@ fn copilot_focus_out_keeps_the_empty_editor_usable() {
     assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
 }
 
+/// Copilot's footer can name a mode whose editor is not its ordinary input, which its rule lists in
+/// `other_modes`: its shell mode, said as `Shell` or `esc exit shell mode`, and its limited
+/// Autopilot. A message never goes into that editor.
+#[test]
+fn copilot_s_other_modes_keep_messages_out_of_its_editor() {
+    let input = &find("copilot").unwrap().unwrap().input;
+    let border = "─".repeat(80);
+    let read = |footer: &str| {
+        let mut screen = Screen::new(80, 24, 0);
+        screen
+            .feed(format!("\x1b[21;1H{border}\r\n❯ \r\n{border}\r\n{footer}\x1b[22;3H").as_bytes());
+        read_input(input, &screen.view()).state
+    };
+    assert_eq!(read(" Interactive · Allow All"), InputState::Usable);
+    for mode in ["Shell", "Autopilot (limited)", "esc exit shell mode"] {
+        assert_eq!(
+            read(&format!(" Interactive · Allow All · {mode}")),
+            InputState::Unknown,
+            "{mode}"
+        );
+    }
+}
+
 #[test]
 fn cursor_focus_out_keeps_the_empty_composer_usable() {
     let input = &find("agent").unwrap().unwrap().input;

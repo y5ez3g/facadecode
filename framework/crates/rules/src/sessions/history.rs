@@ -31,7 +31,6 @@ use super::{parse_session_id, reported_path};
 use crate::Rule;
 use crate::config_dirs::copilot_config_dir;
 
-pub(crate) use qoder::config_dir as qoder_config_dir;
 /// A resumable session that its CLI has saved in the selected folder's history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedSession {
@@ -122,7 +121,7 @@ pub(crate) fn kiro_profile(
     id: &str,
 ) -> Option<String> {
     let home = home_folder_in(environment).map(|home| folder.join(home));
-    let root = super::kiro_config_root(home.as_deref(), environment)?;
+    let root = crate::config_dirs::kiro_config_root(home.as_deref(), environment)?;
     kiro::profile(&root, &Folder::new(folder, Some(id)))
         .ok()
         .flatten()
@@ -192,12 +191,10 @@ fn read_sessions(
         "agent" => {
             cursor::config_root(folder, home, environment).map(|root| cursor::list(&root, scope))
         }
-        "kiro-cli" => {
-            super::kiro_config_root(home, environment).map(|root| kiro::list(&root, scope))
-        }
-        "qoder" => {
-            qoder::config_dir(rule, folder, environment, args).map(|root| qoder::list(&root, scope))
-        }
+        "kiro-cli" => crate::config_dirs::kiro_config_root(home, environment)
+            .map(|root| kiro::list(&root, scope)),
+        "qoder" => crate::config_dirs::qoder_config_dir(rule, folder, environment, args)
+            .map(|root| qoder::list(&root, scope)),
         "omp" => return omp::list(rule, scope, home, environment, args),
         _ => None,
     }

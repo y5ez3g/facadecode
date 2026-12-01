@@ -34,13 +34,7 @@ pub(super) fn folder_named(environment: &BTreeMap<String, String>, name: &str) -
         .map(PathBuf::from)
 }
 
-/// The user configuration folder of `environment`: an absolute `XDG_CONFIG_HOME`, or `.config` in
-/// the home folder.
-pub(super) fn config_home(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
-    let xdg = env_var(environment, "XDG_CONFIG_HOME").map(PathBuf::from);
-    xdg.filter(|folder| folder.is_absolute())
-        .or_else(|| Some(home(environment)?.join(".config")))
-}
+pub(super) use crate::config_dirs::config_home;
 
 /// Muse Code's settings file.
 pub(super) fn muse_settings_file(environment: &BTreeMap<String, String>) -> Option<PathBuf> {

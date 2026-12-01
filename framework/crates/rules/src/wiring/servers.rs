@@ -12,9 +12,10 @@ use crate::formats::{encoded_powershell, inline_toml, powershell_word, toml_stri
 /// The server's name in each CLI's configuration.
 pub(super) const SERVER: &str = "facade";
 /// The variable in which a CLI's environment carries the run's credential to a launcher of the
-/// server, for a server entry that the runs in a folder share and so holds no run's identity:
-/// Antigravity's plugin and Devin's project entry on Windows. The launcher removes it from the
-/// relay's environment.
+/// server, for a server entry that holds no run's identity: Antigravity's plugin, which each run
+/// loads from its own private folder but a process that inherits the run's environment can load
+/// too, and Devin's project entry on Windows, which the runs in a folder share. The launcher removes
+/// it from the relay's environment.
 pub(super) const RUN_TOKEN: &str = "FACADE_RUN_TOKEN";
 /// The action pattern OpenCode uses for the server's tools.
 pub(super) const OPENCODE_TOOL_ACTION: &str = "facade_*";

@@ -12,6 +12,8 @@ pub(super) struct Notes<'a> {
     environment: &'a BTreeMap<String, String>,
     policy: LaunchPolicy<'a>,
     lines: Vec<String>,
+    /// What the merged settings set, which they describe themselves.
+    settings: Vec<String>,
 }
 
 impl<'a> Notes<'a> {
@@ -25,7 +27,13 @@ impl<'a> Notes<'a> {
             environment,
             policy,
             lines: Vec::new(),
+            settings: Vec::new(),
         }
+    }
+
+    /// Notes on what the merged settings set, which follow the notes on the CLI's configuration.
+    pub(super) fn settings(&mut self, notes: Vec<String>) {
+        self.settings.extend(notes);
     }
 
     pub(super) fn arguments(&mut self, added: &[String]) {
@@ -209,18 +217,8 @@ impl<'a> Notes<'a> {
                 "you configured and servers OMP imported."
             ));
             self.push("Set paste.largeMenuThreshold to 0 so long pastes go directly into the OMP editor as attachments.");
-            if command.files.iter().any(|(name, contents)| {
-                name == "omp-settings.yaml"
-                    && serde_json::from_str::<Value>(contents)
-                        .is_ok_and(|settings| settings.get("disabledExtensions").is_some())
-            }) {
-                self.push(concat!(
-                    "Set disabledExtensions to mcp:facade so OMP does not start the facade server ",
-                    "it imports from .codex/config.toml in the starting folder, which would join as a Guest. ",
-                    "This run's list replaces a disabledExtensions list in your OMP settings."
-                ));
-            }
         }
+        self.lines.append(&mut self.settings);
         if settings_applied && self.policy.unattended {
             match cli {
                 "omp" => self.push("Disabled OMP's update check, automatic updates, and marketplace plugin updates for this unattended launch."),

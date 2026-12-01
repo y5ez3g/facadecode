@@ -2412,7 +2412,20 @@ fn oh_my_pi_does_not_start_the_codex_facade_entry_it_imports_in_the_home_folder(
     let note = "Set disabledExtensions to mcp:facade";
     let codex = home.join(".codex/config.toml");
     let other = "[mcp_servers.node_repl]\ncommand = \"node_repl\"\n";
-    for contents in [None, Some(other.to_string())] {
+    let relay = home
+        .join(".facade/core/bin/facade-mcp")
+        .display()
+        .to_string();
+    // A facade server that is not Facade's relay, or one turned off, starts no Guest: the
+    // person's disabledExtensions stay theirs.
+    let not_a_relay = [
+        format!("{other}\n[mcp_servers.facade]\ncommand = \"their-server\"\n"),
+        format!("{other}\n[mcp_servers.facade]\ncommand = '{relay}'\nenabled = false\n"),
+    ];
+    for contents in [None, Some(other.to_string())]
+        .into_iter()
+        .chain(not_a_relay.map(Some))
+    {
         if let Some(contents) = &contents {
             write(codex.clone(), contents);
         }

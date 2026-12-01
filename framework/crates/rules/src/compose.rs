@@ -122,6 +122,7 @@ pub fn start_managed_launch_command(
         late_args,
         files: settings_files,
         mut rest,
+        notes: settings_notes,
     } = merge(
         rule,
         &mut wiring,
@@ -136,6 +137,7 @@ pub fn start_managed_launch_command(
     let after_words = wiring.takes_values_to_next_option && hook_args.is_empty();
     notes.arguments(&wiring.args);
     notes.settings_arguments(&merged);
+    notes.settings(settings_notes);
     notes.arguments(&late_args);
     if !late_args.is_empty() {
         let end = rule.arguments.end_of_options(&rest);
@@ -212,6 +214,7 @@ pub fn resume_managed_launch_command(
         late_args,
         files: settings_files,
         mut rest,
+        notes: settings_notes,
     } = merge(
         rule,
         &mut wiring,
@@ -225,6 +228,7 @@ pub fn resume_managed_launch_command(
     let after_words = wiring.takes_values_to_next_option && merged.is_empty();
     notes.arguments(&wiring.args);
     notes.settings_arguments(&merged);
+    notes.settings(settings_notes);
     notes.arguments(&late_args);
     if !late_args.is_empty() {
         let end = rule.arguments.end_of_options(&rest);
@@ -272,7 +276,22 @@ fn wire(
     policy: LaunchPolicy<'_>,
     resume: Option<&str>,
 ) -> (Wiring, BTreeMap<String, String>, Tools, bool) {
-    let profile = wiring::native_profile(rule, words, session, server, environment, resume);
+    // The profile a CLI saved with a session comes from its history, which wiring does not read.
+    let cwd = server
+        .map(|managed| managed.server.cwd)
+        .or(session.map(|session| session.cwd));
+    let saved = resume
+        .zip(cwd)
+        .and_then(|(id, cwd)| crate::sessions::saved_profile(rule, cwd, environment, id));
+    let profile = wiring::native_profile(
+        rule,
+        words,
+        session,
+        server,
+        environment,
+        resume,
+        saved.as_deref(),
+    );
     let given = match (server, &profile) {
         (Some(server), Ok(profile)) => wiring::wire_managed(
             rule,

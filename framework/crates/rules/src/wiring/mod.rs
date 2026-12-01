@@ -5,8 +5,12 @@
 //! A run's CLI gets `facade-mcp`, Facade Framework's MCP server, in its own configuration for the run alone,
 //! for Antigravity in a plugin in the run's private folder; with its tools approved in advance
 //! where the CLI can approve one server's. A managed relay entry carries
-//! the run credential in its server arguments and uses `FACADE_HOME` to find the daemon. A relay
-//! without a credential can prove its session to the daemon where the CLI supplies that evidence.
+//! the run credential in its server arguments and uses `FACADE_HOME` to find the daemon. Two
+//! entries hold no identity: Antigravity's plugin, which each run loads from its own private
+//! folder, and Devin's project entry on Windows, which the runs in a folder share and so is not for
+//! the run alone. Their launcher takes the run's credential from `FACADE_RUN_TOKEN` in the CLI's
+//! environment. A relay without a credential can prove its session to the daemon where the CLI
+//! supplies that evidence.
 
 mod config_files;
 mod conflicts;
@@ -36,7 +40,6 @@ use serde_json::Value;
 use crate::{ManagedServer, RUN_CREDENTIAL_ARG, Rule};
 
 pub use devin::ProjectEntry;
-pub(crate) use devin::user_dir as devin_config_dir;
 pub use plugin::{
     AGY_PLUGIN_ROOT, PLUGIN_FOLDER, PLUGIN_MEMBERS, isolate_agy_plugin, plugin_files,
     uses_folder_plugin,
@@ -177,6 +180,8 @@ pub(crate) struct MergedSettings {
     /// Files in the run's folder: each name and its text.
     pub(crate) files: Vec<(String, String)>,
     pub(crate) rest: Vec<String>,
+    /// What the merged settings set that the launch notes say, beyond their arguments.
+    pub(crate) notes: Vec<String>,
 }
 
 /// Gives the run's CLI the managed relay entry, or keeps an existing entry where the CLI uses it.
@@ -244,7 +249,10 @@ pub(crate) fn wire_managed(
             copilot::tools(rule, words, server.cwd, &entry, environment),
             uses_credential,
         ),
-        "devin" => (devin::tools(server, &entry, environment)?, uses_credential),
+        "devin" => (
+            devin::tools(server, &entry, credential, environment)?,
+            uses_credential,
+        ),
         "agent" => (cursor::tools(server, &entry), uses_credential),
         "kiro-cli" => {
             let name = profile.ok_or("Kiro's managed profile could not be selected")?;
@@ -270,6 +278,8 @@ pub(crate) fn wire_managed(
     }))
 }
 
+/// The native profile a run of `rule`'s CLI uses, for a CLI that keeps one: Kiro's. A resume of
+/// session `resume` has the profile the CLI saved with it, `saved`.
 pub(crate) fn native_profile(
     rule: &Rule,
     words: &[String],
@@ -277,6 +287,7 @@ pub(crate) fn native_profile(
     server: Option<&ManagedServer<'_>>,
     environment: &BTreeMap<String, String>,
     resume: Option<&str>,
+    saved: Option<&str>,
 ) -> Result<Option<String>, String> {
     if rule.cli != "kiro-cli" {
         return Ok(None);
@@ -285,7 +296,9 @@ pub(crate) fn native_profile(
         .map(|managed| (managed.server.folder, managed.server.cwd))
         .or_else(|| session.map(|session| (session.folder(), session.cwd)));
     location
-        .map(|(folder, cwd)| kiro::selected_profile(rule, words, folder, cwd, environment, resume))
+        .map(|(folder, cwd)| {
+            kiro::selected_profile(rule, words, folder, cwd, environment, resume, saved)
+        })
         .transpose()
 }
 

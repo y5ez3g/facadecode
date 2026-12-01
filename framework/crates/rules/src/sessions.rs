@@ -14,11 +14,8 @@
 //! hooks have nowhere to write.
 
 mod history;
-mod kiro_settings;
 
 pub use history::{SavedSession, list_sessions, live_mcp_session_matches, session_for_id};
-pub(crate) use history::{kiro_profile, qoder_config_dir};
-pub(crate) use kiro_settings::kiro_config_root;
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -30,6 +27,20 @@ use facade_base::system::{SYSTEM, System, env_var};
 use serde_json::Value;
 
 use crate::Rule;
+
+/// The native profile `rule`'s CLI saved with session `id` of a launch in `folder`, for a CLI that
+/// keeps one: Kiro's. A resume runs with it.
+pub(crate) fn saved_profile(
+    rule: &Rule,
+    folder: &Path,
+    environment: &BTreeMap<String, String>,
+    id: &str,
+) -> Option<String> {
+    match rule.cli.as_str() {
+        "kiro-cli" => history::kiro_profile(folder, environment, id),
+        _ => None,
+    }
+}
 
 /// For each CLI, the variables it sets for the commands its model runs, and for MCP servers that
 /// inherit its environment, to name its session: the session itself first, then, for a CLI that

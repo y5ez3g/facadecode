@@ -29,7 +29,7 @@ pub(super) fn tools(
     entry: &Entry<'_>,
     environment: &BTreeMap<String, String>,
 ) -> Result<Wiring, String> {
-    let files = crate::qoder_config_dir(rule, server.cwd, environment, words)
+    let files = crate::config_dirs::qoder_config_dir(rule, server.cwd, environment, words)
         .map(|root| root.join("settings.json"))
         .into_iter()
         .chain(project_files(

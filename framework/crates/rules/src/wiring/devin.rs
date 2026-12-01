@@ -11,12 +11,12 @@ use facade_base::programs::{on_path, program_of};
 use facade_base::system::{SYSTEM, System, env_var};
 use serde_json::{Map, Value, json};
 
-use super::config_files::{config_home, folder_named, home, project_folders, read_config};
+use super::config_files::{project_folders, read_config};
 use super::servers::{
     Entry, RUN_TOKEN, SERVER, agy_entry, is_server_program, runs_facade_mcp, windows_launcher,
 };
 use super::{MergedSettings, Server, Wiring};
-use crate::RUN_CREDENTIAL_ARG;
+use crate::config_dirs::devin_config_dir;
 use crate::formats::parse_jsonc;
 
 const CONFIG_HOME: &str = match SYSTEM {
@@ -77,15 +77,6 @@ const PROJECT_MCP: &[(&str, Option<Import>)] = &[
     ("opencode.json", Some(OPENCODE)),
     (".zed/settings.json", Some(ZED)),
 ];
-
-pub(crate) fn user_dir(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
-    let root = match SYSTEM {
-        System::Unix => config_home(environment),
-        System::Windows => folder_named(environment, "APPDATA")
-            .or_else(|| Some(home(environment)?.join("AppData").join("Roaming"))),
-    }?;
-    Some(root.join("devin"))
-}
 
 fn read_object(file: &Path) -> Result<Value, String> {
     let invalid = || format!("{} is not a JSON object Facade can read", file.display());
@@ -207,18 +198,22 @@ fn plain_object(bytes: &[u8]) -> Result<Map<String, Value>, String> {
     }
 }
 
+/// `credential` is the run's, which a server entry the runs in a folder share takes from Devin's
+/// environment.
 pub(super) fn tools(
     server: &Server<'_>,
     entry: &Entry<'_>,
+    credential: Option<&str>,
     environment: &BTreeMap<String, String>,
 ) -> Result<Wiring, String> {
-    tools_on(SYSTEM, server, entry, environment)
+    tools_on(SYSTEM, server, entry, credential, environment)
 }
 
 fn tools_on(
     system: System,
     server: &Server<'_>,
     entry: &Entry<'_>,
+    credential: Option<&str>,
     environment: &BTreeMap<String, String>,
 ) -> Result<Wiring, String> {
     let (mut settings, mut mcp) = user_settings(server.cwd, environment)?;
@@ -240,10 +235,6 @@ fn tools_on(
         allow.push(grant);
     }
     if let Some(shared) = project_entry(system, entry.program) {
-        let credential = match entry.args.as_slice() {
-            [flag, value] if flag == RUN_CREDENTIAL_ARG => Some(value.clone()),
-            _ => None,
-        };
         // A Facade server the project already gives the run serves it through Devin's child MCP
         // host; otherwise the runs here share the project entry, which has to fit in its file.
         let project_entry = match tools_config {
@@ -264,7 +255,7 @@ fn tools_on(
         return Ok(Wiring {
             settings: Some(settings),
             env: credential
-                .map(|value| vec![(RUN_TOKEN.into(), value)])
+                .map(|value| vec![(RUN_TOKEN.into(), value.into())])
                 .unwrap_or_default(),
             project_entry,
             tools_config,
@@ -276,7 +267,7 @@ fn tools_on(
     servers.insert(SERVER.into(), agy_entry(entry));
 
     let mut config_links = Vec::new();
-    if let Some(user) = user_dir(environment).map(|path| server.cwd.join(path)) {
+    if let Some(user) = devin_config_dir(environment).map(|path| server.cwd.join(path)) {
         let root = user
             .parent()
             .expect("Devin's folder has a configuration root");
@@ -571,7 +562,7 @@ fn user_settings(
     cwd: &Path,
     environment: &BTreeMap<String, String>,
 ) -> Result<(Value, Value), String> {
-    let user = user_dir(environment).map(|path| cwd.join(path));
+    let user = devin_config_dir(environment).map(|path| cwd.join(path));
     let mut settings = user
         .as_ref()
         .map(|dir| read_object(&dir.join("config.json")))
@@ -610,7 +601,7 @@ pub(super) fn settings(
     let (mut settings, name) = match &wiring.settings {
         Some(settings) => (settings.clone(), USER_SETTINGS),
         None => (
-            user_dir(environment)
+            devin_config_dir(environment)
                 .map(|path| read_object(&cwd.join(path).join("config.json")))
                 .transpose()
                 .ok()?
@@ -650,6 +641,7 @@ fn session_start(settings: &mut Value) -> Result<&mut Vec<Value>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RUN_CREDENTIAL_ARG;
     use crate::test_folder::TestFolder;
 
     /// The script of an encoded PowerShell launcher.
@@ -693,7 +685,15 @@ mod tests {
             args: vec![RUN_CREDENTIAL_ARG.into(), "run-token-1".into()],
             env: &run_env,
         };
-        let windows = || tools_on(System::Windows, &server, &entry, &environment);
+        let windows = || {
+            tools_on(
+                System::Windows,
+                &server,
+                &entry,
+                Some("run-token-1"),
+                &environment,
+            )
+        };
         let wiring = windows().unwrap();
         let shared = shared_entry(server.program);
         assert_eq!(
@@ -722,7 +722,14 @@ mod tests {
             json!(["mcp__facade__*"])
         );
         // macOS and Linux keep the private configuration root.
-        let unix = tools_on(System::Unix, &server, &entry, &environment).unwrap();
+        let unix = tools_on(
+            System::Unix,
+            &server,
+            &entry,
+            Some("run-token-1"),
+            &environment,
+        )
+        .unwrap();
         assert!(unix.project_entry.is_none());
         assert!(unix.files.iter().any(|(name, _)| name == USER_MCP));
 

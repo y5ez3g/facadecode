@@ -1,42 +1,14 @@
 //! Qoder CLI's project-scoped JSONL transcripts.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
-use facade_base::system::{env_var, home_folder_in};
 use facade_base::time::parse_iso_time;
 use serde_json::Value;
 
 use super::transcript::{prompt_text, read};
 use super::{Folder, SavedSession, entries, title, uuid};
-use crate::Rule;
-
-pub(crate) fn config_dir(
-    rule: &Rule,
-    cwd: &Path,
-    environment: &BTreeMap<String, String>,
-    words: &[String],
-) -> Option<PathBuf> {
-    rule.arguments
-        .found(words, "--config-dir")
-        .into_iter()
-        .next()
-        .and_then(|option| option.value)
-        .or_else(|| {
-            env_var(environment, "QODER_CONFIG_DIR")
-                .filter(|value| !value.is_empty())
-                .map(str::to_owned)
-        })
-        .map(|path| cwd.join(path))
-        .or_else(|| {
-            env_var(environment, "QODER_CLI_HOME")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .or_else(|| home_folder_in(environment))
-                .map(|home| cwd.join(home).join(".qoder"))
-        })
-}
 
 pub(super) fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
     let mut sessions = BTreeMap::new();

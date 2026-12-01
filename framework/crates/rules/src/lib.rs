@@ -62,9 +62,6 @@ pub use wiring::{
 };
 pub use wrappers::direct_command;
 
-pub(crate) use sessions::qoder_config_dir;
-pub(crate) use wiring::devin_config_dir;
-
 /// The argument that precedes the credential for a managed run's MCP relay.
 pub const RUN_CREDENTIAL_ARG: &str = "--run-credential";
 

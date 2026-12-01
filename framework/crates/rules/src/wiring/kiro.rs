@@ -9,14 +9,15 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::Rule;
+use crate::config_dirs::kiro_config_root;
 use crate::formats::{encoded_powershell, parse_jsonc, powershell_word, shell_word};
-use crate::sessions::{kiro_config_root, kiro_profile};
 
 use super::servers::{Entry, claude_entry};
 use super::{Server, SessionReport, Wiring};
 
 /// The native profile governs the conversation. Preserve a profile selected by the person
-/// or recorded by Kiro rather than replacing it just to insert the relay.
+/// or recorded by Kiro rather than replacing it just to insert the relay. A resume has the
+/// profile Kiro saved with the session, `saved`.
 pub(super) fn selected_profile(
     rule: &Rule,
     words: &[String],
@@ -24,6 +25,7 @@ pub(super) fn selected_profile(
     cwd: &Path,
     environment: &BTreeMap<String, String>,
     resume: Option<&str>,
+    saved: Option<&str>,
 ) -> Result<String, String> {
     if rule.arguments.holds(
         words,
@@ -32,9 +34,10 @@ pub(super) fn selected_profile(
     ) {
         return Err("Kiro is using the agent or mode selected in its launch options".into());
     }
-    if let Some(id) = resume {
-        return kiro_profile(cwd, environment, id)
+    if resume.is_some() {
+        return saved
             .filter(|name| managed_profile(name))
+            .map(str::to_owned)
             .ok_or_else(|| "Kiro resumes with its saved agent profile".into());
     }
     if env_var(environment, "KIRO_MODE").is_some_and(|mode| !mode.is_empty()) {
