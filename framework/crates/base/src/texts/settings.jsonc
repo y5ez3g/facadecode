@@ -33,10 +33,10 @@
 	],
 
 	// Every entry takes eight fields. A field left out or commented out takes its default:
-	// - type: CLI to run (claude, codex, agy, muse, opencode, pi, devin, agent, kiro-cli, qoder, omp,
+	// - type: CLI to run (claude, codex, agy, muse, opencode, pi, devin, grok, kiro-cli, qoder, omp,
 	//   copilot, custom). Needed if you add one.
 	// - icon: the entry's icon in the panel, New Agent and terminal tab. Two kinds of values:
-	//   A CLI's own icon: claude, codex, agy, muse, opencode, pi, devin, agent, kiro-cli, qoder,
+	//   A CLI's own icon: claude, codex, agy, muse, opencode, pi, devin, grok, kiro-cli, qoder,
 	//     omp, or copilot.
 	//   A Facade Framework robot: facade-red, facade-orange, facade-amber, facade-lime, facade-green,
 	//     facade-teal, facade-sky, facade-blue, facade-violet, facade-pink, facade-aurora,
@@ -46,7 +46,7 @@
 	// - args: command-line options for the CLI. Default: none.
 	// - env: environment variables for the CLI; one set to null is removed. Default: none.
 	// - model: default model for CLIs that take one. A custom entry or OpenCode cannot set it.
-	// - effort: default effort for CLIs that take it. A custom entry, OpenCode, Devin or Cursor
+	// - effort: default effort for CLIs that take it. A custom entry, OpenCode, Devin or Grok Build
 	//   cannot set it.
 	// - enabled: false hides the entry from New Agent and from the CLIs that facade status lists.
 	//   Default: true.
@@ -65,11 +65,12 @@
 	//   trust questions for those launches.
 	// - Privacy: Facade Framework writes a run's files in its own folder in the Facade home. On macOS and
 	//   Linux, only your account can read them.
-	// - Only this run: everything Facade Framework adds applies strictly to that single run. Two CLIs read part
-	//   of it from the workspace folder: Antigravity from Facade Framework's plugin in .agents/plugins/facade,
-	//   which the Antigravity agents in that folder share, and Kiro from a profile of the run's own in
-	//   .kiro/agents, which Facade Framework removes when the run ends. Facade Framework never changes the CLIs' own
-	//   settings files.
+	// - Only this run: everything Facade Framework adds applies strictly to that single run. Three CLIs read
+	//   part of it from the workspace folder: Antigravity from Facade Framework's plugin in
+	//   .agents/plugins/facade, which the Antigravity agents in that folder share, Kiro from a profile of the
+	//   run's own in .kiro/agents, and Grok Build from a facade server in .grok/config.toml. Facade Framework
+	//   removes the Kiro profile and the Grok Build server when the run ends. Facade Framework never changes
+	//   the CLIs' own settings files.
 	//
 	// Shared rules for all twelve CLIs, with YOLO on or off:
 	//
@@ -85,7 +86,7 @@
 	// Model and effort precedence:
 	// The model or effort you choose when starting an agent comes first. If you do not choose one then,
 	// Facade Framework uses the "model" or "effort" set in the agent's entry under "clis". If neither is set,
-	// the CLI uses its own default. OpenCode takes neither, and Devin and Cursor take no effort:
+	// the CLI uses its own default. OpenCode takes neither, and Devin and Grok Build take no effort:
 	// setting one in their entry is an error, and you configure it in the CLI's own configuration.
 	//
 	// Your custom arguments ("args"):
@@ -329,30 +330,37 @@
 			"enabled": true,
 		},
 
-		// Cursor
+		// Grok Build
 		//
 		// What Facade Framework always adds:
-		// - Facade Framework passes --plugin-dir with a run plugin that gives Cursor Facade Framework's server, its
-		//   instructions, and a session hook that writes down which conversation the agent is in.
-		// - To resume an existing agent, Facade Framework passes --resume <id> once the conversation is saved.
-		// - Facade Framework passes --disable-auto-update for unattended launches.
+		// - Facade Framework adds a facade server to the workspace folder's .grok/config.toml for the run, and
+		//   removes it when the last run there ends: a file you had comes back byte for byte, and a file
+		//   Facade Framework created is deleted. If your file already names a facade server, Facade Framework
+		//   leaves it alone, and the agent starts without Facade Framework's tools.
+		// - Facade Framework passes --rules with its instructions, and -s with the new conversation's ID so that
+		//   it knows which conversation the agent is in.
+		// - Facade Framework sets GROK_CLAUDE_MCPS_ENABLED=0 or GROK_CURSOR_MCPS_ENABLED=0 when Claude Code's or
+		//   Cursor's own configuration also names a facade server, and GROK_PROMPT_SUGGESTIONS=0.
+		// - To resume an existing agent, Facade Framework passes --resume <id>.
+		// - Facade Framework passes --no-auto-update for unattended launches.
 		//
 		// Approvals and sandboxing:
-		// - When YOLO is on, Facade Framework passes --force --sandbox disabled. For an unattended launch,
-		//   Facade Framework also passes --trust.
-		// - When YOLO is off, Facade Framework adds no options, and Cursor asks for approval normally.
+		// - When YOLO is on, Facade Framework passes --always-approve. For an unattended launch, Facade
+		//   Framework also passes --trust.
+		// - When YOLO is off, Facade Framework passes --permission-mode default and allows its own tools with
+		//   --allow; Grok Build asks for approval of everything else normally.
 		//
 		// Model and effort:
-		// - Facade Framework passes your chosen model with --model. Cursor takes no effort; setting one here is
-		//   an error.
-		"agent": {
-			"type": "agent",
-			"icon": "agent", // or values on line 38
-			// "program": "/path/to/agent",
+		// - Facade Framework passes your chosen model with --model. Grok Build takes no effort; setting one here
+		//   is an error.
+		"grok": {
+			"type": "grok",
+			"icon": "grok", // or values on line 38
+			// "program": "/path/to/grok",
 			"args": [],
 			"env": {},
-			// "model": "composer-2.5",
-			// Effort is set by the model Cursor runs, not in this file.
+			// "model": "grok-4.7",
+			// Effort is set by the model Grok Build runs, not in this file.
 			"enabled": true,
 		},
 

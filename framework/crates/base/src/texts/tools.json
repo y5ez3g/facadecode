@@ -14,7 +14,7 @@
         "cli": {
           "type": "string",
           "minLength": 1,
-          "description": "CLI name: claude, codex, agy, muse, opencode, pi, devin, agent, kiro-cli, qoder, omp, copilot, or one a machine's settings add; list_agents shows each machine's."
+          "description": "CLI name: claude, codex, agy, muse, opencode, pi, devin, grok, kiro-cli, qoder, omp, copilot, or one a machine's settings add; list_agents shows each machine's."
         },
         "machine": {
           "type": "string",
