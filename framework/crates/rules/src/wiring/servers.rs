@@ -15,7 +15,7 @@ pub(super) const SERVER: &str = "facade";
 /// The variable in which a CLI's environment carries the run's credential to a launcher of the
 /// server, for a server entry that holds no run's identity: Antigravity's plugin, which each run
 /// loads from its own private folder but a process that inherits the run's environment can load
-/// too, and Devin's project entry on Windows, which the runs in a folder share. The launcher removes
+/// too, and a project entry, which the runs in a folder share. The launcher removes
 /// it from the relay's environment.
 pub(super) const RUN_TOKEN: &str = "FACADE_RUN_TOKEN";
 /// The action pattern OpenCode uses for the server's tools.
@@ -176,8 +176,14 @@ pub(super) fn launcher(program: &str, required: bool) -> (String, Vec<String>) {
     if SYSTEM == System::Windows {
         return windows_launcher(program, required);
     }
+    // No `${` in the script: a CLI can take it for a reference to its own variables and replace
+    // it before the shell sees it, as Devin does in a server's arguments.
     let check = if required {
-        "case $token in ''|*[!0-9a-f]*) exit 1;; esac\n[ ${#token} -eq 64 ] || exit 1\n"
+        concat!(
+            "case $token in *[!0-9a-f]*) exit 1;; ",
+            "????????????????????????????????????????????????????????????????) ;; ",
+            "*) exit 1;; esac\n"
+        )
     } else {
         ""
     };
@@ -253,9 +259,20 @@ mod tests {
             run(true, Some(&token)),
             (true, format!("{RUN_CREDENTIAL_ARG} {token}"))
         );
-        for given in [None, Some(""), Some("${FACADE_RUN_TOKEN}"), Some("abc")] {
+        for given in [
+            None,
+            Some(""),
+            Some("${FACADE_RUN_TOKEN}"),
+            Some("abc"),
+            Some(&token[1..]),
+            Some(&format!("{token}0")),
+            Some(&token.to_uppercase()),
+        ] {
             assert!(!run(true, given).0, "{given:?}");
         }
         assert_eq!(run(false, None), (true, String::new()));
+        // A CLI that replaces `${…}` in a server's arguments, as Devin does, leaves the script whole.
+        let (_, args) = launcher("/bin/echo", true);
+        assert!(args.iter().all(|arg| !arg.contains("${")), "{args:?}");
     }
 }
