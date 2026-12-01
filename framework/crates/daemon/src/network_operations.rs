@@ -29,7 +29,7 @@ use crate::machine_service::{machine_address_part, offline_machine, project_mach
 use crate::network::{RequestFailure, START_RECEIPT_WAIT, TargetReply, TargetRequest};
 use crate::records::{self, LookupCandidate, OperationTarget, Reach};
 use crate::server::{Watch, WatchChange, WhenFull};
-use crate::{Cancel, Daemon, blocking_in_place};
+use crate::{Cancel, Daemon};
 
 /// How long a query waits for what an awake machine answers: its agent records and session labels,
 /// and a person's listing of its CLIs. Waking a machine has no such limit. A remote login
@@ -326,15 +326,11 @@ impl Daemon {
             .keys()
             .filter(|id| !rows.iter().any(|row| row.machine_id == **id))
             .collect();
-        if !missing.is_empty() {
-            let names = blocking_in_place(|| self.store.known_machine_names())
-                .map_err(ErrorBody::internal)?;
-            for id in missing {
-                rows.push(offline_machine(MachineIdentity {
-                    machine_id: id.clone(),
-                    name: names.get(id).cloned().unwrap_or_else(|| id.clone()),
-                }));
-            }
+        for id in missing {
+            rows.push(offline_machine(MachineIdentity {
+                machine_id: id.clone(),
+                name: self.network.kept_name(id).unwrap_or_else(|| id.clone()),
+            }));
         }
         Ok(rows
             .into_iter()

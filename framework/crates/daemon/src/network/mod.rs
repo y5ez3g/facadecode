@@ -213,7 +213,9 @@ impl Network {
     }
 
     /// The name kept for `machine_id` from when this machine last saw it, for a machine that is
-    /// not in the live table: the one place that names an unreachable machine.
+    /// not in the live table: the one place that names one machine by its ID. Matching a machine
+    /// selector against every machine seen before reads the whole table instead
+    /// (`Daemon::select_machine`).
     pub(crate) fn kept_name(&self, machine_id: &str) -> Option<String> {
         self.0
             .machine_names

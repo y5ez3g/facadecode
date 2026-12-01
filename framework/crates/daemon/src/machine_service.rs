@@ -304,9 +304,8 @@ impl Daemon {
     }
 
     pub(crate) fn restore_machine_connections(&self) -> anyhow::Result<()> {
-        let names = blocking_in_place(|| self.store.known_machine_names())?;
         for saved in blocking_in_place(|| self.store.saved_ssh())? {
-            let name = names.get(&saved.config.machine_id).cloned();
+            let name = self.network.kept_name(&saved.config.machine_id);
             self.network.restore_saved_ssh(saved, name);
         }
         for (id, route) in blocking_in_place(|| self.store.remembered_routes())? {
@@ -386,6 +385,8 @@ impl Daemon {
             })
             .collect();
         if found.is_empty() {
+            // A selector can name a machine seen before by any of its kept names, so this reads
+            // them all rather than one by ID through `Network::kept_name`.
             let known = blocking_in_place(|| self.store.known_machine_names())
                 .map_err(ErrorBody::internal)?;
             found.extend(known.into_iter().filter_map(|(machine_id, name)| {

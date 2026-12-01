@@ -446,8 +446,10 @@ An error for an authorized send can include `data.details.message_ref` once the 
 is assigned. It identifies the original send by `machine_id` and `message_id`. A failed
 result wait, such as `reply_timeout` or an interruption reported as `unavailable`, can
 also include `data.details.delivered_via` when the delivery receipt confirms `terminal`
-(terminal submission) or `read` (recipient inbox read). If only assignment is known,
-report the original reference alone. An MCP inbox continuation can report `reply_timeout`
+(terminal submission) or `read` (recipient inbox read). It also includes
+`data.details.message_address`, the message's address as its receipt gave it, such as
+`m42@devbox`, so a client can name the message without another call. If only assignment is
+known, report the original reference alone. An MCP inbox continuation can report `reply_timeout`
 with just the original message ID.
 
 A failed route can report `unavailable.details.execution`. With `not_executed` the client

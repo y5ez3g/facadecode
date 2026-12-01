@@ -957,7 +957,9 @@ newer installation fails with the reason, a missing one as `not_found` with `unr
 request carries. A machine that cannot be reached because this one has no saved connection to it,
 or because the first hop on its saved route failed, gets a sentence naming it, and `unreached`
 says which, for the command line's advice. A machine that is not in the live table is named as it
-was last seen; `Network::kept_name` is the one place that reads that name. A waiter that asked
+was last seen; `Network::kept_name` is the one place that gives that name for a machine ID, in
+errors, offline rows and restored saved connections. Only matching a machine selector against every
+machine seen before reads all the kept names at once. A waiter that asked
 for more than a failed attempt retries with the strongest attempt still waiting.
 
 A saved connection without a live session or an observed failure is `Disconnected`. Exit 3 from a
