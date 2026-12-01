@@ -6,7 +6,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::formats::{encoded_powershell, encoded_powershell_words, shell_words};
+use crate::formats::{encoded_powershell, encoded_powershell_words, launcher_text, shell_words};
 use facade_base::system::{SYSTEM, System};
 
 /// Antigravity's title command for the runs of these tests, which reports their session.
@@ -1301,7 +1301,7 @@ fn codex_withholds_the_tools_beside_a_facade_server_of_the_selected_profile() {
         home.join(".codex/config.toml"),
         "[mcp_servers.facade]\ncommand = \"/usr/local/bin/facade-mcp\"\n",
     );
-    let profile = home.join(".codex/work.config.toml");
+    let profile = home.join(".codex").join("work.config.toml");
     write(
         profile.clone(),
         "[mcp_servers.facade]\ncommand = \"mine\"\n",
@@ -1333,7 +1333,7 @@ fn codex_withholds_the_tools_beside_a_facade_server_of_a_trusted_project() {
     let cwd = repository.join("app");
     std::fs::create_dir_all(&cwd).unwrap();
     write(repository.join(".git/HEAD"), "ref: refs/heads/main\n");
-    let project = repository.join(".codex/config.toml");
+    let project = repository.join(".codex").join("config.toml");
     write(
         project.clone(),
         "[mcp_servers.facade]\ncommand = \"mine\"\n",
@@ -1820,7 +1820,11 @@ fn devin_prefers_the_run_relay_to_a_command_only_cursor_entry() {
     let entry = launch.project_entry.as_ref().unwrap();
     assert_eq!(entry.file, Path::new(".devin/mcp_config.local.json"));
     let added = entry.add(Path::new("f"), None).unwrap().unwrap();
-    assert!(added.contains("/opt/facade-mcp") && !added.contains(RUN_TOKEN));
+    let server: Value = serde_json::from_str(&added).unwrap();
+    // On Windows the launcher is encoded PowerShell, which names the program once decoded.
+    let launcher = launcher_text(&server["mcpServers"]["facade"]);
+    assert!(launcher.contains("/opt/facade-mcp"), "{launcher}");
+    assert!(!added.contains(RUN_TOKEN) && !launcher.contains(RUN_TOKEN));
     assert!(
         launch
             .env

@@ -232,6 +232,32 @@ exit $child.ExitCode
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formats::launcher_text;
+
+    /// On Windows the launcher is encoded PowerShell. It takes the run's credential from
+    /// FACADE_RUN_TOKEN, starts nothing without one where one is required, keeps it out of the
+    /// relay's environment, and passes it to the relay as `--run-credential`.
+    #[test]
+    fn the_windows_launcher_passes_the_run_s_credential_from_the_environment() {
+        let program = r"C:\Facade\bin\facade-mcp.exe";
+        let (command, args) = windows_launcher(program, true);
+        assert_eq!(command, "powershell.exe");
+        let script = launcher_text(&json!({ "command": command, "args": args }));
+        for line in [
+            "$token = $env:FACADE_RUN_TOKEN".to_string(),
+            "if (-not $token) { exit 1 }".into(),
+            format!("$start.FileName = '{program}'"),
+            "$start.EnvironmentVariables.Remove('FACADE_RUN_TOKEN')".into(),
+            "if ($token -cnotmatch '^[0-9a-f]{64}$') { exit 1 }".into(),
+            "$start.Arguments = \"--run-credential $token\"".into(),
+        ] {
+            assert!(script.contains(&line), "{line}\n{script}");
+        }
+        let (_, args) = windows_launcher(program, false);
+        let optional = launcher_text(&json!({ "args": args }));
+        assert!(!optional.contains("if (-not $token)"), "{optional}");
+        assert!(optional.contains("--run-credential $token"), "{optional}");
+    }
 
     /// A launcher that requires the run's credential starts the relay only with one of its form:
     /// not without one, and not with a `${…}` reference a CLI passed on as it is. One that does not

@@ -456,6 +456,7 @@ fn session_start(settings: &mut Value) -> Result<&mut Vec<Value>, String> {
 mod tests {
     use super::*;
     use crate::RUN_CREDENTIAL_ARG;
+    use crate::formats::launcher_text;
     use crate::test_folder::TestFolder;
 
     /// On every system the Devin runs in a folder share one project entry, which holds no run's
@@ -496,7 +497,10 @@ mod tests {
         let server_entry = &server_entry["mcpServers"][SERVER];
         assert!(server_entry.get("env").is_none(), "{server_entry}");
         assert!(!added.contains(&token));
-        assert!(added.contains("facade-mcp"));
+        // On Windows the launcher is encoded PowerShell, which names the program once decoded.
+        let launcher = launcher_text(server_entry);
+        assert!(launcher.contains("facade-mcp"), "{launcher}");
+        assert!(!launcher.contains(&token), "{launcher}");
         assert_eq!(wiring.env, [(RUN_TOKEN.to_string(), token.clone())]);
         assert!(wiring.files.is_empty());
         assert_eq!(
