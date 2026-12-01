@@ -1785,53 +1785,54 @@ fn late_host_colors_do_not_take_over_antigravity_startup() {
     );
 }
 
+/// Keys a person types while Antigravity's composer starts reach it once, before its tools connect.
+/// Grok Build's start, whose box takes nothing until it is ready, is in the providers tests.
 #[test]
-fn first_human_keys_reach_cursor_and_antigravity_while_the_composer_starts() {
-    for cli in ["agent", "agy"] {
-        let home = TestHome::new(&format!("first-key-{cli}"));
-        let programs = home.folder().join("programs");
-        install_program(&programs, cli, &test_binaries().fakecli);
-        let path = format!("{}{PATH_SEPARATOR}{}", programs.display(), home.test_path());
-        let gate = home.folder().join("composer");
-        let keys = home.folder().join("keys");
-        let mut command = home.facade_in_an_empty_home();
-        command
-            .args(["start", "--name", "ada", cli])
-            .env("PATH", path)
-            .env("FAKECLI_LOOK", cli)
-            .env("FAKECLI_COMPOSER_GATE", &gate)
-            .env("FAKECLI_MCP_DELAY_MS", "60000")
-            .env("FAKECLI_KEYS", &keys);
-        let mut term = TestTerminal::spawn(&mut command, 100, 30);
-        assert!(
-            term.wait_for(LOADED_TIMEOUT, |text| text.contains("Starting up")),
-            "{cli}: {}",
-            term.text()
-        );
-        assert_eq!(home.inspect_agent("ada")["input"]["state"], "unknown");
-        term.send(b"first-");
-        term.send(b"second\r");
-        assert!(
-            wait_until(secs(10), || home
-                .submitted_messages()
-                .iter()
-                .any(|line| line == "first-second")),
-            "{cli}: {:?}\n{}",
-            std::fs::read(&keys),
-            home.daemon_log(),
-        );
-        std::fs::write(gate, "").unwrap();
-        assert!(wait_until(
-            LOADED_TIMEOUT,
-            || home.inspect_agent("ada")["input"]["state"] == "usable"
-        ));
-        term.send(b"\x1d");
-        assert!(
-            term.wait_exit(secs(10))
-                .is_some_and(|status| status.success())
-        );
-        assert_eq!(std::fs::read(keys).unwrap(), b"first-second\r", "{cli}");
-    }
+fn first_human_keys_reach_antigravity_while_the_composer_starts() {
+    let cli = "agy";
+    let home = TestHome::new(&format!("first-key-{cli}"));
+    let programs = home.folder().join("programs");
+    install_program(&programs, cli, &test_binaries().fakecli);
+    let path = format!("{}{PATH_SEPARATOR}{}", programs.display(), home.test_path());
+    let gate = home.folder().join("composer");
+    let keys = home.folder().join("keys");
+    let mut command = home.facade_in_an_empty_home();
+    command
+        .args(["start", "--name", "ada", cli])
+        .env("PATH", path)
+        .env("FAKECLI_LOOK", cli)
+        .env("FAKECLI_COMPOSER_GATE", &gate)
+        .env("FAKECLI_MCP_DELAY_MS", "60000")
+        .env("FAKECLI_KEYS", &keys);
+    let mut term = TestTerminal::spawn(&mut command, 100, 30);
+    assert!(
+        term.wait_for(LOADED_TIMEOUT, |text| text.contains("Starting up")),
+        "{}",
+        term.text()
+    );
+    assert_eq!(home.inspect_agent("ada")["input"]["state"], "unknown");
+    term.send(b"first-");
+    term.send(b"second\r");
+    assert!(
+        wait_until(secs(10), || home
+            .submitted_messages()
+            .iter()
+            .any(|line| line == "first-second")),
+        "{:?}\n{}",
+        std::fs::read(&keys),
+        home.daemon_log(),
+    );
+    std::fs::write(gate, "").unwrap();
+    assert!(wait_until(
+        LOADED_TIMEOUT,
+        || home.inspect_agent("ada")["input"]["state"] == "usable"
+    ));
+    term.send(b"\x1d");
+    assert!(
+        term.wait_exit(secs(10))
+            .is_some_and(|status| status.success())
+    );
+    assert_eq!(std::fs::read(keys).unwrap(), b"first-second\r");
 }
 
 /// A start prompt to Antigravity goes once its start readied its tools, through a panel that shows

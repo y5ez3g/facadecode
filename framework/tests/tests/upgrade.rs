@@ -3757,7 +3757,7 @@ fn takeover_responses(
 fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_run_the_new_build()
 {
     const CLIS: [&str; 11] = [
-        "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "agent", "kiro-cli", "qoder",
+        "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder",
         "omp",
     ];
     const SESSION: &str = "96da4482-2bae-4a45-b193-a5664c19826c";
