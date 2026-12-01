@@ -844,10 +844,15 @@ fn keeps_no_file(stand: &Stand, before: &[PathBuf]) {
     );
 }
 
-/// The files in `folder`, from there.
+/// The files in `folder`, from there. A folder the run removes while it is read holds none.
 fn files_in(folder: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(folder).unwrap().flatten() {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return found,
+        Err(error) => panic!("reading {}: {error}", folder.display()),
+    };
+    for entry in entries.flatten() {
         match entry.path().is_dir() {
             true => found.extend(files_in(&entry.path())),
             false => found.push(entry.path()),
