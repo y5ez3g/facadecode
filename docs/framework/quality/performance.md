@@ -206,8 +206,10 @@ the SSH session uses can be several ms faster than ping, so both are recorded.
   `*_cpu_host_percent` divides that result by the number of online logical cores. The whole-machine CPU reading
   uses the newest baseline at least 1.5 seconds earlier and reports the window in `host_cpu_window_s`. Linux counts
   iowait as idle and checks every CPU field for a decrease. An invalid host window records a null percentage and
-  a `host_cpu_error` reason. A missing registered root makes its group's resource values null. Group CPU needs
-  every registered root at both ends of the interval. A failed table read is a failed sample. The process counts
+  a `host_cpu_error` reason. Before sampling, register the expected services and all agents, including the echo probe.
+  The probe contributes resources and the load level counts the agents that carry the workload. A missing or shared
+  root PID makes its group's resources null and records the reason in `*_root_errors`. Group CPU needs every registered
+  root at both ends of the interval. A failed table read is a failed sample. The process counts
   show the coverage of the other-process totals. The summary and table report p50, p95, peak and the number of
   complete and attempted samples for each resource. CPU baseline samples supply no CPU attempt.
   [Native counter verification](../../../framework/tests/tests/process_sampler.rs)
