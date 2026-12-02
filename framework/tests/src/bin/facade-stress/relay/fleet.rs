@@ -9,6 +9,7 @@ use facade_scenarios::perf::Recorder;
 use facade_scenarios::serde_json::{self, json};
 
 use super::host::{Agent, Host};
+use super::ledger::AgentRoot;
 use super::stations::{self, Identity, Link, Network, Plan, RemoteObserver, RemoteSite};
 use super::{Options, SiteWall};
 
@@ -113,6 +114,18 @@ impl Fleet {
             .as_ref()
     }
 
+    pub fn local_roots(&self) -> Option<Vec<AgentRoot>> {
+        let site = self.sites.iter().find(|site| site.worker.is_none())?;
+        Some(
+            site.members()
+                .map(|agent| AgentRoot {
+                    id: agent.id.agent.clone(),
+                    profile: agent.profile.clone(),
+                })
+                .collect(),
+        )
+    }
+
     pub fn clear(&mut self) {
         for site in &mut self.sites {
             site.agents.clear();
@@ -191,15 +204,30 @@ impl Fleet {
             .saturating_add(options.idle_seconds)
             .saturating_add(600)
             .to_string();
+        let profiles = serde_json::to_string(&options.profiles)?;
         self.sites
             .iter()
             .filter_map(|site| Some((site, site.worker.as_ref()?)))
             .map(|(site, worker)| {
                 let probe = site.probe.as_ref().expect("prepared remote probe");
+                let ids = site
+                    .members()
+                    .map(|agent| agent.id.agent.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",");
                 ensure_site(
                     worker.start_observer(
                         &site.id.machine,
-                        &[tag, run, &level, &probe.id.agent, &probe.address, &bound],
+                        &[
+                            tag,
+                            run,
+                            &level,
+                            &probe.id.agent,
+                            &probe.address,
+                            &bound,
+                            &ids,
+                            &profiles,
+                        ],
                     ),
                     &site.id.role,
                 )
@@ -288,6 +316,10 @@ fn ensure_site<T>(result: Result<T>, role: &str) -> Result<T> {
 }
 
 impl Site {
+    fn members(&self) -> impl Iterator<Item = &Agent> {
+        self.agents.iter().chain(self.probe.iter())
+    }
+
     fn prepare(
         &mut self,
         host: &mut Host,

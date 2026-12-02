@@ -316,7 +316,7 @@ impl Host {
     }
 
     pub fn pid(&self, service: &str) -> Option<i32> {
-        service_pid(&self.home, service)
+        service_pid(&self.home, service).ok()
     }
 
     pub fn stop(&mut self) -> Result<()> {
@@ -357,7 +357,7 @@ impl Host {
 
     pub fn confirm_cleanup(&mut self, run: &str) -> Result<()> {
         ensure!(
-            self.reader.processes(run)?.is_empty(),
+            self.reader.active_run_ids(run)?.is_empty(),
             "the coordinator still has active relay agents"
         );
         self.owned.clear();
@@ -399,8 +399,13 @@ fn command_in(home: &Path, workdir: &Path, args: &[&str]) -> Command {
     command
 }
 
-pub(super) fn service_pid(home: &Path, service: &str) -> Option<i32> {
+pub(super) fn service_pid(home: &Path, service: &str) -> Result<i32> {
     let path = home.join(format!("framework/{service}.lock"));
-    let data: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    i32::try_from(data["pid"].as_i64()?).ok()
+    let bytes = std::fs::read(path).with_context(|| format!("read {service} lock"))?;
+    let data: Value =
+        serde_json::from_slice(&bytes).with_context(|| format!("parse {service} lock"))?;
+    let pid = data["pid"]
+        .as_i64()
+        .with_context(|| format!("{service} has no recorded PID"))?;
+    Ok(i32::try_from(pid)?)
 }

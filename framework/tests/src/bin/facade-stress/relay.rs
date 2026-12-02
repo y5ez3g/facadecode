@@ -175,8 +175,8 @@ fn drive(suite: &SuiteOptions, recorder: &mut Recorder) -> Result<()> {
             )?;
             host.ready(&mut agents.clone(), ready)?;
             let observer = fleet
-                .local_probe()
-                .map(|_| Observer::open(&host.home, &suite.role, level, &tag, &run_id))
+                .local_roots()
+                .map(|roots| Observer::open(&host.home, &suite.role, level, &tag, &run_id, roots))
                 .transpose()?;
             let mut round = Round::new(observer, fleet.roles(), &agents, level, &tag, recorder)?;
             round.remotes = fleet.observers(options, level, &tag, &run_id)?;
