@@ -215,6 +215,8 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   synchronized update when several finish in one read. `CursorRowWrites` says whether the frame
   wrote or erased cells on the cursor row and whether it began before the marked boundary. Those
   facts stay with the frame when the PTY splits its output, including a split cursor movement.
+  `FrameEnd` identifies a synchronized update closed by the CLI. Other observations, including
+  reads and cursor reveals, carry `OutputBoundary`.
   When a synchronized update leaves the cursor hidden, an immediately following absolute cursor
   position reports the same frame's writes at the new position through `PositionedHiddenCursor`.
   A contiguous reveal can also report those writes as a frame with the cursor visibly restored.
@@ -242,7 +244,8 @@ The store counts the oldest rows removed by the row and byte limits until scroll
 
 - `feed_observing(&mut self, bytes, observe) -> ParsedOutput` reports status and complete frames in
   output order, including synchronized frames within one read. Each frame reports whether the
-  cursor row was written and whether it started before the caller's input boundary. The daemon
+  cursor row was written, whether it started before the caller's input boundary, and whether
+  the CLI closed its synchronized update. The daemon
   uses a positioned hidden cursor only to confirm an already issued delivery Enter. A menu can
   be drawn away from the cursor row. `frame_has_current_cell_writes()` lets the observer check for
   a fresh draw on any row rather than repeating a snapshot that carried over from earlier bytes.
