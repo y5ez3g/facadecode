@@ -765,6 +765,7 @@ fn report_level(
         }
     }
     let mut candidates = Vec::new();
+    let mut unresolved_duplicates = 0;
     let mut wall = None;
     for &(a, b) in &ledger.duplicate_candidates {
         let a = &ledger.deliveries[a];
@@ -780,6 +781,15 @@ fn report_level(
                     format!("{result} for m{} and m{}", a.number, b.number),
                 )
                 .into()
+            });
+        } else if result != "separate_sends" {
+            unresolved_duplicates += 1;
+            wall.get_or_insert_with(|| {
+                anyhow::anyhow!(
+                    "{result} for duplicate candidates m{} and m{}",
+                    a.number,
+                    b.number
+                )
             });
         }
         candidates.push(json!({
@@ -803,11 +813,18 @@ fn report_level(
             *stall_counts.entry(result).or_default() += 1;
             if !matches!(result, "model_stall") {
                 wall.get_or_insert_with(|| match receipt {
-                    Some(row) if result != "native_evidence_unavailable" => SiteWall::new(
-                        ledger.role(&row.recipient),
-                        format!("{result} for m{} to {}", row.number, row.recipient.agent),
-                    )
-                    .into(),
+                    Some(row)
+                        if !matches!(
+                            result,
+                            "native_evidence_unavailable" | "tool_result_unavailable"
+                        ) =>
+                    {
+                        SiteWall::new(
+                            ledger.role(&row.recipient),
+                            format!("{result} for m{} to {}", row.number, row.recipient.agent),
+                        )
+                        .into()
+                    }
                     _ => anyhow::anyhow!("{result} for stalled baton {}", stall.baton),
                 });
             }
@@ -838,13 +855,14 @@ fn report_level(
         "confirmed_not_received": stall_counts.get("confirmed_not_received").copied().unwrap_or(0),
         "native_evidence_unavailable": stall_counts.get("native_evidence_unavailable").copied().unwrap_or(0),
         "facade_send_failed": stall_counts.get("facade_send_failed").copied().unwrap_or(0),
+        "tool_result_unavailable": stall_counts.get("tool_result_unavailable").copied().unwrap_or(0),
         "stalls": stalls,
         "delivery_split_coverage": coverage,
         "agent_subscription_issues": ledger.subscription_issues,
         "late_retired_hops": round.batons.late_hops,
         "failed_or_withdrawn": ledger.deliveries.iter().filter(|d| d.failed()).count(),
         "unsettled": ledger.deliveries.iter().filter(|d| !d.settled()).count(),
-        "duplicate_candidates": candidates, "steps": steps,
+        "duplicate_candidates": candidates, "unresolved_duplicate_candidates": unresolved_duplicates, "steps": steps,
     });
     std::fs::write(
         round

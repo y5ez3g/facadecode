@@ -12,12 +12,16 @@ use serde::{Deserialize, Serialize};
 
 use super::ledger::{Delivery, Reader};
 
+#[path = "audit/tools.rs"]
+mod tools;
+use tools::{Calls, Outcome};
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct Audit {
     pub number: i64,
     pub native_turns: Option<usize>,
     pub unavailable: Option<String>,
-    pub forward_error: bool,
+    pub forward: Outcome,
 }
 
 impl Audit {
@@ -26,7 +30,7 @@ impl Audit {
             number,
             native_turns: None,
             unavailable: Some(reason),
-            forward_error: false,
+            forward: Outcome::NotObserved,
         }
     }
 }
@@ -38,18 +42,18 @@ pub(super) fn turns(home: &Path, reader: &Reader, tag: &str, numbers: &[i64]) ->
         .copied()
         .filter(|number| unique.insert(*number))
         .map(|number| match count(home, reader, tag, number) {
-            Ok((count, forward_error)) => Audit {
+            Ok((count, forward)) => Audit {
                 number,
                 native_turns: Some(count),
                 unavailable: None,
-                forward_error,
+                forward,
             },
             Err(error) => Audit::unavailable(number, format!("{error:#}")),
         })
         .collect()
 }
 
-fn count(home: &Path, reader: &Reader, tag: &str, number: i64) -> Result<(usize, bool)> {
+fn count(home: &Path, reader: &Reader, tag: &str, number: i64) -> Result<(usize, Outcome)> {
     let receipt = reader.receipt(number, tag)?;
     let mut baton = receipt.baton.context("no saved baton")?;
     let inbound = baton.text();
@@ -64,13 +68,9 @@ fn count(home: &Path, reader: &Reader, tag: &str, number: i64) -> Result<(usize,
     };
     match NativeSession::open(home, reader, &receipt.recipient.agent)? {
         NativeSession::OpenCode { file, id } => {
-            Ok((open_code(&file, &id, &inbound, matches)?, false))
+            open_code(&file, &id, &inbound, matches, forward.as_deref())
         }
-        NativeSession::Jsonl { file, cli } => jsonl(
-            &file,
-            matches,
-            forward.as_deref().filter(|_| cli == "claude"),
-        ),
+        NativeSession::Jsonl { file, cli } => jsonl(&file, &cli, matches, forward.as_deref()),
     }
 }
 
@@ -159,47 +159,21 @@ fn find_session(dir: &Path, id: &str, depth: u8, files: &mut Vec<PathBuf>) -> Re
 
 fn jsonl(
     file: &Path,
+    cli: &str,
     matches: impl Fn(&str) -> bool,
     forward: Option<&str>,
-) -> Result<(usize, bool)> {
+) -> Result<(usize, Outcome)> {
     let mut count = 0;
     let mut known = false;
-    let mut calls = HashSet::new();
-    let mut refused = false;
-    let mut accepted = false;
+    let mut calls = Calls::default();
     for line in BufReader::new(File::open(file)?).lines() {
         let line = line?;
         if line.trim().is_empty() {
             continue;
         }
         let record: Value = serde_json::from_str(&line).context("incomplete native transcript")?;
-        if let Some(forward) = forward.filter(|_| count > 0)
-            && let Some(items) = record["message"]["content"].as_array()
-        {
-            for item in items {
-                match item["type"].as_str() {
-                    Some("tool_use")
-                        if item["name"] == "mcp__facade__send_message"
-                            && item["input"]["text"] == forward =>
-                    {
-                        if let Some(id) = item["id"].as_str() {
-                            calls.insert(id.to_owned());
-                        }
-                    }
-                    Some("tool_result")
-                        if item["tool_use_id"]
-                            .as_str()
-                            .is_some_and(|id| calls.contains(id)) =>
-                    {
-                        if item["is_error"] == true {
-                            refused = true;
-                        } else {
-                            accepted = true;
-                        }
-                    }
-                    _ => {}
-                }
-            }
+        if let Some(forward) = forward.filter(|_| count > 0) {
+            calls.jsonl(cli, &record, forward);
         }
         known |= matches!(record["type"].as_str(), Some("session" | "session_meta"));
         if let Some(content) = user_content(&record) {
@@ -213,7 +187,7 @@ fn jsonl(
         known,
         "native transcript has no recognizable session records"
     );
-    Ok((count, refused && !accepted))
+    Ok((count, calls.outcome()))
 }
 
 pub(super) fn user_content(record: &Value) -> Option<&Value> {
@@ -246,7 +220,8 @@ fn open_code(
     session: &str,
     baton: &str,
     matches: impl Fn(&str) -> bool,
-) -> Result<usize> {
+    forward: Option<&str>,
+) -> Result<(usize, Outcome)> {
     let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let has_v2: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'session_message')",
@@ -310,14 +285,53 @@ fn open_code(
             }
         }
     }
-    Ok(turns.len())
+    let outcome = match forward.filter(|_| !turns.is_empty()) {
+        Some(forward) => open_code_outcome(&db, session, has_v2, forward)?,
+        None => Outcome::NotObserved,
+    };
+    Ok((turns.len(), outcome))
+}
+
+fn open_code_outcome(
+    db: &Connection,
+    session: &str,
+    has_v2: bool,
+    forward: &str,
+) -> Result<Outcome> {
+    let sql = if has_v2 {
+        "SELECT data FROM session_message WHERE session_id = ?1 AND type = 'assistant'
+         AND instr(data, ?2) > 0"
+    } else {
+        "SELECT p.data FROM message m JOIN part p ON p.message_id = m.id
+         WHERE m.session_id = ?1 AND json_extract(m.data, '$.role') = 'assistant'
+         AND instr(p.data, ?2) > 0"
+    };
+    let mut calls = Calls::default();
+    let mut query = db.prepare(sql)?;
+    let mut rows = query.query([session, forward])?;
+    while let Some(row) = rows.next()? {
+        let data: Value = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
+        if has_v2 {
+            for part in data["content"].as_array().into_iter().flatten() {
+                calls.opencode(part, forward);
+            }
+        } else {
+            calls.opencode(&data, forward);
+        }
+    }
+    Ok(calls.outcome())
 }
 
 pub(super) fn stall(evidence: Option<&Audit>) -> &'static str {
     match evidence.and_then(|audit| audit.native_turns) {
         Some(0) => "confirmed_not_received",
         Some(count) if count > 1 => "repeated_terminal_submission",
-        Some(_) if evidence.is_some_and(|audit| audit.forward_error) => "facade_send_failed",
+        Some(_) if evidence.is_some_and(|audit| audit.forward == Outcome::Error) => {
+            "facade_send_failed"
+        }
+        Some(_) if evidence.is_some_and(|audit| audit.forward == Outcome::Unavailable) => {
+            "tool_result_unavailable"
+        }
         Some(_) => "model_stall",
         None => "native_evidence_unavailable",
     }
@@ -359,6 +373,9 @@ mod tests {
     use super::*;
     use facade_scenarios::{TestHome, serde_json::json};
 
+    const INBOUND: &str = "📨 Message m22 from a1\nBaton fixture-1-f number 6";
+    const OUTBOUND: &str = "Baton fixture-1-f number 7";
+
     #[test]
     fn a_confirmed_stall_without_a_native_user_turn_is_lost() -> Result<()> {
         const SESSION: &str = "96da4482-2bae-4a45-b193-a5664c19826c";
@@ -396,7 +413,8 @@ mod tests {
         assert_eq!(audits[0].native_turns, Some(0));
         assert_eq!(stall(audits.first()), "confirmed_not_received");
 
-        let input = json!({"type":"user", "message":{"content":"📨 Message m22 from a1\nBaton fixture-1-f number 6"}});
+        // Synthetic Claude JSONL using the native user, tool_use and tool_result records.
+        let input = json!({"type":"user", "message":{"content":INBOUND}});
         fs::write(&log, format!("{input}\n"))?;
         assert_eq!(stall(actual().first()), "model_stall");
         let send = json!({"type":"assistant", "message":{"content":[{
@@ -413,6 +431,100 @@ mod tests {
         let audits = actual();
         assert!(audits[0].unavailable.is_some());
         assert_eq!(stall(audits.first()), "native_evidence_unavailable");
+        Ok(())
+    }
+
+    #[test]
+    fn a_matching_codex_send_failure_is_read_from_the_rollout() -> Result<()> {
+        // Synthetic Codex records using thread-store/src/local/rollout_migration_tests.rs
+        // for the native mcp_tool_call_end payload and the rollout's response items.
+        let home = TestHome::new("relay-codex-audit");
+        let file = home.folder().join("rollout.jsonl");
+        let input = json!({"type":"response_item", "payload":{
+            "type":"message", "role":"user", "content":[{"type":"input_text","text":INBOUND}]
+        }});
+        let event = json!({"type":"event_msg", "payload":{
+            "type":"mcp_tool_call_end", "call_id":"session-call", "turn_id":"turn",
+            "invocation":{"server":"facade","tool":"send_message","arguments":{"text":OUTBOUND}},
+            "result":{"Ok":{"isError":true,"content":[{"type":"text","text":"denied"}]}}
+        }});
+        fs::write(&file, format!("{input}\n{event}\n"))?;
+        assert_eq!(
+            jsonl(&file, "codex", |text| text == INBOUND, Some(OUTBOUND))?,
+            (1, Outcome::Error)
+        );
+
+        let call = json!({"type":"response_item", "payload":{
+            "type":"function_call", "call_id":"send", "name":"mcp__facade__send_message",
+            "arguments":json!({"text":OUTBOUND}).to_string()
+        }});
+        let result = json!({"type":"response_item", "payload":{
+            "type":"function_call_output", "call_id":"send",
+            "output":format!("Wall time: 0.1000 seconds\nOutput:\n{}",json!({"status":"failure","reason":"unavailable"}))
+        }});
+        fs::write(&file, format!("{input}\n{call}\n"))?;
+        assert_eq!(
+            jsonl(&file, "codex", |text| text == INBOUND, Some(OUTBOUND))?,
+            (1, Outcome::Unavailable)
+        );
+        fs::write(&file, format!("{input}\n{call}\n{result}\n"))?;
+        assert_eq!(
+            jsonl(&file, "codex", |text| text == INBOUND, Some(OUTBOUND))?,
+            (1, Outcome::Error)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_matching_pi_send_failure_is_read_from_its_tool_result() -> Result<()> {
+        // Synthetic Pi JSONL using ToolCall and ToolResultMessage from Pi's packages/ai/src/types.ts.
+        let home = TestHome::new("relay-pi-audit");
+        let file = home.folder().join("session.jsonl");
+        let input = json!({"type":"message","message":{"role":"user","content":[{"type":"text","text":INBOUND}]}});
+        let call = json!({"type":"message","message":{"role":"assistant","stopReason":"toolUse","content":[{
+            "type":"toolCall","id":"pi-call","name":"mcp__facade__send_message","arguments":{"text":OUTBOUND}
+        }]}});
+        let result = json!({"type":"message","message":{"role":"toolResult","toolCallId":"pi-call",
+            "toolName":"mcp__facade__send_message","isError":true,"content":[{"type":"text","text":"denied"}]}});
+        fs::write(&file, format!("{input}\n{call}\n{result}\n"))?;
+        assert_eq!(
+            jsonl(&file, "pi", |text| text == INBOUND, Some(OUTBOUND))?,
+            (1, Outcome::Error)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_matching_opencode_send_failure_is_read_from_the_session_db() -> Result<()> {
+        // Synthetic rows use the pilot's observed session_message table and OpenCode's
+        // packages/core/src/session/message-updater.ts assistant tool state projection.
+        let home = TestHome::new("relay-opencode-audit");
+        let file = home.folder().join("opencode.db");
+        let db = Connection::open(&file)?;
+        db.execute_batch(
+            "CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, data TEXT);",
+        )?;
+        let input = json!({"text": INBOUND});
+        let call = json!({"content":[{"type":"tool","id":"oc-call","name":"facade_send_message",
+            "state":{"status":"error","input":{"text":OUTBOUND},"error":"denied"}}]});
+        db.execute(
+            "INSERT INTO session_message VALUES ('one', 'ses_test', 'user', ?1)",
+            [input.to_string()],
+        )?;
+        db.execute(
+            "INSERT INTO session_message VALUES ('two', 'ses_test', 'assistant', ?1)",
+            [call.to_string()],
+        )?;
+        assert_eq!(
+            open_code(
+                &file,
+                "ses_test",
+                "Baton fixture-1-f number 6",
+                |text| text == INBOUND,
+                Some(OUTBOUND)
+            )?,
+            (1, Outcome::Error)
+        );
         Ok(())
     }
 }
