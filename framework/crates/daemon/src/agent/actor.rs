@@ -38,6 +38,7 @@ use super::person::{
 };
 use super::readiness::{Press, Readiness, StartView};
 use super::screen::LoggedScreen;
+use super::startup_diagnostic::StartupDiagnostic;
 use super::state::{Kept, StateTracker, Viewing, keep};
 use super::terminal::{
     CheckedInput, DeliveryInput, MAX_READ_BYTES, ProbeKey, Terminal, TerminalEvent, TerminalWait,
@@ -195,6 +196,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         screen: None,
         screen_start: Some(screen),
         state: tracker,
+        startup_diagnostic: StartupDiagnostic::default(),
         tools_config: state.tools_config,
         trust_note: state.trust_note,
         input_gate,
@@ -343,6 +345,7 @@ struct Actor {
     /// What the screen starts from, taken as the task begins.
     screen_start: Option<ScreenStart>,
     state: StateTracker,
+    startup_diagnostic: StartupDiagnostic,
     /// The run's configured server file, kept until a connection deadline is reported.
     tools_config: Option<PathBuf>,
     trust_note: Option<PathBuf>,
@@ -646,6 +649,9 @@ impl Actor {
                 }
                 _ = sleep_until(self.watchdog_at), if self.watchdog.is_some() => self.report_trouble(),
                 _ = wait_for_prompt(&mut self.prompt_result) => self.report_trouble(),
+                _ = self.startup_diagnostic.finish(), if self.startup_diagnostic.checking() => {
+                    self.state_changed = true;
+                }
                 // Continuous terminal output must not hold back a glyph frame.
                 _ = sleep_until(self.glyph_at), if self.glyph_at.is_some() => self.advance_glyph(),
                 event = self.terminal.ready_with_input(wait, input, |action| update_write_fence(&mut self.typist, action)) => self.take_terminal(event),
@@ -1042,6 +1048,7 @@ impl Actor {
                 self.links.settled.send_replace(false);
                 let _ = self.links.exit.send(None);
                 self.state.restarted(Instant::now(), tools);
+                self.startup_diagnostic = StartupDiagnostic::default();
                 self.tools_config = tools_config;
                 self.trust_note = trust_note;
                 self.input_gate = InputGate::default();
@@ -3582,7 +3589,17 @@ impl Actor {
         } else {
             Viewing::Unwatched
         };
-        let reading = self.state.read(Instant::now(), viewing);
+        let now = Instant::now();
+        let mut reading = self.state.read(now, viewing);
+        if self.state.missed_native_start(now, &reading) {
+            // START-44: publish the timeout while the diagnostic runs.
+            self.startup_diagnostic.start();
+            if let Some(hint) = self.startup_diagnostic.hint()
+                && let Some(detail) = reading.detail.as_mut()
+            {
+                detail.text = Some(hint.to_owned());
+            }
+        }
         if reading.tools_reason == Some(ToolsReason::NotConnected)
             && let Some(file) = self.tools_config.take()
         {
@@ -3926,6 +3943,48 @@ mod tests {
         let mut actor = new_actor(start, links, false).unwrap();
         actor.screen = Some(LoggedScreen::create(folder.to_owned(), "a1", cols, rows).await);
         (actor, cli)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_error_publishes_before_its_slow_diagnosis() {
+        let home = crate::test_folder::TestFolder::new("actor-slow-startup-diagnosis");
+        let (messages, _) = messages();
+        let (mut actor, _cli) = test_actor(&home, &messages).await;
+        let started = Instant::now();
+        actor.state.restarted(started, crate::ToolsGiven::Injected);
+        let (release, diagnostic) = oneshot::channel::<String>();
+        actor.startup_diagnostic =
+            StartupDiagnostic::Checking(tokio::spawn(async move { diagnostic.await.ok() }));
+        actor.record_state();
+        assert!(!actor.start_prompt_ready());
+        assert_eq!(actor.state_at, Some(started + super::super::START_TIMEOUT));
+        let mut changes = actor.links.changes.subscribe();
+
+        tokio::time::advance(super::super::START_TIMEOUT).await;
+        actor.publish_state();
+        let AgentsUpdate::Updated { agent } = changes
+            .try_recv()
+            .expect("the startup error is sent at the deadline")
+        else {
+            panic!("expected the agent update");
+        };
+        assert_eq!(agent.state, ManagedAgentState::Error);
+        assert_eq!(agent.tools_reason, Some(ToolsReason::NotConnected));
+        assert_eq!(agent.state_detail.unwrap().text, None);
+        assert!(actor.start_prompt_ready());
+
+        let hint = "The account reached its inotify instance limit";
+        release.send(hint.to_owned()).unwrap();
+        actor.startup_diagnostic.finish().await;
+        actor.publish_state();
+        let AgentsUpdate::Updated { agent } = changes
+            .try_recv()
+            .expect("the completed diagnosis updates the startup error")
+        else {
+            panic!("expected the agent update");
+        };
+        assert_eq!(agent.state, ManagedAgentState::Error);
+        assert_eq!(agent.state_detail.unwrap().text.as_deref(), Some(hint));
     }
 
     // Muse 1.4.25 on Windows, 120 columns by 30 rows. The composer and its cursor are

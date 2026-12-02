@@ -391,6 +391,19 @@ impl StateTracker {
         (!self.question.pauses_start).then(|| self.question.deadline(self.started))
     }
 
+    /// START-44, START-46: an expired startup with no native readiness evidence.
+    pub(super) fn missed_native_start(&self, now: Instant, reading: &StateReading) -> bool {
+        !self.evidence.shown
+            && self.start_bound().is_some_and(|deadline| now >= deadline)
+            && match reading.detail.as_ref().and_then(|detail| detail.reason) {
+                Some(StateReason::NotReady) => true,
+                Some(StateReason::ToolsUnavailable) => {
+                    reading.tools_reason == Some(ToolsReason::NotConnected)
+                }
+                _ => false,
+            }
+    }
+
     /// Whether the native startup allows the Typist to take the first prompt.
     pub(super) fn native_prompt_ready(&self, not_ready: bool) -> bool {
         (self.evidence.shown || not_ready)
@@ -1536,6 +1549,25 @@ mod tests {
             ToolsState::Connecting,
             "a resumed run is given its tools anew"
         );
+    }
+
+    #[test]
+    fn start_diagnosis_requires_expiry_and_missing_native_readiness() {
+        let started = Instant::now();
+        let deadline = started + START_TIMEOUT;
+        for tools in [ToolsGiven::NotInjected, ToolsGiven::Injected] {
+            let mut agent =
+                StateTracker::new(Some(grok_rule()), started, Kept::new_run(tools), None, None);
+            let reading = agent.read(started, Viewing::Unwatched);
+            assert!(!agent.missed_native_start(started, &reading));
+
+            let reading = agent.read(deadline, Viewing::Unwatched);
+            assert!(agent.missed_native_start(deadline, &reading));
+
+            agent.evidence.observe(Some(ScreenState::Idle));
+            let reading = agent.read(deadline, Viewing::Unwatched);
+            assert!(!agent.missed_native_start(deadline, &reading));
+        }
     }
 
     #[test]

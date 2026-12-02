@@ -388,7 +388,8 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
   carry a terminal (`terminal_lines.rs`) and, on Unix, descriptors over sockets (`descriptors.rs`);
   the person's console (`console.rs`); private files
   and folder keys (`files.rs`); SSH arguments and subprocess I/O (`ssh.rs`); the published
-  installer commands (`install.rs`); the open-file limit (`limits.rs`); random bytes (`random.rs`).
+  installer commands (`install.rs`); the open-file limit and Linux inotify capacity (`limits.rs`);
+  random bytes (`random.rs`).
 - **Keeps:** every branch by system in the crate is here: Linux, macOS and Windows. Each module's
   file is its face, the same on every system; each system's code is beside it, in
   `<module>/unix.rs` and `<module>/windows.rs`, or in the face itself for the Unix code that was
