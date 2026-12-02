@@ -2018,12 +2018,21 @@ fn a_saved_row_s_reference_resumes_its_session_where_managed_sessions_share_its_
     };
     resume_in_background(ENDED, ENDED, "ended.args");
     resume_in_background(RUNNING, RUNNING, "running.args");
-    let active = home.list_table();
+    // DAPI-17: The CLI can write its argv before Facade learns its session name.
     let agent = |label| {
-        let row = active
-            .row("SESSION", label)
-            .unwrap_or_else(|| panic!("{label}: {active:?}"));
-        active.cell(row, "REFERENCE").to_string()
+        let mut reference = None;
+        assert!(
+            wait_until(LOADED_TIMEOUT, || {
+                let active = home.list_table();
+                reference = active
+                    .row("SESSION", label)
+                    .map(|row| active.cell(row, "REFERENCE").to_string());
+                reference.is_some()
+            }),
+            "{label}: {:?}",
+            home.list_table()
+        );
+        reference.unwrap()
     };
     let (ended, running) = (
         agent("the ended agent's conversation"),

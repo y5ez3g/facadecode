@@ -6820,8 +6820,9 @@ fn relayed_hop_failing(name: &str, failure: &str) -> RelayedHop {
     origin.run_facade_ok(&["list", "--machine", "provider"]);
 
     std::fs::write(middle.folder().join(failure), []).unwrap();
+    // NET-16: The provider's route withdrawal starts another 30-second idle period on the first hop.
     assert!(
-        wait_until(secs(60), || {
+        wait_until(secs(90), || {
             machine_json(&origin, &provider_id).is_none_or(|row| row.get("route").is_none())
                 && machine_json(&origin, &middle_id).is_some_and(|row| row.get("route").is_none())
         }),
