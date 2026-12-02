@@ -94,10 +94,10 @@ export class TerminalReplies {
 	/**
 	 * `data`, as the terminal typed it at `at`, without the answers the program is not to have: the answers to the window's own colour
 	 * questions, always; every answer ptyd gives itself - its colour reports too, which teach the window its colours - and one only the
-	 * editor gives that does not answer a question of its kind written within {@link FRESH_REPLY_MS}, unless `passAnswers` - a ptyd of an
-	 * earlier protocol answers none, and the editor's answers are the program's then. Keys, pastes and mouse reports go through as typed.
+	 * editor gives that does not answer a question of its kind written within {@link FRESH_REPLY_MS}. Keys, pastes and mouse reports go
+	 * through as typed.
 	 */
-	typed(data: string, at: number, passAnswers = false): string {
+	typed(data: string, at: number): string {
 		if (!data.includes('\x1b')) {
 			return data;
 		}
@@ -116,10 +116,7 @@ export class TerminalReplies {
 						return '';
 					}
 				}
-				return passAnswers ? answer : '';
-			}
-			if (passAnswers) {
-				return answer;
+				return '';
 			}
 			const kind = editorKind(answer);
 			if (kind !== undefined) {

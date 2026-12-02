@@ -29,8 +29,8 @@ export interface AgentTerminal {
 	/** Closes its tab, the run and its pseudoterminal going on: opened again, it draws the run's screen (LIFECYCLE-2.2). */
 	hide(): boolean;
 	rename(name: string): void;
-	/** Its agent's short ID, and whether its tab shows it (LIFECYCLE-2.2). */
-	label(alias: string, shown: boolean): void;
+	/** Its agent's reference, and whether the agent's name repeats (LIFECYCLE-2.2). */
+	label(reference: string, repeated: boolean): void;
 	dispose(): void;
 }
 
@@ -849,8 +849,7 @@ export class AgentTerminals implements vscode.Disposable {
 
 	/** Register the pseudoterminal first; the coordinator opens the native tab after registering its run. */
 	create(facts: Pick<PairFacts, 'run' | 'name' | 'cli' | 'pinned'> & { readonly cwd?: string }, reveal: boolean): AgentTerminal {
-		const pty = new AgentPty(facts.name, line => this.options.log(line), () => this.still(), (osc, rgb) => this.options.colours?.learn(osc, rgb),
-			() => this.options.colours?.current() ?? {});
+		const pty = new AgentPty(facts.name, () => this.still(), (osc, rgb) => this.options.colours?.learn(osc, rgb));
 		pty.muteInput(this.borrowing > 0);
 		const covered = reveal ? undefined : vscode.window.tabGroups.activeTabGroup.activeTab;
 		const pair: TerminalEntry = {
@@ -929,7 +928,7 @@ export class AgentTerminals implements vscode.Disposable {
 				pair.name = name;
 				pty.rename(name);
 			},
-			label: (alias, shown) => pty.label(alias, shown),
+			label: (reference, repeated) => pty.label(reference, repeated),
 			dispose: () => this.remove(pair)
 		};
 	}

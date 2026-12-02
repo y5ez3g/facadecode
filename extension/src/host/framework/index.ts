@@ -121,6 +121,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			log: log.event,
 			colours,
 			viewer: vscode.workspace.name ?? vscode.env.appName,
+			places: context.workspaceState,
 			...(terminalOwner ? { terminalOwner } : {})
 		});
 		disposables.push(terminals);

@@ -14,7 +14,7 @@
 		},
 		"Terminal view": {
 			"Editor tabs": ["host/framework/terminals.ts", "host/terminal/agentTerminals.ts"],
-			"Terminal data and input": ["base/mouseModes.ts", "base/mouseReports.ts", "base/terminalReplies.ts", "host/terminal/agentPty.ts", "host/terminal/hiddenAnswers.ts", "host/terminal/terminalColours.ts"]
+			"Terminal data and input": ["base/mouseModes.ts", "base/mouseReports.ts", "base/terminalReplies.ts", "host/terminal/agentPty.ts", "host/terminal/terminalColours.ts"]
 		},
 		"Launch and locations": {
 			"Directory catalog and history": ["core/locations/catalog.ts", "host/framework/catalog.ts", "host/locations/gitEvents.ts", "host/locations/service.ts", "ui/pickers/launchLocation.ts"],
@@ -53,7 +53,6 @@
 			"Root": ["messageOf"],
 			"Roster and Pins": ["codeOf", "messageOf"],
 			"Stale tab cleanup": ["messageOf"],
-			"Terminal data and input": ["messageOf"],
 			"Window identity": ["messageOf"]
 		},
 		"base/files.ts": {

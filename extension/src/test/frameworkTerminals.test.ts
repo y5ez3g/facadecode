@@ -16,7 +16,65 @@ const server = '00000000-0000-4000-8000-000000000003';
 const none = { dispose() { } };
 
 suite('Facade Framework terminals', () => {
-	test('Attach redraws after a refused watch or lost connection, ignores old watches and drops only unsent bytes (RULES-6.3)', async () => {
+	test('a tab\'s native Pin, its marked close and its group reach the agents, and a Pin reaches its tab (LIFECYCLE-3.4, 3.5)', async () => {
+		type Reports = { pinned(run: string, pinned: boolean): void; placed(run: string, column: number | undefined): void; closed(run: string, marked: boolean): void };
+		let reports!: Reports;
+		const marks: [string, boolean][] = [];
+		const turns: (number | undefined)[] = [];
+		class AgentTerminals {
+			constructor(options: Reports) { reports = options; }
+			create() {
+				return {
+					pty: { isOpen: true, bind() { }, label() { } }, label() { }, isOpen: () => true, open() { },
+					openInTurn(column?: number) { turns.push(column); return true; },
+					async markOpened() { }, dispose() { }
+				};
+			}
+			pin(run: string, pinned: boolean) { marks.push([run, pinned]); }
+			turnsOver() { }
+			async finishRestore() { }
+			dispose() { }
+		}
+		const vscode = { EventEmitter: TestEmitter, l10n: { t: (message: string) => message } };
+		const { FrameworkTerminals } = withModules({ vscode, '../terminal/agentTerminals': { AgentTerminals } })<typeof import('../host/framework/terminals')>(require.resolve('../host/framework/terminals'));
+		const stored = new Map<string, unknown>();
+		const places = { get: <T>(key: string) => stored.get(key) as T | undefined, update: async (key: string, value: unknown) => { stored.set(key, value); } };
+		const link = { connected: true, onDidConnect: () => none } as unknown as FrameworkLink;
+		const facts = (run: string) => ({ run, name: run, cli: 'codex', displayName: 'Codex', command: 'codex', cwd: '/work' });
+		const options = { viewer: 'VS Code: Fixture', media: {} as never, log: () => undefined, places };
+		const terminals = new FrameworkTerminals(link, options);
+		const pins: unknown[] = [];
+		const closes: string[] = [];
+		terminals.onDidPinTab(change => pins.push(change));
+		terminals.onDidCloseMarkedTab(run => closes.push(run));
+		terminals.openPair(facts('a1'), { reveal: false, hidden: true });
+		terminals.openPair(facts('a2'), { reveal: false, hidden: true });
+		reports.pinned('a1', true);
+		reports.pinned('a1', false);
+		reports.closed('a1', false);
+		reports.closed('a2', true);
+		assert.deepStrictEqual(pins, [{ run: 'a1', pinned: true }, { run: 'a1', pinned: false }]);
+		assert.deepStrictEqual(closes, ['a2'], 'only a close of a tab showing its mark Unpins');
+		terminals.pin('a1', true);
+		terminals.pin('gone', true);
+		assert.deepStrictEqual(marks, [['a1', true]]);
+		reports.placed('a1', 2);
+		reports.placed('a2', undefined);
+		await Promise.resolve();
+		assert.deepStrictEqual(stored.get('facade.tabPlaces'), { a1: { column: 2 }, a2: 'hidden' });
+		terminals.removePair('a2');
+		await Promise.resolve();
+		assert.deepStrictEqual(stored.get('facade.tabPlaces'), { a1: { column: 2 } }, 'a run gone keeps no place');
+		terminals.dispose();
+		// The next activation, as a reload: the pinned agent's tab opens in its group
+		const reloaded = new FrameworkTerminals(link, options);
+		reloaded.openPair(facts('a1'), { reveal: false, hidden: true });
+		await reloaded.openPinned('a1');
+		assert.deepStrictEqual(turns, [2]);
+		reloaded.dispose();
+	});
+
+	test('Attach redraws after a refused watch or lost connection, ignores old watches and reports dropped input once per disconnect (RULES-6.3)', async () => {
 		const watches: { args: () => AttachWatchArgs; listener: AttachListener; disposed: boolean }[] = [];
 		const retries = new Set<() => void>();
 		const sent: string[] = [];
@@ -33,7 +91,7 @@ suite('Facade Framework terminals', () => {
 		const { AgentPty } = load<typeof import('../host/terminal/agentPty')>(require.resolve('../host/terminal/agentPty'));
 		const { WindowColours } = load<typeof import('../host/terminal/terminalColours')>(require.resolve('../host/terminal/terminalColours'));
 		const colors = new WindowColours();
-		const pty: AgentPty = new AgentPty('Fixture', () => undefined, undefined, (osc, rgb) => colors.learn(osc, rgb));
+		const pty: AgentPty = new AgentPty('Fixture', undefined, (osc, rgb) => colors.learn(osc, rgb));
 		pty.onDidOverrideDimensions(grid => renderer.push(grid));
 		pty.onDidWrite(data => {
 			if (!data.startsWith('\x1b]10;?')) { writes.push(data); renderer.push(data); }
@@ -43,6 +101,7 @@ suite('Facade Framework terminals', () => {
 				return {
 					isOpen: () => pty.isOpen,
 					reveal() { if (!pty.isOpen) { pty.open({ columns: 87, rows: 31 }); } return true; },
+					label: pty.label.bind(pty),
 					dispose() { pty.dispose(); }, pty
 				};
 			}
@@ -108,10 +167,9 @@ suite('Facade Framework terminals', () => {
 		draw(old, 'first screen', gpu, args => attachResize.push(args));
 		await terminals.attached(run);
 		const notice = (text: string) => `\x1b7\x1b[999;1H\x1b[0m\x1b[2K${text}\x1b8`;
-		const lost = notice('Connection lost. Reconnecting. Keys typed while disconnected are not sent.');
-		const dropped = (bytes: number) => notice(`Keys not sent: ${bytes} bytes.`);
-		assert.deepStrictEqual(writes, [lost, 'first screen', dropped(2)]);
-		assert.deepStrictEqual(renderer.slice(-3), [{ columns: 80, rows: 24 }, 'first screen', dropped(2)]);
+		const lost = notice('Connection lost. Reconnecting… Keys typed while disconnected are not sent.');
+		assert.deepStrictEqual(writes, [lost, 'first screen']);
+		assert.deepStrictEqual(renderer.slice(-2), [{ columns: 80, rows: 24 }, 'first screen']);
 		assert.deepStrictEqual(attachResize, [{ size: { cols: 87, rows: 31 }, colors: { foreground: '#cccccc', background: '#1f1f1f', cursor: '#cccccc' } }]);
 		old.change({ kind: 'redraw', data: Buffer.from('resized screen').toString('base64'), size: { cols: 83, rows: 26 } });
 		assert.deepStrictEqual(renderer.slice(-2), [{ columns: 83, rows: 26 }, 'resized screen']);
@@ -128,7 +186,7 @@ suite('Facade Framework terminals', () => {
 		assert.strictEqual(attachResize.length, 1);
 		const reconnectedResize: Parameters<ResizeAttach>[0][] = [];
 		draw(old, 'reconnected screen', gpu, args => reconnectedResize.push(args));
-		assert.deepStrictEqual(writes.slice(-3), [lost, 'reconnected screen', dropped(7)]);
+		assert.deepStrictEqual(writes.slice(-2), [lost, 'reconnected screen']);
 		assert.deepStrictEqual(reconnectedResize[0], { size: { cols: 101, rows: 39 }, colors: { foreground: '#cccccc', background: '#191a1b', cursor: '#cccccc' } });
 		vscode.window.activeColorTheme.kind = 1;
 		themeChanges.fire();
@@ -150,7 +208,7 @@ suite('Facade Framework terminals', () => {
 		assert.deepStrictEqual(watches.map(watch => watch.args()), Array(3).fill({
 			target: ref, viewer: 'VS Code: Fixture', keep_scrollback: true, size: { cols: 101, rows: 39 }
 		}));
-		assert.deepStrictEqual(writes, [lost, 'first screen', dropped(2), 'resized screen', lost, 'reconnected screen', dropped(7), lost, 'second']);
+		assert.deepStrictEqual(writes, [lost, 'first screen', 'resized screen', lost, 'reconnected screen', lost, 'second']);
 		assert.deepStrictEqual(sent, ['while connected', 'after the redraw']);
 		assert.strictEqual(retries.size, 0);
 		fresh.ended?.(unavailable);
@@ -163,7 +221,7 @@ suite('Facade Framework terminals', () => {
 		pty.close();
 		assert.strictEqual(watches[3].disposed, true);
 		await terminals.reveal(run, { preserveFocus: false });
-		const closed = assert.rejects(terminals.attached(run), /terminal closed before Attach/);
+		const closed = assert.rejects(terminals.attached(run), { message: 'the terminal was closed while connecting' });
 		pty.close();
 		await closed;
 		assert.strictEqual(watches[4].disposed, true);
