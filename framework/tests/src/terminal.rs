@@ -17,6 +17,22 @@ use std::process::Child;
 #[cfg(windows)]
 use windows::{Child, Console};
 
+type FrameObserver = Box<dyn FnMut(u64, &facade_screen::Screen) + Send>;
+
+struct OutputChunk {
+    at_ns: u64,
+    bytes: Vec<u8>,
+}
+
+impl OutputChunk {
+    fn received(bytes: &[u8], timed: bool) -> Self {
+        Self {
+            at_ns: if timed { perf::now_ns() } else { 0 },
+            bytes: bytes.to_vec(),
+        }
+    }
+}
+
 /// A test program with its own terminal and parsed screen.
 pub struct TestTerminal {
     writer: Arc<Mutex<File>>,
@@ -140,7 +156,7 @@ impl TestTerminal {
 
     /// A terminal that answers no query, as one at the far end of a slow connection has not yet.
     pub fn spawn_silent(command: &mut Command, cols: u16, rows: u16) -> TestTerminal {
-        Self::spawn_answering(command, cols, rows, None)
+        Self::spawn_answering(command, cols, rows, None, None)
     }
 
     pub fn spawn_with_colors(
@@ -149,7 +165,22 @@ impl TestTerminal {
         rows: u16,
         colors: facade_screen::TerminalColors,
     ) -> TestTerminal {
-        Self::spawn_answering(command, cols, rows, Some(colors))
+        Self::spawn_answering(command, cols, rows, Some(colors), None)
+    }
+
+    pub(crate) fn spawn_observing(
+        command: &mut Command,
+        cols: u16,
+        rows: u16,
+        observe: impl FnMut(u64, &facade_screen::Screen) + Send + 'static,
+    ) -> TestTerminal {
+        Self::spawn_answering(
+            command,
+            cols,
+            rows,
+            Some(facade_screen::TerminalColors::default()),
+            Some(Box::new(observe)),
+        )
     }
 
     fn spawn_answering(
@@ -157,6 +188,7 @@ impl TestTerminal {
         cols: u16,
         rows: u16,
         colors: Option<facade_screen::TerminalColors>,
+        mut observer: Option<FrameObserver>,
     ) -> TestTerminal {
         #[cfg(unix)]
         let (child, master, mut reader) = start(command, cols, rows);
@@ -179,8 +211,9 @@ impl TestTerminal {
         );
         // An anonymous pipe has no wait for readiness: on Windows a thread of its own blocks in its
         // reads, and hands what it read over a channel, which the loop waits on.
+        let timed = observer.is_some();
         #[cfg(windows)]
-        let chunks = windows::reading(reader, paused.clone());
+        let chunks = windows::reading(reader, paused.clone(), timed);
         std::thread::spawn(move || {
             #[cfg(unix)]
             let mut buffer = [0u8; 65536];
@@ -196,7 +229,7 @@ impl TestTerminal {
                     Some(false) => None,
                     Some(true) => match reader.read(&mut buffer) {
                         Ok(0) | Err(_) => break,
-                        Ok(n) => Some(buffer[..n].to_vec()),
+                        Ok(n) => Some(OutputChunk::received(&buffer[..n], timed)),
                     },
                 };
                 #[cfg(windows)]
@@ -205,10 +238,23 @@ impl TestTerminal {
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 };
-                if let Some(bytes) = read {
+                if let Some(OutputChunk { at_ns, bytes }) = read {
                     output_in.lock().unwrap().extend_from_slice(&bytes);
                     arrived_in.notify_all();
-                    replies.extend(screen_in.lock().unwrap().feed(&bytes).query_replies);
+                    let mut screen = screen_in.lock().unwrap();
+                    let parsed = if let Some(observe) = observer.as_mut() {
+                        screen.feed_observing(
+                            &bytes,
+                            Some(&mut |update| {
+                                if let facade_screen::InputEvent::Frame(screen, _) = update {
+                                    observe(at_ns, screen);
+                                }
+                            }),
+                        )
+                    } else {
+                        screen.feed(&bytes)
+                    };
+                    replies.extend(parsed.query_replies);
                 }
                 {
                     // Apply a synchronized update when its timeout expires.
@@ -218,6 +264,9 @@ impl TestTerminal {
                         .is_some_and(|deadline| Instant::now() >= deadline)
                     {
                         replies.extend(screen.end_synchronized_update().query_replies);
+                        if let Some(observe) = observer.as_mut() {
+                            observe(perf::now_ns(), &screen);
+                        }
                     }
                 }
                 if answers && !replies.is_empty() {
@@ -437,6 +486,7 @@ impl Drop for TestTerminal {
 /// where the system's holds it to its frame cadence.
 #[cfg(windows)]
 mod windows {
+    use super::OutputChunk;
     use std::ffi::OsStr;
     use std::fs::File;
     use std::io;
@@ -762,7 +812,8 @@ mod windows {
     pub fn reading(
         mut reader: File,
         paused: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    ) -> std::sync::mpsc::Receiver<Vec<u8>> {
+        timed: bool,
+    ) -> std::sync::mpsc::Receiver<OutputChunk> {
         use std::io::Read;
         let (chunks, read) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -775,7 +826,10 @@ mod windows {
                 match reader.read(&mut buffer) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        if chunks.send(buffer[..n].to_vec()).is_err() {
+                        if chunks
+                            .send(OutputChunk::received(&buffer[..n], timed))
+                            .is_err()
+                        {
                             break;
                         }
                     }

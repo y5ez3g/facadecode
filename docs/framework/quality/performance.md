@@ -234,6 +234,12 @@ recompute and compare.
 The breakdowns cited on this page (commits per message, where start and cold-connect time goes, threads under
 load) come from measurement builds' marks and counters, summarized in each run's `summary.json`.
 
+The real-CLI attach probe records the key's monotonic time in `at_ns` and the time the complete draft first
+appears in `parts.echo.shown_ns`. The matching frame index points into the `frames_ns` array in the probe's
+`.echo.frames` sample. The probe observes for two more seconds after its deadline. A late echo retains its time
+and counts as a deadline failure. An echo with no observed match retains the last observation time.
+[Terminal frame rules](../spec/terminals.md#rules)
+
 ### Earlier baseline: the 0.0.2 acceptance round
 
 Measured in the PR3 acceptance round on 2026-11-30, on the fleet [acceptance](acceptance.md#the-fleet) describes,

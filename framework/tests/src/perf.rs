@@ -21,7 +21,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
+mod echo;
 mod process;
+pub use echo::{EchoAttempt, EchoProbe};
 pub use process::ProcessSampler;
 
 /// Facade's own time may be this many milliseconds, or [`BUDGET_SHARE`] of the total if larger.
