@@ -276,25 +276,20 @@ impl Store {
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(unreadable)?;
-        // The store sets its connection's page-cache target (ARCH-3).
-        #[cfg(any(windows, feature = "perf"))]
-        {
-            let cache_kib = cfg!(windows).then_some(128);
-            #[cfg(feature = "perf")]
-            let cache_kib = {
-                let measured: Option<i32> = super::perf_number("FACADE_PERF_SQLITE_CACHE_KIB")?;
-                anyhow::ensure!(
-                    measured.is_none_or(|kib| kib > 0),
-                    "FACADE_PERF_SQLITE_CACHE_KIB must be positive"
-                );
-                measured.or(cache_kib)
-            };
-            if let Some(kib) = cache_kib {
-                connection
-                    .pragma_update(None, "cache_size", -kib)
-                    .map_err(unreadable)?;
-            }
-        }
+        // The store sets the same page-cache target on every platform (ARCH-3, STORE-2).
+        let cache_kib = 2_000;
+        #[cfg(feature = "perf")]
+        let cache_kib = {
+            let measured: Option<i32> = super::perf_number("FACADE_PERF_SQLITE_CACHE_KIB")?;
+            anyhow::ensure!(
+                measured.is_none_or(|kib| kib > 0),
+                "FACADE_PERF_SQLITE_CACHE_KIB must be positive"
+            );
+            measured.unwrap_or(cache_kib)
+        };
+        connection
+            .pragma_update(None, "cache_size", -cache_kib)
+            .map_err(unreadable)?;
         if !has_tables {
             initialize(&mut connection, held)
                 .map_err(|err| anyhow::anyhow!("could not initialize {}: {err}", path.display()))?;
@@ -1331,6 +1326,23 @@ pub(crate) mod tests {
             prompt: None,
             location_id: facade_base::model::machine::location_id("/work"),
         }
+    }
+
+    #[test]
+    fn the_store_opens_with_the_shared_page_cache_target() {
+        let framework = framework("cache-target");
+        let opened = Store::open(&framework, &[]).unwrap();
+        let cache_kib: i32 = opened
+            .store
+            .connection
+            .lock()
+            .unwrap()
+            .pragma_query_value(None, "cache_size", |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            cache_kib, -2_000,
+            "STORE-2: one cache target on every platform"
+        );
     }
 
     #[test]

@@ -134,8 +134,9 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   daemon needs its in-memory binding and renewed proof. A new daemon refuses a reconnect without
   the original binding. Each open request reserves its ID until its response task ends.
 - The daemon's blocking pool has up to 64 threads and returns idle threads after one second on all
-  platforms. On Windows, the daemon keeps two Tokio workers for asynchronous work and its SQLite
-  connection uses a 128 KiB page cache target with WAL and FULL synchronization.
+  platforms. On Windows, the daemon keeps two Tokio workers for asynchronous work.
+- The daemon's SQLite connection uses WAL, full synchronization and a shared 2,000 KiB page-cache
+  target on every platform. SQLite allocates the cache as the connection uses pages.
 - A terminal can request takeover by a newer build. The daemon checks the target daemon's
   supported API separately from the version negotiated with the keeper holding its CLIs.
   A compatible takeover hands each PTY back to the new daemon through `agent.sync`.
