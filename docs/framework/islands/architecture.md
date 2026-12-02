@@ -34,7 +34,7 @@ requests over SSH when the target agent runs on another machine.
 | Hook | `facade hook …`, run by a CLI | One hook call. It uses the run's files and exits 0 | The command and a worker for the [bounded stdin read](../../../framework/crates/facade/src/hooks.rs) (`read_json`) |
 | Keeper | `facade keeper` | While it holds a CLI or a daemon runs | One, around one `poll`, or on Windows one I/O completion port: no tokio, no locks |
 | Daemon | `facade daemon` | Until 30 seconds pass with no running agent, local client, open machine session or unfinished work | A tokio runtime (below) |
-| Relay | `facade-mcp`, run by a CLI or an MCP client | As long as its MCP client runs | One, around one `poll`; on Windows the loop around an I/O completion port, and one thread that reads standard input |
+| Relay | `facade-mcp`, run by a CLI or an MCP client | As long as its MCP client runs | A `poll` loop on Unix. On Windows, an I/O completion loop and a standard-input reader. Startup uses a temporary worker. |
 | Editor | VS Code workspace extension host | A workspace's connection and its terminal views | The host's Node event loop and asynchronous daemon connection. [Editor entry and Attach](../../extension/spec/window.md#the-connection) |
 | Remote Shell | `facade machine serve`, run by SSH | The peer stream to the remote daemon | Blocking relay with a worker for the other direction. [Remote stdio bridge](../../../framework/crates/facade/src/machine.rs) (`serve_stdio`) |
 | CLI | `claude`, `codex`, … | Until it ends or is stopped | The CLI's own |
@@ -260,8 +260,9 @@ framework
    exposes only the required items at the narrowest visibility. Review checks which modules use crate-visible items
    against the parent's approved dependencies.
 5. **ARCH-5** **Locks.** Only the daemon nests locks, in the order [daemon](daemon.md) gives: its layer's
-   first, a part's after. The keeper and the relay take no locks: the keeper has one thread, and the relay one on
-   macOS and Linux and two on Windows, its loop and the thread that reads its standard input.
+   first, a part's after. The keeper and the relay take no locks. The keeper has one thread. The relay has one
+   steady thread on macOS and Linux and two on Windows, its loop and standard-input reader. A temporary worker
+   runs startup and wakes the loop when it completes.
 6. **ARCH-6** **One place for each kind of knowledge.** Base's platform, Keeper and Relay own OS-specific process,
    terminal and transport behavior. Shell's [repair-command formatter](../../../framework/crates/facade/src/errors.rs) (`repair_command`)
    selects the quoting syntax displayed to the person. Rules owns CLI-specific behavior; Base holds the texts a model

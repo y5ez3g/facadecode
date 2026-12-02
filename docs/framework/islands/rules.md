@@ -182,6 +182,9 @@ read every rule file, so a release never carries one that fails its checks.
   Both use `wire_managed` to configure the CLI's connection to Facade API v1's MCP entry point.
   Each composes `launch_notes` from the options, environment, and configuration it added.
   The Daemon adds its file and environment changes and records confirmed startup answers.
+  `CommandLine::launch_checks` validates the composed settings. The daemon then passes the resolved command
+  to `LaunchChecks::check_program`, which applies CLI-specific refusal rules with Base's platform checks
+  before launch files are written or the keeper starts the program (ARCH-6, START-21, START-30).
   These notes carry names and purposes so the Shell can display them without exposing credentials.
   `LaunchPolicy` carries the authenticated launch origin and the folder when YOLO is on.
 - The `entries` module reads `clis` in `facade.json`. `entries::select` checks the exact entry key.
