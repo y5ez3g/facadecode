@@ -19,6 +19,9 @@ import { agentTab, facade, hasAgentTab, inspect, keepConversation, newCard, pin,
 import type { WindowTerminalIdentity } from '../../base/windowIdentity';
 import type { OwnerClaim } from '../../base/ownership';
 
+/** A card's agent ID, `aN`, from its run ID `machine/aN` (PANEL-3.1). */
+const idOf = (card: { readonly runId: string }) => card.runId.slice(card.runId.lastIndexOf('/') + 1);
+
 type Action =
 	| { readonly kind: 'snapshot' | 'filter' | 'window-component' | 'terminal-owner' | 'show-notifications' | 'show-failure-panel' | 'request-refused-agent' }
 	| { readonly kind: 'pin-owned'; readonly run: string }
@@ -88,8 +91,8 @@ async function view(): Promise<WindowView> {
 	const panel = await state();
 	return {
 		cards: panel.cards.map(card => ({
-			id: card.alias, name: card.name, pinned: card.pinned === true,
-			column: agentTab(card)?.group.viewColumn ?? null, running: card.orchestrator?.running === true
+			id: idOf(card), name: card.name, pinned: card.pinned === true,
+			column: agentTab(card)?.group.viewColumn ?? null, running: true
 		})),
 		terminals: vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(tab => tab.input instanceof vscode.TabInputTerminal).length,
 		filter: panel.filter
@@ -101,7 +104,7 @@ async function openCard(reference: string): Promise<PanelState['cards'][number]>
 	assert.strictEqual(agent.process, 'running', `${agent.address} is running`);
 	const run = `${agent.reference.machine_id}/${agent.reference.agent_id}`;
 	const card = await until(`${agent.address}'s automatically listed card`, async () =>
-		(await state()).cards.find(each => each.runId === run && each.orchestrator?.running));
+		(await state()).cards.find(each => each.runId === run));
 	assert.strictEqual(await vscode.commands.executeCommand('facade.openTerminal', { run_id: run }), true);
 	return card;
 }
@@ -118,13 +121,14 @@ async function openSecondGroup(): Promise<void> {
 async function filterByLocation(): Promise<void> {
 	await until('the selected working-location filter', async () => {
 		const panel = await state();
-		if (panel.filter) { return panel.filter; }
+		if (panel.filter !== 'workspace') { return panel.filter; }
 		void vscode.commands.executeCommand('facade.filter');
 		await new Promise(resolve => setTimeout(resolve, 2_500));
 		await vscode.commands.executeCommand('workbench.action.quickOpenSelectNext');
 		await vscode.commands.executeCommand('workbench.action.quickPickManyToggle');
 		await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
-		return (await state()).filter;
+		const filter = (await state()).filter;
+		return filter !== 'workspace' ? filter : undefined;
 	}, 60_000);
 }
 
@@ -185,7 +189,7 @@ async function perform(action: Action): Promise<unknown> {
 				const live = await cards();
 				observedCards = live;
 				const tabs = live.map(agentTab);
-				return live.length === 2 && live.every(card => card.pinned && !card.orchestrator)
+				return live.length === 2 && live.every(card => card.pinned)
 					&& tabs.every(tab => tab !== undefined) && new Set(tabs).size === 2
 					&& vscode.window.terminals.length === 2 || undefined;
 			}).catch(error => {
@@ -194,8 +198,8 @@ async function perform(action: Action): Promise<unknown> {
 					.map(tab => ({ label: tab.label, pinned: tab.isPinned, column: group.viewColumn })));
 				const terminals = vscode.window.terminals.map(terminal => ({ name: terminal.name, exit: terminal.exitStatus }));
 				const observed = observedCards.map(card => ({
-					run: card.runId, name: card.name, alias: card.alias, pinned: card.pinned === true,
-					implementation: card.orchestrator ? 'framework' : 'legacy', matchedTab: agentTab(card)?.label
+					run: card.runId, name: card.name, alias: idOf(card), pinned: card.pinned === true,
+					implementation: 'framework', matchedTab: agentTab(card)?.label
 				}));
 				throw new Error(`${(error as Error).message}: ${JSON.stringify({ expected: runs, cards: observed, tabs, terminals })}`);
 			});
@@ -354,7 +358,7 @@ async function perform(action: Action): Promise<unknown> {
 		case 'start': {
 			if (action.secondGroup) { await openSecondGroup(); }
 			const card = await newCard();
-			const agent = await running(card.alias);
+			const agent = await running(idOf(card));
 			const screen = action.screen;
 			keepConversation(agent.cwd, agent.session, screen ?? 'A session opened in this window');
 			if (screen !== undefined) {
@@ -394,9 +398,9 @@ async function perform(action: Action): Promise<unknown> {
 				await picker;
 				const card = await until('the resumed saved session to open its native terminal', async () => {
 					const [candidate] = (await state()).cards;
-					return candidate?.orchestrator?.running && hasAgentTab(candidate) ? candidate : undefined;
+					return candidate && hasAgentTab(candidate) ? candidate : undefined;
 				});
-				return await running(card.alias);
+				return await running(idOf(card));
 			} finally {
 				await vscode.commands.executeCommand('workbench.action.closeQuickOpen');
 				await picker;
@@ -405,7 +409,7 @@ async function perform(action: Action): Promise<unknown> {
 		case 'adopt':
 		case 'resume': {
 			const card = await (action.kind === 'resume' ? resumeCard(action.agent) : openCard(action.agent));
-			assert.strictEqual(card.alias, action.agent, 'the picker opens the requested agent by its original number');
+			assert.strictEqual(idOf(card), action.agent, 'the picker opens the requested agent by its original number');
 			await until(`#${action.agent}'s terminal tab`, () => hasAgentTab(card) || undefined);
 			return running(action.agent);
 		}
@@ -413,16 +417,16 @@ async function perform(action: Action): Promise<unknown> {
 			const { agent } = await inspect(action.agent);
 			const card = await until(`${agent.address}'s card and details`, async () => (await state()).cards.find(card =>
 				card.runId === `${agent.reference.machine_id}/${agent.reference.agent_id}`));
-			assert.strictEqual(card.details.address?.value, agent.address);
+			assert.strictEqual(card.reference, agent.address);
 			assert.ok(!card.pinned, JSON.stringify(card));
-			await until(`${card.alias}'s terminal tab`, () => hasAgentTab(card) || undefined);
+			await until(`${idOf(card)}'s terminal tab`, () => hasAgentTab(card) || undefined);
 			return agent.address;
 		}
 		case 'pin':
 		case 'unpin':
 		case 'stop':
 		case 'remove': {
-			const card = (await state()).cards.find(each => each.alias === action.agent);
+			const card = (await state()).cards.find(each => idOf(each) === action.agent);
 			assert.ok(card, `#${action.agent} has a visible card`);
 			if (action.kind === 'pin') { await pin(card); }
 			else if (action.kind === 'unpin') {

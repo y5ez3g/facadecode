@@ -6,7 +6,7 @@ import * as assert from 'assert';
 import type { RunFacts } from '../core/ports';
 import type { PanelActions, PanelView } from '../ui/panel';
 import type { SelectedAgent } from '../ui/model';
-import type { PanelState } from '../webview/protocol';
+import type { Card, PanelState } from '../webview/protocol';
 import { TestEmitter, withModules } from './withModules';
 
 function runFacts(facts: Pick<RunFacts, 'id' | 'alias' | 'name'>): RunFacts {
@@ -30,8 +30,6 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 	let settings: Record<string, unknown>;
 	let configChanged: TestEmitter<{ affectsConfiguration(section: string): boolean }>;
 	let front: SelectedAgent | undefined;
-	let framework: boolean;
-	let placesShown = true;
 	let changed: TestEmitter<PanelState>;
 	let said: TestEmitter<unknown>;
 	let visibility: TestEmitter<void>;
@@ -49,7 +47,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		await settle();
 	};
 	const states = () => posted.filter(message => message.type === 'state') as unknown as { readonly page: string; readonly state: PanelState }[];
-	const stateOf = (revision: number, more: Partial<PanelState> = {}): PanelState => ({ revision, loading: false, cards: [], cardCount: 2, capabilities: { remote: false }, ...more });
+	const stateOf = (revision: number, more: Partial<PanelState> = {}): PanelState => ({ revision, loading: false, cards: [], cardCount: 2, filter: 'workspace', hidden: 0, ...more });
 	const update = async (next: PanelState) => {
 		state = next;
 		changed.fire(next);
@@ -75,7 +73,8 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		(globalThis as { FACADE_TEST_MODE?: boolean }).FACADE_TEST_MODE = testMode;
 		const { PanelView: View } = withModules({ vscode: api })<typeof import('../ui/panel')>(require.resolve('../ui/panel'));
 		const model = { onDidChange: changed.event, state: () => state, selectedAgent: () => front,
-			placesShown: () => placesShown, usesFramework: () => framework, select };
+			select: select ?? ((run: string) => runFacts({ id: run, alias: run, name: run })),
+			details: async (run: string) => run === 'gone' ? undefined : { runId: run, title: 'Fix login', place: { icon: 'repo', name: 'main', context: 'shop' } } };
 		const actions: PanelActions = async (what, target) => {
 			acts.push([what, target]);
 			return answer();
@@ -105,12 +104,10 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 
 	setup(() => {
 		posted = []; acts = []; contexts = {}; progress = 0; logged = []; motions = []; ran = [];
-		framework = false;
 		settings = {};
 		configChanged = new TestEmitter();
 		state = stateOf(1);
 		front = undefined;
-		placesShown = true;
 		changed = new TestEmitter();
 		said = new TestEmitter();
 		visibility = new TestEmitter();
@@ -196,7 +193,8 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'copyReference', target: 'devbox/a1' },
 			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'new', target: '1' },
 			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'unknown' },
-			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'clearFilter', target: '1' },
+			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'showAll', target: '1' },
+			{ type: 'inspect', page: page(1), run: 'run-1', target: 'run-1' },
 			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'deleteWorktree' },
 			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'open', revision: 1, target: '1' },
 			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'open', target: '1', args: { agent: '2' } },
@@ -217,12 +215,12 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 	test('what the person did on the page goes to the panel\'s actions with its card\'s run, and its outcome back to that page under its action ID (PANEL-1.2, 2.2, 3.1)', async () => {
 		await say({ type: 'ready', page: page(1) });
 		answer = async () => acts.length === 1 ? 'gone' : undefined;
-		for (const [what, target] of [['open', 'run-2'], ['new'], ['clearFilter'], ['openFolder'], ['rename', 'run-3'], ['pin', 'run-4'], ['unpin', 'run-5']]) {
+		for (const [what, target] of [['open', 'run-2'], ['new'], ['showAll'], ['resume'], ['rename', 'run-3'], ['pin', 'run-4'], ['unpin', 'run-5']]) {
 			await say({ type: 'act', page: page(1), action: `${page(1)}-${what}`, what, ...target ? { target } : {} });
 		}
-		assert.deepStrictEqual(acts, [['open', 'run-2'], ['new', undefined], ['clearFilter', undefined], ['openFolder', undefined], ['rename', 'run-3'], ['pin', 'run-4'], ['unpin', 'run-5']]);
+		assert.deepStrictEqual(acts, [['open', 'run-2'], ['new', undefined], ['showAll', undefined], ['resume', undefined], ['rename', 'run-3'], ['pin', 'run-4'], ['unpin', 'run-5']]);
 		assert.deepStrictEqual(posted.filter(message => message.type === 'outcome').map(({ action, ok, reason }) => [action, ok, reason]), [
-			[`${page(1)}-open`, false, 'gone'], [`${page(1)}-new`, true, undefined], [`${page(1)}-clearFilter`, true, undefined], [`${page(1)}-openFolder`, true, undefined], [`${page(1)}-rename`, true, undefined],
+			[`${page(1)}-open`, false, 'gone'], [`${page(1)}-new`, true, undefined], [`${page(1)}-showAll`, true, undefined], [`${page(1)}-resume`, true, undefined], [`${page(1)}-rename`, true, undefined],
 			[`${page(1)}-pin`, true, undefined], [`${page(1)}-unpin`, true, undefined]
 		]);
 	});
@@ -239,7 +237,6 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 
 	test('the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)', async () => {
 		panel.dispose();
-		framework = true;
 		const local = runFacts({ id: 'workstation/a1', alias: 'a1', name: 'Gauge' });
 		const peer = runFacts({ id: 'devbox/a1', alias: 'a1', name: 'Gauge' });
 		const runs = new Map([[local.id, local], [peer.id, peer]]);
@@ -297,26 +294,23 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.deepStrictEqual([late, posted.filter(message => message.type === 'outcome')], [[], [{ type: 'outcome', page: page(2), action: `${page(2)}-1`, ok: false, reason: 'failed' }]]);
 	});
 
-	test('PANEL-1.1, 2.3, UX-3.2: the badge counts every card - none at zero - the description names the filter, and the context keys come from the same state', async () => {
+	test('PANEL-1.1, UX-3.2: the badge counts the shown cards whose dot is yellow or red - none at zero - nothing is said beside the title, and the context keys come from the same state', async () => {
+		const card = (runId: string, dot: Card['dot']): Card => ({ runId, selected: false, name: runId, reference: `${runId}@devbox`, dot, stateText: '', line: '', label: '', path: '/work', menu: { moveUp: false, moveDown: false } });
 		const badges = [view.badge];
-		front = { run: 'run-1', ended: true };
-		placesShown = true;
-		await update(stateOf(2, { cardCount: 1, filter: { kind: 'location', id: 'loc-1', label: 'shop · main' }, capabilities: { remote: true } }));
+		front = { run: 'a1', running: true, pinnable: true, canMoveDown: true };
+		await update(stateOf(2, { cards: [card('a1', 'attention'), card('a2', 'error'), card('a3', 'working'), card('a4', 'none')], cardCount: 5, hidden: 1 }));
 		badges.push(view.badge);
-		const selected = [view.description, { ...contexts }];
-		front = { run: 'run-1', ended: false, running: true };
-		await update(stateOf(3, { cardCount: 1 }));
-		assert.strictEqual(contexts['facade.agentSelectedRunning'], true);
+		const selected = { ...contexts };
 		front = undefined;
-		// Every agent in the window's one place to work: nothing to filter by
-		placesShown = false;
+		await update(stateOf(3, { cards: [card('a1', 'attention')], cardCount: 1 }));
+		badges.push(view.badge);
 		await update(stateOf(4, { cardCount: 0 }));
 		badges.push(view.badge);
-		assert.deepStrictEqual([badges, selected, view.description, contexts], [
-			[{ value: 2, tooltip: '2 agents' }, { value: 1, tooltip: '1 agent' }, undefined],
-			['shop · main', { 'facade.hasAgents': true, 'facade.agentSelected': true, 'facade.agentSelectedEnded': true, 'facade.agentSelectedRunning': false, 'facade.agentSelectedPinned': false, 'facade.agentSelectedPinnable': false, 'facade.agentSelectedVisible': false, 'facade.filtered': true, 'facade.onePlace': false }],
+		assert.deepStrictEqual([badges, view.description, selected, contexts], [
+			[undefined, { value: 2, tooltip: '2 agents require attention' }, { value: 1, tooltip: '1 agent requires attention' }, undefined],
 			undefined,
-			{ 'facade.hasAgents': false, 'facade.agentSelected': false, 'facade.agentSelectedEnded': false, 'facade.agentSelectedRunning': false, 'facade.agentSelectedPinned': false, 'facade.agentSelectedPinnable': false, 'facade.agentSelectedVisible': false, 'facade.filtered': false, 'facade.onePlace': true }
+			{ 'facade.hasAgents': true, 'facade.agentSelected': true, 'facade.agentSelectedRunning': true, 'facade.agentSelectedPinned': false, 'facade.agentSelectedPinnable': true, 'facade.agentSelectedVisible': true, 'facade.agentSelectedCanMoveUp': false, 'facade.agentSelectedCanMoveDown': true },
+			{ 'facade.hasAgents': false, 'facade.agentSelected': false, 'facade.agentSelectedRunning': false, 'facade.agentSelectedPinned': false, 'facade.agentSelectedPinnable': false, 'facade.agentSelectedVisible': false, 'facade.agentSelectedCanMoveUp': false, 'facade.agentSelectedCanMoveDown': false }
 		]);
 	});
 
@@ -335,12 +329,8 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.deepStrictEqual([html.includes('FACADE_PROBE'), (view.webview.options as { localResourceRoots: { path: string }[] }).localResourceRoots.map(root => root.path)], [false, ['/extension/media', '/extension/dist/webview']]);
 		assert.deepStrictEqual([...html.matchAll(/(?:src|href)="webview:([^"]+)"/g)].map(match => match[1]), ['/extension/media/panel.css', '/extension/dist/webview/webview.js']);
 		const words = html.slice(html.indexOf('window.FACADE_STRINGS'), html.indexOf('</script>', html.indexOf('window.FACADE_STRINGS')));
-		assert.ok(words.includes('Start an agent in this workspace.') && !words.includes('<'), 'the embedded words, with no raw <');
-		assert.match(words, /"continueSession":"Continue Session"/);
-		panel.dispose();
-		framework = true;
-		make();
-		assert.match(view.webview.html, /"continueSession":"Resume Agent"/);
+		assert.ok(words.includes('No running agents') && !words.includes('<'), 'the embedded words, with no raw <');
+		assert.match(words, /"resumeAgent":"Resume Agent","showAllAgents":"Show All Agents"/);
 	});
 
 	test('the shipped build answers no probe; the integration build has the page shown answer one (UX-3.2)', async () => {

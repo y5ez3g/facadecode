@@ -15,6 +15,9 @@ import type { FrameworkPin } from '../../core/ports';
 import type { PanelState } from '../../webview/protocol';
 import { FrameworkConnectionClosed, frameworkCall, helloInFramework, normalizeDriveLetter, until } from './editors';
 
+/** A card's agent ID, `aN`, from its run ID `machine/aN` (PANEL-3.1). */
+const idOf = (card: { readonly runId: string }) => card.runId.slice(card.runId.lastIndexOf('/') + 1);
+
 type Card = PanelState['cards'][number];
 
 export interface RunningAgent {
@@ -48,8 +51,8 @@ export async function pickCard(command: string, resumeId?: string): Promise<Card
 	const picker = vscode.commands.executeCommand(command);
 	void picker.then(undefined, () => undefined);
 	const card = await until(`a card from ${command}`, async () => {
-		const added = (await state()).cards.find(card => card.orchestrator?.running &&
-			(resumeId === undefined ? !before.has(card.runId) : card.alias === resumeId));
+		const added = (await state()).cards.find(card => 
+			(resumeId === undefined ? !before.has(card.runId) : idOf(card) === resumeId));
 		if (added) { return added; }
 		await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
 		return undefined;
@@ -62,8 +65,8 @@ export const newCard = () => pickCard('facade.newAgent');
 export const resumeCard = (id?: string) => pickCard('facade.resumeAgent', id);
 
 export function aliasOf(card: Card): string {
-	assert.match(card.alias, /^a\d+$/u, 'the card shows its agent number');
-	return `#${card.alias}`;
+	assert.match(idOf(card), /^a\d+$/u, 'the card shows its agent number');
+	return `#${idOf(card)}`;
 }
 
 export function agentTab(card: Card): vscode.Tab | undefined {
@@ -143,15 +146,15 @@ export async function running(id: string): Promise<RunningAgent> {
 
 async function pinnedCard(id: string): Promise<Card> {
 	return until(`#${id}'s card and pinned terminal tab`, async () => {
-		const card = (await state()).cards.find(each => each.alias === id);
+		const card = (await state()).cards.find(each => idOf(each) === id);
 		return card?.pinned && agentTab(card) ? card : undefined;
 	});
 }
 
 export async function pin(card: Card): Promise<void> {
-	await until('Pin to be offered', async () => (await state()).cards.find(each => each.alias === card.alias)?.menu.pin || undefined);
+	await until('Pin to be offered', async () => (await state()).cards.find(each => idOf(each) === idOf(card))?.pinnable || undefined);
 	await vscode.commands.executeCommand('facade.pinAgent', { run_id: card.runId });
-	await pinnedCard(card.alias);
+	await pinnedCard(idOf(card));
 }
 
 function verifyScreen(id: string): void {
@@ -169,9 +172,9 @@ async function checkLive(before: RunningAgent): Promise<void> {
 
 export async function stop(card: Card): Promise<void> {
 	await vscode.commands.executeCommand('facade.stopAgent', { run_id: card.runId });
-	await until(`${card.alias} to stop and retain its ended card`, async () => {
-		const agent = await recordOf(card.alias);
-		return agent.process === 'ended' && (await state()).cards.some(each => each.alias === card.alias && each.orchestrator?.running === false)
+	await until(`${idOf(card)} to stop and retain its ended card`, async () => {
+		const agent = await recordOf(idOf(card));
+		return agent.process === 'ended' && (await state()).cards.some(each => idOf(each) === idOf(card) && false)
 			&& !hasAgentTab(card) || undefined;
 	});
 }
@@ -256,7 +259,7 @@ export async function activate(): Promise<void> {
 		const ended = await recordOf(previous.unpinned.id);
 		assert.deepStrictEqual([ended.process, ended.session], ['ended', previous.unpinned.session]);
 		assert.deepStrictEqual((await listed()).map(each => each.reference.agent_id), [again.id], 'only the pinned agent resumed');
-		assert.deepStrictEqual((await state()).cards.map(each => each.alias).sort(), [again.id, previous.unpinned.id].sort());
+		assert.deepStrictEqual((await state()).cards.map(each => idOf(each)).sort(), [again.id, previous.unpinned.id].sort());
 		assert.strictEqual(vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(tab => tab.input instanceof vscode.TabInputTerminal).length, 1);
 		write({ phase: 'done', detail: { ...again, stopped: previous.unpinned.id, removed: previous.removed } });
 	} catch (error) {

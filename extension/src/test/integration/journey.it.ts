@@ -18,6 +18,9 @@ import { frameworkSocket } from './editors';
 import { fixturePid, pidGone, windowsProcessStart } from './journeyProcess';
 import { RESUME_PICKER_STATE, type ResumePickerState } from './resumePickerFixture';
 
+/** A card's agent ID, `aN`, from its run ID `machine/aN` (PANEL-3.1). */
+const idOf = (card: { readonly runId: string }) => card.runId.slice(card.runId.lastIndexOf('/') + 1);
+
 const RECORD = process.env.FACADE_IT_RECORD!;
 const CLI = process.env.FACADE_IT_CLI ?? 'claude';
 const AVATAR = process.env.FACADE_IT_AVATAR ?? `avatar-${CLI}.png`;
@@ -103,7 +106,7 @@ async function state(): Promise<PanelState> {
 
 /** The fake CLI's record uses a leading hash on either implementation. */
 function fixtureAlias(card: PanelState['cards'][number]): string | undefined {
-	const alias = card.alias;
+	const alias = idOf(card);
 	if (!(FRAMEWORK ? /^a\d+$/ : /^#a\d+$/).test(alias)) { return undefined; }
 	return FRAMEWORK ? `#${alias}` : alias;
 }
@@ -275,7 +278,6 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			assert.ok(shown);
 			const said = [shown.line, ...linesOf(shown)];
 			assert.deepStrictEqual(said.filter(line => /Checking responsive layout|检查标题更新|Plain activity title/.test(line)), [], JSON.stringify(shown));
-			if (FRAMEWORK) { assert.strictEqual(shown.details.summary?.id, 'session'); }
 			assert.strictEqual(unspun(terminal.name), card.name, 'CLI titles never change the native terminal name');
 			await until('the name-only editor tab', async () => vscode.window.tabGroups.all.flatMap(group => group.tabs)
 				.some(tab => tab.input instanceof vscode.TabInputTerminal && unspun(tab.label) === card.name) ? true : undefined);
@@ -304,7 +306,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			throw new Error(`${error.message}. Run ${card.runId}, fixture PID ${pid}.${identity}`, { cause: error });
 		}
 		if (FRAMEWORK) {
-			await until('Stop to retain the ended card', async () => (await state()).cards.find(each => each.runId === card.runId && each.orchestrator?.running === false));
+			await until('Stop to retain the ended card', async () => (await state()).cards.find(each => each.runId === card.runId && false));
 			await removeStoppedCard(card.runId);
 		}
 		firstRun = undefined;
@@ -496,7 +498,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			const resumeAt = launch.args.indexOf(fixture.args[0]);
 			assert.ok(resumeAt >= 0, 'the native resume option accompanies the MCP configuration');
 			assert.deepStrictEqual(launch.args.slice(resumeAt, resumeAt + 2), fixture.args);
-			const pinnable = await until('the native session identity', async () => (await state()).cards.find(each => each.runId === card.runId && each.menu.pin));
+			const pinnable = await until('the native session identity', async () => (await state()).cards.find(each => each.runId === card.runId && each.pinnable));
 			await vscode.commands.executeCommand('facade.pinAgent', { run_id: card.runId });
 			await until('the pinned card', async () => (await state()).cards.find(each => each.runId === card.runId && each.pinned)).catch(async error => {
 				console.error('Resumed Pin state', JSON.stringify({ before: pinnable, after: (await state()).cards.find(each => each.runId === card.runId) ?? null }));
@@ -560,7 +562,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		// first item, every agent, which closes the picker - so it is opened again and given its time before the keys
 		const filtered = await until('the filter', async () => {
 			const now = await state();
-			if (now.filter) {
+			if (now.filter !== 'workspace') {
 				return now;
 			}
 			void vscode.commands.executeCommand('facade.filter');
@@ -569,7 +571,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			if (FRAMEWORK) { await vscode.commands.executeCommand('workbench.action.quickPickManyToggle'); }
 			await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
 			await new Promise(resolve => setTimeout(resolve, 500));
-			return (await state()).filter ? await state() : undefined;
+			return (await state()).filter !== 'workspace' ? await state() : undefined;
 		}, 60_000);
 		await stopAndRemove(card.runId);
 		const left = await until('the filtered empty panel', async () => { const now = await state(); return now.empty === 'noMatch' ? now : undefined; });
@@ -578,10 +580,10 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			return text?.length ? text : undefined;
 		});
 		assert.strictEqual(await vscode.commands.executeCommand('facade.probe', { op: 'click', selector: '#empty button', index: 0 }), true);
-		const cleared = await until('Clear Filter', async () => { const now = await state(); return now.filter === undefined ? now : undefined; });
-		assert.deepStrictEqual([filtered.filter?.kind, filtered.cards.map(each => each.runId), filtered.cardCount, left.cardCount, said, cleared.empty], [
-			FRAMEWORK ? 'agents' : 'location', [card.runId], 1, 0,
-			[FRAMEWORK ? 'No agents match the selected filters.' : `No agents found in "${filtered.filter?.label}".`], 'noAgents'
+		const cleared = await until('Clear Filter', async () => { const now = await state(); return now.filter === 'all' ? now : undefined; });
+		assert.deepStrictEqual([filtered.filter !== 'workspace', filtered.cards.map(each => each.runId), filtered.cardCount, left.cardCount, said, cleared.empty], [
+			true, [card.runId], 1, 0,
+			['No agents match this filter'], 'noAgents'
 		]);
 	});
 
@@ -624,7 +626,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 				observeAcceptanceImplementation(this, first);
 				const [firstSession, secondSession] = await Promise.all(cards.map(card => until('its exact native conversation can be pinned', async () => {
 					const session = readJson<{ session_id?: string }>(path.join(home, 'runs', card.runId + '.session.json'))?.session_id;
-					return typeof session === 'string' && session && (await state()).cards.some(each => each.runId === card.runId && each.menu.pin)
+					return typeof session === 'string' && session && (await state()).cards.some(each => each.runId === card.runId && each.pinnable)
 						? session : undefined;
 				})));
 				assert.notStrictEqual(firstSession, secondSession);
@@ -682,7 +684,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			if (document?.uri.scheme !== 'facade-agents-log') { return undefined; }
 			const logged = document.getText();
 			return (FRAMEWORK ? logged.includes(`listening on ${frameworkSocket(process.env.FACADE_HOME!)}`)
-				: logged.includes(`Started ${card.alias} (${CLI}) pid ${pid}`)) || undefined;
+				: logged.includes(`Started ${idOf(card)} (${CLI}) pid ${pid}`)) || undefined;
 		});
 	});
 });

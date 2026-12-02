@@ -111,7 +111,8 @@ export function fitCardTop(top: HTMLElement, name: HTMLElement, fullName: string
 	for (const other of top.children) {
 		const style = getComputedStyle(other);
 		if (other !== name && style.position !== 'absolute' && other.getClientRects().length) {
-			reserved += other.getBoundingClientRect().width + (parseFloat(style.marginRight) || 0) + gap;
+			// Its whole width, though the line may cut it: the name gives way first (PANEL-1.3)
+			reserved += Math.max(other.getBoundingClientRect().width, other.scrollWidth) + (parseFloat(style.marginRight) || 0) + gap;
 		}
 	}
 	const shownName = fullName.replace(/\s+/g, ' ');

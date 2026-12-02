@@ -53,9 +53,11 @@ export const CONTEXT = {
 	hasAgents: 'facade.hasAgents',
 	agentSelected: 'facade.agentSelected',
 	agentSelectedRunning: 'facade.agentSelectedRunning',
-	agentSelectedEnded: 'facade.agentSelectedEnded',
 	agentSelectedPinned: 'facade.agentSelectedPinned',
 	agentSelectedPinnable: 'facade.agentSelectedPinnable',
+	/** The selected card can move up, or down, in its area among the shown cards (PANEL-2.1, UX-3.2). */
+	agentSelectedCanMoveUp: 'facade.agentSelectedCanMoveUp',
+	agentSelectedCanMoveDown: 'facade.agentSelectedCanMoveDown',
 	/** The selected agent's card is shown: no filter hides it (PANEL-2.3). */
 	agentSelectedVisible: 'facade.agentSelectedVisible',
 	filtered: 'facade.filtered',

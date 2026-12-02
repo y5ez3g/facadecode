@@ -6,8 +6,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { AgentListEntry, CliListArgs, LocationListArgs, MachineInfo, ResumeCandidate, ResumeListArgs, StartArgs } from '../base/frameworkProtocol';
-import type { Catalog, Location, WorkspaceFolderInfo } from '../core/ports';
-import type { PanelFilter } from '../webview/protocol';
+import type { Catalog, Location, MachineLocation, WorkspaceFolderInfo } from '../core/ports';
 import type { FrameworkPickerDeps } from '../ui/pickers/framework';
 import { TestEmitter, withModules } from './withModules';
 
@@ -45,6 +44,8 @@ class Input {
 	activeItems: readonly Item[] = [];
 	matchOnDescription = false;
 	matchOnDetail = false;
+	canSelectMany = false;
+	selectedItems: readonly Item[] = [];
 	shown = false;
 	private readonly accepted = new TestEmitter<void>();
 	private readonly hidden = new TestEmitter<void>();
@@ -52,6 +53,8 @@ class Input {
 	private readonly itemButton = new TestEmitter<{ item: Item; button: unknown }>();
 	private readonly changed = new TestEmitter<string>();
 	private readonly activeChanged = new TestEmitter<readonly Item[]>();
+	private readonly selectionChanged = new TestEmitter<readonly Item[]>();
+	readonly onDidChangeSelection = this.selectionChanged.event;
 	readonly onDidChangeActive = this.activeChanged.event;
 	readonly onDidAccept = this.accepted.event;
 	readonly onDidHide = this.hidden.event;
@@ -90,6 +93,8 @@ class Input {
 	type(value: string): void { this.value = value; this.changed.fire(value); }
 	/** Moves the keyboard to the `at`th item, as scrolling down the list does. */
 	activate(at: number): void { this.activeItems = [this.items[at]]; this.activeChanged.fire(this.activeItems); }
+	/** The person checks or unchecks rows of a multi-select: the items `labels` are checked now. */
+	check(...labels: string[]): void { this.selectedItems = labels.map(label => this.item(label)); this.selectionChanged.fire(this.selectedItems); }
 	back(): void { this.button.fire(BACK_BUTTON); }
 	/** Presses `button` on the `at`th item: labels can repeat. */
 	press(at: number, button: unknown): void { this.itemButton.fire({ item: this.items[at], button }); }
@@ -409,14 +414,12 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 	suite('Resume cwds within a location (WORKTREES-1.2)', () => {
 		const NESTED = place('loc-main-api', 'api', SHOP, { path: '/main/api', uri: 'file:///main/api', kind: 'folder', git: 'none', within: MAIN.id });
 
-		test('no picker offers a Resume cwd within a location: a folder\'s locations leave it out, a filter on it starts at its anchor', () => {
+		test('no picker offers a Resume cwd within a location: a folder\'s locations leave it out', () => {
 			const { locationsIn } = load<typeof import('../ui/pickers/location')>(require.resolve('../ui/pickers/location'));
-			const { locationOfFilter } = load<typeof import('../ui/model')>(require.resolve('../ui/model'));
 			const catalog: Catalog = { locations: [NESTED, MAIN, LOGIN], folders: [SHOP], pending: false };
 			assert.deepStrictEqual([
 				locationsIn(catalog, SHOP).map(each => each.id),
-				locationOfFilter({ kind: 'location', id: NESTED.id, label: 'api' }, catalog.locations)
-			], [[MAIN.id, LOGIN.id], MAIN.id]);
+			], [[MAIN.id, LOGIN.id]]);
 		});
 	});
 
@@ -462,224 +465,97 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 		});
 	});
 
-	suite('Filter by Working Location', () => {
-		test('folder, location and temporarily missing filter labels preserve literal theme-icon syntax', () => {
-			const { filterItems, folderItems } = load<typeof import('../ui/pickers/filter')>(require.resolve('../ui/pickers/filter'));
-			const folder = { ...SHOP, name: '$(rocket) shop' };
-			const main = { ...MAIN, label: '$(git-branch) main', folders: [folder] };
-			const catalog = { folders: [folder, DOCS], locations: [main, LOGIN, GUIDE], pending: false };
-			const model = { count: () => 1, currentFilter: () => undefined };
-			assert.ok(filterItems(model, catalog).some(item => item.label === '\\$(rocket) shop'));
-			assert.ok(folderItems(model, catalog, folder).some(item => item.label === '\\$(git-branch) main'));
-			const missing = { kind: 'location' as const, id: 'missing', label: '$(warning) missing' };
-			const item = filterItems({ ...model, currentFilter: () => missing }, catalog).at(-1)!;
-			assert.strictEqual(item.label, '\\$(warning) missing');
-			assert.deepStrictEqual(item.filter, missing, 'display escaping never changes the saved filter');
-		});
+	suite('Filter Agents', () => {
+		type Setting = import('../ui/order').PanelFilterSetting;
+		const HERE: MachineLocation = { machine: 'here', path: '/shop', kind: 'main', label: 'main' };
+		const API: MachineLocation = { machine: 'devbox', path: '/work/api', kind: 'folder', label: 'api' };
+		const NAMES: Record<string, string> = { here: 'm910q', devbox: 'devbox' };
 
-		test('PANEL-1.5: same-name folders keep their selection targets and show count before their distinct parent paths', () => {
-			const { filterItems } = load<typeof import('../ui/pickers/filter')>(require.resolve('../ui/pickers/filter'));
-			const folders = [SHOP, DOCS].map((folder, index) => ({ ...folder, name: 'app', path: `/projects/team-${index}/app`, uri: `file:///projects/team-${index}/app` }));
-			const locations = folders.map((folder, index) => ({ ...GUIDE, id: `loc-${index}`, folders: [folder] }));
-			const items = filterItems({ count: () => 1, currentFilter: () => undefined }, { folders, locations, pending: false }).filter(item => item.label === 'app');
-			assert.deepStrictEqual(items.map(item => [item.label, item.description, item.filter]), folders.map((folder, index) => [
-				'app', `1 agent · /projects/team-${index}`, { kind: 'folder', id: folder.uri, label: 'app' }
-			]));
-		});
-
-		const counts: Record<string, number> = { all: 5, [MAIN.id]: 2, [LOGIN.id]: 1, [GUIDE.id]: 2, [SHOP.uri]: 3, [DOCS.uri]: 2 };
-		const modelWith = (current?: PanelFilter, more: Record<string, number> = {}) => {
-			const set: (PanelFilter | undefined)[] = [];
-			return { set, model: { count: (filter: PanelFilter | undefined) => ({ ...counts, ...more })[filter?.id ?? 'all'] ?? 0, currentFilter: () => current, setFilter: (filter: PanelFilter | undefined) => void set.push(filter) } };
-		};
-		const two: Catalog = { locations: [MAIN, LOGIN, GUIDE], folders: [SHOP, DOCS], pending: false };
-		const one: Catalog = { locations: [MAIN, LOGIN], folders: [SHOP], pending: false };
-		const locationsOf = (catalog: () => Catalog, changed = new TestEmitter<void>()) => ({ snapshot: catalog, refresh: async () => undefined, onDidChange: changed.event });
-		const log = { event: () => undefined };
-		const show = (items: readonly { readonly label: string; readonly description?: string; readonly kind?: number }[]) => items.map(item => item.description ? `${item.label} (${item.description})` : item.kind === -1 ? `--${item.label}--` : item.label);
-		const does = (items: readonly { readonly folder?: unknown; readonly filter?: 'all' | PanelFilter }[]) => items.map(item => item.folder ? 'step' : item.filter === 'all' ? 'all' : item.filter?.kind ?? '');
-		const active = () => ui.current!.activeItems.map(item => item.label);
-		/** The step the picker opens with, for `current`, and nothing chosen. */
-		const opened = async (catalog: Catalog, current?: PanelFilter, more?: Record<string, number>) => {
+		/** Filter Agents over a model whose numbers and rows are given, and what it set. */
+		const open = (filter: Setting, loading = false, numbers = { workspace: 3, all: 7 }) => {
 			const { pickFilter } = load<typeof import('../ui/pickers/filter')>(require.resolve('../ui/pickers/filter'));
-			const { set, model } = modelWith(current, more);
-			const picking = pickFilter(model as never, locationsOf(() => catalog), log);
-			await settle();
-			const shown = [ui.current!.labels(), active()];
-			ui.current!.hide();
-			await picking;
-			assert.deepStrictEqual(set, []);
-			return shown;
-		};
-
-		test('PANEL-2.3: steps by folder - All Locations, then each folder with cards, one in two or more locations opening All Worktrees and its locations, main checkout first, any other filtering at once; a window of one folder shows that step alone, All Locations outside Git; one separator, below each step\'s first item', () => {
-			const { filterItems, folderItems } = load<typeof import('../ui/pickers/filter')>(require.resolve('../ui/pickers/filter'));
-			const first = filterItems(modelWith().model, two);
-			assert.deepStrictEqual([
-				show(first),
-				does(first),
-				show(folderItems(modelWith().model, two, SHOP)),
-				show(folderItems(modelWith().model, { locations: [LOGIN, GUIDE, MAIN], folders: [SHOP, DOCS], pending: false }, SHOP)),
-				show(filterItems(modelWith().model, one)),
-				show(filterItems(modelWith().model, { locations: [GUIDE], folders: [DOCS], pending: false })),
-				show(filterItems(modelWith().model, { locations: [], folders: [], pending: false })),
-				show(filterItems(modelWith(undefined, { all: 3, [GUIDE.id]: 0, [DOCS.uri]: 0 }).model, two))
-			], [
-				['All Locations (5 agents)', '----', 'shop (3 agents · /)', 'docs (2 agents · /)'],
-				['all', '', 'step', 'folder'],
-				['All Worktrees (3 agents)', '----', 'main (2 agents)', 'login-fix (1 agent)'],
-				['All Worktrees (3 agents)', '----', 'main (2 agents)', 'login-fix (1 agent)'],
-				['All Worktrees (5 agents)', '----', 'main (2 agents)', 'login-fix (1 agent)'],
-				['All Locations (5 agents)', '----', 'guide (2 agents)'],
-				['All Locations (5 agents)'],
-				['All Locations (3 agents)', '----', 'shop (3 agents · /)']
-			]);
-		});
-
-		test('a filtered location alone with cards in its folder opens the folder\'s step, where it stays in sight and Enter keeps it; one in a plain folder filters by the folder at once (PANEL-2.3)', () => {
-			const { filterItems, folderItems } = load<typeof import('../ui/pickers/filter')>(require.resolve('../ui/pickers/filter'));
-			const login = modelWith({ kind: 'location', id: LOGIN.id, label: 'shop · login-fix' }, { all: 1, [MAIN.id]: 0, [GUIDE.id]: 0, [SHOP.uri]: 1, [DOCS.uri]: 0 }).model;
-			const guide = modelWith({ kind: 'location', id: GUIDE.id, label: 'docs · guide' }, { all: 2, [MAIN.id]: 0, [LOGIN.id]: 0, [SHOP.uri]: 0 }).model;
-			assert.deepStrictEqual([
-				show(filterItems(login, two)),
-				does(filterItems(login, two)),
-				show(folderItems(login, two, SHOP)),
-				show(filterItems(guide, two)),
-				does(filterItems(guide, two))
-			], [
-				['All Locations (1 agent)', '----', 'shop (1 agent · /)'],
-				['all', '', 'step'],
-				['All Worktrees (1 agent)', '----', 'login-fix (1 agent)'],
-				['All Locations (2 agents)', '----', 'docs (2 agents · /)'],
-				['all', '', 'folder']
-			]);
-		});
-
-		test('the current filter is highlighted - a location through its folder, then itself in the folder\'s step, titled with the folder, listed with no card left; Back returns to the first step at the folder; Escape in either step changes nothing (PANEL-2.3)', async () => {
-			const { pickFilter } = load<typeof import('../ui/pickers/filter')>(require.resolve('../ui/pickers/filter'));
-			const { set, model } = modelWith({ kind: 'location', id: LOGIN.id, label: 'shop · login-fix' }, { [LOGIN.id]: 0 });
-			let picking = pickFilter(model as never, locationsOf(() => two), log);
-			await settle();
-			const first = [ui.current!.title, ui.current!.placeholder, ui.current!.labels(), active(), ui.current!.buttons.length];
-			ui.current!.accept('shop');
-			await settle();
-			const inFolder = [ui.current!.title, ui.current!.placeholder, show(ui.current!.items), active(), ui.current!.buttons.length];
-			ui.current!.back();
-			await settle();
-			const back = [ui.current!.labels(), active()];
-			ui.current!.hide();
-			await picking;
-			picking = pickFilter(model as never, locationsOf(() => two), log);
-			await settle();
-			ui.current!.accept('shop');
-			await settle();
-			ui.current!.hide();
-			await picking;
-			assert.deepStrictEqual([first, inFolder, back, set], [
-				['Filter by Working Location', 'Select a working location to show its agents', ['All Locations', '', 'shop', 'docs'], ['shop'], 0],
-				['Filter by Working Location · shop', 'Select a worktree to show its agents', ['All Worktrees (3 agents)', '----', 'main (2 agents)', 'login-fix (0 agents)'], ['login-fix'], 1],
-				[['All Locations', '', 'shop', 'docs'], ['shop']],
-				[]
-			]);
-		});
-
-		test('a folder filter is highlighted at its folder, then at All Worktrees, and at the first item in a window of one folder; a filtered location the catalog does not list now stays last, highlighted, in either window (PANEL-2.3)', async () => {
-			const shop: PanelFilter = { kind: 'folder', id: SHOP.uri, label: 'shop' };
-			const gone: PanelFilter = { kind: 'location', id: 'loc-gone', label: 'shop · gone' };
-			const { pickFilter } = load<typeof import('../ui/pickers/filter')>(require.resolve('../ui/pickers/filter'));
-			const { model } = modelWith(shop);
-			const picking = pickFilter(model as never, locationsOf(() => two), log);
-			await settle();
-			const folder = [active()];
-			ui.current!.accept('shop');
-			await settle();
-			folder.push(active());
-			ui.current!.hide();
-			await picking;
-			assert.deepStrictEqual([
-				folder,
-				await opened(one, shop),
-				await opened(two, gone, { 'loc-gone': 1 }),
-				await opened(one, gone, { 'loc-gone': 1 })
-			], [
-				[['shop'], ['All Worktrees']],
-				[['All Worktrees', '', 'main', 'login-fix'], ['All Worktrees']],
-				[['All Locations', '', 'shop', 'docs', 'shop · gone'], ['shop · gone']],
-				[['All Worktrees', '', 'main', 'login-fix', 'shop · gone'], ['shop · gone']]
-			]);
-		});
-
-		test('as the locations are read again while a step is up, its items, hint and busy state follow - All Worktrees once the folder is found in Git - the item under the cursor staying under it, else the step back at the current filter (PANEL-2.3)', async () => {
-			const { pickFilter } = load<typeof import('../ui/pickers/filter')>(require.resolve('../ui/pickers/filter'));
-			const polish = place('loc-polish', 'ui-polish', SHOP, { branch: 'ui-polish' });
-			const changed = new TestEmitter<void>();
-			// Until Git is read, the folder's opened location is a plain folder with no card
-			let catalog: Catalog = { locations: [place('loc-shop', 'shop', SHOP, { kind: 'folder', opened: true })], folders: [SHOP], pending: true };
-			const { set, model } = modelWith(undefined, { [polish.id]: 1 });
-			let picking = pickFilter(model as never, locationsOf(() => catalog, changed), log);
-			await settle();
-			const picker = ui.current!;
-			const pending = [picker.labels(), picker.placeholder, picker.busy];
-			catalog = one;
-			changed.fire();
-			const read = [picker.labels(), picker.placeholder, picker.busy];
-			picker.activeItems = [picker.item('login-fix')];
-			catalog = { locations: [MAIN, LOGIN, polish], folders: [SHOP], pending: false };
-			changed.fire();
-			const kept = [picker.labels(), active(), picker.items.indexOf(picker.activeItems[0])];
-			picker.hide();
-			await picking;
-			// In a folder's step too; and with the item under the cursor gone, the step is back at the current filter
-			catalog = two;
-			picking = pickFilter(model as never, locationsOf(() => catalog, changed), log);
-			await settle();
-			ui.current!.activeItems = [ui.current!.item('docs')];
-			catalog = { locations: [MAIN, LOGIN, polish], folders: [SHOP, DOCS], pending: false };
-			changed.fire();
-			const fallen = [ui.current!.labels(), active(), ui.current!.items.indexOf(ui.current!.activeItems[0])];
-			ui.current!.accept('shop');
-			await settle();
-			ui.current!.activeItems = [ui.current!.item('login-fix')];
-			catalog = { locations: [polish, LOGIN, MAIN, GUIDE], folders: [SHOP, DOCS], pending: false };
-			changed.fire();
-			const inFolder = [ui.current!.labels(), active(), ui.current!.items.indexOf(ui.current!.activeItems[0])];
-			ui.current!.hide();
-			await picking;
-			assert.deepStrictEqual([pending, read, kept, fallen, inFolder, set], [
-				[['All Locations'], 'Select a working location to show its agents', true],
-				[['All Worktrees', '', 'main', 'login-fix'], 'Select a worktree to show its agents', false],
-				[['All Worktrees', '', 'main', 'login-fix', 'ui-polish'], ['login-fix'], 3],
-				[['All Locations', '', 'shop'], ['All Locations'], 0],
-				[['All Worktrees', '', 'main', 'ui-polish', 'login-fix'], ['login-fix'], 4],
-				[]
-			]);
-		});
-
-		test('choosing a location filters to it, a folder with one location by the folder at once, All Worktrees by the whole folder, and the first step\'s first item clears the filter (PANEL-2.3)', async () => {
-			const { pickFilter } = load<typeof import('../ui/pickers/filter')>(require.resolve('../ui/pickers/filter'));
-			const { set, model } = modelWith();
-			const choose = async (catalog: Catalog, ...labels: string[]) => {
-				const picking = pickFilter(model as never, locationsOf(() => catalog), log);
-				for (const label of labels) {
-					await settle();
-					ui.current!.accept(label);
-				}
-				await picking;
+			const set: Setting[] = [];
+			const changed = new TestEmitter<{ loading: boolean }>();
+			let isLoading = loading;
+			const model = {
+				count: (each: Setting) => each.kind === 'workspace' ? numbers.workspace : each.kind === 'all' ? numbers.all : 0,
+				currentFilter: () => filter,
+				filterRows: () => [{ location: HERE, count: 2 }, { location: API, count: 1 }],
+				setFilter: (each: Setting) => void set.push(each),
+				state: () => ({ loading: isLoading }),
+				onDidChange: changed.event
 			};
-			await choose(two, 'shop', 'login-fix');
-			await choose(two, 'docs');
-			await choose(two, 'shop', 'All Worktrees');
-			await choose(two, 'All Locations');
-			await choose(one, 'main');
-			await choose(one, 'All Worktrees');
-			assert.deepStrictEqual(set, [
-				{ kind: 'location', id: LOGIN.id, label: 'shop · login-fix' },
-				{ kind: 'folder', id: DOCS.uri, label: 'docs' },
-				{ kind: 'folder', id: SHOP.uri, label: 'shop' },
-				undefined,
-				{ kind: 'location', id: MAIN.id, label: 'main' },
-				undefined
+			const done = pickFilter(model as never, { hostMachineId: () => 'here', machineName: machine => NAMES[machine] });
+			const loaded = () => { isLoading = false; changed.fire({ loading: false }); };
+			return { input: ui.current!, set, done, loaded };
+		};
+		const checked = (input: Input) => input.selectedItems.map(item => item.label);
+
+		test('PANEL-2.3: one multi-select titled Filter Agents - All, then Auto, each saying what it shows and its number, then the locations where agents run by machine, this machine first as Local - opening with the current filter checked', async () => {
+			const { input, done } = open({ kind: 'locations', places: [{ machine: 'devbox', folder: '/work/api' }] });
+			const shown = [input.title, input.placeholder, input.canSelectMany, input.matchOnDescription,
+				input.items.map(item => [item.label, item.kind === -1 ? 'separator' : item.description]), checked(input)];
+			input.hide();
+			await done;
+			assert.deepStrictEqual(shown, ['Filter Agents', 'Select locations to show', true, true, [
+				['All', 'All machines · 7 agents'], ['Auto', 'This workspace · 3 agents'],
+				['m910q · Local', 'separator'], ['shop', '/ · 2 agents'],
+				['devbox', 'separator'], ['api', '/work · 1 agent']
+			], ['api']]);
+			const one = open({ kind: 'workspace' }, false, { workspace: 1, all: 1 });
+			const singular = one.input.items.slice(0, 2).map(item => item.description);
+			one.input.hide();
+			await one.done;
+			assert.deepStrictEqual(singular, ['All machines · 1 agent', 'This workspace · 1 agent']);
+		});
+
+		test('PANEL-2.3: checking All or Auto unchecks every other row, a location unchecks those two, none checked is Auto, all at once (Ctrl+A) is All; Enter applies, Escape changes nothing', async () => {
+			const first = open({ kind: 'workspace' });
+			const { input } = first;
+			const steps: string[][] = [checked(input)];
+			input.check('Auto', 'shop');
+			steps.push(checked(input));
+			input.check('shop', 'api');
+			steps.push(checked(input));
+			input.check('shop', 'api', 'All');
+			steps.push(checked(input));
+			input.check();
+			steps.push(checked(input));
+			input.check('All', 'Auto', 'shop', 'api');
+			steps.push(checked(input));
+			input.check('shop', 'api');
+			input.accept();
+			await first.done;
+			const second = open({ kind: 'all' });
+			second.input.check('shop');
+			second.input.hide();
+			await second.done;
+			assert.deepStrictEqual([steps, first.set, second.set], [
+				[['Auto'], ['shop'], ['shop', 'api'], ['All'], ['Auto'], ['All']],
+				[{ kind: 'locations', places: [{ machine: 'here', folder: '/shop' }, { machine: 'devbox', folder: '/work/api' }] }],
+				[]
 			]);
+		});
+
+		test('PANEL-2.3: while the agent list loads the picker is busy with no rows, then opens with the current filter checked', async () => {
+			const { input, loaded, done } = open({ kind: 'all' }, true);
+			const loading = [input.busy, input.items.length];
+			loaded();
+			const ready = [input.busy, input.items.length, checked(input)];
+			input.hide();
+			await done;
+			assert.deepStrictEqual([loading, ready], [[true, 0], [false, 6, ['All']]]);
+		});
+
+		test('PANEL-2.3: a search that matches a machine\'s name keeps every location of that machine, whatever it says of them, checked rows staying checked', async () => {
+			const { input, done } = open({ kind: 'locations', places: [{ machine: 'here', folder: '/shop' }] });
+			input.type('m910');
+			const kept = [input.items.filter(item => item.alwaysShow).map(item => item.label), checked(input)];
+			input.type('api');
+			const other = input.items.filter(item => item.alwaysShow).map(item => item.label);
+			input.hide();
+			await done;
+			assert.deepStrictEqual([kept, other], [[['shop'], ['shop']], []]);
 		});
 	});
 

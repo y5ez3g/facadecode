@@ -55,7 +55,9 @@ const HIDDEN: readonly [string, string, string?][] = [
  */
 const OUTSIDE_PANEL = new Set([
 	'facade.newWorktree', 'facade.showAgentsLog', 'facade.openSettingsFile', 'facade.showAgentLaunch', 'facade.dismissAgent',
-	'facade.continueSession', 'facade.goToAgent', 'facade.manageMachines', 'facade.installCommand'
+	'facade.continueSession', 'facade.goToAgent', 'facade.manageMachines', 'facade.installCommand',
+	// Retired: Filter Agents has one icon whether or not a filter applies (PANEL-1.1)
+	'facade.filterOn'
 ]);
 const TEST_COMMANDS = ['facade.state', 'facade.selectRow', 'facade.probe'];
 
@@ -175,7 +177,7 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 				l10n: { t: (text: string) => text },
 				env: { language: 'en', remoteName: undefined, clipboard: { writeText: async () => undefined } },
 				commands: { registerCommand: (id: string) => { ids.push(id); return none; }, executeCommand: async () => undefined },
-				window: { registerWebviewViewProvider: () => none, withProgress: async () => undefined },
+				window: { registerWebviewViewProvider: () => none, withProgress: async () => undefined, onDidChangeWindowState: () => none, state: { focused: true } },
 				workspace: { onDidChangeConfiguration: () => none, getConfiguration: () => ({ get: () => undefined }) },
 				ThemeIcon: class { constructor(readonly id: string) { } }
 			};
@@ -186,10 +188,10 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 				const disposables = registerFrameworkUi({
 					agents: { list: () => [], get: () => undefined, onDidChange: emitter.event, pins: () => [], reorderPins: () => undefined,
 						open: async () => false, stop: async () => undefined, remove: async () => undefined,
-						setPinned: async () => undefined, rename: async () => undefined },
+						setPinned: async () => undefined, rename: async () => undefined, title: async () => undefined },
 					locations: { snapshot: () => ({ locations: [], folders: [], pending: false }), resolve: () => undefined,
 						refresh: async () => undefined, onDidChange: emitter.event, onDidRemove: emitter.event, removalOf: () => undefined,
-						workspaceLocations: () => [], placeOf: assert.fail, locationAt: () => undefined, readFolder: assert.fail },
+						workspaceLocations: () => [], placeOf: () => assert.fail(), locationAt: () => undefined, readFolder: () => assert.fail() },
 					pickers: {} as never,
 					onDidActivate: emitter.event, openSettings: async () => undefined,
 					workspaceState: { get: () => undefined, update: async () => undefined },

@@ -16,6 +16,9 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import type { PanelState } from '../../webview/protocol';
 
+/** A card's agent ID, `aN`, from its run ID `machine/aN` (PANEL-3.1). */
+const idOf = (card: { readonly runId: string }) => card.runId.slice(card.runId.lastIndexOf('/') + 1);
+
 /** A tab title without the spinner's frame a busy agent's tab shows before its name (LIFECYCLE-2.2). */
 const unspun = (title: string) => title.replace(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] /u, '');
 
@@ -85,7 +88,7 @@ async function seen(): Promise<Seen> {
 	const tabs = agentTabs();
 	const agents = cards.map(card => {
 		const mine = tabs.filter(tab => tab.label === card.name || tab.label.startsWith(`${card.name} `));
-		return { alias: card.alias, runId: card.runId, name: card.name, pinned: !!card.pinned, tabs: mine.length, ...mine[0] ? { group: mine[0].group, marked: mine[0].pinned } : {} };
+		return { alias: idOf(card), runId: card.runId, name: card.name, pinned: !!card.pinned, tabs: mine.length, ...mine[0] ? { group: mine[0].group, marked: mine[0].pinned } : {} };
 	});
 	const active = vscode.window.tabGroups.activeTabGroup.activeTab;
 	return {
@@ -134,7 +137,7 @@ async function newAgent(): Promise<Agent> {
 		await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
 		return undefined;
 	}, 60_000);
-	return await until(`the tab of ${card.alias}`, async () => (await seen()).agents.find(agent => agent.runId === card.runId && agent.tabs === 1));
+	return await until(`the tab of ${idOf(card)}`, async () => (await seen()).agents.find(agent => agent.runId === card.runId && agent.tabs === 1));
 }
 
 /** Waits until every agent's tab agrees with its card, or `ms` passed: how long it took, or -1. */
@@ -193,7 +196,7 @@ async function afterReload(which: number, reloadedAt: number, expected: readonly
 		// Nothing given back: the last pinned agent's tab in front of its group, that group the active one, the panel's selection on it
 		last: last?.alias ?? null,
 		front: !last || (isAgentLabel(later.active, last) && later.activeGroup === lastNow?.group),
-		selected: !last || (await state()).cards.find(card => card.selected)?.alias === last.alias,
+		selected: !last || (await state()).cards.find(card => card.selected)?.runId === last.runId,
 		pinChanged: expected.filter(agent => later.agents.find(each => each.alias === agent.alias)?.pinned !== agent.pinned).map(agent => agent.alias),
 		logged: pinLines(reloadedAt)
 	});
@@ -265,7 +268,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			const agents = (await seen()).agents;
 			for (const [index, agent] of agents.entries()) {
 				if (index % 2 === 0) {
-					await until(`Pin offered for ${agent.alias}`, async () => (await state()).cards.find(card => card.runId === agent.runId)?.menu.pin || undefined, 30_000);
+					await until(`Pin offered for ${agent.alias}`, async () => (await state()).cards.find(card => card.runId === agent.runId)?.pinnable || undefined, 30_000);
 					await vscode.commands.executeCommand('facade.pinAgent', { run_id: agent.runId });
 				}
 			}

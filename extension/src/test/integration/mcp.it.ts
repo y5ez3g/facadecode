@@ -16,6 +16,9 @@ import { BUILT_INS } from './builtinFixtures';
 import type { Card, PanelState } from '../../webview/protocol';
 import { observeAcceptanceImplementation } from './acceptanceImplementation';
 
+/** A card's agent ID, `aN`, from its run ID `machine/aN` (PANEL-3.1). */
+const idOf = (card: { readonly runId: string }) => card.runId.slice(card.runId.lastIndexOf('/') + 1);
+
 const RECORD = process.env.FACADE_IT_RECORD!;
 const CLI = process.env.FACADE_IT_CLI ?? 'claude';
 /** The label of the other editor window of a cross-window run, and its folder: none in a run of one window. */
@@ -124,7 +127,7 @@ async function personAgent(): Promise<{ readonly card: Card; readonly alias: str
 	// The picker shows once its CLIs are found: accepted as soon as it is there, however long that takes
 	const card = await until('a new card', async () => {
 		const mine = (await state()).cards.find(each => !before.has(each.runId) && !cardLines(each).some(line => line.startsWith('Started by')));
-		if (mine && (mine.alias)) {
+		if (mine && (idOf(mine))) {
 			return mine;
 		}
 		if (!mine) {
@@ -134,7 +137,7 @@ async function personAgent(): Promise<{ readonly card: Card; readonly alias: str
 	});
 	const address = await until(`${card.name} in the shared roster`, async () => {
 		const { agents } = await frameworkCall(process.env.FACADE_HOME!, 'agent.list', {});
-		return agents.find(row => row.type === 'managed' && row.name === card.name && row.reference.agent_id === card.alias)?.address;
+		return agents.find(row => row.type === 'managed' && row.name === card.name && row.reference.agent_id === idOf(card))?.address;
 	});
 	const alias = fakeAlias(address);
 	// Its server answered: the agent's Facade Framework tools are there
@@ -650,7 +653,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		assert.deepStrictEqual(listed.filter(each => each.id === child).map(each => [each.name, normalizeDriveLetter(each.folder)]),
 			[['Other folder helper', normalizeDriveLetter(folder)]]);
 		const childId = fakeAlias(child).slice(1);
-		await until('the creator workspace to show the child card', async () => (await state()).cards.find(each => each.alias === childId));
+		await until('the creator workspace to show the child card', async () => (await state()).cards.find(each => idOf(each) === childId));
 		assert.ok(!vscode.window.terminals.some(terminal => terminal.name === 'Other folder helper'), 'the child has no terminal view before Attach');
 		const stopped = await script(alias, [{ tool: 'stop_agent', arguments: { agent: '$child' } }, { tool: 'list_agents', arguments: {} }]);
 		assert.strictEqual(stopped.content('stop_agent')?.status, 'success');

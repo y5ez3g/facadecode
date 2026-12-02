@@ -22,6 +22,9 @@ import * as vscode from 'vscode';
 import type { PanelState } from '../../webview/protocol';
 import { listTargets, Workbench, whereName, type FocusEntry, type RendererKey, type Where } from './cdpInput';
 
+/** A card's agent ID, `aN`, from its run ID `machine/aN` (PANEL-3.1). */
+const idOf = (card: { readonly runId: string }) => card.runId.slice(card.runId.lastIndexOf('/') + 1);
+
 const OUT = process.env.FACADE_IT_PROBE!;
 const PHASE = process.env.FACADE_IT_PROBE_PHASE ?? 'native';
 const PORT = Number(process.env.FACADE_IT_PROBE_PORT);
@@ -1040,10 +1043,10 @@ async function newAgent(): Promise<Card> {
 		await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
 		return undefined;
 	}, 60_000, 100);
-	const found = { runId: card.runId, alias: card.alias, name: card.name };
-	await until(`the tab of ${card.alias}`, () => agentTab(found) || undefined, 20_000);
-	await until(`Pin offered for ${card.alias}`, async () => (await state()).cards.find(each => each.runId === card.runId)?.menu.pin || undefined, 30_000);
-	await until(`${card.alias}'s fake CLI`, () => fs.existsSync(`${RECORD}.${card.alias}`) || undefined, 20_000);
+	const found = { runId: card.runId, alias: idOf(card), name: card.name };
+	await until(`the tab of ${idOf(card)}`, () => agentTab(found) || undefined, 20_000);
+	await until(`Pin offered for ${idOf(card)}`, async () => (await state()).cards.find(each => each.runId === card.runId)?.pinnable || undefined, 30_000);
+	await until(`${idOf(card)}'s fake CLI`, () => fs.existsSync(`${RECORD}.${idOf(card)}`) || undefined, 20_000);
 	return found;
 }
 
@@ -1073,7 +1076,7 @@ function facadeLog(since: number): string[] {
 
 /** When `card`'s tab first shows its pin mark, polled every 10 ms; undefined where it does not within `ms`. */
 async function pinnedAt(card: Card, ms = 6_000): Promise<number | undefined> {
-	return await until(`${card.alias}'s mark`, () => agentTab(card)?.isPinned ? Date.now() : undefined, ms, 10).catch(() => undefined);
+	return await until(`${idOf(card)}'s mark`, () => agentTab(card)?.isPinned ? Date.now() : undefined, ms, 10).catch(() => undefined);
 }
 
 function frontsNow(): { [column: string]: string } {
@@ -1102,7 +1105,7 @@ async function readyToPin(via: Via, card: Card): Promise<void> {
 		return;
 	}
 	await cmd('facade.selectRow', { run_id: card.runId });
-	await until(`${card.alias} selected`, async () => (await state()).cards.find(each => each.selected)?.runId === card.runId || undefined, 5_000);
+	await until(`${idOf(card)} selected`, async () => (await state()).cards.find(each => each.selected)?.runId === card.runId || undefined, 5_000);
 }
 
 /** The Pin as `via` gives it: with its run from the card's menu, with none from the Command Palette or a key. */
@@ -1159,7 +1162,7 @@ function misdirected(key: Placed, agents: readonly Card[]): boolean {
 	const focus = key.focus ?? '';
 	const pty = /^pty:(.+)$/.exec(key.to);
 	if (pty) {
-		const agent = agents.find(each => each.alias === pty[1]);
+		const agent = agents.find(each => idOf(each) === pty[1]);
 		return !agent || !focus.startsWith('terminal ') || !focus.includes(`"${agent.name}`);
 	}
 	const doc = /^doc:(.+)$/.exec(key.to);

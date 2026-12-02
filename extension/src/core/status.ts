@@ -4,22 +4,28 @@
 
 import type { RunFacts } from './ports';
 
+/** A card's state as its accessible label says it (PANEL-1.4, RULES-3.2): Facade Framework's, Done's editor layer and reachability added. */
+export type CardState = 'starting' | 'working' | 'attention' | 'error' | 'done' | 'idle' | 'unknown' | 'reconnecting';
+
 /**
- * A run's dot (RULES-3.2): red where something is wrong - an error, an end, Facade Framework tools it cannot use or a start that did not
- * become ready within its bound - green while it starts or works, and none for anything else, a native question waiting for the
- * person included. Red before green; its tab's spinner turns while it is green (LIFECYCLE-2.2).
+ * A run's state (PANEL-1.4): an error first, then an unreachable machine, then Facade Framework's own state, `done` where either
+ * decider says so - Facade Framework's `just_done`, or `editorDone`, the editor's layer. Nothing Facade Framework does not report.
  */
-export function dotOf(facts: RunFacts): 'working' | 'error' | 'none' {
-	if (facts.error || facts.lifecycle === 'ended') {
-		return 'error';
+export function cardStateOf(facts: RunFacts, editorDone: boolean): CardState {
+	const state = facts.framework?.state ?? 'unknown';
+	if (state === 'error' || facts.error) { return 'error'; }
+	if (facts.disconnected) { return 'reconnecting'; }
+	switch (state) {
+		case 'starting': return 'starting';
+		case 'working': return 'working';
+		case 'waiting_for_you': return 'attention';
+		case 'just_done': return 'done';
+		case 'idle': return editorDone ? 'done' : 'idle';
+		default: return 'unknown';
 	}
-	// What waits for the person is said on the second line, whatever else holds: answering it is what the person can do now
-	if (facts.blocker) {
-		return 'none';
-	}
-	if (facts.tools === 'unavailable' || facts.notReady) {
-		return 'error';
-	}
-	const working = facts.lifecycle === 'running' && facts.reporting && facts.activity === 'working';
-	return facts.lifecycle === 'starting' || facts.awaitingActivity || working ? 'working' : 'none';
+}
+
+/** The dot of a state (PANEL-1.4): green while it starts or works, steady yellow while it requires attention, red for an error. */
+export function dotOf(state: CardState): 'working' | 'attention' | 'error' | 'none' {
+	return state === 'starting' || state === 'working' ? 'working' : state === 'attention' ? 'attention' : state === 'error' ? 'error' : 'none';
 }

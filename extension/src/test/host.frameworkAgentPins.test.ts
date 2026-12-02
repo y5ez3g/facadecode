@@ -57,7 +57,8 @@ suite('Facade Framework agents: Pins and native tab pins (LIFECYCLE-3.4)', () =>
 			reveal: async (run: string) => { effects.push(['reveal', run]); return true; },
 			attached: async () => undefined,
 			isOpen: () => open,
-			pin: (run: string, pinned: boolean) => effects.push(['mark', run, pinned])
+			pin: (run: string, pinned: boolean) => effects.push(['mark', run, pinned]),
+			spin: () => undefined
 		};
 		let agentsWatch!: { snapshot(view: unknown): void };
 		const agents = new FrameworkAgents({

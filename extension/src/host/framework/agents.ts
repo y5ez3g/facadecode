@@ -10,6 +10,7 @@ import { isSameFolder } from '../../base/files';
 import { disposeAll } from '../../base/lifecycle';
 import type { AgentRef, DaemonOperations, DaemonTopics } from '../../base/frameworkProtocol';
 import type { LocationPort, LogPort, RunChange, RunFacts, RunId, FrameworkPin, Pin, PinLaunch } from '../../core/ports';
+import { cardStateOf, dotOf } from '../../core/status';
 import { agentTarget } from '../../ui/presentation';
 import type { LegacyResumeTarget } from '../legacyPins';
 import { showNotification } from '../notify';
@@ -45,6 +46,11 @@ function unconfirmedPinStart(): Error {
 export function mayHaveRun(error: unknown): boolean {
 	return isConnectionError(error)
 		|| (error instanceof DaemonError && error.reason === 'unavailable' && error.data.details?.execution === 'outcome_unknown');
+}
+
+/** Whether its tab spins: while its card's dot is green (LIFECYCLE-2.2, RULES-3.2). */
+function busy(card: RunFacts | undefined): boolean {
+	return !!card && dotOf(cardStateOf(card, false)) === 'working';
 }
 
 function pinTarget(pin: Pin): string {
@@ -379,6 +385,7 @@ export class FrameworkAgents implements vscode.Disposable {
 			}, { reveal: false, hidden: true });
 			const machineName = this.deps.machineName(record.reference.machine_id);
 			terminals.bind(run, { ref: record.reference, address: record.address, machineName }, !this.unreachable(record));
+			terminals.spin(run, busy(this.cards.get(run)));
 		}
 		if (pinned) {
 			// In its turn: the selection goes to the last pinned tab once all of them are open (pinnedOpened; LIFECYCLE-3.5)
@@ -959,6 +966,7 @@ export class FrameworkAgents implements vscode.Disposable {
 				// Its Pin changed, wherever from: its tab's mark follows (LIFECYCLE-3.4)
 				const pinned = !!next.get(run)?.pin;
 				if (next.has(run) && !!previous.get(run)?.pin !== pinned) { this.deps.terminals.pin(run, pinned); }
+				this.deps.terminals.spin(run, busy(next.get(run)));
 			}
 		}
 		this.deps.terminals.setLabels([...next].map(([run, card]) => ({ run, name: card.name, reference: card.address! })));

@@ -7,10 +7,8 @@ import * as vscode from 'vscode';
 import { isJsonObject, JsonObject } from '../base/json';
 import type { LogPort } from '../core/ports';
 import type { Act, Outcome, PanelState, Scrolling, Strings } from '../webview/protocol';
-import { isAgentRunning } from './cardView';
 import { CONTEXT, PANEL_VIEW } from './catalog';
 import { PanelModel } from './model';
-import { agentCountText } from './presentation';
 
 /**
  * Native list scrolling and appearance (PANEL-3.3): the effective editor settings, their fallbacks and the window's zoom.
@@ -44,9 +42,8 @@ const isFlag: Check = value => typeof value === 'boolean';
 const ACTS: { readonly [what in Act]: { readonly target: boolean } } = {
 	open: { target: true },
 	new: { target: false },
-	continueSession: { target: false },
-	clearFilter: { target: false },
-	openFolder: { target: false },
+	resume: { target: false },
+	showAll: { target: false },
 	// F2 on a card: the host opens the Input Box and validates the name (PANEL-3.1)
 	rename: { target: true },
 	// A card's Pin button (PANEL-1.3), as Pin Agent and Unpin Agent in the palette (UX-3.1)
@@ -64,6 +61,8 @@ const MESSAGES: { readonly [type: string]: readonly [required: Readonly<Record<s
 	motion: [{ page: isPage, reduced: isFlag }],
 	error: [{ page: isPage, message: isText }],
 	act: [{ page: isPage, action: isAction, what: value => typeof value === 'string' && Object.hasOwn(ACTS, value) }, { target: isTarget }],
+	// A card's details, as they open, ask for its title and where it works (PANEL-1.5, 4.1)
+	inspect: [{ page: isPage, run: isTarget }],
 	// A probe's answer, in the integration suite's build alone: the shipped one has none of its code (UX-3.2)
 	...(typeof FACADE_TEST_MODE !== 'undefined' && FACADE_TEST_MODE ? { probed: [{ page: isPage, id: Number.isSafeInteger, value: () => true }] as const } : {})
 };
@@ -235,13 +234,24 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 			}
 			return;
 		}
+		if (message.type === 'inspect') {
+			const details = await this.model.details(message.run as string).catch((err: unknown) => {
+				this.log.event(`The panel could not read a card's details: ${err instanceof Error ? err.message : String(err)}`);
+				return undefined;
+			});
+			// To the generation that asked alone (PANEL-3.1)
+			if (details && this.view === view && this.page === message.page) {
+				void view.webview.postMessage({ type: 'inspected', page: message.page, details });
+			}
+			return;
+		}
 		let reason: Outcome['reason'] | undefined;
 		const what = message.what as Act;
 		const target = message.target as string | undefined;
 		try {
-			if (what === 'open' && this.model.usesFramework()) {
-				const facts = target === undefined ? undefined : this.model.select(target);
-				reason = !facts ? 'gone' : isAgentRunning(facts) ? await this.actions(what, target) : undefined;
+			if (what === 'open') {
+				// Selected at once; its terminal opens after (PANEL-2.1)
+				reason = target === undefined || !this.model.select(target) ? 'gone' : await this.actions(what, target);
 			} else {
 				reason = await this.actions(what, target);
 			}
@@ -259,10 +269,9 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 	private publish(state: PanelState): void {
 		this.sayContext(state);
 		if (this.view) {
-			// The badge counts every card, starting and failed ones too; a filter changes no count (PANEL-1.1)
-			this.view.badge = state.cardCount ? { value: state.cardCount, tooltip: agentCountText(state.cardCount) } : undefined;
-			// The view's description names the filter, as its filled button says one is on (PANEL-2.3)
-			this.view.description = state.filter?.label;
+			// The badge counts the cards the filter shows whose dot is yellow or red; nothing is said beside the title (PANEL-1.1)
+			const lit = state.cards.filter(card => card.dot === 'attention' || card.dot === 'error').length;
+			this.view.badge = lit ? { value: lit, tooltip: lit === 1 ? vscode.l10n.t("1 agent requires attention") : vscode.l10n.t("{0} agents require attention", lit) } : undefined;
 		}
 		this.post(state);
 	}
@@ -286,14 +295,14 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 		const keys: readonly [string, boolean][] = [
 			[CONTEXT.hasAgents, state.cardCount > 0],
 			[CONTEXT.agentSelected, selected !== undefined],
-			[CONTEXT.agentSelectedEnded, selected?.ended === true],
 			['facade.agentSelectedRunning', selected?.running === true],
 			[CONTEXT.agentSelectedPinned, selected?.pinned === true],
 			[CONTEXT.agentSelectedPinnable, selected?.pinnable === true],
 			// Its card drawn: Show Agent Details has nothing to open for a card the filter hides (PANEL-2.3)
 			[CONTEXT.agentSelectedVisible, selected !== undefined && state.cards.some(card => card.runId === selected.run)],
-			[CONTEXT.filtered, state.filter !== undefined],
-			[CONTEXT.onePlace, !this.model.placesShown()]
+			// Move Up and Move Down in the palette, each while the selected card can move that way in its area (UX-3.2)
+			[CONTEXT.agentSelectedCanMoveUp, selected?.canMoveUp === true],
+			[CONTEXT.agentSelectedCanMoveDown, selected?.canMoveDown === true]
 		];
 		for (const [key, value] of keys) {
 			if (this.contextSaid.get(key) !== value) {
@@ -327,26 +336,37 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 		const avatars = webview.asWebviewUri(vscode.Uri.joinPath(media, 'agents')).toString();
 		const strings: Strings = {
 			agents: vscode.l10n.t("Agents"),
+			// The empty panel's buttons, without an ellipsis (PANEL-1.2)
 			newAgent: vscode.l10n.t("New Agent"),
-			continueSession: this.model.usesFramework() ? vscode.l10n.t("Resume Agent") : vscode.l10n.t("Continue Session"),
-			clearFilter: this.model.usesFramework() ? vscode.l10n.t("Clear Filters") : vscode.l10n.t("Clear Filter"),
+			resumeAgent: vscode.l10n.t("Resume Agent"),
+			showAllAgents: vscode.l10n.t("Show All Agents"),
 			// The empty panel, for why it is empty (PANEL-1.2)
-			noAgents: vscode.l10n.t("Start an agent in this workspace."),
-			// {0} is the location or folder the filter shows
-			noAgentsIn: vscode.l10n.t("No agents found in \"{0}\"."),
-			noAgentsMatching: vscode.l10n.t("No agents match the selected filters."),
-			// {0} is how many agents the filter hides, 2 or more
-			otherAgents: vscode.l10n.t("{0} other agents are in this workspace."),
-			otherAgent: vscode.l10n.t("1 other agent is in this workspace."),
-			noFolder: vscode.l10n.t("Open a folder to start agents."),
-			openFolder: vscode.l10n.t("Open Folder"),
-			// When an agent started, in its details (PANEL-1.5). {0} is how long ago, as Resume Agent says it: just now, 5 mins ago, 2 hrs ago
+			noRunningAgents: vscode.l10n.t("No running agents"),
+			noMatch: vscode.l10n.t("No agents match this filter"),
+			otherAgent: vscode.l10n.t("1 other agent is running"),
+			// {0} is how many running agents the filter hides, 2 or more
+			otherAgents: vscode.l10n.t("{0} other agents are running"),
+			// When an agent started, in its details (PANEL-1.5). {0} is how long ago: just now, 5 mins ago, 2 hrs ago
 			started: vscode.l10n.t("Started {0}"),
+			// What a screen reader hears before each line of a card's details and in its description (PANEL-1.5)
+			session: vscode.l10n.t("Session: {0}"),
+			reference: vscode.l10n.t("Agent reference: {0}"),
 			startTime: vscode.l10n.t("Start time: {0}"),
-			// {0} is as in "Started {0}"; {1} is the agent that started it: its name and short ID, such as Ada #a3
-			startedBy: vscode.l10n.t("Started {0} by {1}"),
-			// How long ago, in the words Resume Agent's list says it in (LIFECYCLE-3.2): {0} is how many
+			location: vscode.l10n.t("Location: {0}"),
+			path: vscode.l10n.t("Path: {0}"),
+			// How long ago (UX-2.4): {0} is how many; the full forms are what a screen reader hears
 			ago: {
+				seconds: vscode.l10n.t("{0} seconds ago"),
+				minute: vscode.l10n.t("{0} minute ago"),
+				minutes: vscode.l10n.t("{0} minutes ago"),
+				hour: vscode.l10n.t("{0} hour ago"),
+				hours: vscode.l10n.t("{0} hours ago"),
+				week: vscode.l10n.t("{0} week ago"),
+				weeks: vscode.l10n.t("{0} weeks ago"),
+				month: vscode.l10n.t("{0} month ago"),
+				months: vscode.l10n.t("{0} months ago"),
+				year: vscode.l10n.t("{0} year ago"),
+				years: vscode.l10n.t("{0} years ago"),
 				now: vscode.l10n.t("just now"),
 				secs: vscode.l10n.t("{0} secs ago"),
 				min: vscode.l10n.t("{0} min ago"),

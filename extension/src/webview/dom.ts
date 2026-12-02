@@ -164,7 +164,7 @@ export function contrastAt(text: string, background: string, alpha: number): num
  * days ago, 2 wks ago, 4 mos ago, 1 yr ago - so that an agent's start reads as a conversation's last activity does. Where the source's
  * clock is ahead of the host's, which can supply no honest age, its date and time.
  */
-export function agoOf(time: number, now: number, words: AgoWords): string {
+export function agoOf(time: number, now: number, words: AgoWords, full = false): string {
 	if (time > now) {
 		return new Intl.DateTimeFormat(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'medium' }).format(time);
 	}
@@ -173,10 +173,14 @@ export function agoOf(time: number, now: number, words: AgoWords): string {
 		const n = Math.round(seconds / unit);
 		return (n === 1 ? one : many).replace('{0}', String(n));
 	};
-	return seconds < 30 ? words.now : seconds < 60 ? words.secs.replace('{0}', String(seconds)) : seconds < 3_600 ? count(words.min, words.mins, 60)
-		: seconds < 86_400 ? count(words.hr, words.hrs, 3_600) : seconds < 604_800 ? count(words.day, words.days, 86_400)
-			: seconds < 2_592_000 ? count(words.wk, words.wks, 604_800) : seconds < 31_536_000 ? count(words.mo, words.mos, 2_592_000)
-				: count(words.yr, words.yrs, 31_536_000);
+	// What a screen reader hears is each unit's full form (T083-T095); a day is the same in both
+	return seconds < 30 ? words.now : seconds < 60 ? (full ? words.seconds : words.secs).replace('{0}', String(seconds))
+		: seconds < 3_600 ? full ? count(words.minute, words.minutes, 60) : count(words.min, words.mins, 60)
+			: seconds < 86_400 ? full ? count(words.hour, words.hours, 3_600) : count(words.hr, words.hrs, 3_600)
+				: seconds < 604_800 ? count(words.day, words.days, 86_400)
+					: seconds < 2_592_000 ? full ? count(words.week, words.weeks, 604_800) : count(words.wk, words.wks, 604_800)
+						: seconds < 31_536_000 ? full ? count(words.month, words.months, 2_592_000) : count(words.mo, words.mos, 2_592_000)
+							: full ? count(words.year, words.years, 31_536_000) : count(words.yr, words.yrs, 31_536_000);
 }
 
 /**

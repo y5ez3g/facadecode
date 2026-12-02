@@ -751,8 +751,8 @@ async function sameWorkspace(open: OpenWindow, journey: WindowJourney): Promise<
 		return { column: snapshot.cards.find(each => each.id === id)?.column, filter: snapshot.filter };
 	};
 	const before = await Promise.all([presentation(left, agentLeft.id), presentation(right, agentRight.id)]);
-	assert.strictEqual(before[0].filter?.kind, 'agents');
-	assert.strictEqual(before[1].filter, undefined);
+	assert.notStrictEqual(before[0].filter, 'workspace');
+	assert.strictEqual(before[1].filter, 'workspace');
 	assert.deepStrictEqual(before.map(each => each.column), [2, 1]);
 
 	await Promise.all([left.close({ waitForExit: true }), right.close({ waitForExit: true })]);

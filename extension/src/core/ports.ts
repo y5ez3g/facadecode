@@ -682,7 +682,6 @@ export interface RunError {
 	readonly reason: string;
 	/** The same reason in English, for agents and logs (UX-1.3, MCP-1.2), where it differs from `reason`. */
 	readonly english?: string;
-	readonly worktree?: WorktreeCreationEffects;
 	/** Where the error came from: `launch`, `cli`, `exit`, `activity`, `location`... */
 	readonly source: string;
 	readonly at: number;
@@ -724,11 +723,6 @@ export interface RunFacts {
 	readonly displayName: string;
 	readonly command: string;
 	readonly location: LocationId;
-	/**
-	 * The location its Resume cwd is within, its anchor, kept from its acceptance: the catalog records that cwd only once its process has
-	 * started, and never for a start that failed, yet it shows and reports as its anchor's throughout (WORKTREES-1.2, MCP-3.1).
-	 */
-	readonly within?: LocationId;
 	readonly cwd: string;
 	readonly environment: string;
 	readonly yolo: boolean;
@@ -743,16 +737,8 @@ export interface RunFacts {
 	/** Source state-episode time, not receipt/query time or a heartbeat (RULES-3.2). */
 	readonly activitySince?: number;
 	readonly disconnected?: boolean;
-	readonly activityReason?: string;
-	/** Which reason `activityReason` is, where its report named one: the card says it in the person's words (PANEL-1.4). */
-	readonly activityUnknown?: ActivityUnknown;
 	/** Whether the run's CLI proved it reports activity; without it activity is unknown (RULES-3.2). */
 	readonly reporting: boolean;
-	/**
-	 * Its process started, and its CLI has not shown its activity yet or its Facade Framework tools have not connected: the run is still
-	 * starting, within CLIS-2.3's bound (CLIS-2.3).
-	 */
-	readonly awaitingActivity?: true;
 	/** Its bound passed before its CLI showed its activity or its Facade Framework tools connected: it did not start properly, red (RULES-3.2). */
 	readonly notReady?: true;
 	readonly blocker?: { readonly kind: 'permission' | 'question' | 'auth' | 'unknown'; readonly text?: string };
@@ -771,8 +757,6 @@ export interface RunFacts {
 	 * while it runs and after a reattachment, whatever its CLI's settings say since (CLIS-2.4).
 	 */
 	readonly titleStore?: string;
-	/** A known opening. Resume reuses its agent number. Continue starts another agent from a saved session (PANEL-1.4). */
-	readonly sessionOpening?: 'started' | 'resumed' | 'continued';
 	/**
 	 * The last message sent to it (PANEL-1.4): what its CLI took from its input after the person's Enter, or a message Facade Extension
 	 * delivered. Its card's second line says it from then on.
@@ -789,8 +773,6 @@ export interface RunFacts {
 	/** Its creation tree: the person's agent it comes from, and the agent that started it where an agent did (RULES-2.2, 4.3). */
 	readonly root: RunId;
 	readonly creator?: RunId;
-	/** The creator's label as its window named it at the start, `name #aN`: what the card's details say started it (PANEL-1.5). */
-	readonly creatorLabel?: string;
 	readonly origin: 'human' | 'agent';
 	/** The request ID its creator gave the start: the same one again answers this run, never another start (MCP-1.1). */
 	readonly requestId?: string;
@@ -811,10 +793,6 @@ export interface RunFacts {
 	readonly toolsReason?: string;
 	/** The same, by kind, for the person's words (PANEL-1.4). */
 	readonly toolsProblem?: ToolsProblem;
-	/** For a conflict, the folder's file Facade Extension would not overwrite, relative to its folder: what the person moves or renames. */
-	readonly toolsFile?: string;
-	/** The first line of an agent's creation prompt, for the card's second line (PANEL-1.4). */
-	readonly promptLine?: string;
 	/** The input reader of its ordinary-message input, as its launch planned it (CLIS-2.1). */
 	readonly inputAdapter?: string;
 	/** Whether Facade Extension can read that input, and why not; none before its launch is planned. */
@@ -858,7 +836,7 @@ export interface WindowLifetimePort {
 }
 
 /** Request-bearing run metadata can remain without a visible pair until its request ID expires (MCP-1.1). */
-export type RetainedRun = Omit<RunFacts, 'sessionOpening'> & { readonly resumed?: true; readonly requestOnly?: true };
+export type RetainedRun = RunFacts & { readonly resumed?: true; readonly requestOnly?: true };
 
 /** Durable run metadata: failed launches retained red, or request-bearing records without a pair. */
 export interface RetainedStore {
@@ -930,11 +908,6 @@ export type ResumeResult = RunId | { readonly running: RunId | 'elsewhere' };
 export interface OtherAgent {
 	readonly facts: RunFacts;
 	readonly windows: readonly { readonly label: string; readonly connected?: boolean }[];
-}
-
-/** Whether the card can offer Dismiss Agent (LIFECYCLE-3.1). */
-export function canDismiss(facts: RunFacts): boolean {
-	return facts.lifecycle === 'ended' && !facts.endUnconfirmed;
 }
 
 /** The actual cleanup outcome, shared by editor Stop and existing close flows. */

@@ -231,7 +231,7 @@ export function plainText(text: string): string {
 	return text.replace(/\$\(/g, '\\$(');
 }
 
-/** How many agents, in words: the panel's badge and Filter by Working Location say it alike (PANEL-1.1, 2.3). */
+/** How many agents, in words, as Filter Agents and New Agent's Location say it alike (PANEL-2.3, LIFECYCLE-1.3). */
 export function agentCountText(count: number): string {
 	return count === 1 ? vscode.l10n.t("1 agent") : vscode.l10n.t("{0} agents", count);
 }

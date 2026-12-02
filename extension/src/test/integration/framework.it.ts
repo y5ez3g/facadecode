@@ -15,6 +15,9 @@ import type { PanelState } from '../../webview/protocol';
 import { frameworkProgram, normalizeDriveLetter, until } from './editors';
 import { aliasOf, hasAgentTab, inspect, keepConversation, listed, newCard, recordOf, resumeCard, state, stop } from './frameworkWindowDriver';
 
+/** A card's agent ID, `aN`, from its run ID `machine/aN` (PANEL-3.1). */
+const idOf = (card: { readonly runId: string }) => card.runId.slice(card.runId.lastIndexOf('/') + 1);
+
 const RECORD = process.env.FACADE_IT_RECORD!;
 /** The Facade Extension root of this run: framework's home, its settings file and its programs' state, as a terminal's `FACADE_HOME` names it. */
 const HOME = process.env.FACADE_HOME!;
@@ -79,7 +82,7 @@ async function backgroundOf(alias: string, since: number): Promise<number> {
 			const stderr = read('err');
 			assert.strictEqual(code, '0', `${stdout}\n${stderr}`);
 			assert.strictEqual(stderr, '');
-			const created = await inspect(card.alias);
+			const created = await inspect(idOf(card));
 			assert.deepStrictEqual(created.started_by, { kind: 'vs_code' });
 			assert.strictEqual(resolvedFolder(created.agent.cwd), resolvedFolder(vscode.workspace.workspaceFolders![0].uri.fsPath));
 			const [header, ...rows] = stdout.split(/\r?\n/u);
@@ -100,7 +103,7 @@ async function backgroundOf(alias: string, since: number): Promise<number> {
 		this.timeout(120_000);
 		const first = await newCard();
 		const alias = aliasOf(first);
-		const id = first.alias;
+		const id = idOf(first);
 		let cleanup = first;
 		try {
 			const launch = await launchOf(alias);
@@ -109,7 +112,7 @@ async function backgroundOf(alias: string, since: number): Promise<number> {
 			const screens = path.join(HOME, 'framework', 'screens');
 			await until('its screen log in framework', () => fs.existsSync(path.join(screens, id)) || undefined);
 			await until('its terminal tab to open', () => hasAgentTab(first) || undefined);
-			await until('its session to become pinnable', async () => (await state()).cards.find(card => card.runId === first.runId)?.menu.pin || undefined);
+			await until('its session to become pinnable', async () => (await state()).cards.find(card => card.runId === first.runId)?.pinnable || undefined);
 			await vscode.commands.executeCommand('facade.pinAgent', { run_id: first.runId });
 			await until('its Pin to save', async () => (await state()).cards.find(card => card.runId === first.runId)?.pinned || undefined);
 			await stop(first);
@@ -137,19 +140,19 @@ async function backgroundOf(alias: string, since: number): Promise<number> {
 
 			process.kill(agent.pid, 'SIGKILL');
 			const ended = await until('the fake CLI to leave an ended card', async () =>
-				(await state()).cards.find(card => card.alias === id && card.orchestrator?.running === false));
+				(await state()).cards.find(card => idOf(card) === id && false));
 			await vscode.commands.executeCommand('facade.stopAgent', { run_id: ended.runId });
 			assert.ok((await state()).cards.some(card => card.runId === ended.runId), 'a stale Stop leaves an ended card');
 			assert.strictEqual((await recordOf(id)).session, session);
 			await vscode.commands.executeCommand('facade.deleteAgent', { run_id: ended.runId });
-			await until('Remove to close the ended pair', async () => !(await state()).cards.some(card => card.alias === id) && !hasAgentTab(second) || undefined);
+			await until('Remove to close the ended pair', async () => !(await state()).cards.some(card => idOf(card) === id) && !hasAgentTab(second) || undefined);
 
 			const continued = await resumeCard();
 			cleanup = continued;
-			assert.notStrictEqual(continued.alias, id, 'the saved history entry receives a new identity');
+			assert.notStrictEqual(idOf(continued), id, 'the saved history entry receives a new identity');
 			assert.ok(!continued.pinned, 'Remove cleared the original Pin');
 			const saved = await until('the new agent to hold the saved session', async () => {
-				const record = await recordOf(continued.alias);
+				const record = await recordOf(idOf(continued));
 				return record.session === session ? record : undefined;
 			});
 			assert.strictEqual(resolvedFolder(saved.cwd), resolvedFolder(launch.cwd));

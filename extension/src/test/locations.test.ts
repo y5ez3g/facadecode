@@ -21,7 +21,7 @@ suite('Workspace locations (WORKTREES-1.3)', () => {
 	};
 	const { FrameworkLocations } = withModules({ vscode })<typeof import('../host/framework/catalog')>(require.resolve('../host/framework/catalog'));
 
-	test('PANEL-2.3, WORKTREES-1.3: an agent appearing outside every workspace location reads them again, so a worktree that Shell or another window made joins This Workspace; one inside them or on another machine reads nothing', async () => {
+	test('PANEL-2.3, WORKTREES-1.3: an agent appearing outside every workspace location reads them again, so a worktree that Shell or another window made is shown under Auto; one inside them or on another machine reads nothing', async () => {
 		const worktree = '/shop.worktrees/handoff';
 		const main: LocationListResult['locations'][number] = { location_id: 'loc-main', path: SHOP.path, label: 'shop', kind: 'main', source_folder: SHOP.path };
 		let rows = [main];
