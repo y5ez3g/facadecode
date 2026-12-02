@@ -514,7 +514,9 @@ fn waiting_for_delivery_prints_a_success_receipt_after_delivery() {
     assert_eq!(
         unconfirmed.to_string(),
         "error: Could not confirm delivery of m42@peer to Pixel (a3@peer).\n\
-         Check the terminal with 'facade attach a3@peer' or 'facade screen a3@peer' before sending it again."
+         Facade could not confirm the recipient submitted the message. Check the recipient's \
+         terminal before resending.\n\
+         Check the terminal with 'facade attach a3@peer' or 'facade screen a3@peer'."
     );
     let failed = delivery_receipt(
         &receipt(json!({

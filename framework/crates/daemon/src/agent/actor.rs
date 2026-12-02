@@ -3067,6 +3067,16 @@ impl Actor {
                 self.screen_mut().observe_paint(false);
                 self.terminal.stop_observing_cleanup();
             }
+            // MSG-37. A cleanup the person's keys revoked no longer owns the draft: its offered
+            // erase must not follow their keys into the input.
+            if !self.typist.occupies_input()
+                && self
+                    .pending_delivery
+                    .as_ref()
+                    .is_some_and(|pending| matches!(pending.kind, DeliveryWrite::Erase { .. }))
+            {
+                self.pending_delivery = None;
+            }
             self.end_cleanup_nudge();
             return true;
         }
@@ -4047,6 +4057,118 @@ mod tests {
             was_delivered(&settled),
             "the completed frame shows the box empty"
         );
+    }
+
+    /// MSG-37. Grok Build swallows all three Enters and draws nothing, the deadline offers the
+    /// erase, and the person presses Backspace before that erase reaches the terminal. The
+    /// cleanup is revoked with its offer: only the person's key reaches the CLI, their text keeps
+    /// all but that key, and nothing panics.
+    #[tokio::test]
+    async fn a_persons_key_revokes_an_offered_erase_of_an_undrawn_grok_draft() {
+        let home = crate::test_folder::TestFolder::new("grok-person-revokes-undrawn-erase");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_sized(&home, &messages, "grok", 120, 40).await;
+        let rule = "─".repeat(114);
+        let lower = format!("  ╰{} Grok 4.7 ─╯", "─".repeat(103));
+        let row = |text: &str| {
+            format!(
+                "\x1b[36;1H\x1b[2K  │ ❯ {text}\x1b[36;118H│\x1b[36;{}H",
+                7 + text.len()
+            )
+        };
+        let empty = format!(
+            "\x1b[35;1H  ╭{rule}╮{}\x1b[37;1H{lower}\x1b[39;1H  Shift+Tab:mode  │  \
+             Ctrl+x:shortcuts{}",
+            row(""),
+            row("")
+        );
+        read_output(&mut actor, &mut cli, synchronized(&empty).as_bytes()).await;
+        let advance = |ms| async move {
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_millis(ms)).await;
+            tokio::time::resume();
+        };
+
+        let settled = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(5),
+        );
+        actor.type_next();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+        read_output(
+            &mut actor,
+            &mut cli,
+            synchronized(&row("a message")).as_bytes(),
+        )
+        .await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
+        advance(81).await;
+        actor.type_next();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\r");
+        // The CLI draws nothing after any Enter: each retry goes over the undrawn draft.
+        for _ in 0..2 {
+            advance(1_001).await;
+            actor.type_next();
+            assert!(matches!(
+                actor.pending_delivery.as_ref().map(|offer| offer.kind),
+                Some(DeliveryWrite::Submit)
+            ));
+            issue_delivery(&mut actor).await;
+            expect_cli_input(&mut cli, b"\r");
+        }
+        advance(5_000).await;
+        actor.type_next();
+        assert!(matches!(
+            actor.pending_delivery.as_ref().map(|offer| offer.kind),
+            Some(DeliveryWrite::Erase { .. })
+        ));
+        let written = actor.terminal.written();
+
+        // The person's Backspace comes before the offered erase is issued.
+        actor
+            .take_input(Input::Raw(b"\x7f".to_vec()), actor.run)
+            .unwrap();
+        assert!(
+            actor.pending_delivery.is_none(),
+            "the revoked cleanup withdraws its erase"
+        );
+        write_input(&mut actor).await;
+        actor.take_terminal(TerminalEvent::Wrote);
+        expect_cli_input(&mut cli, b"\x7f");
+        assert_eq!(
+            actor.terminal.written(),
+            written + 1,
+            "(1) only the person's key was written"
+        );
+        read_output(
+            &mut actor,
+            &mut cli,
+            synchronized(&row("a messag")).as_bytes(),
+        )
+        .await;
+        actor.type_next();
+        assert!(actor.pending_delivery.is_none());
+        assert_eq!(
+            actor.terminal.written(),
+            written + 1,
+            "(1) no Backspace of Facade's"
+        );
+        assert_eq!(
+            actor.read_screen_input().draft.as_deref(),
+            Some("a messag"),
+            "(2) the person's text lost only their own key"
+        );
+        let Some(Settled::Kept(message)) = settled.borrow().clone() else {
+            panic!("the message is settled");
+        };
+        assert_eq!(
+            message.delivery.reason,
+            Some(DeliveryFailure::SubmissionUnconfirmed)
+        );
+        // (3) Reaching here: the actor did not panic over the withdrawn erase.
     }
 
     #[tokio::test]

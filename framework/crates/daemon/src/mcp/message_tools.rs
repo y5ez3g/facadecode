@@ -181,6 +181,10 @@ fn delivery_failed(sent: &SendResult) -> Value {
             );
         }
     } else if unconfirmed.is_some()
+        && facade_base::model::message::is_unconfirmed_submission(delivery)
+    {
+        words = facade_base::model::message::UNCONFIRMED_SUBMISSION.to_string();
+    } else if unconfirmed.is_some()
         && delivery.reason != Some(DeliveryFailure::InteractionAfterWrite)
     {
         words += &format!(

@@ -2745,10 +2745,17 @@ impl Typist {
             .filter(|(owner, _)| Some(*owner) == number)
             .map(|(_, proof)| proof);
         let draft = &mut batch.draft;
-        // After Enter, recovered ownership needs a new frame to authorize cleanup.
+        // After Enter, recovered ownership needs a new frame to authorize cleanup. Where the rule
+        // says the CLI can swallow the key without drawing, a live paste it never redrew still
+        // shows the same draft, until this cleanup's first erase is handed over (MSG-37).
         let fresh = !seen.waits_for_frame
             && (seen.after_write
                 || (cleanup.queued_after.is_none() && batch.submissions == 0)
+                || (seen.undrawn_since_write
+                    && rule.trusts_undrawn_input()
+                    && !draft.recovered
+                    && cleanup.queued_after.is_none()
+                    && draft.is_same(reading))
                 || (batch
                     .erase
                     .as_ref()
@@ -8588,6 +8595,173 @@ mod tests {
                 TextWritten::Full,
                 true
             )
+        );
+    }
+
+    /// A Grok Build typist whose three Enters over m24 were swallowed with nothing drawn, stepped
+    /// to its deadline. Returns it with its message's number, its deadline and what its send is told.
+    fn grok_m24_before_its_deadline(
+        post: &Arc<Messages>,
+        terminal: &mut Terminal,
+    ) -> (Typist, u64, Instant, Told) {
+        let (mut typist, number, first, told) = grok_m24_entered(post, terminal);
+        terminal.after_write = false;
+        terminal.undrawn = true;
+        let deadline = first + Duration::from_secs(300);
+        let mut enters = 1;
+        let mut at = first;
+        // The message's deadline is 300 s after its paste, a little before this one.
+        while at + Duration::from_millis(100) < first + Duration::from_secs(299) {
+            at += Duration::from_millis(100);
+            terminal.step(&mut typist, at, ANY);
+            for key in terminal.write_all() {
+                assert_eq!(key, b'\r', "only Enters before the deadline");
+                enters += 1;
+            }
+        }
+        assert_eq!(enters, MAX_SUBMISSIONS);
+        assert_eq!(became(post, number), PENDING);
+        (typist, number, deadline, told)
+    }
+
+    /// The next message goes into the empty box and is submitted as usual.
+    fn delivers_the_next_message(
+        post: &Arc<Messages>,
+        terminal: &mut Terminal,
+        typist: &mut Typist,
+        at: Instant,
+    ) {
+        let next = "perf-fan-10-3: reply with the single word ok";
+        let (typing, number) = message(post, next, at + Duration::from_secs(300));
+        typist.deliver(typing);
+        terminal.after_write = true;
+        terminal.undrawn = false;
+        terminal.reading = grok_recorded("grok-1.0.97-windows/cleared");
+        terminal.step(typist, at, ANY);
+        assert_eq!(
+            terminal.write_all(),
+            format!("\x1b[200~{next} \x1b[201~").as_bytes()
+        );
+        terminal.step(typist, at, ANY);
+        terminal.reading = input(InputState::Draft, Some(next));
+        let pressed = terminal.submit_draft(typist, at + Duration::from_millis(50));
+        terminal.step(typist, pressed, ANY);
+        terminal.reading = grok_recorded("grok-1.0.97-windows/cleared");
+        terminal.step(typist, pressed + Duration::from_millis(20), ANY);
+        assert_eq!(became(post, number), TYPED);
+    }
+
+    /// What became of m24 after its deadline: not confirmed, its text and Enter written, and kept
+    /// in the inbox. Its sender reads only what is known.
+    fn reported_unconfirmed(post: &Messages, number: u64) {
+        assert_eq!(
+            became(post, number),
+            failed(
+                DeliveryFailure::SubmissionUnconfirmed,
+                TextWritten::Full,
+                true
+            )
+        );
+        let delivery = post
+            .message(&format!("m{number}"))
+            .expect("kept, not withdrawn")
+            .delivery;
+        let said = facade_base::model::message::send_failure_text("m24", "#a1", &delivery, false);
+        assert_eq!(
+            said,
+            "Message m24 to #a1 failed.\nThe full message was entered. The submission key was \
+             pressed. Facade could not confirm the recipient submitted the message. Check the \
+             recipient's terminal before resending."
+        );
+    }
+
+    /// MSG-37. When every Enter was swallowed and Grok Build drew nothing since, the deadline
+    /// erases the unchanged paste it still shows, and the next message is delivered.
+    #[test]
+    fn grok_clears_its_own_draft_that_no_enter_took_and_delivers_the_next_message() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let (mut typist, number, deadline, _) = grok_m24_before_its_deadline(&post, &mut terminal);
+        terminal.step(&mut typist, deadline, ANY);
+        let erase = terminal.write_all();
+        assert!(erase.len() >= GROK_M24.chars().count() && erase.iter().all(|key| *key == 0x7f));
+        terminal.after_write = true;
+        terminal.undrawn = false;
+        terminal.reading = grok_recorded("grok-1.0.97-windows/cleared");
+        terminal.step(&mut typist, deadline + Duration::from_millis(20), ANY);
+        reported_unconfirmed(&post, number);
+        delivers_the_next_message(
+            &post,
+            &mut terminal,
+            &mut typist,
+            deadline + Duration::from_millis(40),
+        );
+    }
+
+    /// MSG-37. A second check between the offer of the deadline's erase and its issue, as a new
+    /// delivery or output elsewhere on the screen starts, offers the same erase again.
+    #[test]
+    fn grok_keeps_its_deadline_erase_through_a_second_check_before_its_issue() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let (mut typist, number, deadline, _) = grok_m24_before_its_deadline(&post, &mut terminal);
+        let offered = terminal.offer_step(&mut typist, deadline, ANY, BoxWrites::Allowed, None);
+        assert!(!offered.write.is_empty() && offered.write.iter().all(|key| *key == 0x7f));
+        let again = terminal.offer_step(
+            &mut typist,
+            deadline + Duration::from_millis(1),
+            ANY,
+            BoxWrites::Allowed,
+            None,
+        );
+        assert_eq!(
+            again.write, offered.write,
+            "the second check keeps the erase"
+        );
+        typist.delivery_issued(
+            again.delivery.expect("an erase"),
+            terminal.queued.len() as u64,
+            again.write.len(),
+        );
+        terminal.queued.extend(again.write);
+        terminal.write_all();
+        terminal.after_write = true;
+        terminal.undrawn = false;
+        terminal.reading = grok_recorded("grok-1.0.97-windows/cleared");
+        terminal.step(&mut typist, deadline + Duration::from_millis(20), ANY);
+        reported_unconfirmed(&post, number);
+        delivers_the_next_message(
+            &post,
+            &mut terminal,
+            &mut typist,
+            deadline + Duration::from_millis(40),
+        );
+    }
+
+    /// MSG-37. An empty box painted after the erase was offered but before it was issued may come
+    /// from a late Enter that took the message: it is reported unconfirmed, never withdrawn, and
+    /// the next message is delivered.
+    #[test]
+    fn grok_reports_a_box_emptied_before_its_erase_as_unconfirmed() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let (mut typist, number, deadline, _) = grok_m24_before_its_deadline(&post, &mut terminal);
+        let offered = terminal.offer_step(&mut typist, deadline, ANY, BoxWrites::Allowed, None);
+        assert!(!offered.write.is_empty() && offered.write.iter().all(|key| *key == 0x7f));
+        terminal.after_write = true;
+        terminal.undrawn = false;
+        terminal.reading = grok_recorded("grok-1.0.97-windows/cleared");
+        terminal.step(&mut typist, deadline + Duration::from_millis(1), ANY);
+        assert!(
+            terminal.write_all().is_empty(),
+            "no Backspace into the empty box"
+        );
+        reported_unconfirmed(&post, number);
+        delivers_the_next_message(
+            &post,
+            &mut terminal,
+            &mut typist,
+            deadline + Duration::from_millis(40),
         );
     }
 }
