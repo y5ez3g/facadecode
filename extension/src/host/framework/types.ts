@@ -8,7 +8,7 @@ import type { encodeTerminalInput, WatchListener } from './daemonTypes';
 
 export { DaemonError, encodeTerminalInput, type WatchListener } from './daemonTypes';
 
-export type EditorCalls = Pick<DaemonOperations,
+export type EditorCalls = Pick<DaemonOperations, 'machine.rename' | 'machine.remove'> & Pick<DaemonOperations,
 	'agent.list' | 'agent.inspect' | 'agent.start' | 'agent.resume_list' | 'agent.resume' | 'agent.stop'
 	| 'agent.remove' | 'agent.rename' | 'agent.screen' | 'location.list' | 'cli.list' | 'daemon.status' | 'daemon.log'>;
 export type EditorTopic = 'agents' | 'machines';

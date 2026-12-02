@@ -23,7 +23,6 @@ import { DaemonError, type FrameworkLink } from './types';
 import type { FrameworkWorkspace, WorkspacePinFailure } from './workspace';
 
 type AgentInfo = DaemonOperations['agent.inspect']['result']['agent'];
-type AgentListEntry = DaemonOperations['agent.list']['result']['agents'][number];
 type ResumeCandidate = DaemonOperations['agent.resume_list']['result']['items'][number];
 type ResumeTarget = DaemonOperations['agent.resume']['args']['target'];
 type StartArgs = DaemonOperations['agent.start']['args'];
@@ -240,10 +239,6 @@ export class FrameworkAgents implements vscode.Disposable {
 	async stop(run: RunId): Promise<void> {
 		const reference = this.cards.get(run)?.framework?.reference;
 		if (reference) { await this.stopReference(reference); }
-	}
-
-	async stopListedAgent(entry: AgentListEntry): Promise<void> {
-		if (entry.type === 'managed') { await this.stopReference(entry.reference); }
 	}
 
 	private async stopReference(reference: AgentRef): Promise<void> {

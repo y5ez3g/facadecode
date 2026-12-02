@@ -284,6 +284,11 @@ export interface LoadedRows<T> {
 	readonly active?: T;
 	readonly title?: string;
 	readonly placeholder?: string;
+	/**
+	 * The second and last draw, where rows arrive in two parts (LIFECYCLE-3.2): the step stays busy until it answers, and its rows
+	 * replace these without moving the scroll position or the row the person is on.
+	 */
+	readonly more?: Promise<LoadedRows<T>>;
 }
 
 /** Shows the native picker while its request is pending, and ignores answers after it is dismissed. */
@@ -301,25 +306,41 @@ export function pickLoaded<T extends vscode.QuickPickItem>(flow: Flow, deps: { r
 		live: picker => {
 			let open = true;
 			let rows: readonly T[] = [];
+			let shown: readonly T[] = [];
 			const matchesHidden = options.matchesHidden;
 			const showRows = (query: string) => {
-				picker.items = matchesHidden ? rows.map(row => matchesHidden(row, query) ? { ...row, alwaysShow: true } : row) : rows;
+				shown = matchesHidden ? rows.map(row => matchesHidden(row, query) ? { ...row, alwaysShow: true } : row) : rows;
+				picker.items = shown;
 			};
 			const search = matchesHidden && picker.onDidChangeValue(showRows);
-			void Promise.resolve().then(() => open ? options.load() : undefined).then(found => {
-				if (!open || !found) { return; }
-				rows = found.items;
-				showRows(picker.value);
-				if (found.active) { picker.activeItems = [found.active]; }
-				picker.title = found.title ?? options.title;
-				picker.placeholder = found.placeholder ?? options.placeholder;
-				picker.busy = false;
-			}, error => {
+			const failed = (error: unknown) => {
 				if (open) {
 					if (options.back) { picker.busy = false; } else { flow.close(); }
 					deps.notifyError(error);
 				}
-			});
+			};
+			const draw = (found: LoadedRows<T> | undefined, again: boolean): void => {
+				if (!open || !found) { return; }
+				// The row the person is on stays theirs: the same row of the new draw, kept in view
+				const on = again ? rows[shown.indexOf(picker.activeItems[0])] : undefined;
+				rows = found.items;
+				showRows(picker.value);
+				const kept = on && shown[rows.indexOf(on)];
+				if (kept) {
+					picker.activeItems = [kept];
+				} else if (found.active) {
+					picker.activeItems = [found.active];
+				}
+				picker.title = found.title ?? options.title;
+				picker.placeholder = found.placeholder ?? options.placeholder;
+				if (found.more) {
+					picker.keepScrollPosition = true;
+					found.more.then(more => draw(more, true), failed);
+				} else {
+					picker.busy = false;
+				}
+			};
+			void Promise.resolve().then(() => open ? options.load() : undefined).then(found => draw(found, false), failed);
 			return { dispose: () => { open = false; search?.dispose(); } };
 		}
 	});

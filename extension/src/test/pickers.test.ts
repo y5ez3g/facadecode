@@ -5,9 +5,9 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
-import type { AgentListEntry, CliListArgs, LocationListArgs, MachineInfo, ResumeCandidate, ResumeListArgs, StartArgs } from '../base/frameworkProtocol';
+import type { CliListArgs, LocationListArgs, MachineInfo, ResumeCandidate, ResumeListArgs, StartArgs } from '../base/frameworkProtocol';
 import type { Catalog, Location, MachineLocation, WorkspaceFolderInfo } from '../core/ports';
-import type { FrameworkPickerDeps } from '../ui/pickers/framework';
+import type { AgentPickerDeps, FrameworkPickerDeps } from '../ui/pickers/framework';
 import { TestEmitter, withModules } from './withModules';
 
 const BACK_BUTTON = { id: 'back' };
@@ -167,9 +167,22 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				workspaceLocations: unexpected, placeOf: unexpected, locationAt: unexpected, readFolder: unexpected
 			},
 			preferences: { preferences: () => ({}) }, agentFolders: () => [], isSettingsError: () => false, human: { error: unexpected },
-			hostMachineId: () => 'local-id', machines: () => [], listAgents: unexpected,
-			listClis: unexpected, listResumes: unexpected, start: unexpected, stop: unexpected, resume: unexpected,
-			select: unexpected, notifyError: unexpected, icons: cli => cli,
+			hostMachineId: () => 'local-id', machines: () => [],
+			listClis: unexpected, listResumes: unexpected, start: unexpected, resume: unexpected,
+			select: unexpected, notifyError: unexpected, icons: cli => cli, facade: { terminal: unexpected }, renameMachine: unexpected, removeMachine: unexpected,
+			...overrides
+		});
+	}
+
+	function agentPickers(overrides: Partial<AgentPickerDeps>) {
+		const { createAgentPickers } = load<typeof import('../ui/pickers/framework')>(require.resolve('../ui/pickers/framework'));
+		const unexpected = () => assert.fail('unexpected picker operation');
+		return createAgentPickers({
+			media: { path: '/extension/media' } as never,
+			locations: { workspaceLocations: () => [], placeOf: (machine, path) => ({ machine, path, kind: 'folder', label: path }), refresh: async () => undefined },
+			agents: { get: unexpected, list: unexpected, open: unexpected, stop: unexpected, rename: unexpected, setPinned: unexpected },
+			hostMachineId: () => 'local-id', machines: () => [], listResumes: unexpected, resume: unexpected, ready: Promise.resolve(),
+			select: unexpected, repeated: () => false, notifyError: unexpected, icons: cli => cli, facade: { terminal: unexpected }, renameMachine: unexpected, removeMachine: unexpected,
 			...overrides
 		});
 	}
@@ -425,25 +438,28 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 
 	suite('Resume Agent', () => {
 
-		test('LIFECYCLE-5.4: Resume uses one query per root and preserves distinct agents with the same session', async () => {
-			ui.workspaceFolders = [SHOP, DOCS];
-			const candidate = { cli: 'claude', folder: MAIN.path, machine_id: 'local-id', session: 'shared', title: 'Saved title' };
+		test('LIFECYCLE-3.2, 5.4: Resume lists ended agents from one reachable call, then one saved-session call per workspace location, one row per machine, CLI and session', async () => {
+			const candidate = { cli: 'claude', folder: MAIN.path, machine_id: 'local-id', session: 'shared', title: 'Saved title', name: 'Ada' };
 			const firstRef = { machine_id: candidate.machine_id, agent_id: 'a1' };
 			const secondRef = { machine_id: candidate.machine_id, agent_id: 'a2' };
 			const first: ResumeCandidate = { ...candidate, target: { kind: 'agent', reference: firstRef }, agent: firstRef };
-			const second: ResumeCandidate = { ...candidate, target: { kind: 'agent', reference: secondRef }, agent: secondRef };
+			const second: ResumeCandidate = { ...candidate, session: 'other', target: { kind: 'agent', reference: secondRef }, agent: secondRef };
 			const history: ResumeCandidate = {
-				...candidate, session: 'session', title: 'CLI history',
+				...candidate, name: undefined, session: 'session', title: 'CLI history',
 				target: { kind: 'session', machine_id: candidate.machine_id, cli: candidate.cli, session: 'session', folder: MAIN.path }
 			};
 			const queries: ResumeListArgs[] = [];
 			const picked: ResumeCandidate[] = [];
 			const selected: string[] = [];
-			const { resumeAgent } = frameworkPickers({
+			const { resumeAgent } = agentPickers({
+				locations: {
+					workspaceLocations: () => [SHOP, DOCS].map(folder => ({ machine: 'local-id', path: folder.path, kind: 'folder', label: folder.name })),
+					placeOf: (machine, path) => ({ machine, path, kind: 'folder', label: path }), refresh: async () => undefined
+				},
 				listResumes: async args => {
 					queries.push(args);
 					return {
-						items: args.folder === SHOP.path ? [first, second, history] : [second, history],
+						items: args.scope?.kind === 'reachable' ? [first, second, first, history] : args.folder === SHOP.path ? [second, history] : [history],
 						machines: [{ machine_id: candidate.machine_id, short_id: '11111111', name: 'mbp', selector: 'mbp', state: 'online', status: 'answered' }]
 					};
 				},
@@ -454,9 +470,16 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			await settle();
 			const picker = ui.current!;
 			assert.strictEqual(picker.title, 'Resume Agent');
-			assert.deepStrictEqual(queries, [SHOP.path, DOCS.path].map(folder => ({ folder, scope: { kind: 'local' }, folder_scope: 'cwd' })));
-			assert.deepStrictEqual(picker.items.map(item => item.description?.split(' · ').at(-1)), ['a1@mbp', 'a2@mbp', 'claude:session']);
-			picker.activate(1);
+			assert.strictEqual(picker.placeholder, 'Select an agent to resume');
+			assert.deepStrictEqual(queries, [
+				...[SHOP.path, DOCS.path].map(folder => ({ folder, scope: { kind: 'local' }, folder_scope: 'cwd' })),
+				{ scope: { kind: 'reachable' }, folder_scope: 'all' }
+			]);
+			assert.strictEqual(picker.busy, false);
+			assert.deepStrictEqual(picker.labels(), ['mbp · Local', 'Ada · a1@mbp', 'Ada · a2@mbp', 'Saved CLI Sessions', 'CLI history']);
+			// Each row says its folder and context; an ended agent adds the title its CLI set
+			assert.deepStrictEqual(picker.items.map(item => item.description), [undefined, 'main · / · Saved title', 'main · / · Saved title', undefined, 'main · /']);
+			picker.activate(2);
 			picker.accept();
 			await done;
 			assert.deepStrictEqual(picked, [second]);
@@ -559,40 +582,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 		});
 	});
 
-	suite('Stop Agent and location icons', () => {
-		test('LIFECYCLE-5.3: Stop lists managed rows in roster order and uses the exact selected reference', async () => {
-			const local: AgentListEntry = {
-				reference: { machine_id: 'local-id', agent_id: 'a1' }, address: 'a1@mbp', name: 'Ada', type: 'managed',
-				state: 'working', cli: 'claude', folder: MAIN.path, started_at: '2026-11-19T01:00:00Z'
-			};
-			const remote: AgentListEntry = {
-				...local, reference: { machine_id: 'gpu-id', agent_id: 'a1' }, address: 'a1@1234abcd', name: 'Remote Ada',
-				title: 'Fix\nlogin', folder: '/server/app', started_at: '2026-11-19T01:01:00Z'
-			};
-			const guest: AgentListEntry = { ...local, reference: { machine_id: 'local-id', agent_id: 'a2' }, address: 'a2@mbp', type: 'guest', state: 'online' };
-			const stopped: AgentListEntry[] = [];
-			let queries = 0;
-			const { stopAgent } = frameworkPickers({
-				listAgents: async () => { queries++; return { agents: [remote, guest, local], machines: [] }; },
-				stop: async entry => { stopped.push(entry); }
-			});
-			assert.strictEqual(queries, 0);
-			const done = stopAgent();
-			const picker = ui.current!;
-			assert.strictEqual(picker.busy, true);
-			await settle();
-			assert.strictEqual(queries, 1);
-			assert.deepStrictEqual(picker.items.map(item => [item.label, item.description, item.buttons]), [
-				['Remote Ada', 'a1@1234abcd · /server/app', undefined],
-				['Ada', `a1@mbp · ${MAIN.path}`, undefined]
-			]);
-			assert.strictEqual(picker.matchOnDescription, true);
-			picker.accept('Remote Ada');
-			await done;
-			assert.deepStrictEqual(stopped, [remote]);
-			assert.strictEqual(stopped[0], remote);
-		});
-
+	suite('Location icons', () => {
 		test('PANEL-1.5, WORKTREES-1.2: a location picker\'s icon is repo for a main checkout\'s root, worktree for a linked root, folder for a workspace folder opened inside a checkout and for a plain folder', () => {
 			const { locationIcon } = load<typeof import('../ui/pickers/location')>(require.resolve('../ui/pickers/location'));
 			const at = (more: Partial<Location>) => (locationIcon({ ...MAIN, ...more } as Location) as unknown as { id: string }).id;

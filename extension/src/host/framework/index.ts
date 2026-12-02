@@ -24,6 +24,7 @@ import { agentKey } from './agentFacts';
 import { FrameworkAgents } from './agents';
 import { LaunchLocationHistory, FrameworkLocations } from './catalog';
 import { connectFramework } from './connection';
+import { facadeShell } from './machines';
 import { FrameworkTerminals } from './terminals';
 import { DaemonError, type FrameworkLink } from './types';
 import { openFrameworkWorkspace } from './workspace';
@@ -165,7 +166,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 				throw error;
 			}
 		};
-		const human: WindowHuman = new WindowHuman(run => agents.open(run));
+		const human: WindowHuman = new WindowHuman();
 		const reportError: WindowHuman['error'] = (text, options) => {
 			if (typeof FACADE_TEST_MODE !== 'undefined' && FACADE_TEST_MODE) { console.error(text); }
 			human.error(text, options);
@@ -206,7 +207,6 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			pickers: {
 				hostMachineId: () => link.machineId,
 				machines: () => [...machines.values()],
-				listAgents: () => link.call('agent.list', {}),
 				preferences: launchHistory,
 				agentFolders: () => agents.list().filter(run => run.framework)
 					.map(run => ({ machine: run.framework!.reference.machine_id, folder: run.cwd })),
@@ -215,10 +215,12 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 					return withSettingsError(local, () => link.call('cli.list', { ...args, env: local ? environmentAt(args.folder) : undefined }));
 				},
 				listResumes: args => link.call('agent.resume_list', args),
+				facade: facadeShell(program, deps.root),
+				renameMachine: (machine, name) => link.call('machine.rename', { machine, name }),
+				removeMachine: machine => link.call('machine.remove', { machine }),
 				start: args => withSettingsError(args.scope?.kind !== 'machine', () => agents.start(args, agent => {
 					launchHistory.rememberStart({ cli: args.cli, machine: agent.reference.machine_id, folder: agent.cwd });
 				})),
-				stop: entry => agents.stopListedAgent(entry),
 				resume: candidate => withSettingsError(candidate.machine_id === link.machineId, () => agents.resume(candidate)),
 				isSettingsError: error => error instanceof HostSettingsError,
 				human: { error: reportError },

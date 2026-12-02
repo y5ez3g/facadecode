@@ -258,13 +258,6 @@ export interface FacadeReason {
 	readonly values: readonly string[];
 }
 
-/** A launch that cannot be planned: the actual configuration or prerequisite problem, before any effect (RULES-5.1). */
-export class PlanError extends Error {
-	constructor(message: string, readonly reason: 'configuration_invalid' | 'not_found' | 'unsupported' | 'unavailable', readonly said?: FacadeReason) {
-		super(message);
-	}
-}
-
 export interface LaunchPlanner {
 	plan(request: PlanRequest): Promise<LaunchPlan>;
 	/** The run ended or was closed: its injected files and project references go (CLIS-2.2). */
@@ -660,15 +653,6 @@ export interface FrameworkPinStore extends PinStore {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
-// New worktrees (WORKTREES-2)
-
-/** Creation facts confirmed by Git/native results. Missing fields make no claim about unknown effects (WORKTREES-2.2). */
-export interface WorktreeCreationEffects {
-	readonly branch?: string;
-	readonly folder?: string;
-}
-
-// ---------------------------------------------------------------------------------------------------------------------------
 // Runs as the core records them (RULES-2.2, 3.1)
 
 /** Internal lifecycle (RULES-3.1). */
@@ -696,8 +680,6 @@ export interface RunFacts {
 		/** Whether its machine is this window's: the details add ` · {machine}` otherwise (PANEL-1.5). Always set for a card. */
 		readonly local?: boolean;
 	};
-	/** The running machine's display name when its ID differs from the editor window's. */
-	readonly remoteMachine?: string;
 	/** The copyable, machine-qualified Facade Framework reference. */
 	readonly address?: string;
 	readonly sessionId?: string;
@@ -810,18 +792,18 @@ export interface RunChange {
 // ---------------------------------------------------------------------------------------------------------------------------
 // The person (RULES-1.8, UX-1.2)
 
-/** A failure the core tells the person, as facts the window words in the person's language (UX-2.4). */
-export type HumanFailure = { readonly kind: 'restore'; readonly name: string; readonly reason: string; readonly count: number; readonly worktree?: never }
-	| { readonly kind: 'pin' | 'unpin'; readonly name: string; readonly reason: string; readonly worktree?: never }
-	/** A close whose process could not be ended: its card is gone already (LIFECYCLE-3.1). */
-	| { readonly kind: 'terminate'; readonly name: string; readonly reason?: never; readonly worktree?: never }
-	| { readonly kind: 'start'; readonly name: string; readonly reason: string; readonly worktree?: WorktreeCreationEffects };
-
 export interface HumanPort {
-	/** A human-operation error or a known failure with no responsible agent, in the related window only (RULES-1.8). */
-	failed(failure: HumanFailure, options: { readonly show?: RunId; readonly settingsFile?: boolean }): void;
-	/** The same, for a human operation's error the UI has already worded. */
-	error(text: string, options: { readonly show?: RunId; readonly settingsFile?: boolean }): void;
+	/**
+	 * A human operation's error, worded by the UI, in the related window only (RULES-1.8): one notification, with Edit in
+	 * facade.json where the settings file caused it (UX-1.2).
+	 */
+	error(text: string, options?: { readonly settingsFile?: boolean }): void;
+}
+
+/** Shell's own `facade machine` commands, as Manage Machines runs them (RULES-6.7, COLLABORATION-5.3). */
+export interface FacadeShell {
+	/** Opens an editor terminal named `name` running the bundled `facade machine <args>` (Add Machine, Sign In). */
+	terminal(name: string, args: readonly string[]): void;
 }
 
 /** The person's last successful launch in this workspace (LIFECYCLE-1.2): written only once a human launch's CLI process starts. */

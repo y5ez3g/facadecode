@@ -92,9 +92,9 @@ suite('Opening the execution host settings (CONFIGURATION-7.1, UX-6.2)', () => {
 		const result = settingsFor(denied);
 		const command = result.settings.register();
 		try {
-			await assert.rejects(result.settings.open(), /facade\.json could not be created: Link denied/);
+			await assert.rejects(result.settings.open(), /Could not create .*facade\.json: Link denied\.$/);
 			await result.edit();
-			assert.deepStrictEqual(result.errors, [displayed(file) + ' could not be created: Link denied']);
+			assert.deepStrictEqual(result.errors, ['Could not create ' + displayed(file) + ': Link denied.']);
 			assert.deepStrictEqual(fs.readdirSync(path.dirname(file)), []);
 			assert.deepStrictEqual([result.opened, result.created], [[], []]);
 		} finally {

@@ -445,7 +445,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 				settingsPath = 'relative/facade.json';
 				await edit();
 				assert.strictEqual(opened.length, 2);
-				assert.deepStrictEqual(errors, ['Facade Framework did not return an absolute path to facade.json.']);
+				assert.deepStrictEqual(errors, ['Could not open facade.json: Facade Code did not provide its path.']);
 			} finally {
 				registration.dispose();
 				link.dispose();

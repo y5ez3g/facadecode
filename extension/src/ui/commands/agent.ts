@@ -3,13 +3,12 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as vscode from 'vscode';
+import { clauseOf, messageOf } from '../../base/errors';
 import { invalid } from '../../core/errors';
-import { labelOf, normalizeName } from '../../core/names';
+import { normalizeName } from '../../core/names';
 import type { Agents, HumanPort, RunFacts, RunId } from '../../core/ports';
-import { isAgentRunning } from '../cardView';
-import { COMMANDS } from '../catalog';
 import { PanelModel } from '../model';
-import { reasonOf } from '../presentation';
+import { agentTarget } from '../presentation';
 import { BACK, Flow } from '../pickers/stepping';
 
 export interface FrameworkCardActions {
@@ -36,65 +35,57 @@ export function targetOf(arg: unknown, model: Pick<PanelModel, 'selectedAgent'>,
 	return agents.get(given.run_id) ? given.run_id : undefined;
 }
 
-async function askName(facts: RunFacts, copy: { readonly placeholder: string; readonly prompt?: string }): Promise<string | undefined> {
-	const flow = new Flow();
-	const typed = await flow.text({ title: vscode.l10n.t("Rename Agent"), value: facts.name, ...copy });
-	flow.close();
-	const name = typed === undefined || typed === BACK ? undefined : normalizeName(typed);
-	return name === facts.name ? undefined : name;
+export interface AgentActionDeps {
+	readonly agents: Pick<Agents, 'get'> & Pick<FrameworkCardActions, 'stop' | 'rename' | 'setPinned'>;
+	readonly repeated: (run: RunId) => boolean;
+	readonly notifyError: HumanPort['error'];
 }
 
-/** The workspace card's actions use its current run and the parent's Facade Framework callbacks (PANEL-4.2). */
-export function registerFrameworkAgentCommands(deps: {
-	readonly model: PanelModel;
-	readonly notifyError: HumanPort['error'];
-	readonly agents: Pick<Agents, 'get'>;
-	readonly actions: FrameworkCardActions;
-	readonly stopAgent: () => Promise<void>;
-}): vscode.Disposable[] {
-	const { agents, model, actions } = deps;
-	type Failure = (name: string, reason: string) => string;
-	const openFailure: Failure = (name, reason) => vscode.l10n.t("Could not open {0}: {1}", name, reason);
-	const on = (id: string, does: (facts: RunFacts) => unknown, failure?: Failure, palette = true, pick?: () => Promise<void>) =>
-		vscode.commands.registerCommand(id, async (arg?: unknown) => {
-			if (arg === undefined && pick) { return pick(); }
-			const run = targetOf(arg, model, agents, palette);
-			const facts = run === undefined ? undefined : agents.get(run);
-			if (!facts) { return undefined; }
-			try {
-				return await does(facts);
-			} catch (err) {
-				const reason = reasonOf(err);
-				deps.notifyError(failure ? failure(labelOf(facts), reason) : reason, {});
-				return undefined;
-			}
-		});
-	const open = async (facts: RunFacts): Promise<boolean> => isAgentRunning(facts) && await actions.open(facts.id);
-	return [
-		on(COMMANDS.openTerminal, open, openFailure),
-		on(COMMANDS.stopAgent, async facts => {
-			if (isAgentRunning(facts)) { await actions.stop(facts.id); }
-		}, (name, reason) => vscode.l10n.t("Could not stop {0}: {1}", name, reason), false, deps.stopAgent),
-		on(COMMANDS.deleteAgent, facts => actions.remove(facts.id), (name, reason) => vscode.l10n.t("Could not remove {0}: {1}", name, reason)),
-		on(COMMANDS.moveUp, facts => model.move(facts.id, -1), undefined, false),
-		on(COMMANDS.moveDown, facts => model.move(facts.id, 1), undefined, false),
-		on(COMMANDS.pinAgent, async facts => {
-			if (facts.pinnable && !facts.pin) { await actions.setPinned(facts.id, true); }
-		}, (name, reason) => vscode.l10n.t("Could not pin {0}: {1}", name, reason)),
-		on(COMMANDS.unpinAgent, async facts => {
-			if (facts.pin) { await actions.setPinned(facts.id, false); }
-		}, (name, reason) => vscode.l10n.t("Could not unpin {0}: {1}", name, reason)),
-		on(COMMANDS.renameAgent, async facts => {
-			const name = await askName(facts, {
-				placeholder: vscode.l10n.t("Leave blank to choose a name automatically"),
-				...(facts.address ? { prompt: vscode.l10n.t("Rename {0}", facts.address) } : {})
+/** What one running agent's commands do (LIFECYCLE-2.1, 3.1, 3.4): each acts on that exact agent and says its own failure. */
+export interface AgentActions {
+	renameAgent(run: RunId): Promise<void>;
+	stopAgent(run: RunId): Promise<void>;
+	setPinned(run: RunId, pinned: boolean): Promise<void>;
+}
+
+/** Rename, Stop, Pin and Unpin of the agent a command names: a failure says `Could not {action} {target}: {reason}.` (UX-1.3). */
+export function agentActions(deps: AgentActionDeps): AgentActions {
+	const { agents } = deps;
+	const failing = async (facts: RunFacts, words: (target: string, reason: string) => string, does: () => Promise<unknown>) => {
+		try {
+			await does();
+		} catch (error) {
+			const target = agentTarget({ name: facts.name, cli: facts.cli, reference: facts.address ?? '', repeated: deps.repeated(facts.id) });
+			deps.notifyError(words(target, clauseOf(messageOf(error))));
+		}
+	};
+	return {
+		async renameAgent(run) {
+			const facts = agents.get(run);
+			if (!facts) { return; }
+			const flow = new Flow();
+			const typed = await flow.text({
+				title: vscode.l10n.t("Rename Agent"),
+				value: facts.name,
+				placeholder: vscode.l10n.t("Enter a name, or leave blank to auto-assign"),
+				...facts.address ? { prompt: vscode.l10n.t("Rename {0}", facts.address) } : {}
 			});
-			if (name !== undefined && agents.get(facts.id)) { await actions.rename(facts.id, name); }
-		}, (name, reason) => vscode.l10n.t("Could not rename {0}: {1}", name, reason)),
-		on(COMMANDS.copyAgentReference, async facts => {
-			if (facts.address) { await vscode.env.clipboard.writeText(facts.address); }
-		}),
-		// Navigation from an error names its run explicitly (UX-3.2).
-		on(COMMANDS.revealAgent, open, openFailure, false)
-	];
+			flow.close();
+			const name = typed === undefined || typed === BACK ? undefined : normalizeName(typed);
+			if (name === undefined || name === facts.name || !agents.get(run)) { return; }
+			await failing(facts, (target, reason) => vscode.l10n.t("Could not rename {0}: {1}.", target, reason), () => agents.rename(run, name));
+		},
+		async stopAgent(run) {
+			const facts = agents.get(run);
+			if (facts) {
+				await failing(facts, (target, reason) => vscode.l10n.t("Could not stop {0}: {1}.", target, reason), () => agents.stop(run));
+			}
+		},
+		async setPinned(run, pinned) {
+			const facts = agents.get(run);
+			if (!facts || (pinned ? !facts.pinnable || facts.pin : !facts.pin)) { return; }
+			await failing(facts, (target, reason) => pinned ? vscode.l10n.t("Could not pin {0}: {1}.", target, reason)
+				: vscode.l10n.t("Could not unpin {0}: {1}.", target, reason), () => agents.setPinned(run, pinned));
+		}
+	};
 }

@@ -11,9 +11,9 @@ import { PanelModel } from '../model';
 import { PanelPrefs } from '../order';
 import { PanelView } from '../panel';
 import { pickFilter } from '../pickers/filter';
-import { createFrameworkPickers, type FrameworkPickerDeps } from '../pickers/framework';
+import { createAgentPickers, createFrameworkPickers, type FrameworkPickerDeps } from '../pickers/framework';
 import { placeTextOf } from '../pickers/location';
-import { registerFrameworkAgentCommands, targetOf, type FrameworkCardActions } from './agent';
+import { targetOf, type FrameworkCardActions } from './agent';
 
 /** Defined by the build: true only in the integration suite's build, whose test commands the shipped one has none of (UX-3.2). */
 declare const FACADE_TEST_MODE: boolean;
@@ -58,31 +58,43 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 		focused: () => vscode.window.state.focused,
 		icons: () => deps.pickers.icons
 	});
-	const pickers = createFrameworkPickers({
-		...deps.pickers, locations,
-		media: vscode.Uri.joinPath(deps.extensionUri, 'media'),
-		select: run => model.select(run)
+	const media = vscode.Uri.joinPath(deps.extensionUri, 'media');
+	// New Agent stays Launch's flow; the agent pickers and the commands on one agent are createAgentPickers' (PANEL-4.2)
+	const launch = createFrameworkPickers({ ...deps.pickers, locations, media, select: run => model.select(run) });
+	const pickers = createAgentPickers({
+		listResumes: deps.pickers.listResumes,
+		facade: deps.pickers.facade,
+		renameMachine: deps.pickers.renameMachine,
+		removeMachine: deps.pickers.removeMachine,
+		hostMachineId,
+		machines: deps.pickers.machines,
+		locations,
+		agents,
+		ready: deps.ready,
+		resume: deps.pickers.resume,
+		select: run => model.select(run),
+		repeated: run => model.repeated(run),
+		icons: deps.pickers.icons,
+		media,
+		notifyError: deps.notifyError
 	});
-	const actions: FrameworkCardActions = {
-		open: async run => {
-			const opened = await agents.open(run);
-			if (opened) { model.select(run); }
-			return opened;
-		},
-		stop: run => agents.stop(run),
-		remove: run => agents.remove(run),
-		setPinned: (run, pinned) => agents.setPinned(run, pinned),
-		rename: (run, name) => agents.rename(run, name)
-	};
+	/** A palette command on one agent: the run its card's menu names, else the selected card's; never another (UX-3.1). */
+	const onAgent = (id: string, does: (run: RunId) => unknown) => vscode.commands.registerCommand(id, (arg?: unknown) => {
+		const run = targetOf(arg, model, agents, true);
+		return run === undefined ? undefined : does(run);
+	});
 	const act = async (what: Act, run: string | undefined): Promise<Outcome['reason'] | undefined> => {
 		try {
 			switch (what) {
-				case 'open':
+				case 'open': {
 					if (run === undefined || !agents.get(run)) { return 'gone'; }
-					return await actions.open(run) ? undefined : 'failed';
+					const opened = await agents.open(run);
+					if (opened) { model.select(run); }
+					return opened ? undefined : 'failed';
+				}
 				case 'new':
 					// At the filter's location where it checks exactly one (PANEL-1.2)
-					await pickers.newAgent(model.startOfFilter());
+					await launch.newAgent(model.startOfFilter());
 					return undefined;
 				case 'resume':
 					await pickers.resumeAgent();
@@ -92,13 +104,13 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 					return undefined;
 				case 'rename':
 					if (run === undefined || !agents.get(run)) { return 'gone'; }
-					await vscode.commands.executeCommand(COMMANDS.renameAgent, { webview: PANEL_VIEW, webviewSection: 'agent', run_id: run, preventDefaultContextMenuItems: true });
+					await pickers.renameAgent(run);
 					void vscode.commands.executeCommand(`${PANEL_VIEW}.focus`);
 					return undefined;
 				case 'pin':
 				case 'unpin':
 					if (run === undefined || !agents.get(run)) { return 'gone'; }
-					await actions.setPinned(run, what === 'pin');
+					await pickers.setPinned(run, what === 'pin');
 					return undefined;
 			}
 		} catch (error) {
@@ -113,16 +125,18 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 			vscode.window.registerWebviewViewProvider(PANEL_VIEW, view),
 			deps.onDidActivate(run => model.activated(run)),
 			vscode.window.onDidChangeWindowState(state => model.focusChanged(state.focused)),
-			vscode.commands.registerCommand(COMMANDS.newAgent, () => pickers.newAgent()),
+			vscode.commands.registerCommand(COMMANDS.newAgent, () => launch.newAgent()),
 			vscode.commands.registerCommand(COMMANDS.resumeAgent, () => pickers.resumeAgent()),
+			vscode.commands.registerCommand(COMMANDS.goToAgent, () => pickers.goToAgent()),
+			vscode.commands.registerCommand(COMMANDS.manageMachines, () => pickers.manageMachines()),
 			vscode.commands.registerCommand(COMMANDS.filter, () => pickFilter(model, { hostMachineId, machineName })),
-			vscode.commands.registerCommand(COMMANDS.showAgentDetails, (arg?: unknown) => {
-				const run = targetOf(arg, model, agents, true);
-				return run === undefined ? undefined : view.showDetails(run);
-			}),
-			...registerFrameworkAgentCommands({
-				model, agents, actions, notifyError: deps.notifyError, stopAgent: pickers.stopAgent
-			}),
+			onAgent(COMMANDS.showAgentDetails, run => view.showDetails(run)),
+			onAgent(COMMANDS.renameAgent, run => pickers.renameAgent(run)),
+			onAgent(COMMANDS.stopAgent, run => pickers.stopAgent(run)),
+			onAgent(COMMANDS.pinAgent, run => pickers.setPinned(run, true)),
+			onAgent(COMMANDS.unpinAgent, run => pickers.setPinned(run, false)),
+			onAgent(COMMANDS.moveUp, run => model.move(run, -1)),
+			onAgent(COMMANDS.moveDown, run => model.move(run, 1)),
 			...registerTestUi(model, view, agents)
 		],
 		shownInThisWorkspace: facts => model.shownInThisWorkspace(facts)

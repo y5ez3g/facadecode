@@ -24,7 +24,7 @@
 		"Panel and pickers": {
 			"Card model and filtering": ["core/status.ts", "ui/cardView.ts", "ui/model.ts", "ui/order.ts", "ui/pickers/filter.ts"],
 			"Webview": ["ui/commands/panel.ts", "ui/panel.ts", "webview/cardLayout.ts", "webview/dom.ts", "webview/panel.ts", "webview/protocol.ts", "webview/scrollbar.ts", "webview/viewport.ts", "webview/wheel.ts"],
-			"Agent pickers": ["host/framework/settings.ts", "host/human.ts", "ui/commands/agent.ts", "ui/pickers/framework.ts"]
+			"Agent pickers": ["host/framework/machines.ts", "host/framework/settings.ts", "host/human.ts", "ui/commands/agent.ts", "ui/pickers/framework.ts"]
 		},
 		"Local Window Component": {
 			"Window identity": ["base/windowIdentity.ts", "host/home.ts", "host/window.ts", "host/windowComponent.ts", "record/ownership.ts", "record/windowIdentity.ts"],
@@ -42,7 +42,7 @@
 		},
 		"base/errors.ts": {
 			"Agent operations": ["messageOf"],
-			"Agent pickers": ["messageOf"],
+			"Agent pickers": ["clauseOf", "messageOf"],
 			"Card model and filtering": ["messageOf"],
 			"Connection and reconnect": ["clauseOf", "messageOf"],
 			"Directory catalog and history": ["messageOf"],
@@ -67,7 +67,7 @@
 		},
 		"base/frameworkProtocol.ts": {
 			"Agent operations": ["AgentRef", "DaemonOperations", "DaemonTopics"],
-			"Agent pickers": ["AgentRef", "DaemonOperations"],
+			"Agent pickers": ["DaemonOperations", "MachineInfo", "MachineState"],
 			"Card model and filtering": ["AgentState"],
 			"Connection and reconnect": ["ChangedParams", "DAEMON_API_VERSIONS", "DaemonHelloParams", "DaemonHelloResult", "DaemonTopics", "ErrorBody", "ErrorData", "WatchEndedParams", "WatchResult"],
 			"Directory catalog and history": ["DaemonOperations"],
@@ -133,7 +133,7 @@
 			"Location rows": ["placeKindOf"]
 		},
 		"core/names.ts": {
-			"Agent pickers": ["labelOf", "normalizeName"],
+			"Agent pickers": ["normalizeName"],
 			"Card model and filtering": ["repeatedNames"],
 			"Editor tabs": ["repeatedNames"],
 			"Location rows": ["PlaceText", "placeText"],
@@ -141,7 +141,7 @@
 		},
 		"core/ports.ts": {
 			"Agent operations": ["FacadeResult", "FrameworkPin", "LocationPort", "LogPort", "Pin", "PinLaunch", "RunChange", "RunFacts", "RunId", "SaidSource"],
-			"Agent pickers": ["Agents", "HumanFailure", "HumanPort", "LogPort", "RunFacts", "RunId"],
+			"Agent pickers": ["Agents", "FacadeShell", "HumanPort", "LocationCatalog", "LogPort", "RunFacts", "RunId"],
 			"Card model and filtering": ["Agents", "Disposable", "Event", "FacadeResult", "LocationCatalog", "LogPort", "MachineLocation", "RunChange", "RunFacts", "RunId"],
 			"Connection and reconnect": ["Disposable", "Event"],
 			"Directory catalog and history": ["Catalog", "Disposable", "Event", "FolderRead", "LaunchPreferences", "Location", "LocationCatalog", "LocationId", "LocationRemoval", "LogPort", "MachineLocation", "WorkspaceFolderInfo"],
@@ -181,6 +181,9 @@
 		},
 		"host/framework/legacyRecovery.ts": {
 			"Agent operations": ["confirmsLegacyResume", "matchesLegacyPin", "recoverLegacyPin"]
+		},
+		"host/framework/machines.ts": {
+			"Root": ["facadeShell"]
 		},
 		"host/framework/pinRestore.ts": {
 			"Agent operations": ["restoreFrameworkPins"]
@@ -227,7 +230,7 @@
 		},
 		"host/notify.ts": {
 			"Agent operations": ["showNotification"],
-			"Agent pickers": ["notificationText"],
+			"Agent pickers": ["showNotification"],
 			"Legacy migration": ["showNotification"],
 			"New Agent flow": ["showNotification"],
 			"Window identity": ["showNotification"]
@@ -247,6 +250,7 @@
 			"Window identity": ["WindowTerminals"]
 		},
 		"record/paths.ts": {
+			"Agent pickers": ["FACADE_HOME_VARIABLE"],
 			"New Agent flow": ["FACADE_HOME_VARIABLE"],
 			"Pin recovery": ["isFullyQualified"],
 			"Root": ["FACADE_HOME_VARIABLE", "facadeRoot"],
@@ -260,7 +264,6 @@
 			"Legacy migration": ["resolveWorkspaceRecord"]
 		},
 		"ui/cardView.ts": {
-			"Agent pickers": ["isAgentRunning"],
 			"Webview": ["cardWords"]
 		},
 		"ui/catalog.ts": {
@@ -270,7 +273,7 @@
 			"Webview": ["COMMANDS", "CONTEXT", "PANEL_VIEW", "TEST_COMMANDS"]
 		},
 		"ui/commands/agent.ts": {
-			"Webview": ["FrameworkCardActions", "registerFrameworkAgentCommands", "targetOf"]
+			"Webview": ["FrameworkCardActions", "targetOf"]
 		},
 		"ui/commands/panel.ts": {
 			"Root": ["FrameworkUiDeps", "registerPanelUi"]
@@ -286,9 +289,10 @@
 			"Webview": ["pickFilter"]
 		},
 		"ui/pickers/framework.ts": {
-			"Webview": ["FrameworkPickerDeps", "createFrameworkPickers"]
+			"Webview": ["FrameworkPickerDeps", "createAgentPickers", "createFrameworkPickers"]
 		},
 		"ui/pickers/location.ts": {
+			"Agent pickers": ["placeTextOf"],
 			"Card model and filtering": ["byMachine", "locationItem"],
 			"New Agent flow": ["byMachine", "locationItem", "placeTextOf"],
 			"Webview": ["placeTextOf"]
@@ -306,7 +310,7 @@
 		},
 		"ui/presentation.ts": {
 			"Agent operations": ["agentTarget"],
-			"Agent pickers": ["cliDisplayName", "cliIcon", "editSettingsFileLabel", "launchFailureText", "plainText", "reasonOf", "reasonText"],
+			"Agent pickers": ["agentTarget", "ago", "cliDisplayName", "cliIcon", "editSettingsFileLabel", "plainText"],
 			"Card model and filtering": ["agentCountText"],
 			"Editor tabs": ["cliTerminalIcon"],
 			"Location rows": ["agentCountText", "plainText"],

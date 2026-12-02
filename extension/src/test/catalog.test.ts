@@ -55,9 +55,10 @@ const HIDDEN: readonly [string, string, string?][] = [
  */
 const OUTSIDE_PANEL = new Set([
 	'facade.newWorktree', 'facade.showAgentsLog', 'facade.openSettingsFile', 'facade.showAgentLaunch', 'facade.dismissAgent',
-	'facade.continueSession', 'facade.goToAgent', 'facade.manageMachines', 'facade.installCommand',
-	// Retired: Filter Agents has one icon whether or not a filter applies (PANEL-1.1)
-	'facade.filterOn'
+	'facade.continueSession', 'facade.installCommand',
+	// Retired (UX-3.1): Filter Agents has one icon whether or not a filter applies (PANEL-1.1); a card's click opens its terminal, and
+	// Stop ends it, its card leaving at once
+	'facade.filterOn', 'facade.openTerminal', 'facade.deleteAgent', 'facade.copyAgentReference', 'facade.revealAgent'
 ]);
 const TEST_COMMANDS = ['facade.state', 'facade.selectRow', 'facade.probe'];
 

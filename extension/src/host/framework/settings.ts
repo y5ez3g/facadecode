@@ -7,11 +7,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { messageOf } from '../../base/errors';
+import { clauseOf, messageOf } from '../../base/errors';
 import type { LogPort } from '../../core/ports';
 import { COMMANDS } from '../../ui/catalog';
-import { reasonOf, reasonText } from '../../ui/presentation';
-import { notificationText } from '../notify';
+import { showNotification } from '../notify';
 
 /** `file` as the person reads it: from their home folder as `~` where it is there. */
 export function shownFile(file: string, home: string = os.homedir()): string {
@@ -63,15 +62,23 @@ export async function openSettingsOf(extensionId: string): Promise<void> {
 	await openFacadeSettings(`@ext:${extensionId}`);
 }
 
-/** Open the execution host's actual settings file on demand (CONFIGURATION-7.1, UX-6.2). */
+/**
+ * Open the execution host's actual settings file on demand (CONFIGURATION-7.1, UX-6.2). A failure is one sentence (UX-1.3):
+ * `open` rejects with it and the command shows it.
+ */
 export function frameworkSettings(options: { readonly status: () => Promise<{ readonly settings_file: string }>; readonly log: LogPort }): {
 	readonly open: () => Promise<void>;
 	register(): vscode.Disposable;
 } {
 	const open = async (): Promise<void> => {
-		const { settings_file: file } = await options.status();
+		let file: string;
+		try {
+			({ settings_file: file } = await options.status());
+		} catch (error) {
+			throw new Error(vscode.l10n.t("Could not open facade.json: {0}.", clauseOf(messageOf(error))));
+		}
 		if (!path.isAbsolute(file)) {
-			throw new Error(vscode.l10n.t("Facade Framework did not return an absolute path to facade.json."));
+			throw new Error(vscode.l10n.t("Could not open facade.json: Facade Code did not provide its path."));
 		}
 		const shown = shownFile(file);
 		try {
@@ -80,13 +87,12 @@ export function frameworkSettings(options: { readonly status: () => Promise<{ re
 				options.log.event(`Created ${shown}`);
 			}
 		} catch (error) {
-			const reason = messageOf(error);
-			throw new Error(reasonText({ kind: 'settings_create', values: [shown, reason] }, reason));
+			throw new Error(vscode.l10n.t("Could not create {0}: {1}.", shown, clauseOf(messageOf(error))));
 		}
 		try {
 			await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
 		} catch (error) {
-			throw new Error(vscode.l10n.t("{0} could not be opened: {1}", shown, messageOf(error)));
+			throw new Error(vscode.l10n.t("Could not open {0}: {1}.", shown, clauseOf(messageOf(error))));
 		}
 	};
 	return {
@@ -95,7 +101,7 @@ export function frameworkSettings(options: { readonly status: () => Promise<{ re
 			try {
 				await open();
 			} catch (error) {
-				void vscode.window.showErrorMessage(notificationText(reasonOf(error)));
+				void showNotification('error', messageOf(error));
 			}
 		})
 	};
