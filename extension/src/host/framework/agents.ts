@@ -52,6 +52,8 @@ interface AgentDeps {
 	readonly environment: (folder: string | undefined) => Record<string, string>;
 	readonly notifyError: (error: unknown) => void;
 	readonly log: LogPort;
+	/** PANEL-2.3's Auto, the workspace's agents, for crash notifications (RULES-3.3); without it none shows. */
+	readonly shownInThisWorkspace?: (facts: RunFacts) => boolean;
 }
 
 /** Joins Facade Framework's records with the workspace's presentation (RULES-6.1). */
@@ -125,6 +127,13 @@ export class FrameworkAgents implements vscode.Disposable {
 
 	get(run: RunId): RunFacts | undefined {
 		return this.cards.get(run);
+	}
+
+	/** The title its CLI set, as `agent.inspect` gives it to the editor when the details open; none without one (PANEL-1.5, 4.1). */
+	async title(run: RunId): Promise<string | undefined> {
+		const reference = this.cards.get(run)?.framework?.reference;
+		if (!reference) { return undefined; }
+		return (await this.inspect(reference)).title;
 	}
 
 	pins(): readonly FrameworkPin[] {

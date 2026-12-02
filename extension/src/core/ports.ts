@@ -328,10 +328,25 @@ export interface LiveRun {
 export type CleanupResult = 'terminated' | 'already_exited' | 'unconfirmed' | 'failed';
 
 /**
- * Who sent what a card's second line says, as its record keeps it: another agent - its name, short ID and, from another window, that
- * window's label - or Facade Extension, for a result; none is the person's own input (PANEL-1.4, 1.5).
+ * What a Facade result reports, read from the first sentence of Facade Framework's own result text, whose record has no result kind;
+ * a sentence it does not recognize is `other` (COLLABORATION-2.2). `agent` is the other agent's name, `recipient` its reference.
  */
-export type SaidSource = { readonly kind: 'agent'; readonly name?: string; readonly alias?: string; readonly window?: string } | { readonly kind: 'facade' };
+export type FacadeResult = { readonly kind: 'requires'; readonly agent: string; readonly need: 'permission' | 'input' | 'sign-in' | 'attention' }
+	| { readonly kind: 'toolsUnavailable'; readonly agent: string }
+	| { readonly kind: 'error'; readonly agent: string }
+	| { readonly kind: 'ended'; readonly agent: string; readonly how: 'stopped' | 'crashed' | 'ended' }
+	| { readonly kind: 'started'; readonly agent: string }
+	| { readonly kind: 'sendFailed'; readonly recipient: string }
+	| { readonly kind: 'other' };
+
+/**
+ * Who sent what a card's second line says, as Facade Framework's record keeps it (PANEL-1.4, 1.5): the person typing in its terminal,
+ * `facade send` from the command line, another agent by its name, or a Facade result. `alias` and `window` are an earlier build's
+ * and are never set for a Facade Framework card.
+ */
+export type SaidSource = { readonly kind: 'person' } | { readonly kind: 'commandLine' }
+	| { readonly kind: 'agent'; readonly name?: string; readonly alias?: string; readonly window?: string }
+	| { readonly kind: 'facade'; readonly result?: FacadeResult };
 
 export interface ExecutionPort {
 	readonly onDidIdentify?: Event<{ readonly run: RunId; readonly sessionId: string | null; readonly cwd?: string }>;
@@ -680,6 +695,8 @@ export interface RunFacts {
 		readonly reference: AgentRef;
 		readonly state: Exclude<AgentState, 'online'>;
 		readonly machine?: string;
+		/** Whether its machine is this window's: the details add ` · {machine}` otherwise (PANEL-1.5). Always set for a card. */
+		readonly local?: boolean;
 	};
 	/** The running machine's display name when its ID differs from the editor window's. */
 	readonly remoteMachine?: string;

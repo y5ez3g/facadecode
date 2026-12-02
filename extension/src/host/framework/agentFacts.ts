@@ -61,7 +61,7 @@ export function agentFacts(info: AgentInfo, view: AgentPresentation): RunFacts {
 	const startedAt = Date.parse(info.started_at);
 	return {
 		id,
-		framework: { reference, state, ...(view.machine !== undefined ? { machine: view.machine } : {}) },
+		framework: { reference, state, local: view.local, ...(view.machine !== undefined ? { machine: view.machine } : {}) },
 		alias: agent_id,
 		address: info.address,
 		name: info.name,
