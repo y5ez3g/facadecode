@@ -57,8 +57,18 @@ pub(in crate::perf) fn footprint_mb(usage: &libc::rusage_info_v2) -> f64 {
     usage.ri_phys_footprint as f64 / MIB
 }
 
-pub(in crate::perf) fn cpu_seconds(usage: &libc::rusage_info_v2) -> f64 {
-    (usage.ri_user_time as f64 + usage.ri_system_time as f64) / 1e9
+#[allow(deprecated)] // Use the same libc Mach bindings as the host sampler.
+pub(in crate::perf) fn cpu_seconds(usage: &libc::rusage_info_v2) -> Option<f64> {
+    static SECONDS_PER_TICK: OnceLock<Option<f64>> = OnceLock::new();
+    let seconds_per_tick = (*SECONDS_PER_TICK.get_or_init(|| {
+        let mut timebase = libc::mach_timebase_info { numer: 0, denom: 0 };
+        // SAFETY: mach_timebase_info fills the two fields of this local record.
+        let result = unsafe { libc::mach_timebase_info(&mut timebase) };
+        (result == 0 && timebase.numer > 0 && timebase.denom > 0)
+            .then(|| f64::from(timebase.numer) / f64::from(timebase.denom) / 1e9)
+    }))?;
+    // libproc's user and system times are Mach ticks. The timebase is fixed for this process.
+    Some((usage.ri_user_time as f64 + usage.ri_system_time as f64) * seconds_per_tick)
 }
 
 fn role(info: &libc::proc_bsdinfo) -> Role {
@@ -87,7 +97,7 @@ pub(super) fn snapshot() -> io::Result<Processes> {
                 started: Some(birth),
                 role: role(&info),
                 memory_mb: usage.as_ref().map(footprint_mb),
-                cpu_seconds: usage.as_ref().map(cpu_seconds),
+                cpu_seconds: usage.as_ref().and_then(cpu_seconds),
                 commit_mb: None,
                 threads: None,
             }

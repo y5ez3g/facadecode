@@ -200,13 +200,15 @@ the SSH session uses can be several ms faster than ping, so both are recorded.
   assigns each process once to the daemon, keeper, relays, Windows console hosts, a CLI's process trees, or other
   processes. `facade_mb` covers the daemon, keeper and relays. `cli_<name>_mb` is a CLI's total and
   `agent_<name>_mb` is its median per-agent memory. The memory measure is physical footprint on macOS, PSS
-  on Linux and private working set with private commit on Windows. Each CPU interval uses the counters of the
-  same process at both ends, identified by PID and creation time. `*_cpu_percent` is relative to one logical core
-  and `*_cpu_host_percent` divides that result by the number of online logical cores. The whole-machine CPU reading
+  on Linux and private working set with private commit on Windows. Process CPU counters are converted from Mach
+  ticks using the macOS timebase, from ticks at `_SC_CLK_TCK` on Linux, and from 100 ns units on Windows. Each
+  interval matches the PID and creation time at both ends. `*_cpu_percent` is relative to one logical core, and
+  `*_cpu_host_percent` divides that result by the number of online logical cores. The whole-machine CPU reading
   uses the newest baseline at least 1.5 seconds earlier and reports the window in `host_cpu_window_s`. The first
   sample establishes the process CPU baseline. A failed table read is a failed sample. Unreadable metrics for
   named groups are null, and the process counts show the coverage of the other-process totals. The summary and
   table report p50, p95 and peak for each resource.
+  [Native counter verification](../../../framework/tests/tests/process_sampler.rs)
 - **Real CLIs.** Normal-path cells send one-word prompts to the cheapest available models in isolated Facade
   homes. The stress ramp starts agents in waves of ten, sends counting prompts to make them busy, then measures
   one-to-all fanout and simultaneous senders. Configuration files are compared before and after, and only what
