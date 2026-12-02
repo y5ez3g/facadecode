@@ -235,35 +235,44 @@ suite('Base: files', () => {
 		if (process.platform !== 'win32') {
 			this.skip();
 		}
-		this.timeout(30_000);
+		const deadline = 30_000;
+		this.timeout(deadline);
 		const file = path.join(temp.dir, 'held.json');
 		fs.writeFileSync(file, 'old');
-		// Opened sharing nothing, as a scanner may hold it, for a quarter of a second: until then it cannot be replaced.
-		// Direct sleep avoids counting PowerShell's first module import as part of the intended 250 ms hold.
-		const script = '$file = [System.IO.File]::Open($env:HELD, \'Open\', \'Read\', \'None\'); [Console]::Out.Write(\'held\'); [Console]::Out.Flush(); [System.Threading.Thread]::Sleep(250); $file.Close()';
-		// Allow cold PowerShell startup separately from the 250 ms hold, and subscribe before awaiting its output.
-		const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { env: { ...process.env, HELD: file }, windowsHide: true, timeout: 20_000 });
+		// cmd holds the redirected file open without sharing deletion until it reads the release line on stdin.
+		const holder = spawn('cmd.exe', ['/d', '/q', '/v:off', '/c', '(echo held&set /p release=) 3<"%HELD%"'], {
+			env: { ...process.env, HELD: file }, windowsHide: true, windowsVerbatimArguments: true, timeout: deadline
+		});
 		const exited = once(holder, 'close');
 		let errors = '';
 		holder.stderr.on('data', data => { errors += data; });
+		holder.stdin.on('error', error => { errors += error.message; });
 		try {
 			await Promise.race([once(holder.stdout, 'data'), exited.then(([code, signal]) => { throw new Error(`File holder closed before acquiring the lock (${code ?? signal}): ${errors}`); })]);
-			// A rename over it fails while it is held: replaceFile gets through only by trying again.
-			const probe = path.join(temp.dir, 'probe');
-			fs.writeFileSync(probe, 'probe');
-			let whileHeld = 'renamed';
+			// Release the file after replaceFile's first failed rename so it has to retry the real operation.
+			let whileHeld: string | undefined;
+			const restore = replaceFsFunction('renameSync', rename => (from, to) => {
+				try {
+					rename(from, to);
+				} catch (err) {
+					if (whileHeld === undefined) {
+						whileHeld = codeOf(err) ?? messageOf(err);
+						holder.stdin.end('release\r\n');
+					}
+					throw err;
+				}
+			});
 			try {
-				fs.renameSync(probe, file);
-			} catch (err) {
-				whileHeld = codeOf(err) ?? messageOf(err);
+				replaceFile(file, 'new');
+			} finally {
+				restore();
 			}
-			fs.rmSync(probe, { force: true });
-			replaceFile(file, 'new');
 			assert.strictEqual((await exited)[0], 0, errors);
 
 			assert.deepStrictEqual({ whileHeld, content: fs.readFileSync(file, 'utf8'), left: fs.readdirSync(temp.dir) }, { whileHeld: 'EPERM', content: 'new', left: ['held.json'] });
 		} finally {
 			holder.kill();
+			await exited.catch(() => {});
 		}
 	});
 
