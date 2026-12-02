@@ -9,7 +9,10 @@ import {
 } from '../../base/frameworkProtocol';
 import { messageOf } from '../../base/errors';
 import type { Disposable, Event } from '../../core/ports';
-import { Connection, connectDaemonSocket, errorOf, startDaemon, unavailable, waitForStartup, type DaemonOptions, type StartupTicket } from './rpc';
+import {
+	Connection, RetryableConnectionError, connectDaemonSocket, connectionClosed, errorOf, responseTimeout, startDaemon,
+	unavailable, waitForStartup, type DaemonOptions, type StartupTicket
+} from './rpc';
 import {
 	DaemonError, type AttachListener, type AttachWatchArgs, type EditorCalls, type EditorTopic,
 	type FrameworkLink, type RawInputArgs, type ResizeAttach, type WatchListener
@@ -53,8 +56,8 @@ function verifyHello(result: unknown, offered: readonly number[]): DaemonHelloRe
 	return hello;
 }
 
-function unsupported(entry: string): DaemonError {
-	return new DaemonError(`Facade Framework did not advertise ${entry}.`, 'unsupported', { reason: 'unsupported' });
+function unsupported(): DaemonError {
+	return new DaemonError('not supported by this version of Facade Framework. Update Facade Extension', 'unsupported', { reason: 'unsupported' });
 }
 
 type Attempt =
@@ -131,13 +134,13 @@ class Link implements FrameworkLink {
 		for (; ;) {
 			await this.until(() => this.connected && this.generation > afterGeneration);
 			if (this.machine !== machine) {
-				throw unavailable('The Facade Framework machine changed before the call could be sent.');
+				throw unavailable('Facade Framework restarted. Try again');
 			}
 			const connection = this.connection;
 			if (!connection?.active) {
 				continue;
 			}
-			if (!this.hello?.ops.includes(op)) { throw unsupported(op); }
+			if (!this.hello?.ops.includes(op)) { throw unsupported(); }
 			const generation = this.generation;
 			try {
 				return await connection.ask('call', { op, args }) as EditorCalls[Op]['result'];
@@ -188,7 +191,7 @@ class Link implements FrameworkLink {
 	}
 
 	dispose(): void {
-		this.lost ??= unavailable('The connection to Facade Framework was closed.');
+		this.lost ??= connectionClosed();
 		this.stop.abort();
 		this.connection?.close();
 		this.connection = undefined;
@@ -211,7 +214,7 @@ class Link implements FrameworkLink {
 		};
 		while (!this.lost) {
 			if (expectedPid !== undefined && monotonicMs() >= deadline) {
-				throw unavailable('Facade Framework startup deadline elapsed before the editor could say hello.');
+				throw new RetryableConnectionError('Facade Framework startup deadline elapsed');
 			}
 			const attempt = await this.attempt(deadline, expectedPid !== undefined);
 			if (this.lost) {
@@ -222,7 +225,7 @@ class Link implements FrameworkLink {
 				if (attempt.connection.active) {
 					if (expectedPid !== undefined && monotonicMs() >= deadline) {
 						attempt.connection.close();
-						throw unavailable('Facade Framework startup deadline elapsed before the editor could say hello.');
+						throw new RetryableConnectionError('Facade Framework startup deadline elapsed');
 					}
 					if (expectedPid !== undefined && attempt.hello.pid !== expectedPid) {
 						attempt.connection.close();
@@ -249,9 +252,10 @@ class Link implements FrameworkLink {
 			const remaining = deadline - monotonicMs();
 			if (remaining <= 0) {
 				const reason = attempt.kind === 'wait' ? attempt.reason : 'the socket closed during hello';
-				throw unavailable(expectedPid === undefined
-					? `Facade Framework did not respond within ${waitMs / 1000} seconds: ${reason}`
-					: `Facade Framework startup deadline elapsed: ${reason}`);
+				this.options.log(`Facade Framework connection attempt failed: ${reason}`);
+				throw expectedPid === undefined
+					? responseTimeout(waitMs)
+					: new RetryableConnectionError('Facade Framework startup deadline elapsed');
 			}
 			await timeout(Math.min(RETRY_MS, remaining), this.stop.signal).catch(() => undefined);
 		}
@@ -316,11 +320,11 @@ class Link implements FrameworkLink {
 		if (!this.installed(connection) || watching.disposed) { return; }
 		const request = watching.request();
 		if (!this.hello?.topics.includes(request.topic)) {
-			this.watchRefused(watching, request.topic, unsupported(`topic ${request.topic}`));
+			this.watchRefused(watching, request.topic, unsupported());
 			return;
 		}
 		if (request.topic === 'attach' && !this.hello.ops.includes('attach.resize')) {
-			this.watchRefused(watching, request.topic, unsupported('attach.resize'));
+			this.watchRefused(watching, request.topic, unsupported());
 			return;
 		}
 		connection.send('watch', request, outcome => {
@@ -469,7 +473,7 @@ class Link implements FrameworkLink {
 			};
 			const timer = setTimeout(() => {
 				done();
-				reject(unavailable(`Facade Framework did not respond within ${ms / 1000} seconds.`));
+				reject(responseTimeout(ms));
 			}, ms);
 			const done = () => {
 				clearTimeout(timer);

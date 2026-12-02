@@ -44,7 +44,7 @@
 			"Agent operations": ["messageOf"],
 			"Agent pickers": ["messageOf"],
 			"Card model and filtering": ["clauseOf", "messageOf"],
-			"Connection and reconnect": ["messageOf"],
+			"Connection and reconnect": ["clauseOf", "messageOf"],
 			"Directory catalog and history": ["codeOf", "messageOf"],
 			"Editor tabs": ["messageOf"],
 			"Git worktrees": ["clauseOf", "messageOf"],

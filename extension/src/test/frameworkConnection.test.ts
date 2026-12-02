@@ -101,7 +101,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 					assert.deepStrictEqual([options.env.FACADE_HOME, options.env.FACADE_EDITOR_STARTUP_REPORT], [home.dir, '1']);
 					return child;
 				} } });
-				const { startDaemon } = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
+				const { startDaemon, startupFailureOf } = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 				const { DaemonError } = load<typeof import('../host/framework/daemonTypes')>(require.resolve('../host/framework/daemonTypes'));
 				const data = { reason, details: { next: 'Plan a restart before retrying.' } };
 				const body = { code: -32000, message: 'Plan a restart before retrying.', data };
@@ -112,6 +112,9 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 				await assert.rejects(result, (error: unknown) => {
 					assert.ok(error instanceof DaemonError);
 					assert.deepStrictEqual([error.code, error.message, error.reason, error.data], [body.code, body.message, reason, data]);
+					assert.deepStrictEqual(startupFailureOf(new Error('Connecting failed', { cause: error })),
+						reason === 'protocol_incompatible' ? { kind: 'version' } :
+							{ kind: 'other', reason: 'Plan a restart before retrying', reloadHelps: false });
 					return true;
 				});
 			}
@@ -125,19 +128,23 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 			for (const [event, detail] of [['error', 'ENOENT'], ['close', 'ordinary startup failure']] as const) {
 				const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
 				const load = withModules({ child_process: { spawn: () => child } });
-				const { startDaemon } = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
+				const { startDaemon, startupFailureOf } = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 				const { DaemonError } = load<typeof import('../host/framework/daemonTypes')>(require.resolve('../host/framework/daemonTypes'));
 				const result = startDaemon({ home: home.dir, program, log: assert.fail }, '--detach');
 				if (event === 'error') {
-					child.emit('error', new Error(detail));
+					child.emit('error', Object.assign(new Error(detail), { code: 'ENOENT' }));
 				} else {
-					child.stdout.end(`${detail}\n`);
-					child.stderr.end('facade-editor-daemon-error {"code":-32000,"message":"wrong stream","data":{"reason":"refused"}}\n');
+					child.stdout.end();
+					child.stderr.end(`facade: opening the store: ${detail}; see startup.log\n` +
+						'facade-editor-daemon-error {"code":-32000,"message":"wrong stream","data":{"reason":"refused"}}\n');
 					child.emit('close', 1);
 				}
 				await assert.rejects(result, (error: unknown) => {
 					assert.ok(error instanceof Error && !(error instanceof DaemonError));
 					assert.ok(error.message.includes(detail), error.message);
+					assert.deepStrictEqual(startupFailureOf(error), event === 'error'
+						? { kind: process.platform === 'win32' ? 'windowsSecurity' : 'missing' }
+						: { kind: 'other', reason: detail, reloadHelps: false });
 					return true;
 				});
 			}
