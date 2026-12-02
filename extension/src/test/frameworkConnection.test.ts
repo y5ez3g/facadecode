@@ -135,7 +135,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 						[body.code, body.message, body.message, reason, data]);
 					assert.deepStrictEqual(startupFailureOf(new Error('Connecting failed', { cause: error })),
 						reason === 'protocol_incompatible' ? { kind: 'version' } :
-							{ kind: 'other', reason: 'Plan a restart before retrying', reloadHelps: false });
+							{ kind: 'other', reason: 'Plan a restart before retrying', reloadHelps: false, program: false });
 					return true;
 				});
 			}
@@ -165,7 +165,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 					assert.ok(error.message.includes(detail), error.message);
 					assert.deepStrictEqual(startupFailureOf(error), event === 'error'
 						? { kind: process.platform === 'win32' ? 'windowsSecurity' : 'missing' }
-						: { kind: 'other', reason: detail, reloadHelps: false });
+						: { kind: 'other', reason: detail, reloadHelps: false, program: false });
 					return true;
 				});
 			}

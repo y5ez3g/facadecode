@@ -24,7 +24,7 @@ export interface FrameworkUiDeps {
 	readonly locations: LocationCatalog;
 	readonly workspaceState: ConstructorParameters<typeof PanelPrefs>[0];
 	readonly onDidActivate: Event<RunId | undefined>;
-	/** facade.json was saved, created or removed: the icons the cards show may have changed (CONFIGURATION-2.4). */
+	/** facade.json was saved, created or removed: the cards' icons and New Agent's kept CLI lists may have changed (CONFIGURATION-2.4, PICK-18). */
 	readonly onDidChangeSettings: Event<void>;
 	readonly openSettings: () => Promise<void>;
 	readonly extensionUri: vscode.Uri;
@@ -61,6 +61,8 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 	const media = vscode.Uri.joinPath(deps.extensionUri, 'media');
 	// New Agent stays Launch's flow; the agent pickers and the commands on one agent are createAgentPickers' (PANEL-4.2)
 	const launch = createFrameworkPickers({ ...deps.pickers, locations, media, select: run => model.select(run) });
+	// PICK-18: once the workspace is loaded, keep the CLI list the first New Agent opens with.
+	void deps.ready.then(() => launch.prefetch(), () => undefined);
 	const pickers = createAgentPickers({
 		listResumes: deps.pickers.listResumes,
 		facade: deps.pickers.facade,
@@ -123,7 +125,7 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 			model, view,
 			vscode.window.registerWebviewViewProvider(PANEL_VIEW, view),
 			deps.onDidActivate(run => model.activated(run)),
-			deps.onDidChangeSettings(() => model.refresh()),
+			deps.onDidChangeSettings(() => { model.refresh(); launch.settingsChanged(); }),
 			vscode.window.onDidChangeWindowState(state => model.focusChanged(state.focused)),
 			vscode.commands.registerCommand(COMMANDS.newAgent, () => launch.newAgent()),
 			vscode.commands.registerCommand(COMMANDS.resumeAgent, () => pickers.resumeAgent()),

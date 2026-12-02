@@ -393,7 +393,7 @@ function emptyParts(): readonly EmptyPart[] {
 				// Hidden by the filter, running elsewhere: how many (PANEL-1.2)
 				{
 					kind: 'text',
-					text: !state.hidden ? strings.noMatch : state.hidden === 1 ? strings.otherAgent : strings.otherAgents.replace('{0}', String(state.hidden))
+					text: state.hidden === 1 ? strings.otherAgent : strings.otherAgents.replace('{0}', String(state.hidden))
 				},
 				{ kind: 'button', text: strings.showAllAgents, run: () => act('showAll') },
 				{ kind: 'button', text: strings.newAgent, run: () => act('new'), secondary: true }

@@ -296,7 +296,7 @@
 			"Webview": ["placeTextOf"]
 		},
 		"ui/pickers/newAgent.ts": {
-			"Agent pickers": ["LaunchPickerDeps", "newAgent"]
+			"Agent pickers": ["CliLists", "LaunchPickerDeps", "newAgent", "prefetchClis"]
 		},
 		"ui/pickers/search.ts": {
 			"Agent pickers": ["matchesCliSearch"]

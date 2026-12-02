@@ -148,7 +148,7 @@ export function byMachine<T extends { readonly location: Placed }>(rows: readonl
 		const separator: vscode.QuickPickItem = separators?.get(machine) ?? {
 			kind: vscode.QuickPickItemKind.Separator,
 			label: machine === hostMachineId
-				? (name ? vscode.l10n.t("{0} · Local", plainText(name)) : vscode.l10n.t("This machine"))
+				? vscode.l10n.t("{0} · Local", plainText(name) || vscode.l10n.t("This machine"))
 				: plainText(name)
 		};
 		separators?.set(machine, separator);

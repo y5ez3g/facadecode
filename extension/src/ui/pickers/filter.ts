@@ -82,7 +82,7 @@ export async function pickFilter(model: Model, deps: FilterDeps): Promise<void> 
 	const picker = vscode.window.createQuickPick<Item>();
 	const badges = nativeLook(picker);
 	picker.title = vscode.l10n.t("Filter Agents");
-	picker.placeholder = vscode.l10n.t("Select locations to show, type to filter");
+	picker.placeholder = vscode.l10n.t("Select locations to show in the panel, type to filter");
 	picker.canSelectMany = true;
 	picker.matchOnDescription = true;
 	let items: Item[] = [];

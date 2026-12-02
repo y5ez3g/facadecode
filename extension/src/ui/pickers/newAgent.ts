@@ -46,9 +46,56 @@ export interface LaunchPickerDeps {
 type CliRow = vscode.QuickPickItem & { readonly does?: 'start' | 'location' | 'name' | 'settings' | 'settingsFile'; readonly cli?: CliInfo };
 
 /** The machine a call goes to: none for this one, else the machine's selector as Facade Framework gave it. */
-function scopeOf(deps: LaunchPickerDeps, machine: string): CliListArgs['scope'] {
+function scopeOf(deps: Pick<LaunchPickerDeps, 'hostMachineId' | 'machines'>, machine: string): CliListArgs['scope'] {
 	if (machine === deps.hostMachineId()) { return undefined; }
 	return { kind: 'machine', machine: deps.machines().find(each => each.machine_id === machine)?.selector ?? machine };
+}
+
+/**
+ * PICK-18: this window's last `cli.list` answer for each machine and start folder, in memory alone. A New Agent that finds one
+ * draws it at once and asks again in the background; the answer only replaces the kept one, for the next New Agent. A failed
+ * answer forgets it, so the next New Agent waits for its own.
+ */
+export class CliLists {
+	private readonly kept = new Map<string, { readonly machine: string; readonly folder: string; readonly result: CliListResult }>();
+	private readonly latest = new Map<string, number>();
+	private asks = 0;
+
+	constructor(private readonly deps: Pick<LaunchPickerDeps, 'listClis' | 'hostMachineId' | 'machines'>) {}
+
+	get(machine: string, folder: string): CliListResult | undefined {
+		return this.kept.get(JSON.stringify([machine, folder]))?.result;
+	}
+
+	/** One `cli.list`; the answer of the latest ask for a machine and folder is the one kept. */
+	async ask(machine: string, folder: string): Promise<CliListResult> {
+		const key = JSON.stringify([machine, folder]);
+		const ask = ++this.asks;
+		this.latest.set(key, ask);
+		try {
+			const result = await this.deps.listClis({ folder, scope: scopeOf(this.deps, machine) });
+			if (this.latest.get(key) === ask) { this.kept.set(key, { machine, folder, result }); }
+			return result;
+		} catch (error) {
+			if (this.latest.get(key) === ask) { this.kept.delete(key); }
+			throw error;
+		}
+	}
+
+	/** Asks again, in the background, for every list kept for `machine`. */
+	refresh(machine: string): void {
+		for (const each of [...this.kept.values()].filter(each => each.machine === machine)) {
+			this.ask(each.machine, each.folder).catch(() => undefined);
+		}
+	}
+}
+
+/** PICK-18: once, at a window's start, keep the CLI list of the folder New Agent would open at, so its first opening is drawn at once. */
+export async function prefetchClis(deps: LaunchPickerDeps, lists: CliLists): Promise<void> {
+	const { target, problem } = await initialTarget(deps);
+	if (problem === undefined && !lists.get(target.location.machine, target.location.path)) {
+		await lists.ask(target.location.machine, target.location.path).catch(() => undefined);
+	}
 }
 
 /** PICK-16, PICK-17: choose a local folder on disk, then read its kind if memory cannot answer. */
@@ -121,23 +168,31 @@ function settingsProblemRow(label: string, problem: string): CliRow {
 	};
 }
 
-export async function newAgent(deps: LaunchPickerDeps, flow: Flow): Promise<void> {
+export async function newAgent(deps: LaunchPickerDeps, flow: Flow, lists: CliLists): Promise<void> {
 	let target: LaunchTarget | undefined;
 	let problem: string | undefined;
 	let name = '';
 	let clis: CliListResult | undefined;
 	for (;;) {
 		const choice = await pickLoaded<CliRow>(flow, deps, {
-			title: vscode.l10n.t("New Agent"), placeholder: vscode.l10n.t("Select a CLI, type to filter"), accepts: row => row.does !== undefined,
-			load: async () => {
+			title: vscode.l10n.t("New Agent"), placeholder: vscode.l10n.t("Select a CLI to start a new agent, type to filter"), accepts: row => row.does !== undefined,
+			load: async draw => {
 				if (!target) {
 					({ target, problem } = await initialTarget(deps));
 				}
 				const { location } = target;
 				// PICK-18: keep the current step's answer while the person edits the name or goes back.
 				if (problem === undefined && !clis) {
+					const kept = lists.get(location.machine, location.path);
+					if (kept) {
+						// Draw the kept list, then ask again for the next New Agent; this picker is never redrawn.
+						clis = kept;
+						draw(cliRows(deps, target, name, problem, clis));
+						lists.ask(location.machine, location.path).catch(() => undefined);
+						return;
+					}
 					try {
-						clis = await deps.listClis({ folder: location.path, scope: scopeOf(deps, location.machine) });
+						clis = await lists.ask(location.machine, location.path);
 					} catch (error) {
 						problem = unavailable(error);
 					}
@@ -180,8 +235,7 @@ export async function newAgent(deps: LaunchPickerDeps, flow: Flow): Promise<void
 			let draft = name;
 			const typed = await flow.text({
 				title: vscode.l10n.t("New Agent · Name"), value: name,
-				placeholder: vscode.l10n.t("Agent name"),
-				prompt: vscode.l10n.t("Leave blank to auto-assign a name"),
+				placeholder: vscode.l10n.t("Enter a name, or leave blank to auto-assign"),
 				back: true,
 				validate: value => { draft = value; return undefined; }
 			});

@@ -57,8 +57,9 @@ suite('Windows Security blocking Facade Framework (ARCHITECTURE-6.5, VERIFICATIO
 		});
 	}
 
-	test('off Windows, a missing program is the missing program and a refused start an ordinary failure', async () => {
+	test('off Windows, a missing program is the missing program, and a refused start an ordinary failure of Facade Framework\'s program, which the window names (WIN-15, EXT-12)', async () => {
 		assert.deepStrictEqual(await asPlatform('linux', () => failedStart(refusal('ENOENT', -2, 'spawn facade ENOENT'))), { kind: 'missing' });
-		assert.strictEqual((await asPlatform('darwin', () => failedStart(refusal('EACCES', -13, 'spawn facade EACCES')))).kind, 'other');
+		const refused = await asPlatform('darwin', () => failedStart(refusal('EACCES', -13, 'spawn facade EACCES')));
+		assert.deepStrictEqual([refused.kind, refused.kind === 'other' && refused.program], ['other', true]);
 	});
 });

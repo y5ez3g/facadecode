@@ -44,7 +44,7 @@ function wordsOf(err: unknown): StartupWords {
 	const failure = startupFailureOf(err);
 	switch (failure.kind) {
 		case 'windowsSecurity':
-			return { text: vscode.l10n.t("Windows Security blocked Facade Framework. Learn how to allow it in your security settings."), actions: ['learnMore'] };
+			return { text: vscode.l10n.t("Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings."), actions: ['learnMore'] };
 		case 'version':
 			return { text: vscode.l10n.t("Facade Framework on this machine is a different version. Update Facade Extension, then reload the window."), actions: [] };
 		case 'missing':
@@ -53,9 +53,11 @@ function wordsOf(err: unknown): StartupWords {
 			// {0} is the Facade home's folder
 			return { text: vscode.l10n.t("Facade Code will not connect: {0} belongs to another user.", failure.folder), actions: [] };
 		case 'other':
-			// {0} is the innermost reason, without the step that failed
+			// {0} is the innermost reason, without the step that failed. Facade Framework's program itself not run: its name (EXT-12)
 			return {
-				text: vscode.l10n.t("Could not start Facade Framework: {0}.", failure.reason),
+				text: failure.program
+					? vscode.l10n.t("Could not start Facade Framework: {0}.", failure.reason)
+					: vscode.l10n.t("Could not start Facade Code: {0}.", failure.reason),
 				actions: failure.reloadHelps ? ['reload', 'showLog'] : ['showLog']
 			};
 	}

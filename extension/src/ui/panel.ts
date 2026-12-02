@@ -340,11 +340,10 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 			resumeAgent: vscode.l10n.t("Resume Agent"),
 			showAllAgents: vscode.l10n.t("Show All Agents"),
 			// The empty panel, for why it is empty (PANEL-1.2)
-			noRunningAgents: vscode.l10n.t("No agents are running. Start a new agent on this machine or a remote host, or resume a previous session."),
-			noMatch: vscode.l10n.t("No agents match the current filter. Show all agents or start a new one."),
-			otherAgent: vscode.l10n.t("No agents match the current filter, though 1 other agent is running. Show all agents to view it, or start a new one."),
+			noRunningAgents: vscode.l10n.t("No agents are running. Click New Agent to start one on any machine, or Resume Agent to continue a previous session."),
+			otherAgent: vscode.l10n.t("No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one."),
 			// {0} is how many running agents the filter hides, 2 or more
-			otherAgents: vscode.l10n.t("No agents match the current filter, though {0} other agents are running. Show all agents to view them, or start a new one."),
+			otherAgents: vscode.l10n.t("No agents match the current filter, but {0} agents are running elsewhere. Click Show All Agents to view them, or New Agent to start one."),
 			// When an agent started, in its details (PANEL-1.5). {0} is how long ago: just now, 5 mins ago, 2 hrs ago
 			started: vscode.l10n.t("Started {0}"),
 			// What a screen reader hears before each line of a card's details and in its description (PANEL-1.5)

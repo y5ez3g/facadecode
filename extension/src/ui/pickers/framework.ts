@@ -9,7 +9,7 @@ import type { Agents, FacadeShell, HumanPort, LocationCatalog, RunFacts, RunId }
 import { agentActions, type FrameworkCardActions } from '../commands/agent';
 import { agentTarget, ago, cliDisplayName, cliIcon, plainText } from '../presentation';
 import { placeTextOf } from './location';
-import { newAgent, type LaunchPickerDeps } from './newAgent';
+import { CliLists, newAgent, prefetchClis, type LaunchPickerDeps } from './newAgent';
 import { matchesCliSearch } from './search';
 import { BACK, Flow, pickLoaded } from './stepping';
 
@@ -78,19 +78,30 @@ export interface FrameworkPickerDeps extends LaunchPickerDeps {
 	readonly removeMachine: (machine: string) => Promise<unknown>;
 }
 
-/** New Agent, Launch's flow, as the panel opens it. */
-export function createFrameworkPickers(deps: FrameworkPickerDeps): { readonly newAgent: () => Promise<void> } {
+export interface FrameworkPickers {
+	readonly newAgent: () => Promise<void>;
+	/** PICK-18: keep the CLI list New Agent would open with, once, at the window's start. */
+	readonly prefetch: () => Promise<void>;
+	/** PICK-18: this machine's facade.json was saved, created or removed: ask again for the CLI lists kept for this machine. */
+	readonly settingsChanged: () => void;
+}
+
+/** New Agent, Launch's flow, as the panel opens it, with this window's kept CLI lists. */
+export function createFrameworkPickers(deps: FrameworkPickerDeps): FrameworkPickers {
+	const lists = new CliLists(deps);
 	return {
 		newAgent: async () => {
 			const flow = new Flow();
 			try {
-				await newAgent(deps, flow);
+				await newAgent(deps, flow, lists);
 			} catch (error) {
 				deps.notifyError(error);
 			} finally {
 				flow.close();
 			}
-		}
+		},
+		prefetch: () => prefetchClis(deps, lists).catch(() => undefined),
+		settingsChanged: () => lists.refresh(deps.hostMachineId())
 	};
 }
 
@@ -131,33 +142,23 @@ async function refreshPlaces(deps: Pick<AgentPickerDeps, 'locations'>, places: r
 
 /** Rows grouped by machine: this machine first as `{0} · Local`, the others by name; the newest first within each (LIFECYCLE-2.3, 3.2). */
 function byMachineNewest<T>(rows: readonly { readonly machine: string; readonly at: number; readonly row: T }[], hostMachineId: string,
-	rawNameOf: (machine: string) => string | undefined): (T | vscode.QuickPickItem)[] {
+	nameOf: (machine: string) => string): (T | vscode.QuickPickItem)[] {
 	const groups = new Map<string, { readonly machine: string; readonly at: number; readonly row: T }[]>();
 	for (const each of rows) {
 		groups.set(each.machine, [...groups.get(each.machine) ?? [], each]);
 	}
-	return [...groups].map(([machine, members]) => {
-		const raw = rawNameOf(machine)?.trim() ?? '';
-		return { machine, members, raw, sortKey: raw || machine.slice(0, 8) };
-	})
-		.sort((a, b) => Number(b.machine === hostMachineId) - Number(a.machine === hostMachineId) || a.sortKey.localeCompare(b.sortKey))
-		.flatMap(({ machine, members, raw, sortKey }): (T | vscode.QuickPickItem)[] => [
-			{
-				kind: vscode.QuickPickItemKind.Separator,
-				label: machine === hostMachineId
-					? (raw ? vscode.l10n.t("{0} · Local", plainText(raw)) : vscode.l10n.t("This machine"))
-					: plainText(sortKey)
-			},
+	return [...groups].map(([machine, members]) => ({ machine, members, name: nameOf(machine) }))
+		.sort((a, b) => Number(b.machine === hostMachineId) - Number(a.machine === hostMachineId) || a.name.localeCompare(b.name))
+		.flatMap(({ machine, members, name }): (T | vscode.QuickPickItem)[] => [
+			{ kind: vscode.QuickPickItemKind.Separator, label: machine === hostMachineId ? vscode.l10n.t("{0} · Local", plainText(name)) : plainText(name) },
 			...[...members].sort((a, b) => b.at - a.at).map(({ row }) => row)
 		]);
 }
 
-function machineNameOf(deps: Pick<AgentPickerDeps, 'machines'>, machine: string, otherwise?: string): string {
-	return deps.machines().find(each => each.machine_id === machine)?.name || otherwise || machine.slice(0, 8);
-}
-
-function rawMachineNameOf(deps: Pick<AgentPickerDeps, 'machines'>, machine: string): string | undefined {
-	return deps.machines().find(each => each.machine_id === machine)?.name?.trim() || undefined;
+/** A machine's name: as Facade Framework lists it, else `otherwise`; this one's `This machine` where neither names it, another's its ID's start. */
+function machineNameOf(deps: Pick<AgentPickerDeps, 'machines' | 'hostMachineId'>, machine: string, otherwise?: string): string {
+	return deps.machines().find(each => each.machine_id === machine)?.name?.trim() || otherwise?.trim()
+		|| (machine === deps.hostMachineId() ? vscode.l10n.t("This machine") : machine.slice(0, 8));
 }
 
 /** Whether root's settings check caused it: a local start's settings problem, which Edit in facade.json resolves (UX-1.2). */
@@ -199,6 +200,12 @@ interface ResumeRow extends AgentRow {
 
 const SESSION_TITLE_LIMIT = 36;
 
+/** A session's name or title as a Resume row says it: its first 36 characters and `…` where it is longer (PICK-35). */
+function sessionText(text: string): string {
+	const characters = [...text];
+	return characters.length > SESSION_TITLE_LIMIT ? `${characters.slice(0, SESSION_TITLE_LIMIT).join('')}…` : text;
+}
+
 /** PICK-30 to PICK-40: reveal the two ended-agent batches and the saved sessions as each is ready. */
 async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 	const host = deps.hostMachineId();
@@ -206,8 +213,7 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 	const timeOf = (candidate: ResumeCandidate) => candidate.at === undefined ? -Infinity : Date.parse(candidate.at);
 	const icon = (cli: string) => cliIcon(deps.media, deps.icons(cli));
 	const machineNames = new Map<string, string>();
-	const rawNameOf = (machine: string) => machineNames.get(machine) ?? rawMachineNameOf(deps, machine);
-	const nameOf = (machine: string) => rawNameOf(machine) || (machine === host ? vscode.l10n.t("This machine") : machine.slice(0, 8));
+	const nameOf = (machine: string) => machineNames.get(machine) ?? machineNameOf(deps, machine);
 	const seen = new Set<string>();
 
 	// PICK-32: wait for unknown folders before drawing. Failed reads leave the plain folder that placeOf supplies.
@@ -235,14 +241,14 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 			const session = candidate.session_name?.trim() || candidate.title?.trim();
 			const machine = candidate.machine_id;
 			const info = machines.find(each => each.machine_id === machine);
-			if (!machineNames.has(machine) && info?.name?.trim()) { machineNames.set(machine, info.name.trim()); }
-			const selector = info?.selector ?? deps.machines().find(each => each.machine_id === machine)?.selector ?? machineNameOf(deps, machine, info?.name);
+			if (!machineNames.has(machine)) { machineNames.set(machine, machineNameOf(deps, machine, info?.name)); }
+			const selector = info?.selector ?? deps.machines().find(each => each.machine_id === machine)?.selector ?? nameOf(machine);
 			const reference = `${ref.agent_id}@${selector}`;
 			const repeated = (names.get(nameKey(candidate)) ?? 0) > 1;
 			const [folder, context] = placeParts(deps, machine, candidate.folder);
 			return {
-				label: rowText(name ? (repeated ? `${name} · ${ref.agent_id}` : name) : session || '-'),
-				description: rowText(agoText(timeOf(candidate)), folder, context, session),
+				label: rowText(name ? (repeated ? `${name} · ${ref.agent_id}` : name) : session ? sessionText(session) : '-'),
+				description: rowText(agoText(timeOf(candidate)), folder, context, session && sessionText(session)),
 				iconPath: icon(candidate.cli),
 				cli: candidate.cli,
 				searchText: [candidate.folder, reference, candidate.session, candidate.session_name, candidate.title, nameOf(machine)].join(' '),
@@ -263,10 +269,9 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 		return sessions.sort((a, b) => timeOf(b) - timeOf(a)).map(candidate => {
 			// PICK-35: the native session name where Framework gives it; Framework 0.0.2 puts it in title for an IDE caller (DAPI-22).
 			const title = candidate.session_name?.trim() || candidate.title?.trim();
-			const characters = [...title ?? ''];
 			const [folder, context] = placeParts(deps, candidate.machine_id, candidate.folder);
 			return {
-				label: rowText(characters.length > SESSION_TITLE_LIMIT ? `${characters.slice(0, SESSION_TITLE_LIMIT).join('')}…` : title || '-'),
+				label: rowText(title ? sessionText(title) : '-'),
 				description: rowText(agoText(timeOf(candidate)), folder, context),
 				iconPath: icon(candidate.cli),
 				cli: candidate.cli,
@@ -297,7 +302,7 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 				if (group.length === count) { return; }
 				const groups = byMachineNewest(ended.map(row => ({
 					machine: row.candidate.machine_id, at: timeOf(row.candidate), row
-				})), host, rawNameOf);
+				})), host, nameOf);
 				draw({ items: [...groups, ...saved.length ? [
 					{ kind: vscode.QuickPickItemKind.Separator, label: vscode.l10n.t("Saved CLI Sessions") }, ...saved
 				] : []] });
@@ -354,9 +359,7 @@ async function goToAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 			const running = deps.agents.list().filter((facts): facts is RunFacts & Required<Pick<RunFacts, 'framework'>> =>
 				facts.framework !== undefined);
 			await refreshPlaces(deps, running.map(facts => ({ machine: facts.framework.reference.machine_id, folder: facts.cwd })));
-			const host = deps.hostMachineId();
-			const rawNameOf = (machine: string) => rawMachineNameOf(deps, machine);
-			const nameOf = (machine: string) => rawNameOf(machine) || (machine === host ? vscode.l10n.t("This machine") : machine.slice(0, 8));
+			const nameOf = (machine: string) => machineNameOf(deps, machine);
 			const items = byMachineNewest(running.map(facts => {
 				const machine = facts.framework.reference.machine_id;
 				const name = facts.name.trim();
@@ -372,8 +375,8 @@ async function goToAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 					run: facts.id
 				};
 				return { machine, at: facts.startedAt ?? -Infinity, row };
-			}), host, rawNameOf);
-			return { items, placeholder: items.length ? undefined : vscode.l10n.t("No running agents") };
+			}), deps.hostMachineId(), nameOf);
+			return { items, placeholder: items.length ? undefined : vscode.l10n.t("No running agents available to open") };
 		}
 	});
 	if (picked && picked !== BACK && 'run' in picked.item) {
@@ -414,12 +417,12 @@ async function manageMachines(deps: AgentPickerDeps, flow: Flow): Promise<void> 
 		const machines = [...deps.machines()].sort((a, b) =>
 			Number(b.machine_id === host) - Number(a.machine_id === host) || a.name.localeCompare(b.name));
 		const rows: MachineRow[] = machines.map(machine => machine.machine_id === host
-			? { label: machine.name.trim() ? vscode.l10n.t("{0} · Local", plainText(machine.name)) : vscode.l10n.t("This machine"), machine }
+			? { label: vscode.l10n.t("{0} · Local", plainText(machineNameOf(deps, machine.machine_id))), machine }
 			: { label: plainText(machine.name), description: machineStateText(machine.state), machine });
 		const add: MachineRow = { label: vscode.l10n.t("Add Machine..."), add: true };
 		const items: (MachineRow | vscode.QuickPickItem)[] = [...rows, { kind: vscode.QuickPickItemKind.Separator, label: vscode.l10n.t("Options") }, add];
 		const picked = await flow.pick<MachineRow | vscode.QuickPickItem>({
-			title, placeholder: vscode.l10n.t("Select a machine, type to filter"), items,
+			title, placeholder: vscode.l10n.t("Select a machine to manage, type to filter"), items,
 			active: rows.find(row => 'machine' in row && row.machine.machine_id === last) ?? rows[0]
 		});
 		if (!picked || picked === BACK) { return; }
@@ -427,8 +430,7 @@ async function manageMachines(deps: AgentPickerDeps, flow: Flow): Promise<void> 
 		if ('add' in row) {
 			const typed = await flow.text({
 				title: vscode.l10n.t("Manage Machines · Add"), value: '', back: true,
-				placeholder: vscode.l10n.t("user@host -p 22"),
-				prompt: vscode.l10n.t("Enter SSH destination and options, as after 'ssh'"),
+				placeholder: vscode.l10n.t("Enter SSH target and options, e.g. user@host -p 22"),
 				validate: value => value.trim() ? undefined : vscode.l10n.t("Enter an SSH destination")
 			});
 			if (typed === undefined) { return; }
@@ -447,7 +449,7 @@ async function manageMachines(deps: AgentPickerDeps, flow: Flow): Promise<void> 
 async function manageMachine(deps: AgentPickerDeps, flow: Flow, machine: MachineInfo, local: boolean): Promise<boolean> {
 	const host = deps.hostMachineId();
 	const name = machine.name;
-	const displayName = plainText(name) || vscode.l10n.t("This machine");
+	const displayName = plainText(machineNameOf(deps, machine.machine_id));
 	// This machine's saved SSH connection to it, which Facade Framework lists on this machine's own row, as Shell's `machine list`
 	// reads it: another machine's row holds that machine's own connections
 	const connection = local ? undefined : deps.machines().find(each => each.machine_id === host)?.connections.find(each =>
@@ -466,7 +468,7 @@ async function manageMachine(deps: AgentPickerDeps, flow: Flow, machine: Machine
 			title: local
 				? vscode.l10n.t("Manage Machines · {0} (Local)", displayName)
 				: vscode.l10n.t("Manage Machines · {0} ({1})", plainText(name), machineStateText(machine.state)),
-			placeholder: local || !machine.ssh_error ? vscode.l10n.t("Select an action") : machine.ssh_error,
+			placeholder: local || !machine.ssh_error ? vscode.l10n.t("Select an action to run, type to filter") : machine.ssh_error,
 			items: actions,
 			back: true
 		});
@@ -488,8 +490,10 @@ async function manageMachine(deps: AgentPickerDeps, flow: Flow, machine: Machine
 			case 'rename': {
 				const typed = await flow.text({
 					title: vscode.l10n.t("Manage Machines · Rename"), value: name, back: true,
-					placeholder: vscode.l10n.t("Machine name"),
-					prompt: vscode.l10n.t("Agent references use the machine name, such as a3@{0}.", name || 'host')
+					placeholder: name.trim()
+						// {0} is the machine's current name, as agent addresses such as a3@{0} use it
+						? vscode.l10n.t("New machine name, used in addresses like a3@{0}", name.trim())
+						: vscode.l10n.t("New machine name, used after @ in addresses")
 				});
 				if (typed === undefined) { return true; }
 				if (typed === BACK) { continue; }

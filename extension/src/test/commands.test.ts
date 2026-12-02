@@ -54,8 +54,8 @@ suite('Facade Framework agent command targets (UX-3.1, PANEL-4.2)', () => {
 			['stop', local.id], ['pin', local.id, true], ['pin', remote.id, false], ['rename', remote.id, 'New name'], ['rename', remote.id, 'New name']
 		]);
 		assert.deepStrictEqual(renames, [
-			{ title: 'Rename Agent', value: remote.name, placeholder: 'Agent name', prompt: 'Rename a3@0f12abcd, or leave blank to auto-assign' },
-			{ title: 'Rename Agent', value: '', placeholder: 'Agent name', prompt: 'Enter a new name, or leave blank to auto-assign' }
+			{ title: 'Rename Agent · a3@0f12abcd', value: remote.name, placeholder: 'Enter a new name, or leave blank to auto-assign' },
+			{ title: 'Rename Agent', value: '', placeholder: 'Enter a new name, or leave blank to auto-assign' }
 		]);
 	});
 

@@ -23,8 +23,9 @@ export interface DaemonOptions {
 	log(line: string): void;
 }
 
+/** How a window's start failed (WIN-15 to WIN-17). `program`: Facade Framework's program itself could not be run. */
 export type StartupFailure = { kind: 'windowsSecurity' } | { kind: 'version' }
-	| { kind: 'missing' } | { kind: 'otherUser'; folder: string } | { kind: 'other'; reason: string; reloadHelps: boolean };
+	| { kind: 'missing' } | { kind: 'otherUser'; folder: string } | { kind: 'other'; reason: string; reloadHelps: boolean; program: boolean };
 
 class SocketFolderOwnerError extends Error {
 	constructor(readonly folder: string) {
@@ -46,12 +47,14 @@ class ConnectionError extends DaemonError {
 
 /** Classifies the startup failure for the editor. The exception retains the context for its log. */
 export function startupFailureOf(error: unknown): StartupFailure {
+	let program = false;
 	while (error instanceof Error) {
 		if (error instanceof SocketFolderOwnerError) {
 			return { kind: 'otherUser', folder: error.folder };
 		}
 		if (error instanceof DaemonError && error.reason === 'protocol_incompatible') { return { kind: 'version' }; }
 		if (error instanceof ProgramStartError) {
+			program = true;
 			const cause = error.cause as NodeJS.ErrnoException;
 			const { code, errno } = cause;
 			if (process.platform === 'win32' &&
@@ -63,7 +66,7 @@ export function startupFailureOf(error: unknown): StartupFailure {
 		if (error.cause === undefined) { break; }
 		error = error.cause;
 	}
-	return { kind: 'other', reason: clauseOf(messageOf(error).trim()), reloadHelps: error instanceof ConnectionError && error.reloadHelps };
+	return { kind: 'other', reason: clauseOf(messageOf(error).trim()), reloadHelps: error instanceof ConnectionError && error.reloadHelps, program };
 }
 
 /** The daemon's socket for `home` (PROTOCOL "Connect to the daemon"): the home's path exactly as the program was started with it. */

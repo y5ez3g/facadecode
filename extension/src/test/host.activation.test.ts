@@ -267,7 +267,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		assert.deepStrictEqual([typeof answer.unreadable, 'damaged' in answer, 'token' in answer], ['string', false, false]);
 	});
 
-	test('a window whose Facade Extension could not start: each of its commands says why, as its notification does, never that the editor has no such command (ARCHITECTURE-4.3)', async () => {
+	test('a window whose Facade Extension could not start: each of its commands says why, as its notification does, never that the editor has no such command; a start that failed other than in Facade Framework\'s program says Facade Code (ARCHITECTURE-4.3, WIN-15, EXT-12)', async () => {
 		const vscode = api();
 		const service = withModules({ vscode })<typeof import('../host/service')>(require.resolve('../host/service'));
 		const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'package.json'), 'utf8')) as { contributes: { commands: { command: string }[] } };
@@ -277,8 +277,16 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		await vscode.commands.executeCommand('facade.newAgent');
 		await vscode.commands.executeCommand('facade.resumeAgent');
 		// The innermost reason alone, and the whole chain in the log (ARCHITECTURE-6.5)
-		assert.deepStrictEqual(shown, Array(3).fill({ text: 'Could not start Facade Framework: The terminals did not start.', items: ['Show Log'] }));
+		assert.deepStrictEqual(shown, Array(3).fill({ text: 'Could not start Facade Code: The terminals did not start.', items: ['Show Log'] }));
 		assert.deepStrictEqual(logged, ['Facade Extension could not start: Could not set up the terminals. <- The terminals did not start.']);
+	});
+
+	test('a window whose Facade Framework Windows Security blocked says so and names the Learn More button it offers (WIN-17)', async () => {
+		const vscode = api();
+		const service = withModules({ vscode, './framework/rpc': { startupFailureOf: () => ({ kind: 'windowsSecurity' }) } })<typeof import('../host/service')>(require.resolve('../host/service'));
+		service.sayActivationFailed({ subscriptions: [] } as never, new Error('spawn facade.exe EACCES'), log);
+		await new Promise(resolve => setImmediate(resolve));
+		assert.deepStrictEqual(shown, [{ text: 'Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings.', items: ['Learn More'] }]);
 	});
 
 	test('Facade Extension: Home that the person set is this window\'s Facade home before anything reads it: FACADE_HOME for what the window starts, and for its terminals; never set, FACADE_HOME is left as it is (ARCHITECTURE-3.1)', async () => {

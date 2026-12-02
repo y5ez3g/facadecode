@@ -333,6 +333,18 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.match(words, /"resumeAgent":"Resume Agent","showAllAgents":"Show All Agents"/);
 	});
 
+	test('VIEW-6: the empty panel\'s words name the buttons beside them to click - New Agent and Resume Agent, or Show All Agents and New Agent', () => {
+		const html = view.webview.html;
+		const start = html.indexOf('window.FACADE_STRINGS = ') + 'window.FACADE_STRINGS = '.length;
+		const strings = JSON.parse(html.slice(start, html.indexOf('; window.FACADE_LOGOS', start))) as Record<string, unknown>;
+		assert.deepStrictEqual([strings.noRunningAgents, strings.otherAgent], [
+			'No agents are running. Click New Agent to start one on any machine, or Resume Agent to continue a previous session.',
+			'No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one.'
+		]);
+		// How many is the page's to fill in
+		assert.match(String(strings.otherAgents), /^No agents match the current filter, but \S+ agents are running elsewhere\. Click Show All Agents to view them, or New Agent to start one\.$/);
+	});
+
 	test('the shipped build answers no probe; the integration build has the page shown answer one (UX-3.2)', async () => {
 		const shipped = [await panel.probe({ op: 'read', selector: '.name' }), posted.filter(message => message.type === 'probe').length];
 		panel.dispose();

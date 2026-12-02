@@ -114,7 +114,6 @@ export interface Strings {
 	readonly resumeAgent: string;
 	readonly showAllAgents: string;
 	readonly noRunningAgents: string;
-	readonly noMatch: string;
 	readonly otherAgent: string;
 	readonly otherAgents: string;
 	readonly started: string;
