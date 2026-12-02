@@ -39,8 +39,10 @@ pub(super) struct Probe {
     last: Option<(Instant, BoxReading)>,
     /// The latest frame that drew the input after this key's write boundary.
     frame: Option<ProbeFrame>,
-    /// The Space reading that proved a hint, until Backspace takes its final output check.
+    /// The Space reading that proved a hint, until Backspace is written.
     hint_echo: Option<BoxReading>,
+    /// A later complete frame or the write check revoked this probe's hint.
+    hint_rejected: bool,
     verdict: ProbeVerdict,
     /// A native synchronized frame proved what the space changed.
     synchronized_echo: bool,
@@ -89,6 +91,7 @@ impl Probe {
             last: None,
             frame: None,
             hint_echo: None,
+            hint_rejected: false,
             verdict: ProbeVerdict::Other,
             synchronized_echo: false,
             followed: false,
@@ -171,6 +174,13 @@ impl Probe {
 
     pub(super) fn erasing(&self) -> bool {
         self.pressed == Pressed::Backspace
+    }
+
+    pub(super) fn can_watch_restore(&self) -> bool {
+        self.erasing()
+            && self.synchronized_echo
+            && self.verdict != ProbeVerdict::Other
+            && !self.followed
     }
 
     /// Other keys went into the input after its space.
@@ -264,29 +274,44 @@ impl Probe {
         let Some(reading) = reading.filter(|reading| space_taken(&self.before, reading)) else {
             self.pressed = Pressed::Space;
             self.last = None;
-            self.hint_echo = None;
+            self.hint_rejected |= self.hint_echo.take().is_some();
             self.verdict = ProbeVerdict::Other;
             self.synchronized_echo = false;
             return false;
         };
-        // MSG-29. The space may still be ours even when the following cells have changed.
-        // Keep the erase, but only the unchanged echo can keep the hint it had proved.
+        let synchronized = self
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.synchronized && same_input(&frame.reading, reading));
+        self.recheck_hint_echo(reading, true, synchronized);
+        self.frame = None;
+        true
+    }
+
+    /// MSG-29, MSG-31. Each complete frame after Space can disprove the hint. A later redraw
+    /// matching the original echo cannot undo that contradiction. Erasing still needs its own
+    /// evidence that Space occupies the expected cell.
+    pub(super) fn recheck_hint_echo(
+        &mut self,
+        reading: &BoxReading,
+        input_written: bool,
+        synchronized: bool,
+    ) {
         if self.hint_echo.as_ref().is_some_and(|echo| {
             echo.cursor_inferred != reading.cursor_inferred || !same_input(echo, reading)
         }) {
             self.hint_echo = None;
-            self.verdict = match verdict_of(&self.before, reading) {
-                ProbeVerdict::Draft => ProbeVerdict::Draft,
-                _ => ProbeVerdict::Other,
+            self.hint_rejected = true;
+            let draft = input_written
+                && space_taken(&self.before, reading)
+                && verdict_of(&self.before, reading) == ProbeVerdict::Draft;
+            self.verdict = if draft {
+                ProbeVerdict::Draft
+            } else {
+                ProbeVerdict::Other
             };
-            self.synchronized_echo = self.verdict == ProbeVerdict::Draft
-                && self
-                    .frame
-                    .as_ref()
-                    .is_some_and(|frame| frame.synchronized && same_input(&frame.reading, reading));
+            self.synchronized_echo = draft && synchronized && !reading.cursor_inferred;
         }
-        self.frame = None;
-        true
     }
 
     /// MSG-31. An explicitly closed synchronized update can prove a key's effect immediately.
@@ -323,13 +348,16 @@ impl Probe {
         let ready = frame.is_some() && (proved || now >= deadline);
         let shows_space = space_taken(&self.before, &reading);
         if self.pressed == Pressed::Space && ready && shows_space {
-            self.verdict = if proved {
+            let verdict = if proved {
                 verdict_of(&self.before, &reading)
             } else {
                 ProbeVerdict::Other
             };
+            if verdict != ProbeVerdict::Hint || !self.hint_rejected {
+                self.verdict = verdict;
+                self.synchronized_echo = synchronized;
+            }
             self.space_seen = true;
-            self.synchronized_echo = synchronized;
             self.hint_echo = (self.verdict == ProbeVerdict::Hint).then_some(reading);
             self.pressed = Pressed::Backspace;
             self.since = now;
@@ -377,9 +405,7 @@ impl Probe {
                 "info",
                 &format!("{pending}; before {before}; after {after}"),
             );
-            let late_restoration =
-                self.erasing() && self.synchronized_echo && self.verdict != ProbeVerdict::Other;
-            if !self.followed && (unechoed || late_restoration) {
+            if self.can_watch_restore() || (!self.followed && unechoed) {
                 self.last = None;
                 self.frame = None;
                 return Next::LateEcho;

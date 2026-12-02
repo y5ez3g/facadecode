@@ -400,7 +400,8 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     budget expires. A complete late Backspace redraw can still settle the verdict if another key
     has not gone in (MSG-32). It must restore the input at its original visible caret. The CLI's
     synchronized close or two matching ordinary readings settle it. When a synchronized update
-    has timed out in the viewer, its later close can supply the first ordinary reading.
+    after the Backspace write times out in the viewer, the actor retains its input writes even
+    while the probe is active. The CLI's later close can supply the first ordinary reading.
     Automatic delivery waits while restoration is pending, even if an earlier message expires.
     Backspace requires evidence of the space while the probe is active. A Space that shows only
     after its budget, as a CLI busy
@@ -416,8 +417,9 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     intervening external edit. The probe checks that Backspace restored the input before offering
     delivery.
     New output sends an unissued erase back to the actor for a fresh reading of the available
-    prefix. A changed echo discards the prior hint verdict. The new echo can show the original
-    text shifted by Space and prove a draft while still letting Backspace remove that Space.
+    prefix. Any contradictory complete frame after Space discards the hint verdict for this
+    probe, including an intermediate frame in the prefix. The original text shifted by Space can
+    prove a draft. The final reading still determines whether Backspace can erase its Space.
     The probe keeps the resulting verdict for this run.
 - **Never does:** write the terminal (it hands its bytes to the actor); read the screen except through the reading the actor gives it; take the person's keys; touch the database.
 - **Interface.** The daemon builds `Typing::text(text, enter, sender)`, `Typing::keys(names)` and

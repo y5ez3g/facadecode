@@ -126,6 +126,7 @@ impl OutputBoundary {
 }
 
 struct ProbeWrite {
+    key: ProbeKey,
     boundary: OutputBoundary,
     output_read: Option<u64>,
     issued: bool,
@@ -641,7 +642,7 @@ impl Terminal {
         self.probe
             .as_ref()
             .filter(|probe| !probe.issued && probe.boundary.input == head)
-            .map(|probe| (ProbeKey::Space, probe.output_read != Some(self.output_read)))
+            .map(|probe| (probe.key, probe.output_read != Some(self.output_read)))
     }
 
     fn probe_needs_check(&mut self, key: ProbeKey) -> TerminalEvent {
@@ -654,7 +655,7 @@ impl Terminal {
         debug_assert!(!erase.issued);
         erase.issued = true;
         let through = erase.through;
-        self.observe_probe_from(through);
+        self.observe_probe_from(through, ProbeKey::Backspace);
     }
 
     pub(super) fn approve_probe_key(&mut self, key: ProbeKey) {
@@ -1024,9 +1025,10 @@ impl Terminal {
     }
 
     /// Separates earlier output from frames drawn after the next probe key is issued.
-    pub(super) fn observe_probe_from(&mut self, first: u64) {
+    pub(super) fn observe_probe_from(&mut self, first: u64, key: ProbeKey) {
         debug_assert!(first > self.sent);
         self.probe = Some(ProbeWrite {
+            key,
             boundary: OutputBoundary {
                 input: first,
                 before: None,
@@ -1052,10 +1054,12 @@ impl Terminal {
         self.probe = None;
     }
 
-    pub(super) fn output_follows_probe(&self) -> bool {
+    /// The probe key whose actual write boundary precedes the latest output.
+    pub(super) fn output_probe_key(&self) -> Option<ProbeKey> {
         self.probe
             .as_ref()
-            .is_some_and(|probe| self.latest_output_follows(&probe.boundary))
+            .filter(|probe| self.latest_output_follows(&probe.boundary))
+            .map(|probe| probe.key)
     }
 
     pub(super) fn read_starts_at_probe(&self) -> bool {
@@ -1420,7 +1424,7 @@ mod tests {
     fn a_probe_key_can_only_be_revoked_before_the_write_is_issued() {
         for issued in [false, true] {
             let mut terminal = Terminal::new(None).unwrap();
-            terminal.observe_probe_from(1);
+            terminal.observe_probe_from(1, ProbeKey::Space);
             terminal.push(b" x");
             terminal.writing = 1;
             if issued {

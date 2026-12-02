@@ -134,9 +134,9 @@ virtual clock and checks the same readings with and without synchronized-frame e
 The actor replays the Oh My Pi soak prediction arriving after an empty frame. It checks that a
 reserved paste can still probe and that an attached person's draft takes priority (MSG-29, MSG-31).
 The actor also buffers a changed Space echo until Backspace's write check and verifies that a
-draft stays protected. It checks that a late ordinary redraw takes two readings, including
-when the first message withdrew and the CLI closes an update after the viewer's timeout
-(MSG-29, MSG-31, MSG-32).
+draft stays protected through a second blank paint. It checks that a late ordinary redraw takes
+two readings when the first message withdrew and when the viewer's timeout precedes the probe's.
+An update that predates the Backspace write cannot establish restoration (MSG-29, MSG-31, MSG-32).
 
 ### How to add a test
 
