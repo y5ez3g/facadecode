@@ -8,8 +8,7 @@ register `facade-mcp` and joins as a Guest. This document is the contract of tho
 the tool list, every argument and result field, the two roles and the failure reasons. The tool definitions the
 server sends are [`tools.json`](../../../../framework/crates/base/src/texts/tools.json). How messages are delivered
 is in [messaging](../messaging.md); the relay's link to the daemon is DAPI-30 in the [daemon API](daemon-api.md).
-Facade Extension's own MCP document, `docs/extension/engineering/MCP.md`, keeps the earlier implementation's
-contract; for Facade Framework this file decides.
+Facade Extension keeps no MCP contract of its own; this file decides.
 
 ```mermaid
 flowchart LR
@@ -215,9 +214,6 @@ ignore case.
   (`framework/crates/daemon/src/mcp/lines.rs` `list_tools`, the header of `framework/tests/tests/reliability.rs`),
   which read like this file's IDs. Effect: a rule check would match the wrong rule. Options: cite MCP-6 and MCP-7
   there, or keep the Extension's numbers with an `extension/` prefix.
-- `docs/extension/engineering/MCP.md` groups 1–6 describe the earlier implementation (`#aN` IDs, result files,
-  windows, `#human`). Effect: a reader may take them for Facade Framework's contract. Options: a line there pointing
-  here, when the Extension documents are aligned.
 - `framework/crates/daemon/src/mcp/result_files.rs` still cleans `framework/results/`, which current tools no longer
   write because results are inline. Options: keep the cleanup for files left by older builds, or remove it with a
   storage note.

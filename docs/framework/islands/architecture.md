@@ -35,7 +35,7 @@ requests over SSH when the target agent runs on another machine.
 | Keeper | `facade keeper` | While it holds a CLI or a daemon runs | One, around one `poll`, or on Windows one I/O completion port: no tokio, no locks |
 | Daemon | `facade daemon` | Until 30 seconds pass with no running agent, local client, open machine session or unfinished work | A tokio runtime (below) |
 | Relay | `facade-mcp`, run by a CLI or an MCP client | As long as its MCP client runs | One, around one `poll`; on Windows the loop around an I/O completion port, and one thread that reads standard input |
-| Editor | VS Code workspace extension host | A workspace's connection and its terminal views | The host's Node event loop and asynchronous daemon connection. [Editor entry and Attach](../../extension/engineering/architecture.md#61-one-local-facade-framework-connection-per-extension-host) |
+| Editor | VS Code workspace extension host | A workspace's connection and its terminal views | The host's Node event loop and asynchronous daemon connection. [Editor entry and Attach](../../extension/spec/window.md#the-connection) |
 | Remote Shell | `facade machine serve`, run by SSH | The peer stream to the remote daemon | Blocking relay with a worker for the other direction. [Remote stdio bridge](../../../framework/crates/facade/src/machine.rs) (`serve_stdio`) |
 | CLI | `claude`, `codex`, … | Until it ends or is stopped | The CLI's own |
 

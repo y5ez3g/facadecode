@@ -375,7 +375,7 @@ title, else the first prompt (`framework/crates/rules/src/sessions/history.rs` `
 - **Resume:** `framework/crates/daemon/src/resume.rs`, `framework/crates/rules/src/sessions/history/`,
   tests in `framework/tests/tests/resume.rs`.
 - **Docs to update:** this file, `docs/framework/islands/rules.md`, `docs/framework/islands/daemon-agent.md`,
-  `docs/framework/islands/daemon-modules.md`, `docs/extension/engineering/clis.md`.
+  `docs/framework/islands/daemon-modules.md`.
 
 ### Pitfalls
 
@@ -425,14 +425,13 @@ Each item gives the current behavior, its effect for a person, and options. No o
 13. **Resume takes today's environment, entry and YOLO**: the resuming shell's environment, or this machine's login environment for a resume from another machine (`framework/crates/daemon/src/operations.rs` `resume()`, `framework/crates/daemon/src/resume.rs` `resume_environment()`, `framework/crates/daemon/src/store/mod.rs` `LaunchDetails`). Effect: a resumed agent can run differently from its first run. Options: store the launch environment; document.
 14. **A disabled `facade` server** means no tools for Codex and Devin but only a note for Copilot, whose tools still count as given (`framework/crates/rules/src/wiring/conflicts.rs` `codex_mcp_conflict()`, `framework/crates/rules/src/wiring/devin.rs` `effective_relay()`, `framework/crates/rules/src/wiring/copilot.rs` `disabled_notice()`). Whether Copilot's additional MCP file re-enables it is not settled in code. Options: align.
 15. **Update prompts in attended starts**: updater controls are unattended only (`framework/crates/rules/src/compose.rs` `wire()`), so Codex's "Update available" menu can appear (`framework/rules/codex.json` `input.menus` ("Update available")). Options: keep; apply to every start.
-16. **`clis.md` §6.3 is behind**: it omits the unattended startup controls of Grok Build (`--trust`), Kiro, Qoder and Devin (`docs/extension/engineering/clis.md` section "6.3 Startup policy", `framework/rules/grok.json` `yolo.startup`, `framework/rules/kiro-cli.json` `yolo.startup`, `framework/rules/qoder.json` `yolo.startup`, `framework/rules/devin.json` `yolo.startup`). Options: update the table.
-17. **Custom program comment**: `entries.rs` says a custom entry adds nothing, but START-1's variables are set (`framework/crates/rules/src/command_line/entries.rs` `PROGRAM_TYPE`). Options: fix the comment.
-18. **`daemon-agent.md` is behind on the trust answer**: it says a person's start or resume leaves the question to the person (`docs/framework/islands/daemon-agent.md` section "readiness"), but `start -d` and `resume -d` with YOLO on answer it (`framework/crates/daemon/src/operations.rs` `resume()`). Options: update the document; change the code.
-19. **Only agent creators hear of a blocked start** (`framework/crates/daemon/src/waits.rs` `Trouble::observe()`). Effect: after `facade start -d` a person must look at `facade list`. Options: keep; report blocked background starts to the person.
-20. **Waits without a kind notify nobody** (`framework/crates/daemon/src/waits.rs` `Trouble::observe()`): Claude's folder-trust and MCP-server menus, Codex's update menu, Pi's "Press any key", Oh My Pi's setup menu (`framework/rules/claude.json` `input.menus` (folder trust), `framework/rules/claude.json` `input.menus` ("Use this MCP server"), `framework/rules/codex.json` `input.menus` ("Update available"), `framework/rules/pi.json` `input.menus` ("Press any key"), `framework/rules/omp.json` `input.menus` (setup menu)). Effect: an agent's child can wait silently. Options: give these menus a kind; notify for unknown waits; keep.
-21. **An agent asking to resume gets a misleading refusal**: "only a person can change machine connections" (`framework/crates/daemon/src/resume.rs` `api_resume()`, `framework/crates/daemon/src/network_operations.rs` `require_person()`). Options: a resume-specific message; keep.
-22. **Rules without a covering test.** START-22's generic Windows script refusals and START-54 lack scenario coverage. START-36's `KIRO_MODE` branch and START-56's 30-day expiry are outside the cited tests.
-23. **Shared Kiro entry: edge cases from review (known issues).** Read from the code, not seen in use, and none loses
+16. **Custom program comment**: `entries.rs` says a custom entry adds nothing, but START-1's variables are set (`framework/crates/rules/src/command_line/entries.rs` `PROGRAM_TYPE`). Options: fix the comment.
+17. **`daemon-agent.md` is behind on the trust answer**: it says a person's start or resume leaves the question to the person (`docs/framework/islands/daemon-agent.md` section "readiness"), but `start -d` and `resume -d` with YOLO on answer it (`framework/crates/daemon/src/operations.rs` `resume()`). Options: update the document; change the code.
+18. **Only agent creators hear of a blocked start** (`framework/crates/daemon/src/waits.rs` `Trouble::observe()`). Effect: after `facade start -d` a person must look at `facade list`. Options: keep; report blocked background starts to the person.
+19. **Waits without a kind notify nobody** (`framework/crates/daemon/src/waits.rs` `Trouble::observe()`): Claude's folder-trust and MCP-server menus, Codex's update menu, Pi's "Press any key", Oh My Pi's setup menu (`framework/rules/claude.json` `input.menus` (folder trust), `framework/rules/claude.json` `input.menus` ("Use this MCP server"), `framework/rules/codex.json` `input.menus` ("Update available"), `framework/rules/pi.json` `input.menus` ("Press any key"), `framework/rules/omp.json` `input.menus` (setup menu)). Effect: an agent's child can wait silently. Options: give these menus a kind; notify for unknown waits; keep.
+20. **An agent asking to resume gets a misleading refusal**: "only a person can change machine connections" (`framework/crates/daemon/src/resume.rs` `api_resume()`, `framework/crates/daemon/src/network_operations.rs` `require_person()`). Options: a resume-specific message; keep.
+21. **Rules without a covering test.** START-22's generic Windows script refusals and START-54 lack scenario coverage. START-36's `KIRO_MODE` branch and START-56's 30-day expiry are outside the cited tests.
+22. **Shared Kiro entry: edge cases from review (known issues).** Read from the code, not seen in use, and none loses
     the person's data on the normal path. Owner decision: keep, with no added code.
     - A file the person named `facade.json.facade-tmp` beside the entry is replaced, and a `facade.json` the person
       saves between Facade's check and its write can be replaced. This is the same write path the Devin and Grok
@@ -445,7 +444,7 @@ Each item gives the current behavior, its effect for a person, and options. No o
       goes when that run ends too (`framework/crates/daemon/src/runs/mod.rs`).
     - Some orders of deletion and legacy runs leave the empty `.kiro/agents` folders Facade made
       (`framework/crates/daemon/src/runs/preparation/entry.rs`).
-24. **Two Facade homes of one user in one folder (known issue).** When two Facade homes of one user run Grok Build,
+23. **Two Facade homes of one user in one folder (known issue).** When two Facade homes of one user run Grok Build,
     Devin or Kiro in the same folder at the same time, the second home's runs there get no Facade tools until the
     first home's runs end; the launch note says why. Each home's entry names its own `facade-mcp`, so the other home
     reads it as a server that is not Facade's (SEC-42). Seen in the PR4 measurement on one Linux account with several

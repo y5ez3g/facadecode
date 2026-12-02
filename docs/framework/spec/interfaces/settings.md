@@ -198,6 +198,3 @@ read. Nothing rewrites an existing file.
   document for Facade Framework's rule. Options: cite SET- IDs there, or keep both.
 - SET-18 has no test that reads a `clis.agent` entry itself; the tests cover a missing type and an old type
   (`cursor`, `kiro`) on another key. Option: add the `agent` key to `an_entry_s_type_is_its_built_in_s_or_one_it_names`.
-- `docs/extension/features/configuration.md` sections 1–6 describe the earlier implementation, including VS Code
-  terminal layers in `env`. Effect: its environment order differs from Facade Framework's. Options: a line there
-  pointing here, when the Extension documents are aligned.

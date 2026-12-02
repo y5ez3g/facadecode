@@ -1,6 +1,6 @@
 {
 	"$schema": "http://json-schema.org/draft-07/schema#",
-	"$comment": "Facade Framework's settings file, facade.json in the Facade home: by default ~/.facade/facade.json (docs/extension/features/configuration.md).",
+	"$comment": "Facade Framework's settings file, facade.json in the Facade home: by default ~/.facade/facade.json (docs/framework/spec/interfaces/settings.md).",
 	"title": "Facade Framework settings",
 	"type": "object",
 	"allowComments": true,

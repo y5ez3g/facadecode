@@ -139,11 +139,11 @@ current compatibility boundaries.
     deletes the folder.
 12. **ENG-12** For documentation changes, follow each changed link and anchor from the published location and verify
     the stated interface, effect order or command against its source. Run the
-    [extension specification audit](../../extension/audit/report.md#reproducible-checks) when changing the editor
-    specification. The audit checks structure and references in that specification. The Facade Framework workflow's
+    [docs check](../../extension/islands/engineering.md#rules) (DEV-23) when changing the editor
+    specification. It checks the rule IDs and links of that specification. The Facade Framework workflow's
     path filters can skip changes under `docs/framework/`, so record the documentation review on the proposed
     revision.
-13. **ENG-13** Follow the [release workflow](../../extension/engineering/architecture.md#43-packaging-and-version-support)
+13. **ENG-13** Follow the [release workflow](../../extension/islands/engineering.md#packaging-and-release)
     for prepare, mirror and owner-approved publish. Keep the candidate, native tests and release assets tied to the
     same source tree.
 
@@ -291,7 +291,7 @@ The [refusal scenario](../../../framework/tests/tests/protocol.rs) (`invalid_off
 keeper and live CLI alone. The [disjoint takeover scenario](../../../framework/tests/tests/upgrade.rs) (`v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing`)
 checks that refusal leaves the installed build and services alone. When there is no compatible live
 path, follow the [planned restart](../spec/lifecycle.md) and keep the homes and workspace
-state. The [editor check](../../extension/engineering/verification.md#52-verify-upgrade-and-compatibility-against-the-previous-build)
+state. The [editor check](../../extension/quality/acceptance.md#the-previous-build)
 exercises a saved workspace across that boundary.
 
 Run the wire checks from `framework/`.
