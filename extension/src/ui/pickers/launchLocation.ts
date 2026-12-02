@@ -30,9 +30,6 @@ export interface LaunchLocationDeps {
 	readonly human: Pick<HumanPort, 'error'>;
 }
 
-/** The states of a remote machine Facade Framework can connect to or wake (LIFECYCLE-1.3). */
-const REACHABLE: readonly MachineInfo['state'][] = ['online', 'connecting', 'disconnected', 'sleeping'];
-
 /** A machine's name; this one's `This machine` where Facade Framework reports none. */
 export function machineNameOf(deps: Pick<LaunchLocationDeps, 'hostMachineId' | 'machines'>, machine: string): string {
 	const name = deps.machines().find(each => each.machine_id === machine)?.name;
@@ -44,6 +41,8 @@ function stateText(state: MachineInfo['state']): string {
 		case 'online': return vscode.l10n.t("Online");
 		case 'connecting': return vscode.l10n.t("Connecting");
 		case 'disconnected': return vscode.l10n.t("Disconnected");
+		case 'unreachable': return vscode.l10n.t("Unavailable");
+		case 'ssh_interaction_required': return vscode.l10n.t("Sign-in required");
 		default: return vscode.l10n.t("Sleeping");
 	}
 }
@@ -143,10 +142,13 @@ export async function chooseLocation(deps: LaunchLocationDeps, flow: Flow, curre
 	}
 }
 
-/** New Location's steps: the machine where more than this one can be reached, the folder, and a branch where it is in Git. */
+/**
+ * New Location's steps: the machine where Facade Framework knows more than this one, the folder, and a branch where it is in Git.
+ * Every machine is listed with its state: Facade Framework answers a read it cannot make there, saying why and what to run (NET-4).
+ */
 async function newLocation(deps: LaunchLocationDeps, flow: Flow, current: LaunchTarget, drafts: Drafts): Promise<LaunchTarget | typeof BACK | undefined> {
 	const host = deps.hostMachineId();
-	const remotes = deps.machines().filter(machine => machine.machine_id !== host && REACHABLE.includes(machine.state));
+	const remotes = deps.machines().filter(machine => machine.machine_id !== host);
 	let machine = current.location.machine;
 	for (;;) {
 		if (remotes.length) {
@@ -223,13 +225,10 @@ async function remoteFolder(deps: LaunchLocationDeps, flow: Flow, machine: strin
 			if (!value.trim()) { return vscode.l10n.t("Enter a path"); }
 			return value.startsWith('/') || /^[a-z]:[\\/]|^[\\/]{2}[^\\/]+[\\/][^\\/]/i.test(value) ? undefined : vscode.l10n.t("Enter an absolute path");
 		},
+		// A read that fails says Facade Framework's reason in the box: the folder it cannot read, or the machine it cannot reach
 		check: async value => {
-			try {
-				reads.set(value, await deps.locations.readFolder(machine, value));
-				return {};
-			} catch {
-				return { problem: vscode.l10n.t("Could not read folder {0}", value) };
-			}
+			reads.set(value, await deps.locations.readFolder(machine, value));
+			return {};
 		}
 	});
 	return typeof typed === 'string' ? reads.get(typed)! : typed;
