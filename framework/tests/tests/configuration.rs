@@ -508,8 +508,8 @@ fn an_agent_started_without_a_name_is_named_from_names() {
     assert!(matches!(reused.as_str(), Some("Solo" | "Duo")), "{reused}");
     settings(&home, &json!({ "names": [] }));
     let fallback = start();
-    let built_in = include_str!("../../../extension/src/base/names.ts")
-        .split_once(" = [")
+    let built_in = include_str!("../../crates/daemon/src/records.rs")
+        .split_once("const DEFAULT_NAMES: [&str; 140] = [")
         .unwrap()
         .1
         .split_once("];")
@@ -518,7 +518,7 @@ fn an_agent_started_without_a_name_is_named_from_names() {
     assert!(
         built_in
             .split(',')
-            .any(|name| fallback == name.trim().trim_matches('\'')),
+            .any(|name| fallback == name.trim().trim_matches('"')),
         "the Facade Framework falls back to a built-in name: {fallback}"
     );
 }

@@ -4,7 +4,6 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { sleepSync } from './async';
 import { codeOf, messageOf } from './errors';
@@ -28,61 +27,6 @@ export function isEqualPath(a: string, b: string): boolean {
 /** Whether `a` and `b` are one folder: as written, in the platform's letter case, or as they really are, links resolved. */
 export function isSameFolder(a: string, b: string): boolean {
 	return isEqualPath(a, b) || isEqualPath(realFolderOf(a), realFolderOf(b));
-}
-
-/**
- * `file` as a person reads it, the home folder written `~` - as VS Code says a path, which it does not on Windows: `~/Desktop`.
- */
-export function homeRelative(file: string, home: string = os.homedir(), platform: NodeJS.Platform = process.platform): string {
-	if (platform === 'win32' || !home) {
-		return file;
-	}
-	if (isEqualPath(file, home)) {
-		return '~';
-	}
-	// With `/` between its parts, as a path of a system other than Windows is written, whatever system this one is
-	return isInsideFolder(file, home) ? `~/${path.relative(path.resolve(home), path.resolve(file)).split(path.sep).join('/')}` : file;
-}
-
-/** A display-only path within 40 visible characters; never use this shortened value for file operations (WORKTREES-2.1). */
-export function compactPath(file: string, home: string = os.homedir(), platform: NodeJS.Platform = process.platform): string {
-	const display = homeRelative(file, home, platform);
-	const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-	const graphemes = (text: string) => Array.from(segmenter.segment(text), each => each.segment);
-	const length = (text: string) => graphemes(text).length;
-	const shorten = (text: string, budget: number): string => {
-		const chars = graphemes(text);
-		if (chars.length <= budget) {
-			return text;
-		}
-		const left = Math.ceil((budget - 1) / 2);
-		const right = Math.floor((budget - 1) / 2);
-		return `${chars.slice(0, left).join('')}…${right ? chars.slice(-right).join('') : ''}`;
-	};
-	if (length(display) <= 40) {
-		return display;
-	}
-	const paths = platform === 'win32' ? path.win32 : path.posix;
-	const separator = platform === 'win32' && display.includes('\\') ? '\\' : '/';
-	const root = display.startsWith('~/') ? '~/' : paths.parse(display).root;
-	const parts = display.slice(root.length).split(platform === 'win32' ? /[\\/]+/ : /\/+/).filter(Boolean);
-	if (!parts.length) {
-		return shorten(display, 40);
-	}
-	const tail = parts.slice(-2);
-	const prefix = `${root}${parts.length > 2 ? `…${separator}` : ''}`;
-	const condensed = prefix + tail.join(separator);
-	if (length(condensed) <= 40) {
-		return condensed;
-	}
-	// A long UNC root must leave room for the destination; the complete root remains in Copy Path.
-	const head = shorten(prefix, 12);
-	if (tail.length === 1) {
-		return head + shorten(tail[0], 40 - length(head));
-	}
-	const room = 40 - length(head) - 1;
-	const leafBudget = Math.min(length(tail[1]), room - Math.min(length(tail[0]), Math.floor(room / 2)));
-	return head + shorten(tail[0], room - leafBudget) + separator + shorten(tail[1], leafBudget);
 }
 
 /** Whether `inner` is below the folder `outer`, not `outer` itself: case is ignored on Windows and macOS. */

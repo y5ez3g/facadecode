@@ -554,8 +554,8 @@ fn trimmed(name: &str) -> &str {
     name.trim_matches(facade_base::settings::is_space)
 }
 
-/// The names agents get when they are started without one, shared with
-/// `extension/src/base/names.ts`: short ASCII machine terms with distinct three-letter prefixes.
+/// The names agents get when they are started without one: short ASCII machine terms with distinct
+/// three-letter prefixes.
 const DEFAULT_NAMES: [&str; 140] = [
     "Abacus", "Alloy", "Anvil", "Arc", "Atom", "Axle", "Baud", "Beacon", "Bit", "Blip", "Bolt",
     "Boson", "Brace", "Buzz", "Byte", "Cable", "Caliper", "Cam", "Capstan", "Chassis", "Chip",
@@ -861,24 +861,5 @@ mod tests {
                 "{line}"
             );
         }
-    }
-
-    #[test]
-    fn the_default_names_are_the_extension_s_list() {
-        let source = include_str!("../../../../extension/src/base/names.ts");
-        let list = &source[source
-            .find("BUILT_IN_NAMES")
-            .expect("expected the extension's built-in names")..];
-        let list = &list[list.find("= [").expect("expected a names array") + 3..];
-        let list = &list[..list.find(']').expect("expected the closing array bracket")];
-        let extension: Vec<&str> = list
-            .split(',')
-            .map(|name| name.trim().trim_matches('\''))
-            .filter(|name| !name.is_empty())
-            .collect();
-        assert_eq!(
-            extension, DEFAULT_NAMES,
-            "default names must match the extension in order"
-        );
     }
 }

@@ -20,6 +20,3 @@ export class FacadeError extends Error {
 export function invalid(reason: string, message: string, said?: FacadeReason): FacadeError {
 	return new FacadeError('INVALID', reason, message, said);
 }
-
-/** Another window owns this workspace now (ARCHITECTURE-2.2), as the person is told it in their language (UX-2.4). */
-export const OWNERSHIP_LOST: FacadeReason = { kind: 'ownership_lost', values: [] };

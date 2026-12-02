@@ -158,8 +158,6 @@ export type TabPlace = { readonly column: number } | 'hidden';
 
 export type Activity = 'working' | 'not_working' | 'unknown';
 
-export type CleanupResult = 'terminated' | 'already_exited' | 'unconfirmed' | 'failed';
-
 /**
  * What a Facade result reports, read from the first sentence of Facade Framework's own result text, whose record has no result kind;
  * a sentence it does not recognize is `other` (COLLABORATION-2.2). `agent` is the other agent's name, `recipient` its reference.
@@ -200,10 +198,6 @@ export type PinnedConversation = Omit<ConversationKey, 'sessionId'> & {
 	/** The built-in its CLI ran, where known: a restoration under an entry of another type is refused (CONFIGURATION-3.4). */
 	readonly builtIn?: string;
 };
-
-export function conversationId(key: ConversationKey): string {
-	return `${key.environment}\u0000${key.cli}\u0000${key.sessionId}`;
-}
 
 /** Saved intent to restore an exact conversation in this workspace (RULES-2.2, 4.2; LIFECYCLE-3.4). */
 export interface Pin {
@@ -361,16 +355,6 @@ export interface FacadeShell {
 	terminal(name: string, args: readonly string[]): void;
 }
 
-/** The person's last successful launch in this workspace (LIFECYCLE-1.2): written only once a human launch's CLI process starts. */
-export interface LaunchHistoryPort {
-	last(): { readonly location?: LocationId; readonly cli?: string };
-	remember(location: LocationId, cli: string): void;
-}
-
-export interface Clock {
-	now(): number;
-}
-
 export interface LogPort {
 	/** Structured diagnostic facts only; callers never include prompts, terminal output or complete environments. */
 	fact?(event: string, fields: Readonly<Record<string, unknown>>): void;
@@ -381,38 +365,9 @@ export interface LogPort {
 // ---------------------------------------------------------------------------------------------------------------------------
 // What the UI and the tools call (LIFECYCLE-4.1: one launch service and one run record for every origin)
 
-/** A new or retained run, or a conversation already running (LIFECYCLE-3.2). */
-export type ResumeResult = RunId | { readonly running: RunId | 'elsewhere' };
-
-/** An agent a Facade Framework window can adopt via Go to Agent (LIFECYCLE-2.3). */
-export interface OtherAgent {
-	readonly facts: RunFacts;
-	readonly windows: readonly { readonly label: string; readonly connected?: boolean }[];
-}
-
-/** The actual cleanup outcome, shared by editor Stop and existing close flows. */
-export type AgentCloseResult = CleanupResult | 'already_ended' | 'not_started';
-
 export interface Agents {
-	/** Whether this window still owns its workspace's agents: once another window took them over, none is this window's (RULES-4.1). */
-	owned?(): boolean;
-	holding(key: ConversationKey): RunId | 'elsewhere' | undefined;
-	refreshConversations(): Promise<void>;
-	pin(run: RunId): void;
-	unpin(run: RunId): void;
 	pins(): readonly Pin[];
 	reorderPins(ids: readonly string[]): void;
-	restorePins(): Promise<void>;
-	/** Finds a caller's accepted start within the last hour, including a run whose pair has been removed. */
-	requested(from: RunId, requestId: string): RunFacts | undefined;
-	/** Stop Agent rechecks the run before stopping. An ended pair remains available to dismiss. */
-	stop(run: RunId): Promise<AgentCloseResult>;
-	/** Dismiss Agent closes a confirmed ended pair in this window (LIFECYCLE-3.1). */
-	dismiss(run: RunId): Promise<void>;
-	/** The close and cleanup used by the existing MCP and worktree flows. */
-	close(run: RunId, options?: { readonly forWorktreeDeletion: true }): Promise<AgentCloseResult>;
-	/** Renames a run's display label, trimming it and allowing an empty string (LIFECYCLE-2.1). */
-	rename(run: RunId, name: string): void;
 	list(): readonly RunFacts[];
 	get(run: RunId): RunFacts | undefined;
 	readonly onDidChange: Event<RunChange>;

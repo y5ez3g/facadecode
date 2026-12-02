@@ -8,9 +8,9 @@ import { spawn, spawnSync } from 'child_process';
 import { getEventListeners, once } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
-import { sleepSync, timeout, untilAnswered } from '../base/async';
+import { sleepSync, timeout } from '../base/async';
 import { codeOf, messageOf } from '../base/errors';
-import { canonicalFolder, compactPath, FileChangedError, folderKeyOf, formatJson, homeRelative, isEqualPath, JsonFile, jsonLayoutOf, readJsonFile, realFolderOf, replaceFile, updateJsonFile, writeJsonFile } from '../base/files';
+import { canonicalFolder, FileChangedError, folderKeyOf, formatJson, isEqualPath, JsonFile, jsonLayoutOf, readJsonFile, realFolderOf, replaceFile, updateJsonFile, writeJsonFile } from '../base/files';
 import { isJsonObject } from '../base/json';
 import { disposeAll } from '../base/lifecycle';
 import { LockTimeout, removeLockIfUnchanged, withFileLock, withLongFileLock } from '../base/lock';
@@ -23,31 +23,6 @@ import { cutNextWriteShort, outcomeOf, replaceFsFunction, tempDir } from './util
 const BOM = String.fromCharCode(0xfeff);
 
 suite('Base: errors, JSON values, processes and promises', () => {
-
-	test('worktree path previews fit 40 graphemes with native roots and an identifiable destination', () => {
-		assert.strictEqual(compactPath('/home/ada/repo.worktrees/fix', '/home/ada', 'linux'), '~/repo.worktrees/fix');
-		assert.strictEqual(compactPath('/home/adam/repo', '/home/ada', 'linux'), '/home/adam/repo');
-		for (const [file, platform, root] of [
-			['/home/ada/projects/a-very-long-parent-folder/repo.worktrees/fix', 'linux', '~/'],
-			['/var/projects/a-very-long-parent-folder/repo.worktrees/fix', 'darwin', '/'],
-			['C:/projects/a-very-long-parent-folder/repo.worktrees/fix', 'win32', 'C:/'],
-			['C:\\projects\\a-very-long-parent-folder\\repo.worktrees\\fix', 'win32', 'C:\\'],
-			['\\\\server\\share\\a-very-long-parent-folder\\repo.worktrees\\fix', 'win32', '\\\\server\\share\\']
-		] as const) {
-			const shown = compactPath(file, '/home/ada', platform);
-			assert.ok(shown.startsWith(root), shown);
-			assert.ok(shown.endsWith('fix'), shown);
-			assert.ok(shown.length <= 40, shown);
-			assert.ok(shown.includes('…'), shown);
-		}
-		const cluster = '👩🏽‍💻';
-		const file = `/home/ada/${cluster.repeat(45)}/${'e\u0301'.repeat(45)}-end`;
-		const shown = compactPath(file, '/home/ada', 'linux');
-		assert.ok([...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(shown)].length <= 40);
-		assert.ok(shown.endsWith('-end'), shown);
-		assert.ok(shown.includes(cluster), shown);
-		assert.ok(!shown.includes('\ufffd'), shown);
-	});
 
 	test('disposing a list disposes each, in order: one that throws is said, and the rest are disposed all the same - a deactivation stopped at the first left the window\'s subscriptions and the record open (C4)', () => {
 		const seen: string[] = [];
@@ -96,22 +71,6 @@ suite('Base: errors, JSON values, processes and promises', () => {
 		}, { long: 'CANCELLED: Cancelled', atOnce: true, before: 'CANCELLED: Cancelled', listeners: 0 });
 	});
 
-	test('what is tried until it answers is tried again after a call that fails as after one that does not answer, its waits doubling up to their most, and stops when told (RULES-4.1)', async () => {
-		const waits: number[] = [];
-		const failures: string[] = [];
-		const answers: (() => Promise<number | undefined>)[] = [
-			() => Promise.reject(new Error('EBUSY: resource busy or locked')),
-			() => Promise.resolve(undefined),
-			() => Promise.resolve(undefined),
-			() => Promise.resolve(7)
-		];
-		let calls = 0;
-		const answered = await untilAnswered(() => answers[calls++](), { first: 10, most: 25, stopped: () => false, failed: err => failures.push(messageOf(err)), wait: async ms => void waits.push(ms) });
-		let stopping = 0;
-		const given = await untilAnswered(() => Promise.resolve(undefined), { first: 10, most: 25, stopped: () => ++stopping > 2, failed: () => undefined, wait: async () => undefined });
-		assert.deepStrictEqual({ answered, calls, waits, failures, given, stopping }, { answered: 7, calls: 4, waits: [10, 20, 25], failures: ['EBUSY: resource busy or locked'], given: undefined, stopping: 3 });
-	});
-
 	test('a synchronous wait blocks for as long as it is asked', () => {
 		const start = Date.now();
 		sleepSync(50);
@@ -142,16 +101,6 @@ suite('Base: files', () => {
 			real: canonicalFolder(caseless ? folder.toLowerCase() : folder) === folder,
 			missing: canonicalFolder(path.join(temp.dir, 'gone', '..', 'none')) === path.join(temp.dir, 'none')
 		}, { same: [true, caseless, false], real: true, missing: true });
-	});
-
-	test('a path is said with the home folder as ~, as VS Code says it - not on Windows, and not a folder beside the home folder', () => {
-		assert.deepStrictEqual([
-			homeRelative('/home/ada/Desktop/shop', '/home/ada', 'linux'),
-			homeRelative('/home/ada', '/home/ada', 'linux'),
-			homeRelative('/home/adam/shop', '/home/ada', 'linux'),
-			homeRelative('/tmp/shop', '/home/ada', 'linux'),
-			homeRelative('C:\\Users\\ada\\shop', 'C:\\Users\\ada', 'win32')
-		], ['~/Desktop/shop', '~', '/home/adam/shop', '/tmp/shop', 'C:\\Users\\ada\\shop']);
 	});
 
 	test('a folder named through a link is the folder it points to - one not made yet, or deleted, where its parent\'s real path puts it', function () {

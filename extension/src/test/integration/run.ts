@@ -307,11 +307,11 @@ async function main(): Promise<void> {
 	 * workspace in a test run, so this one runs no tests: a driver extension beside Facade Extension starts a fake CLI in the folder window
 	 * and adds a folder, then, in the extension host the editor restarts, says what Facade Extension shows; this judges it.
 	 */
-	const conversion = async (cli: typeof BUILT_INS[number], reopening = false, expiry = false) => {
-		const suffix = `${cli.id}${expiry ? '-expiry' : reopening ? '-reopen' : ''}`;
+	const conversion = async (cli: typeof BUILT_INS[number], reopening = false) => {
+		const suffix = `${cli.id}${reopening ? '-reopen' : ''}`;
 		// VS Code puts its main IPC socket below user data on macOS. Its already long canonical TMPDIR leaves no room for
 		// names such as u-conversion-opencode or u-conversion-claude-reopen (the Unix socket limit is 103 characters).
-		const profile = editorProfile(root, `${BUILT_INS.indexOf(cli)}${expiry ? 'e' : reopening ? 'r' : 'c'}`);
+		const profile = editorProfile(root, `${BUILT_INS.indexOf(cli)}${reopening ? 'r' : 'c'}`);
 		const solo = path.join(root, `solo-${suffix}`);
 		const second = path.join(root, `second-${suffix}`);
 		const { user } = profile;
@@ -371,17 +371,6 @@ async function main(): Promise<void> {
 				};
 				while (!closed() && Date.now() < closeBy) { await new Promise(resolve => setTimeout(resolve, 200)); }
 				if (!closed()) { throw new Error('The isolated window did not close.'); }
-				if (expiry) {
-					const closedAt = Date.now();
-					if (nativeLifecycle) { endMatching(path.join(facade, 'extension', 'ptyd'));
-			await cleanUpFramework(facade); }
-					// A local window's grace, 90 seconds from its extension host's disconnect, a few seconds before `closedAt` (RULES-4.1):
-					// ended about then, well after the close
-					const expiresBy = closedAt + 150_000;
-					while (alive(Number(before.pid)) && Date.now() < expiresBy) { await new Promise(resolve => setTimeout(resolve, 500)); }
-					if (alive(Number(before.pid)) || (!nativeLifecycle && Date.now() - closedAt < 60_000)) { throw new Error('The closed window did not end its process as expected.'); }
-					console.log(`  ✔ ${cli.id}: the closed window's process ended after ${Date.now() - closedAt} ms, ${nativeLifecycle ? 'forced exit of the isolated supervisor (not a grace-timer test)' : 'using the production grace period'}`);
-				}
 				// That application takes a second start's window, and while it still lists the closing window it reloads that one - it keeps
 				// one extension development window for the same extensions - and no window comes back, in one run of a few. It is ended
 				// first, as Windows and Linux end it with their last window.
@@ -398,16 +387,12 @@ async function main(): Promise<void> {
 				const after = lines().find(line => line.phase === 'reopened');
 				// On the Facade Framework a run is known by its agent's ID once a window has claimed it, where the first window's was its start's own
 				// ID: the process and the session are the run's identity there
-				// A local window closed and reopened within its 90 seconds takes its run over, as a reload does - no claim ends it; after its
-				// grace the process ended already and the Pin restores the exact session in a new process (RULES-4.1)
-				if (!after || (expiry ? after.runId === before.runId || after.pid === before.pid || alive(Number(before.pid)) : (implementation === 'framework' ? false : after.runId !== before.runId) || after.pid !== before.pid)
+				// A local window closed and reopened takes its run over, as a reload does - no claim ends it (RULES-4.1)
+				if (!after || (implementation === 'framework' ? false : after.runId !== before.runId) || after.pid !== before.pid
 					|| !before.session || after.session !== before.session || after.terminals !== 1 || !alive(Number(after.pid))) {
-					throw new Error(`Closing and reopening did not ${expiry ? 'restore' : 'preserve'} the pinned conversation: ${JSON.stringify(lines())}`);
+					throw new Error(`Closing and reopening did not preserve the pinned conversation: ${JSON.stringify(lines())}`);
 				}
-				console.log(`  ✔ ${cli.id}: real window close and ${expiry ? 'reopen after its grace restore the exact pinned session in a new process' : 'immediate reopen preserve Pin, exact session and process'}, with one terminal: ${JSON.stringify(lines())}`);
-				if (expectedDriver === 'expiry') {
-					assert.match(String(before.runId), /^run-/u, 'the previously pinned run has a legacy implementation identity');
-				}
+				console.log(`  ✔ ${cli.id}: real window close and immediate reopen preserve Pin, exact session and process, with one terminal: ${JSON.stringify(lines())}`);
 				return;
 			}
 			const said = lines();
@@ -425,9 +410,6 @@ async function main(): Promise<void> {
 			console.log(`    reload claims: ${claims.map(each => `${each.ms} ms with ${each.agents} agents`).join(', ')}`);
 			if (claims.length !== 2 || claims.some(each => !Number.isFinite(each.ms) || each.ms > 45_000)) {
 				throw new Error(`A reload's claim took too long or was not timed: ${JSON.stringify(claims)}`);
-			}
-			if (expectedDriver === 'conversion') {
-				assert.match(before.runId, /^run-/u, 'the reloaded pinned run has a legacy implementation identity');
 			}
 		} catch (error) {
 			console.error(`Editor output for ${suffix} (exit ${editor.exitCode}, signal ${editor.signalCode}):\n${editorOutput}`);

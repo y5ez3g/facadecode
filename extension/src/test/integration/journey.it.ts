@@ -8,13 +8,12 @@ import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { DatabaseSync } from 'node:sqlite';
 import * as vscode from 'vscode';
-import { BUILT_IN_NAMES } from '../../base/names';
 import type { PanelState } from '../../webview/protocol';
 import { unspun } from '../../base/tabSpinner';
 import { agentNumber, observeAcceptanceImplementation } from './acceptanceImplementation';
 import { frameworkCall } from './editors';
 import { everyWorkspacePins } from './frameworkWindowDriver';
-import { fixturePid, pidGone, windowsProcessStart } from './journeyProcess';
+import { fixturePid } from './journeyProcess';
 import { RESUME_PICKER_STATE, type ResumePickerState } from './resumePickerFixture';
 
 const RECORD = process.env.FACADE_IT_RECORD!;
@@ -37,13 +36,11 @@ const ARGUMENTS: { readonly [cli: string]: readonly string[] } = {
 	pi: [],
 	'my-cli': ['--from-custom', 'two words']
 };
-/** Whether the windows run on the Facade Framework: framework starts each CLI with its own wiring rather than the extension's run files. */
 // Session fixture layout read by the Rust Pi integration.
 function piSessionFolderName(cwd: string): string {
 	return `--${path.resolve(cwd).replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`;
 }
 
-const FRAMEWORK = process.env.FACADE_IT_IMPLEMENTATION === 'framework';
 /** Whether this run's CLI is the suite's program rather than a built-in. */
 const CUSTOM = CLI === 'my-cli';
 const WAIT_MS = 20_000;
@@ -208,8 +205,6 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		const pidFile = `${RECORD}.${alias}`;
 		const pid = await until('the fake CLI to start', async () => fixturePid(pidFile));
 		assert.ok(alive(pid));
-		const windowsLegacy = !FRAMEWORK && process.platform === 'win32';
-		const creation = windowsLegacy ? await windowsProcessStart(pid) : undefined;
 		// A built-in's maker avatar; a program's white robot, on its card and its tab (PANEL-1.3, LIFECYCLE-2.2, CONFIGURATION-2.4)
 		if (CUSTOM) {
 			assert.deepStrictEqual(card.avatar, { file: 'robot-pearl-face.svg', eyes: 'robot-eyes.svg' });
@@ -226,8 +221,8 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		} else if (CLI === 'codex') {
 			assert.ok(launch.args.includes('--dangerously-bypass-approvals-and-sandbox'), launch.args.join(' '));
 			const folderTrusted = launch.args.some(arg => arg.startsWith('projects={ ') && arg.includes('trust_level = "trusted"'));
-			assert.strictEqual(folderTrusted, !FRAMEWORK, 'folder trust for a person starting Codex');
-		} else if (CLI === 'claude' && FRAMEWORK) {
+			assert.strictEqual(folderTrusted, false, 'folder trust for a person starting Codex');
+		} else if (CLI === 'claude') {
 			// Facade Framework's own wiring: its tools and its SessionStart hook come inline, in one `--settings`, and its plugin and MCP files are its run's
 			const settingsAt = launch.args.indexOf('--settings');
 			assert.ok(settingsAt >= 0 && launch.args.filter(arg => arg === '--settings').length === 1, 'one --settings carries the native session hook');
@@ -235,38 +230,24 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			assert.match(settings.hooks.SessionStart[0].hooks[0].command, /hook session-start/);
 			assert.ok(launch.args.includes('--mcp-config'));
 			assert.ok(launch.args.includes('--dangerously-skip-permissions'));
-		} else if (CLI === 'claude') {
-			const settingsAt = launch.args.indexOf('--settings');
-			assert.ok(settingsAt >= 0, 'the native session hooks accompany the MCP configuration');
-			assert.strictEqual(launch.args.filter(arg => arg === '--settings').length, 1);
-			assert.ok(launch.args.includes('--mcp-config'));
-			// Its run settings are a file of the run, given by its path, never inline (CONFIGURATION-4.2)
-			const file = launch.args[settingsAt + 1];
-			assert.ok(path.isAbsolute(file) && path.basename(file) === 'claude-settings.json', file);
-			const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
-			assert.deepStrictEqual(settings.env, { CLAUDE_CODE_DISABLE_TERMINAL_TITLE: '' });
-			assert.ok(settings.hooks.SessionStart[0].hooks[0].command.includes('hook.cjs'));
-			assert.match(launch.args[launch.args.indexOf('--session-id') + 1], /^[0-9a-f-]{36}$/);
-			assert.ok(launch.args.includes('--dangerously-skip-permissions'));
 		} else if (CUSTOM) {
 			assert.deepStrictEqual(launch.args, ARGUMENTS[CLI]);
 		} else {
 			for (const arg of ARGUMENTS[CLI]) { assert.ok(launch.args.includes(arg), `missing native argument ${arg}`); }
 		}
 		if (CLI === 'muse') {
-			assert.strictEqual(launch.args.includes('--trust-workspace'), !FRAMEWORK, 'folder trust for a person starting Muse');
+			assert.strictEqual(launch.args.includes('--trust-workspace'), false, 'folder trust for a person starting Muse');
 		} else if (CLI === 'pi') {
-			assert.strictEqual(launch.args.includes('--approve'), !FRAMEWORK, 'startup approvals for a person starting Pi');
+			assert.strictEqual(launch.args.includes('--approve'), false, 'startup approvals for a person starting Pi');
 		}
 		// Check the folder trust in Antigravity's isolated settings (CLIS-3.3).
 		if (CLI === 'agy') {
-			// Facade Framework gives the run's settings by file, or inline in earlier builds; the legacy implementation updates the CLI's settings file.
+			// Facade Framework gives the run's settings by file, or inline in earlier builds
 			const argument = launch.args[launch.args.indexOf('--settings') + 1];
-			const text = FRAMEWORK ? (fs.existsSync(argument) ? fs.readFileSync(argument, 'utf8') : argument)
-				: fs.readFileSync(path.join(AGENTS_HOME!, '.gemini', 'antigravity-cli', 'settings.json'), 'utf8');
+			const text = fs.existsSync(argument) ? fs.readFileSync(argument, 'utf8') : argument;
 			const settings = JSON.parse(text) as { trustedWorkspaces?: string[] };
 			const folderTrusted = settings.trustedWorkspaces?.some(folder => sameFolder(folder, launch.cwd)) ?? false;
-			assert.strictEqual(folderTrusted, !FRAMEWORK, 'folder trust for a person starting Antigravity');
+			assert.strictEqual(folderTrusted, false, 'folder trust for a person starting Antigravity');
 		}
 		// The CLI asked whether its terminal takes reports, was answered by ptyd and reported idle - or, Muse Code reporting nothing,
 		// its screen showed its empty input: the card says not working, without a dot (CLIS-2.3). Until then it was
@@ -295,26 +276,10 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		}
 
 		await vscode.commands.executeCommand('facade.stopAgent', { run_id: card.runId });
-		if (!FRAMEWORK) {
-			assert.ok(!(await state()).cards.some(each => each.runId === card.runId), 'Stop Agent removes the card at once');
-		}
-		const deadline = Date.now() + WAIT_MS;
-		let nextProbe = 0;
-		let lastCreation: string | undefined;
 		try {
-			await until('the process to end in the background', async () => {
-				if (!windowsLegacy) { return alive(pid) ? undefined : true; }
-				if (pidGone(pid)) { return true; }
-				const now = Date.now();
-				if (now < nextProbe || now >= deadline) { return undefined; }
-				const observedCreation = await windowsProcessStart(pid, Math.min(2_000, deadline - now));
-				lastCreation = observedCreation ?? lastCreation;
-				nextProbe = Date.now() + 1_000;
-				return creation && observedCreation && creation !== observedCreation && Date.now() <= deadline ? true : undefined;
-			});
+			await until('the process to end in the background', async () => alive(pid) ? undefined : true);
 		} catch (error) {
-			const identity = windowsLegacy ? ` Windows creation before Stop ${creation ?? 'unavailable'}, last ${lastCreation ?? 'unavailable'}.` : '';
-			throw new Error(`${error.message}. Run ${card.runId}, fixture PID ${pid}.${identity}`, { cause: error });
+			throw new Error(`${error.message}. Run ${card.runId}, fixture PID ${pid}.`, { cause: error });
 		}
 		// Its card leaves once the end is confirmed, as every ended agent's does (LIFECYCLE-3.1)
 		await cardLeft(card.runId);
@@ -364,12 +329,6 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			// Read the same output that draws this terminal, on either implementation.
 			watching = pty.onDidWrite(data => { screen += data; });
 			const file = `${RECORD}.bytes.${alias}`;
-			if (!FRAMEWORK && CLI === 'agy') {
-				// The legacy implementation can finish its startup MCP probe after the fake CLI reports Idle.
-				const probe = Buffer.from('\x1b[200~/mcp\x1b[201~\r\x1b');
-				await until('the MCP panel close key to reach the fake CLI', async () =>
-					fs.existsSync(file) && fs.readFileSync(file).includes(probe) || undefined);
-			}
 			const offset = fs.existsSync(file) ? fs.statSync(file).size : 0;
 			const received = () => fs.existsSync(file) ? fs.readFileSync(file).subarray(offset) : Buffer.alloc(0);
 			const text = 'hello 中文 🚀';
@@ -473,8 +432,8 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 	test('LIFECYCLE-3.3, 3.4: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab\'s follow each other both ways', async function () {
 		if (CUSTOM) { this.skip(); }
 		const folder = vscode.workspace.workspaceFolders![0].uri.fsPath;
-		// Facade Framework matches the exact queried folder. The old history picker includes descendants.
-		const cwd = FRAMEWORK ? folder : path.join(folder, 'nested');
+		// Facade Framework matches the exact queried folder
+		const cwd = folder;
 		fs.mkdirSync(cwd, { recursive: true });
 		const fixture = resumeFixture(cwd);
 		const before = new Set((await state()).cards.map(each => each.runId));
@@ -502,7 +461,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			await history;
 			// A saved session's new agent is named by Facade Framework (LIFECYCLE-3.3)
 			const card = await until('the resumed card', async () => (await started())[0]);
-			assert.ok(BUILT_IN_NAMES.includes(card.name), `Resume assigns a short name, not the history title: ${card.name}`);
+			assert.ok(/^[A-Z][a-z]{2,7}$/.test(card.name) && card.name !== fixture.title, `Resume assigns a short name, not the history title: ${card.name}`);
 			const alias = fixtureAlias(card);
 			assert.ok(alias);
 			observeAcceptanceImplementation(this, card);
