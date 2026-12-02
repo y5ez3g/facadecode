@@ -23,5 +23,6 @@ sha2.workspace = true
 
 [dev-dependencies]
 facade-base = { workspace = true, features = ["test-support"] }
+rusqlite = { workspace = true, features = ["trace"] }
 # Tests that run on tokio's paused clock.
 tokio = { workspace = true, features = ["test-util"] }

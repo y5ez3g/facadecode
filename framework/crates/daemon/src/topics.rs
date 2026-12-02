@@ -547,11 +547,16 @@ impl Daemon {
         let mut remote = (include_remote && !matches!(caller, Caller::Agent { yolo: false, .. }))
             .then(|| self.remote_changes.subscribe());
         let reach = Reach::from(caller);
-        let agents = self
+        let agents: Vec<_> = self
             .agent_infos()
             .into_iter()
             .filter(|agent| reach.reaches(agent))
-            .map(|agent| self.public_agent(agent))
+            .collect();
+        let mut addresses = self.agent_addresses()?;
+        let mut projection = self.agent_projection(&agents, &mut addresses)?;
+        let agents = agents
+            .into_iter()
+            .map(|agent| projection.agent(agent))
             .collect::<Result<Vec<_>, _>>()?;
         let mut listed = agents
             .iter()
