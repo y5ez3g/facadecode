@@ -677,8 +677,8 @@ fn a_hundred_agents_are_recovered_without_a_stall_kill_and_listed_all_at_once() 
     );
 }
 
-/// Deliver a screen log through a FIFO in 4 MiB chunks every four seconds. Recovery must last
-/// beyond the 15-second watchdog deadline and keep the daemon alive by pinging as replay advances.
+/// Deliver a screen log through a FIFO in 4 MiB chunks every four seconds. The daemon keeps
+/// pinging past the 15-second watchdog deadline and serves only after replay (LIFE-38, LIFE-41).
 #[cfg(unix)]
 #[test]
 fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
@@ -698,7 +698,8 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
     let screens = home.path.join("framework/screens").join(&agent_id);
     let published = std::fs::read_to_string(screens.join("current")).unwrap();
     let log = screens.join(format!("{}.log", published.trim()));
-    let logged = std::fs::read(&log).unwrap();
+    // A killed writer can leave a partial last record (STORE-9). Make the FIFO a complete
+    // fixture so replay cannot mistake the first paced batch for the rest of a torn record.
     std::fs::remove_file(&log).unwrap();
     make_fifo(&log);
     resume_process(keeper);
@@ -724,7 +725,7 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
         unsafe { libc::fcntl(fifo.as_raw_fd(), libc::F_SETFL, 0) },
         0
     );
-    fifo.write_all(&logged).unwrap();
+    fifo.write_all(b"facade screen log\n").unwrap();
     let record = [
         format!("output {}\n", 64 * 1024).into_bytes(),
         vec![0; 64 * 1024],
@@ -735,8 +736,9 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
         for _ in 0..64 {
             fifo.write_all(&record).unwrap_or_else(|err| {
                 panic!(
-                    "step {step}: the recovering daemon stopped reading ({err}): {}",
-                    home.keeper_log()
+                    "step {step}: the recovering daemon stopped reading ({err})\n{}\n{}",
+                    home.keeper_log(),
+                    home.daemon_log()
                 )
             });
         }
@@ -747,6 +749,11 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
             home.keeper_log()
         );
     }
+    fifo.write_all(b"output 10\nREPLAYED\r\n\n").unwrap();
+    assert!(
+        home.hello_result().is_none(),
+        "the daemon served before the replay log ended"
+    );
     drop(fifo);
     assert_eq!(
         home.wait_for_daemon_after(old, secs(30)),
@@ -759,7 +766,7 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
         home.keeper_log()
     );
     assert!(agent(&home, &agent_id).is_some_and(|agent| agent["process"] == "running"));
-    assert!(home.screen(&agent_id).contains("READY"));
+    assert!(home.screen(&agent_id).contains("REPLAYED"));
 }
 
 /// Recovery narrows a running CLI's terminal by one column, then returns it to the logged size to
