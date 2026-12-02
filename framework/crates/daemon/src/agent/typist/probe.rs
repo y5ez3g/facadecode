@@ -39,6 +39,8 @@ pub(super) struct Probe {
     last: Option<(Instant, BoxReading)>,
     /// The latest frame that drew the input after this key's write boundary.
     frame: Option<ProbeFrame>,
+    /// The Space reading that proved a hint, until Backspace takes its final output check.
+    hint_echo: Option<BoxReading>,
     verdict: ProbeVerdict,
     /// A native synchronized frame proved what the space changed.
     synchronized_echo: bool,
@@ -48,7 +50,9 @@ pub(super) struct Probe {
 
 struct ProbeFrame {
     reading: BoxReading,
+    complete: bool,
     synchronized: bool,
+    first_late_read: Option<Instant>,
 }
 
 fn same_input(left: &BoxReading, right: &BoxReading) -> bool {
@@ -67,6 +71,11 @@ pub(super) enum Next {
     LateEcho,
 }
 
+pub(super) enum LateRestoration {
+    Confirmed(ProbeVerdict),
+    ReadAgain(Instant),
+}
+
 impl Probe {
     /// A probe of `line`, whose space is queued now.
     pub(super) fn new(line: InputLine, now: Instant) -> Probe {
@@ -79,6 +88,7 @@ impl Probe {
             follows_redraws: true,
             last: None,
             frame: None,
+            hint_echo: None,
             verdict: ProbeVerdict::Other,
             synchronized_echo: false,
             followed: false,
@@ -99,6 +109,8 @@ impl Probe {
     pub(super) fn wrote_key(&mut self, now: Instant) {
         if self.pressed == Pressed::Space {
             self.echo_deadline = now + PROBE_STILL;
+        } else {
+            self.hint_echo = None;
         }
         self.since = now;
     }
@@ -123,7 +135,9 @@ impl Probe {
                 && let Some(frame) = &mut self.frame
                 && !same_input(&frame.reading, &reading)
             {
+                frame.complete = false;
                 frame.synchronized = false;
+                frame.first_late_read = None;
             }
             return;
         }
@@ -138,9 +152,16 @@ impl Probe {
             }
         }
         let synchronized = synchronized && complete && !reading.cursor_inferred && !self.followed;
+        let first_late_read = self.frame.as_ref().and_then(|frame| {
+            frame.first_late_read.filter(|_| {
+                complete && !reading.cursor_inferred && same_input(&frame.reading, &reading)
+            })
+        });
         self.frame = Some(ProbeFrame {
             reading,
+            complete,
             synchronized,
+            first_late_read,
         });
     }
 
@@ -157,6 +178,10 @@ impl Probe {
         self.followed = true;
     }
 
+    pub(super) fn interrupt_late_restoration(&mut self) {
+        self.frame = None;
+    }
+
     /// Resumes an unechoed probe once `reading`, a complete frame, shows its space at the original
     /// position. The probe then takes the space back as if it had shown in time.
     pub(super) fn echoed_late(&mut self, now: Instant, reading: &BoxReading) -> bool {
@@ -171,23 +196,45 @@ impl Probe {
             self.last = None;
             self.frame = Some(ProbeFrame {
                 reading: reading.clone(),
+                complete: true,
                 synchronized: false,
+                first_late_read: None,
             });
         }
         shown
     }
 
-    /// MSG-31, MSG-32. A native close can prove Backspace restored the original input even
-    /// after the probe released its hold on other keys. The actor still tracks the write boundary.
-    pub(super) fn late_restoration(&self, reading: &BoxReading) -> Option<ProbeVerdict> {
-        let frame = self.frame.as_ref()?;
-        (frame.synchronized
-            && same_input(&frame.reading, reading)
-            && self.restored_in_sync(reading))
-        .then_some(self.verdict)
+    /// MSG-29, MSG-31, MSG-32. A complete redraw after Backspace can still prove restoration
+    /// after the hold on other keys ends. Without a native close it needs two matching reads.
+    pub(super) fn late_restoration(
+        &mut self,
+        now: Instant,
+        reading: &BoxReading,
+    ) -> Option<LateRestoration> {
+        let restored = self.frame.as_ref().is_some_and(|frame| {
+            frame.complete
+                && !frame.reading.cursor_inferred
+                && !reading.cursor_inferred
+                && same_input(&frame.reading, reading)
+                && self.restored_at_caret(reading)
+        });
+        let frame = self.frame.as_mut()?;
+        if !restored {
+            frame.first_late_read = None;
+            return None;
+        }
+        if frame.synchronized {
+            return Some(LateRestoration::Confirmed(self.verdict));
+        }
+        let again = *frame.first_late_read.get_or_insert(now) + PROBE_READ;
+        if now >= again {
+            Some(LateRestoration::Confirmed(self.verdict))
+        } else {
+            Some(LateRestoration::ReadAgain(again))
+        }
     }
 
-    fn restored_in_sync(&self, reading: &BoxReading) -> bool {
+    fn restored_at_caret(&self, reading: &BoxReading) -> bool {
         let before = &self.before;
         reading.line.as_ref().is_some_and(|line| {
             !line.rest
@@ -214,14 +261,32 @@ impl Probe {
     /// Rechecks a pending erase with the complete current frame. If it cannot go now,
     /// resume watching for our space at the original echo deadline.
     pub(super) fn recheck_erase(&mut self, reading: Option<&BoxReading>) -> bool {
-        let allowed = reading.is_some_and(|reading| space_taken(&self.before, reading));
-        if allowed {
-            self.frame = None;
-        } else {
+        let Some(reading) = reading.filter(|reading| space_taken(&self.before, reading)) else {
             self.pressed = Pressed::Space;
             self.last = None;
+            self.hint_echo = None;
+            self.verdict = ProbeVerdict::Other;
+            self.synchronized_echo = false;
+            return false;
+        };
+        // MSG-29. The space may still be ours even when the following cells have changed.
+        // Keep the erase, but only the unchanged echo can keep the hint it had proved.
+        if self.hint_echo.as_ref().is_some_and(|echo| {
+            echo.cursor_inferred != reading.cursor_inferred || !same_input(echo, reading)
+        }) {
+            self.hint_echo = None;
+            self.verdict = match verdict_of(&self.before, reading) {
+                ProbeVerdict::Draft => ProbeVerdict::Draft,
+                _ => ProbeVerdict::Other,
+            };
+            self.synchronized_echo = self.verdict == ProbeVerdict::Draft
+                && self
+                    .frame
+                    .as_ref()
+                    .is_some_and(|frame| frame.synchronized && same_input(&frame.reading, reading));
         }
-        allowed
+        self.frame = None;
+        true
     }
 
     /// MSG-31. An explicitly closed synchronized update can prove a key's effect immediately.
@@ -248,7 +313,7 @@ impl Probe {
         });
         let synchronized = !self.followed
             && frame.is_some_and(|frame| frame.synchronized)
-            && (!self.erasing() || self.restored_in_sync(&reading));
+            && (!self.erasing() || self.restored_at_caret(&reading));
         let still = now >= due
             && self
                 .last
@@ -265,6 +330,7 @@ impl Probe {
             };
             self.space_seen = true;
             self.synchronized_echo = synchronized;
+            self.hint_echo = (self.verdict == ProbeVerdict::Hint).then_some(reading);
             self.pressed = Pressed::Backspace;
             self.since = now;
             self.last = None;
@@ -404,14 +470,16 @@ mod tests {
                 }
                 Next::Done(verdict) => return verdict,
                 Next::LateEcho if probe.erasing() => {
-                    assert!(output_at.is_some(), "the restoration is still in flight");
-                    assert_eq!(probe.late_restoration(reading), None);
+                    assert!(probe.late_restoration(now, reading).is_none());
+                    let at = output_at.expect("the restoration is still in flight");
                     probe.saw_frame(input, restored.clone(), true, true, synchronized);
-                    let verdict = probe
-                        .late_restoration(restored)
-                        .expect("the late Backspace");
+                    let Some(LateRestoration::Confirmed(verdict)) =
+                        probe.late_restoration(at, restored)
+                    else {
+                        panic!("the late synchronized Backspace proves restoration");
+                    };
                     probe.followed();
-                    assert_eq!(probe.late_restoration(restored), None);
+                    assert!(probe.late_restoration(at, restored).is_none());
                     return verdict;
                 }
                 Next::LateEcho => {

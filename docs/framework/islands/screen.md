@@ -271,9 +271,11 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   the setter returns empty bytes. When `feed` or `end_synchronized_update` closes the update,
   its `viewer_output` ends with the eligible title and the current glyph, if set.
 - A timer on `synchronized_update_deadline()` ends an update the CLI never closed.
-- `end_synchronized_update_for_submission()` shows the timed-out update and retains its row
+- `end_synchronized_update_retaining_input()` shows the timed-out update and retains its row
   writes for `TimedOutUpdateClosed`, emitted when the CLI sends the matching synchronized-update
-  end. A new frame, input boundary, reset or resize discards the retained writes (MSG-35, TERM-57).
+  end. The actor uses them to confirm a submission or take an ordinary reading after a late
+  probe Backspace. A new frame, input boundary, reset or resize discards the retained writes
+  (MSG-32, MSG-35, TERM-57).
 - `read(lines) -> Reading { text, lines, alternate, older, trimmed }` is what `ReadScreen` gets.
 - `bracketed_paste()` and `application_cursor_keys()` decide how typed input is encoded.
 - `leave_for_restart()` then `reset_for_restart()`: output the actor feeds through the screen, like
