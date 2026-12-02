@@ -2,17 +2,16 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use facade_base::process::ProcessIdentity;
-use facade_base::time::{iso_time, parse_iso_time};
 use facade_scenarios::perf::{Recorder, Sample, registered_agent_identity};
 use facade_scenarios::serde_json::json;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
-use super::turns::{Observation, Turn};
+use super::turns::{Observation, Timestamp, Turn};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub(super) struct AgentId {
@@ -326,7 +325,7 @@ pub(super) struct Ledger {
     ring: HashSet<AgentId>,
     seed_prefix: String,
     stop_prefix: String,
-    stopped: HashMap<AgentId, SystemTime>,
+    stopped: HashMap<AgentId, Timestamp>,
     pub deliveries: Vec<Delivery>,
     message_index: HashMap<(String, i64), usize>,
     routes: HashMap<(AgentId, String, AgentId), String>,
@@ -351,12 +350,12 @@ pub(super) struct SplitCoverage {
 #[derive(Default)]
 pub(super) struct ReadyEvidence {
     pub watch_lag: HashMap<AgentId, Duration>,
-    pub native: HashMap<AgentId, HashMap<Baton, Option<SystemTime>>>,
+    pub native: HashMap<AgentId, HashMap<Baton, Option<Timestamp>>>,
 }
 
 #[derive(Clone, Copy)]
 struct ReadyTime {
-    at: SystemTime,
+    stamp: Timestamp,
     source: &'static str,
 }
 
@@ -427,7 +426,7 @@ impl Ledger {
                     .request
                     .as_ref()
                     .is_some_and(|id| id.starts_with(&self.stop_prefix))
-                && let Some(at) = parse_iso_time(&row.at)
+                && let Some(at) = Timestamp::parse(&row.at)
             {
                 self.stopped
                     .entry(row.recipient.clone())
@@ -486,9 +485,9 @@ impl Ledger {
         recorder: &mut Recorder,
         evidence: &ReadyEvidence,
     ) -> Result<BTreeMap<String, SplitCoverage>> {
-        type Forward<'a> = HashMap<(&'a AgentId, &'a str, u64), Option<SystemTime>>;
+        type Forward<'a> = HashMap<(&'a AgentId, &'a str, u64), Option<Timestamp>>;
         let mut forwards: Forward<'_> = HashMap::new();
-        let mut inboxes: HashMap<&AgentId, Vec<(&Delivery, SystemTime)>> = HashMap::new();
+        let mut inboxes: HashMap<&AgentId, Vec<(&Delivery, Timestamp)>> = HashMap::new();
         let mut coverage = BTreeMap::<_, SplitCoverage>::new();
         let mut incomplete_inboxes = HashSet::new();
         for row in &self.deliveries {
@@ -503,13 +502,13 @@ impl Ledger {
                     forwards
                         .entry((&row.sender, &baton.id, baton.value))
                         .and_modify(|entry| *entry = None)
-                        .or_insert_with(|| parse_iso_time(at));
+                        .or_insert_with(|| Timestamp::parse(at));
                 }
                 if row.confirmed_baton() {
                     if self.ring.contains(&row.sender) {
                         coverage.entry(self.direction(row)).or_default().eligible += 1;
                     }
-                    if let Some(confirmed) = row.confirmed.as_deref().and_then(parse_iso_time) {
+                    if let Some(confirmed) = row.confirmed.as_deref().and_then(Timestamp::parse) {
                         inboxes
                             .entry(&row.recipient)
                             .or_default()
@@ -527,22 +526,23 @@ impl Ledger {
                 let baton = row.baton.as_ref().expect("a confirmed baton");
                 let before = previous.replace((baton, confirmed));
                 if self.ring.contains(&row.sender)
-                    && let Some(admitted) = parse_iso_time(&row.at)
-                    && let Some(delivery) = millis(admitted, confirmed)
+                    && let Some(admitted) = Timestamp::parse(&row.at)
+                    && confirmed >= admitted
                 {
+                    let delivery = (admitted, confirmed);
                     self.timing(recorder, level, "delivery", row, delivery, None)?;
                     if !incomplete_inboxes.contains(recipient)
                         && self
                             .stopped
                             .get(recipient)
-                            .is_none_or(|stop| confirmed < *stop)
+                            .is_none_or(|stop| confirmed.precedes(*stop))
                         && let Some((prior, prior_confirmed)) = before
-                        && prior_confirmed <= admitted
+                        && prior_confirmed.precedes(admitted)
                         && let Some(ready) =
                             self.ready_for_delivery(evidence, recipient, prior, admitted)
                     {
                         let counts = coverage.entry(self.direction(row)).or_default();
-                        if ready.at < admitted {
+                        if ready.stamp.precedes(admitted) {
                             counts.idle_samples += 1;
                             self.timing(
                                 recorder,
@@ -564,17 +564,14 @@ impl Ledger {
                             )?;
                             // A CLI may allow a submission during the prior turn. Its total is
                             // still useful, and its two intervals do not have an ordered boundary.
-                            if ready.at < confirmed
-                                && let Some(facade) = millis(ready.at, confirmed)
-                                && let Some(wait) = millis(admitted, ready.at)
-                            {
+                            if ready.stamp.precedes(confirmed) {
                                 counts.busy_split_samples += 1;
                                 self.timing(
                                     recorder,
                                     level,
                                     "waiting_for_agent",
                                     row,
-                                    wait,
+                                    (admitted, ready.stamp),
                                     Some(ready),
                                 )?;
                                 self.timing(
@@ -582,7 +579,7 @@ impl Ledger {
                                     level,
                                     "facade_delivery",
                                     row,
-                                    facade,
+                                    (ready.stamp, confirmed),
                                     Some(ready),
                                 )?;
                             }
@@ -595,8 +592,8 @@ impl Ledger {
                     .and_then(|next| forwards.get(&(&row.recipient, baton.id.as_str(), next)))
                     .copied()
                     .flatten();
-                if let Some(next) = next.and_then(|time| millis(confirmed, time)) {
-                    self.timing(recorder, level, "step", row, next, None)?;
+                if let Some(next) = next.filter(|&time| confirmed.precedes(time)) {
+                    self.timing(recorder, level, "step", row, (confirmed, next), None)?;
                 }
             }
         }
@@ -614,29 +611,23 @@ impl Ledger {
         evidence: &ReadyEvidence,
         recipient: &AgentId,
         prior: &Baton,
-        admitted: SystemTime,
+        admitted: Timestamp,
     ) -> Option<ReadyTime> {
-        if let Some(at) = evidence
+        if let Some(&native) = evidence
             .native
             .get(recipient)
             .and_then(|turns| turns.get(prior))
-            .copied()
-            .flatten()
         {
-            let millis_at = |time: SystemTime| {
-                time.duration_since(UNIX_EPOCH)
-                    .ok()
-                    .map(|elapsed| elapsed.as_millis())
-            };
-            return (millis_at(at) != millis_at(admitted)).then_some(ReadyTime {
-                at,
+            let stamp = native?;
+            return (stamp.precedes(admitted) || admitted.precedes(stamp)).then_some(ReadyTime {
+                stamp,
                 source: "native",
             });
         }
         let lag = *evidence.watch_lag.get(recipient)?;
-        let at = self.observed_ready(recipient, prior)?;
-        (admitted.duration_since(at).ok()? > lag).then_some(ReadyTime {
-            at,
+        let stamp = Timestamp::millisecond(self.observed_ready(recipient, prior)?);
+        stamp.precedes_by(admitted, lag).then_some(ReadyTime {
+            stamp,
             source: "subscription",
         })
     }
@@ -657,16 +648,21 @@ impl Ledger {
         level: usize,
         metric: &str,
         row: &Delivery,
-        value: f64,
+        interval: (Timestamp, Timestamp),
         readiness: Option<ReadyTime>,
     ) -> Result<()> {
+        let (start, end) = interval;
         let mut sample = Sample::new(
             "relay",
             &format!("relay.L{level}.{metric}.{}", self.direction(row)),
             1,
             u32::try_from(row.number).unwrap_or(u32::MAX),
         )
-        .total(value);
+        .total(end.midpoint_ms_since(start));
+        let [min, max] = end.bounds_ms_since(start);
+        sample
+            .parts
+            .insert("time_bounds_ms".into(), json!([min.max(0.0), max]));
         sample
             .parts
             .insert("receipt".into(), json!(format!("m{}", row.number)));
@@ -678,14 +674,13 @@ impl Ledger {
             .parts
             .insert("confirmed_at".into(), json!(row.confirmed));
         if let Some(ready) = readiness {
-            let mut at = iso_time(ready.at);
-            if let Ok(elapsed) = ready.at.duration_since(UNIX_EPOCH) {
-                let rest = elapsed.subsec_nanos() % 1_000_000;
-                if rest != 0 {
-                    at.insert_str(at.len() - 1, &format!("{rest:06}"));
-                }
-            }
-            sample.parts.insert("ready_at".into(), json!(at));
+            sample
+                .parts
+                .insert("ready_at".into(), json!(ready.stamp.lower_iso()));
+            sample.parts.insert(
+                "ready_precision_ns".into(),
+                json!(ready.stamp.precision_ns()),
+            );
             sample
                 .parts
                 .insert("ready_evidence".into(), json!(ready.source));
@@ -693,12 +688,6 @@ impl Ledger {
         recorder.add(&sample)?;
         Ok(())
     }
-}
-
-fn millis(begin: SystemTime, end: SystemTime) -> Option<f64> {
-    end.duration_since(begin)
-        .ok()
-        .map(|duration| duration.as_secs_f64() * 1000.0)
 }
 
 #[cfg(test)]
@@ -956,7 +945,7 @@ mod tests {
         evidence
             .watch_lag
             .insert(b.clone(), Duration::from_millis(235));
-        let time = |ms| parse_iso_time(&at(ms)).unwrap();
+        let time = |ms| Timestamp::parse(&at(ms)).unwrap();
         assert!(
             ledger
                 .ready_for_delivery(&evidence, &b, &prior, time(320))
@@ -974,7 +963,10 @@ mod tests {
 
         evidence.native.insert(
             b.clone(),
-            HashMap::from([(prior.clone(), Some(time(80) + Duration::from_micros(216)))]),
+            HashMap::from([(
+                prior.clone(),
+                Timestamp::parse("2026-01-01T00:00:00.080216Z"),
+            )]),
         );
         assert!(
             ledger
@@ -1015,6 +1007,53 @@ mod tests {
         assert_eq!(duration("waiting_for_agent"), 50.0);
         assert_eq!(duration("facade_delivery"), 10.0);
         Ok(())
+    }
+
+    #[test]
+    fn a_tenth_second_native_end_cannot_prove_idle_inside_its_interval() {
+        let ledger = Ledger::new(HashMap::new(), HashSet::new(), "demo");
+        let recipient = AgentId {
+            machine: "test".into(),
+            agent: "a1".into(),
+        };
+        let prior = Baton::parse("Baton demo-1-f number 6", "demo").unwrap();
+        let end = Timestamp::parse("2026-01-01T00:00:00.1Z").unwrap();
+        let mut evidence = ReadyEvidence {
+            native: HashMap::from([(
+                recipient.clone(),
+                HashMap::from([(prior.clone(), Some(end))]),
+            )]),
+            ..ReadyEvidence::default()
+        };
+        let admission =
+            |digits| Timestamp::parse(&format!("2026-01-01T00:00:00.{digits}Z")).unwrap();
+        assert_eq!(end.precision_ns(), 100_000_000);
+        assert!(
+            ledger
+                .ready_for_delivery(&evidence, &recipient, &prior, admission("150"))
+                .is_none()
+        );
+        let busy = ledger
+            .ready_for_delivery(&evidence, &recipient, &prior, admission("099"))
+            .unwrap();
+        assert!(admission("099").precedes(busy.stamp));
+        let idle = ledger
+            .ready_for_delivery(&evidence, &recipient, &prior, admission("200"))
+            .unwrap();
+        assert!(idle.stamp.precedes(admission("200")));
+
+        let whole = Timestamp::parse("2026-01-01T00:00:00Z").unwrap();
+        assert_eq!(whole.precision_ns(), 1_000_000_000);
+        evidence
+            .native
+            .get_mut(&recipient)
+            .unwrap()
+            .insert(prior.clone(), Some(whole));
+        assert!(
+            ledger
+                .ready_for_delivery(&evidence, &recipient, &prior, admission("450"))
+                .is_none()
+        );
     }
 
     #[test]
@@ -1112,7 +1151,7 @@ mod tests {
         let mut native = ReadyEvidence::default();
         native.native.insert(
             receiver.clone(),
-            HashMap::from([(prior, parse_iso_time(&at(18)))]),
+            HashMap::from([(prior, Timestamp::parse(&at(18)))]),
         );
         let mut subscription = ReadyEvidence::default();
         subscription
