@@ -131,6 +131,8 @@ The stress test is `facade-stress`; [framework/README](../../../framework/README
 The Oh My Pi probe replay in `framework/crates/daemon/src/agent/typist/probe.rs` uses the three
 composer updates captured under Linux load. It varies the Space and Backspace echo offsets with a
 virtual clock and checks the same readings with and without synchronized-frame evidence (MSG-31, MSG-32).
+The actor replays the Oh My Pi soak prediction arriving after an empty frame. It checks that a
+reserved paste can still probe and that an attached person's draft takes priority (MSG-29, MSG-31).
 
 ### How to add a test
 
