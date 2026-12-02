@@ -84,6 +84,70 @@ async fn the_agents_watch_starts_after_the_idle_grace() {
     assert_eq!(activated.elapsed(), Duration::from_millis(500));
 }
 
+fn status_call() -> ForwardParams {
+    decode_arguments(json!({
+        "route": ["peer"],
+        "caller": { "kind": "terminal", "machine_id": "origin" },
+        "method": methods::CALL, "params": { "op": "daemon.status", "args": {} },
+    }))
+    .unwrap()
+}
+
+fn peer_machine() -> MachineIdentity {
+    MachineIdentity {
+        machine_id: "peer".into(),
+        name: "peer".into(),
+    }
+}
+
+/// NET-55: a foreground request in flight at the grace limit keeps the agents watch behind its
+/// reply.
+#[tokio::test(start_paused = true)]
+async fn the_agents_watch_waits_past_the_grace_for_a_reply_in_flight() {
+    let (peer, _output) = Peer::new(None);
+    peer.open();
+    let activated = Instant::now();
+    let pending = peer.request(status_call(), None, peer_machine()).unwrap();
+    let replied = {
+        let peer = peer.clone();
+        let id = pending.id;
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            peer.response(Response::ok(id, json!({}))).unwrap();
+        })
+    };
+    peer.wait_for_agent_watch().await;
+    assert_eq!(activated.elapsed(), Duration::from_millis(1200));
+    replied.await.unwrap();
+}
+
+/// NET-55: a foreground request abandoned past the grace limit releases the agents watch.
+#[tokio::test(start_paused = true)]
+async fn the_agents_watch_starts_when_the_request_in_flight_is_abandoned() {
+    let (peer, _output) = Peer::new(None);
+    peer.open();
+    let activated = Instant::now();
+    let pending = peer.request(status_call(), None, peer_machine()).unwrap();
+    let abandoned = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        drop(pending);
+    });
+    peer.wait_for_agent_watch().await;
+    assert_eq!(activated.elapsed(), Duration::from_millis(900));
+    abandoned.await.unwrap();
+}
+
+/// NET-55: a reply that never comes holds the agents watch back no longer than the cap.
+#[tokio::test(start_paused = true)]
+async fn the_agents_watch_starts_at_the_cap_without_a_reply() {
+    let (peer, _output) = Peer::new(None);
+    peer.open();
+    let activated = Instant::now();
+    let _pending = peer.request(status_call(), None, peer_machine()).unwrap();
+    peer.wait_for_agent_watch().await;
+    assert_eq!(activated.elapsed(), Duration::from_secs(3));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_session_hands_its_frames_to_the_handler_and_settles_its_watches() {
     let work = Arc::new(Semaphore::new(1));

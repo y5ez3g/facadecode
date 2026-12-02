@@ -438,6 +438,7 @@ impl Network {
         if agents {
             // NET-55: wait on the same admitted link that will carry this watch.
             peer.wait_for_agent_watch().await;
+            facade_base::perf_mark!("c6.agents.watch", identity.machine_id);
         }
         let mut pending = peer
             .request_with_observer(forward, deadline, identity, observer)

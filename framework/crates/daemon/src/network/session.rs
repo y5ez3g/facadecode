@@ -38,6 +38,8 @@ pub(super) type Deadline = Option<Instant>;
 pub(super) type WatchObserver = Box<dyn FnMut(Instant, &Value) + Send>;
 
 const AGENT_WATCH_GRACE: Duration = Duration::from_millis(500);
+/// How long a foreground request in flight can hold the agents watch back, from activation.
+const AGENT_WATCH_CAP: Duration = Duration::from_secs(3);
 
 pub(crate) struct ReceivedChange {
     pub(crate) value: Value,
@@ -299,8 +301,26 @@ pub(super) struct Peer {
     outbox: mpsc::UnboundedSender<Output>,
     stopped: watch::Sender<bool>,
     agent_watch_at: watch::Sender<Deadline>,
+    /// Foreground requests in flight on this session, either way: they hold the agents watch back.
+    foreground_in_flight: Arc<watch::Sender<usize>>,
     activity: Arc<Activity>,
     begin_work: Option<Arc<BeginSessionWork>>,
+}
+
+/// One foreground request in flight, counted until it is answered, released or abandoned.
+struct InFlight(Arc<watch::Sender<usize>>);
+
+impl InFlight {
+    fn new(count: &Arc<watch::Sender<usize>>) -> Self {
+        count.send_modify(|count| *count += 1);
+        Self(count.clone())
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count -= 1);
+    }
 }
 
 struct State {
@@ -322,6 +342,7 @@ enum Outgoing {
         reply: oneshot::Sender<Answer>,
         activity: Option<SessionActivity>,
         observer: Option<WatchObserver>,
+        _in_flight: Option<InFlight>,
     },
     Watching {
         machine: MachineIdentity,
@@ -366,6 +387,7 @@ impl Peer {
             outbox,
             stopped: watch::channel(false).0,
             agent_watch_at: watch::channel(None).0,
+            foreground_in_flight: Arc::new(watch::channel(0).0),
             activity: Arc::default(),
             begin_work,
         });
@@ -401,15 +423,25 @@ impl Peer {
         self.activity.start();
     }
 
-    /// NET-55: waits for the first foreground reply or the grace limit before syncing agents.
+    /// NET-55: waits for the first foreground reply or the grace limit before syncing agents. A
+    /// foreground request still in flight at the limit keeps waiting for its reply, up to the cap:
+    /// the snapshot then goes behind that reply, not ahead of it.
     pub(super) async fn wait_for_agent_watch(&self) {
         let mut start_at = self.agent_watch_at.subscribe();
         let deadline = *start_at.borrow_and_update();
         let Some(deadline) = deadline else { return };
+        let cap = deadline - AGENT_WATCH_GRACE + AGENT_WATCH_CAP;
+        let mut in_flight = self.foreground_in_flight.subscribe();
         let mut stopped = self.stopped.subscribe();
         tokio::select! {
             _ = start_at.wait_for(Option::is_none) => {}
-            () = tokio::time::sleep_until(deadline) => {}
+            () = async {
+                tokio::time::sleep_until(deadline).await;
+                tokio::select! {
+                    _ = in_flight.wait_for(|count| *count == 0) => {}
+                    () = tokio::time::sleep_until(cap) => {}
+                }
+            } => {}
             _ = stopped.wait_for(|stopped| *stopped) => {}
         }
     }
@@ -516,6 +548,9 @@ impl Peer {
         let id = state.next;
         state.next += 1;
         let (reply, receiver) = oneshot::channel();
+        let in_flight = activity
+            .is_some()
+            .then(|| InFlight::new(&self.foreground_in_flight));
         let wants_watch = matches!(&forward.request, ForwardRequest::Watch(_));
         let route = if wants_watch {
             forward.route.clone()
@@ -539,6 +574,7 @@ impl Peer {
                 reply,
                 activity,
                 observer,
+                _in_flight: in_flight,
             },
         );
         Ok(Pending {
@@ -1149,6 +1185,9 @@ impl Incoming {
                 return;
             }
         };
+        let _in_flight = activity
+            .is_some()
+            .then(|| InFlight::new(&self.peer.foreground_in_flight));
         let source = WatchSource {
             caller: forward.caller.clone(),
             route: forward.route.clone(),
