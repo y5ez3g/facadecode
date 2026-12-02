@@ -204,6 +204,11 @@ authorization, fan-out and alternate paths. For an authorized interruption, veri
 control, reconnection and a single outcome for outstanding messages. Preserve the exact failing topology and
 direction for a known regression.
 
+For a changed saved SSH address, first connect through the saved hop to a machine behind it. Move the hop's test
+home to a new SSH address and make the old address stop answering. Compare the address and waiting stage in a
+direct call, a call through the saved hop and the local machine list. Add the same test home at its new address,
+then confirm that the machine IDs and saved routes still work after a local service restart (NET-15, NET-33).
+
 ### R5 Performance and stability
 
 Use the same representative CLI, action and input for local and remote measurements. Measure direct LAN, direct

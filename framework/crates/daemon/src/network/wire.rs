@@ -19,7 +19,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWr
 
 use super::{MachineGreeting, SessionWork};
 
-const INTRODUCTION_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const INTRODUCTION_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) const CLOSE_GRACE: Duration = Duration::from_millis(250);
 const HELLO_ID: u64 = 0;
 const INITIAL_TABLE_ID: u64 = 1;

@@ -6523,13 +6523,21 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
         disconnected["last_seen"].as_str().unwrap() >= last_seen,
         "{disconnected}"
     );
+    // NET-15. The unavailable query and offline roster report the same saved SSH failure.
+    let diagnostic = disconnected["ssh_error"].as_str().unwrap();
     assert!(
-        disconnected["ssh_error"]
-            .as_str()
-            .unwrap()
-            .contains("ssh: connect to host third: Connection refused"),
+        diagnostic.starts_with(
+            "SSH to saved destination \"third\" failed while waiting for the remote login to respond."
+        ) && diagnostic.contains("ssh: connect to host third: Connection refused")
+            && diagnostic.contains("run 'facade machine add' again with the new destination"),
         "{disconnected}"
     );
+    let failed = first.run_facade(&["list", "--machine", &third_id]);
+    assert_eq!(failed.status.code(), Some(1), "{}", stderr(&failed));
+    assert!(stderr(&failed).contains(diagnostic), "{}", stderr(&failed));
+    let roster = first.run_facade(&["machine", "list"]);
+    assert!(roster.status.success(), "{}", stderr(&roster));
+    assert!(stderr(&roster).contains(diagnostic), "{}", stderr(&roster));
 
     std::fs::write(third.folder().join("ssh-needs-login"), []).unwrap();
     first.run_facade_ok(&["list"]);
@@ -6892,10 +6900,15 @@ fn a_failed_first_hop_names_the_machine_and_the_machine_in_between() {
     } = relayed_hop_failing("hop", "ssh-offline");
     let output = origin.run_facade(&["list", "--machine", "provider"]);
     assert!(!output.status.success());
+    // NET-15. The saved hop's diagnostic still carries OpenSSH's original cause.
+    let expected = "Could not reach provider through middle: SSH to saved destination \"middle\" \
+                    failed while waiting for the remote login to respond. \
+                    ssh: connect to host middle: Connection refused. \
+                    If the SSH address changed, run 'facade machine add' again with the new \
+                    destination and the same remote Facade home.";
     assert_eq!(
         stderr(&output).trim_end(),
-        "error: Could not reach provider through middle: ssh: connect to host middle: Connection refused\n\
-         Run 'facade machine list' to check machine status.",
+        format!("error: {expected}\nRun 'facade machine list' to check machine status."),
         "{}",
         origin.daemon_log()
     );
@@ -6903,8 +6916,7 @@ fn a_failed_first_hop_names_the_machine_and_the_machine_in_between() {
     let listed = origin.run_facade(&["list"]);
     let said = format!("{}{}", stdout(&listed), stderr(&listed));
     assert!(
-        said.contains("Could not reach provider through middle: ssh: connect to host middle")
-            && !said.contains(&provider_id),
+        said.contains(expected) && !said.contains(&provider_id),
         "{said}"
     );
 }
