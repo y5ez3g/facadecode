@@ -48,6 +48,44 @@ fn wait_for_title(term: &TestTerminal, from: usize, title: &str) {
 }
 
 #[test]
+fn attach_echo_probe_keeps_the_frame_that_arrives_after_its_deadline() {
+    let home = TestHome::new("attach-echo");
+    let gate = home.folder().join("read-gate");
+    let agent = home.start_fake_with("probe", &[("FAKECLI_READ_GATE", gate.to_str().unwrap())]);
+    let mut probe = perf::EchoProbe::spawn(
+        home.command(&test_binaries().facade)
+            .args(["attach", &agent.id]),
+        "fake",
+        120,
+        40,
+    )
+    .unwrap();
+    let late = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::fs::write(&gate, b"").unwrap();
+        });
+        probe.key(b'k', std::time::Duration::ZERO)
+    })
+    .sample(perf::Sample::new("test", "echo", 1, 0));
+    let on_time = probe
+        .key(b'l', LOADED_TIMEOUT)
+        .sample(perf::Sample::new("test", "echo", 1, 1));
+    let frames = probe.finish();
+    assert_eq!(
+        late.error.as_deref(),
+        Some("echo arrived after the deadline")
+    );
+    assert!(on_time.ok, "{:?}", on_time.error);
+    for sample in [late, on_time] {
+        let shown = &sample.parts["echo"];
+        let frame = shown["frame"].as_u64().unwrap() as usize;
+        assert_eq!(shown["shown_ns"], frames[frame]);
+        assert!(frames[frame] > sample.at_ns);
+    }
+}
+
+#[test]
 fn foreground_attach_returns_the_selected_process_exit_status() {
     let home = TestHome::new("attachexit");
     let other = home.start_fake("other");

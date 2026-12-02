@@ -13,7 +13,7 @@
 //! - At the end of the soak, each token is counted in the user records of the sessions the CLIs
 //!   saved: once confirms its delivery; missing or more than once is listed.
 //!
-//! Cells: `ramp.real.soak.delivery`, `.turn`, `.echo` (every tenth key, and every key not echoed),
+//! Cells: `ramp.real.soak.delivery`, `.turn`, `.echo` and `.echo.frames`,
 //! `ramp.real.soak` and `ramp.real.idle-after` (the samples), `ramp.real.soak.operations`, and the
 //! slopes per hour of both phases and per 10,000 operations of the soak after the warm-up.
 //! `soak.md` sums it up.
@@ -394,50 +394,48 @@ pub(super) fn soak(
         let echo = scope.spawn(|| {
             let mut failed = 0usize;
             let mut times = Vec::new();
-            let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                TestTerminal::spawn(&mut ramp.facade(&["attach", &probe.id]), 120, 40)
-            }));
-            let Ok(mut term) = opened else {
-                fault(&found, "the probe's attach did not open".into());
-                return (1, times);
+            let cell = "ramp.real.soak.echo";
+            let cli = &ramp.clis[probe.cli].cli;
+            let mut term = match perf::EchoProbe::spawn(
+                &mut ramp.facade(&["attach", &probe.id]),
+                cli,
+                120,
+                40,
+            ) {
+                Ok(term) => term,
+                Err(error) => {
+                    fault(&found, error.to_string());
+                    add(
+                        &recorder,
+                        Sample::new(suite, cell, 1, 0).failed(error.to_string()),
+                    );
+                    return (1, times);
+                }
             };
-            std::thread::sleep(Duration::from_millis(1500));
             let mut n = 0u32;
             while echoing.load(Ordering::Relaxed) {
                 let key = b'a' + (n % 20) as u8;
-                let from = term.output_len();
-                let at = Instant::now();
-                term.send(&[key]);
-                let seen = term.wait_for_bytes(from, &[key], secs(10));
+                let attempt = term.key(key, secs(10));
                 ops.keys.fetch_add(1, Ordering::Relaxed);
-                let sample = Sample::new(suite, "ramp.real.soak.echo", 1, n);
-                if seen {
-                    let ms = ms_since(at);
-                    times.push(ms);
-                    if n.is_multiple_of(10) {
-                        add(&recorder, sample.total(ms));
-                    }
+                let sample = attempt.sample(Sample::new(suite, cell, 1, n));
+                if sample.ok {
+                    times.push(sample.t_ms);
                 } else {
                     failed += 1;
-                    add(&recorder, sample.failed("no echo within 10 s"));
                     if failed <= 5 {
                         fault(
                             &found,
-                            format!("key {n} to the probe not echoed within 10 s"),
+                            format!("key {n}: {}", sample.error.as_deref().unwrap_or("no echo")),
                         );
                     }
                 }
+                add(&recorder, sample);
                 n += 1;
-                if n.is_multiple_of(20) {
-                    // Never submitted: the draft goes again.
-                    term.send(&[0x7f; 20]);
-                    std::thread::sleep(Duration::from_millis(200));
-                }
                 std::thread::sleep(Duration::from_millis(30));
             }
-            term.send(&vec![0x7f; (n % 20) as usize]);
-            term.send(b"\x1d");
-            let _ = term.wait_exit(Duration::from_millis(500));
+            if let Some(sample) = frames_sample(suite, cell, term.finish()) {
+                add(&recorder, sample);
+            }
             (failed, times)
         });
         std::thread::scope(|senders| {

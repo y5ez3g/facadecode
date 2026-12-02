@@ -1213,7 +1213,8 @@ fn busy_phase(
 ) {
     let suite = ramp.options.suite.as_str();
     let done = AtomicBool::new(false);
-    let echoes: Mutex<Vec<Option<f64>>> = Mutex::default();
+    let echoes: Mutex<Vec<Sample>> = Mutex::default();
+    let echo_cell = format!("ramp.real.L{level}.echo");
     let began = Instant::now();
     // Sessions saved from a little before the sends on.
     let since = std::time::SystemTime::now() - Duration::from_secs(5);
@@ -1221,38 +1222,34 @@ fn busy_phase(
         .map(|k| format!("perf-busy-{level}-{k}"))
         .collect();
     let mut numbers = Vec::new();
-    let results = std::thread::scope(|scope| {
-        scope.spawn(|| {
-            // A terminal that cannot open is a failed echo, recorded, not the end of the run.
-            let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                TestTerminal::spawn(&mut ramp.facade(&["attach", &probe.id]), 120, 40)
-            }));
-            let Ok(mut term) = opened else {
-                echoes.lock().unwrap().push(None);
-                return;
+    let (results, frames) = std::thread::scope(|scope| {
+        let observer = scope.spawn(|| {
+            let cli = &ramp.clis[probe.cli].cli;
+            let mut term = match perf::EchoProbe::spawn(
+                &mut ramp.facade(&["attach", &probe.id]),
+                cli,
+                120,
+                40,
+            ) {
+                Ok(term) => term,
+                Err(error) => {
+                    echoes
+                        .lock()
+                        .unwrap()
+                        .push(Sample::new(suite, &echo_cell, 1, 0).failed(error.to_string()));
+                    return Vec::new();
+                }
             };
-            std::thread::sleep(Duration::from_millis(1500));
             let mut n = 0u32;
             while !done.load(Ordering::Relaxed) {
                 let key = b'a' + (n % 20) as u8;
-                let from = term.output_len();
-                let at = Instant::now();
-                term.send(&[key]);
-                // A late echo is a latency; only one that never comes within 10 s is missed.
-                let seen = term.wait_for_bytes(from, &[key], secs(10));
-                echoes.lock().unwrap().push(seen.then(|| ms_since(at)));
+                let attempt = term.key(key, secs(10));
+                let sample = attempt.sample(Sample::new(suite, &echo_cell, 1, n));
+                echoes.lock().unwrap().push(sample);
                 n += 1;
-                if n.is_multiple_of(20) {
-                    // Never submitted: the draft goes again.
-                    term.send(&[0x7f; 20]);
-                    std::thread::sleep(Duration::from_millis(200));
-                }
                 std::thread::sleep(Duration::from_millis(30));
             }
-            let left = n % 20;
-            term.send(&vec![0x7f; left as usize]);
-            term.send(b"\x1d");
-            let _ = term.wait_exit(Duration::from_millis(500));
+            term.finish()
         });
         let results = send_all(
             ramp,
@@ -1264,7 +1261,12 @@ fn busy_phase(
         // At least 40 keys, however quickly the agents were done.
         wait_until(secs(20), || echoes.lock().unwrap().len() >= 40);
         done.store(true, Ordering::Relaxed);
-        results
+        (
+            results,
+            observer
+                .join()
+                .expect("the attach probe collects its frames"),
+        )
     });
     for (k, (name, ms, problem)) in results.into_iter().enumerate() {
         let mut sample = Sample::new(suite, &format!("ramp.real.L{level}.delivery"), 1, k as u32);
@@ -1322,19 +1324,23 @@ fn busy_phase(
         }
     }
 
-    for (i, t) in echoes.into_inner().unwrap().into_iter().enumerate() {
-        let sample = Sample::new(suite, &format!("ramp.real.L{level}.echo"), 1, i as u32);
-        match t {
-            Some(ms) => {
-                row.echo.push(ms);
-                record(recorder, sample.total(ms));
-            }
-            None => {
-                row.echo_failed += 1;
-                record(recorder, sample.failed("no echo"));
-            }
+    for sample in echoes.into_inner().unwrap() {
+        if sample.ok {
+            row.echo.push(sample.t_ms);
+        } else {
+            row.echo_failed += 1;
         }
+        record(recorder, sample);
     }
+    if let Some(sample) = frames_sample(suite, &echo_cell, frames) {
+        record(recorder, sample);
+    }
+}
+
+fn frames_sample(suite: &str, echo_cell: &str, frames: Vec<u64>) -> Option<Sample> {
+    let mut sample = Sample::new(suite, &format!("{echo_cell}.frames"), 1, 0);
+    sample.at_ns = *frames.first()?;
+    Some(sample.part("frames_ns", json!(frames)))
 }
 
 /// Each agent's token counted in the sessions its CLI saved during the level: once confirms
