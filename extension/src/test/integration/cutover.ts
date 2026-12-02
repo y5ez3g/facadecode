@@ -94,7 +94,7 @@ function pair(dir: string, label: string): { files: string[]; version: string } 
 function legacyOwners(facade: string): number[] {
 	const needle = path.join(facade, 'extension', 'ptyd');
 	const found = process.platform === 'win32'
-		? spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${needle.replace(/'/g, "''")}') } | ForEach-Object { $_.ProcessId }`], { encoding: 'utf8' })
+		? spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains('${needle.replace(/'/g, "''")}') } | ForEach-Object { $_.ProcessId }`], { encoding: 'utf8' })
 		: spawnSync('pgrep', ['-f', needle], { encoding: 'utf8' });
 	return found.stdout.split(/\r?\n/).filter(Boolean).map(Number).filter(pid => Number.isSafeInteger(pid) && pid !== process.pid);
 }
