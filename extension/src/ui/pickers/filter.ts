@@ -35,8 +35,8 @@ function counted(words: string, count: number, badges: boolean): Pick<Item, 'des
 function itemsOf(model: Model, deps: FilterDeps, badges: boolean): Item[] {
 	const host = deps.hostMachineId();
 	const first: Item[] = [
-		{ label: vscode.l10n.t("All"), ...counted(vscode.l10n.t("All machines"), model.count({ kind: 'all' }), badges), does: 'all' },
-		{ label: vscode.l10n.t("Auto"), ...counted(vscode.l10n.t("This workspace"), model.count({ kind: 'workspace' }), badges), does: 'workspace' }
+		{ label: vscode.l10n.t("All"), ...counted(vscode.l10n.t("Agents on every machine"), model.count({ kind: 'all' }), badges), does: 'all' },
+		{ label: vscode.l10n.t("Auto"), ...counted(vscode.l10n.t("Agents in this workspace, started from it or pinned in it"), model.count({ kind: 'workspace' }), badges), does: 'workspace' }
 	];
 	const rows = byMachine<FilterRow>(model.filterRows(), host, deps.machineName);
 	const locations = rows.map((row): Item => {
@@ -82,7 +82,7 @@ export async function pickFilter(model: Model, deps: FilterDeps): Promise<void> 
 	const picker = vscode.window.createQuickPick<Item>();
 	const badges = nativeLook(picker);
 	picker.title = vscode.l10n.t("Filter Agents");
-	picker.placeholder = vscode.l10n.t("Select locations to show");
+	picker.placeholder = vscode.l10n.t("Select locations to show, type to filter");
 	picker.canSelectMany = true;
 	picker.matchOnDescription = true;
 	let items: Item[] = [];

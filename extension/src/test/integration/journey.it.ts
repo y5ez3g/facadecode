@@ -616,7 +616,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			const filtered = await until('the filtered empty panel', async () => { const now = await state(); return now.empty === 'noMatch' ? now : undefined; });
 			assert.deepStrictEqual([filtered.cards.length, filtered.hidden], [0, 1]);
 			const saidFiltered = await until('the page to say so', async () => { const text = await page(); return text.length ? text.join('\n') : undefined; });
-			assert.ok(saidFiltered.includes('No agents match this filter') && saidFiltered.includes('1 other agent is running'), saidFiltered);
+			assert.ok(saidFiltered.includes('No agents match the current filter, though 1 other agent is running.'), saidFiltered);
 			// Show All Agents, the primary button, sets All
 			assert.strictEqual(await vscode.commands.executeCommand('facade.probe', { op: 'click', selector: '#empty button', index: 0 }), true);
 			const all = await until('All', async () => { const now = await state(); return now.cards.some(each => each.reference === outside) ? now : undefined; });
@@ -628,7 +628,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			started.shift();
 			const none = await until('the empty panel', async () => { const now = await state(); return now.empty === 'noAgents' ? now : undefined; });
 			assert.strictEqual(none.hidden, 0);
-			const saidNone = await until('the page to say so', async () => { const text = await page(); return text.join('\n').includes('No running agents') ? text : undefined; });
+			const saidNone = await until('the page to say so', async () => { const text = await page(); return text.join('\n').includes('No agents are running.') ? text : undefined; });
 			assert.ok(saidNone.length);
 		} finally {
 			await vscode.commands.executeCommand('workbench.action.closeQuickOpen');

@@ -249,7 +249,7 @@ export async function activationFailure(open: OpenWindow, folder: string, env: N
 		if (process.platform === 'win32') {
 			assert.deepStrictEqual(notice, { message: 'Windows Security blocked Facade Framework. Learn how to allow it in your security settings.', buttons: ['Learn More'] });
 		} else {
-			assert.match(notice.message, /^Could not start Facade Code: .+[^.]\.$/u);
+			assert.match(notice.message, /^Could not start Facade Framework: .+[^.]\.$/u);
 			assert.ok(!notice.message.includes('Could not run'), `the failed step stays in the log: ${notice.message}`);
 			assert.ok(notice.buttons.includes('Show Log'), JSON.stringify(notice));
 		}

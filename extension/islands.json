@@ -306,7 +306,7 @@
 			"New Agent flow": ["BACK", "Flow", "LoadedRows", "pickLoaded"]
 		},
 		"ui/presentation.ts": {
-			"Agent operations": ["agentTarget"],
+			"Agent operations": ["agentTarget", "cliDisplayName"],
 			"Agent pickers": ["agentTarget", "ago", "cliDisplayName", "cliIcon", "editSettingsFileLabel", "plainText"],
 			"Card model and filtering": ["agentCountText"],
 			"Editor tabs": ["cliTerminalIcon"],

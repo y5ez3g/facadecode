@@ -324,32 +324,32 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				assert.strictEqual(ui.current!.items.length, 0);
 				ui.current!.accept();
 				await settle();
-				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Agent', 'Select a CLI']);
+				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Agent', 'Select a CLI, type to filter']);
 				assert.deepStrictEqual(ui.current!.labels(), ['Codex', 'Options', 'Location', 'Name']);
 				assert.deepStrictEqual([ui.current!.item('Location').description, ui.current!.item('Name').description], ['shop · / · mbp', 'Auto-assign']);
 				assert.deepStrictEqual(calls, [['clis', { folder: SHOP.path, scope: undefined }]]);
 				ui.current!.accept('Name');
 				await settle();
-				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Agent · Name', 'Enter a name, or leave blank to auto-assign']);
+				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder, ui.current!.prompt], ['New Agent · Name', 'Agent name', 'Leave blank to auto-assign a name']);
 				ui.current!.type('  Chosen Name  ');
 				ui.current!.accept();
 				await settle();
 				ui.current!.accept('Location');
 				await settle();
-				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Agent · Location', 'Select a location']);
+				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Agent · Location', 'Select a location, type to filter']);
 				assert.deepStrictEqual(ui.current!.labels(), ['mbp · Local', 'shop', 'login-fix', 'docs', 'Options', 'New Location...']);
 				assert.strictEqual(ui.current!.activeItems[0]?.label, 'shop');
 				ui.current!.accept('New Location...');
 				await settle();
-				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Location · Machine', 'Select a machine']);
+				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Location · Machine', 'Select a machine, type to filter']);
 				assert.deepStrictEqual(ui.current!.items.map(item => [item.label, item.description]), [['mbp · Local', undefined], ['gpu', '1234abcd · Sleeping']]);
 				ui.current!.accept('gpu');
 				await settle();
-				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Location · Path · gpu', 'Enter a path']);
+				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder, ui.current!.prompt], ['New Location · Path · gpu', 'Absolute folder path', 'Enter an absolute path on gpu']);
 				ui.current!.type('/another/work path');
 				ui.current!.accept();
 				await settle();
-				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Location · Worktree', 'Enter a branch for a new worktree, or leave blank to use work path']);
+				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder, ui.current!.prompt], ['New Location · Worktree', 'Branch name', 'Enter a branch for a new worktree, or leave blank to use work path']);
 				ui.current!.type('feat/ui');
 				ui.current!.accept();
 				await settle();
@@ -887,21 +887,21 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			});
 			const done = resumeAgent();
 			const picker = ui.current!;
-			assert.deepStrictEqual([picker.title, picker.placeholder, picker.busy, picker.labels()], ['Resume Agent', 'Select an agent to resume', true, []]);
+			assert.deepStrictEqual([picker.title, picker.placeholder, picker.busy, picker.labels()], ['Resume Agent', 'Select an agent or session to resume, type to filter', true, []]);
 			await settle();
 			assert.deepStrictEqual(queries, [
 				{ scope: { kind: 'machine', machine: host } }, { scope: { kind: 'machine', machine: remote } }
 			]);
 			local.resolve(batch(older, newer));
 			await settle();
-			const endedLabels = ['mbp · Local', 'Ada · a2@mbp', 'Ada · a1@mbp'];
+			const endedLabels = ['mbp · Local', 'Ada · a2', 'Ada · a1'];
 			assert.deepStrictEqual(picker.labels(), endedLabels);
 			assert.deepStrictEqual(queries.slice(2), [
 				...[SHOP.path, DOCS.path].map(folder => ({ folder, scope: { kind: 'local' }, folder_scope: 'cwd' }))
 			]);
 			sessions.resolve(batch(history, fallback, saved('shared', 'Duplicate ended session')));
 			await settle();
-			const title = nativeName.slice(0, 48) + '…';
+			const title = nativeName.slice(0, 36) + '…';
 			const savedLabels = ['Saved CLI Sessions', title, fallback.title!];
 			assert.deepStrictEqual(picker.labels(), [...endedLabels, ...savedLabels]);
 			picker.type('saved claude');
@@ -983,7 +983,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			const done = resumeAgent();
 			const picker = ui.current!;
 			await settle();
-			assert.deepStrictEqual([picker.busy, picker.placeholder, picker.labels()], [true, 'Select an agent to resume', []]);
+			assert.deepStrictEqual([picker.busy, picker.placeholder, picker.labels()], [true, 'Select an agent or session to resume, type to filter', []]);
 			remoteBatch.reject(new Error('remote failure'));
 			await settle();
 			assert.deepStrictEqual([picker.busy, picker.placeholder, picker.labels()], [false, 'No agents or saved sessions available to resume', []]);
@@ -1037,7 +1037,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				ui.native = native;
 				const { input, done } = open({ kind: 'workspace' }, false, { workspace: 0, all: 0 }, []);
 				assert.deepStrictEqual(input.items.map(item => [item.description, badgeOf(item)]), [
-					['All machines', undefined], ['This workspace', undefined]
+					['Agents on every machine', undefined], ['Agents in this workspace, started from it or pinned in it', undefined]
 				]);
 				input.hide();
 				await done;
@@ -1063,7 +1063,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				numbers.workspace = 4;
 				input.type('this machine');
 				assert.deepStrictEqual(input.items.filter(item => item.alwaysShow).map(item => item.label), ['shop']);
-				assert.strictEqual(input.item('Auto').description, 'This workspace · 3 agents');
+				assert.strictEqual(input.item('Auto').description, 'Agents in this workspace, started from it or pinned in it · 3 agents');
 			} finally {
 				NAMES.here = original;
 				input.hide();
@@ -1077,8 +1077,8 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				input.items.map(item => [item.label, item.kind === -1 ? 'separator' : item.description]), checked(input)];
 			input.hide();
 			await done;
-			assert.deepStrictEqual(shown, ['Filter Agents', 'Select locations to show', true, true, [
-				['All', 'All machines · 7 agents'], ['Auto', 'This workspace · 3 agents'],
+			assert.deepStrictEqual(shown, ['Filter Agents', 'Select locations to show, type to filter', true, true, [
+				['All', 'Agents on every machine · 7 agents'], ['Auto', 'Agents in this workspace, started from it or pinned in it · 3 agents'],
 				['m910q · Local', 'separator'], ['shop', '/ · 2 agents'],
 				['devbox', 'separator'], ['api', '/work · 1 agent']
 			], ['api']]);
@@ -1086,7 +1086,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			const singular = one.input.items.slice(0, 2).map(item => item.description);
 			one.input.hide();
 			await one.done;
-			assert.deepStrictEqual(singular, ['All machines · 1 agent', 'This workspace · 1 agent']);
+			assert.deepStrictEqual(singular, ['Agents on every machine · 1 agent', 'Agents in this workspace, started from it or pinned in it · 1 agent']);
 			assert.ok(one.input.items.every(item => !item.buttons?.length), 'no badges without the editor\'s update');
 			// An update that throws is as none
 			ui.native = 'throws';
@@ -1094,7 +1094,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			const fallback = broken.input.items.map(item => [item.description, item.buttons?.length ?? 0]);
 			broken.input.hide();
 			await broken.done;
-			assert.deepStrictEqual(fallback, [['All machines · 7 agents', 0], ['This workspace · 3 agents', 0], [undefined, 0], ['/ · 2 agents', 0], [undefined, 0], ['/work · 1 agent', 0]]);
+			assert.deepStrictEqual(fallback, [['Agents on every machine · 7 agents', 0], ['Agents in this workspace, started from it or pinned in it · 3 agents', 0], [undefined, 0], ['/ · 2 agents', 0], [undefined, 0], ['/work · 1 agent', 0]]);
 		});
 
 		test('PANEL-2.3, ARCHITECTURE-1.2: with the editor\'s update, Filter Agents has no select-all box and each number is a round badge ending its row, every row button always visible', async () => {
@@ -1113,7 +1113,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				{ items: [{ handle: 0, buttons: [{ handle: 0, alwaysVisible: true }] }, { type: 'separator' }], visible: true }
 			]);
 			assert.deepStrictEqual(rows, [
-				['All', 'All machines', '7 agents'], ['Auto', 'This workspace', '3 agents'],
+				['All', 'Agents on every machine', '7 agents'], ['Auto', 'Agents in this workspace, started from it or pinned in it', '3 agents'],
 				['m910q · Local', 'separator', undefined], ['shop', '/', '2 agents'],
 				['devbox', 'separator', undefined], ['api', '/work', '1 agent']
 			]);
@@ -1286,11 +1286,11 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 		}).goToAgent();
 		await waitFor(() => !!ui.current && !ui.current.busy && ui.current.items.length > 0);
 		const picker = ui.current!;
-		assert.deepStrictEqual([picker.title, picker.placeholder], ['Go to Agent', 'Select a running agent']);
+		assert.deepStrictEqual([picker.title, picker.placeholder], ['Go to Agent', 'Select a running agent to open, type to filter']);
 		assert.deepStrictEqual(picker.items.map(item => [item.kind === -1 ? 'separator' : 'row', item.label, item.description]), [
 			['separator', 'm910q · Local', undefined],
-			['row', 'Sensor · a2@m910q', '1 min ago · login-fix · shop'],
-			['row', 'Sensor · a1@m910q', '10 mins ago · login-fix · shop'],
+			['row', 'Sensor · a2', '1 min ago · login-fix · shop'],
+			['row', 'Sensor · a1', '10 mins ago · login-fix · shop'],
 			['separator', 'gpu', undefined],
 			['row', 'Fix flaky test', '2 mins ago · login-fix · shop · Fix flaky test']
 		], 'no row says the machine its group names, or a state');
@@ -1299,12 +1299,28 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 		assert.deepStrictEqual([opened, selected], [[`${GPU}/a3`], [`${GPU}/a3`]]);
 	});
 
-	test('LIFECYCLE-2.3: with no agent running, Go to Agent says so in its placeholder', async () => {
+	test('LIFECYCLE-2.3: with no agent running, Go to Agent says so in its placeholder; an unnamed local machine separates as This machine', async () => {
 		const going = agentPickers({ agents: { list: () => [], get: () => undefined } as never }).goToAgent();
 		await waitFor(() => !!ui.current && !ui.current.busy && ui.current.placeholder === 'No running agents');
 		assert.deepStrictEqual(ui.current!.items, []);
 		ui.current!.hide();
 		await going;
+
+		const unnamed = agentPickers({
+			machines: () => [{ machine_id: HOST, name: '', state: 'online', connections: [] } as never],
+			agents: {
+				list: () => [{
+					id: `${HOST}/a4`, alias: 'a4', address: 'a4@here', name: 'Ada', cli: 'claude', displayName: 'Claude Code',
+					command: 'claude', location: `${HOST}:/shop`, cwd: '/shop', environment: 'local',
+					startedAt: Date.now(), framework: { reference: { machine_id: HOST, agent_id: 'a4' }, state: 'idle', local: true }
+				}],
+				get: () => undefined
+			} as never
+		}).goToAgent();
+		await waitFor(() => !!ui.current && !ui.current.busy && ui.current.items.length > 0);
+		assert.strictEqual(ui.current!.labels()[0], 'This machine');
+		ui.current!.hide();
+		await unnamed;
 	});
 
 	test('LIFECYCLE-2.3, UX-1.3: where the running agents cannot be read, Go to Agent closes and says why', async () => {
@@ -1327,11 +1343,11 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 		};
 		const rename = async (typed: string) => {
 			ui.current!.accept('gpu');
-			await waitFor(() => ui.current?.title === 'Manage Machines · gpu');
+			await waitFor(() => ui.current?.title === 'Manage Machines · gpu (Online)');
 			ui.current!.accept('Rename...');
 			await waitFor(() => ui.current?.title === 'Manage Machines · Rename');
 			const step = ui.current!;
-			assert.deepStrictEqual([step.value, step.prompt], ['gpu', 'Agent references use the machine name, such as a3@gpu.']);
+			assert.deepStrictEqual([step.value, step.placeholder, step.prompt], ['gpu', 'Machine name', 'Agent references use the machine name, such as a3@gpu.']);
 			step.type(typed);
 			step.accept();
 			await waitFor(() => renames.length > 0 && ui.current?.title === 'Manage Machines');
@@ -1339,12 +1355,12 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 		const managing = agentPickers({ machines: () => MACHINES, renameMachine, notifyError: text => { errors.push(text); } }).manageMachines();
 		await waitFor(() => ui.current?.title === 'Manage Machines');
 		const machines = ui.current!;
-		assert.strictEqual(machines.placeholder, 'Select a machine');
+		assert.strictEqual(machines.placeholder, 'Select a machine, type to filter');
 		assert.deepStrictEqual(machines.items.map(item => [item.label, item.description]),
 			[['m910q · Local', undefined], ['gpu', 'Online'], ['Options', undefined], ['Add Machine...', undefined]]);
 		machines.accept('gpu');
-		await waitFor(() => ui.current?.title === 'Manage Machines · gpu');
-		assert.deepStrictEqual([ui.current!.placeholder, ui.current!.labels()], ['Online', ['Open SSH Terminal', 'Rename...', 'Remove...']]);
+		await waitFor(() => ui.current?.title === 'Manage Machines · gpu (Online)');
+		assert.deepStrictEqual([ui.current!.placeholder, ui.current!.labels()], ['Select an action', ['Open SSH Terminal', 'Rename...', 'Remove...']]);
 		ui.current!.back();
 		await waitFor(() => ui.current?.title === 'Manage Machines');
 
@@ -1370,7 +1386,7 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 		}).manageMachines();
 		await waitFor(() => ui.current?.title === 'Manage Machines');
 		ui.current!.accept('gpu');
-		await waitFor(() => ui.current?.title === 'Manage Machines · gpu');
+		await waitFor(() => ui.current?.title === 'Manage Machines · gpu (Online)');
 		ui.current!.accept('Remove...');
 		await waitFor(() => removed.length > 0);
 		assert.deepStrictEqual(ui.dialogs.map(dialog => dialog.args), [['Remove the connection to gpu?', {
@@ -1391,7 +1407,7 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 		await waitFor(() => ui.current?.title === 'Manage Machines');
 		ui.current!.accept('Add Machine...');
 		await waitFor(() => ui.current?.title === 'Manage Machines · Add');
-		assert.strictEqual(ui.current!.placeholder, "Enter SSH destination and options, as after 'ssh'");
+		assert.deepStrictEqual([ui.current!.placeholder, ui.current!.prompt], ['user@host -p 22', "Enter SSH destination and options, as after 'ssh'"]);
 		ui.current!.type('me@gpu.lab -p 2222');
 		ui.current!.accept();
 		await adding;
@@ -1400,10 +1416,18 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 		const local = agentPickers({ machines: () => MACHINES, facade }).manageMachines();
 		await waitFor(() => ui.current?.title === 'Manage Machines');
 		ui.current!.accept('m910q · Local');
-		await waitFor(() => ui.current?.title === 'Manage Machines · m910q');
-		assert.deepStrictEqual([ui.current!.placeholder, ui.current!.labels()], ['', ['Rename...']], 'this machine is always online: no state');
+		await waitFor(() => ui.current?.title === 'Manage Machines · m910q (Local)');
+		assert.deepStrictEqual([ui.current!.placeholder, ui.current!.labels()], ['Select an action', ['Rename...']]);
 		ui.current!.hide();
 		await local;
+
+		const unnamed = agentPickers({ machines: () => [machine(HOST, '', 'online')], facade }).manageMachines();
+		await waitFor(() => ui.current?.title === 'Manage Machines');
+		ui.current!.accept('This machine');
+		await waitFor(() => ui.current?.title === 'Manage Machines · This machine (Local)');
+		assert.deepStrictEqual([ui.current!.placeholder, ui.current!.labels()], ['Select an action', ['Rename...']]);
+		ui.current!.hide();
+		await unnamed;
 	});
 
 	test('PICK-48: a machine this one saved offers its SSH steps - found on this machine\'s own row, as Facade Framework lists it - and one reached through another offers Rename... alone', async () => {
@@ -1418,30 +1442,30 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 		];
 		const terminals: [string, readonly string[]][] = [];
 		const facade = { terminal: (name: string, args: readonly string[]) => { terminals.push([name, args]); } };
-		const step = async (name: string) => {
+		const step = async (name: string, state: string) => {
 			const managing = agentPickers({ machines: () => machines, facade }).manageMachines();
 			await waitFor(() => ui.current?.title === 'Manage Machines');
 			ui.current!.accept(name);
-			await waitFor(() => ui.current?.title === `Manage Machines · ${name}`);
+			await waitFor(() => ui.current?.title === `Manage Machines · ${name} (${state})`);
 			return { labels: ui.current!.labels(), managing };
 		};
 
 		// Saved here, online: its SSH terminal logs in with the saved arguments whole
-		const gpu = await step('gpu');
+		const gpu = await step('gpu', 'Online');
 		assert.deepStrictEqual(gpu.labels, ['Open SSH Terminal', 'Rename...', 'Remove...']);
 		ui.current!.accept('Open SSH Terminal');
 		await gpu.managing;
 		assert.deepStrictEqual(ui.terminals, [{ name: 'SSH · gpu', shellPath: 'ssh', shellArgs: ['-p', '2222', 'me@gpu.lab'] }]);
 
 		// Saved here, needing sign-in: Sign In... runs the command Facade Framework gives for it
-		const lab = await step('lab');
+		const lab = await step('lab', 'Sign-in required');
 		assert.deepStrictEqual(lab.labels, ['Sign In...', 'Open SSH Terminal', 'Rename...', 'Remove...']);
 		ui.current!.accept('Sign In...');
 		await lab.managing;
 		assert.deepStrictEqual(terminals, [['Sign In to lab', ['add', '--home', '/srv/facade', '-p', '2222', 'me@lab.lab']]]);
 
 		// Reached through gpu, which saved it: nothing of this machine's to sign in to, open or remove
-		const edge = await step('edge');
+		const edge = await step('edge', 'Online');
 		assert.deepStrictEqual(edge.labels, ['Rename...']);
 		ui.current!.hide();
 		await edge.managing;

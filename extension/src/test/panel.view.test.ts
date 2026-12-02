@@ -329,7 +329,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.deepStrictEqual([html.includes('FACADE_PROBE'), (view.webview.options as { localResourceRoots: { path: string }[] }).localResourceRoots.map(root => root.path)], [false, ['/extension/media', '/extension/dist/webview']]);
 		assert.deepStrictEqual([...html.matchAll(/(?:src|href)="webview:([^"]+)"/g)].map(match => match[1]), ['/extension/media/panel.css', '/extension/dist/webview/webview.js']);
 		const words = html.slice(html.indexOf('window.FACADE_STRINGS'), html.indexOf('</script>', html.indexOf('window.FACADE_STRINGS')));
-		assert.ok(words.includes('No running agents') && !words.includes('<'), 'the embedded words, with no raw <');
+		assert.ok(words.includes('No agents are running.') && !words.includes('<'), 'the embedded words, with no raw <');
 		assert.match(words, /"resumeAgent":"Resume Agent","showAllAgents":"Show All Agents"/);
 	});
 

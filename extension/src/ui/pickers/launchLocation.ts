@@ -110,7 +110,7 @@ export async function chooseLocation(deps: LaunchLocationDeps, flow: Flow, curre
 			return remote;
 		};
 		const picked = await pickLoaded<LocationRow>(flow, { notifyError }, {
-			title: vscode.l10n.t("New Agent · Location"), placeholder: vscode.l10n.t("Select a location"),
+			title: vscode.l10n.t("New Agent · Location"), placeholder: vscode.l10n.t("Select a location, type to filter"),
 			back: true, accepts: row => row.location !== undefined || row.does !== undefined,
 			initial: picker => {
 				badges = nativeLook(picker);
@@ -173,7 +173,7 @@ function pickMachine(deps: LaunchLocationDeps, flow: Flow, remotes: readonly Mac
 		}))
 	];
 	return flow.pick({
-		title: vscode.l10n.t("New Location · Machine"), placeholder: vscode.l10n.t("Select a machine"), items,
+		title: vscode.l10n.t("New Location · Machine"), placeholder: vscode.l10n.t("Select a machine, type to filter"), items,
 		active: items.find(item => item.machine === at), back: true, matchOnDescription: true
 	}).then(picked => picked && picked !== BACK ? picked.item.machine : picked);
 }
@@ -187,7 +187,8 @@ async function folderOn(deps: LaunchLocationDeps, flow: Flow, machine: string, c
 		const key = JSON.stringify([machine, read.location.path]);
 		const branch = await flow.text({
 			title: vscode.l10n.t("New Location · Worktree"), value: drafts.branches.get(key) ?? '', back: true,
-			placeholder: vscode.l10n.t("Enter a branch for a new worktree, or leave blank to use {0}", read.repository),
+			placeholder: vscode.l10n.t("Branch name"),
+			prompt: vscode.l10n.t("Enter a branch for a new worktree, or leave blank to use {0}", read.repository),
 			validate: value => { drafts.branches.set(key, value); return undefined; }
 		});
 		if (branch === undefined) { return undefined; }
@@ -219,7 +220,10 @@ async function remoteFolder(deps: LaunchLocationDeps, flow: Flow, machine: strin
 	const reads = new Map<string, FolderRead>();
 	const typed = await flow.text({
 		title: vscode.l10n.t("{0} · {1}", vscode.l10n.t("New Location · Path"), plainText(machineNameOf(deps, machine))),
-		value: drafts.paths.get(machine) ?? '', placeholder: vscode.l10n.t("Enter a path"), back: true, pristine: true,
+		value: drafts.paths.get(machine) ?? '',
+		placeholder: vscode.l10n.t("Absolute folder path"),
+		prompt: vscode.l10n.t("Enter an absolute path on {0}", plainText(machineNameOf(deps, machine))),
+		back: true, pristine: true,
 		validate: value => {
 			drafts.paths.set(machine, value);
 			if (!value.trim()) { return vscode.l10n.t("Enter a path"); }

@@ -66,8 +66,10 @@ export function agentActions(deps: AgentActionDeps): AgentActions {
 			const typed = await flow.text({
 				title: vscode.l10n.t("Rename Agent"),
 				value: facts.name,
-				placeholder: vscode.l10n.t("Enter a name, or leave blank to auto-assign"),
-				...facts.address ? { prompt: vscode.l10n.t("Rename {0}", facts.address) } : {}
+				placeholder: vscode.l10n.t("Agent name"),
+				prompt: facts.address
+					? vscode.l10n.t("Rename {0}, or leave blank to auto-assign", facts.address)
+					: vscode.l10n.t("Enter a new name, or leave blank to auto-assign")
 			});
 			flow.close();
 			const name = typed === undefined || typed === BACK ? undefined : normalizeName(typed);

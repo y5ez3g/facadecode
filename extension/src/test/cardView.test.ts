@@ -44,7 +44,7 @@ suite('Cards: dot, second line and label (RULES-3.2, PANEL-1.3-1.5)', () => {
 			line(inState('starting')), line(inState('working')), line(inState('waiting_for_you')), line(inState('error')),
 			line(inState('just_done')), line(inState('idle')), line(inState('unknown')), line(inState('idle', { disconnected: true }))
 		], [
-			['working', 'Starting', 'Starting Claude Code…'], ['working', 'Working', 'Working'], ['attention', 'Attention required', 'Action required'],
+			['working', 'Starting', 'Starting Claude Code…'], ['working', 'Working', 'Working on a task'], ['attention', 'Attention required', 'Action required'],
 			['error', 'Error', 'Error: check terminal'], ['none', 'Done', 'New response'], ['none', 'Idle', 'Ready for input'],
 			['none', 'Unknown', 'State unavailable: check terminal'], ['none', 'Reconnecting…', 'Reconnecting…']
 		]);
@@ -58,7 +58,7 @@ suite('Cards: dot, second line and label (RULES-3.2, PANEL-1.3-1.5)', () => {
 			line(inState('error', { tools: 'unavailable' })),
 			line(inState('error', { notReady: true })),
 			line(inState('error'))
-		].map(([, , text]) => text), ['Error: quota exceeded', 'Facade tools disconnected', 'Facade tools unavailable', 'No initial state: check terminal', 'Error: check terminal']);
+		].map(([, , text]) => text), ['Error: quota exceeded', 'Facade tools disconnected', 'Facade tools unavailable', 'Startup timed out: check terminal', 'Error: check terminal']);
 	});
 
 	test('PANEL-1.4: an unreachable machine says Reconnecting… over what it requires and what was sent; once reachable, its latest content', () => {
@@ -85,11 +85,12 @@ suite('Cards: dot, second line and label (RULES-3.2, PANEL-1.3-1.5)', () => {
 			return [card.line, card.label];
 		};
 		assert.deepStrictEqual([
-			sent({ kind: 'person' }), sent({ kind: 'agent', name: 'Maker' }), sent({ kind: 'commandLine' }),
+			sent({ kind: 'person' }), sent({ kind: 'agent', name: 'Maker' }), sent({ kind: 'agent', alias: 'a2' }), sent({ kind: 'commandLine' }),
 			sent({ kind: 'facade', result: { kind: 'requires', agent: 'Maker', need: 'permission' } })
 		], [
 			['🧑‍💻 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last input: 📨 Check the build'],
 			['📨 Maker: 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from agent Maker: 📨 Check the build'],
+			['📨 a2: 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from agent a2: 📨 Check the build'],
 			['📨 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from the command line: 📨 Check the build'],
 			['🔔 Maker requires permission', 'Ada, a1@devbox, Claude Code, Idle, Facade result: Maker requires permission']
 		]);
@@ -113,7 +114,7 @@ suite('Cards: dot, second line and label (RULES-3.2, PANEL-1.3-1.5)', () => {
 
 	test('PANEL-1.4: Done by either decider - Facade Framework\'s, or the editor\'s layer the model passes - with no dot, New response before anything was sent', () => {
 		assert.deepStrictEqual([line(inState('just_done')), line(inState('idle'), true), line(inState('working'), true)],
-			[['none', 'Done', 'New response'], ['none', 'Done', 'New response'], ['working', 'Working', 'Working']]);
+			[['none', 'Done', 'New response'], ['none', 'Done', 'New response'], ['working', 'Working', 'Working on a task']]);
 	});
 
 	test('PANEL-1.3, 1.5: a card is its name and full reference, the reference alone in the name\'s style without one; the label says name, reference, Pinned, CLI, state and second line, never a location; the description\'s facts come with it', () => {
@@ -121,8 +122,8 @@ suite('Cards: dot, second line and label (RULES-3.2, PANEL-1.3-1.5)', () => {
 		const unnamed = cardOf(inState('idle', { name: '  ' }), { ...input, repeated: true });
 		assert.deepStrictEqual(card, {
 			runId: 'devbox/a1', selected: true, name: 'Ada', reference: 'a1@devbox', repeated: true, pinned: true,
-			avatar: { file: 'avatar-claude.png' }, dot: 'working', stateText: 'Working', line: 'Working',
-			label: 'Ada, a1@devbox, Pinned, Claude Code, Working', session: 'Fix login', path: '/app', startedAt: 2000, menu
+			avatar: { file: 'avatar-claude.png' }, dot: 'working', stateText: 'Working', line: 'Working on a task',
+			label: 'Ada, a1@devbox, Pinned, Claude Code, Working, Working on a task', session: 'Fix login', path: '/app', startedAt: 2000, menu
 		});
 		assert.deepStrictEqual([unnamed.name, unnamed.repeated, unnamed.pinnable, unnamed.session, unnamed.label],
 			['', undefined, true, undefined, 'a1@devbox, Claude Code, Idle, Ready for input']);

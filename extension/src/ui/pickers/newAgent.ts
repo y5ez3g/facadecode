@@ -93,7 +93,7 @@ function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, pro
 	const local = target.location.machine === deps.hostMachineId();
 	const usable = result.clis.filter(cli => cli.available);
 	if (!local && !usable.length) {
-		return { items: options, placeholder: vscode.l10n.t("No usable CLI found on {0}. Install or configure a CLI on the machine", machineNameOf(deps, target.location.machine)) };
+		return { items: options, placeholder: vscode.l10n.t("No usable CLI found on {0}. Install or configure a CLI there", machineNameOf(deps, target.location.machine)) };
 	}
 	const rows: CliRow[] = usable.map(cli => ({ label: plainText(cli.display_name), iconPath: cliIcon(deps.media, deps.icons(cli.cli)), does: 'start', cli }));
 	if (local && !usable.length) {
@@ -128,7 +128,7 @@ export async function newAgent(deps: LaunchPickerDeps, flow: Flow): Promise<void
 	let clis: CliListResult | undefined;
 	for (;;) {
 		const choice = await pickLoaded<CliRow>(flow, deps, {
-			title: vscode.l10n.t("New Agent"), placeholder: vscode.l10n.t("Select a CLI"), accepts: row => row.does !== undefined,
+			title: vscode.l10n.t("New Agent"), placeholder: vscode.l10n.t("Select a CLI, type to filter"), accepts: row => row.does !== undefined,
 			load: async () => {
 				if (!target) {
 					({ target, problem } = await initialTarget(deps));
@@ -179,7 +179,10 @@ export async function newAgent(deps: LaunchPickerDeps, flow: Flow): Promise<void
 		} else if (picked.does === 'name') {
 			let draft = name;
 			const typed = await flow.text({
-				title: vscode.l10n.t("New Agent · Name"), value: name, placeholder: vscode.l10n.t("Enter a name, or leave blank to auto-assign"), back: true,
+				title: vscode.l10n.t("New Agent · Name"), value: name,
+				placeholder: vscode.l10n.t("Agent name"),
+				prompt: vscode.l10n.t("Leave blank to auto-assign a name"),
+				back: true,
 				validate: value => { draft = value; return undefined; }
 			});
 			if (typed === undefined) { return; }

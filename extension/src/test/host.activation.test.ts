@@ -277,7 +277,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		await vscode.commands.executeCommand('facade.newAgent');
 		await vscode.commands.executeCommand('facade.resumeAgent');
 		// The innermost reason alone, and the whole chain in the log (ARCHITECTURE-6.5)
-		assert.deepStrictEqual(shown, Array(3).fill({ text: 'Could not start Facade Code: The terminals did not start.', items: ['Show Log'] }));
+		assert.deepStrictEqual(shown, Array(3).fill({ text: 'Could not start Facade Framework: The terminals did not start.', items: ['Show Log'] }));
 		assert.deepStrictEqual(logged, ['Facade Extension could not start: Could not set up the terminals. <- The terminals did not start.']);
 	});
 

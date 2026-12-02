@@ -391,9 +391,11 @@ function emptyParts(): readonly EmptyPart[] {
 				{ kind: 'button', text: strings.resumeAgent, run: () => act('resume'), secondary: true }];
 		case 'noMatch':
 			return [
-				{ kind: 'text', text: strings.noMatch },
 				// Hidden by the filter, running elsewhere: how many (PANEL-1.2)
-				...state.hidden ? [{ kind: 'text', text: state.hidden === 1 ? strings.otherAgent : strings.otherAgents.replace('{0}', String(state.hidden)) } as const] : [],
+				{
+					kind: 'text',
+					text: !state.hidden ? strings.noMatch : state.hidden === 1 ? strings.otherAgent : strings.otherAgents.replace('{0}', String(state.hidden))
+				},
 				{ kind: 'button', text: strings.showAllAgents, run: () => act('showAll') },
 				{ kind: 'button', text: strings.newAgent, run: () => act('new'), secondary: true }
 			];

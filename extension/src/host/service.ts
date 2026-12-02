@@ -55,7 +55,7 @@ function wordsOf(err: unknown): StartupWords {
 		case 'other':
 			// {0} is the innermost reason, without the step that failed
 			return {
-				text: vscode.l10n.t("Could not start Facade Code: {0}.", failure.reason),
+				text: vscode.l10n.t("Could not start Facade Framework: {0}.", failure.reason),
 				actions: failure.reloadHelps ? ['reload', 'showLog'] : ['showLog']
 			};
 	}

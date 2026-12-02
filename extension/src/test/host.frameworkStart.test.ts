@@ -179,4 +179,25 @@ suite('Facade Framework: New Agent\'s start in this window (LIFECYCLE-1.2, 1.5)'
 			await stop();
 		}
 	});
+
+	test('VIEW-28, VIEW-29: agentFacts maps CLI display names and preserves unnamed sender aliases', () => {
+		const vscode = { l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d+)\}/g, (_, n: string) => String(args[Number(n)])) } };
+		const { agentFacts } = withModules({ vscode })<typeof import('../host/framework/agentFacts')>(require.resolve('../host/framework/agentFacts'));
+		const at = new Date(0).toISOString();
+		const base: AgentInfo = {
+			reference: { machine_id: HERE, agent_id: 'a1' }, address: 'a1@here', type: 'managed', name: 'Ada', cli: 'claude', args: [], cwd: '/shop',
+			process: 'running', state: 'starting', created_at: at, started_at: at,
+			root: { machine_id: HERE, agent_id: 'a1' }, yolo: true, tools_state: 'available',
+			said: { from: 'a2', from_name: '', text: 'hi', at }
+		};
+		const view = { local: true, member: false, disconnected: false };
+		const claude = agentFacts(base, view);
+		const blankSender = agentFacts({ ...base, cli: 'codex', said: { from: 'a3', text: 'yo', at } }, view);
+		const namedSender = agentFacts({ ...base, said: { from: 'a2', from_name: 'Maker', text: 'ok', at } }, view);
+		assert.strictEqual(claude.displayName, 'Claude Code');
+		assert.deepStrictEqual(claude.saidSource, { kind: 'agent', alias: 'a2' });
+		assert.strictEqual(blankSender.displayName, 'Codex');
+		assert.deepStrictEqual(blankSender.saidSource, { kind: 'agent', alias: 'a3' });
+		assert.deepStrictEqual(namedSender.saidSource, { kind: 'agent', name: 'Maker', alias: 'a2' });
+	});
 });

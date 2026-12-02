@@ -4,6 +4,7 @@
 
 import type { AgentRef, DaemonOperations } from '../../base/frameworkProtocol';
 import type { FacadeResult, FrameworkPin, RunFacts, RunId, SaidSource } from '../../core/ports';
+import { cliDisplayName } from '../../ui/presentation';
 
 type AgentInfo = DaemonOperations['agent.inspect']['result']['agent'];
 const CARD_STATES = new Set<AgentInfo['state']>([
@@ -61,7 +62,10 @@ function saidSource({ from, from_name, text }: NonNullable<AgentInfo['said']>): 
 		case 'human': return { kind: 'person' };
 		case 'command_line': return { kind: 'commandLine' };
 		case 'facade': return { kind: 'facade', result: facadeResult(text) };
-		default: return { kind: 'agent', ...(from_name !== undefined ? { name: from_name } : {}) };
+		default: {
+			const name = from_name?.trim();
+			return { kind: 'agent', ...(name ? { name } : {}), ...(from ? { alias: from } : {}) };
+		}
 	}
 }
 
@@ -81,7 +85,7 @@ export function agentFacts(info: AgentInfo, view: AgentPresentation): RunFacts {
 		address: info.address,
 		name: info.name,
 		cli: info.cli,
-		displayName: info.cli,
+		displayName: cliDisplayName(info.cli),
 		command: info.cli,
 		location: `${machine_id}:${info.cwd}`,
 		cwd: info.cwd,

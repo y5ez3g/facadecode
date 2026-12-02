@@ -67,7 +67,7 @@ export function cardWords(): CardWords {
 		errorUnworded: vscode.l10n.t("Error: check terminal"),
 		toolsDisconnected: vscode.l10n.t("Facade tools disconnected"),
 		toolsUnavailable: vscode.l10n.t("Facade tools unavailable"),
-		noInitialState: vscode.l10n.t("No initial state: check terminal"),
+		noInitialState: vscode.l10n.t("Startup timed out: check terminal"),
 		permission: vscode.l10n.t("Permission required"),
 		// {0} is what its CLI asks permission for, in its own words
 		permissionWorded: words => vscode.l10n.t("Permission required: {0}", words),
@@ -81,7 +81,7 @@ export function cardWords(): CardWords {
 		// {0} is the CLI's name, such as Claude Code
 		startingCli: cli => vscode.l10n.t("Starting {0}…", cli),
 		readyForInput: vscode.l10n.t("Ready for input"),
-		working: vscode.l10n.t("Working"),
+		working: vscode.l10n.t("Working on a task"),
 		newResponse: vscode.l10n.t("New response"),
 		stateUnavailable: vscode.l10n.t("State unavailable: check terminal"),
 		results: {

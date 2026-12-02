@@ -94,8 +94,8 @@ suite('Localization: every text in every language (ARCHITECTURE-4.4, UX-5.1)', (
 			['Your last input: {0}', 'Last input: {0}'],
 			['Status unavailable · check terminal', 'State unavailable: check terminal'],
 			['State unavailable · check terminal', 'State unavailable: check terminal'],
-			['No initial status · check terminal', 'No initial state: check terminal'],
-			['No initial state · check terminal', 'No initial state: check terminal'],
+			['No initial status · check terminal', 'Startup timed out: check terminal'],
+			['No initial state · check terminal', 'Startup timed out: check terminal'],
 			['Error · {0}', 'Error: {0}']
 		];
 		const wrong: string[] = [];
