@@ -1827,7 +1827,9 @@ impl Actor {
                     && typist.awaiting_submission_confirmation()
                 {
                     let reading = read_box(rule, ended, None, screen, untouched, false);
-                    if reading.info.state == InputState::Usable
+                    // Empty as `observe` reads it: a native submission hint, or a probed hint.
+                    let empty = typist.delivery_frame_state(&typist.recall(reading.clone()));
+                    if empty == InputState::Usable
                         && reading.frame_writes(screen, writes) == CursorRowWrites::Current
                     {
                         delivery.observe(reading, position, before_edit, typist);
@@ -3853,6 +3855,7 @@ fn read_gate_box(
 
 #[cfg(test)]
 mod tests {
+    mod devin_m121;
     mod m129;
 
     use std::path::Path;

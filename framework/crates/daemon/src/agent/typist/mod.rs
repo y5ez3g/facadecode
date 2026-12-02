@@ -1068,6 +1068,12 @@ impl Typist {
         }
     }
 
+    /// Records a verdict a probe earlier in a replayed journal reached, as its log line shows.
+    #[cfg(test)]
+    pub(crate) fn remember_probe(&mut self, cells: Vec<LineCell>, verdict: ProbeVerdict) {
+        self.probed.insert(cells, verdict);
+    }
+
     /// Whether `reading` is unsure of a row no probe of this run tried.
     fn unprobed(&self, reading: &BoxReading) -> bool {
         reading.unsure

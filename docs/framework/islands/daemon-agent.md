@@ -331,7 +331,8 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     the receipt has been settled. A read error stops input and the pending receipt fails. The actor
     waits through an unfinished update. If a synchronized update times out during an automatic
     submission, the actor uses its composer row writes as empty evidence only when the CLI closes
-    the same update and the composer reads empty (MSG-35, TERM-57).
+    the same update and the composer reads empty, as it does for other frames: a probed hint or
+    the rule's `submission_hint` counts (MSG-35, TERM-57).
     A redraw of this draft or its same-numbered paste marker
     invalidates the pending empty frame. A person's Enter applies the same finite-prefix check
     to the whole-message evidence
