@@ -17,9 +17,9 @@
 			"Terminal data and input": ["base/mouseModes.ts", "base/mouseReports.ts", "base/terminalReplies.ts", "host/terminal/agentPty.ts", "host/terminal/terminalColours.ts"]
 		},
 		"Launch and locations": {
-			"Directory catalog and history": ["core/locations/catalog.ts", "host/framework/catalog.ts", "ui/pickers/launchLocation.ts"],
+			"Directory catalog and history": ["core/locations/catalog.ts", "host/framework/catalog.ts"],
 			"Location rows": ["ui/pickers/location.ts"],
-			"New Agent flow": ["base/terminalEnvironment.ts", "host/framework/environment.ts", "host/terminals.ts", "ui/pickers/newAgent.ts"]
+			"New Agent flow": ["base/terminalEnvironment.ts", "host/framework/environment.ts", "host/terminals.ts", "ui/pickers/launchLocation.ts", "ui/pickers/newAgent.ts"]
 		},
 		"Panel and pickers": {
 			"Card model and filtering": ["core/status.ts", "ui/cardView.ts", "ui/model.ts", "ui/order.ts", "ui/pickers/filter.ts"],
@@ -48,7 +48,7 @@
 			"Directory catalog and history": ["messageOf"],
 			"Editor tabs": ["messageOf"],
 			"Legacy migration": ["codeOf", "messageOf"],
-			"New Agent flow": ["messageOf"],
+			"New Agent flow": ["clauseOf", "messageOf"],
 			"Root": ["messageOf"],
 			"Roster and Pins": ["codeOf", "messageOf"],
 			"Stale tab cleanup": ["messageOf"],
@@ -70,10 +70,10 @@
 			"Agent operations": ["AgentRef", "DaemonOperations", "DaemonTopics"],
 			"Agent pickers": ["AgentRef", "DaemonOperations"],
 			"Connection and reconnect": ["ChangedParams", "DAEMON_API_VERSIONS", "DaemonHelloParams", "DaemonHelloResult", "DaemonTopics", "ErrorBody", "ErrorData", "WatchEndedParams", "WatchResult"],
-			"Directory catalog and history": ["DaemonOperations", "LocationInfo", "LocationListArgs", "LocationListResult", "MachineInfo"],
+			"Directory catalog and history": ["DaemonOperations"],
 			"Editor tabs": ["AgentRef", "DaemonTopics"],
 			"Legacy migration": ["AgentRef", "ResumeCandidate"],
-			"New Agent flow": ["DaemonOperations"],
+			"New Agent flow": ["DaemonOperations", "MachineInfo"],
 			"Pin recovery": ["AgentInfo", "DaemonOperations", "DaemonTopics", "ResumeCandidateTarget"],
 			"Root": ["DaemonTopics"],
 			"Roster and Pins": ["AgentRef", "DaemonTopics"],
@@ -145,13 +145,13 @@
 			"Agent pickers": ["Agents", "HumanFailure", "HumanPort", "LogPort", "RunFacts", "RunId"],
 			"Card model and filtering": ["ActivityUnknown", "Agents", "Catalog", "Disposable", "Event", "Location", "LocationId", "LocationPort", "LogPort", "RunChange", "RunFacts", "RunId", "ToolsProblem", "WorkspaceFolderInfo", "canDismiss"],
 			"Connection and reconnect": ["Disposable", "Event"],
-			"Directory catalog and history": ["Catalog", "Disposable", "Event", "FolderRead", "LaunchPreferences", "Location", "LocationCatalog", "LocationId", "LocationPort", "LocationRemoval", "LogPort", "MachineLocation", "WorkspaceFolderInfo"],
+			"Directory catalog and history": ["Catalog", "Disposable", "Event", "FolderRead", "LaunchPreferences", "Location", "LocationCatalog", "LocationId", "LocationRemoval", "LogPort", "MachineLocation", "WorkspaceFolderInfo"],
 			"Editor tabs": ["Disposable", "PairFacts", "RunId"],
 			"Legacy migration": ["FrameworkPin", "Pin"],
 			"Location rows": ["Catalog", "Location", "LocationPort", "MachineLocation", "WorkspaceFolderInfo"],
-			"New Agent flow": ["Catalog", "Location", "LocationId", "LocationPort", "RunId"],
+			"New Agent flow": ["FolderRead", "HumanPort", "LaunchPreferences", "Location", "LocationCatalog", "LocationId", "MachineLocation", "RunId"],
 			"Pin recovery": ["FrameworkPin"],
-			"Root": ["Agents", "Event", "HumanPort", "LocationPort", "LogPort", "RunId", "WorkspaceFolderInfo"],
+			"Root": ["Agents", "Event", "HumanPort", "LocationCatalog", "LogPort", "RunId", "WorkspaceFolderInfo"],
 			"Roster and Pins": ["Disposable", "Event", "FrameworkPin", "LogPort"],
 			"Terminal data and input": ["Disposable"],
 			"Typed queries and subscriptions": ["Disposable", "Event"],
@@ -175,7 +175,7 @@
 			"Typed queries and subscriptions": ["DaemonError", "WatchListener", "encodeTerminalInput"]
 		},
 		"host/framework/environment.ts": {
-			"Root": ["facadeInTerminals", "startEnvironment"]
+			"Root": ["FacadeCommand", "facadeInTerminals", "startEnvironment"]
 		},
 		"host/framework/legacyRecovery.ts": {
 			"Agent operations": ["confirmsLegacyResume", "matchesLegacyPin", "recoverLegacyPin"]
@@ -227,6 +227,7 @@
 			"Agent operations": ["showNotification"],
 			"Agent pickers": ["notificationText"],
 			"Legacy migration": ["showNotification"],
+			"New Agent flow": ["showNotification"],
 			"Window identity": ["showNotification"]
 		},
 		"host/terminal/agentPty.ts": {
@@ -263,7 +264,7 @@
 		},
 		"ui/catalog.ts": {
 			"Agent pickers": ["COMMANDS"],
-			"New Agent flow": ["COMMANDS"],
+			"New Agent flow": ["COMMANDS", "CONTEXT"],
 			"Root": ["COMMANDS", "PANEL_VIEW", "TEST_COMMANDS"],
 			"Webview": ["CONTEXT", "PANEL_VIEW"],
 			"Window identity": ["COMMANDS", "PANEL_VIEW"]
@@ -285,12 +286,9 @@
 		"ui/pickers/filter.ts": {
 			"Root": ["pickFilter"]
 		},
-		"ui/pickers/launchLocation.ts": {
-			"New Agent flow": ["LaunchLocationDeps", "LaunchPlace", "checkedPlace", "chooseWorkingLocation", "machineScope", "workspacePlace"]
-		},
 		"ui/pickers/location.ts": {
 			"Card model and filtering": ["CatalogStepOptions", "catalogStep", "folderIconOf", "inStepOrder", "locationIcon", "locationsIn"],
-			"Directory catalog and history": ["addFolder", "addFolderItem", "catalogStep", "folderRow", "inStepOrder", "locationRow", "locationsIn", "removeFolderButton", "removeWorkspaceFolder"]
+			"New Agent flow": ["byMachine", "locationItem", "placeTextOf"]
 		},
 		"ui/pickers/newAgent.ts": {
 			"Agent pickers": ["LaunchPickerDeps", "LaunchStart", "newAgent"]
@@ -304,7 +302,6 @@
 		"ui/pickers/stepping.ts": {
 			"Agent pickers": ["BACK", "Flow", "pickLoaded"],
 			"Card model and filtering": ["BACK", "Flow"],
-			"Directory catalog and history": ["BACK", "Flow"],
 			"Location rows": ["BACK", "Flow"],
 			"New Agent flow": ["BACK", "Flow", "LoadedRows", "pickLoaded"]
 		},
@@ -312,10 +309,9 @@
 			"Agent operations": ["agentTarget"],
 			"Agent pickers": ["cliDisplayName", "cliIcon", "editSettingsFileLabel", "launchFailureText", "plainText", "reasonOf", "reasonText"],
 			"Card model and filtering": ["agentCountText", "plainText"],
-			"Directory catalog and history": ["plainText"],
 			"Editor tabs": ["cliTerminalIcon"],
 			"Location rows": ["agentCountText", "plainText"],
-			"New Agent flow": ["cliIcon", "openSettingsLabel", "plainText"],
+			"New Agent flow": ["cliIcon", "plainText"],
 			"Root": ["openSettingsLabel"],
 			"Webview": ["agentCountText"]
 		},

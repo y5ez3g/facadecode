@@ -60,5 +60,7 @@ export const CONTEXT = {
 	agentSelectedVisible: 'facade.agentSelectedVisible',
 	filtered: 'facade.filtered',
 	/** The window's one place to work holds every agent: there is no location to filter by (PANEL-2.3). */
-	onePlace: 'facade.onePlace'
+	onePlace: 'facade.onePlace',
+	/** `facade` is not on the terminals' PATH and Install has not put it there: Install is offered (ARCHITECTURE-6.6). */
+	facadeCommandMissing: 'facade.facadeCommandMissing'
 } as const;

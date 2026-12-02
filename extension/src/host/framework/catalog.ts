@@ -6,7 +6,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import type { DaemonOperations } from '../../base/frameworkProtocol';
 import { messageOf } from '../../base/errors';
-import { folderKeyOf, isEqualPath } from '../../base/files';
+import { folderKeyOf, isEqualPath, isInsideFolder } from '../../base/files';
 import type { Catalog, Disposable, Event, FolderRead, LaunchPreferences, Location, LocationCatalog, LocationId, LocationRemoval, LogPort, MachineLocation, WorkspaceFolderInfo } from '../../core/ports';
 
 type LocationListArgs = DaemonOperations['location.list']['args'];
@@ -40,6 +40,7 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 	private workspacePlaces = new Map<string, MachineLocation>();
 	private readonly folderReports = new Map<string, FolderReport>();
 	private pending?: Promise<void>;
+	private queued?: Promise<void>;
 	private catalog: Catalog;
 
 	constructor(private readonly options: LocationOptions) {
@@ -148,6 +149,25 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 			return this.folderName(machine, rows[0].path);
 		}
 		return undefined;
+	}
+
+	/**
+	 * An agent appeared in `folder` on `machine`. On this machine and outside every workspace location, it may work in a worktree made
+	 * since the workspace's locations were read, by Shell or another window: they are read again (WORKTREES-1.3, PANEL-2.3). With a
+	 * read in flight, such as the window's first one while its first agents arrive, one more read follows it for all of them.
+	 */
+	agentAt(machine: string, folder: string): Promise<void> {
+		if (machine !== this.options.hostMachineId()
+			|| [...this.workspacePlaces.values()].some(place => isEqualPath(folder, place.path) || isInsideFolder(folder, place.path))) {
+			return Promise.resolve();
+		}
+		if (!this.pending) {
+			return this.refreshWorkspace();
+		}
+		return this.queued ??= this.pending.catch(() => undefined).then(() => {
+			this.queued = undefined;
+			return this.refreshWorkspace();
+		});
 	}
 
 	removalOf(id: LocationId): LocationRemoval['cause'] | undefined {
@@ -281,7 +301,7 @@ export class LaunchLocationHistory {
 		return {
 			cli: this.state.get<string>('facade.launch.cli'),
 			start: this.state.get<LaunchPreferences['start']>('facade.launch.start'),
-			localFolder: this.recent(this.hostMachineId())[0]
+			localFolder: this.localFolder()
 		};
 	}
 
@@ -303,19 +323,10 @@ export class LaunchLocationHistory {
 		}
 	}
 
-	recent(machine: string): readonly string[] {
-		const value = this.state.get<unknown>(this.key(machine));
-		return Array.isArray(value) ? value.filter((folder): folder is string => typeof folder === 'string' && folder.length > 0) : [];
-	}
-
-	remember(machine: string, folder: string): void {
-		const failed = (error: unknown) => this.log.event(`Could not save the last launch directory: ${messageOf(error)}`);
-		try {
-			const history = [folder, ...this.recent(machine).filter(previous => previous !== folder)].slice(0, 20);
-			void Promise.resolve(this.state.update(this.key(machine), history)).catch(failed);
-		} catch (error) {
-			failed(error);
-		}
+	/** This machine's last folder: the first entry of the array an earlier version kept. */
+	private localFolder(): string | undefined {
+		const value = this.state.get<unknown>(this.key(this.hostMachineId()));
+		return Array.isArray(value) && typeof value[0] === 'string' && value[0].length > 0 ? value[0] : undefined;
 	}
 
 	private key(machine: string): string {

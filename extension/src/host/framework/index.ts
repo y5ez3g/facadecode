@@ -15,7 +15,7 @@ import { WindowColours } from '../terminal/terminalColours';
 import { WindowHuman } from '../human';
 import { stopLegacyAgents } from '../implementation';
 import type { LegacyMigrationSource } from '../legacyPins';
-import { facadeInTerminals, startEnvironment } from './environment';
+import { FacadeCommand, facadeInTerminals, startEnvironment } from './environment';
 import { startDaemon } from './rpc';
 import { frameworkSettings, openSettingsOf } from './settings';
 import { FACADE_PROGRAM } from './daemonTypes';
@@ -180,7 +180,10 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			environment: environmentAt,
 			notifyError, log
 		});
-		disposables.push(human, agents);
+		disposables.push(human, agents, agents.onDidChange(change => {
+			const facts = change.kind === 'added' ? agents.get(change.run) : undefined;
+			if (facts?.framework) { void locations.agentAt(facts.framework.reference.machine_id, facts.cwd).catch(notifyError); }
+		}));
 		stopAgents = () => {
 			agents.dispose();
 			return agents.pendingPinRecovery();
@@ -204,21 +207,21 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 				hostMachineId: () => link.machineId,
 				machines: () => [...machines.values()],
 				listAgents: () => link.call('agent.list', {}),
-				listLocations: args => link.call('location.list', args),
-				recentLocations: machineId => launchHistory.recent(machineId),
+				preferences: launchHistory,
+				agentFolders: () => agents.list().filter(run => run.framework)
+					.map(run => ({ machine: run.framework!.reference.machine_id, folder: run.cwd })),
 				listClis: args => {
 					const local = args.scope?.kind !== 'machine';
 					return withSettingsError(local, () => link.call('cli.list', { ...args, env: local ? environmentAt(args.folder) : undefined }));
 				},
 				listResumes: args => link.call('agent.resume_list', args),
 				start: args => withSettingsError(args.scope?.kind !== 'machine', () => agents.start(args, agent => {
-					launchHistory.remember(agent.reference.machine_id, agent.cwd);
-					if (args.worktree && agent.reference.machine_id === link.machineId) {
-						void locations.refresh().catch(notifyError);
-					}
+					launchHistory.rememberStart({ cli: args.cli, machine: agent.reference.machine_id, folder: agent.cwd });
 				})),
 				stop: entry => agents.stopListedAgent(entry),
 				resume: candidate => withSettingsError(candidate.machine_id === link.machineId, () => agents.resume(candidate)),
+				isSettingsError: error => error instanceof HostSettingsError,
+				human: { error: reportError },
 				notifyError,
 				icons: cli => cli
 			},
@@ -233,6 +236,8 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 		const environment = context.environmentVariableCollection;
 		environment.replace(FACADE_HOME_VARIABLE, deps.root);
 		facadeInTerminals(environment, deps.root);
+		const facadeCommand = new FacadeCommand(path.join(deps.root, 'framework', 'bin'));
+		disposables.push(facadeCommand, vscode.commands.registerCommand(COMMANDS.installCommand, () => facadeCommand.installFacadeCommand()));
 	} catch (error) {
 		disposeAll(disposables.reverse(), failure => log.event(messageOf(failure)));
 		throw new Error(vscode.l10n.t('Could not {0}. {1}', step, messageOf(error)), { cause: error });

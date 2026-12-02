@@ -3,7 +3,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as vscode from 'vscode';
-import type { Agents, Event, HumanPort, LocationPort, LogPort, RunId } from '../../core/ports';
+import type { Agents, Event, HumanPort, LocationCatalog, LogPort, RunId } from '../../core/ports';
 import type { Act, Outcome } from '../../webview/protocol';
 import { CardWords } from '../cardView';
 import { COMMANDS, PANEL_VIEW, TEST_COMMANDS } from '../catalog';
@@ -20,7 +20,7 @@ declare const FACADE_TEST_MODE: boolean;
 export interface FrameworkUiDeps {
 	readonly agents: Pick<Agents, 'list' | 'get' | 'onDidChange' | 'pins' | 'reorderPins'> & FrameworkCardActions;
 	readonly pickers: Omit<FrameworkPickerDeps, 'select' | 'locations' | 'media'>;
-	readonly locations: LocationPort;
+	readonly locations: LocationCatalog;
 	readonly workspaceState: ConstructorParameters<typeof PanelPrefs>[0];
 	readonly onDidActivate: Event<RunId | undefined>;
 	readonly openSettings: () => Promise<void>;

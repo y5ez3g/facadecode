@@ -67,18 +67,18 @@ async function backgroundOf(alias: string, since: number): Promise<number> {
 			? { shellPath: 'powershell.exe', shellArgs: ['-NoProfile'] }
 			: { shellPath: '/bin/bash', shellArgs: ['--noprofile', '--norc'] } });
 		try {
-			// PATH has framework's program of this root, YOLO is on by default, so the terminal sees the editor's agents
+			// The terminal's FACADE_HOME is this root's and YOLO is on by default, so the program of this root sees the editor's agents;
+			// the window adds it to no PATH (ARCHITECTURE-6.6), so it runs by its path
+			const program = frameworkProgram(path.join(HOME, 'framework', 'bin'));
 			shell.sendText(windows
-				? `(Get-Command facade).Source | Out-File -Encoding utf8 '${out}.which'; facade list 2> '${out}.err' | Out-File -Encoding utf8 '${out}.txt'; $LASTEXITCODE | Out-File -Encoding utf8 '${out}.done'`
-				: `command -v facade > '${out}.which'; facade list > '${out}.txt' 2> '${out}.err'; echo $? > '${out}.done'`);
+				? `& '${program}' list 2> '${out}.err' | Out-File -Encoding utf8 '${out}.txt'; $LASTEXITCODE | Out-File -Encoding utf8 '${out}.done'`
+				: `'${program}' list > '${out}.txt' 2> '${out}.err'; echo $? > '${out}.done'`);
 			const read = (suffix: string) => fs.existsSync(`${out}.${suffix}`) ? fs.readFileSync(`${out}.${suffix}`, 'utf8').trim() : '';
 			const code = await until('the terminal\'s `facade list`', () => read('done') || undefined, 60_000);
 			const stdout = read('txt');
 			const stderr = read('err');
 			assert.strictEqual(code, '0', `${stdout}\n${stderr}`);
 			assert.strictEqual(stderr, '');
-			assert.strictEqual(normalizeDriveLetter(read('which')), normalizeDriveLetter(frameworkProgram(path.join(HOME, 'framework', 'bin'))),
-				'the terminal resolves the launcher in its own Facade home');
 			const created = await inspect(card.alias);
 			assert.deepStrictEqual(created.started_by, { kind: 'vs_code' });
 			assert.strictEqual(resolvedFolder(created.agent.cwd), resolvedFolder(vscode.workspace.workspaceFolders![0].uri.fsPath));

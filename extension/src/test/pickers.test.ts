@@ -141,12 +141,6 @@ const LOGIN = place('loc-login', 'login-fix', SHOP, { branch: 'login-fix' });
 const GUIDE = place('loc-guide', 'guide', DOCS, { kind: 'folder' });
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-/** Each item's buttons as `[icon, tooltip]`, for the items that have any. */
-const buttonsOf = (input: Input) => input.items.filter(item => item.buttons?.length).map(item => [item.label, ...item.buttons!.map(button => {
-	const { iconPath, tooltip } = button as { iconPath: { id: string }; tooltip: string };
-	return `${iconPath.id}: ${tooltip}`;
-})]);
-
 suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Agent (LIFECYCLE-1, 2, PANEL-2.3)', () => {
 	let ui: Ui;
 	let load: <T>(file: string) => T;
@@ -164,9 +158,11 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			locations: {
 				snapshot: () => ({ locations: [], folders: ui.workspaceFolders, pending: false }),
 				resolve: unexpected, refresh: unexpected, removalOf: unexpected,
-				onDidChange: unexpected, onDidRemove: unexpected
+				onDidChange: unexpected, onDidRemove: unexpected,
+				workspaceLocations: unexpected, placeOf: unexpected, locationAt: unexpected, readFolder: unexpected
 			},
-			hostMachineId: () => 'local-id', machines: () => [], listAgents: unexpected, listLocations: unexpected,
+			preferences: { preferences: () => ({}) }, agentFolders: () => [], isSettingsError: () => false, human: { error: unexpected },
+			hostMachineId: () => 'local-id', machines: () => [], listAgents: unexpected,
 			listClis: unexpected, listResumes: unexpected, start: unexpected, stop: unexpected, resume: unexpected,
 			select: unexpected, notifyError: unexpected, icons: cli => cli,
 			...overrides
@@ -229,26 +225,12 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 		], ['SSH: fxl527night', 'SSH: build.example.com', 'SSH: deadbeef', 'SSH', 'WSL: Ubuntu', 'Dev Container', 'codespaces']);
 	});
 
-	suite('choices', () => {
-		test('LIFECYCLE-1.2: the remembered location while it is offered; else the first folder\'s first location without an unavailable-location note', () => {
-			const { defaultLocation } = load<typeof import('../ui/pickers/newAgent')>(require.resolve('../ui/pickers/newAgent'));
-			const catalog: Catalog = { locations: [MAIN, LOGIN, GUIDE], folders: [SHOP, DOCS], pending: false };
-			assert.deepStrictEqual([
-				defaultLocation(catalog, LOGIN.id),
-				defaultLocation(catalog, 'loc-gone'),
-				defaultLocation(catalog, undefined),
-				defaultLocation({ locations: [], folders: [], pending: false }, undefined)
-			], [LOGIN, MAIN, MAIN, undefined]);
-		});
-	});
-
 	suite('New Agent', () => {
-		test('RULES-6.5: New Agent chooses a saved machine and folder before loading its CLIs; the branch is sent at launch', async () => {
+		test('LIFECYCLE-1.1-1.3: New Agent starts at the checked location; a name, then New Location on a sleeping machine with a branch, go into one start', async () => {
 			const { FrameworkLocations } = load<typeof import('../host/framework/catalog')>(require.resolve('../host/framework/catalog'));
 			const calls: unknown[][] = [];
 			const starts: StartArgs[] = [];
 			const selected: string[] = [];
-			const remoteScope = { kind: 'machine', machine: '1234abcd' } as const;
 			const foldersChanged = new TestEmitter<void>();
 			ui.workspaceFolders = [SHOP, DOCS];
 			const locations = new FrameworkLocations({
@@ -256,6 +238,10 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				folders: () => ui.workspaceFolders,
 				onDidChangeFolders: foldersChanged.event,
 				list: async args => {
+					if (args.scope?.kind === 'machine') {
+						calls.push(['remote locations', args]);
+						return { locations: [{ location_id: 'loc-entered', path: '/another/work path', label: 'work path', kind: 'main', source_folder: '/another/work path' }] };
+					}
 					calls.push(['local locations', args]);
 					const shared = { location_id: LOGIN.id, path: LOGIN.path, label: LOGIN.label, kind: 'worktree' as const };
 					return { locations: [
@@ -268,90 +254,69 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				log: { event: assert.fail }
 			});
 			try {
+				await locations.refresh();
+				calls.length = 0;
 				const pickers = frameworkPickers({
 					locations,
 					machines: () => [
 						{ machine_id: 'local-id', short_id: '11111111', name: 'mbp', selector: 'mbp', state: 'online', connections: [] },
 						{ machine_id: 'gpu-id', short_id: '1234abcd', name: 'gpu', selector: '1234abcd', state: 'sleeping', connections: [] }
 					],
-					listLocations: async (args: LocationListArgs) => {
-						calls.push(['remote locations', args]);
-						const folder = args.folders?.[0];
-						if (folder) {
-							return { locations: [{ location_id: 'loc-entered', path: '/canonical/work path', label: 'main', kind: 'main', source_folder: folder }] };
-						}
-						return { locations: [
-							{ location_id: 'loc-home', path: '/home/dev', label: 'dev', kind: 'folder' },
-							{ location_id: 'loc-app', path: '/server/app', label: 'GPU workspace', kind: 'main' }
-						] };
-					},
 					listClis: async args => {
 						calls.push(['clis', args]);
 						const overrides = { model: false, effort: false };
 						return { clis: args.scope?.kind === 'machine' ? [
 							{ cli: 'muse', display_name: 'Muse Code', available: true, overrides },
-							{ cli: 'codex', display_name: 'Codex', available: false, not_installed: true, overrides },
-							{ cli: 'claude', display_name: 'Claude Code', available: false, problem: 'Disabled in facade.json', overrides }
+							{ cli: 'codex', display_name: 'Codex', available: false, not_installed: true, overrides }
 						] : [{ cli: 'codex', display_name: 'Codex', available: true, overrides }] };
 					},
 					start: async args => { starts.push(args); return 'remote-run'; },
 					select: run => selected.push(run)
 				});
-				assert.deepStrictEqual(calls, []);
 				const done = pickers.newAgent(LOGIN.id);
 				assert.strictEqual(ui.current!.busy, true);
 				await settle();
-				assert.strictEqual(ui.current!.title, 'New Agent · login-fix');
-				assert.strictEqual(ui.current!.item('Change Name...').description, 'Auto-assign');
-				assert.deepStrictEqual(locations.resolve(LOGIN.id)?.folders, [SHOP, DOCS]);
-				assert.deepStrictEqual(calls, [['local locations', { folders: [SHOP.path, DOCS.path] }], ['clis', { folder: LOGIN.path, scope: undefined }]]);
-				ui.current!.accept('Change Name...');
+				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Agent', 'Select a CLI']);
+				assert.deepStrictEqual(ui.current!.labels(), ['Codex', 'Options', 'Location', 'Name']);
+				assert.deepStrictEqual([ui.current!.item('Location').description, ui.current!.item('Name').description], ['login-fix · shop · mbp', 'Auto-assign']);
+				assert.deepStrictEqual(calls, [['clis', { folder: LOGIN.path, scope: undefined }]]);
+				ui.current!.accept('Name');
 				await settle();
+				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Agent · Name', 'Enter a name, or leave blank to auto-assign']);
 				ui.current!.type('  Chosen Name  ');
 				ui.current!.accept();
 				await settle();
-				ui.current!.accept('Change Location...');
+				ui.current!.accept('Location');
 				await settle();
-				assert.strictEqual(ui.current!.title, 'New Agent · Working Location');
-				ui.current!.accept('Change Machine...');
+				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Agent · Location', 'Select a location']);
+				assert.deepStrictEqual(ui.current!.labels(), ['mbp · Local', 'docs', 'shop', 'login-fix', 'Options', 'New Location...']);
+				assert.strictEqual(ui.current!.activeItems[0]?.label, 'login-fix');
+				ui.current!.accept('New Location...');
 				await settle();
-				assert.strictEqual(ui.current!.title, 'New Agent · Machine');
-				assert.deepStrictEqual(ui.current!.activeItems.map(item => [item.label, item.description]), [['This machine', 'mbp']]);
+				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Location · Machine', 'Select a machine']);
+				assert.deepStrictEqual(ui.current!.items.map(item => [item.label, item.description]), [['mbp · Local', undefined], ['gpu', '1234abcd · Sleeping']]);
 				ui.current!.accept('gpu');
 				await settle();
-				assert.deepStrictEqual(ui.current!.items.map(item => [item.label, item.description]), [
-					['dev', '/home/dev'], ['GPU workspace', '/server/app'], ['', undefined],
-					['Change Machine...', undefined], ['Enter Path...', undefined]
-				]);
-				assert.deepStrictEqual(buttonsOf(ui.current!), [['GPU workspace', 'git-branch: New Worktree...']]);
-				const remoteList = ['remote locations', { scope: remoteScope, folders: [] }];
-				const enteredPath = ['remote locations', { scope: remoteScope, folders: ['/another/work path'] }];
-				assert.deepStrictEqual(calls.slice(2), [remoteList]);
-				ui.current!.accept('Enter Path...');
-				await settle();
+				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Location · Path · gpu', 'Enter a path']);
 				ui.current!.type('/another/work path');
 				ui.current!.accept();
 				await settle();
-				assert.deepStrictEqual(calls.slice(2), [remoteList, enteredPath]);
-				assert.strictEqual(ui.current!.activeItems[0]?.label, '/another/work path');
-				const entered = ui.current!.item('/another/work path');
-				ui.current!.press(ui.current!.items.indexOf(entered), entered.buttons![0]);
-				await settle();
-				assert.strictEqual(ui.current!.title, 'New Agent · New Worktree');
-				assert.deepStrictEqual(calls.slice(2), [remoteList, enteredPath]);
+				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Location · Worktree', 'Enter a branch for a new worktree, or leave blank to use work path']);
 				ui.current!.type('feat/ui');
 				ui.current!.accept();
 				await settle();
-				assert.strictEqual(ui.current!.title, 'New Agent · Chosen Name · feat/ui (new)');
-				assert.deepStrictEqual(ui.current!.labels(), ['Muse Code', 'Unavailable', 'Codex', 'Claude Code', 'Options', 'Change Location...', 'Change Name...']);
-				assert.deepStrictEqual([ui.current!.item('Codex').detail, ui.current!.item('Claude Code').detail], ['Not installed', 'Disabled in facade.json']);
-				assert.strictEqual(ui.current!.item('Change Location...').description, 'New worktree feat/ui from gpu · /another/work path');
+				assert.deepStrictEqual(ui.current!.labels(), ['Muse Code', 'Options', 'Location', 'Name']);
+				assert.deepStrictEqual([ui.current!.item('Location').description, ui.current!.item('Name').description], ['feat/ui · New worktree from work path · gpu', 'Chosen Name']);
 				assert.deepStrictEqual(starts, []);
 				ui.current!.accept('Muse Code');
 				await done;
-				assert.deepStrictEqual(calls.slice(2), [remoteList, enteredPath, ['clis', { scope: remoteScope, folder: '/another/work path' }]]);
+				assert.deepStrictEqual(calls.slice(1), [
+					['local locations', { folders: [SHOP.path, DOCS.path] }],
+					['remote locations', { scope: { kind: 'machine', machine: 'gpu-id' }, folders: ['/another/work path'] }],
+					['clis', { scope: { kind: 'machine', machine: '1234abcd' }, folder: '/another/work path' }]
+				]);
 				assert.deepStrictEqual(starts, [{
-					cli: 'muse', scope: remoteScope, folder: '/another/work path', name: 'Chosen Name', worktree: 'feat/ui', size: { cols: 80, rows: 24 }
+					cli: 'muse', scope: { kind: 'machine', machine: '1234abcd' }, folder: '/another/work path', name: 'Chosen Name', worktree: 'feat/ui', size: { cols: 80, rows: 24 }
 				}]);
 				assert.deepStrictEqual(selected, ['remote-run']);
 			} finally {
@@ -372,34 +337,31 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			const local: MachineInfo = { machine_id: localId, short_id: '11111111', name: 'editor', selector: 'editor', state: 'online', route: [], connections: [
 				{ machine_id: second.machine_id, initiator_machine_id: localId, kind: 'saved', transport: { kind: 'ssh', ssh_destination: 'buildbox', ssh_args: [] }, state: 'disconnected' }
 			] };
-			const targets = [
-				{ machine: first, home: '/home/first', folders: [] },
-				{ machine: second, home: '/home/second', folders: [DOCS] }
-			];
+			const targets = [{ machine: first, home: '/home/first' }, { machine: second, home: '/home/second' }];
 			const queries: [string, LocationListArgs | CliListArgs][] = [];
 			const starts: StartArgs[] = [];
 			const selected: string[] = [];
 			const scope = (machine: string) => ({ kind: 'machine', machine });
+			ui.workspaceFolders = [DOCS];
 			const locations = new FrameworkLocations({
 				hostMachineId: () => local.machine_id,
 				folders: () => ui.workspaceFolders,
 				onDidChangeFolders: new TestEmitter<void>().event,
 				list: async args => {
-					assert.deepStrictEqual(args, { folders: [DOCS.path] });
-					return { locations: [{ location_id: GUIDE.id, path: DOCS.path, label: 'docs', kind: 'folder', source_folder: DOCS.path }] };
+					if (args.scope?.kind !== 'machine') {
+						return { locations: [{ location_id: GUIDE.id, path: DOCS.path, label: 'docs', kind: 'folder', source_folder: DOCS.path }] };
+					}
+					queries.push(['location.list', args]);
+					const selector = args.scope.machine;
+					const found = targets.find(({ machine }) => machine.machine_id === selector);
+					assert.ok(found);
+					return { locations: [{ location_id: 'loc-home', path: found.home, label: 'Login home', kind: 'folder' }] };
 				},
 				log: { event: assert.fail }
 			});
 			try {
 				const { newAgent } = frameworkPickers({
 					locations, hostMachineId: () => local.machine_id, machines: () => [local, first, second],
-					listLocations: async args => {
-						queries.push(['location.list', args]);
-						const selector = args.scope?.kind === 'machine' ? args.scope.machine : undefined;
-						const found = targets.find(({ machine }) => machine.selector === selector);
-						assert.ok(found);
-						return { locations: [{ location_id: 'loc-home', path: found.home, label: 'Login home', kind: 'folder' }] };
-					},
 					listClis: async args => {
 						queries.push(['cli.list', args]);
 						return { clis: [{ cli: 'claude', display_name: args.scope?.kind === 'machine' ? 'Remote Claude' : 'Claude Code', available: true, overrides: { model: false, effort: false } }] };
@@ -407,59 +369,34 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 					start: async args => { starts.push(args); return 'remote-run'; },
 					select: run => selected.push(run)
 				});
-				for (const [index, { machine, home, folders }] of targets.entries()) {
-					ui.workspaceFolders = folders;
+				for (const [index, { home }] of targets.entries()) {
 					const done = newAgent();
 					await settle();
-					assert.strictEqual(ui.current!.labels()[0], folders.length ? 'Claude Code' : 'Open Folder...');
-					ui.current!.accept('Change Location...');
+					assert.strictEqual(ui.current!.labels()[0], 'Claude Code');
+					ui.current!.accept('Location');
 					await settle();
-					ui.current!.accept('Change Machine...');
+					ui.current!.accept('New Location...');
 					await settle();
 					const picker = ui.current!;
 					assert.deepStrictEqual(picker.items.map(item => [item.label, item.description]), [
-						['This machine', local.name], ['buildbox', first.selector], ['buildbox', second.selector]
+						['editor · Local', undefined], ['buildbox', `${first.selector} · Online`], ['buildbox', `${second.selector} · Sleeping`]
 					]);
 					picker.activate(index + 1);
 					picker.accept();
 					await settle();
-					assert.strictEqual(ui.current!.title, 'New Agent · Working Location · buildbox');
-					assert.strictEqual(ui.current!.item('Login home').description, home);
-					ui.current!.accept('Login home');
+					assert.strictEqual(ui.current!.title, 'New Location · Path · buildbox');
+					ui.current!.type(home);
+					ui.current!.accept();
 					await settle();
-					assert.deepStrictEqual(ui.current!.labels(), ['Remote Claude', 'Options', 'Change Location...', 'Change Name...']);
-					if (folders.length) {
-						ui.current!.accept('Change Location...');
-						await settle();
-						ui.current!.accept('Change Machine...');
-						await settle();
-						assert.strictEqual(ui.current!.activeItems[0]?.description, machine.selector);
-						ui.current!.accept('This machine');
-						await settle();
-						ui.current!.accept('docs');
-						await settle();
-						assert.strictEqual(ui.current!.labels()[0], 'Claude Code');
-						ui.current!.accept('Change Location...');
-						await settle();
-						ui.current!.accept('Change Machine...');
-						await settle();
-						assert.strictEqual(ui.current!.activeItems[0]?.label, 'This machine');
-						ui.current!.activate(index + 1);
-						ui.current!.accept();
-						await settle();
-						ui.current!.accept('Login home');
-						await settle();
-					}
+					assert.deepStrictEqual(ui.current!.labels(), ['Remote Claude', 'Options', 'Location', 'Name']);
 					ui.current!.accept('Remote Claude');
 					await done;
 				}
 				assert.deepStrictEqual(queries, [
-					['location.list', { scope: scope(first.selector), folders: [] }], ['cli.list', { scope: scope(first.selector), folder: targets[0].home }],
 					['cli.list', { folder: DOCS.path, scope: undefined }],
-					['location.list', { scope: scope(second.selector), folders: [] }], ['cli.list', { scope: scope(second.selector), folder: targets[1].home }],
-					['location.list', { scope: scope(second.selector), folders: [] }],
+					['location.list', { scope: scope(first.machine_id), folders: [targets[0].home] }], ['cli.list', { scope: scope(first.selector), folder: targets[0].home }],
 					['cli.list', { folder: DOCS.path, scope: undefined }],
-					['location.list', { scope: scope(second.selector), folders: [] }], ['cli.list', { scope: scope(second.selector), folder: targets[1].home }]
+					['location.list', { scope: scope(second.machine_id), folders: [targets[1].home] }], ['cli.list', { scope: scope(second.selector), folder: targets[1].home }]
 				]);
 				assert.deepStrictEqual(starts, targets.map(({ machine, home }) => ({ scope: scope(machine.selector), folder: home, cli: 'claude', size: { cols: 80, rows: 24 } })));
 				assert.deepStrictEqual(selected, ['remote-run', 'remote-run']);
@@ -472,16 +409,14 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 	suite('Resume cwds within a location (WORKTREES-1.2)', () => {
 		const NESTED = place('loc-main-api', 'api', SHOP, { path: '/main/api', uri: 'file:///main/api', kind: 'folder', git: 'none', within: MAIN.id });
 
-		test('no picker offers a Resume cwd within a location: New Agent\'s remembered default is its anchor, a folder\'s locations leave it out, a filter on it starts at its anchor', () => {
-			const { defaultLocation } = load<typeof import('../ui/pickers/newAgent')>(require.resolve('../ui/pickers/newAgent'));
+		test('no picker offers a Resume cwd within a location: a folder\'s locations leave it out, a filter on it starts at its anchor', () => {
 			const { locationsIn } = load<typeof import('../ui/pickers/location')>(require.resolve('../ui/pickers/location'));
 			const { locationOfFilter } = load<typeof import('../ui/model')>(require.resolve('../ui/model'));
 			const catalog: Catalog = { locations: [NESTED, MAIN, LOGIN], folders: [SHOP], pending: false };
 			assert.deepStrictEqual([
-				defaultLocation(catalog, NESTED.id)?.id,
 				locationsIn(catalog, SHOP).map(each => each.id),
 				locationOfFilter({ kind: 'location', id: NESTED.id, label: 'api' }, catalog.locations)
-			], [MAIN.id, [MAIN.id, LOGIN.id], MAIN.id]);
+			], [[MAIN.id, LOGIN.id], MAIN.id]);
 		});
 	});
 

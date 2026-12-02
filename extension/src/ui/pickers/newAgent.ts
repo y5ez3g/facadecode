@@ -2,15 +2,19 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+// New Agent (LIFECYCLE-1.1-1.5, 5.1): the usable CLIs of the location's machine, then where and as whom the agent will work; choosing a
+// CLI sends one `agent.start`.
+
+import * as os from 'os';
 import * as vscode from 'vscode';
-import { messageOf } from '../../base/errors';
-import { isEqualPath } from '../../base/files';
-import type { DaemonOperations } from '../../base/frameworkProtocol';
+import { clauseOf, messageOf } from '../../base/errors';
+import type { DaemonOperations, MachineInfo } from '../../base/frameworkProtocol';
 import { normalizeName } from '../../core/names';
-import type { Catalog, Location, LocationId, LocationPort, RunId } from '../../core/ports';
+import type { HumanPort, LaunchPreferences, LocationCatalog, LocationId, RunId } from '../../core/ports';
 import { COMMANDS } from '../catalog';
-import { cliIcon, openSettingsLabel, plainText } from '../presentation';
-import { checkedPlace, chooseWorkingLocation, machineScope, workspacePlace, type LaunchPlace, type LaunchLocationDeps } from './launchLocation';
+import { cliIcon, plainText } from '../presentation';
+import { chooseLocation, isReachable, machineNameOf, type LaunchTarget } from './launchLocation';
+import { placeTextOf } from './location';
 import { BACK, Flow, pickLoaded, type LoadedRows } from './stepping';
 
 type CliListArgs = DaemonOperations['cli.list']['args'];
@@ -18,175 +22,184 @@ type CliListResult = DaemonOperations['cli.list']['result'];
 type CliInfo = CliListResult['clis'][number];
 type StartArgs = DaemonOperations['agent.start']['args'];
 
-export type LaunchStart = LocationId | { readonly machineId: string; readonly folder: string };
+/** PANEL-1.2's one checked location: its machine ID and path. The two other forms are earlier callers', read as the first. */
+export type LaunchStart = { readonly machine: string; readonly folder: string } | LocationId | { readonly machineId: string; readonly folder: string };
 
-export interface LaunchPickerDeps extends LaunchLocationDeps {
+export interface LaunchPickerDeps {
 	readonly media: vscode.Uri;
-	readonly locations: LocationPort;
+	readonly locations: LocationCatalog;
+	/** LaunchLocationHistory's: the root's start receipt writes them (LIFECYCLE-1.2); New Agent only reads them. */
+	readonly preferences: { preferences(): LaunchPreferences };
 	readonly hostMachineId: () => string;
+	readonly machines: () => readonly MachineInfo[];
+	/** One per running agent. */
+	readonly agentFolders: () => readonly { readonly machine: string; readonly folder: string }[];
 	readonly listClis: (args: CliListArgs) => Promise<CliListResult>;
+	/** Selects the card and opens its terminal once Facade Framework accepts the start. */
 	readonly start: (args: StartArgs) => Promise<RunId>;
-	readonly select: (run: RunId) => void;
-	readonly notifyError: (error: unknown) => void;
+	/** Whether a failure is this machine's settings file's (configuration_invalid). */
+	readonly isSettingsError: (error: unknown) => boolean;
+	readonly human: Pick<HumanPort, 'error'>;
 	readonly icons: (cli: string) => string;
+	readonly notifyError: (error: unknown) => void;
+	readonly select: (run: RunId) => void;
 }
 
-export function defaultLocation(catalog: Catalog, last: LocationId | undefined): Location | undefined {
-	const found = last === undefined ? undefined : catalog.locations.find(location => location.id === last);
-	// A folder inside a location - a resumed conversation's own - is no launch choice: the location it is inside (WORKTREES-1.2)
-	const remembered = found?.within ? catalog.locations.find(location => location.id === found.within) : found;
-	if (remembered) {
-		return remembered;
-	}
-	const first = catalog.folders[0];
-	return (first && catalog.locations.find(each => each.folders.some(folder => folder.uri === first.uri))) ?? catalog.locations[0];
+type CliRow = vscode.QuickPickItem & { readonly does?: 'start' | 'location' | 'name' | 'settings' | 'settingsFile'; readonly cli?: CliInfo };
+
+/** The machine a call goes to: none for this one, else the machine's selector as Facade Framework gave it. */
+function scopeOf(deps: LaunchPickerDeps, machine: string): CliListArgs['scope'] {
+	if (machine === deps.hostMachineId()) { return undefined; }
+	return { kind: 'machine', machine: deps.machines().find(each => each.machine_id === machine)?.selector ?? machine };
 }
 
-export function changeNameItem(name: string): vscode.QuickPickItem & { readonly does: 'name' } {
-	return { label: vscode.l10n.t("Change Name..."), description: plainText(name), iconPath: new vscode.ThemeIcon('edit'), alwaysShow: true, does: 'name' };
+/** The checked location `startAt` names, whatever its form. */
+function startOf(deps: LaunchPickerDeps, startAt: LaunchStart | undefined): { readonly machine: string; readonly folder: string } | undefined {
+	if (startAt === undefined) { return undefined; }
+	if (typeof startAt === 'string') {
+		const location = deps.locations.resolve(startAt);
+		return location && { machine: deps.hostMachineId(), folder: location.path };
+	}
+	return 'machineId' in startAt ? { machine: startAt.machineId, folder: startAt.folder } : startAt;
 }
 
-async function initialPlace(deps: LaunchPickerDeps, startAt: LaunchStart | undefined): Promise<LaunchPlace | undefined> {
-	if (typeof startAt === 'object') {
-		if (startAt.machineId === deps.hostMachineId()) {
-			return checkedPlace(deps, startAt.folder);
-		}
-		const machine = deps.machines().find(row => row.machine_id === startAt.machineId);
-		if (!machine) {
-			throw new Error(vscode.l10n.t("The working location {0} is not available in this window.", startAt.folder));
-		}
-		return checkedPlace(deps, startAt.folder, machine);
+/**
+ * Where New Agent starts (LIFECYCLE-1.2), the first that applies: the checked location; the last start on another machine that can be
+ * reached; this machine's last folder; the workspace's first folder; the home folder. A remembered folder that cannot be read gives way
+ * to the next. The problem, where there is one, is the placeholder.
+ */
+async function initialTarget(deps: LaunchPickerDeps, startAt: LaunchStart | undefined): Promise<{ readonly target: LaunchTarget; readonly problem?: string }> {
+	const host = deps.hostMachineId();
+	const checked = startOf(deps, startAt);
+	if (checked) {
+		const target = { location: deps.locations.placeOf(checked.machine, checked.folder) };
+		return isReachable(deps, checked.machine) ? { target } : { target, problem: vscode.l10n.t("The machine for location {0} is disconnected", checked.folder) };
 	}
-	try {
-		await deps.locations.refresh();
-	} catch (error) {
-		deps.notifyError(error);
-	}
-	const catalog = deps.locations.snapshot();
-	const requested = catalog.locations.find(location => location.id === startAt);
-	if (requested) { return workspacePlace(requested, catalog); }
-	const last = deps.recentLocations?.(deps.hostMachineId())[0];
-	if (last !== undefined) {
-		const remembered = catalog.locations.find(location => isEqualPath(location.path, last));
-		if (remembered) { return workspacePlace(remembered, catalog); }
+	const { start, localFolder } = deps.preferences.preferences();
+	const remembered = [
+		...start && start.machine !== host && isReachable(deps, start.machine) ? [start] : [],
+		...localFolder !== undefined ? [{ machine: host, folder: localFolder }] : []
+	];
+	for (const { machine, folder } of remembered) {
 		try {
-			return await checkedPlace(deps, last);
+			return { target: { location: (await deps.locations.readFolder(machine, folder)).location } };
 		} catch {
-			// A previous successful directory may have moved or been removed.
+			// A remembered folder that is gone gives way to the next (LIFECYCLE-1.2)
 		}
 	}
-	const fallback = catalog.locations.find(location => location.uri === catalog.folders[0]?.uri) ?? defaultLocation(catalog, undefined);
-	return fallback && workspacePlace(fallback, catalog);
+	const folder = deps.locations.snapshot().folders[0]?.path ?? os.homedir();
+	try {
+		return { target: { location: (await deps.locations.readFolder(host, folder)).location } };
+	} catch (error) {
+		return { target: { location: deps.locations.placeOf(host, folder) }, problem: unavailable(error) };
+	}
 }
 
-type CliRow = vscode.QuickPickItem & { readonly does?: 'start' | 'location' | 'name' | 'openFolder' | 'settings'; readonly cli?: CliInfo };
+function unavailable(error: unknown): string {
+	return vscode.l10n.t("Unavailable: {0}", clauseOf(messageOf(error)));
+}
 
-function cliRows(deps: LaunchPickerDeps, place: LaunchPlace | undefined, name: string, result?: CliListResult, problem?: string): LoadedRows<CliRow> {
-	const title = vscode.l10n.t("New Agent");
-	const options: CliRow = { label: vscode.l10n.t("Options"), kind: vscode.QuickPickItemKind.Separator };
-	const changeLocation = (where?: string): CliRow => ({
-		label: vscode.l10n.t("Change Location..."), description: where === undefined ? undefined : plainText(where),
-		iconPath: new vscode.ThemeIcon('folder'), alwaysShow: true, does: 'location'
-	});
-	const changeName = changeNameItem(name || vscode.l10n.t("Auto-assign"));
-	if (!place) {
-		return { placeholder: vscode.l10n.t("Select a working location"), items: [
-			problem === undefined
-				? { label: vscode.l10n.t("Open Folder..."), iconPath: new vscode.ThemeIcon('folder-opened'), does: 'openFolder' }
-				: { label: vscode.l10n.t("Unavailable"), detail: plainText(problem) },
-			options, changeLocation(), changeName
-		] };
+/** `{0} · {1} · {2}`: the folder's name, its context and the machine's name; or the worktree to make (LIFECYCLE-1.1). */
+function whereText(deps: LaunchPickerDeps, target: LaunchTarget): string {
+	const machine = machineNameOf(deps, target.location.machine);
+	if (target.branch !== undefined) {
+		return [target.branch, vscode.l10n.t("New worktree from {0}", target.repository ?? target.location.label), machine].join(' · ');
 	}
-	const where = place.machine ? `${place.machine.name} · ${place.label}` : place.label;
-	const { worktree } = place;
-	const destination = worktree ? vscode.l10n.t("New worktree {0} from {1}", worktree, where) : where;
-	const heading = [title, name, worktree ? vscode.l10n.t("{0} (new)", worktree) : where].filter(Boolean).join(' · ');
-	if (!result) {
-		return { title: heading, items: [
-			{ label: vscode.l10n.t("Unavailable"), detail: problem === undefined ? undefined : plainText(problem) },
-			options, changeLocation(destination), changeName
-		] };
+	const { name, context } = placeTextOf(target.location, deps.hostMachineId());
+	return [name, context, machine].filter(Boolean).join(' · ');
+}
+
+/** The usable CLIs, a problem's one row, then Options; or a placeholder problem with Options alone (LIFECYCLE-1.1). */
+function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, problem: string | undefined, result: CliListResult | undefined): LoadedRows<CliRow> {
+	const options: CliRow[] = [
+		{ label: vscode.l10n.t("Options"), kind: vscode.QuickPickItemKind.Separator },
+		{ label: vscode.l10n.t("Location"), description: plainText(whereText(deps, target)), iconPath: new vscode.ThemeIcon('folder'), alwaysShow: true, does: 'location' },
+		{ label: vscode.l10n.t("Name"), description: name ? plainText(name) : vscode.l10n.t("Auto-assign"), iconPath: new vscode.ThemeIcon('edit'), alwaysShow: true, does: 'name' }
+	];
+	if (problem !== undefined || !result) {
+		return { items: options, placeholder: problem };
 	}
-	const available = result.clis.filter(cli => cli.available);
-	const unavailable = result.clis.filter(cli => !cli.available);
-	const settings: CliRow = {
-		label: place.machine ? vscode.l10n.t("Unavailable") : openSettingsLabel(),
-		detail: plainText(result.settings_problem ?? vscode.l10n.t("Install a supported CLI in this environment, or configure its path.")),
-		iconPath: new vscode.ThemeIcon('gear'),
-		does: place.machine ? undefined : 'settings'
-	};
-	return {
-		title: heading,
-		items: [
-			...available.map((cli): CliRow => ({ label: plainText(cli.display_name), iconPath: cliIcon(deps.media, deps.icons(cli.cli)), does: 'start', cli })),
-			...(!available.length || result.settings_problem ? [settings] : []),
-			...(unavailable.length ? [{ label: vscode.l10n.t("Unavailable"), kind: vscode.QuickPickItemKind.Separator }] : []),
-			...unavailable.map((cli): CliRow => ({ label: plainText(cli.display_name),
-				detail: plainText(cli.problem ?? (cli.not_installed ? vscode.l10n.t("Not installed") : vscode.l10n.t("Unavailable"))),
-				iconPath: cliIcon(deps.media, deps.icons(cli.cli)), does: place.machine ? undefined : 'settings' })),
-			options, changeLocation(destination), changeName
-		]
-	};
+	const local = target.location.machine === deps.hostMachineId();
+	const usable = result.clis.filter(cli => cli.available);
+	if (!local && !usable.length) {
+		return { items: options, placeholder: vscode.l10n.t("No usable CLI found on {0}. Install or configure a CLI on the machine", machineNameOf(deps, target.location.machine)) };
+	}
+	const rows: CliRow[] = usable.map(cli => ({ label: plainText(cli.display_name), iconPath: cliIcon(deps.media, deps.icons(cli.cli)), does: 'start', cli }));
+	if (local && !usable.length) {
+		rows.push({ label: vscode.l10n.t("No Usable CLI"), description: vscode.l10n.t("Open Settings to add a CLI"), iconPath: new vscode.ThemeIcon('gear'), does: 'settings' });
+	}
+	if (local && result.settings_problem) {
+		rows.push({
+			label: vscode.l10n.t("Invalid Configuration"), iconPath: new vscode.ThemeIcon('warning'), does: 'settingsFile',
+			description: vscode.l10n.t("{0} · Edit in facade.json to resolve", plainText(result.settings_problem))
+		});
+	}
+	const last = deps.preferences.preferences().cli;
+	return { items: [...rows, ...options], active: rows.find(row => row.cli?.cli === last) };
 }
 
 export async function newAgent(deps: LaunchPickerDeps, flow: Flow, startAt?: LaunchStart): Promise<void> {
-	let place: LaunchPlace | undefined;
-	let locationProblem: string | undefined;
+	let target: LaunchTarget | undefined;
+	let problem: string | undefined;
 	let name = '';
-	let loaded = false;
-	let clis: { readonly machine?: string; readonly folder: string; readonly result: CliListResult } | undefined;
+	let clis: { readonly key: string; readonly result: CliListResult } | undefined;
 	for (;;) {
 		const choice = await pickLoaded<CliRow>(flow, deps, {
 			title: vscode.l10n.t("New Agent"), placeholder: vscode.l10n.t("Select a CLI"), accepts: row => row.does !== undefined,
 			load: async () => {
-				if (!loaded) {
-					try {
-						place = await initialPlace(deps, startAt);
-					} catch (error) {
-						locationProblem = messageOf(error);
-					}
-					loaded = true;
+				if (!target) {
+					({ target, problem } = await initialTarget(deps, startAt));
 				}
-				const machine = place?.machine?.selector;
-				if (place && (!clis || clis.machine !== machine || clis.folder !== place.folder)) {
-					const folder = place.folder;
-					try {
-						clis = { machine, folder, result: await deps.listClis({ folder, scope: machineScope(place.machine) }) };
-					} catch (error) {
-						return cliRows(deps, place, name, undefined, messageOf(error));
-					}
+				const { location } = target;
+				const key = JSON.stringify([location.machine, location.path]);
+				if (problem !== undefined || clis?.key === key) {
+					return cliRows(deps, target, name, problem, clis?.result);
 				}
-				return cliRows(deps, place, name, clis?.result, locationProblem);
+				try {
+					clis = { key, result: await deps.listClis({ folder: location.path, scope: scopeOf(deps, location.machine) }) };
+				} catch (error) {
+					return cliRows(deps, target, name, unavailable(error), undefined);
+				}
+				return cliRows(deps, target, name, undefined, clis.result);
 			}
 		});
-		if (!choice || choice === BACK) { return; }
+		if (!choice || choice === BACK || !target) { return; }
 		const picked = choice.item;
-		if (picked.does === 'start' && place && picked.cli) {
+		if (picked.does === 'start' && picked.cli) {
+			const { cli } = picked;
+			const { location, branch } = target;
+			const scope = scopeOf(deps, location.machine);
 			flow.close();
-			deps.select(await deps.start({
-				cli: picked.cli.cli, folder: place.folder, size: { cols: 80, rows: 24 },
-				...(place.machine ? { scope: machineScope(place.machine) } : {}),
-				...(name ? { name } : {}), ...(place.worktree ? { worktree: place.worktree } : {})
-			}));
+			try {
+				deps.select(await deps.start({
+					cli: cli.cli, folder: location.path, size: { cols: 80, rows: 24 },
+					...scope ? { scope } : {}, ...name ? { name } : {}, ...branch ? { worktree: branch } : {}
+				}));
+			} catch (error) {
+				deps.human.error(vscode.l10n.t("Could not start {0}: {1}.", cli.display_name, clauseOf(messageOf(error))), { settingsFile: deps.isSettingsError(error) });
+			}
 			return;
 		}
-		if (picked.does === 'openFolder' || picked.does === 'settings') {
+		if (picked.does === 'settings' || picked.does === 'settingsFile') {
 			flow.close();
-			await vscode.commands.executeCommand(picked.does === 'settings' ? COMMANDS.openSettings : 'vscode.openFolder');
+			await vscode.commands.executeCommand(picked.does === 'settings' ? COMMANDS.openSettings : COMMANDS.openSettingsFile);
 			return;
 		}
 		if (picked.does === 'location') {
-			const chosen = await chooseWorkingLocation(deps, flow, place);
+			const chosen = await chooseLocation(deps, flow, target);
 			if (chosen === undefined) { return; }
 			if (chosen !== BACK) {
-				place = chosen;
-				locationProblem = undefined;
+				target = chosen;
+				problem = undefined;
 			}
 		} else if (picked.does === 'name') {
-			const typed = await flow.text({ title: vscode.l10n.t("New Agent · Change Name"), value: name,
-				placeholder: vscode.l10n.t("Auto-assign"), back: true });
+			let draft = name;
+			const typed = await flow.text({
+				title: vscode.l10n.t("New Agent · Name"), value: name, placeholder: vscode.l10n.t("Enter a name, or leave blank to auto-assign"), back: true,
+				validate: value => { draft = value; return undefined; }
+			});
 			if (typed === undefined) { return; }
-			if (typed !== BACK) { name = normalizeName(typed); }
+			name = normalizeName(typed === BACK ? draft : typed);
 		}
 	}
 }
