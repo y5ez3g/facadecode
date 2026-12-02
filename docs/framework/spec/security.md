@@ -55,7 +55,8 @@ flowchart LR
 12. **SEC-12** MCP callers get eight tools. People-only operations are refused to them: resume, attach, machine
     changes, status, the log, upgrade and stopping everything.
 13. **SEC-13** A machine list for an agent leaves out SSH destinations, arguments and login help.
-14. **SEC-14** Only the same OS user can open the daemon's socket.
+14. **SEC-14** Only the same OS user can open the daemon's socket. On Windows this includes the same account
+    in another logon session.
 15. **SEC-15** The relay checks that the daemon end runs as its own user before it sends its hello and environment.
     On Windows, Facade Framework's client socket makes the same check.
 16. **SEC-16** The daemon refuses an `mcp` hello that does not come through the relay. A `terminal` or `ide` hello
@@ -275,7 +276,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 | SEC-11 | THE daemon MUST NOT apply reach to starts, machine lists, CLI lists or locations. | `framework/crates/daemon/src/records.rs` (module rule); `framework/crates/daemon/src/service.rs` `Daemon::start_request` | `framework/tests/tests/guests.rs` `a_guest_with_yolo_off_sees_the_agent_it_started` | implemented |
 | SEC-12 | WHEN a relay calls the daemon, THE daemon MUST admit only operations open to client kind `mcp`; IF an agent caller, local or forwarded, asks for a people-only operation, THEN THE daemon MUST refuse it (an operation closed to `mcp` is refused as "<operation> is unavailable to this client"; a people-only operation checked by `require_person` is refused as "only a person can change machine connections", whatever the operation). | `framework/crates/daemon/src/relays.rs` `Daemon::relay` (`authorize(ClientKind::Mcp)`); `framework/crates/base/src/protocol/api_v1/daemon/registry.rs` `require_access`; `framework/crates/daemon/src/network_operations.rs` `require_person`; `framework/crates/daemon/src/mcp/verified_tools.rs` `dispatch` | `framework/crates/base/src/protocol/api_v1/daemon/registry.rs` `typed_calls_have_the_same_access_and_decoded_argument_checks`; `framework/tests/tests/machines.rs` `authenticated_peer_lists_exact_holder_records_and_local_access_is_refused` | implemented |
 | SEC-13 | WHEN an agent caller lists machines, THE daemon MUST remove each connection's SSH transport and SSH interaction. | `framework/crates/daemon/src/service.rs` `Daemon::dispatch_api_call`; `framework/crates/daemon/src/api.rs` `project_machine` | none | implemented |
-| SEC-14 | THE daemon MUST listen on a Unix socket in `/tmp/facade-framework-<uid>/`, a folder owned by the user and made 0700 (refusing a folder another user owns), or on a named pipe whose access list admits its owner alone. | `framework/crates/base/src/platform/socket_paths.rs` `socket_dir`; `framework/crates/base/src/platform/sockets/windows.rs` `owner_only_pipe` | none | implemented |
+| SEC-14 | THE daemon MUST listen on a Unix socket in `/tmp/facade-framework-<uid>/`, a folder owned by the user and made 0700 (refusing a folder another user owns), or on a named pipe owned by the daemon's account SID with an access list that admits only that SID. | `framework/crates/base/src/platform/socket_paths.rs` `socket_dir`; `framework/crates/base/src/platform/sockets/windows.rs` `owner_only_pipe` | Windows: `sec_14_service_pipe_admits_the_account_sid_alone` | implemented |
 | SEC-15 | WHEN the relay connects, THE relay MUST check that the daemon end runs as its own user (Unix peer UID; Windows server process token SID) before it writes its hello; THE Windows client socket MUST refuse a pipe server of another user. | `framework/crates/relay/src/daemon.rs` `verify_peer_user`, `OpeningLink::open`; `framework/crates/relay/src/windows.rs` `authenticate`; `framework/crates/base/src/platform/socket_paths/windows.rs` `refuse_other_user` | none | implemented |
 | SEC-16 | IF a hello of kind `mcp` arrives without the relay contract, THEN THE daemon MUST refuse it and end the connection; WHEN a `terminal` or `ide` hello arrives, THE daemon MUST act for the person. | `framework/crates/daemon/src/server/connection.rs` `Connection::hello`; `framework/crates/daemon/src/machine_service.rs` `Daemon::local_caller` | `framework/tests/tests/protocol.rs` `invalid_offers_and_external_mcp_are_refused_before_admission` | implemented |
 | SEC-17 | WHEN a relay says hello, THE daemon MUST identify it by the socket's peer PID and that process's birth, and IF either cannot be read, THEN THE daemon MUST refuse with "the relay's process cannot be read". | `framework/crates/daemon/src/relays.rs` `relay_process`, `Daemon::accept_relay` | none | implemented |
@@ -417,7 +418,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
     protocol client then only logs it, and the removed machine keeps its key there. The Shell's remove tries again and
     prints the elevation note. Options: report the outcome in `machine.remove`'s result for the client to show; keep
     it.
-11. **Rules with no test:** SEC-13 (machine list without SSH details), SEC-14 (socket folder and pipe access list),
+11. **Rules with no test:** SEC-13 (machine list without SSH details), SEC-14 (Unix socket folder),
     SEC-15 (the relay's same-user check), SEC-17 (an unreadable relay process), SEC-20 (restoring a digest after a
     restart), SEC-23 (redaction), SEC-33 and the Windows elevation path of SEC-36 (`administrators_authorized_keys`;
     scenario tests run SSH on Unix only, so a real Windows device checks it) and SEC-39 (checks on forwarded

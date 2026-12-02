@@ -26,6 +26,8 @@ pub mod unix_process;
 mod io_thread;
 mod random;
 mod socket_paths;
+#[cfg(windows)]
+mod windows_token;
 
 pub use random::random_u64;
 
