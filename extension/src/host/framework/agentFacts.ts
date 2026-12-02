@@ -4,7 +4,6 @@
 
 import type { AgentRef, DaemonOperations } from '../../base/frameworkProtocol';
 import type { FacadeResult, FrameworkPin, RunFacts, RunId, SaidSource } from '../../core/ports';
-import { cliDisplayName } from '../../ui/presentation';
 
 type AgentInfo = DaemonOperations['agent.inspect']['result']['agent'];
 const CARD_STATES = new Set<AgentInfo['state']>([
@@ -70,6 +69,15 @@ function saidSource({ from, from_name, text }: NonNullable<AgentInfo['said']>): 
 }
 
 /** Card facts for a managed agent (PANEL-4.1). */
+/**
+ * Its CLI's own name for the session, as the agents watch gives it to the editor (PANEL-1.5). Facade Framework 0.0.2 gives none: its
+ * `AgentInfo` has no `session_name`, which it gives a Terminal's list and inspect alone (DAPI-17). A blank one is none.
+ */
+function sessionNameOf(info: AgentInfo): string | undefined {
+	const name: unknown = (info as AgentInfo & { readonly session_name?: unknown }).session_name;
+	return typeof name === 'string' && name.trim() ? name.trim() : undefined;
+}
+
 export function agentFacts(info: AgentInfo, view: AgentPresentation): RunFacts {
 	const { reference, creator } = info;
 	const { agent_id, machine_id } = reference;
@@ -85,7 +93,7 @@ export function agentFacts(info: AgentInfo, view: AgentPresentation): RunFacts {
 		address: info.address,
 		name: info.name,
 		cli: info.cli,
-		displayName: cliDisplayName(info.cli),
+		displayName: info.cli,
 		command: info.cli,
 		location: `${machine_id}:${info.cwd}`,
 		cwd: info.cwd,
@@ -104,6 +112,7 @@ export function agentFacts(info: AgentInfo, view: AgentPresentation): RunFacts {
 		pinnable: true,
 		...(info.session ? { sessionId: info.session, resumable: true } : {}),
 		...(info.title !== undefined ? { title: info.title } : {}),
+		...(sessionNameOf(info) ? { sessionName: sessionNameOf(info) } : {}),
 		...(info.said ? { said: info.said.text, saidSource: saidSource(info.said) } : {}),
 		...(info.model !== undefined ? { model: info.model } : {}),
 		...(info.effort !== undefined ? { effort: info.effort } : {}),

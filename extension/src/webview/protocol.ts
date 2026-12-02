@@ -7,6 +7,13 @@
 
 export type PlaceIcon = 'repo' | 'worktree' | 'folder';
 
+/** Where an agent works, as its details say it (PANEL-1.5): its location's icon, name and quieter context. */
+export interface DetailPlace {
+	readonly icon: PlaceIcon;
+	readonly name: string;
+	readonly context: string;
+}
+
 export interface Card {
 	readonly runId: string;
 	readonly selected: boolean;
@@ -21,15 +28,17 @@ export interface Card {
 	readonly line: string;
 	readonly label: string;
 	readonly session?: string;
+	/** Where it works, as the extension knows it: none until it does (PANEL-1.5). */
+	readonly place?: DetailPlace;
 	readonly path: string;
 	readonly startedAt?: number;
 	readonly menu: { readonly moveUp: boolean; readonly moveDown: boolean };
 }
 
+/** Where a card's agent works, read for its details where the extension did not know it (PANEL-1.5). */
 export interface DetailFacts {
 	readonly runId: string;
-	readonly title: string;
-	readonly place?: { readonly icon: PlaceIcon; readonly name: string; readonly context: string };
+	readonly place?: DetailPlace;
 }
 
 export interface PanelState {

@@ -4,7 +4,7 @@
 
 import * as vscode from 'vscode';
 import type { Agents, Event, HumanPort, LocationCatalog, LogPort, RunFacts, RunId } from '../../core/ports';
-import type { Act, DetailFacts, Outcome } from '../../webview/protocol';
+import type { Act, DetailFacts, DetailPlace, Outcome } from '../../webview/protocol';
 import { cardWords } from '../cardView';
 import { COMMANDS, PANEL_VIEW, TEST_COMMANDS } from '../catalog';
 import { PanelModel } from '../model';
@@ -19,10 +19,7 @@ import { targetOf, type FrameworkCardActions } from './agent';
 declare const FACADE_TEST_MODE: boolean;
 
 export interface FrameworkUiDeps {
-	readonly agents: Pick<Agents, 'list' | 'get' | 'onDidChange' | 'pins' | 'reorderPins'> & FrameworkCardActions & {
-		/** The title its CLI set, as `agent.inspect` gives it (PANEL-1.5). */
-		title(run: RunId): Promise<string | undefined>;
-	};
+	readonly agents: Pick<Agents, 'list' | 'get' | 'onDidChange' | 'pins' | 'reorderPins'> & FrameworkCardActions;
 	readonly pickers: Omit<FrameworkPickerDeps, 'select' | 'locations' | 'media'>;
 	readonly locations: LocationCatalog;
 	readonly workspaceState: ConstructorParameters<typeof PanelPrefs>[0];
@@ -56,6 +53,7 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 		prefs: new PanelPrefs(deps.workspaceState, deps.log),
 		words: cardWords(),
 		ready: deps.ready,
+		place: run => placeOfRun(deps, run, false),
 		details: run => detailsOf(deps, run),
 		focused: () => vscode.window.state.focused,
 		icons: () => deps.pickers.icons
@@ -146,28 +144,37 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 }
 
 /**
- * A card's details as they open (PANEL-1.5, 4.1): the title `agent.inspect` gives, `-` without one or where it cannot be read, and the
- * agent's folder read again on its machine, named as WORKTREES-1.2 names a location for the details - ` · {machine}` after the context
- * for an agent on another machine.
+ * Where a card's agent works, as its details say it (PANEL-1.5): its folder's location as `location.list` reported it on its machine,
+ * from memory, named as WORKTREES-1.2 names a location for the details - ` · {machine}` after the context for an agent on another
+ * machine. None where memory has no report for the folder, unless `orFolder`: then the folder itself.
+ */
+function placeOfRun(deps: FrameworkUiDeps, run: RunId, orFolder: boolean): DetailPlace | undefined {
+	const facts = deps.agents.get(run);
+	const framework = facts?.framework;
+	if (!facts || !framework || !facts.cwd) { return undefined; }
+	const machine = framework.reference.machine_id;
+	const location = deps.locations.locationAt(machine, facts.cwd) ?? (orFolder ? deps.locations.placeOf(machine, facts.cwd) : undefined);
+	if (!location) { return undefined; }
+	const place = placeTextOf(location, deps.pickers.hostMachineId());
+	const elsewhere = framework.local === false ? framework.machine ?? machine : '';
+	return { icon: place.icon, name: place.detailName, context: [place.context, elsewhere].filter(Boolean).join(' · ') };
+}
+
+/**
+ * Where a card's agent works, for details that wait for it (PANEL-1.5): memory had no report for its folder, so it is read on its
+ * machine first; where that read fails, the details name the folder itself, so that they still show.
  */
 async function detailsOf(deps: FrameworkUiDeps, run: RunId): Promise<DetailFacts | undefined> {
 	const facts = deps.agents.get(run);
-	const framework = facts?.framework;
-	if (!facts || !framework) { return undefined; }
-	const machine = framework.reference.machine_id;
-	const [title] = await Promise.all([
-		deps.agents.title(run).catch(() => undefined),
-		deps.locations.refresh([{ machine, folder: facts.cwd }]).catch((error: unknown) => {
+	const machine = facts?.framework?.reference.machine_id;
+	if (!facts || machine === undefined) { return undefined; }
+	if (!placeOfRun(deps, run, false)) {
+		await deps.locations.refresh([{ machine, folder: facts.cwd }]).catch((error: unknown) => {
 			deps.log.event(`Could not read the location of ${facts.address ?? run}: ${error instanceof Error ? error.message : String(error)}`);
-		})
-	]);
-	const place = placeTextOf(deps.locations.placeOf(machine, facts.cwd), deps.pickers.hostMachineId());
-	const elsewhere = framework.local === false ? framework.machine ?? machine : '';
-	return {
-		runId: run,
-		title: title?.trim() || '-',
-		place: { icon: place.icon, name: place.detailName, context: [place.context, elsewhere].filter(Boolean).join(' · ') }
-	};
+		});
+	}
+	const place = placeOfRun(deps, run, true);
+	return { runId: run, ...place ? { place } : {} };
 }
 
 function registerTestUi(model: PanelModel, view: PanelView, agents: Pick<Agents, 'get'> & Pick<FrameworkCardActions, 'open'>): vscode.Disposable[] {

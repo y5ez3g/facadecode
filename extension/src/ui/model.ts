@@ -7,25 +7,9 @@ import { isEqualPath, isInsideFolder } from '../base/files';
 import type { AgentState } from '../base/frameworkProtocol';
 import { leadingRepository, repeatedNames } from '../core/names';
 import type { Agents, Disposable, Event, LocationCatalog, MachineLocation, RunChange, RunFacts, RunId } from '../core/ports';
-import type { DetailFacts, PanelState } from '../webview/protocol';
+import type { DetailFacts, DetailPlace, PanelState } from '../webview/protocol';
 import { cardOf, CardWords } from './cardView';
 import { arranged, atEnd, atStart, FilterPlace, moved, PanelFilterSetting, PanelPrefs, withNew } from './order';
-
-/** Reported text and activity reach the page at most this often; lifecycle changes and errors go at once (PANEL-3.1, UX-5.2). */
-export const REPORT_COALESCE_MS = 300;
-
-/** A monotonic clock and timers: real ones, or a test's. */
-export interface Timers {
-	now(): number;
-	setTimeout(run: () => void, ms: number): unknown;
-	clearTimeout(handle: unknown): void;
-}
-
-const REAL_TIMERS: Timers = {
-	now: () => performance.now(),
-	setTimeout: (run, ms) => setTimeout(run, ms),
-	clearTimeout: handle => clearTimeout(handle as ReturnType<typeof setTimeout>)
-};
 
 export interface PanelModelDeps {
 	readonly agents: Pick<Agents, 'list' | 'get' | 'onDidChange'> & Partial<Pick<Agents, 'pins' | 'reorderPins'>>;
@@ -35,13 +19,14 @@ export interface PanelModelDeps {
 	readonly words: CardWords;
 	/** Settles once the `agents` watch has loaded: until then the panel is loading (PANEL-1.1). */
 	readonly ready: Promise<unknown>;
-	/** A card's details as they open: its title and where it works, read again (PANEL-1.5, 4.1). */
+	/** Where a card's agent works, as its details say it, from memory: none where memory has no report for its folder (PANEL-1.5). */
+	readonly place: (run: RunId) => DetailPlace | undefined;
+	/** Where a card's agent works, read first for details that found none in memory (PANEL-1.5). */
 	readonly details: (run: RunId) => Promise<DetailFacts | undefined>;
 	/** Whether the editor's window has the focus: Done's editor layer asks (PANEL-1.4). */
 	readonly focused?: () => boolean;
 	/** The icon each CLI shows, by its API ID, from one reading of the settings file (CONFIGURATION-2.4); none: each name's own. */
 	readonly icons?: () => (cli: string) => string;
-	readonly timers?: Timers;
 }
 
 /** The selected agent, as the palette's context keys say it (UX-3.1, 3.2). */
@@ -62,11 +47,10 @@ export interface FilterRow {
 /**
  * The panel's one state (PANEL-3.1): the `agents` watch's running agents in the two queues' order (PANEL-2.1), the filter (PANEL-2.3),
  * the selection, and every card already decided (PANEL-1.3-1.5). Whatever changes in one moment goes out as one state at the end of the
- * microtask; a CLI's reported text and activity at most once per {@link REPORT_COALESCE_MS}. A change to a card the filter hides, or to
- * a field no card shows, sends nothing.
+ * microtask (VIEW-57). Facade Framework already coalesces its reports (MSG-50). A change to a card the filter hides,
+ * or to a field no card shows, sends nothing.
  */
 export class PanelModel implements Disposable {
-	private readonly timers: Timers;
 	private readonly subscriptions: Disposable[] = [];
 	private readonly listeners = new Set<(state: PanelState) => void>();
 	private order: string[];
@@ -84,9 +68,6 @@ export class PanelModel implements Disposable {
 	private readonly done = new Set<RunId>();
 	/** The agent whose terminal tab is active, where one is. */
 	private active: RunId | undefined;
-	/** The title the details last read for a run, which its card's description says from its next draw (PANEL-1.5). */
-	private readonly inspected = new Map<RunId, string>();
-	private readonly titles = new Map<RunId, string | undefined>();
 	private current: PanelState;
 	private selection: SelectedAgent | undefined;
 	/** The cards the last state showed: a reported change to any other draws nothing (PANEL-3.1). */
@@ -94,8 +75,6 @@ export class PanelModel implements Disposable {
 	/** What the last state was made of, its revision and the description's titles aside: an equal one is not sent again. */
 	private said = '';
 	private queued = false;
-	private reportTimer: unknown;
-	private lastSent = Number.NEGATIVE_INFINITY;
 	private disposed = false;
 
 	readonly onDidChange: Event<PanelState> = listener => {
@@ -104,7 +83,6 @@ export class PanelModel implements Disposable {
 	};
 
 	constructor(private readonly deps: PanelModelDeps) {
-		this.timers = deps.timers ?? REAL_TIMERS;
 		this.order = deps.prefs.order();
 		this.filter = deps.prefs.filter();
 		this.pendingSelection = deps.prefs.selection();
@@ -136,7 +114,6 @@ export class PanelModel implements Disposable {
 
 	dispose(): void {
 		this.disposed = true;
-		this.timers.clearTimeout(this.reportTimer);
 		this.subscriptions.forEach(each => each.dispose());
 		this.listeners.clear();
 	}
@@ -277,16 +254,9 @@ export class PanelModel implements Disposable {
 		return true;
 	}
 
-	/**
-	 * A card's details as they open (PANEL-1.5): its title and where it works, read again; the title is what its description says from
-	 * the card's next draw.
-	 */
-	async details(run: RunId): Promise<DetailFacts | undefined> {
-		const facts = await this.deps.details(run);
-		if (facts && this.deps.agents.get(run)) {
-			this.inspected.set(run, facts.title === '-' ? '' : facts.title);
-		}
-		return facts;
+	/** Where a card's agent works, for its details where its card had no place: read first, its details then shown whole (PANEL-1.5). */
+	details(run: RunId): Promise<DetailFacts | undefined> {
+		return this.deps.details(run);
 	}
 
 	private focused(): boolean {
@@ -302,7 +272,7 @@ export class PanelModel implements Disposable {
 
 	/**
 	 * What the model keeps of a run's change: Done's editor layer - a turn that ends while its tab is not in front of the person is Done
-	 * until its next turn starts (PANEL-1.4) - and the record's title, which drops the details' older answer.
+	 * until its next turn starts (PANEL-1.4).
 	 */
 	private remember(facts: RunFacts): void {
 		const state = facts.framework?.state;
@@ -313,17 +283,11 @@ export class PanelModel implements Disposable {
 			this.done.add(facts.id);
 		}
 		if (state !== undefined) { this.states.set(facts.id, state); }
-		if (this.titles.has(facts.id) && this.titles.get(facts.id) !== facts.title) {
-			this.inspected.delete(facts.id);
-		}
-		this.titles.set(facts.id, facts.title);
 	}
 
 	private forget(run: RunId): void {
 		this.states.delete(run);
 		this.done.delete(run);
-		this.inspected.delete(run);
-		this.titles.delete(run);
 	}
 
 	private changed(change: RunChange): void {
@@ -359,11 +323,8 @@ export class PanelModel implements Disposable {
 		if (change.kind === 'added') {
 			this.setOrder(withNew(this.order, key));
 		}
-		if (change.kind !== 'reported') {
+		if (change.kind !== 'reported' || this.shown.has(change.run)) {
 			this.schedule();
-		} else if (this.shown.has(change.run)) {
-			// A card the filter hides is kept, not drawn (PANEL-3.1)
-			this.scheduleReport();
 		}
 	}
 
@@ -383,31 +344,11 @@ export class PanelModel implements Disposable {
 		queueMicrotask(() => this.send());
 	}
 
-	/** A reported change: at once after a quiet {@link REPORT_COALESCE_MS}, else at its end - unless a state goes before then. */
-	private scheduleReport(): void {
-		if (this.queued || this.reportTimer !== undefined || this.disposed) {
-			return;
-		}
-		const wait = this.lastSent + REPORT_COALESCE_MS - this.timers.now();
-		if (wait <= 0) {
-			this.schedule();
-			return;
-		}
-		this.reportTimer = this.timers.setTimeout(() => {
-			this.reportTimer = undefined;
-			this.schedule();
-		}, wait);
-	}
-
 	private send(): void {
 		this.queued = false;
 		if (this.disposed) {
 			return;
 		}
-		// What was reported meanwhile goes with this state: no state waits for the coalescer's end
-		this.timers.clearTimeout(this.reportTimer);
-		this.reportTimer = undefined;
-		this.lastSent = this.timers.now();
 		const { state, selection } = this.compute(this.current.revision + 1);
 		const said = this.fingerprint(state, selection);
 		if (said === this.said) {
@@ -452,7 +393,9 @@ export class PanelModel implements Disposable {
 		};
 		const cards = shown.map(id => {
 			const facts = byId.get(id)!;
-			const session = this.inspected.get(id) ?? facts.title;
+			// What the details name its session by: its CLI's name for it, else its title (PANEL-1.5)
+			const session = facts.sessionName?.trim() || facts.title;
+			const place = this.deps.place(id);
 			return cardOf(facts, {
 				selected: id === this.selectedRun,
 				repeated: repeated.has(facts.name.trim()),
@@ -460,6 +403,7 @@ export class PanelModel implements Disposable {
 				words: this.deps.words,
 				editorDone: this.done.has(id),
 				...session !== undefined ? { session } : {},
+				...place ? { place } : {},
 				...icon ? { icon: icon(facts.cli) } : {}
 			});
 		});

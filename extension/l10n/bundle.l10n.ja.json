@@ -1,5 +1,6 @@
 {
 	"its previous start did not complete": "前回の起動が完了しませんでした",
+	"the one-hour window to confirm its previous start has expired": "前回の起動を確認できる1時間の期限が切れました",
 	"the agent has ended. Use Resume Agent to continue": "エージェントは終了しています。続けるには Resume Agent を使用してください",
 	"the agent is no longer running": "エージェントはもう実行されていません",
 	"Could not open {0}: {1}.": "{0} を開けませんでした: {1}。",
@@ -33,7 +34,6 @@
 	"Run '{0}'.": "'{0}' を実行してください。",
 	"Could not open facade.json: {0}.": "facade.json を開けませんでした: {0}。",
 	"Could not open facade.json: Facade Code did not provide its path.": "facade.json を開けませんでした: Facade Code からパスが提供されませんでした。",
-	"Could not create {0}: {1}.": "{0} を作成できませんでした: {1}。",
 	"the terminal did not open in time": "ターミナルが時間内に開きませんでした",
 	"Connection lost. Reconnecting… Keys typed while disconnected are not sent.": "接続が切れました。再接続しています… 切断中に入力したキーは送信されません。",
 	"the terminal was closed while connecting": "接続中にターミナルが閉じられました",

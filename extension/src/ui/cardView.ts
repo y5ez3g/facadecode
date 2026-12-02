@@ -6,7 +6,8 @@ import * as vscode from 'vscode';
 import type { FacadeResult, RunFacts } from '../core/ports';
 import { cardStateOf, dotOf, type CardState } from '../core/status';
 import { PROGRAM_ICON, robotOf } from '../base/robot';
-import type { Card } from '../webview/protocol';
+import type { Card, DetailPlace } from '../webview/protocol';
+import { cliDisplayName } from './presentation';
 
 /** The words a card is said in, in the person's language (PANEL-1.4, 1.5, COLLABORATION-2.2). */
 export interface CardWords {
@@ -160,7 +161,7 @@ export function statusOf(facts: RunFacts, words: CardWords, editorDone = false):
 			}
 		}
 		case 'starting':
-			return plain(words.startingCli(facts.displayName));
+			return plain(words.startingCli(cliDisplayName(facts.displayName)));
 	}
 	const said = facts.said;
 	if (said !== undefined) {
@@ -231,8 +232,10 @@ export interface CardInput {
 	readonly words: CardWords;
 	/** Done's editor layer (PANEL-1.4). */
 	readonly editorDone: boolean;
-	/** The title its description says: the record's as the card was drawn, or the details' later answer (PANEL-1.5). */
+	/** What its details and description name its session by: its CLI's name for it, else its title, as the card was drawn (PANEL-1.5). */
 	readonly session?: string;
+	/** Where it works, as its details say it, where the extension knows it (PANEL-1.5). */
+	readonly place?: DetailPlace;
 	readonly icon?: string;
 }
 
@@ -246,7 +249,7 @@ export function cardOf(facts: RunFacts, input: CardInput): Card {
 	const name = facts.name.trim() ? facts.name : '';
 	const reference = facts.address || facts.alias;
 	const pinned = facts.pin !== undefined;
-	const label = [name, reference, pinned ? words.pinned : '', facts.displayName, status.stateText, status.heard === status.stateText ? '' : status.heard]
+	const label = [name, reference, pinned ? words.pinned : '', cliDisplayName(facts.displayName), status.stateText, status.heard === status.stateText ? '' : status.heard]
 		.filter(Boolean).join(', ');
 	const session = input.session?.trim();
 	return {
@@ -262,6 +265,7 @@ export function cardOf(facts: RunFacts, input: CardInput): Card {
 		line: status.line,
 		label,
 		...(session ? { session } : {}),
+		...(input.place ? { place: input.place } : {}),
 		path: facts.cwd,
 		...(facts.startedAt !== undefined ? { startedAt: facts.startedAt } : {}),
 		menu: input.menu

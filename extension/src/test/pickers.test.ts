@@ -916,7 +916,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			await settle();
 			assert.deepStrictEqual(picker.labels(), [...endedLabels, 'gpu', 'Ada', 'Hal', ...savedLabels]);
 			assert.strictEqual(picker.item('Ada').description, 'fix · shop · Native session name');
-			assert.strictEqual(picker.item('Hal').description, 'missing · /work');
+			assert.strictEqual(picker.item('Hal').description, 'missing · /work · Agent title');
 			assert.strictEqual(picker.activeItems[0], original);
 			assert.strictEqual(picker.busy, false);
 			assert.strictEqual(picker.keepScrollPosition, true);
@@ -987,6 +987,37 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			remoteBatch.reject(new Error('remote failure'));
 			await settle();
 			assert.deepStrictEqual([picker.busy, picker.placeholder, picker.labels()], [false, 'No agents or saved sessions available to resume', []]);
+			picker.hide();
+			await done;
+		});
+
+		test('PICK-35: rows show the native session name where Framework gives it, else the title the CLI set', async () => {
+			const named = { ...ended(host, 'a1', 's1', 'Ada'), session_name: 'Fix login' };
+			const untitled = ended(host, 'a2', 's2', 'Hal');
+			const unnamed = { ...ended(host, 'a3', 's3', ''), session_name: 'Native only' };
+			const history = { ...saved('s4', 'Earlier title'), session_name: 'Saved native name' };
+			const plain = saved('s5', 'Title from Framework 0.0.2');
+			const { resumeAgent } = agentPickers({
+				machines: watched,
+				locations: {
+					snapshot: () => ({ folders: [], locations: [], pending: false }),
+					locationAt: (machine, path) => ({ machine, path, kind: 'folder', label: path }),
+					placeOf: (machine, path) => ({ machine, path, kind: 'folder', label: path }),
+					readFolder: () => assert.fail(), refresh: () => assert.fail()
+				},
+				listResumes: async args => args.scope?.kind === 'machine'
+					? args.scope.machine === host ? batch(named, untitled, unnamed) : batch()
+					: batch(history, plain)
+			});
+			const done = resumeAgent();
+			const picker = ui.current!;
+			await settle();
+			assert.deepStrictEqual(picker.labels(),
+				['mbp · Local', 'Ada', 'Hal', 'Native only', 'Saved CLI Sessions', 'Saved native name', 'Title from Framework 0.0.2']);
+			assert.deepStrictEqual(['Ada', 'Hal', 'Native only'].map(label => picker.item(label).description?.split(' · ').at(-1)),
+				['Fix login', 'Agent title', 'Native only']);
+			picker.type('Earlier title');
+			assert.strictEqual(picker.item('Saved native name').alwaysShow, true);
 			picker.hide();
 			await done;
 		});

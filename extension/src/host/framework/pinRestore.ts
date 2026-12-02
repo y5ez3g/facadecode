@@ -15,7 +15,6 @@ export interface PinRestoreDeps {
 	resumeExisting(agent: AgentInfo): Promise<AgentInfo>;
 	resumeSession(pin: FrameworkPin): Promise<AgentInfo>;
 	restart(pin: FrameworkPin): Promise<AgentInfo>;
-	unconfirmedStart(pin: FrameworkPin): Error;
 	opened(pin: FrameworkPin, agent: AgentInfo): Promise<void>;
 	removed(pin: FrameworkPin): void;
 	expired(pin: FrameworkPin): void;
@@ -49,7 +48,7 @@ export async function restoreFrameworkPins(pins: readonly FrameworkPin[], deps: 
 			if (agent?.process === 'running') {
 				record = agent;
 			} else if (pin.restartAttempt) {
-				throw deps.unconfirmedStart(pin);
+				record = await deps.restart(pin);
 			} else if (agent?.session) {
 				const sessionPin = pin.conversation.sessionId ? pin : {
 					...pin, conversation: { ...pin.conversation, sessionId: agent.session }

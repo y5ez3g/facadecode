@@ -6,14 +6,14 @@ import * as assert from 'assert';
 import type { Catalog, Location, MachineLocation, Pin, RunChange, RunFacts, WorkspaceFolderInfo } from '../core/ports';
 import type * as CardViewModule from '../ui/cardView';
 import type * as ModelModule from '../ui/model';
-import type { PanelModel, Timers } from '../ui/model';
+import type { PanelModel } from '../ui/model';
 import { PanelPrefs, Storage } from '../ui/order';
-import type { DetailFacts, PanelState } from '../webview/protocol';
+import type { DetailFacts, DetailPlace, PanelState } from '../webview/protocol';
 import { TestEmitter, withModules } from './withModules';
 
 const l10n = { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d+)\}/g, (_, n: string) => String(args[Number(n)])) };
 const load = withModules({ vscode: { l10n } });
-const { PanelModel: Model, REPORT_COALESCE_MS } = load<typeof ModelModule>(require.resolve('../ui/model'));
+const { PanelModel: Model } = load<typeof ModelModule>(require.resolve('../ui/model'));
 const WORDS = load<typeof CardViewModule>(require.resolve('../ui/cardView')).cardWords();
 
 const HERE = 'here';
@@ -76,40 +76,22 @@ class Memory implements Storage {
 	update(key: string, value: unknown): Thenable<void> { this.values.set(key, value === undefined ? undefined : JSON.parse(JSON.stringify(value))); return Promise.resolve(); }
 }
 
-/** A clock and timers the test moves on. */
-class Clock implements Timers {
-	at = 1_000;
-	private next = 1;
-	private readonly due = new Map<number, { readonly at: number; readonly run: () => void }>();
-	now(): number { return this.at; }
-	setTimeout(run: () => void, ms: number): unknown { const handle = this.next++; this.due.set(handle, { at: this.at + ms, run }); return handle; }
-	clearTimeout(handle: unknown): void { this.due.delete(handle as number); }
-	advance(ms: number): void {
-		this.at += ms;
-		for (const [handle, timer] of [...this.due].sort((a, b) => a[1].at - b[1].at)) {
-			if (timer.at <= this.at) {
-				this.due.delete(handle);
-				timer.run();
-			}
-		}
-	}
-}
-
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 	let agents: Agents;
 	let locations: Locations;
 	let storage: Memory;
-	let clock: Clock;
 	let models: PanelModel[];
 	let states: PanelState[];
 	let focused: boolean;
 	let details: (run: string) => Promise<DetailFacts | undefined>;
+	/** Where each run works, as memory knows it for its details. */
+	let places: Map<string, DetailPlace>;
 
 	const make = (ready: Promise<unknown> = Promise.resolve()) => {
-		const model = new Model({ agents, locations, hostMachineId: () => HERE, prefs: new PanelPrefs(storage), words: WORDS, ready, timers: clock,
-			details: run => details(run), focused: () => focused });
+		const model = new Model({ agents, locations, hostMachineId: () => HERE, prefs: new PanelPrefs(storage), words: WORDS, ready,
+			place: run => places.get(run), details: run => details(run), focused: () => focused });
 		model.onDidChange(state => states.push(state));
 		models.push(model);
 		return model;
@@ -120,11 +102,11 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		agents = new Agents();
 		locations = new Locations();
 		storage = new Memory();
-		clock = new Clock();
 		models = [];
 		states = [];
 		focused = true;
-		details = async run => ({ runId: run, title: 'Fix login', place: { icon: 'repo', name: 'main', context: '~' } });
+		places = new Map();
+		details = async run => ({ runId: run, place: { icon: 'repo', name: 'main', context: '~' } });
 	});
 
 	teardown(() => models.forEach(model => model.dispose()));
@@ -159,56 +141,45 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		assert.deepStrictEqual([states.length - before, names(model.state()), model.state().revision > states[before - 1].revision], [1, ['Agent 1', 'Agent 2'], true]);
 	});
 
-	test('PANEL-3.1: what was reported reaches the page at most once per 300 ms, a lifecycle change at once; a report of a hidden card, or of its title alone, sends nothing', async () => {
+	test('VIEW-57: reported changes publish in the same turn, while hidden and title-only changes send nothing', async () => {
 		const model = make();
 		agents.add(run(1));
 		agents.add(run(2, { cwd: ELSEWHERE.path }));
 		await tick();
 		const sent = () => states.length;
 		const first = sent();
-		clock.advance(REPORT_COALESCE_MS + 100);
 		agents.update(key(1), { said: 'One', saidSource: { kind: 'person' } }, 'reported');
 		await tick();
 		const leading = sent() - first;
-		clock.advance(50);
 		agents.update(key(1), { said: 'Two' }, 'reported');
-		clock.advance(50);
 		agents.update(key(1), { said: 'Three' }, 'reported');
 		await tick();
-		const held = sent() - first;
-		clock.advance(REPORT_COALESCE_MS - 100);
-		await tick();
 		const trailing = [sent() - first, model.state().cards[0].line];
-		clock.advance(REPORT_COALESCE_MS);
 		agents.update(key(2), { said: 'Hidden' }, 'reported');
 		agents.update(key(1), { title: 'Fix login' }, 'reported');
-		clock.advance(REPORT_COALESCE_MS);
 		await tick();
 		const quiet = [sent() - first, model.state().cards[0].session];
-		agents.update(key(1), state(1, 'error'), 'lifecycle');
+		agents.update(key(1), state(1, 'error'), 'reported');
 		await tick();
-		assert.deepStrictEqual([leading, held, trailing, quiet, sent() - first, model.state().cards[0].dot, model.state().cards[0].session],
-			[1, 1, [2, '🧑‍💻 Three'], [2, undefined], 3, 'error', 'Fix login']);
+		assert.deepStrictEqual([leading, trailing, quiet, sent() - first, model.state().cards[0].dot, model.state().cards[0].session],
+			[1, [2, '🧑‍💻 Three'], [2, undefined], 3, 'error', 'Fix login']);
 	});
 
-	test('PANEL-1.5: the details read the title and where it works as they open; the title they read is the description\'s from the card\'s next draw, until the record\'s changes', async () => {
+	test('PANEL-1.5: a card carries all its details say, from memory - its CLI\'s name for its session, else its title, and where it works where memory knows it - so that they draw at once; only a card without a place has it read', async () => {
 		const model = make();
-		agents.add(run(1, { title: 'Old' }));
+		const worktree: DetailPlace = { icon: 'worktree', name: 'login-fix', context: 'shop' };
+		places.set(key(1), worktree);
+		agents.add(run(1, { title: 'Fix login', sessionName: '  Login redirect loop  ' }));
+		agents.add(run(2, { title: 'Fix login' }));
+		agents.add(run(3, { sessionName: ' ' }));
 		await tick();
-		const answer = await model.details(key(1));
-		agents.update(key(1), state(1, 'idle'), 'lifecycle');
-		await tick();
-		const drawn = model.state().cards[0].session;
-		agents.update(key(1), { title: 'Newer' }, 'reported');
-		agents.update(key(1), state(1, 'working'), 'lifecycle');
-		await tick();
-		details = async () => ({ runId: key(1), title: '-' });
-		await model.details(key(1));
-		agents.update(key(1), state(1, 'idle'), 'lifecycle');
-		await tick();
-		assert.deepStrictEqual([answer, drawn, model.state().cards[0].session], [
-			{ runId: key(1), title: 'Fix login', place: { icon: 'repo', name: 'main', context: '~' } }, 'Fix login', undefined
-		]);
+		const cards = model.state().cards.map(card => [card.name, card.session, card.place]);
+		let reads = 0;
+		details = async run => { reads++; return { runId: run, place: { icon: 'folder', name: 'elsewhere', context: '/tmp' } }; };
+		const read = await model.details(key(2));
+		assert.deepStrictEqual([cards, read, reads], [[
+			['Agent 1', 'Login redirect loop', worktree], ['Agent 2', 'Fix login', undefined], ['Agent 3', undefined, undefined]
+		], { runId: key(2), place: { icon: 'folder', name: 'elsewhere', context: '/tmp' } }, 1]);
 	});
 
 	test('PANEL-2.3: Auto shows ① an agent in a workspace location or a folder inside one, worktrees included, ② one this workspace\'s roster lists or its descendants, ③ a Pin; not one only opened elsewhere', async () => {
@@ -286,7 +257,6 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		model.activated(key(2));
 		agents.update(key(1), state(1, 'idle'), 'reported');
 		agents.update(key(2), state(2, 'idle'), 'reported');
-		clock.advance(REPORT_COALESCE_MS);
 		await tick();
 		const ended = done();
 		model.activated(key(1));
@@ -295,11 +265,9 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		focused = false;
 		agents.update(key(1), state(1, 'working'), 'reported');
 		agents.update(key(2), state(2, 'working'), 'reported');
-		clock.advance(REPORT_COALESCE_MS);
 		await tick();
 		agents.update(key(1), state(1, 'idle'), 'reported');
 		agents.update(key(2), state(2, 'idle'), 'reported');
-		clock.advance(REPORT_COALESCE_MS);
 		await tick();
 		const unfocused = done();
 		focused = true;
@@ -307,7 +275,6 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		await tick();
 		const regained = done();
 		agents.update(key(2), state(2, 'working'), 'reported');
-		clock.advance(REPORT_COALESCE_MS);
 		await tick();
 		assert.deepStrictEqual([ended, fronted, unfocused, regained, done()], [
 			['Done', 'Idle'], ['Idle', 'Idle'], ['Done', 'Done'], ['Idle', 'Done'], ['Idle', 'Working']

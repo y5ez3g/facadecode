@@ -29,7 +29,6 @@ const START_WAIT_MS = 10_000;
 const RETRY_MS = 500;
 /** How long a call waits for the connection to come back, or for the new daemon after an `upgrading` refusal. */
 const RECONNECT_WAIT_MS = 30_000;
-const MACHINE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const monotonicMs = () => Number(process.hrtime.bigint()) / 1_000_000;
 
@@ -37,22 +36,10 @@ function incompatible(message: string, cause?: DaemonError): DaemonError {
 	return new DaemonError(message, 'protocol_incompatible', { reason: 'protocol_incompatible' }, cause?.code, { cause });
 }
 
-function isCatalog(value: unknown): value is string[] {
-	return Array.isArray(value) && value.every((entry: unknown) => typeof entry === 'string');
-}
-
 function verifyHello(result: unknown, offered: readonly number[]): DaemonHelloResult {
 	const hello = result as DaemonHelloResult | null | undefined;
 	if (!hello || !offered.includes(hello.api_version)) {
 		throw incompatible('Facade Framework did not select an offered daemon API version.');
-	}
-	if (typeof hello.build !== 'string' || !hello.build.trim() ||
-		typeof hello.machine_id !== 'string' || !MACHINE_ID.test(hello.machine_id) ||
-		!Number.isSafeInteger(hello.pid) || hello.pid <= 0) {
-		throw incompatible('Facade Framework did not identify its build and machine.');
-	}
-	if (!Number.isSafeInteger(hello.agent_count) || hello.agent_count < 0 || !isCatalog(hello.ops) || !isCatalog(hello.topics)) {
-		throw incompatible('Facade Framework did not provide its agent count and API catalog.');
 	}
 	return hello;
 }

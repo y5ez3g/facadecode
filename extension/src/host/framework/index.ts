@@ -211,7 +211,10 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 				pinned: id => workspace.snapshot().pins.some(pin => pin.id === id && pin.agent !== undefined) });
 			await terminals.pinnedSequenceOver(knownRuns);
 		}).catch(notifyError).finally(() => agents.recheckLegacyPins());
-		const settings = frameworkSettings({ status: () => link.call('daemon.status', {}), log });
+		const settings = frameworkSettings({
+			status: () => link.call('daemon.status', {}),
+			listClis: () => link.call('cli.list', { scope: { kind: 'local' } })
+		});
 		const settingsWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(deps.root), 'facade.json'));
 		disposables.push(settingsWatcher);
 		const panel = registerFrameworkUi({

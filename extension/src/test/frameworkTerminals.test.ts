@@ -268,7 +268,6 @@ suite('Facade Framework terminals', () => {
 		const { connectionClosed, responseTimeout } = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 		const closed = connectionClosed();
 		const noAnswer = responseTimeout(30_000);
-		const waiting = new Error('Previous start unconfirmed');
 		const records = new Map([
 			[runningPin, running], [crashedPin, crashed], [refusedPin, refused],
 			[early, beforeSession], [restart, beforeSessionEnd], [pending, beforeSessionEnd],
@@ -299,7 +298,6 @@ suite('Facade Framework terminals', () => {
 				throw noAnswer;
 			},
 			restart: async pin => { effects.push(['restart', pin]); return restored; },
-			unconfirmedStart: () => waiting,
 			opened: async (pin, agent) => { effects.push(['opened', pin, agent]); },
 			removed: pin => { effects.push(['removed', pin]); },
 			expired: pin => { effects.push(['expired', pin]); },
@@ -330,7 +328,7 @@ suite('Facade Framework terminals', () => {
 			['lookup', early], ['opened', early, beforeSession],
 			['lookup', restart], ['restart', restart], ['opened', restart, restored],
 			['lookup', earlier], ['restart', earlier], ['opened', earlier, restored],
-			['lookup', pending], ['failed', pending, waiting]
+			['lookup', pending], ['restart', pending], ['opened', pending, restored]
 		]);
 	});
 });

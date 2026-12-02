@@ -309,7 +309,12 @@ suite('Facade Framework workspace roster (RULES-6.1)', () => {
 			assert.ok(first.beginPinRestart(pin, 'start-first'));
 			assert.ok(!second.beginPinRestart(pin, 'start-second'));
 			second.clearPinRestart(pin, 'start-second');
-			assert.strictEqual(second.snapshot().pins[0].restartAttempt, 'start-first');
+			const pending = second.snapshot().pins[0];
+			assert.strictEqual(pending.restartAttempt, 'start-first');
+			assert.ok(second.beginPinRestart(pending, 'start-first'));
+			first.clearPinRestart(pin, 'start-first');
+			assert.ok(!second.beginPinRestart(pending, 'start-first'));
+			assert.ok(first.beginPinRestart(pin, 'start-fresh'));
 			const replacement = { ...pin, agent: 'a8' };
 			second.replacePin(pin, replacement);
 			assert.deepStrictEqual(second.snapshot().pins, [replacement]);

@@ -31,6 +31,7 @@ type AgentsChange = DaemonTopics['agents']['change'];
 type AgentMachineState = AgentsSnapshot['machines'][number];
 
 const LEGACY_RECHECK_MS = 4_000;
+const START_REQUEST_WINDOW_MS = 60 * 60 * 1_000;
 const INITIAL_TERMINAL_SIZE = { cols: 80, rows: 24 };
 const AGENT_OUTPUT_SCHEME = 'facade-agent-output';
 declare const FACADE_TEST_MODE: boolean;
@@ -172,13 +173,6 @@ export class FrameworkAgents implements vscode.Disposable {
 
 	get(run: RunId): RunFacts | undefined {
 		return this.cards.get(run);
-	}
-
-	/** The title its CLI set, as `agent.inspect` gives it to the editor when the details open; none without one (PANEL-1.5, 4.1). */
-	async title(run: RunId): Promise<string | undefined> {
-		const reference = this.cards.get(run)?.framework?.reference;
-		if (!reference) { return undefined; }
-		return (await this.inspect(reference)).title;
 	}
 
 	pins(): readonly FrameworkPin[] {
@@ -484,8 +478,7 @@ export class FrameworkAgents implements vscode.Disposable {
 			},
 			restart: pin => this.startPinned(pin, pin.machine_id, pin.launch,
 				requestId => this.deps.workspace.beginPinRestart(pin, requestId),
-				requestId => this.deps.workspace.clearPinRestart(pin, requestId)),
-			unconfirmedStart: unconfirmedPinStart,
+				requestId => this.deps.workspace.clearPinRestart(pin, requestId), pin.restartAttempt),
 			opened: async (pin, agent) => {
 				if (!this.currentPin(pin)) { return; }
 				this.remember(agent);
@@ -711,9 +704,19 @@ export class FrameworkAgents implements vscode.Disposable {
 	}
 
 	private async startPinned(pin: Pin, machineId: string, launch: PinLaunch | undefined,
-		begin: (requestId: string) => boolean | Promise<boolean>, clear: (requestId: string) => void | Promise<void>): Promise<AgentInfo> {
-		const requestId = `start-${randomBytes(16).toString('hex')}`;
+		begin: (requestId: string) => boolean | Promise<boolean>, clear: (requestId: string) => void | Promise<void>,
+		previousAttempt?: string): Promise<AgentInfo> {
+		const requestId = previousAttempt ?? `start-${Date.now()}-${randomBytes(16).toString('hex')}`;
 		if (this.disposed || !await begin(requestId)) { throw unconfirmedPinStart(); }
+		if (previousAttempt) {
+			// DAPI-28: the ID records the original dispatch time. An earlier undated ID has no safe replay window.
+			const started = /^start-(\d+)-[0-9a-f]{32}$/u.exec(previousAttempt)?.[1];
+			const age = Date.now() - Number(started);
+			if (started === undefined || age < 0) { throw unconfirmedPinStart(); }
+			if (age >= START_REQUEST_WINDOW_MS) {
+				throw new PinResumeError(vscode.l10n.t('the one-hour window to confirm its previous start has expired'));
+			}
+		}
 		const local = machineId === this.deps.link.machineId;
 		const args = launch?.args;
 		try {

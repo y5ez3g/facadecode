@@ -75,11 +75,11 @@ suite('The agent panel in Chromium', function () {
 	/** Thirty working cards, `window.agents`, drawn by `redraw()`; `newCard(i, more)` and `stateOf(cards, more)` make others as the host does. */
 	const CARDS = `
 		window.newCard = (i, more = {}) => ({ runId: 'run-' + i, selected: false, name: 'Agent ' + i, reference: 'a' + i + '@devbox', avatar: { file: 'avatar-claude.png' },
-			dot: 'working', stateText: 'Working', line: 'Step one', path: '/project',
+			dot: 'working', stateText: 'Working', line: 'Step one', path: '/project', place: { icon: 'repo', name: 'main', context: 'shop' },
 			label: 'Agent ' + i + ', a' + i + '@devbox, Claude Code, Working, Step one', startedAt: Date.now(), menu: { moveUp: false, moveDown: false }, ...more });
 		window.stateOf = (cards, more = {}) => ({ revision: 1, loading: false, cards, cardCount: cards.length, filter: 'workspace', hidden: 0, ...more });
 		// The host's answer to a card's details as they open (PANEL-1.5)
-		window.inspected = (i, more = {}) => panel.deliver({ type: 'inspected', details: { runId: 'run-' + i, title: 'Fix login', place: { icon: 'repo', name: 'main', context: 'shop' }, ...more } });
+		window.inspected = (i, more = {}) => panel.deliver({ type: 'inspected', details: { runId: 'run-' + i, place: { icon: 'repo', name: 'main', context: 'shop' }, ...more } });
 		window.agents = Array.from({ length: 30 }, (_, i) => newCard(i + 1));
 		window.redraw = (more = {}) => panel.render(stateOf(agents, more));
 		// A row of the details as the person reads it: its words after its icon, what only a screen reader hears left out, a no-break
@@ -161,7 +161,7 @@ suite('The agent panel in Chromium', function () {
 			redraw({ revision: 2 });
 			return [card === document.querySelector('.agent'), dot === card.querySelector('.dot'), face === card.querySelector('.face'), dot.className, card.querySelector('.title').textContent, card.getAttribute('aria-label'), detailsOf(card), card.getAttribute('aria-description').replace(/ /g, ' ')];
 		})()`), [true, true, true, 'dot none', '🧑‍💻 Fix the login', 'Agent 1, a1@devbox, Claude Code, Idle, Last input: Fix the login',
-			['Fix the login', 'a1@devbox', 'Started just now'],
+			['Fix the login', 'a1@devbox', 'Started just now', 'main shop'],
 			'Session: Fix the login, Agent reference: a1@devbox, Started just now, Path: /project']);
 		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { dot: 'attention', stateText: 'Attention required',
 			line: '<Input required>', label: 'Agent 1, a1@devbox, Claude Code, Attention required, <Input required>' })], { revision: 3 })`) });
@@ -175,43 +175,44 @@ suite('The agent panel in Chromium', function () {
 		})()`), ['<Input required>', 'Agent 1, a1@devbox, Claude Code, Attention required, <Input required>', 'dot attention', '#deb921', 'none', [], []]);
 	});
 
-	test('PANEL-1.5: a card\'s details are four lines, each an icon and one fact: its title, `-` without one; its full reference; when it started; where it works as the host reads it on opening, its icon its kind\'s and its context quieter; a screen reader hears each after its label', async () => {
+	test('PANEL-1.5: a card\'s details are four lines drawn at once from the card, each an icon and one fact: its session, `-` without one; its full reference; when it started; where it works, its icon its kind\'s and its context quieter; a card without a place asks for it and shows nothing until all four can; a screen reader hears each after its label', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf([
-			newCard(1, { startedAt: Date.now() - 5 * 60_000, session: 'Fix the login' }),
-			newCard(2),
-			newCard(3, { name: '' })
+			newCard(1, { startedAt: Date.now() - 5 * 60_000, session: 'Fix the login', place: { icon: 'worktree', name: 'rrr', context: 'shop' } }),
+			newCard(2, { place: { icon: 'repo', name: 'main', context: '~/Code · devbox' } }),
+			newCard(3, { name: '', place: undefined })
 		])`) });
+		await evaluate(`window.posted.length = 0`);
 		// The theme's text and quieter colours apart, as a theme has them
 		await evaluate(`document.documentElement.style.cssText = '--vscode-foreground:#cccccc;--vscode-descriptionForeground:#999999;--vscode-editorHoverWidget-foreground:#cccccc;--vscode-editorHoverWidget-background:#202020'`);
-		const answers = [
-			{ title: 'Fix the login', place: { icon: 'worktree', name: 'rrr', context: 'shop' } },
-			{ title: '-', place: { icon: 'repo', name: 'main', context: '~/Code · devbox' } },
-			{ title: '-', place: { icon: 'folder', name: 'shop', context: '' } }
-		];
+		// Only the card without a place waits, for the host's answer
+		const answers = [undefined, undefined, { place: { icon: 'folder', name: 'shop', context: '' } }];
 		const seen = await evaluate(`(() => ${JSON.stringify(answers)}.map((answer, i) => {
 			const card = document.querySelectorAll('.agent')[i];
 			card.querySelector('.details-button').click();
-			const before = [...document.querySelectorAll('.details .details-fact')].filter(row => !row.hidden).map(wordsOf);
-			inspected(i + 1, answer);
+			const box = document.querySelector('.details');
+			const before = box.hidden ? 'unseen' : [...document.querySelectorAll('.details .details-fact')].filter(row => !row.hidden).map(wordsOf);
+			if (answer) {
+				inspected(i + 1, answer);
+			}
 			const rows = [...document.querySelectorAll('.details .details-fact')];
 			const color = element => getComputedStyle(element).color;
-			const shown = { before, lines: rows.filter(row => !row.hidden).map(wordsOf), heard: rows.map(row => row.querySelector('.visually-hidden')?.textContent ?? null),
+			const shown = { before, seen: !box.hidden, lines: rows.filter(row => !row.hidden).map(wordsOf), heard: rows.map(row => row.querySelector('.visually-hidden')?.textContent ?? null),
 				icons: rows.map(row => row.querySelector('svg path')?.getAttribute('d')),
 				// Where it works in the text colour, its context and icon quieter
 				colors: [color(rows[3].querySelector('span:not(.visually-hidden)')), color(rows[3].querySelector('.details-more')), color(rows[3].querySelector('svg'))],
-				named: document.getElementById(document.querySelector('.details').getAttribute('aria-labelledby')).parentElement === rows[1] };
+				named: document.getElementById(box.getAttribute('aria-labelledby')).parentElement === rows[1] };
 			card.querySelector('.details-button').click();
 			return shown;
 		}))()`);
 		await evaluate(`document.documentElement.style.cssText = ''`);
-		assert.deepStrictEqual(seen.map((each: { before: string[]; lines: string[] }) => [each.before, each.lines]), [
-			[['Fix the login', 'a1@devbox', 'Started 5 mins ago'], ['Fix the login', 'a1@devbox', 'Started 5 mins ago', 'rrr shop']],
-			[['-', 'a2@devbox', 'Started just now'], ['-', 'a2@devbox', 'Started just now', 'main ~/Code · devbox']],
-			[['-', 'a3@devbox', 'Started just now'], ['-', 'a3@devbox', 'Started just now', 'shop']]
+		assert.deepStrictEqual(seen.map((each: { before: string[] | string; seen: boolean; lines: string[] }) => [each.before, each.seen, each.lines]), [
+			[['Fix the login', 'a1@devbox', 'Started 5 mins ago', 'rrr shop'], true, ['Fix the login', 'a1@devbox', 'Started 5 mins ago', 'rrr shop']],
+			[['-', 'a2@devbox', 'Started just now', 'main ~/Code · devbox'], true, ['-', 'a2@devbox', 'Started just now', 'main ~/Code · devbox']],
+			['unseen', true, ['-', 'a3@devbox', 'Started just now', 'shop']]
 		]);
 		const posted = await evaluate(`window.posted.filter(message => message.type === 'inspect').map(message => message.run)`);
 		assert.deepStrictEqual([posted, seen[0].heard, seen.every((each: { named: boolean }) => each.named)],
-			[['run-1', 'run-2', 'run-3'], ['Session: ', 'Agent reference: ', 'Start time: ', 'Location: '], true]);
+			[['run-3'], ['Session: ', 'Agent reference: ', 'Start time: ', 'Location: '], true]);
 		const [placeText, context, placeIcon] = seen[0].colors;
 		assert.deepStrictEqual([placeText !== context, context === placeIcon], [true, true]);
 		// The title's, who's, the start's and where's icons: four; a worktree's, a main checkout's and a folder's are three
@@ -856,7 +857,7 @@ suite('The agent panel in Chromium', function () {
 		// Every field a card can have: a field the host's cards gain that the page's check does not know fails here, as `repeated` did
 		const every: { readonly [K in keyof Required<Card>]: Card[K] } = {
 			pinned: true, pinnable: true, runId: 'run-1', selected: true, name: 'Ada', reference: 'a1@devbox', avatar: { file: 'avatar-claude.png' }, repeated: true,
-			dot: 'attention', stateText: 'Attention required', line: 'Input required', session: 'Check the build', path: '/project',
+			dot: 'attention', stateText: 'Attention required', line: 'Input required', session: 'Check the build', place: { icon: 'worktree', name: 'login-fix', context: 'shop' }, path: '/project',
 			label: 'Ada, a1@devbox, Pinned, Claude Code, Attention required, Input required', startedAt: Date.now(),
 			menu: { moveUp: false, moveDown: true } satisfies Required<Card['menu']>
 		};
@@ -1514,7 +1515,7 @@ suite('The agent panel in Chromium', function () {
 		const bad = await evaluate(`[stateOf([newCard(1, { dot: 'just_done' })]), stateOf([{ ...newCard(1), avatar: { file: '../x.png' } }]), (() => { const state = stateOf([newCard(1)]); delete state.hidden; return state; })(), stateOf([{ ...newCard(1), extra: true }]),
 			stateOf([newCard(1, { line: 7 })]), stateOf([newCard(1, { menu: { moveUp: false, moveDown: false, pin: false } })]), stateOf([newCard(1, { pinned: false })]),
 			stateOf([newCard(1)], { capabilities: { remote: false } }), stateOf([newCard(1)], { empty: 'noFolder' }), stateOf([newCard(1)], { filter: 3 })]`);
-		const inspectedBad = [{ details: { runId: 'run-1' } }, { details: { runId: 'run-1', title: '-', place: { icon: 'globe', name: 'x', context: '' } } }, { details: { runId: 'run-1', title: '-', path: '/x' } }];
+		const inspectedBad = [{ details: {} }, { details: { runId: 'run-1', place: { icon: 'globe', name: 'x', context: '' } } }, { details: { runId: 'run-1', title: '-' } }];
 		for (const message of [{ type: 'navigate', url: 'https://example.com' }, { type: 'state' }, ...bad.map((state: object) => ({ type: 'state', state })),
 			...inspectedBad.map(each => ({ type: 'inspected', ...each })), { type: 'renameAgent', agent: '1' }, { type: 'answer', action: 'x', value: {} }, { type: 'outcome', action: 'x', ok: 'yes' }, { type: 'scrolling', scrolling: { sensitivity: 1, fast: 5, smooth: false } }]) {
 			await evaluate('window.errors = []');

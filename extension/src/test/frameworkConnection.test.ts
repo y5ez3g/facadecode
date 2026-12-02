@@ -376,21 +376,24 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 		});
 	});
 
-	test('Open Settings File uses the live absolute status path and preserves an exclusive creator', async () => {
+	test('SET-2: Edit in facade.json uses the live status path and asks Framework to create only a missing file', async () => {
 		const requests: TestRequest[] = [];
 		const opened: { file: string; preview: boolean; text: string }[] = [];
 		const errors: string[] = [];
-		const created: string[] = [];
+		const template = '{\n\t// Framework defaults\n}\n';
 		const competing = '{ "yolo": false }\n';
 		let home: string;
 		let file: string;
 		let race: string;
 		let settingsPath: string;
-		let exclusiveLinks = 0;
 		await withDaemon((request, send) => {
 			requests.push(request);
 			if (request.method === 'hello') {
-				send({ id: request.id, result: { ...welcome, ops: ['daemon.status'] } });
+				send({ id: request.id, result: { ...welcome, ops: ['daemon.status', 'cli.list'] } });
+			} else if ((request.params as { op?: string })?.op === 'cli.list') {
+				fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+				fs.writeFileSync(settingsPath, template, { flag: 'wx' });
+				send({ id: request.id, result: { clis: [] } });
 			} else {
 				send({ id: request.id, result: {
 					home, settings_file: settingsPath, build: welcome.build, daemon_pid: welcome.pid, agent_count: 0, machines: [],
@@ -418,29 +421,28 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 					showErrorMessage: async (message: string) => { errors.push(message); }
 				}
 			};
-			const hostFs = new Proxy(fs, { get: (target, key) => key === 'linkSync' ? (source: string, dest: string) => {
-				exclusiveLinks++;
-				// A second writer wins after the command found no file and prepared its temporary file.
-				if (dest === race) { fs.writeFileSync(dest, competing, { flag: 'wx' }); }
-				fs.linkSync(source, dest);
-			} : Reflect.get(target, key) });
-			const { frameworkSettings } = withModules({ vscode, fs: hostFs })<typeof import('../host/framework/settings')>(require.resolve('../host/framework/settings'));
+			const { frameworkSettings } = withModules({ vscode })<typeof import('../host/framework/settings')>(require.resolve('../host/framework/settings'));
 			const link = await connect();
-			const registration = frameworkSettings({ status: () => link.call('daemon.status', {}), log: { event: line => created.push(line) } }).register();
+			const registration = frameworkSettings({
+				status: () => link.call('daemon.status', {}),
+				listClis: () => link.call('cli.list', { scope: { kind: 'local' } })
+			}).register();
 			try {
 				const edit = handlers.get('facade.openSettingsFile') ?? assert.fail('Missing Open Settings File registration.');
 				await edit();
-				assert.strictEqual(fs.readFileSync(file, 'utf8'), '{}\n');
+				assert.strictEqual(fs.readFileSync(file, 'utf8'), template);
 				settingsPath = race;
+				fs.mkdirSync(path.dirname(race), { recursive: true });
+				fs.writeFileSync(race, competing, { flag: 'wx' });
 				await edit();
 				assert.strictEqual(fs.readFileSync(race, 'utf8'), competing);
 				assert.deepStrictEqual(opened, [
-					{ file, preview: false, text: '{}\n' },
+					{ file, preview: false, text: template },
 					{ file: race, preview: false, text: competing },
 				]);
 				assert.deepStrictEqual(fs.readdirSync(path.dirname(file)), ['facade.json']);
 				assert.deepStrictEqual(fs.readdirSync(path.dirname(race)), ['facade.json']);
-				assert.deepStrictEqual([exclusiveLinks, created.length, errors], [2, 1, []]);
+				assert.deepStrictEqual(errors, []);
 				assert.strictEqual(fs.existsSync(path.join(home, 'facade.json')), false, 'The command follows the status path.');
 				settingsPath = 'relative/facade.json';
 				await edit();
@@ -453,7 +455,10 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 		}, true);
 		assert.deepStrictEqual(requests.map(({ method, params }) => [method, params]), [
 			['hello', { api_versions: [1], build, kind: 'ide' }],
-			...Array.from({ length: 3 }, () => ['call', { op: 'daemon.status', args: {} }]),
+			['call', { op: 'daemon.status', args: {} }],
+			['call', { op: 'cli.list', args: { scope: { kind: 'local' } } }],
+			['call', { op: 'daemon.status', args: {} }],
+			['call', { op: 'daemon.status', args: {} }],
 		]);
 	});
 

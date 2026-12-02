@@ -10,7 +10,7 @@
 // scrollbar overlays the content without taking layout width (PANEL-3.3).
 
 import { act, Browsing, Check, contrastAt, contrastOf, el, face, isBoolean, isNumber, isObject, isShaped, isString, isStrings, lookOf, button, page, post, saveBrowsing, savedBrowsing, strings, agoOf, agoChangesIn } from './dom';
-import { Card, DetailFacts, PanelState, PlaceIcon, Scrolling } from './protocol';
+import { Card, DetailFacts, DetailPlace, PanelState, PlaceIcon, Scrolling } from './protocol';
 import { fitCardTop } from './cardLayout';
 import { cancelSmoothScroll, gliding, setScrolling, takeWheel } from './wheel';
 import { installScrollbar } from './scrollbar';
@@ -46,13 +46,12 @@ const isFile: Check = value => isString(value) && /^[\w.-]+$/.test(value as stri
 const isAvatar: Check = value => isShaped(value, { file: isFile }, { eyes: isFile });
 const PLACE_ICONS_SENT: readonly unknown[] = ['repo', 'worktree', 'folder'];
 const isTrue: Check = value => value === true;
+const isPlace: Check = value => isShaped(value, { icon: icon => PLACE_ICONS_SENT.includes(icon), name: isString, context: isString });
 const isCard: Check = value => isShaped(value, {
 	runId: isString, selected: isBoolean, name: isString, reference: isString,
 	dot: value => DOTS.includes(value), stateText: isString, line: isString, label: isString, path: isString, menu: isMenu
-}, { avatar: isAvatar, startedAt: isNumber, pinned: isTrue, pinnable: isTrue, repeated: isTrue, session: isString });
-const isDetailFacts: Check = value => isShaped(value, { runId: isString, title: isString }, {
-	place: value => isShaped(value, { icon: icon => PLACE_ICONS_SENT.includes(icon), name: isString, context: isString })
-});
+}, { avatar: isAvatar, startedAt: isNumber, pinned: isTrue, pinnable: isTrue, repeated: isTrue, session: isString, place: isPlace });
+const isDetailFacts: Check = value => isShaped(value, { runId: isString }, { place: isPlace });
 const isState: Check = value => isShaped(value, {
 	revision: isNumber, loading: isBoolean, cards: value => Array.isArray(value) && value.every(isCard), cardCount: isNumber, filter: isString, hidden: isNumber
 }, {
@@ -69,7 +68,7 @@ const INCOMING: { readonly [type: string]: readonly [required: Readonly<Record<s
 	scrolling: [{ scrolling: isScrolling }],
 	// Show Agent Details: the details of the card of run `run`, for the keyboard (PANEL-1.5)
 	details: [{ run: isString }],
-	// The answer to a card's details as they opened: its title and where it works (PANEL-1.5, 4.1)
+	// Where a card's agent works, read as its details opened where the extension did not know it (PANEL-1.5)
 	inspected: [{ details: isDetailFacts }],
 	...(typeof FACADE_TEST_MODE !== 'undefined' && FACADE_TEST_MODE ? { probe: [{ id: isNumber, op: isString, selector: isString }, { index: isNumber }] as const } : {})
 };
@@ -875,7 +874,7 @@ detailsScroll.append(detailsFacts);
 details.append(detailsArrow, detailsScroll);
 document.body.append(details);
 
-/** The details' answers, by run, as the host read them when they opened last: shown at once as they open again, then replaced. */
+/** Where each run works, as the host read it for details that waited for it: a card's own place goes first. */
 const inspected = new Map<string, DetailFacts>();
 /** The card whose details are open. */
 let detailed: Drawn | undefined;
@@ -884,6 +883,10 @@ let detailsAbove: boolean | undefined;
 let detailsClock = 0;
 /** A fact's words changed while text in it was selected: they are written once the selection ends. */
 let detailsPending = false;
+/** Opened for a card whose place the host has not said yet: unseen until it has, then all four lines at once (PANEL-1.5). */
+let detailsWaiting = false;
+/** Show Agent Details opened them: the focus goes into them as they show. */
+let detailsByKeyboard = false;
 
 /** Why details close, which says where the focus goes: back to their card on Esc and the ⓘ, where the person put it else. */
 type Closing = 'escape' | 'toggle' | 'outside' | 'left' | 'scroll' | 'gone' | 'menu' | 'replaced';
@@ -898,8 +901,9 @@ function toggleDetails(entry: Drawn): void {
 
 /**
  * Opens `entry`'s details as Fluent's popover enters (UX-2.2): fading in as they slide 10 px in from the ⓘ's side, over 400 ms
- * slowing to a stop, the host asked for its title and where it works again (PANEL-1.5, 4.1). For the pointer the focus stays on their
- * card, for the keyboard it goes into them (UX-2.3).
+ * slowing to a stop, all four lines drawn at once from what the card says (PANEL-1.5). Where the host has not said where it works yet,
+ * they ask and stay unseen until it answers, then show all four together, never three and then the fourth. For the pointer the focus
+ * stays on their card, for the keyboard it goes into them as they show (UX-2.3).
  */
 function openDetails(entry: Drawn, keyboard: boolean): void {
 	if (detailed !== entry) {
@@ -911,21 +915,47 @@ function openDetails(entry: Drawn, keyboard: boolean): void {
 		entry.info.classList.add('active');
 		refit(entry);
 		details.classList.remove('open');
-		details.removeAttribute('aria-hidden');
 		detailsScroll.scrollTop = 0;
-		post({ type: 'inspect', run: entry.card.runId });
-		fillDetails();
-		checkDetailQuiet();
-		requestAnimationFrame(() => {
-			if (detailed === entry) {
-				details.classList.add('open');
-			}
-		});
+		detailsByKeyboard = keyboard;
+		detailsWaiting = !placeOfCard(entry.card);
+		if (detailsWaiting) {
+			post({ type: 'inspect', run: entry.card.runId });
+			return;
+		}
+		revealDetails(entry);
+		return;
 	}
 	if (keyboard) {
-		detailsScroll.tabIndex = 0;
-		detailsScroll.focus({ preventScroll: true });
+		detailsByKeyboard = true;
+		if (!detailsWaiting) {
+			focusDetails();
+		}
 	}
+}
+
+/** Shows the details of `entry`, all four lines written, as they enter (UX-2.2); the focus in them where the keyboard opened them. */
+function revealDetails(entry: Drawn): void {
+	details.removeAttribute('aria-hidden');
+	fillDetails();
+	checkDetailQuiet();
+	requestAnimationFrame(() => {
+		if (detailed === entry) {
+			details.classList.add('open');
+		}
+	});
+	if (detailsByKeyboard) {
+		focusDetails();
+	}
+}
+
+function focusDetails(): void {
+	detailsScroll.tabIndex = 0;
+	detailsScroll.focus({ preventScroll: true });
+}
+
+/** Where a card's agent works: as the card says it, else as the host read it for its details. */
+function placeOfCard(card: Card): DetailPlace | undefined {
+	return card.place ?? inspected.get(card.runId)?.place;
 }
 
 /**
@@ -947,6 +977,8 @@ function closeDetails(why: Closing): void {
 		}
 	}
 	detailsPending = false;
+	detailsWaiting = false;
+	detailsByKeyboard = false;
 	window.clearTimeout(detailsClock);
 	entry.element.classList.remove('details-open');
 	entry.info.classList.remove('active');
@@ -958,8 +990,8 @@ function closeDetails(why: Closing): void {
 }
 
 /**
- * Writes the open details from their card as it is now and the host's answer, and places them (PANEL-1.5): the title, `-` without one;
- * the full reference; when it started; where it works, once the host has said.
+ * Writes the open details from their card as it is now, and places them (PANEL-1.5): the session, `-` without one; the full reference;
+ * when it started; where it works - as the card says it, else as the host read it for them.
  */
 function fillDetails(): void {
 	const entry = detailed;
@@ -967,11 +999,18 @@ function fillDetails(): void {
 		return;
 	}
 	const { card } = entry;
-	const answer = inspected.get(card.runId);
-	show(detailsTitle, strings.session, answer?.title ?? card.session ?? '-');
+	const place = placeOfCard(card);
+	// Unseen until the host says where it works: then shown, all four lines together
+	if (detailsWaiting) {
+		if (place) {
+			detailsWaiting = false;
+			revealDetails(entry);
+		}
+		return;
+	}
+	show(detailsTitle, strings.session, card.session ?? '-');
 	show(detailsWho, strings.reference, card.reference);
 	show(detailsStarted, strings.startTime, startedOf(card, nowOf()) ?? '-');
-	const place = answer?.place;
 	detailsLocation.row.hidden = !place;
 	if (place) {
 		if (place.icon !== placeIcon) {
@@ -1054,6 +1093,9 @@ function descriptionOf(card: Card): string {
  * the room, their own content scrolling. Open, they stay on the side they opened on while they fit there.
  */
 function placeDetails(entry: Drawn): void {
+	if (detailsWaiting) {
+		return;
+	}
 	// Measured without a height limit, which leaves nothing to scroll: where the person scrolled them is kept, and written back
 	const scrolled = detailsScroll.scrollTop;
 	details.style.maxHeight = '';

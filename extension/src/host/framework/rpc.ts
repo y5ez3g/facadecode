@@ -218,12 +218,7 @@ export async function waitForStartup(options: DaemonOptions, ticket: StartupTick
 		options.log('Facade Framework did not identify the daemon that completed startup.');
 		throw responseTimeout(elapsedMs, false);
 	}
-	const deadlineNs = BigInt(ready.deadlineNs);
-	if (deadlineNs - process.hrtime.bigint() > 180_000_000_000n) {
-		options.log('Facade Framework returned an invalid startup deadline.');
-		throw responseTimeout(elapsedMs, false);
-	}
-	return { pid: ready.pid, deadlineNs };
+	return { pid: ready.pid, deadlineNs: BigInt(ready.deadlineNs) };
 }
 
 function launcherFailure(stdout: string, stderr: string, code: number | null, elapsedMs: number): Error {

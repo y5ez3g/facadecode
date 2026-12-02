@@ -293,6 +293,11 @@ export interface RunFacts {
 	 */
 	readonly title?: string;
 	/**
+	 * Its CLI's own name for its session, as the agents watch gives the editor one (`session_name`): the name its details say for the
+	 * session, before the title (PANEL-1.5). Facade Framework 0.0.2 gives the editor none (DAPI-17).
+	 */
+	readonly sessionName?: string;
+	/**
 	 * The last message sent to it (PANEL-1.4): what its CLI took from its input after the person's Enter, or a message Facade Extension
 	 * delivered. Its card's second line says it from then on.
 	 */

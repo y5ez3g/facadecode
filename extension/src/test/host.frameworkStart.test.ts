@@ -180,7 +180,7 @@ suite('Facade Framework: New Agent\'s start in this window (LIFECYCLE-1.2, 1.5)'
 		}
 	});
 
-	test('VIEW-28, VIEW-29: agentFacts maps CLI display names and preserves unnamed sender aliases', () => {
+	test('VIEW-28, VIEW-29: agentFacts keeps the CLI for the card to name, and preserves unnamed sender aliases', () => {
 		const vscode = { l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d+)\}/g, (_, n: string) => String(args[Number(n)])) } };
 		const { agentFacts } = withModules({ vscode })<typeof import('../host/framework/agentFacts')>(require.resolve('../host/framework/agentFacts'));
 		const at = new Date(0).toISOString();
@@ -194,9 +194,11 @@ suite('Facade Framework: New Agent\'s start in this window (LIFECYCLE-1.2, 1.5)'
 		const claude = agentFacts(base, view);
 		const blankSender = agentFacts({ ...base, cli: 'codex', said: { from: 'a3', text: 'yo', at } }, view);
 		const namedSender = agentFacts({ ...base, said: { from: 'a2', from_name: 'Maker', text: 'ok', at } }, view);
-		assert.strictEqual(claude.displayName, 'Claude Code');
+		assert.strictEqual(claude.displayName, 'claude');
+		const { cliDisplayName } = withModules({ vscode })<typeof import('../ui/presentation')>(require.resolve('../ui/presentation'));
+		assert.strictEqual(cliDisplayName(claude.displayName), 'Claude Code');
 		assert.deepStrictEqual(claude.saidSource, { kind: 'agent', alias: 'a2' });
-		assert.strictEqual(blankSender.displayName, 'Codex');
+		assert.strictEqual(cliDisplayName(blankSender.displayName), 'Codex');
 		assert.deepStrictEqual(blankSender.saidSource, { kind: 'agent', alias: 'a3' });
 		assert.deepStrictEqual(namedSender.saidSource, { kind: 'agent', name: 'Maker', alias: 'a2' });
 	});

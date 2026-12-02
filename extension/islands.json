@@ -138,7 +138,7 @@
 		},
 		"core/ports.ts": {
 			"Agent operations": ["FacadeResult", "FrameworkPin", "LocationPort", "LogPort", "Pin", "PinLaunch", "RunChange", "RunFacts", "RunId", "SaidSource"],
-			"Agent pickers": ["Agents", "FacadeShell", "HumanPort", "LocationCatalog", "LogPort", "RunFacts", "RunId"],
+			"Agent pickers": ["Agents", "FacadeShell", "HumanPort", "LocationCatalog", "RunFacts", "RunId"],
 			"Card model and filtering": ["Agents", "Disposable", "Event", "FacadeResult", "LocationCatalog", "LogPort", "MachineLocation", "RunChange", "RunFacts", "RunId"],
 			"Connection and reconnect": ["Disposable", "Event"],
 			"Directory catalog and history": ["Catalog", "Disposable", "Event", "FolderRead", "LaunchPreferences", "Location", "LocationCatalog", "LocationId", "LogPort", "MachineLocation", "WorkspaceFolderInfo"],
@@ -306,16 +306,16 @@
 			"New Agent flow": ["BACK", "Flow", "LoadedRows", "pickLoaded"]
 		},
 		"ui/presentation.ts": {
-			"Agent operations": ["agentTarget", "cliDisplayName"],
+			"Agent operations": ["agentTarget"],
 			"Agent pickers": ["agentTarget", "ago", "cliDisplayName", "cliIcon", "editSettingsFileLabel", "plainText"],
-			"Card model and filtering": ["agentCountText"],
+			"Card model and filtering": ["agentCountText", "cliDisplayName"],
 			"Editor tabs": ["cliTerminalIcon"],
 			"Location rows": ["agentCountText", "plainText"],
 			"New Agent flow": ["cliIcon", "plainText"],
 			"Root": ["openSettingsLabel"]
 		},
 		"webview/protocol.ts": {
-			"Card model and filtering": ["Card", "DetailFacts", "PanelState"]
+			"Card model and filtering": ["Card", "DetailFacts", "DetailPlace", "PanelState"]
 		}
 	}
 }

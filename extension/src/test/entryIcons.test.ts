@@ -67,7 +67,7 @@ suite('Entry icons (CONFIGURATION-2.4)', () => {
 			disposables = registerFrameworkUi({
 				agents: { list: () => [agent], get: run => run === agent.id ? agent : undefined, onDidChange: emitter.event, pins: () => [],
 					reorderPins: () => undefined, open: async () => false, stop: async () => undefined,
-					setPinned: async () => undefined, rename: async () => undefined, title: async () => undefined },
+					setPinned: async () => undefined, rename: async () => undefined },
 				locations: { snapshot: () => ({ locations: [], folders: [], pending: false }), resolve: () => undefined,
 					refresh: async () => undefined, onDidChange: emitter.event,
 					workspaceLocations: () => [], placeOf: () => assert.fail(), locationAt: () => undefined, readFolder: () => assert.fail() },

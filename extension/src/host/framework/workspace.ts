@@ -711,12 +711,12 @@ export class FrameworkWorkspace implements Disposable {
 		});
 	}
 
-	/** Reserve one sessionless start before sending it, even across a reload or another window. */
+	/** Reserve a sessionless start or confirm that the same DAPI-28 request ID still belongs to this Pin. */
 	beginPinRestart(expected: FrameworkPin, requestId: string): boolean {
 		const saved = this.edit(latest => ({
 			...latest,
 			pins: latest.pins.map(pin => pin.id === expected.id && sameRef(refOf(pin), refOf(expected))
-				&& !pin.conversation.sessionId && !pin.restartAttempt ? { ...pin, restartAttempt: requestId } : pin)
+				&& !pin.conversation.sessionId && !pin.restartAttempt && !expected.restartAttempt ? { ...pin, restartAttempt: requestId } : pin)
 		}));
 		return saved.pins.some(pin => pin.id === expected.id && sameRef(refOf(pin), refOf(expected))
 			&& pin.restartAttempt === requestId);

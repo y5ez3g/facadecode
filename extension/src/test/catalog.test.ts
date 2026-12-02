@@ -192,7 +192,7 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 				const disposables = registerFrameworkUi({
 					agents: { list: () => [], get: () => undefined, onDidChange: emitter.event, pins: () => [], reorderPins: () => undefined,
 						open: async () => false, stop: async () => undefined,
-						setPinned: async () => undefined, rename: async () => undefined, title: async () => undefined },
+						setPinned: async () => undefined, rename: async () => undefined },
 					locations: { snapshot: () => ({ locations: [], folders: [], pending: false }), resolve: () => undefined,
 						refresh: async () => undefined, onDidChange: emitter.event,
 						workspaceLocations: () => [], placeOf: () => assert.fail(), locationAt: () => undefined, readFolder: () => assert.fail() },

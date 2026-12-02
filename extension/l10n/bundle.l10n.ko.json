@@ -1,5 +1,6 @@
 {
 	"its previous start did not complete": "이전 시작이 완료되지 않았습니다",
+	"the one-hour window to confirm its previous start has expired": "이전 시작을 확인할 수 있는 1시간 기한이 지났습니다",
 	"the agent has ended. Use Resume Agent to continue": "에이전트가 종료되었습니다. 계속하려면 Resume Agent를 사용하세요",
 	"the agent is no longer running": "에이전트가 더 이상 실행 중이 아닙니다",
 	"Could not open {0}: {1}.": "{0}을(를) 열 수 없습니다: {1}.",
@@ -33,7 +34,6 @@
 	"Run '{0}'.": "'{0}'을(를) 실행하세요.",
 	"Could not open facade.json: {0}.": "facade.json을 열 수 없습니다: {0}.",
 	"Could not open facade.json: Facade Code did not provide its path.": "facade.json을 열 수 없습니다: Facade Code가 경로를 제공하지 않았습니다.",
-	"Could not create {0}: {1}.": "{0}을(를) 만들 수 없습니다: {1}.",
 	"the terminal did not open in time": "터미널이 제시간에 열리지 않았습니다",
 	"Connection lost. Reconnecting… Keys typed while disconnected are not sent.": "연결이 끊겼습니다. 다시 연결하는 중… 연결이 끊긴 동안 입력한 키는 전송되지 않습니다.",
 	"the terminal was closed while connecting": "연결하는 동안 터미널이 닫혔습니다",

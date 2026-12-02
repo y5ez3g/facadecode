@@ -230,8 +230,9 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 		}
 		return ended.map(({ candidate, ref }) => {
 			const name = candidate.name?.trim() ?? '';
-			// DAPI-17: IDE replies omit native session names for ended records. Their title is a terminal title.
-			const sessionName = candidate.session_name?.trim();
+			// PICK-35: the native session name, as the Shell's resume list shows it; a Framework that gives IDE callers
+			// none (0.0.2) leaves the title the CLI set.
+			const session = candidate.session_name?.trim() || candidate.title?.trim();
 			const machine = candidate.machine_id;
 			const info = machines.find(each => each.machine_id === machine);
 			if (!machineNames.has(machine) && info?.name?.trim()) { machineNames.set(machine, info.name.trim()); }
@@ -240,11 +241,11 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 			const repeated = (names.get(nameKey(candidate)) ?? 0) > 1;
 			const [folder, context] = placeParts(deps, machine, candidate.folder);
 			return {
-				label: rowText(name ? (repeated ? `${name} · ${ref.agent_id}` : name) : '-'),
-				description: rowText(agoText(timeOf(candidate)), folder, context, sessionName),
+				label: rowText(name ? (repeated ? `${name} · ${ref.agent_id}` : name) : session || '-'),
+				description: rowText(agoText(timeOf(candidate)), folder, context, session),
 				iconPath: icon(candidate.cli),
 				cli: candidate.cli,
-				searchText: [candidate.folder, reference, candidate.session, sessionName, candidate.title, nameOf(machine)].join(' '),
+				searchText: [candidate.folder, reference, candidate.session, candidate.session_name, candidate.title, nameOf(machine)].join(' '),
 				candidate,
 				target: agentTarget({ name, cli: candidate.cli, reference, repeated })
 			};
@@ -260,7 +261,7 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 			.filter(candidate => candidate.target.kind === 'session');
 		await readPlaces(sessions);
 		return sessions.sort((a, b) => timeOf(b) - timeOf(a)).map(candidate => {
-			// A saved-session record carries its native name in title even for an IDE caller (DAPI-22).
+			// PICK-35: the native session name where Framework gives it; Framework 0.0.2 puts it in title for an IDE caller (DAPI-22).
 			const title = candidate.session_name?.trim() || candidate.title?.trim();
 			const characters = [...title ?? ''];
 			const [folder, context] = placeParts(deps, candidate.machine_id, candidate.folder);
@@ -269,7 +270,7 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 				description: rowText(agoText(timeOf(candidate)), folder, context),
 				iconPath: icon(candidate.cli),
 				cli: candidate.cli,
-				searchText: [candidate.folder, candidate.session, title, nameOf(candidate.machine_id)].join(' '),
+				searchText: [candidate.folder, candidate.session, candidate.session_name, candidate.title, nameOf(candidate.machine_id)].join(' '),
 				candidate,
 				target: title || cliDisplayName(candidate.cli)
 			};

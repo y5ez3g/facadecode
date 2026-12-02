@@ -1,5 +1,6 @@
 {
 	"its previous start did not complete": "son démarrage précédent n'a pas abouti",
+	"the one-hour window to confirm its previous start has expired": "le délai d’une heure pour confirmer le démarrage précédent a expiré",
 	"the agent has ended. Use Resume Agent to continue": "l'agent est terminé. Utilisez « Resume Agent » pour continuer",
 	"the agent is no longer running": "l'agent n'est plus en cours d'exécution",
 	"Could not open {0}: {1}.": "Impossible d'ouvrir {0} : {1}.",
@@ -33,7 +34,6 @@
 	"Run '{0}'.": "Exécutez '{0}'.",
 	"Could not open facade.json: {0}.": "Impossible d'ouvrir facade.json : {0}.",
 	"Could not open facade.json: Facade Code did not provide its path.": "Impossible d'ouvrir facade.json : Facade Code n'a pas fourni son chemin.",
-	"Could not create {0}: {1}.": "Impossible de créer {0} : {1}.",
 	"the terminal did not open in time": "le terminal ne s'est pas ouvert à temps",
 	"Connection lost. Reconnecting… Keys typed while disconnected are not sent.": "Connexion perdue. Reconnexion… Les touches saisies pendant la déconnexion ne sont pas envoyées.",
 	"the terminal was closed while connecting": "le terminal a été fermé pendant la connexion",
