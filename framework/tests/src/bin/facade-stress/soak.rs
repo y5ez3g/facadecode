@@ -13,7 +13,7 @@
 //! - At the end of the soak, each token is counted in the user records of the sessions the CLIs
 //!   saved: once confirms its delivery; missing or more than once is listed.
 //!
-//! Cells: `ramp.real.soak.delivery`, `.turn`, `.echo` (every tenth key, and every key not echoed),
+//! Cells: `ramp.real.soak.delivery`, `.turn`, `.echo` and `.echo.frames`,
 //! `ramp.real.soak` and `ramp.real.idle-after` (the samples), `ramp.real.soak.operations`, and the
 //! slopes per hour of both phases and per 10,000 operations of the soak after the warm-up.
 //! `soak.md` sums it up.
@@ -119,41 +119,14 @@ fn disk(ramp: &Ramp) -> Map<String, Value> {
 
 /// One sample: Facade's processes, the disk use (taken every 10 s, the last one in between),
 /// and the operations so far.
-fn look(
+fn add_soak_parts(
+    parts: &mut Map<String, Value>,
     ramp: &Ramp,
-    watched: &[(String, i32)],
     ops: &Ops,
     disk_last: &mut Map<String, Value>,
     round: u64,
     began: Instant,
-) -> Map<String, Value> {
-    let mut parts = Map::new();
-    let mut facade = 0.0;
-    for service in ["daemon", "keeper"] {
-        if let Some(pid) = ramp.pid(service) {
-            let usage = perf::usage(pid);
-            if usage.mb.is_finite() {
-                facade += usage.mb;
-            }
-            parts.extend(usage.parts(service));
-        }
-    }
-    let parents = perf::process_parents();
-    let (mut relays, mut relays_mb) = (0, 0.0);
-    for (_, pid) in watched {
-        for p in perf::process_tree(&parents, *pid) {
-            if perf::process_name(p).is_some_and(|name| name.starts_with("facade-mcp")) {
-                let mb = perf::memory_mb(p);
-                if mb.is_finite() {
-                    relays += 1;
-                    relays_mb += mb;
-                }
-            }
-        }
-    }
-    parts.insert("relays".into(), json!(relays));
-    parts.insert("relays_mb".into(), json!(relays_mb));
-    parts.insert("facade_mb".into(), json!(facade + relays_mb));
+) {
     if round.is_multiple_of(10) {
         *disk_last = disk(ramp);
     }
@@ -163,7 +136,6 @@ fn look(
     parts.insert("ops_keys".into(), json!(ops.keys.load(Ordering::Relaxed)));
     parts.insert("ops_total".into(), json!(ops.total()));
     parts.insert("seconds".into(), json!(began.elapsed().as_secs_f64()));
-    parts
 }
 
 /// One agent's sender until `deadline`: a message, its turn, the next.
@@ -356,17 +328,12 @@ pub(super) fn soak(
     row: &mut Row,
     busy: &[RealAgent],
     probe: &RealAgent,
+    resources: &mut ResourceSampler,
     recorder: &mut Recorder,
     level: usize,
 ) -> String {
     let options = ramp.options;
     let suite = options.suite.as_str();
-    let watched = {
-        let mut wire = Wire::open_socket(&ramp.socket()).expect("the ramp's daemon listens");
-        let mut all = busy.to_vec();
-        all.push(probe.clone());
-        agent_pids(&mut wire, &all, ramp.clis)
-    };
     let ops = Ops::default();
     let found = Mutex::new(Found {
         tokens: vec![Vec::new(); busy.len()],
@@ -398,31 +365,26 @@ pub(super) fn soak(
                     break;
                 }
                 let at = Instant::now();
-                let mut parts = look(ramp, &watched, &ops, &mut disk_last, round, began);
+                let (cell, index) = if now == 0 {
+                    ("ramp.real.soak", round as u32)
+                } else {
+                    ("ramp.real.idle-after", idle_round)
+                };
+                let mut sample = resources.take(suite, cell, index);
+                add_soak_parts(&mut sample.parts, ramp, &ops, &mut disk_last, round, began);
                 if now == 0 {
-                    let warm = began.elapsed() < Duration::from_secs(options.warmup_seconds);
-                    parts.insert("warmup".into(), json!(warm));
-                    add(
-                        &recorder,
-                        resource_sample(suite, "ramp.real.soak", 1, round as u32, parts.clone()),
-                    );
-                    if !warm {
-                        soaked.push(parts);
+                    let warm = began.elapsed() < secs(options.warmup_seconds);
+                    sample.parts.insert("warmup".into(), json!(warm));
+                    if sample.ok && !warm {
+                        soaked.push(sample.parts.clone());
                     }
                 } else {
-                    add(
-                        &recorder,
-                        resource_sample(
-                            suite,
-                            "ramp.real.idle-after",
-                            1,
-                            idle_round,
-                            parts.clone(),
-                        ),
-                    );
-                    idled.push(parts);
+                    if sample.ok {
+                        idled.push(sample.parts.clone());
+                    }
                     idle_round += 1;
                 }
+                add(&recorder, sample);
                 round += 1;
                 std::thread::sleep((at + secs(1)).saturating_duration_since(Instant::now()));
             }
@@ -432,50 +394,48 @@ pub(super) fn soak(
         let echo = scope.spawn(|| {
             let mut failed = 0usize;
             let mut times = Vec::new();
-            let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                TestTerminal::spawn(&mut ramp.facade(&["attach", &probe.id]), 120, 40)
-            }));
-            let Ok(mut term) = opened else {
-                fault(&found, "the probe's attach did not open".into());
-                return (1, times);
+            let cell = "ramp.real.soak.echo";
+            let cli = &ramp.clis[probe.cli].cli;
+            let mut term = match perf::EchoProbe::spawn(
+                &mut ramp.facade(&["attach", &probe.id]),
+                cli,
+                120,
+                40,
+            ) {
+                Ok(term) => term,
+                Err(error) => {
+                    fault(&found, error.to_string());
+                    add(
+                        &recorder,
+                        Sample::new(suite, cell, 1, 0).failed(error.to_string()),
+                    );
+                    return (1, times);
+                }
             };
-            std::thread::sleep(Duration::from_millis(1500));
             let mut n = 0u32;
             while echoing.load(Ordering::Relaxed) {
                 let key = b'a' + (n % 20) as u8;
-                let from = term.output_len();
-                let at = Instant::now();
-                term.send(&[key]);
-                let seen = term.wait_for_bytes(from, &[key], secs(10));
+                let attempt = term.key(key, secs(10));
                 ops.keys.fetch_add(1, Ordering::Relaxed);
-                let sample = Sample::new(suite, "ramp.real.soak.echo", 1, n);
-                if seen {
-                    let ms = ms_since(at);
-                    times.push(ms);
-                    if n.is_multiple_of(10) {
-                        add(&recorder, sample.total(ms));
-                    }
+                let sample = attempt.sample(Sample::new(suite, cell, 1, n));
+                if sample.ok {
+                    times.push(sample.t_ms);
                 } else {
                     failed += 1;
-                    add(&recorder, sample.failed("no echo within 10 s"));
                     if failed <= 5 {
                         fault(
                             &found,
-                            format!("key {n} to the probe not echoed within 10 s"),
+                            format!("key {n}: {}", sample.error.as_deref().unwrap_or("no echo")),
                         );
                     }
                 }
+                add(&recorder, sample);
                 n += 1;
-                if n.is_multiple_of(20) {
-                    // Never submitted: the draft goes again.
-                    term.send(&[0x7f; 20]);
-                    std::thread::sleep(Duration::from_millis(200));
-                }
                 std::thread::sleep(Duration::from_millis(30));
             }
-            term.send(&vec![0x7f; (n % 20) as usize]);
-            term.send(b"\x1d");
-            let _ = term.wait_exit(Duration::from_millis(500));
+            if let Some(sample) = frames_sample(suite, cell, term.finish()) {
+                add(&recorder, sample);
+            }
             (failed, times)
         });
         std::thread::scope(|senders| {

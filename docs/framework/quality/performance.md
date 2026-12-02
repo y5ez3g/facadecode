@@ -201,6 +201,26 @@ the SSH session uses can be several ms faster than ping, so both are recorded.
   route's round trip.
 - **Samples.** 100-200 per cell where the spread is small, more where p95 is noisy; three interleaved batches;
   failures and timeouts kept. Percentiles are nearest rank with exact order-statistic 95% intervals.
+- **Process resources.** Each machine samples its own process table during real-CLI load and idle. The sampler
+  assigns each process once to the daemon, keeper, relays, Windows console hosts, a CLI's process trees, or other
+  processes. `facade_mb` covers the daemon, keeper and relays. `cli_<name>_mb` is a CLI's total and
+  `agent_<name>_mb` is its median per-agent memory. The memory measure is physical footprint on macOS, PSS
+  on Linux and private working set with private commit on Windows. Process CPU counters are converted from Mach
+  ticks using the macOS timebase, from ticks at `_SC_CLK_TCK` on Linux, and from 100 ns units on Windows. Each
+  interval matches the PID and creation time at both ends. `*_cpu_percent` is relative to one logical core, and
+  `*_cpu_host_percent` divides that result by the number of online logical cores. The whole-machine CPU reading
+  uses the newest baseline at least 1.5 seconds earlier and reports the window in `host_cpu_window_s`. Linux counts
+  iowait as idle and checks every CPU field for a decrease. An invalid host window records a null percentage and
+  a `host_cpu_error` reason. Before sampling, read each service identity from its lock and every agent identity,
+  including the echo probe, from the daemon's launch record. Verify the PID and birth value at registration and from
+  the first snapshot. The probe contributes resources and the load level counts the agents that carry the workload.
+  A missing, shared or reused root PID makes its group's resources null and records the reason in `*_root_errors`.
+  Group CPU needs every registered root at both ends of the interval. Ramp cooldown registers the daemon and keeper
+  again after stopping the agents. It continues reporting host counters after the services exit on idle (LIFE-39, LIFE-40).
+  A failed table read is a failed sample. The process counts show the coverage of the other-process totals.
+  The summary and table report p50, p95, peak and the number of complete and attempted samples for each resource.
+  CPU baseline samples supply no CPU attempt.
+  [Native counter verification](../../../framework/tests/tests/process_sampler.rs)
 - **Real CLIs.** Normal-path cells send one-word prompts to the cheapest available models in isolated Facade
   homes. The stress ramp starts agents in waves of ten, sends counting prompts to make them busy, then measures
   one-to-all fanout and simultaneous senders. Configuration files are compared before and after, and only what
@@ -227,6 +247,12 @@ recompute and compare.
 
 The breakdowns cited on this page (commits per message, where start and cold-connect time goes, threads under
 load) come from measurement builds' marks and counters, summarized in each run's `summary.json`.
+
+The real-CLI attach probe records the key's monotonic time in `at_ns` and the time the complete draft first
+appears in `parts.echo.shown_ns`. The matching frame index points into the `frames_ns` array in the probe's
+`.echo.frames` sample. The probe observes for two more seconds after its deadline. A late echo retains its time
+and counts as a deadline failure. An echo with no observed match retains the last observation time.
+[Terminal frame rules](../spec/terminals.md#rules)
 
 ### Earlier baseline: the 0.0.2 acceptance round
 
