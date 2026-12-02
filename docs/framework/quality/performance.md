@@ -159,9 +159,12 @@ flood. In the three pairs above, send p95 fell by 1.3, 0.5 and 1.6 ms.
 - **Linux file-watch limit.** Each Linux user may open 128 inotify instances by default
   (`fs.inotify.max_user_instances`). Idle real CLIs hold 0-6 each (Antigravity 6, Copilot 4, OpenCode 3, Grok
   Build 3, Codex 2, Kiro 2, Claude Code 1, Qoder 1; Pi, Oh My Pi, Devin and Muse Code none), so about 78 agents of
-  the mix used here fit on a default system. Past that, a CLI that cannot open one may never draw; Facade reports
-  that its tools did not connect within 30 seconds of its start. To run more, raise the limit, for example
-  `sysctl fs.inotify.max_user_instances=1024`.
+  the mix used here fit on a default system. Past that, a CLI that cannot open one may never draw. At its startup
+  deadline Facade asks the kernel whether the account has room for another instance. When the limit is full, the
+  startup error gives the limit and the number of visible inotify file descriptors. Duplicated descriptors and
+  restricted processes can make that count differ from the kernel's instance count. To run more, an administrator
+  can run `sudo sysctl -w fs.inotify.max_user_instances=1024`. To keep the setting after reboot, run
+  `sudoedit /etc/sysctl.d/90-facade-inotify.conf` and set `fs.inotify.max_user_instances = 1024`.
 - **Oh My Pi started many at once.** Oh My Pi keeps its own SQLite database in the user's home. When several of
   its agents start in the same moment, it can report "database is locked" while loading its MCP servers, so it runs
   without Facade's tools; Facade then shows the agent in Error because its tools did not connect. Restarting that

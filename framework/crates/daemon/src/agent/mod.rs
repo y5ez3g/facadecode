@@ -14,6 +14,7 @@ mod input_gate;
 mod person;
 mod readiness;
 mod screen;
+mod startup_diagnostic;
 mod state;
 mod terminal;
 #[cfg(test)]
