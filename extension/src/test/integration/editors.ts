@@ -85,21 +85,51 @@ export function editorBuildCommit(executable: string, expectedVersion: string): 
  */
 export const EDITOR_FLAGS = ['--no-sandbox', '--disable-gpu-sandbox', '--disable-updates', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust'];
 
-/** The portable root keeps VS Code's argv.json inside the test as well as the three directory arguments. */
+/**
+ * Every test editor's settings turn VS Code's built-in AI off - its chat, its agent host's Claude and Codex providers, the sessions
+ * it prepares in advance and MCP - as that agent host otherwise reads the person's homes and runs the MCP servers configured there
+ * (VERIFICATION-2.1). There is no one switch for the agent host, so the editor also gets homes of its own (editorProfile).
+ */
+export const NO_EDITOR_AI = {
+	'chat.disableAIFeatures': true,
+	'chat.agentHost.claudeAgent.enabled': false,
+	'chat.agentHost.codexAgent.enabled': false,
+	'chat.agentHost.experimental.prewarmSessions': false,
+	'chat.agentHost.githubMcpServer.enabled': false,
+	'chat.mcp.access': 'none',
+	'chat.mcp.enabled': false,
+	'chat.mcp.discovery.enabled': false
+} as const;
+
+/**
+ * The portable root keeps VS Code's argv.json inside the test as well as the three directory arguments, and the homes VS Code's
+ * built-in agent host reads - Copilot's, its cache, Codex's and Claude's - whatever the profile, so that the person's MCP servers
+ * and session state never meet a test (VERIFICATION-2.1). HOME and USERPROFILE stay the person's: Remote-SSH reads `~/.ssh`. A
+ * runner that sets one of these variables itself spreads it after this environment.
+ */
 export function editorProfile(root: string, name: string, extensions?: string) {
 	const portable = path.join(root, name);
 	const user = path.join(portable, 'user-data');
+	const homes = {
+		COPILOT_HOME: path.join(portable, 'copilot-home'),
+		COPILOT_CACHE_HOME: path.join(portable, 'copilot-cache'),
+		CODEX_HOME: path.join(portable, 'codex-home'),
+		CLAUDE_CONFIG_DIR: path.join(portable, 'claude-config')
+	};
+	for (const folder of Object.values(homes)) {
+		fs.mkdirSync(folder, { recursive: true });
+	}
 	return {
 		user,
 		args: ['--user-data-dir', user, '--extensions-dir', extensions ?? path.join(portable, 'extensions'), '--shared-data-dir', path.join(portable, 'shared-data')],
-		env: { VSCODE_PORTABLE: portable }
+		env: { VSCODE_PORTABLE: portable, ...homes }
 	};
 }
 
 /** Variables an editor, Git or a CLI session could pass on: none of them may reach the test editor. */
 export function sanitizedEnvironment(): void {
 	for (const name of Object.keys(process.env)) {
-		if (/^(VSCODE_|CLAUDE_|CODEX_|GEMINI_|ANTIGRAVITY_|MUSE_|OPENCODE_|PI_|ANTHROPIC_|OPENAI_|QWEN_|FACADE_|ELECTRON_RUN_AS_NODE$|GIT_ASKPASS$|SSH_ASKPASS$)/i.test(name) && name.toUpperCase() !== 'VSCODE_EXECUTABLE') {
+		if (/^(VSCODE_|CLAUDE_|CODEX_|COPILOT_|GEMINI_|ANTIGRAVITY_|MUSE_|OPENCODE_|PI_|ANTHROPIC_|OPENAI_|QWEN_|FACADE_|ELECTRON_RUN_AS_NODE$|GIT_ASKPASS$|SSH_ASKPASS$)/i.test(name) && name.toUpperCase() !== 'VSCODE_EXECUTABLE') {
 			delete process.env[name];
 		}
 	}

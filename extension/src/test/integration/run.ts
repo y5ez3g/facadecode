@@ -14,7 +14,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { BUILT_INS } from './builtinFixtures';
-import { frameworkCall, frameworkListens, frameworkProgram, EDITOR_FLAGS, editorProfile, endFramework, endEditors, fakeClis, newRepository, officialEditor, sanitizedEnvironment, testProcessCleanup } from './editors';
+import { frameworkCall, frameworkListens, frameworkProgram, EDITOR_FLAGS, editorProfile, endFramework, endEditors, fakeClis, newRepository, NO_EDITOR_AI, officialEditor, sanitizedEnvironment, testProcessCleanup } from './editors';
 import { focusProbe } from './focusProbe';
 import { runRemoteWorktree } from './remoteWorktree';
 import { assertTemporaryState, probeEnvironment } from './probeState';
@@ -191,14 +191,18 @@ async function main(): Promise<void> {
 	if (!fs.existsSync(agySettingsFile)) { fs.writeFileSync(agySettingsFile, '{}\n'); }
 
 	/** What agents' terminals are given - the suite's home folder, and `more` - by the editor's terminal settings. */
-	const isolatedStorage = { XDG_CONFIG_HOME: path.join(agentsHome, '.config'), XDG_DATA_HOME: path.join(agentsHome, '.local', 'share'), XDG_CACHE_HOME: path.join(agentsHome, '.cache'), XDG_STATE_HOME: path.join(agentsHome, '.local', 'state') };
+	// Codex's and Copilot's homes as the agents' own home has them, over the editor's own (editorProfile), which the window would pass on
+	const isolatedStorage = { XDG_CONFIG_HOME: path.join(agentsHome, '.config'), XDG_DATA_HOME: path.join(agentsHome, '.local', 'share'), XDG_CACHE_HOME: path.join(agentsHome, '.cache'), XDG_STATE_HOME: path.join(agentsHome, '.local', 'state'),
+		CODEX_HOME: path.join(agentsHome, '.codex'), COPILOT_HOME: path.join(agentsHome, '.copilot') };
 	const terminalEnv = (more: { readonly [name: string]: string } = {}) => ({
 		'terminal.integrated.env.windows': { USERPROFILE: agentsHome, ...isolatedStorage, ...more },
 		'terminal.integrated.env.osx': { HOME: agentsHome, ...isolatedStorage, ...more },
 		'terminal.integrated.env.linux': { HOME: agentsHome, ...isolatedStorage, ...more }
 	});
-	// The editor's settings: the agents' terminals isolated, and nothing that would stop a test. The CLIs are Facade Extension's settings file's.
+	// The editor's settings: the agents' terminals isolated, its built-in AI off, and nothing that would stop a test. The CLIs are Facade
+	// Extension's settings file's.
 	const settings = {
+		...NO_EDITOR_AI,
 		...terminalEnv(),
 		'security.workspace.trust.enabled': false,
 		'terminal.integrated.enablePersistentSessions': false,
@@ -272,6 +276,7 @@ async function main(): Promise<void> {
 				extensionTestsPath: path.join(__dirname, 'index'),
 				launchArgs: [folder, '--disable-extensions', ...profile.args],
 				extensionTestsEnv: {
+					...profile.env,
 					FACADE_HOME: facade,
 					FACADE_IT_RECORD: record,
 					FACADE_IT_AGENTS_HOME: agentsHome,
@@ -279,8 +284,7 @@ async function main(): Promise<void> {
 					CLAUDE_CONFIG_DIR: claude,
 					...(grep ? { FACADE_IT_GREP: grep } : {}),
 					...(expectedTest ? { FACADE_IT_EXPECT_TESTS: expectedTest } : {}),
-					...env,
-					...profile.env
+					...env
 				}
 			});
 		} finally {
@@ -692,7 +696,7 @@ async function main(): Promise<void> {
 		const env = { ...process.env, FACADE_HOME: facade, FACADE_IT_RECORD: path.join(root, 'lifetime-cli'), FACADE_IT_WINDOW_LIFETIME: out, CLAUDE_CONFIG_DIR: claudeConfig };
 		const start = () => spawn(executable, [folder, '--new-window', '--disable-extensions', ...profile.args,
 			`--extensionDevelopmentPath=${extension}`, `--extensionDevelopmentPath=${windowComponent}`, `--extensionDevelopmentPath=${driver}`, ...EDITOR_FLAGS],
-			{ env: { ...env, ...profile.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+			{ env: { ...env, ...profile.env, CLAUDE_CONFIG_DIR: claudeConfig }, stdio: ['ignore', 'pipe', 'pipe'] });
 		const screen = (agent: string) => execFileSync(frameworkPrograms, ['screen', agent, '--lines', '120'], { env, encoding: 'utf8', timeout: 20_000 });
 		const list = async () => (await frameworkCall(facade, 'agent.list', {})).agents;
 		const inspect = (agent: string) => frameworkCall(facade, 'agent.inspect', { target: agent });
@@ -793,7 +797,7 @@ async function main(): Promise<void> {
 				`--extensionDevelopmentPath=${failedStart ? faultStage : extension}`,
 				...withComponent ? [`--extensionDevelopmentPath=${windowComponent}`] : [],
 				`--extensionDevelopmentPath=${driver}`, `--remote-debugging-port=${port}`, '--locale=en', ...EDITOR_FLAGS],
-				{ env: { ...env, ...profile.env, FACADE_IT_WINDOW_CONTROL: control,
+				{ env: { ...env, ...profile.env, CLAUDE_CONFIG_DIR: claudeConfig, FACADE_IT_WINDOW_CONTROL: control,
 					...withComponent ? {} : { FACADE_IT_WINDOW_NO_COMPONENT: '1' },
 					...failedStart ? { FACADE_IT_WINDOW_STARTUP_FAILURE: '1' } : {},
 					...incompatible ? { FACADE_IT_WINDOW_INCOMPATIBLE: '1' } : {} }, stdio: ['ignore', 'pipe', 'pipe'] });

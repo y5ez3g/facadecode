@@ -37,7 +37,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { DatabaseSync } from 'node:sqlite';
 import type { DaemonOperations, InspectResult } from '../../base/frameworkProtocol';
-import { callInFramework, frameworkCall, detachedStartReference, EDITOR_FLAGS, editorBuildCommit, editorProfile, endFramework, endEditors, fakeClis, newRepository, officialEditor, registeredWindow, sanitizedEnvironment, testProcessCleanup, until } from './editors';
+import { callInFramework, frameworkCall, detachedStartReference, EDITOR_FLAGS, editorBuildCommit, editorProfile, endFramework, endEditors, fakeClis, newRepository, NO_EDITOR_AI, officialEditor, registeredWindow, sanitizedEnvironment, testProcessCleanup, until } from './editors';
 import { checkClosedAgent, lifetimeDriverFiles, windowLifetime } from './windowLifetime';
 import { multiWindowDriverFiles, frameworkMultiWindow, withFrameworkWindows } from './frameworkMultiWindow';
 
@@ -222,6 +222,7 @@ async function main(): Promise<void> {
 	const localFake = path.join(root, 'fake-cli');
 	const localSettings = () => fs.writeFileSync(path.join(facade, 'facade.json'), facadeSettings(localFake), { mode: 0o600 });
 	const settings = {
+		...NO_EDITOR_AI,
 		'security.workspace.trust.enabled': false,
 		'terminal.integrated.enablePersistentSessions': false,
 		'window.restoreWindows': 'none',

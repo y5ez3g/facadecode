@@ -8,7 +8,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { AgentRef } from '../../base/frameworkProtocol';
-import { frameworkCall, EDITOR_FLAGS, editorProfile, officialEditor, sanitizedEnvironment } from './editors';
+import { frameworkCall, EDITOR_FLAGS, editorProfile, NO_EDITOR_AI, officialEditor, sanitizedEnvironment } from './editors';
 import { multiWindowDriverFiles, withFrameworkWindows } from './frameworkMultiWindow';
 
 const SCENARIO = 'a_remote_worktree_is_shared_by_the_shell_and_editor';
@@ -85,6 +85,7 @@ async function observeWorktree(args: readonly string[]): Promise<void> {
 		const user = path.join(profile.user, 'User');
 		fs.mkdirSync(user, { recursive: true });
 		fs.writeFileSync(path.join(user, 'settings.json'), JSON.stringify({
+			...NO_EDITOR_AI,
 			'facade.framework': 'auto',
 			'terminal.integrated.enablePersistentSessions': false,
 			'window.restoreWindows': 'none',
