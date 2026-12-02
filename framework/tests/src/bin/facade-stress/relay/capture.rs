@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::host::service_pid;
 use super::ledger::{AgentRoot, Batch, Reader};
+use super::turns::Watch;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Capture {
@@ -27,6 +28,8 @@ pub(super) struct Observer {
     sampler: ProcessSampler,
     agents: Vec<AgentRoot>,
     roots: ProcessRoots,
+    watch: Option<Watch>,
+    watch_issue: Option<String>,
     next_resource: Instant,
     index: u32,
 }
@@ -50,6 +53,10 @@ impl Observer {
                 .map_err(|error| format!("{}: {error:#}", agent.id));
             roots.agent(&agent.profile, pid);
         }
+        let (watch, watch_issue) = match Watch::start(home, &reader.machine, &agents, tag) {
+            Ok(watch) => (Some(watch), None),
+            Err(error) => (None, Some(format!("{error:#}"))),
+        };
         Ok(Self {
             home: home.to_path_buf(),
             reader,
@@ -59,13 +66,22 @@ impl Observer {
             sampler: ProcessSampler::default(),
             agents,
             roots,
+            watch,
+            watch_issue,
             next_resource: Instant::now(),
             index: 0,
         })
     }
 
     pub fn poll(&mut self, phase: &str) -> Result<Capture> {
-        let batch = self.reader.poll(&self.tag)?;
+        let mut batch = self.reader.poll(&self.tag)?;
+        batch.subscription_issue = self.watch_issue.take();
+        for update in self.watch.iter().flat_map(Watch::drain) {
+            match update {
+                Ok(update) => batch.observations.push(update),
+                Err(issue) => batch.subscription_issue = Some(issue),
+            }
+        }
         let now = Instant::now();
         let (resource, ended) = if now >= self.next_resource {
             self.next_resource = now + Duration::from_secs(1);

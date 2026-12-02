@@ -1,15 +1,17 @@
 //! Inboxes and send routes are read on the machines that stamped them (MSG-9, MSG-10, MSG-44).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
-use facade_base::time::parse_iso_time;
+use facade_base::time::{iso_time, parse_iso_time};
 use facade_scenarios::perf::{Recorder, Sample};
 use facade_scenarios::serde_json::json;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
+
+use super::turns::{Observation, Turn};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub(super) struct AgentId {
@@ -93,6 +95,17 @@ pub(super) struct SendRoute {
 pub(super) struct Batch {
     pub deliveries: Vec<Delivery>,
     pub routes: Vec<SendRoute>,
+    pub observations: Vec<Observation>,
+    pub subscription_issue: Option<String>,
+}
+
+impl Batch {
+    pub fn is_empty(&self) -> bool {
+        self.deliveries.is_empty()
+            && self.routes.is_empty()
+            && self.observations.is_empty()
+            && self.subscription_issue.is_none()
+    }
 }
 
 /// The SQLite reader owns no writes. One short read transaction takes each increment and
@@ -323,6 +336,23 @@ pub(super) struct Ledger {
     pub steps: HashMap<AgentId, usize>,
     confirmed: HashMap<Baton, usize>,
     pub duplicate_candidates: Vec<(usize, usize)>,
+    pub subscription_issues: BTreeMap<String, String>,
+    turns: HashMap<(AgentId, Baton), Turn>,
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct SplitCoverage {
+    eligible: usize,
+    split: usize,
+    idle: usize,
+    waited: usize,
+    percent: f64,
+}
+
+struct Split {
+    ready_at: SystemTime,
+    facade_ms: f64,
+    wait_ms: Option<f64>,
 }
 
 impl Ledger {
@@ -337,6 +367,8 @@ impl Ledger {
             steps: HashMap::new(),
             confirmed: HashMap::new(),
             duplicate_candidates: Vec::new(),
+            subscription_issues: BTreeMap::new(),
+            turns: HashMap::new(),
         }
     }
 
@@ -350,7 +382,30 @@ impl Ledger {
                     .is_some_and(|id| id.starts_with(&self.seed_prefix)))
     }
 
-    pub fn ingest(&mut self, batch: Batch, mut observe: impl FnMut(&Delivery, bool)) {
+    pub fn ingest(
+        &mut self,
+        machine: &str,
+        batch: Batch,
+        mut observe: impl FnMut(&Delivery, bool, usize),
+    ) {
+        if let Some(issue) = batch.subscription_issue {
+            self.subscription_issues
+                .insert(self.machine_role(machine).to_owned(), issue);
+        }
+        for mut observation in batch.observations {
+            let agent = AgentId {
+                machine: machine.to_owned(),
+                agent: observation.agent.clone(),
+            };
+            if self.ring.contains(&agent)
+                && let Some(baton) = observation.baton.take()
+            {
+                self.turns
+                    .entry((agent, baton))
+                    .or_default()
+                    .observe(observation);
+            }
+        }
         for route in batch.routes {
             if self.ring.contains(&route.sender) && self.ring.contains(&route.recipient) {
                 self.routes
@@ -370,7 +425,7 @@ impl Ledger {
             if !fresh && self.deliveries[index].settled() {
                 continue;
             }
-            observe(&row, fresh);
+            observe(&row, fresh, index);
             if row.confirmed_baton() {
                 let baton = row.baton.as_ref().expect("confirmed baton");
                 if let Some(previous) = self.confirmed.insert(baton.clone(), index) {
@@ -400,10 +455,16 @@ impl Ledger {
         self.ring.contains(agent)
     }
 
-    pub fn record(&self, level: usize, recorder: &mut Recorder) -> Result<()> {
-        type Forward<'a> = HashMap<(&'a AgentId, &'a str, u64), Option<&'a str>>;
+    pub fn record(
+        &self,
+        level: usize,
+        recorder: &mut Recorder,
+    ) -> Result<BTreeMap<String, SplitCoverage>> {
+        type Forward<'a> = HashMap<(&'a AgentId, &'a str, u64), Option<SystemTime>>;
         let mut forwards: Forward<'_> = HashMap::new();
-        let mut inboxes: HashMap<&AgentId, Vec<&Delivery>> = HashMap::new();
+        let mut inboxes: HashMap<&AgentId, Vec<(&Delivery, SystemTime)>> = HashMap::new();
+        let mut coverage = BTreeMap::<_, SplitCoverage>::new();
+        let mut incomplete_inboxes = HashSet::new();
         for row in &self.deliveries {
             if let Some(baton) = &row.baton {
                 if let Some(request) = &row.request
@@ -416,49 +477,119 @@ impl Ledger {
                     forwards
                         .entry((&row.sender, &baton.id, baton.value))
                         .and_modify(|entry| *entry = None)
-                        .or_insert(Some(at));
+                        .or_insert_with(|| parse_iso_time(at));
                 }
                 if row.confirmed_baton() {
-                    inboxes.entry(&row.recipient).or_default().push(row);
+                    if self.ring.contains(&row.sender) {
+                        coverage.entry(self.direction(row)).or_default().eligible += 1;
+                    }
+                    if let Some(confirmed) = row.confirmed.as_deref().and_then(parse_iso_time) {
+                        inboxes
+                            .entry(&row.recipient)
+                            .or_default()
+                            .push((row, confirmed));
+                    } else {
+                        incomplete_inboxes.insert(&row.recipient);
+                    }
                 }
             }
         }
-        for inbox in inboxes.values_mut() {
-            inbox.sort_by(|a, b| (&a.at, a.number).cmp(&(&b.at, b.number)));
-            let mut previous_forward = None;
-            for row in inbox.iter().copied() {
+        for (recipient, inbox) in &mut inboxes {
+            inbox.sort_by_key(|(row, confirmed)| (*confirmed, row.number));
+            let mut previous = None;
+            for (row, confirmed) in inbox.iter().copied() {
                 let baton = row.baton.as_ref().expect("a confirmed baton");
-                let confirmed = row
-                    .confirmed
-                    .as_deref()
-                    .context("typed receipt missing its time")?;
+                let before = previous.replace((baton, confirmed));
                 if self.ring.contains(&row.sender)
-                    && let Some(delivery) = millis(&row.at, confirmed)
+                    && let Some(admitted) = parse_iso_time(&row.at)
+                    && let Some(delivery) = millis(admitted, confirmed)
                 {
-                    self.timing(recorder, level, "delivery", row, delivery)?;
-                    if let Some(previous) = previous_forward {
-                        if previous <= row.at.as_str() {
-                            self.timing(recorder, level, "idle_delivery", row, delivery)?;
-                        } else if previous <= confirmed
-                            && let Some(wait) = millis(&row.at, previous)
-                        {
-                            self.timing(recorder, level, "waiting_for_agent", row, wait)?;
+                    self.timing(recorder, level, "delivery", row, delivery, None)?;
+                    if !incomplete_inboxes.contains(recipient)
+                        && let Some((prior, prior_confirmed)) = before
+                        && let Some(split) =
+                            self.split(recipient, prior, prior_confirmed, admitted, confirmed)
+                    {
+                        let counts = coverage.entry(self.direction(row)).or_default();
+                        counts.split += 1;
+                        let ready = Some(split.ready_at);
+                        self.timing(
+                            recorder,
+                            level,
+                            "facade_delivery",
+                            row,
+                            split.facade_ms,
+                            ready,
+                        )?;
+                        if let Some(wait) = split.wait_ms {
+                            counts.waited += 1;
+                            self.timing(recorder, level, "waiting_for_agent", row, wait, ready)?;
+                        } else {
+                            counts.idle += 1;
+                            self.timing(
+                                recorder,
+                                level,
+                                "idle_delivery",
+                                row,
+                                split.facade_ms,
+                                ready,
+                            )?;
                         }
                     }
                 }
-                previous_forward = baton
+                let next = baton
                     .value
                     .checked_add(1)
                     .and_then(|next| forwards.get(&(&row.recipient, baton.id.as_str(), next)))
                     .copied()
-                    .flatten()
-                    .filter(|at| *at >= confirmed);
-                if let Some(next) = previous_forward.and_then(|time| millis(confirmed, time)) {
-                    self.timing(recorder, level, "step", row, next)?;
+                    .flatten();
+                if let Some(next) = next.and_then(|time| millis(confirmed, time)) {
+                    self.timing(recorder, level, "step", row, next, None)?;
                 }
             }
         }
-        Ok(())
+        for counts in coverage.values_mut() {
+            counts.percent = 100.0 * counts.split as f64 / counts.eligible as f64;
+        }
+        Ok(coverage)
+    }
+
+    fn split(
+        &self,
+        recipient: &AgentId,
+        prior: &Baton,
+        prior_confirmed: SystemTime,
+        admitted: SystemTime,
+        confirmed: SystemTime,
+    ) -> Option<Split> {
+        let ready_at = self
+            .turns
+            .get(&(recipient.clone(), prior.clone()))?
+            .ready()?;
+        // A prior submission still pending at admission can also contain Facade queue time.
+        // A coalesced ready state that arrived after confirmation cannot split this receipt.
+        if prior_confirmed > admitted
+            || ready_at <= prior_confirmed
+            || ready_at >= confirmed
+            || ready_at == admitted
+        {
+            return None;
+        }
+        Some(Split {
+            ready_at,
+            facade_ms: millis(admitted.max(ready_at), confirmed)?,
+            wait_ms: millis(admitted, ready_at),
+        })
+    }
+
+    fn direction(&self, row: &Delivery) -> String {
+        let receiver = self.role(&row.recipient);
+        let sender = if self.ring.contains(&row.sender) {
+            self.role(&row.sender)
+        } else {
+            "seed"
+        };
+        format!("{sender}-{receiver}")
     }
 
     fn timing(
@@ -468,16 +599,11 @@ impl Ledger {
         metric: &str,
         row: &Delivery,
         value: f64,
+        ready_at: Option<SystemTime>,
     ) -> Result<()> {
-        let receiver = self.role(&row.recipient);
-        let sender = if self.ring.contains(&row.sender) {
-            self.role(&row.sender)
-        } else {
-            "seed"
-        };
         let mut sample = Sample::new(
             "relay",
-            &format!("relay.L{level}.{metric}.{sender}-{receiver}"),
+            &format!("relay.L{level}.{metric}.{}", self.direction(row)),
             1,
             u32::try_from(row.number).unwrap_or(u32::MAX),
         )
@@ -492,14 +618,18 @@ impl Ledger {
         sample
             .parts
             .insert("confirmed_at".into(), json!(row.confirmed));
+        if let Some(ready) = ready_at {
+            sample
+                .parts
+                .insert("ready_observed_at".into(), json!(iso_time(ready)));
+        }
         recorder.add(&sample)?;
         Ok(())
     }
 }
 
-fn millis(begin: &str, end: &str) -> Option<f64> {
-    parse_iso_time(end)?
-        .duration_since(parse_iso_time(begin)?)
+fn millis(begin: SystemTime, end: SystemTime) -> Option<f64> {
+    end.duration_since(begin)
         .ok()
         .map(|duration| duration.as_secs_f64() * 1000.0)
 }
@@ -633,11 +763,13 @@ mod tests {
             .collect();
         let mut ledger = Ledger::new(roles, HashSet::from([left, right]), "demo");
         ledger.ingest(
+            "right",
             Batch {
                 deliveries: vec![into_right, into_left],
                 routes: vec![route],
+                ..Batch::default()
             },
-            |_, _| {},
+            |_, _, _| {},
         );
         assert_eq!(ledger.deliveries.len(), 2);
         let temp = facade_scenarios::TestHome::new("relay-clock");
@@ -650,6 +782,124 @@ mod tests {
             .find(|sample| sample.cell == "relay.L2.step.left-right")
             .unwrap();
         assert_eq!(step.t_ms, 49.0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_send_during_a_turn_does_not_make_the_next_receipt_an_idle_delivery() -> Result<()> {
+        use facade_base::model::agent::AgentState;
+
+        let agent = |id: &str| AgentId {
+            machine: "test".into(),
+            agent: id.into(),
+        };
+        let a = agent("a1");
+        let b = agent("a2");
+        let at = |ms| format!("2026-01-01T00:00:00.{ms:03}Z");
+        let prior = Baton {
+            id: "demo-1-f".into(),
+            value: 6,
+        };
+        let receipt =
+            |number, sender: &AgentId, recipient: &AgentId, baton, admit, confirm| Delivery {
+                number,
+                sender: sender.clone(),
+                recipient: recipient.clone(),
+                baton: Some(baton),
+                request: Some(format!("request-{number}")),
+                at: at(admit),
+                confirmed: Some(at(confirm)),
+                status: "success".into(),
+                reason: None,
+                withdrawn: false,
+                text_written: "all".into(),
+                enter_written: Some(true),
+                typed: true,
+            };
+        let observation = |state, ms| Observation {
+            agent: b.agent.clone(),
+            state,
+            at: at(ms),
+            submission_at: Some(at(9)),
+            baton: Some(prior.clone()),
+        };
+        let mut ledger = Ledger::new(
+            HashMap::from([("test".into(), "test".into())]),
+            HashSet::from([a.clone(), b.clone()]),
+            "demo",
+        );
+        ledger.ingest(
+            "test",
+            Batch {
+                deliveries: vec![
+                    receipt(1, &a, &b, prior.clone(), 0, 9),
+                    receipt(
+                        2,
+                        &b,
+                        &a,
+                        Baton {
+                            value: 7,
+                            ..prior.clone()
+                        },
+                        27,
+                        35,
+                    ),
+                    receipt(
+                        3,
+                        &a,
+                        &b,
+                        Baton {
+                            id: "demo-2-f".into(),
+                            value: 2,
+                        },
+                        30,
+                        90,
+                    ),
+                ],
+                routes: vec![SendRoute {
+                    sender: b.clone(),
+                    recipient: a,
+                    request: "request-2".into(),
+                    at: at(25),
+                }],
+                observations: vec![
+                    observation(AgentState::Working, 15),
+                    observation(AgentState::JustDone, 80),
+                ],
+                subscription_issue: None,
+            },
+            |_, _, _| {},
+        );
+        let temp = facade_scenarios::TestHome::new("relay-busy-tail");
+        let folder = temp.folder().join("samples");
+        let mut recorder = Recorder::create(&folder, json!({}))?;
+        let coverage = ledger.record(2, &mut recorder)?;
+        let covered = &coverage["test-test"];
+        assert_eq!(
+            (
+                covered.eligible,
+                covered.split,
+                covered.idle,
+                covered.waited
+            ),
+            (3, 1, 0, 1)
+        );
+        let samples = facade_scenarios::perf::read_samples(&folder.join("samples.jsonl"))?;
+        assert!(
+            samples
+                .iter()
+                .all(|sample| !sample.cell.contains("idle_delivery"))
+        );
+        let duration = |metric| {
+            samples
+                .iter()
+                .find(|s| s.cell == format!("relay.L2.{metric}.test-test"))
+                .unwrap()
+                .t_ms
+        };
+        assert_eq!(duration("step"), 16.0);
+        assert_eq!(duration("waiting_for_agent"), 50.0);
+        assert_eq!(duration("facade_delivery"), 10.0);
         Ok(())
     }
 }
