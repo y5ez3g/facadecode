@@ -47,6 +47,7 @@ pub(crate) struct Options {
     pub fresh_sessions: bool,
     pub step_ms: u64,
     pub zigzag: Option<PathBuf>,
+    pub calibration: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -64,6 +65,7 @@ impl Default for Options {
             fresh_sessions: false,
             step_ms: 0,
             zigzag: None,
+            calibration: None,
         }
     }
 }
@@ -141,6 +143,7 @@ fn drive(suite: &SuiteOptions, recorder: &mut Recorder) -> Result<()> {
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
         std::process::id()
     );
+    let calibration = native::load_calibration(options.calibration.as_deref())?;
     let mut host = Host::open(&options.home, &options.workdir)?;
     let mut fleet = Fleet::open(&mut host, options, &suite.role)?;
     fleet.note(recorder)?;
@@ -149,6 +152,7 @@ fn drive(suite: &SuiteOptions, recorder: &mut Recorder) -> Result<()> {
         "stall_s": options.stall_seconds, "idle_s": options.idle_seconds, "baton_limit": options.batons,
         "fresh_sessions": options.fresh_sessions, "step_ms": options.step_ms,
         "probe_outside_ring": true, "daemon_pid": host.pid("daemon"), "keeper_pid": host.pid("keeper"),
+        "timing_calibration": calibration,
         "delivery_clock": "recipient admission to confirmed submission",
         "step_clock": "local confirmed submission to same agent's onward send_routes.at",
         "mcp_sender_confirmation": "MCP acknowledges inbox admission (MCP-11). Recipient clocks measure terminal confirmation.",
@@ -184,7 +188,15 @@ fn drive(suite: &SuiteOptions, recorder: &mut Recorder) -> Result<()> {
                 .transpose()?;
             let mut round = Round::new(observer, fleet.roles(), &agents, level, &tag, recorder)?;
             round.remotes = fleet.observers(options, level, &tag, &run_id)?;
-            run_level(&mut host, options, &agents, &fleet, round, ready)
+            run_level(
+                &mut host,
+                options,
+                &agents,
+                &fleet,
+                round,
+                ready,
+                &calibration,
+            )
         })();
         let mut roles: Vec<_> = fleet.roles().into_values().collect();
         roles.sort_unstable();
@@ -510,6 +522,7 @@ fn run_level(
     fleet: &Fleet,
     mut round: Round<'_>,
     ready: Duration,
+    calibration: &native::Calibration,
 ) -> Result<()> {
     let tag = round.tag;
     let level = round.level;
@@ -569,8 +582,7 @@ fn run_level(
     } else {
         round.poll("drain")
     };
-    let coverage = round.ledger.record(level, round.recorder)?;
-    let audit = report_level(&round, agents, fleet, load_seconds, begun, &coverage)?;
+    let audit = report_level(&mut round, agents, fleet, load_seconds, begun, calibration)?;
     result?;
     drain.context("relay did not reach the idle phase")?;
     final_read.context("reconcile relay receipts after draining")?;
@@ -696,15 +708,17 @@ fn echo(
 }
 
 fn report_level(
-    round: &Round<'_>,
+    round: &mut Round<'_>,
     agents: &[Agent],
     fleet: &Fleet,
     load_seconds: f64,
     began: Instant,
-    coverage: &BTreeMap<String, ledger::SplitCoverage>,
+    calibration: &native::Calibration,
 ) -> Result<Option<anyhow::Error>> {
+    let (evidence, timing_comparison) = calibrate_turns(round, agents, fleet, calibration);
     let ledger = &round.ledger;
     let level = round.level;
+    let coverage = ledger.record(level, round.recorder, &evidence)?;
     let mut numbers: HashMap<&str, Vec<i64>> = HashMap::new();
     let duplicate_receipts = ledger
         .duplicate_candidates
@@ -837,7 +851,7 @@ fn report_level(
             .recorder
             .out()
             .join(format!("relay-L{level}.turn-calibration.json")),
-        serde_json::to_vec_pretty(&calibrate_turns(round, agents, fleet))?,
+        serde_json::to_vec_pretty(&timing_comparison)?,
     )?;
     std::fs::write(
         round.recorder.out().join(format!("relay-L{level}.json")),
@@ -853,39 +867,44 @@ fn calibrate_turns(
     round: &Round<'_>,
     agents: &[Agent],
     fleet: &Fleet,
-) -> facade_scenarios::serde_json::Value {
-    let mut peers: BTreeMap<&str, BTreeMap<&str, &str>> = BTreeMap::new();
+    calibration: &native::Calibration,
+) -> (ledger::ReadyEvidence, facade_scenarios::serde_json::Value) {
+    let mut peers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut first = HashSet::new();
     for agent in agents {
-        peers
-            .entry(&agent.id.machine)
-            .or_default()
-            .entry(&agent.profile)
-            .or_insert(&agent.id.agent);
+        let first_profile = first.insert((&agent.id.machine, &agent.profile));
+        if first_profile
+            || native::profile(calibration, round.ledger.role(&agent.id), &agent.profile)
+                .is_some_and(|entry| entry.native_turn_end.is_some())
+        {
+            peers
+                .entry(&agent.id.machine)
+                .or_default()
+                .push(&agent.id.agent);
+        }
     }
     let mut traces = BTreeMap::new();
     if let Some(observer) = &round.observer
         && let Some(profiles) = peers.get(observer.reader.machine.as_str())
     {
-        let selected: Vec<_> = profiles.values().copied().collect();
         traces.insert(
             observer.reader.machine.clone(),
-            native::read(&observer.home, &observer.reader, round.tag, &selected),
+            native::read(&observer.home, &observer.reader, round.tag, profiles),
         );
     }
     for (machine, remote) in fleet.workers() {
         let Some(profiles) = peers.get(machine) else {
             continue;
         };
-        let selected: Vec<_> = profiles.values().copied().collect();
         let result = remote
-            .native_turns(round.tag, &selected)
+            .native_turns(round.tag, profiles)
             .unwrap_or_else(|error| {
-                selected
+                profiles
                     .iter()
                     .map(|agent| native::Trace::unavailable(agent, format!("{error:#}")))
                     .collect()
             });
         traces.insert(machine.to_owned(), result);
     }
-    native::compare(&round.ledger, agents, traces)
+    native::compare(&round.ledger, agents, traces, calibration)
 }

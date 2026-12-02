@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result};
 use facade_base::process::ProcessIdentity;
 use facade_base::time::{iso_time, parse_iso_time};
-use facade_scenarios::perf::{Recorder, Sample};
+use facade_scenarios::perf::{Recorder, Sample, registered_agent_identity};
 use facade_scenarios::serde_json::json;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -181,20 +181,11 @@ impl Reader {
     }
 
     pub fn registered_identity(&self, run: &str, agent: &str) -> Result<ProcessIdentity> {
-        let mut find = self.db.prepare_cached(
-            "SELECT pid, run_auth_birth, exit_at FROM agents WHERE agent_id = ?1 AND name GLOB ?2",
-        )?;
-        let pattern = format!("{run}-*");
-        let (pid, birth, exit): (u32, Option<String>, Option<String>) = find
-            .query_row([agent, pattern.as_str()], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })
-            .context("read the relay agent's process record")?;
-        anyhow::ensure!(exit.is_none(), "agent exited before the resource baseline");
-        let birth = birth
-            .filter(|birth| !birth.is_empty())
-            .context("no recorded birth for the relay process")?;
-        Ok(ProcessIdentity { pid, birth })
+        registered_agent_identity(&self.db, agent, Some(run))
+    }
+
+    pub fn calibration_pid(&self, agent: &str) -> Result<u32> {
+        Ok(registered_agent_identity(&self.db, agent, None)?.pid)
     }
 
     pub fn first_exit(&self, agents: &[AgentRoot]) -> Result<Option<String>> {
@@ -347,16 +338,24 @@ pub(super) struct Ledger {
 #[derive(Default, Serialize)]
 pub(super) struct SplitCoverage {
     eligible: usize,
-    split: usize,
-    idle: usize,
-    waited: usize,
-    percent: f64,
+    idle_samples: usize,
+    busy_samples: usize,
+    busy_split_samples: usize,
+    busy_unsplit: usize,
+    unclassified: usize,
+    classified_percent: f64,
 }
 
-struct Split {
-    ready_at: SystemTime,
-    facade_ms: f64,
-    wait_ms: Option<f64>,
+#[derive(Default)]
+pub(super) struct ReadyEvidence {
+    pub watch_lag: HashMap<AgentId, Duration>,
+    pub native: HashMap<AgentId, HashMap<Baton, Option<SystemTime>>>,
+}
+
+#[derive(Clone, Copy)]
+struct ReadyTime {
+    at: SystemTime,
+    source: &'static str,
 }
 
 impl Ledger {
@@ -469,6 +468,7 @@ impl Ledger {
         &self,
         level: usize,
         recorder: &mut Recorder,
+        evidence: &ReadyEvidence,
     ) -> Result<BTreeMap<String, SplitCoverage>> {
         type Forward<'a> = HashMap<(&'a AgentId, &'a str, u64), Option<SystemTime>>;
         let mut forwards: Forward<'_> = HashMap::new();
@@ -517,33 +517,54 @@ impl Ledger {
                     self.timing(recorder, level, "delivery", row, delivery, None)?;
                     if !incomplete_inboxes.contains(recipient)
                         && let Some((prior, prior_confirmed)) = before
-                        && let Some(split) =
-                            self.split(recipient, prior, prior_confirmed, admitted, confirmed)
+                        && prior_confirmed <= admitted
+                        && let Some(ready) =
+                            self.ready_for_delivery(evidence, recipient, prior, admitted)
                     {
                         let counts = coverage.entry(self.direction(row)).or_default();
-                        counts.split += 1;
-                        let ready = Some(split.ready_at);
-                        self.timing(
-                            recorder,
-                            level,
-                            "facade_delivery",
-                            row,
-                            split.facade_ms,
-                            ready,
-                        )?;
-                        if let Some(wait) = split.wait_ms {
-                            counts.waited += 1;
-                            self.timing(recorder, level, "waiting_for_agent", row, wait, ready)?;
-                        } else {
-                            counts.idle += 1;
+                        if ready.at <= admitted {
+                            counts.idle_samples += 1;
                             self.timing(
                                 recorder,
                                 level,
                                 "idle_delivery",
                                 row,
-                                split.facade_ms,
-                                ready,
+                                delivery,
+                                Some(ready),
                             )?;
+                        } else {
+                            counts.busy_samples += 1;
+                            self.timing(
+                                recorder,
+                                level,
+                                "busy_delivery",
+                                row,
+                                delivery,
+                                Some(ready),
+                            )?;
+                            // A CLI may allow a submission during the prior turn. Its total is
+                            // still useful, and its two intervals do not have an ordered boundary.
+                            if let Some(facade) = millis(ready.at, confirmed)
+                                && let Some(wait) = millis(admitted, ready.at)
+                            {
+                                counts.busy_split_samples += 1;
+                                self.timing(
+                                    recorder,
+                                    level,
+                                    "waiting_for_agent",
+                                    row,
+                                    wait,
+                                    Some(ready),
+                                )?;
+                                self.timing(
+                                    recorder,
+                                    level,
+                                    "facade_delivery",
+                                    row,
+                                    facade,
+                                    Some(ready),
+                                )?;
+                            }
                         }
                     }
                 }
@@ -559,33 +580,38 @@ impl Ledger {
             }
         }
         for counts in coverage.values_mut() {
-            counts.percent = 100.0 * counts.split as f64 / counts.eligible as f64;
+            let classified = counts.idle_samples + counts.busy_samples;
+            counts.classified_percent = 100.0 * classified as f64 / counts.eligible as f64;
+            counts.unclassified = counts.eligible - classified;
+            counts.busy_unsplit = counts.busy_samples - counts.busy_split_samples;
         }
         Ok(coverage)
     }
 
-    fn split(
+    fn ready_for_delivery(
         &self,
+        evidence: &ReadyEvidence,
         recipient: &AgentId,
         prior: &Baton,
-        prior_confirmed: SystemTime,
         admitted: SystemTime,
-        confirmed: SystemTime,
-    ) -> Option<Split> {
-        let ready_at = self.observed_ready(recipient, prior)?;
-        // A prior submission still pending at admission can also contain Facade queue time.
-        // A coalesced ready state that arrived after confirmation cannot split this receipt.
-        if prior_confirmed > admitted
-            || ready_at <= prior_confirmed
-            || ready_at >= confirmed
-            || ready_at == admitted
+    ) -> Option<ReadyTime> {
+        if let Some(at) = evidence
+            .native
+            .get(recipient)
+            .and_then(|turns| turns.get(prior))
+            .copied()
+            .flatten()
         {
-            return None;
+            return Some(ReadyTime {
+                at,
+                source: "native",
+            });
         }
-        Some(Split {
-            ready_at,
-            facade_ms: millis(admitted.max(ready_at), confirmed)?,
-            wait_ms: millis(admitted, ready_at),
+        let lag = *evidence.watch_lag.get(recipient)?;
+        let at = self.observed_ready(recipient, prior)?;
+        (admitted.duration_since(at).ok()? > lag).then_some(ReadyTime {
+            at,
+            source: "subscription",
         })
     }
 
@@ -606,7 +632,7 @@ impl Ledger {
         metric: &str,
         row: &Delivery,
         value: f64,
-        ready_at: Option<SystemTime>,
+        readiness: Option<ReadyTime>,
     ) -> Result<()> {
         let mut sample = Sample::new(
             "relay",
@@ -625,10 +651,13 @@ impl Ledger {
         sample
             .parts
             .insert("confirmed_at".into(), json!(row.confirmed));
-        if let Some(ready) = ready_at {
+        if let Some(ready) = readiness {
             sample
                 .parts
-                .insert("ready_observed_at".into(), json!(iso_time(ready)));
+                .insert("ready_at".into(), json!(iso_time(ready.at)));
+            sample
+                .parts
+                .insert("ready_evidence".into(), json!(ready.source));
         }
         recorder.add(&sample)?;
         Ok(())
@@ -675,7 +704,7 @@ mod tests {
                 .registered_identity("relay-demo", "a2")
                 .unwrap_err()
                 .to_string(),
-            "agent exited before the resource baseline"
+            "agent has exited"
         );
         assert!(reader.registered_identity("relay-demo", "a3").is_err());
         assert_eq!(
@@ -683,7 +712,7 @@ mod tests {
                 .registered_identity("relay-unrecorded", "a4")
                 .unwrap_err()
                 .to_string(),
-            "no recorded birth for the relay process"
+            "agent has no recorded birth"
         );
         assert_eq!(reader.active_run_ids("relay-demo")?, ["a1"]);
         Ok(())
@@ -796,7 +825,7 @@ mod tests {
         let temp = facade_scenarios::TestHome::new("relay-clock");
         let folder = temp.folder().join("samples");
         let mut record = Recorder::create(&folder, json!({}))?;
-        ledger.record(2, &mut record)?;
+        ledger.record(2, &mut record, &ReadyEvidence::default())?;
         let samples = facade_scenarios::perf::read_samples(&folder.join("samples.jsonl"))?;
         let step = samples
             .iter()
@@ -885,23 +914,46 @@ mod tests {
                 }],
                 observations: vec![
                     observation(AgentState::Working, 15),
-                    observation(AgentState::JustDone, 80),
+                    observation(AgentState::JustDone, 85),
                 ],
                 subscription_issue: None,
             },
             |_, _, _| {},
         );
         let temp = facade_scenarios::TestHome::new("relay-busy-tail");
+        let mut evidence = ReadyEvidence::default();
+        evidence
+            .watch_lag
+            .insert(b.clone(), Duration::from_millis(235));
+        let time = |ms| parse_iso_time(&at(ms)).unwrap();
+        assert!(
+            ledger
+                .ready_for_delivery(&evidence, &b, &prior, time(320))
+                .is_none()
+        );
+        assert!(
+            ledger
+                .ready_for_delivery(&evidence, &b, &prior, time(321))
+                .is_some()
+        );
+        let mut watcher_only = Recorder::create(&temp.folder().join("watcher-only"), json!({}))?;
+        let unsplit = ledger.record(2, &mut watcher_only, &evidence)?;
+        assert_eq!(unsplit["test-test"].unclassified, 3);
+        assert_eq!(unsplit["test-test"].busy_split_samples, 0);
+
+        evidence
+            .native
+            .insert(b, HashMap::from([(prior, Some(time(80)))]));
         let folder = temp.folder().join("samples");
         let mut recorder = Recorder::create(&folder, json!({}))?;
-        let coverage = ledger.record(2, &mut recorder)?;
+        let coverage = ledger.record(2, &mut recorder, &evidence)?;
         let covered = &coverage["test-test"];
         assert_eq!(
             (
                 covered.eligible,
-                covered.split,
-                covered.idle,
-                covered.waited
+                covered.busy_split_samples,
+                covered.idle_samples,
+                covered.busy_samples
             ),
             (3, 1, 0, 1)
         );
@@ -919,6 +971,7 @@ mod tests {
                 .t_ms
         };
         assert_eq!(duration("step"), 16.0);
+        assert_eq!(duration("busy_delivery"), 60.0);
         assert_eq!(duration("waiting_for_agent"), 50.0);
         assert_eq!(duration("facade_delivery"), 10.0);
         Ok(())

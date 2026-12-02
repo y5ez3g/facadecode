@@ -298,20 +298,24 @@ The default loaded interval is 1,800 seconds and the same processes are sampled 
 `--relay-stall-seconds` to change those intervals or the default 120-second model stall period.
 `--relay-batons` caps concurrent baton slots. `--relay-fresh-sessions` starts new agents at each
 level. `--relay-step-ms` adds a pacing instruction to the agents. The timestamps show what the
-agents actually did.
+agents actually did. For the idle delivery distribution, start with one baton per four ring
+members. Keep the actual sample count with the result.
 
 MCP acknowledges admission to the inbox (MCP-11). The receiving daemon's stored `at` and
-`delivered_at` give the interval through confirmed terminal submission. The receiving station
-timestamps its agent subscription (DAPI-19). A delivery can be split when the previous input
-has both an observed working state and a matching completion before this confirmation. The
-time from admission to the observed completion measures waiting where the agent was still
-working. The Facade interval starts at the later of admission and observed completion. A
-completion observed before admission qualifies the sample for the idle delivery distribution.
-The level report gives split coverage for every direction. Use native turn ends to calibrate
-publication delay before reporting the split times as performance results.
-`relay-L<n>.turn-calibration.json` keeps the paired timestamps, counts and signed delay
-distributions for one session per profile and station. It identifies the native signal for
-each pair. The model step runs
+`delivered_at` give the interval through confirmed terminal submission. To report the idle
+distribution, use samples whose preceding native turn ended by admission, or whose receiving
+station observed completion (DAPI-19) earlier than admission by more than the reviewed p99
+observation delay. Their delivery time is the full interval.
+
+The busy distribution gives the full interval for arrivals during a known native turn. The
+split uses that turn's calibrated native end. Facade time runs from the native end through
+confirmation, including the time Facade takes to detect completion. The level report gives
+idle, busy, busy split and unclassified counts by direction. `--relay-calibration <file.json>`
+takes reviewed entries keyed by station role and CLI profile. Each entry can provide
+`idle_observer_p99_ms` and `native_turn_end`, using the signal name from the calibration file.
+Without approved evidence the harness retains the total and counts the arrival as unclassified.
+`relay-L<n>.turn-calibration.json` gives pairs, sample counts and signed delay distributions
+per station and CLI, with the native signal for each pair. The model step runs
 from a confirmed receipt to the same agent's onward `send_routes.at`, joined by the request ID
 on the two sides of the send (MSG-9, MSG-44). Unmatched or unordered times have no step sample.
 The table includes p50, p95, p99 and maximum. Resource cells give median, p95, peak and an idle
