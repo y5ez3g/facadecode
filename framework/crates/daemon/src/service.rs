@@ -466,9 +466,10 @@ impl Daemon {
                 .await
                 .map(CallResult::Wire),
             MachineList(_) => {
-                let disclose = matches!(caller, Caller::Terminal { .. } | Caller::Ide { .. });
+                let disclose = matches!(caller, Caller::Terminal { .. } | Caller::Ide { .. })
+                    && caller.machine_id() == self.machine_id;
                 let machines: Vec<_> = self
-                    .public_machines()?
+                    .machine_roster(disclose)?
                     .into_iter()
                     .map(|machine| api::project_machine(machine, disclose))
                     .collect();

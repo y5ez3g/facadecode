@@ -73,10 +73,15 @@ flowchart TD
     stronger request takes a weaker attempt's success, unless a start or resume would get an older build
     (NET-50); a failed weaker attempt is retried once for the strongest request still waiting.
 14. **NET-14** Once a saved login needs a person (a password, a key or a host key), every wake fails at once with
-    that error, which carries the `facade machine add` command to repeat, until a session opens again. Probes
-    still try.
+    that error until a session opens again. The local person gets guidance to repeat `facade machine add` with
+    the saved SSH options and remote Facade home. Probes still try.
 15. **NET-15** Opening a route has no overall time limit. Each login, serve and handshake step has 10 seconds; the
-    install step has none. An attempt keeps running when the request that started it stops waiting.
+    install step has none. An attempt keeps running when the request that started it stops waiting. A saved SSH
+    setup failure reports a fixed cause. At the dialing machine, the person's direct query, failed saved hop and
+    machine list also name the saved destination and what the attempt was waiting for. A Facade deadline reports
+    the time it allowed for that step. A failure before the login responds explains how to update a changed address.
+    Agents, forwarded requests and the daemon log get the safe cause. An incoming saved-route failure from an
+    older peer is classified at the reply boundary before it can reach a query or another hop (SEC-13).
 16. **NET-16** A session stays open while a request is in flight on it, an Attach watch is open, a
     `machine connect` holds it, or a machine table update crosses it. These count as work on both daemons, and the
     open session itself keeps them awake until it closes (NET-51).
@@ -119,7 +124,8 @@ flowchart TD
 32. **NET-32** Notices, start results and replies to `send -r` for another machine open their route as a send
     does; without a route they fail once and are logged.
 33. **NET-33** `facade machine add` logs in, in batch mode first, installs or upgrades the other machine to this
-    machine's build, saves the connection and leaves a link process carrying the session. Without
+    machine's build, saves the connection and leaves a link process carrying the session. Adding the same Facade
+    home by its new SSH address replaces the connection after confirming the machine ID. Without
     `--bidirectional` it says that the other machine can reach this one only while a session is open; with it,
     the other machine saves a connection back.
 34. **NET-34** `facade machine connect` holds a two-way session and keeps both daemons awake until Ctrl+C or a
@@ -190,6 +196,26 @@ flowchart TD
     the writer queue. Without a first reply, the watch starts at the grace limit, unless a foreground request
     is still in flight then: the watch waits for its reply, or until it is abandoned, but no longer than 3 s
     from activation. The snapshot includes all visible agent records, including ended ones (DAPI-19).
+
+### Saved SSH failure causes
+
+OpenSSH diagnostics are classified inside the dialing process. Published causes use the fixed sentences below.
+The person on the dialing machine also sees the saved SSH host and relevant repair guidance (NET-14, NET-15, SEC-13).
+When an older peer returns a route-opening error, the receiving daemon derives its cause and keeps only structured
+route information, such as a sleeping machine's identity. An unrecognized SSH failure uses the final row.
+A route reply for a missing installation or a dialing machine that needs an upgrade carries the fixed
+Facade Framework reason and recovery guidance (NET-11, NET-12).
+
+| Cause | Diagnostic |
+| --- | --- |
+| Timeout | The SSH connection timed out. |
+| Refused connection | The SSH connection was refused. |
+| Missing server identification | The SSH server did not send valid identification. |
+| Host key verification | The SSH host key could not be verified. |
+| Authentication | SSH authentication failed. |
+| Host name resolution | The SSH host name could not be resolved. |
+| Configuration | OpenSSH could not read its configuration. |
+| Other SSH failure | The SSH connection failed. |
 
 ### Ways to open a route
 
@@ -381,8 +407,8 @@ Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framewo
 | NET-11 | IF Facade Framework is missing and the request may not install, THEN THE daemon MUST answer `not_found` with `unreached: not_installed` and the sentence that names what installs it. | `framework/crates/daemon/src/network/ssh.rs` `Pipes::open()` | `framework/tests/tests/machines.rs` `a_query_that_names_a_machine_installs_nothing`; `framework/crates/facade/src/tests/errors.rs` `a_query_without_an_installation_says_what_installs_it` | implemented |
 | NET-12 | IF the machine being dialed runs a newer build, THEN THE dialing side MUST refuse the session for every way of opening, saying to upgrade local Facade Framework. | `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framework/crates/daemon/src/network/ssh.rs` `Pipes::open()` | `framework/tests/tests/machines.rs` `ssh_refuses_a_newer_remote_home_before_serving`; `framework/crates/daemon/src/network_operations.rs` `a_name_not_found_keeps_the_unsearched_machines_on_the_wire` | implemented |
 | NET-13 | WHILE an attempt on a saved connection runs, THE daemon MUST queue other requests on it, answer a stronger waiter with a weaker attempt's success unless a start or resume would get an older build (NET-50), and retry once for the strongest waiter after a weaker attempt fails. | `framework/crates/daemon/src/network/saved.rs` `Network::queue_saved()`, `answer_failed()`, `Saved::seen()` | `framework/crates/daemon/src/network/saved.rs` `a_failed_attempt_answers_weaker_waiters_and_retries_for_the_strongest`; `framework/tests/tests/machines.rs` `a_start_behind_a_query_s_connection_still_upgrades_the_older_machine` | implemented |
-| NET-14 | WHILE a saved connection's last failure needs SSH interaction, THE daemon MUST fail every wake on it at once with that error, which carries the `facade machine add` command; probes MUST still run. | `framework/crates/daemon/src/network/saved.rs` `Network::queue_saved()`, `framework/crates/daemon/src/network/ssh.rs` `ssh_failure()` | `framework/tests/tests/machines.rs` `a_first_hop_that_needs_a_login_names_the_machine_behind_it`; `framework/crates/daemon/src/network/ssh.rs` `a_login_request_gives_the_person_s_own_ssh_arguments` | implemented |
-| NET-15 | WHEN the daemon opens a route, THE daemon MUST bound each login, serve and handshake step by 10 s, MUST NOT bound the whole opening or the install step, and MUST let the attempt finish after its caller stops waiting. | `framework/crates/daemon/src/network/wire.rs` `in_time()`, `framework/crates/daemon/src/network/ssh.rs` `Pipes::open()`, `framework/crates/daemon/src/network/saved.rs` `Network::start_attempt()` | none | implemented |
+| NET-14 | WHILE a saved connection's last failure needs SSH interaction, THE daemon MUST fail every wake on it at once with that error. A local person MUST receive guidance to repeat `facade machine add` with the saved SSH options and remote home. Probes MUST still run. | `framework/crates/daemon/src/network/saved.rs` `Network::queue_saved()`, `framework/crates/daemon/src/network/ssh.rs` `FailedAttempt::for_caller()` | `framework/tests/tests/machines.rs` `a_first_hop_that_needs_a_login_names_the_machine_behind_it`; `framework/crates/daemon/src/network/ssh.rs` `a_saved_login_refusal_exposes_only_its_safe_cause` | implemented |
+| NET-15 | WHEN the daemon opens a route, THE daemon MUST bound each login, serve and handshake step by 10 s, MUST NOT bound the whole opening or the install step, and MUST let the attempt finish after its caller stops waiting. WHEN saved SSH setup fails, THE daemon MUST map SSH diagnostics to fixed causes. THE local person's diagnostic MUST identify the destination and setup stage and give address-update guidance when the login had not responded (SEC-13). | `framework/crates/daemon/src/network/wire.rs` `in_time()`, `framework/crates/daemon/src/network/ssh.rs` `SshCause::classify_native()`, `Pipes::prepare()`, `framework/crates/daemon/src/network/saved.rs` `Network::start_attempt()` | `framework/tests/tests/machines.rs` `three_machines_switch_routes_and_keep_saved_ssh_diagnostics`, `a_failed_first_hop_names_the_machine_and_the_machine_in_between` | implemented |
 | NET-16 | WHILE a request is in flight, an Attach watch is open, `machine connect` holds the session or a table update crosses it, THE daemon MUST keep the session open and count it as work. | `framework/crates/daemon/src/network/session.rs` `Peer::start_request()`, `Incoming::serve()`, `Peer::begin_foreground()`, `Peer::hold_table_sync()` | `framework/tests/tests/machines.rs` `a_saved_watch_keeps_ssh_open_until_detach_and_idle_dials_nothing`, `a_foreground_connection_keeps_both_daemons_awake_until_it_closes`, `a_machine_table_sync_gives_an_idle_machine_and_its_session_30_seconds_again` | implemented |
 | NET-17 | WHILE a `send -r` waits for its reply or a remote start owes its start result, THE daemon MUST keep its session on the route open, up to 300 s on the recipient's side and 60 s for a start result, and MUST NOT count that hold itself as daemon work; the open session counts (NET-51). | `framework/crates/daemon/src/delivery.rs` `Daemon::admit_send()`, `framework/crates/daemon/src/service.rs` `Daemon::start_request()`, `framework/crates/daemon/src/result_waits.rs` `ResultWaits::keep()`, `framework/crates/daemon/src/network/session.rs` `Peer::hold_open()` | `framework/tests/tests/machines.rs` `a_one_way_send_waiting_for_a_late_reply_keeps_its_session`; `framework/crates/daemon/src/result_waits.rs` `a_start_result_is_waited_for_a_start_and_a_send` | implemented |
 | NET-18 | WHEN nothing has held a session for 10 minutes, THE daemon MUST close it. | `framework/crates/daemon/src/network/activity.rs` `IDLE_DELAY`, `idle_delay()`, `Activity::reap()` | `framework/crates/daemon/src/network/activity.rs` `a_session_stays_open_ten_minutes_after_its_last_work` | implemented |
@@ -400,7 +426,7 @@ Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framewo
 | NET-30 | WHEN a send needs another machine, THE daemon MUST open the route within the send's deadline: the Shell's `--timeout` (30 s by default, 1 to 300 s) or 29.5 s for a model. | `framework/crates/daemon/src/delivery.rs` `Daemon::admit_send()`, `framework/crates/facade/src/cli.rs` `send_timeout()`, `framework/crates/daemon/src/mcp/message_tools.rs` `send_verified()` | none | implemented |
 | NET-31 | WHEN a model's `start_agent` names another machine, THE daemon MUST wake it without a time limit and, IF the 30 s window has passed, THEN MUST only read an earlier receipt of the same call, over a route opened by a wake only. | `framework/crates/daemon/src/service.rs` `Daemon::start_request()`, `framework/crates/daemon/src/network_operations.rs` `Daemon::forward_start_receipt()` | `framework/tests/tests/upgrade.rs` `a_remote_start_replayed_after_its_deadline_answers_only_a_saved_receipt` | implemented |
 | NET-32 | WHEN a notice, a start result or a reply to `send -r` must reach another machine, THE daemon MUST open the route as a send does and, IF none opens before the delivery time, THEN MUST fail once and log it. | `framework/crates/daemon/src/waits.rs` `Daemon::routed_call()` | `framework/tests/tests/machines.rs` `background_notices_open_a_saved_connection_after_the_idle_close`, `a_one_way_notice_without_a_connection_is_dropped_and_logged_once` | implemented |
-| NET-33 | WHEN a person runs `machine add`, THE Shell MUST log in (batch mode first), install or upgrade the other machine to its build, save the connection, and print the one-way note unless `--bidirectional` saves a return connection. | `framework/crates/facade/src/machine.rs` `add()`, `bootstrap_ssh()`, `one_way_note()`, `framework/crates/facade/src/machine/admin.rs` `link()` | `framework/tests/tests/machines.rs` `an_authenticated_batch_readd_updates_the_same_saved_machine`, `a_one_way_add_says_how_to_keep_a_connection_open`, `bidirectional_add_proves_each_key_then_removes_only_the_paired_authorizations` | implemented |
+| NET-33 | WHEN a person runs `machine add`, THE Shell MUST log in (batch mode first), install or upgrade the other machine to its build, save the connection, and print the one-way note unless `--bidirectional` saves a return connection. WHEN the verified machine ID matches a saved connection, THE daemon MUST update that connection. | `framework/crates/facade/src/machine.rs` `add()`, `bootstrap_ssh()`, `one_way_note()`, `framework/crates/facade/src/machine/admin.rs` `link()`, `framework/crates/daemon/src/store/machines.rs` `Store::save_verified_ssh()` | `framework/tests/tests/machines.rs` `an_authenticated_batch_readd_updates_the_same_saved_machine`, `a_one_way_add_says_how_to_keep_a_connection_open`, `bidirectional_add_proves_each_key_then_removes_only_the_paired_authorizations` | implemented |
 | NET-34 | WHILE `machine connect` runs, THE daemons on both ends MUST hold the session as foreground and stay awake; THE Shell MUST serve the build installed on the other machine without installing or upgrading it and, IF Facade Framework is missing there, THEN MUST fail naming `facade machine add`. | `framework/crates/facade/src/machine.rs` `foreground()`, `bootstrap_ssh()`, `machine_command_tip()`, `framework/crates/daemon/src/network/mod.rs` `Network::handshake()` | `framework/tests/tests/machines.rs` `a_foreground_connection_keeps_both_daemons_awake_until_it_closes`, `a_foreground_connection_installs_nothing` | implemented |
 | NET-35 | WHEN a person lists or removes machines, THE Shell MUST use the local table only, except that `remove --bidirectional` MUST log in to the other machine without installing. | `framework/crates/daemon/src/machine_service.rs` `Daemon::remove_machine()`, `framework/crates/facade/src/machine/admin.rs` `remove()` | `framework/tests/tests/machines.rs` `cold_roster_and_local_lists_never_use_a_saved_ssh_route`, `daemon_and_shell_remove_only_the_selected_saved_route`, `bidirectional_remove_confirms_peer_identity_before_revoking_remote_authorization` | implemented |
 | NET-36 | THE launchers, a handover, the installers and `facade upgrade` MUST move only to a newer build. | `framework/crates/base/src/platform/programs.rs` `Bin::should_select()`, `framework/crates/daemon/src/lifecycle/takeover.rs` `Lifecycle::prepare_takeover()`, `framework/crates/facade/src/upgrade.rs` `run()` | `framework/tests/tests/upgrade.rs` `the_daemon_refuses_a_takeover_by_an_equal_or_older_build`, `upgrade_skips_download_when_neither_product_tag_is_newer` | implemented |

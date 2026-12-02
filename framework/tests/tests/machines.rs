@@ -399,7 +399,13 @@ fn a_saved_reader_is_replaced_after_the_login_shell_changes() {
     run_using_ok(&local, &program, &["list", "--machine", "devbox"]);
     local.kill_home_processes();
 
-    std::fs::write(remote.folder().join("ssh-legacy-login-only"), "").unwrap();
+    // NET-54. The remote command exits 255 with a fixed peer diagnostic as its own output.
+    // Only OpenSSH evidence can turn this into an interactive login.
+    std::fs::write(
+        remote.folder().join("ssh-legacy-login-only"),
+        "SSH authentication failed.\n",
+    )
+    .unwrap();
     let before = ssh_attempts(&remote);
     let discovery = ssh_discovery(&remote);
     run_using_ok(&local, &program, &["list", "--machine", "devbox"]);
@@ -922,9 +928,12 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
             pixel.address, worker.address
         )
     );
-    assert_eq!(
-        stderr(&stopped),
-        "error: Could not connect to machine \"gpu\": SSH needs interaction.\nRun 'facade machine list' to check machine status.\n"
+    let stopped_error = stderr(&stopped);
+    assert!(
+        stopped_error.starts_with("error: Could not connect to machine \"gpu\": ")
+            && stopped_error.contains("SSH authentication failed.")
+            && stopped_error.ends_with("Run 'facade machine list' to check machine status.\n"),
+        "{stopped_error}"
     );
     assert_eq!(ssh_serves(&sleeping), format!("{previous}no-start\n"));
     assert!(!alive(&worker.process) && !alive(&pixel.process));
@@ -2095,6 +2104,7 @@ impl ObservedMachineLink {
             peer,
             json!({ "kind": "temporary", "transport": { "kind": "bridge" } }),
             probe,
+            None,
         )
     }
 
@@ -2103,6 +2113,7 @@ impl ObservedMachineLink {
         peer: &TestHome,
         arguments: Value,
         probe: Option<Arc<AdvertiseProbe>>,
+        legacy_route_error: Option<Value>,
     ) -> Self {
         let mut outgoing = ManualReadClient::open(front);
         let transport = arguments["transport"]["kind"].clone();
@@ -2123,14 +2134,36 @@ impl ObservedMachineLink {
         let incoming = ManualReadClient::before_hello(peer);
         let front_socket = outgoing.writer.try_clone().unwrap();
         let peer_socket = incoming.writer.try_clone().unwrap();
+        let legacy_route_error = legacy_route_error.map(|error| {
+            Arc::new((
+                std::sync::Mutex::new(std::collections::BTreeSet::new()),
+                error,
+            ))
+        });
         let relay = |mut source: ManualReadClient,
                      mut target: facade_base::paths::ClientSocket,
                      front: bool| {
             let (observed, frames) = std::sync::mpsc::channel();
             let probe = probe.clone();
+            let legacy_route_error = legacy_route_error.clone();
             let pump = std::thread::spawn(move || {
                 let mut probed = false;
-                while let Ok(Some(frame)) = source.read_frame() {
+                while let Ok(Some(mut frame)) = source.read_frame() {
+                    if let Some((pending, error)) = legacy_route_error.as_deref()
+                        && let Some(id) = frame["id"].as_u64()
+                    {
+                        if front
+                            && frame["method"] == "forward"
+                            && frame["params"]["params"]["op"] == "internal.ensure_route"
+                        {
+                            pending.lock().unwrap().insert(id);
+                        } else if !front
+                            && frame.get("method").is_none()
+                            && pending.lock().unwrap().remove(&id)
+                        {
+                            frame = json!({ "jsonrpc": "2.0", "id": id, "error": error });
+                        }
+                    }
                     // The foreground Shell consumes this local handoff result before forwarding.
                     let endpoint_notice = front
                         && matches!(
@@ -3180,6 +3213,7 @@ fn released_builds_keep_saved_cold_dials_compatible() {
                 "transport": { "kind": "ssh", "ssh_destination": "peer", "remote_home": remote.path },
                 "expected_machine_id": peer_id,
             }),
+            None,
             None,
         );
         observed_frame(&link.from_front, "saved connection", |frame| {
@@ -6523,13 +6557,21 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
         disconnected["last_seen"].as_str().unwrap() >= last_seen,
         "{disconnected}"
     );
+    // NET-15. The unavailable query and offline roster report the same saved SSH failure.
+    let diagnostic = disconnected["ssh_error"].as_str().unwrap();
     assert!(
-        disconnected["ssh_error"]
-            .as_str()
-            .unwrap()
-            .contains("ssh: connect to host third: Connection refused"),
+        diagnostic.starts_with(
+            "SSH to saved destination \"third\" failed while waiting for the remote login to respond."
+        ) && diagnostic.contains("The SSH connection was refused.")
+            && diagnostic.contains("run 'facade machine add' again with the new destination"),
         "{disconnected}"
     );
+    let failed = first.run_facade(&["list", "--machine", &third_id]);
+    assert_eq!(failed.status.code(), Some(1), "{}", stderr(&failed));
+    assert!(stderr(&failed).contains(diagnostic), "{}", stderr(&failed));
+    let roster = first.run_facade(&["machine", "list"]);
+    assert!(roster.status.success(), "{}", stderr(&roster));
+    assert!(stderr(&roster).contains(diagnostic), "{}", stderr(&roster));
 
     std::fs::write(third.folder().join("ssh-needs-login"), []).unwrap();
     first.run_facade_ok(&["list"]);
@@ -6542,23 +6584,13 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
     assert_eq!(direct["state"], "ssh_interaction_required");
     assert_eq!(direct["transport"], ssh["transport"]);
     let repair = &direct["ssh_interaction"];
-    assert_eq!(
-        repair["command"],
-        json!([
-            "facade", "machine", "add", "--home", home, "-p", "2222", "third"
-        ])
-    );
-    assert!(
-        repair["message"]
-            .as_str()
-            .unwrap()
-            .contains("Permission denied (publickey).")
-    );
+    assert_eq!(repair["command"], json!(["facade", "machine", "add"]));
+    assert_eq!(repair["message"], "SSH authentication failed.");
     assert!(
         needs_login["ssh_error"]
             .as_str()
             .unwrap()
-            .contains("Permission denied (publickey).")
+            .contains("SSH authentication failed.")
     );
     assert!(needs_login.get("route").is_none(), "{needs_login}");
     let denied = first.run_facade(&add);
@@ -6583,7 +6615,15 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
         .iter()
         .find(|machine| machine["machine_id"] == third_id)
         .unwrap();
-    assert_eq!(mcp_offline, &offline, "{listed}");
+    assert_eq!(mcp_offline["state"], offline["state"], "{listed}");
+    assert_eq!(
+        mcp_offline["error"], "SSH authentication failed.",
+        "{listed}"
+    );
+    assert_eq!(
+        mcp_offline["ssh_error"], "SSH authentication failed.",
+        "{listed}"
+    );
 
     let refused = connect(&first).call("agent.screen", json!({ "target": target }));
     assert_eq!(
@@ -6883,19 +6923,33 @@ fn relayed_hop_failing(name: &str, failure: &str) -> RelayedHop {
 /// names both machines and gives the first hop's reason.
 #[test]
 fn a_failed_first_hop_names_the_machine_and_the_machine_in_between() {
+    // SEC-13. The native SSH client can include both the -i and -F values in its stderr.
+    let identity = "/test/private-ssh-identity";
+    let config = "/test/private-ssh-config";
     // The other machines stay up until the test ends.
     let RelayedHop {
         origin,
         provider_id,
-        _middle,
+        _middle: middle,
         _provider,
     } = relayed_hop_failing("hop", "ssh-offline");
+    std::fs::write(
+        middle.folder().join("ssh-offline-stderr"),
+        format!("Warning: Identity file {identity} is not accessible.\n{config}: line 1: diagnostic text\n"),
+    )
+    .unwrap();
     let output = origin.run_facade(&["list", "--machine", "provider"]);
     assert!(!output.status.success());
+    // NET-15. The saved hop's diagnostic preserves the category of the OpenSSH failure.
+    let diagnostic = "SSH to saved destination \"middle\" \
+                    failed while waiting for the remote login to respond. \
+                    The SSH connection was refused. \
+                    If the SSH address changed, run 'facade machine add' again with the new \
+                    destination and the same remote Facade home.";
+    let expected = format!("Could not reach provider through middle: {diagnostic}");
     assert_eq!(
         stderr(&output).trim_end(),
-        "error: Could not reach provider through middle: ssh: connect to host middle: Connection refused\n\
-         Run 'facade machine list' to check machine status.",
+        format!("error: {expected}\nRun 'facade machine list' to check machine status."),
         "{}",
         origin.daemon_log()
     );
@@ -6903,10 +6957,146 @@ fn a_failed_first_hop_names_the_machine_and_the_machine_in_between() {
     let listed = origin.run_facade(&["list"]);
     let said = format!("{}{}", stdout(&listed), stderr(&listed));
     assert!(
-        said.contains("Could not reach provider through middle: ssh: connect to host middle")
-            && !said.contains(&provider_id),
+        said.contains(&expected) && !said.contains(&provider_id),
         "{said}"
     );
+    let direct = origin.run_facade(&["list", "--machine", "middle"]);
+    let roster = origin.run_facade(&["machine", "list"]);
+    assert!(stderr(&direct).contains(diagnostic), "{}", stderr(&direct));
+    assert!(stderr(&roster).contains(diagnostic), "{}", stderr(&roster));
+    assert!(wait_until(secs(10), || origin
+        .daemon_log()
+        .contains("The SSH connection was refused.")));
+    for text in [
+        stdout(&output),
+        stderr(&output),
+        said,
+        stdout(&direct),
+        stderr(&direct),
+        stdout(&roster),
+        stderr(&roster),
+        origin.daemon_log(),
+    ] {
+        assert!(!text.contains(identity) && !text.contains(config), "{text}");
+    }
+}
+
+/// SEC-13. A named SSH destination can differ from the public machine name.
+#[test]
+fn a_saved_ssh_failure_hides_the_destination_and_repair_from_agent_lists() {
+    let origin = TestHome::new("private-route-origin");
+    let peer = TestHome::new("private-route-peer");
+    let destination = "private-route.example";
+    install_machine_ssh(
+        &[("origin", &origin), (destination, &peer)],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let peer_id = name_machine(&peer, "lab-peer");
+    let observer = origin.start_named_fake("observer", &[]);
+    add_saved(&origin, destination, &peer);
+    wait_for_route(&origin, &peer_id, &[&peer_id]);
+    std::fs::write(peer.folder().join("ssh-offline"), []).unwrap();
+    peer.kill_home_processes();
+    assert!(wait_until(LOADED_TIMEOUT, || machine_json(
+        &origin, &peer_id
+    )
+    .is_some_and(|row| row.get("route").is_none())));
+
+    let person = origin.run_facade(&["list", "--machine", "lab-peer"]);
+    let detail = stderr(&person);
+    assert!(
+        detail.contains(destination) && detail.contains("facade machine add"),
+        "{detail}"
+    );
+
+    let mut agent = McpTestClient::open(&origin, &observer.id);
+    let listed = agent.call("list_agents", json!({}));
+    let row = machine_in(&listed["data"], &peer_id).unwrap_or_else(|| panic!("{listed}"));
+    assert_eq!(row["name"], "lab-peer", "{row}");
+    assert_eq!(row["state"], "unreachable", "{row}");
+    assert_eq!(row["error"], "The SSH connection was refused.", "{row}");
+    assert_eq!(row["ssh_error"], "The SSH connection was refused.", "{row}");
+    let reply = listed.to_string();
+    assert!(
+        !reply.contains(destination) && !reply.contains("facade machine add"),
+        "{reply}"
+    );
+}
+
+/// SEC-13. An older hop's response is filtered before it becomes a machine query error.
+#[test]
+fn a_legacy_hop_cannot_publish_raw_ssh_details() {
+    let origin = TestHome::new("legacy-hop-origin");
+    let middle = TestHome::new("legacy-hop-middle");
+    let leaf = TestHome::new("legacy-hop-leaf");
+    install_machine_ssh(
+        &[("origin", &origin), ("middle", &middle), ("leaf", &leaf)],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let middle_id = name_machine(&middle, "middle");
+    let leaf_id = name_machine(&leaf, "leaf");
+    add_saved(&middle, "leaf", &leaf);
+    wait_for_route(&middle, &leaf_id, &[&leaf_id]);
+
+    let key = "/test/legacy-private-identity";
+    let config = "/test/legacy-private-config";
+    let raw = format!(
+        "ssh: connect to host leaf port 22: Connection refused\nPrivate options -i {key} -F {config}"
+    );
+    let bridge = ObservedMachineLink::handoff(
+        &origin,
+        &middle,
+        json!({
+            "kind": "saved",
+            "transport": { "kind": "ssh", "ssh_destination": "middle", "remote_home": middle.path },
+            "expected_machine_id": middle_id,
+        }),
+        None,
+        Some(json!({
+            "code": -32000, "message": raw,
+            "data": { "reason": "unavailable", "details": { "message": raw } },
+        })),
+    );
+    wait_for_route(&origin, &leaf_id, &[&middle_id, &leaf_id]);
+    let observer = origin.start_named_fake("observer", &[]);
+    std::fs::write(leaf.folder().join("ssh-offline"), []).unwrap();
+    leaf.kill_home_processes();
+    assert!(wait_until(LOADED_TIMEOUT, || machine_json(
+        &origin, &leaf_id
+    )
+    .is_none_or(|row| row.get("route").is_none())));
+
+    let mut mcp = McpTestClient::open(&origin, &observer.id);
+    let listed = mcp.call("list_agents", json!({}));
+    let leaf = machine_in(&listed["data"], &leaf_id).unwrap_or_else(|| panic!("{listed}"));
+    assert_eq!(leaf["state"], "unreachable", "{leaf}");
+    let cause = "The SSH connection was refused.";
+    assert_eq!(leaf["error"], cause, "{leaf}");
+    observed_frame(&bridge.from_peer, "the legacy route reply", |frame| {
+        frame["error"]["message"] == raw
+    });
+
+    let person = origin.run_facade(&["list", "--machine", "leaf"]);
+    assert_eq!(person.status.code(), Some(1), "{}", stderr(&person));
+    assert!(stderr(&person).contains(cause), "{}", stderr(&person));
+    let roster = origin.run_facade(&["machine", "list"]);
+    let roster_wire = machines_json(&origin).to_string();
+    for output in [
+        listed.to_string(),
+        stdout(&person),
+        stderr(&person),
+        stdout(&roster),
+        stderr(&roster),
+        roster_wire,
+        origin.daemon_log(),
+    ] {
+        assert!(
+            !output.contains(key) && !output.contains(config),
+            "{output}"
+        );
+    }
 }
 
 /// A first hop that needs an SSH login names the machine behind it, not its ID.

@@ -7,6 +7,9 @@ before SSH options and destination; everything after is passed to ssh. Pass
 '--bidirectional' to also authorize and save a return connection from that
 machine back to this machine.
 
+To update a saved SSH address, add the same remote Facade home again with the
+new SSH destination. Reuse '--home' if you specified it.
+
 Usage: facade machine add [OPTIONS] <SSH_ARGS>...
 
 Examples

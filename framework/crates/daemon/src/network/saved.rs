@@ -6,8 +6,8 @@ use facade_base::address::selector::exact_machine_selector;
 use facade_base::address::short_machine_id;
 use facade_base::api_v1::ErrorBody;
 use facade_base::api_v1::daemon::{
-    ConnectedMachine, MachineConnection, MachineInfo, MachineQuery, MachineState, QueryStatus,
-    SshInteraction,
+    Caller, ConnectedMachine, MachineConnection, MachineInfo, MachineQuery, MachineState,
+    QueryStatus, SshInteraction,
 };
 use facade_base::model::machine::{ExecutionOutcome, MachineIdentity};
 use facade_base::time::iso_time;
@@ -20,7 +20,21 @@ use super::wire::Reader;
 use super::{Event, Network, SessionId, advertise, expected, wire};
 use crate::{SavedReader, SavedSsh};
 
-type Waiter = oneshot::Sender<Result<ConnectedMachine, ErrorBody>>;
+pub(super) struct Waiter {
+    reply: oneshot::Sender<Result<ConnectedMachine, ErrorBody>>,
+    disclose_ssh: bool,
+}
+
+impl Waiter {
+    fn complete(self, result: Result<ConnectedMachine, ErrorBody>) {
+        let _ = self.reply.send(result);
+    }
+
+    fn fail(self, failure: &FailedAttempt) {
+        let error = failure.for_caller(self.disclose_ssh);
+        self.complete(Err(error));
+    }
+}
 
 impl Network {
     pub(crate) fn restore_saved_ssh(&self, ssh: SavedSsh, name: Option<String>) {
@@ -102,10 +116,16 @@ impl Network {
         &self,
         machine_id: &str,
         attempt: RouteAttempt,
+        caller: &Caller,
     ) -> Result<(), ErrorBody> {
         let ready = {
             let mut state = self.0.state.lock().unwrap();
-            let (waiter, ready) = oneshot::channel();
+            let (reply, ready) = oneshot::channel();
+            let waiter = Waiter {
+                reply,
+                disclose_ssh: matches!(caller, Caller::Terminal { .. } | Caller::Ide { .. })
+                    && caller.machine_id() == state.local.machine_id,
+            };
             self.queue_saved(&mut state, machine_id, attempt, waiter);
             ready
         };
@@ -124,11 +144,11 @@ impl Network {
     ) {
         let upgrade = attempt == RouteAttempt::Wake && state.runs_older(machine_id);
         if !upgrade && let Some(link) = state.direct_link(machine_id) {
-            let _ = waiter.send(Ok(link.remote.clone()));
+            waiter.complete(Ok(link.remote.clone()));
             return;
         }
         let Some(saved) = state.saved.get_mut(machine_id) else {
-            let _ = waiter.send(Err(wire::unavailable(
+            waiter.complete(Err(wire::unavailable(
                 state.identity(machine_id),
                 ExecutionOutcome::NotExecuted,
                 "There is no saved connection to this machine.",
@@ -140,7 +160,7 @@ impl Network {
             && let Some(failure) = &saved.failure
             && failure.interaction.is_some()
         {
-            let _ = waiter.send(Err(failure.error.clone()));
+            waiter.fail(failure);
             return;
         }
         match attempt {
@@ -188,7 +208,7 @@ impl Network {
         saved.stop.send_replace(true);
         let wake_waiters = saved.wake_waiters.into_iter().map(|(_, waiter)| waiter);
         for waiter in saved.passive_waiters.into_iter().chain(wake_waiters) {
-            let _ = waiter.send(Err(wire::error(
+            waiter.complete(Err(wire::error(
                 "cancelled",
                 "The saved connection was removed.",
             )));
@@ -262,10 +282,9 @@ impl Network {
                 let result = registered.run(read, write, output).await;
                 let diagnostics = process.finish().await;
                 let failure = match result {
-                    Err(error) => Some(FailedAttempt::from_ssh(ssh, diagnostics, error, false)),
+                    Err(error) => Some(FailedAttempt::from_ssh(diagnostics, error, false)),
                     Ok(()) if diagnostics.exit_code() == Some(255) => {
                         Some(FailedAttempt::from_ssh(
-                            ssh,
                             diagnostics,
                             wire::error("unavailable", "The SSH connection failed."),
                             false,
@@ -283,7 +302,7 @@ impl Network {
                     && !introduced
                     && error.data.reason == "unavailable"
                     && diagnostics.exit_code() == Some(3);
-                Err(FailedAttempt::from_ssh(ssh, diagnostics, error, sleeping))
+                Err(FailedAttempt::from_ssh(diagnostics, error, sleeping))
             }
         }
     }
@@ -313,7 +332,7 @@ impl Network {
             wire::detail(
                 &mut failure.error,
                 "machines",
-                serde_json::json!([saved.sleeping_row(&failure.ssh_error)]),
+                serde_json::json!([saved.sleeping_row()]),
             );
         }
         if failure.error.data.reason == "unavailable" {
@@ -331,26 +350,20 @@ impl Network {
         if let Some(remote) = live {
             // The open session keeps serving. A start or resume that needed this attempt's
             // install fails with its error, and a later one tries again.
-            let install_failed = (attempt == RouteAttempt::Wake).then_some(&failure.error);
+            let install_failed = (attempt == RouteAttempt::Wake).then_some(&failure);
             if saved.seen(&remote, &local, install_failed) {
                 self.start_attempt(saved, RouteAttempt::Wake);
             }
             return;
         }
-        let error = &failure.error;
         for waiter in saved.passive_waiters.drain(..) {
-            let _ = waiter.send(Err(error.clone()));
+            waiter.fail(&failure);
         }
-        let retry = answer_failed(
-            &mut saved.wake_waiters,
-            attempt,
-            failure.interaction.is_some(),
-            error,
-        );
+        let retry = answer_failed(&mut saved.wake_waiters, attempt, &failure);
         if !failure.sleeping {
             let _ = self.0.events.send(Event::ConnectionFailed {
                 config: config.clone(),
-                error: error.clone(),
+                error: failure.error.clone(),
             });
         }
         saved.failure = Some(failure);
@@ -366,13 +379,14 @@ impl Network {
 fn answer_failed(
     waiters: &mut Vec<(RouteAttempt, Waiter)>,
     attempt: RouteAttempt,
-    interaction: bool,
-    error: &ErrorBody,
+    failure: &FailedAttempt,
 ) -> Option<RouteAttempt> {
-    for (_, waiter) in waiters.extract_if(.., |(wanted, _)| interaction || *wanted <= attempt) {
-        let _ = waiter.send(Err(error.clone()));
+    for (_, waiter) in waiters.extract_if(.., |(wanted, _)| {
+        failure.interaction.is_some() || *wanted <= attempt
+    }) {
+        waiter.fail(failure);
     }
-    waiters.retain(|(_, waiter)| !waiter.is_closed());
+    waiters.retain(|(_, waiter)| !waiter.reply.is_closed());
     waiters.iter().map(|(wanted, _)| *wanted).max()
 }
 
@@ -389,22 +403,22 @@ impl Saved {
         &mut self,
         remote: &ConnectedMachine,
         local: &str,
-        install_failed: Option<&ErrorBody>,
+        install_failed: Option<&FailedAttempt>,
     ) -> bool {
         self.name = Some(remote.name.clone());
         self.failure = None;
         self.last_seen = Some(SystemTime::now());
         for waiter in self.passive_waiters.drain(..) {
-            let _ = waiter.send(Ok(remote.clone()));
+            waiter.complete(Ok(remote.clone()));
         }
         let older =
             facade_base::compare_builds(&remote.build, local) == Some(std::cmp::Ordering::Less);
         for (wanted, waiter) in std::mem::take(&mut self.wake_waiters) {
             if !older || wanted != RouteAttempt::Wake {
-                let _ = waiter.send(Ok(remote.clone()));
-            } else if let Some(error) = install_failed {
-                let _ = waiter.send(Err(error.clone()));
-            } else if !waiter.is_closed() {
+                waiter.complete(Ok(remote.clone()));
+            } else if let Some(failure) = install_failed {
+                waiter.fail(failure);
+            } else if !waiter.reply.is_closed() {
                 self.wake_waiters.push((wanted, waiter));
             }
         }
@@ -416,13 +430,13 @@ impl Saved {
     pub(super) fn opened(&mut self, id: SessionId, remote: &ConnectedMachine, local: &str) -> bool {
         // An install that ran and still left an older build did not upgrade it.
         let installed = (self.connecting && self.installing).then(|| {
-            wire::error(
+            FailedAttempt::from(wire::error(
                 "unavailable",
                 format!(
                     "Facade Framework on {} still runs build {} after its upgrade.",
-                    self.config.ssh_destination, remote.build
+                    remote.name, remote.build
                 ),
-            )
+            ))
         });
         self.active = Some(id);
         self.connecting = false;
@@ -433,7 +447,7 @@ impl Saved {
         exact_machine_selector(&self.config.machine_id)
     }
 
-    fn sleeping_row(&self, ssh_error: &Option<String>) -> MachineQuery {
+    fn sleeping_row(&self) -> MachineQuery {
         MachineQuery {
             machine_id: self.config.machine_id.clone(),
             short_id: short_machine_id(&self.config.machine_id),
@@ -443,7 +457,7 @@ impl Saved {
             state: MachineState::Sleeping,
             status: QueryStatus::Unavailable,
             last_seen: self.last_seen.map(iso_time),
-            ssh_error: ssh_error.clone(),
+            ssh_error: None,
             error: None,
         }
     }
@@ -468,10 +482,7 @@ impl Saved {
             selector: self.selector(),
             state,
             last_seen: self.last_seen.map(iso_time),
-            ssh_error: self
-                .failure
-                .as_ref()
-                .and_then(|failure| failure.ssh_error.clone()),
+            ssh_error: self.failure.as_ref().and_then(FailedAttempt::ssh_error),
             build: None,
             route: None,
             connections: vec![connection],
@@ -481,7 +492,7 @@ impl Saved {
 
 #[cfg(test)]
 mod tests {
-    use super::{RouteAttempt, Waiter, answer_failed};
+    use super::{FailedAttempt, RouteAttempt, SshInteraction, Waiter, answer_failed};
     use facade_base::api_v1::ErrorBody;
     use tokio::sync::oneshot;
 
@@ -492,8 +503,17 @@ mod tests {
         wanted
             .iter()
             .map(|&attempt| {
-                let (waiter, answer) = oneshot::channel();
-                ((attempt, waiter), answer)
+                let (reply, answer) = oneshot::channel();
+                (
+                    (
+                        attempt,
+                        Waiter {
+                            reply,
+                            disclose_ssh: false,
+                        },
+                    ),
+                    answer,
+                )
             })
             .unzip()
     }
@@ -508,7 +528,7 @@ mod tests {
     #[test]
     fn a_failed_attempt_answers_weaker_waiters_and_retries_for_the_strongest() {
         use RouteAttempt::{Passive, Wake, WakeInstalled};
-        let error = ErrorBody::invalid_argument("failed");
+        let error = FailedAttempt::from(ErrorBody::invalid_argument("failed"));
         for (failed, interaction, expected_answered, expected_retry) in [
             // A query that could not serve leaves the explicit wake its own attempt to install.
             (WakeInstalled, false, vec![true, false], Some(Wake)),
@@ -523,7 +543,12 @@ mod tests {
                  {interaction}"
             );
             let (mut waiting, mut answers) = waiters(&[WakeInstalled, Wake]);
-            let retry = answer_failed(&mut waiting, failed, interaction, &error);
+            let mut failure = FailedAttempt::from(error.error.clone());
+            failure.interaction = interaction.then(|| SshInteraction {
+                message: "SSH authentication failed.".into(),
+                command: Vec::new(),
+            });
+            let retry = answer_failed(&mut waiting, failed, &failure);
             assert_eq!(
                 answered(&mut answers),
                 expected_answered,
@@ -533,7 +558,7 @@ mod tests {
         }
         let (mut waiting, mut answers) = waiters(&[WakeInstalled]);
         assert_eq!(
-            answer_failed(&mut waiting, Passive, false, &error),
+            answer_failed(&mut waiting, Passive, &error),
             Some(WakeInstalled),
             "a query waiter after a failed passive probe"
         );
@@ -541,7 +566,7 @@ mod tests {
         let (mut waiting, answers) = waiters(&[Wake]);
         drop(answers);
         assert_eq!(
-            answer_failed(&mut waiting, WakeInstalled, false, &error),
+            answer_failed(&mut waiting, WakeInstalled, &error),
             None,
             "a waiter that went away is not retried for"
         );

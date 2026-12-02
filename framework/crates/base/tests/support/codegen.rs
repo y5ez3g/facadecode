@@ -700,7 +700,7 @@ const DAEMON_REASONS: &[(&str, &str)] = &[
     ),
     (
         "ssh_interaction_required",
-        "SSH needs an interactive repair. Details give message and command.",
+        "SSH needs an interactive repair. The local person receives the message and the repair command's name. An agent receives the fixed cause (SEC-13).",
     ),
     (
         "capacity_exceeded",

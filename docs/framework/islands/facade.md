@@ -304,13 +304,16 @@ and write only the run's own session file. The inherited run hint is separate fr
 with Facade Framework options before the SSH arguments. SSH can ask for credentials or host keys in the person's console.
 `machine list` reads the local machine table without opening SSH. A saved connection with no live session or
 observed error displays `Disconnected`. Facade Framework reports a confirmed sleeping machine, a connection
-error or a need for SSH login as distinct states.
+error or a need for SSH login as distinct states. After a saved SSH setup failure, the local person's machine list
+shows the same destination and cause as an operation that tried the connection. The login tip tells the person
+to repeat `machine add` with the saved SSH options and remote Facade home (NET-14, NET-15, SEC-13).
 
 `add` reuses working batch credentials. If password login is needed, it uses the authenticated login to confirm
 the remote Facade Framework identity and install the local dedicated public key. It verifies that key on an independent,
 noninteractive SSH connection, confirms the same machine ID and only then saves the verified connection. A
-second add for the same machine ID can update its credentials. Explicit `add --bidirectional` also verifies and
-saves a return connection using the source address seen by the remote SSH service. It rolls back authorization
+second add for the same machine ID can update its SSH destination and credentials (NET-33). Explicit
+`add --bidirectional` also verifies and saves a return connection using the source address seen by the remote SSH
+service. It rolls back authorization
 and host trust added for a return that fails, keeping the confirmed forward connection. A temporary `connect`
 carries traffic in both directions for as long as the foreground command stays open. It also works where only
 one side can initiate SSH. The first `add` or `connect` warns that, while connected, the other machine and any
