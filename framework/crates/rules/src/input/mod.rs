@@ -22,7 +22,7 @@ use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 use crate::{
     BoxInput, CountedScroll, Editor, EditorBand, EditorLiveNotice, EditorNoticeContext, EditorRail,
-    Frame, FrameSides, InputRule, Menu, MenuLinePattern, Prompt, Question, Scrolled,
+    Frame, FrameSides, InputRule, Menu, MenuLinePattern, PasteRule, Prompt, Question, Scrolled,
 };
 
 pub use paste::{
@@ -82,6 +82,8 @@ pub struct BoxReading {
     pub line: Option<InputLine>,
     /// The visible draft and its logical end were painted during this paste.
     pub paste_drawing: Option<PasteDrawing>,
+    /// A complete prompt draft has unstyled text and a visible terminal cursor.
+    pub plain_draft: bool,
     /// Unknown because the only input row may be a hint or a draft. A space typed and taken back
     /// tells them apart.
     pub unsure: bool,
@@ -174,6 +176,7 @@ impl BoxReading {
             paste_tail: None,
             line: None,
             paste_drawing: None,
+            plain_draft: false,
             unsure: false,
         }
     }
@@ -244,6 +247,21 @@ impl BoxReading {
     pub fn draft_hidden(&self) -> Option<HiddenRows> {
         let cut = self.line.as_ref().is_some_and(|line| line.cut);
         (self.info.hidden).or(cut.then_some(HiddenRows { above: 1, below: 0 }))
+    }
+
+    /// MSG-34: compares the whole literal paste, including the caret after its final spaces.
+    pub fn shows_literal_paste(&self, rule: &PasteRule, text: &str) -> bool {
+        let visible = text.trim_end_matches(' ');
+        self.plain_draft
+            && self.info.state == InputState::Draft
+            && self.draft_hidden().is_none()
+            && self.draft.as_deref() == Some(visible)
+            && !is_paste_placeholder(rule, visible)
+            && self.draft_cursor
+                == Some((
+                    text.rsplit('\n').next().unwrap_or_default().len(),
+                    visible.bytes().filter(|&byte| byte == b'\n').count(),
+                ))
     }
 
     /// Whether nothing of the input was read, as in the middle of a frame. It says nothing about what
@@ -396,17 +414,25 @@ fn read_box_in_frame(
         reading.paste_tail = None;
     }
     let wrapped_cursor = reading.wrapped_padding_cursor(view, cursor);
-    let paste_drawing = match paint {
+    let (paste_drawing, plain_draft) = match paint {
         BoxPaint::Paste(paint) if !screen.cursor_inferred => {
-            reading.paste_drawing(view, paint, cursor)
+            let drawing = reading.paste_drawing(view, paint, cursor);
+            let plain = matches!(rule, InputRule::Prompt(_))
+                && drawing.is_none()
+                && wrapped_cursor.is_none()
+                && view.cursor_visible
+                && cursor == view.cursor
+                && paint.output_frame_complete()
+                && reading.plain_draft(view, paint, cursor);
+            (drawing, plain)
         }
         BoxPaint::Cleanup(paint) => {
             if !reading.painted(rule, view, paint, wrapped_cursor.is_some(), cursor) {
                 reading = unknown("the CLI has not redrawn the input box after the cleanup write");
             }
-            None
+            (None, false)
         }
-        BoxPaint::Paste(_) | BoxPaint::None => None,
+        BoxPaint::Paste(_) | BoxPaint::None => (None, false),
     };
     let Reading {
         state,
@@ -478,6 +504,7 @@ fn read_box_in_frame(
             paste_tail,
             line,
             paste_drawing,
+            plain_draft,
             unsure,
         },
         redrawn,
@@ -725,6 +752,30 @@ impl Reading {
             }
         }
         painted_paste_end(view, screen, cursor, start, end?)
+    }
+
+    fn plain_draft(
+        &self,
+        view: &ScreenView,
+        screen: &facade_screen::Screen,
+        (column, bottom): (usize, usize),
+    ) -> bool {
+        let Some((left, top)) = self.draft_start else {
+            return false;
+        };
+        top <= bottom
+            && column >= left
+            && view.rows[bottom]
+                .iter()
+                .any(|cell| cell.column == column && cell.text() == " ")
+            && screen.cells_are_unstyled(bottom, left..column + 1)
+            && (top..bottom).all(|row| {
+                let end = view.rows[row]
+                    .iter()
+                    .rfind(|cell| cell.column >= left && cell.text() != " ")
+                    .map_or(left, |cell| cell.column + 1);
+                !view.continues[row + 1] && screen.cells_are_unstyled(row, left..end)
+            })
     }
 
     fn with_line(self, line: InputLine) -> Reading {

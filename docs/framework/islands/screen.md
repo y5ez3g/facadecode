@@ -326,6 +326,8 @@ which replays at most `REDRAW_SCROLLBACK_ROWS` (1,000) scrollback rows. A redraw
 **Rules** (`rules/src/state.rs`, `rules/src/input/`): `ScreenView { rows, cols, continues, cursor,
 cursor_visible, synchronized_update }` and each cell's `text()`, `column`, and attributes identify
 a CLI's input box and state on screen. Cells with equal terminal colors have the same color ID.
+`cells_are_unstyled(row, columns)` checks that a range of visible cells uses default colors and
+has neither text styles nor hyperlinks.
 `background` is absent for the default background. `observe_paint` tracks changes from a
 caller's output boundary. `painted_at`, `printed_space_at`, and `line_feed_at` report their order
 in the current observation after a complete frame. `output_frame_complete` also covers the case

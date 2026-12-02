@@ -299,10 +299,13 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     character. The stored message and initial prompt use their original text.
   - The submission key goes over a complete reading of the draft once it has shown for the CLI's settle
     time. A live paste into a verified empty input owns what appears while the typist is its only writer.
-    Console input needs the visible draft painted after the first paste write, with a logical
+    Console input checks the visible draft painted after the first paste write, with a logical
     ending or a paste marker. The typist takes that evidence from Rules, including the written
-    tail when a changed last glyph needs a following space or line break. Recovery matches
-    the text or paste placeholder. An external edit ends automatic submission and cleanup authority.
+    tail when a changed last glyph needs a following space or line break. For live Windows console
+    submission from a prompt composer, a complete unstyled draft with its caret at the end can
+    supply the evidence when its entire literal text matches and the completed paste is still
+    the terminal's last input (MSG-34). Recovery matches the text or paste placeholder.
+    An external edit ends automatic submission and cleanup authority.
     A person's Enter can still prove that they submitted the whole message. If the draft disappears
     while the actor checks that Enter, the delivery stays pending (MSG-35, MSG-39). Unread frames keep
     settle time running. A partial redraw ending inside the same live paste marker also keeps

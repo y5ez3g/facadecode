@@ -324,6 +324,10 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       tail can locate the original last glyph with the start of the draft scrolled out.
       The blank count starts after the actual final grapheme, including a retained zero-width one.
       The caller establishes ownership of the box.
+    - `BoxReading::shows_literal_paste(&PasteRule, text)` checks the entire visible prompt draft
+      against the literal paste in a complete frame. Its cells through the real terminal caret
+      must be unstyled. The caret's position includes the paste's final ASCII spaces. The typist
+      uses this evidence for live Windows console submission (MSG-34).
     - `draft_backspace_count(&PasteRule, &BoxReading)` gives the observed size of a complete
       plain draft with the cursor at the end, including trailing cells. The caller establishes ownership.
     - `shows_whole(draft, text, hidden) -> bool`: a draft shows all of a message, alone or among other text. A placeholder or a scrolled draft does not.

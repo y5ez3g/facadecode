@@ -4979,6 +4979,179 @@ mod tests {
         assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b"");
     }
 
+    const CODEX_WINDOWS_M47: &[u8] =
+        include_bytes!("../../../rules/tests/input/codex-0.171.0-win32-m47-paste.log");
+    const CODEX_WINDOWS_M40: &[u8] =
+        include_bytes!("../../../rules/tests/input/codex-0.171.0-win32-m40-paste.log");
+    const CODEX_WINDOWS_M47_TEXT: &str = "📨 Message m47 from command line · no reply address: answer in your terminal\nperf-busy-25-16\ncount from 1 to 300, one number per line, no tools";
+    const CODEX_WINDOWS_M40_TEXT: &str = "📨 Message m40 from command line · no reply address: answer in your terminal\nperf-busy-25-4\ncount from 1 to 300, one number per line, no tools";
+    const CODEX_WINDOWS_COMPOSER: &str = "\x1b[25;1H\x1b[2K\x1b[26;1H\x1b[2K\x1b[27;1H\x1b[2K› \x1b[2mAsk Codex to do anything\x1b[0m\x1b[29;3HGPT-6-Luna low · ~\x1b[30;95H⚠ 2 warnings · f2 to view\x1b[27;3H";
+
+    async fn codex_console_paste(
+        home: &Path,
+        text: &str,
+    ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_sized(home, &messages, "codex", 120, 30).await;
+        let rule = facade_rules::find("codex").unwrap().unwrap();
+        let console = rule.console.as_ref().unwrap();
+        actor.typist = Typist::new(
+            &actor.id,
+            Some(rule),
+            Some(facade_rules::ConsoleTyping {
+                per_char: Duration::from_millis(console.per_char_ms),
+                records_above_bmp: console.records_above_bmp,
+                line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+            }),
+            messages.delivery_handle(),
+        );
+        read_output(
+            &mut actor,
+            &mut cli,
+            synchronized(CODEX_WINDOWS_COMPOSER).as_bytes(),
+        )
+        .await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+
+        let (kept, settled) = post_new(&messages, message(0, "a1"));
+        actor.typist.deliver(MessageTyping::new(
+            text.into(),
+            crate::messages::number(&kept),
+            Instant::now() + Duration::from_secs(30),
+            Submission {
+                text: text.into(),
+                sender: Sender::person(),
+            },
+        ));
+        actor.type_next();
+        let paste = actor.pending_delivery.as_ref().unwrap().write.clone();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, &paste);
+        (actor, cli, settled)
+    }
+
+    /// Replays the paste excerpt from the screen journal. A test can alter the final frame before
+    /// its normal close so that the actor never sees the unaltered finished draft.
+    async fn replay_codex_console_paste(
+        actor: &mut Actor,
+        cli: &mut TestCli,
+        log: &[u8],
+        final_change: &[u8],
+    ) {
+        let mut rest = log.strip_prefix(b"facade screen log\n").unwrap();
+        let mut timeouts = 0;
+        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+            let head = std::str::from_utf8(&rest[..end]).unwrap();
+            rest = &rest[end + 1..];
+            if head == "sync_end" {
+                actor.end_sync();
+                timeouts += 1;
+                continue;
+            }
+            let length = head.strip_prefix("output ").unwrap().parse().unwrap();
+            let (bytes, after) = rest.split_at(length);
+            rest = after.strip_prefix(b"\n").unwrap();
+            if rest.is_empty() && !final_change.is_empty() {
+                assert_eq!(bytes, b"\x1b[?2026l");
+                read_output(actor, cli, final_change).await;
+            }
+            for chunk in bytes.chunks(512) {
+                read_output(actor, cli, chunk).await;
+            }
+        }
+        assert!(rest.is_empty());
+        assert_eq!(timeouts, 6);
+        assert!(actor.screen().screen().output_frame_complete());
+        let reading = actor.read_screen_input();
+        assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
+        assert!(reading.paste_drawing.is_none(), "{reading:?}");
+    }
+
+    /// MSG-34: ConPTY reused two glyphs from the header after the daemon closed a stalled
+    /// synchronized update. The Windows L25 messages m40 and m47 lost paint for those cells.
+    #[tokio::test]
+    async fn codex_console_submits_each_complete_literal_draft_after_sync_timeouts() {
+        for (log, text) in [
+            (CODEX_WINDOWS_M47, CODEX_WINDOWS_M47_TEXT),
+            (CODEX_WINDOWS_M40, CODEX_WINDOWS_M40_TEXT),
+        ] {
+            let home = crate::test_folder::TestFolder::new("actor-codex-console-literal");
+            let (mut actor, mut cli, settled) = codex_console_paste(&home, text).await;
+            let pasted = actor.terminal.input_through();
+            replay_codex_console_paste(&mut actor, &mut cli, log, b"").await;
+            assert_eq!(actor.read_screen_input().draft.as_deref(), Some(text));
+            assert!(settled.borrow().is_none());
+            write_automatic_submission(&mut actor, &mut cli).await;
+
+            let empty = synchronized(CODEX_WINDOWS_COMPOSER);
+            read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+            actor.type_next();
+            assert!(was_delivered(&settled));
+            assert_eq!(actor.terminal.input_through(), pasted + 1);
+            assert!(actor.pending_delivery.is_none());
+        }
+    }
+
+    /// MSG-34: the paint-free proof must locate the actual text and the caret after it.
+    #[tokio::test]
+    async fn codex_console_requires_literal_text_and_a_real_caret_at_the_end() {
+        for (reason, change, text_matches) in [
+            ("different text", "\x1b[27;52Hx\x1b[27;54H", false),
+            ("caret past the pasted space", "\x1b[27;55H", true),
+            (
+                "reverse-video glyph",
+                "\x1b[27;52H\x1b[7ms\x1b[0m\x1b[27;54H",
+                true,
+            ),
+            (
+                "italic glyph",
+                "\x1b[27;52H\x1b[3ms\x1b[0m\x1b[27;54H",
+                true,
+            ),
+        ] {
+            let home = crate::test_folder::TestFolder::new("actor-codex-console-nonliteral");
+            let (mut actor, mut cli, settled) =
+                codex_console_paste(&home, CODEX_WINDOWS_M47_TEXT).await;
+            let pasted = actor.terminal.input_through();
+            replay_codex_console_paste(&mut actor, &mut cli, CODEX_WINDOWS_M47, change.as_bytes())
+                .await;
+            assert_eq!(
+                actor.read_screen_input().draft.as_deref() == Some(CODEX_WINDOWS_M47_TEXT),
+                text_matches,
+                "{reason}"
+            );
+            actor.type_next();
+            assert!(actor.pending_delivery.is_none(), "{reason}");
+            assert_eq!(actor.terminal.input_through(), pasted, "{reason}");
+            assert!(settled.borrow().is_none(), "{reason}");
+        }
+    }
+
+    /// MSG-34: a paste marker needs the console's paint evidence even if its text is literal.
+    #[tokio::test]
+    async fn codex_console_requires_paint_for_a_matching_placeholder() {
+        // Including the delivery's added space, this literal also has the marker's size.
+        let marker = "[Pasted Content 26 chars]";
+        let home = crate::test_folder::TestFolder::new("actor-codex-console-placeholder");
+        let (mut actor, mut cli, settled) = codex_console_paste(&home, marker).await;
+        let pasted = actor.terminal.input_through();
+        let frame = format!("\x1b[?2026h\x1b[27;3H\x1b[K{marker} ");
+        read_output(&mut actor, &mut cli, frame.as_bytes()).await;
+        actor.end_sync();
+        let reading = actor.read_screen_input();
+        assert_eq!(reading.draft.as_deref(), Some(marker));
+        assert!(reading.plain_draft && reading.paste_drawing.is_none());
+        assert!(facade_rules::shows_paste_placeholder(
+            actor.typist.paste_rule().unwrap(),
+            marker,
+            &format!("{marker} "),
+        ));
+        actor.type_next();
+        assert!(actor.pending_delivery.is_none());
+        assert_eq!(actor.terminal.input_through(), pasted);
+        assert!(settled.borrow().is_none());
+    }
+
     #[tokio::test]
     async fn an_automatic_enter_needs_an_empty_frame_after_its_write() {
         let empty = synchronized(&plain_claude_frame("", ""));

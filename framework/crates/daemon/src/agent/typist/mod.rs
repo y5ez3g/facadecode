@@ -2150,7 +2150,7 @@ impl Typist {
                     self.await_paste(batch, rule, now, may_write && paused.is_none(), seen)
                 }
                 DeliveryPhase::Draft => {
-                    self.check_draft(batch, rule, now, modes, may_write, paused, seen)
+                    self.check_draft(batch, rule, now, offset, modes, may_write, paused, seen)
                 }
                 DeliveryPhase::Submitting => {
                     self.check_submitted(batch, rule, now, may_write, seen)
@@ -2413,6 +2413,7 @@ impl Typist {
         mut batch: Batch,
         rule: &PasteRule,
         now: Instant,
+        queued: u64,
         modes: Modes,
         may_write: bool,
         paused: Option<Instant>,
@@ -2455,8 +2456,8 @@ impl Typist {
             );
         }
         let owns_box = !draft.recovered;
-        let own = !collapsed
-            && draft.owns_draft(rule, reading)
+        let owned = !collapsed && draft.owns_draft(rule, reading);
+        let own = owned
             && if revealed {
                 may_reveal
                     && seen.after_write
@@ -2487,7 +2488,7 @@ impl Typist {
                 let outcome = draft.unsubmitted(batch.submissions > 0);
                 return self.settle_delivery(&batch.messages, batch.outcome(outcome));
             }
-            let showed = matches!(draft.stable, Some((_, Some(_))));
+            let showed = draft.shown.is_some() && matches!(draft.stable, Some((_, Some(_))));
             let until = if may_write && (own || (showed && reading.is_unread())) {
                 deadline + RESPONSE_GRACE
             } else {
@@ -2498,6 +2499,18 @@ impl Typist {
             cleanup.report = Some((until, batch.outcome(outcome)));
             return self.check_cleanup(batch, cleanup, rule, seen, now, may_write);
         }
+        // MSG-34: a Windows console delta can reuse literal glyphs whose paint was lost at a
+        // sync timeout. The completed paste must still be the last input sent to the terminal.
+        let submit = own
+            || (owned
+                && owns_box
+                && !revealed
+                && self.console.is_some()
+                && self
+                    .receipt
+                    .as_ref()
+                    .is_some_and(|paste| paste.arrived.is_some() && paste.end() == queued)
+                && reading.shows_literal_paste(rule, &draft.paste.text));
         let observed = draft.observed;
         draft.observed |= own || (draft.edited && reading.draft.is_some());
         if !observed && draft.observed {
@@ -2507,7 +2520,7 @@ impl Typist {
             );
         }
         // What is left of the paste: its draft, or, once it showed, an empty input.
-        let left = if own {
+        let left = if submit {
             Some(reading.draft.clone())
         } else if draft.observed && self.recall(reading.clone()).info.state == InputState::Usable {
             Some(None)
@@ -2528,9 +2541,6 @@ impl Typist {
             None => false,
         };
         if !same {
-            if left.is_some() {
-                draft.shown.clone_from(&left);
-            }
             draft.stable = Some((now, left));
             facade_base::perf_mark!(
                 "c1.typist.wait",
@@ -2538,12 +2548,15 @@ impl Typist {
                 self.settle_time(rule, &draft.paste.text).as_millis()
             );
         }
+        if own && (!same || draft.shown.is_none()) {
+            draft.shown.clone_from(&reading.draft);
+        }
         let since = draft.stable.as_ref().map_or(now, |(since, _)| *since);
         let settled = since + self.settle_time(rule, &draft.paste.text);
         let settled = settled.max(paused.unwrap_or(now));
         // Pending person input can still prove submission (MSG-35, MSG-39).
         if now >= settled && may_write {
-            if !own {
+            if !submit {
                 let outcome = draft.unsubmitted(batch.submissions > 0);
                 return self.settle_delivery(&batch.messages, batch.outcome(outcome));
             }
