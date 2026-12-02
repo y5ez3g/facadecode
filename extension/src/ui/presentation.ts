@@ -76,11 +76,6 @@ export function launchFailureText(name: string, reason: string, effects?: Worktr
 	return withWorktreeEffects(vscode.l10n.t("Could not start {0}: {1}.", name, clauseOf(reason)), effects);
 }
 
-/** Standalone creation has no agent to start; only its failure prefix differs. */
-export function worktreeFailureText(reason: string, effects?: WorktreeCreationEffects): string {
-	return withWorktreeEffects(vscode.l10n.t("Could not create worktree: {0}.", clauseOf(reason)), effects);
-}
-
 /** Notifications and retained cards describe the same confirmed effects, without inventing a rollback. */
 export function withWorktreeEffects(reason: string, effects?: WorktreeCreationEffects): string {
 	const retained = effects?.branch && effects.folder

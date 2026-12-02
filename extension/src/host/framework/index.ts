@@ -11,12 +11,10 @@ import type { LogPort, WorkspaceFolderInfo } from '../../core/ports';
 import { FACADE_HOME_VARIABLE } from '../../record/paths';
 import { COMMANDS } from '../../ui/catalog';
 import { registerFrameworkUi, type FrameworkUiDeps } from '../../ui/commands/index';
-import { registerWorktreeCommands } from '../../ui/commands/worktree';
 import { WindowColours } from '../terminal/terminalColours';
 import { WindowHuman } from '../human';
 import { stopLegacyAgents } from '../implementation';
 import type { LegacyMigrationSource } from '../legacyPins';
-import { createWorktreeService } from '../locations/index';
 import { facadeInTerminals, startEnvironment } from './environment';
 import { startDaemon } from './rpc';
 import { frameworkSettings, openSettingsOf } from './settings';
@@ -200,11 +198,6 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			await terminals.pinnedSequenceOver(knownRuns);
 		}).catch(notifyError).finally(() => agents.recheckLegacyPins());
 		const settings = frameworkSettings({ status: () => link.call('daemon.status', {}), log });
-		disposables.push(...registerWorktreeCommands({
-			locations, worktrees: createWorktreeService(locations, log, deps.home), notifyError: reportError, log,
-			// No Facade Framework agent stops when the picker removes a folder from the workspace.
-			agents: { list: () => [] }
-		}));
 		disposables.push(...registerFrameworkUi({
 			agents, locations, ready, log,
 			pickers: {

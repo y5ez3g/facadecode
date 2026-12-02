@@ -662,43 +662,10 @@ export interface FrameworkPinStore extends PinStore {
 // ---------------------------------------------------------------------------------------------------------------------------
 // New worktrees (WORKTREES-2)
 
-export interface WorktreePlan {
-	/** The selected source checkout (WORKTREES-2.1): its HEAD is the default base. */
-	readonly source: LocationId;
-	readonly branch: string;
-	readonly baseRef: string;
-	readonly baseCommit: string;
-	/** `<main-folder>.worktrees/<branch-folder>`, with the next free numeric suffix (WORKTREES-2.2). */
-	readonly destination: string;
-}
-
 /** Creation facts confirmed by Git/native results. Missing fields make no claim about unknown effects (WORKTREES-2.2). */
 export interface WorktreeCreationEffects {
 	readonly branch?: string;
 	readonly folder?: string;
-}
-
-/** Why creation cannot start: `repository_required`, `commit_required`, `unavailable` (no native API), `invalid_argument`. */
-export class WorktreeError extends Error {
-	constructor(message: string, readonly reason: string, readonly effects: { readonly branchCreated?: boolean; readonly destinationCreated?: string } = {}) {
-		super(message);
-	}
-}
-
-export interface WorktreePort {
-	/** Whether this location can get a new worktree here, and why not (UX-3.1 availability; WORKTREES-2.1). */
-	availability(source: LocationId): Promise<{ readonly available: true } | { readonly available: false; readonly reason: string }>;
-	/** Validates and proposes; no effect (WORKTREES-2.1, 2.2). */
-	plan(source: LocationId, branch: string, baseRef?: string): Promise<WorktreePlan>;
-	/** Creates through the editor's native Git API, then confirms with Git; partial effects are kept and reported (WORKTREES-2.2). */
-	create(plan: WorktreePlan, stillWanted: () => boolean): Promise<Location>;
-	/**
-	 * Deletes a linked worktree that no workspace folder is in (WORKTREES-3.2): refused with nothing touched where Git lists a
-	 * change that is not committed or an untracked file, or another worktree is inside it; otherwise `closeAgents` - the agents
-	 * launched there closed, true once all their processes are known to have ended - then a second check and `git worktree remove`
-	 * without `--force`. Its branch is kept.
-	 */
-	remove(id: LocationId, closeAgents: () => Promise<boolean>): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------

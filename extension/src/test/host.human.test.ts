@@ -16,13 +16,11 @@ suite('Host: the person in this window (RULES-1.8, UX-1.2)', () => {
 		};
 		const load = withModules({ vscode: api });
 		const { WindowHuman } = load<typeof import('../host/human')>(require.resolve('../host/human'));
-		const { worktreeFailureText } = load<typeof import('../ui/presentation')>(require.resolve('../ui/presentation'));
 		const human = new WindowHuman(async () => undefined);
 		const suffixes = ['', ' Branch fix was created and kept.', ' Folder /work/fix was created and kept.', ' Branch fix and folder /work/fix were created and kept.'];
 		const effects = [undefined, { branch: 'fix' }, { folder: '/work/fix' }, { branch: 'fix', folder: '/work/fix' }];
-		effects.forEach((worktree, i) => {
+		effects.forEach(worktree => {
 			human.failed({ kind: 'start', name: 'Ada', reason: 'disk full.', ...(worktree ? { worktree } : {}) }, {});
-			assert.strictEqual(worktreeFailureText('disk full.', worktree), `Could not create worktree: disk full.${suffixes[i]}`);
 		});
 		assert.deepStrictEqual(shown, suffixes.map(suffix => `Could not start Ada: disk full.${suffix}`));
 		const { withWorktreeEffects } = load<typeof import('../ui/presentation')>(require.resolve('../ui/presentation'));

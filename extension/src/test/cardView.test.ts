@@ -304,11 +304,9 @@ suite('Cards: dot, second line, details and label (RULES-3.2, PANEL-1.3-1.5)', (
 		assert.strictEqual(launched.line, 'Start failed · spawn refused');
 		// The notifications say what they did, unchanged: their own sentence, and what was created and kept
 		const vscode = { l10n: { t: (text: string, ...values: unknown[]) => text.replace(/\{(\d+)\}/g, (_, i: string) => String(values[Number(i)])) } };
-		const { launchFailureText, worktreeFailureText } = withModules({ vscode })<typeof PresentationModule>(require.resolve('../ui/presentation'));
-		assert.deepStrictEqual([worktreeFailureText('Git reported: fatal: disk full.', effects), launchFailureText('Ada', 'Git reported: fatal: disk full.', effects)], [
-			'Could not create worktree: Git reported: fatal: disk full. Branch fix and folder /app.worktrees/fix were created and kept.',
-			'Could not start Ada: Git reported: fatal: disk full. Branch fix and folder /app.worktrees/fix were created and kept.'
-		]);
+		const { launchFailureText } = withModules({ vscode })<typeof PresentationModule>(require.resolve('../ui/presentation'));
+		assert.strictEqual(launchFailureText('Ada', 'Git reported: fatal: disk full.', effects),
+			'Could not start Ada: Git reported: fatal: disk full. Branch fix and folder /app.worktrees/fix were created and kept.');
 	});
 
 	test('PANEL-1.4: a start that failed says Start failed and the failure\'s own sentence without its closing period - "." or "。" - its notification keeping `Could not start {0}: {1}.`; exits and other errors say no Start failed', () => {

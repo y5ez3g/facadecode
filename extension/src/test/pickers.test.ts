@@ -6,7 +6,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { AgentListEntry, CliListArgs, LocationListArgs, MachineInfo, ResumeCandidate, ResumeListArgs, StartArgs } from '../base/frameworkProtocol';
-import type { Catalog, Location, WorkspaceFolderInfo, WorktreePort } from '../core/ports';
+import type { Catalog, Location, WorkspaceFolderInfo } from '../core/ports';
 import type { PanelFilter } from '../webview/protocol';
 import type { FrameworkPickerDeps } from '../ui/pickers/framework';
 import { TestEmitter, withModules } from './withModules';
@@ -17,8 +17,6 @@ const BACK_BUTTON = { id: 'back' };
 class Ui {
 	current: Input | undefined;
 	readonly commands: unknown[][] = [];
-	readonly clipboard: string[] = [];
-	branchPrefix: string | undefined;
 	/** The editor's dialogs as they were asked, with the step up at the time: none, as a dialog hides it. */
 	readonly dialogs: { readonly kind: 'warning' | 'addFolder'; readonly args: unknown[]; readonly over: string | undefined }[] = [];
 	/** What a modal warning answers: the action chosen, or none for Cancel. */
@@ -93,7 +91,6 @@ class Input {
 	/** Moves the keyboard to the `at`th item, as scrolling down the list does. */
 	activate(at: number): void { this.activeItems = [this.items[at]]; this.activeChanged.fire(this.activeItems); }
 	back(): void { this.button.fire(BACK_BUTTON); }
-	header(button: unknown): void { this.button.fire(button); }
 	/** Presses `button` on the `at`th item: labels can repeat. */
 	press(at: number, button: unknown): void { this.itemButton.fire({ item: this.items[at], button }); }
 }
@@ -116,7 +113,6 @@ function vscodeFor(ui: Ui) {
 		},
 		workspace: {
 			get workspaceFolders() { return ui.workspaceFolders.map(each => ({ index: each.index, name: each.name, uri: { toString: () => each.uri } })); },
-			getConfiguration: (section: string) => ({ get: (key: string) => section === 'git' && key === 'branchPrefix' ? ui.branchPrefix : undefined }),
 			updateWorkspaceFolders: (start: number, deleteCount: number, ...added: { readonly uri: { readonly path: string } }[]) => {
 				ui.updates.push([start, deleteCount, ...added.map(each => each.uri.path)]);
 				setImmediate(() => ui.folders?.(start, deleteCount, added));
@@ -132,8 +128,7 @@ function vscodeFor(ui: Ui) {
 					ui.addRootFolder?.();
 				}
 			}
-		},
-		env: { clipboard: { writeText: async (text: string) => void ui.clipboard.push(text) } }
+		}
 	};
 }
 
@@ -177,75 +172,6 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			...overrides
 		});
 	}
-
-	test('shared worktree input copies only the current validated destination without accepting, including out-of-order checks and cancel', async () => {
-		const { Flow } = load<typeof import('../ui/pickers/stepping')>(require.resolve('../ui/pickers/stepping'));
-		const { askWorktreeBranch } = load<typeof import('../ui/pickers/location')>(require.resolve('../ui/pickers/location'));
-		const checks = new Map<string, (plan: Awaited<ReturnType<WorktreePort['plan']>>) => void>();
-		const port: WorktreePort = {
-			availability: async () => ({ available: true }),
-			plan: (_source, branch) => new Promise(resolve => checks.set(branch, resolve)),
-			create: async () => { throw new Error('input must not create'); },
-			remove: async () => undefined
-		};
-		const flow = new Flow();
-		let accepted = false;
-		const result = askWorktreeBranch(flow, port, MAIN, { title: 'New Agent', back: true }).then(value => { accepted = true; return value; });
-		const input = ui.current!;
-		const planFor = (branch: string) => ({ source: MAIN.id, branch, baseRef: 'HEAD', baseCommit: 'abc', destination: `/work/long-parent-folder/repo.worktrees/${branch}` });
-		const type = async (value: string) => { input.type(value); await new Promise(resolve => setTimeout(resolve, 170)); };
-		await type('first');
-		checks.get('first')!(planFor('first')); await settle();
-		const firstCopy = input.buttons[1];
-		input.header(firstCopy); await settle();
-		assert.deepStrictEqual(ui.clipboard, [planFor('first').destination]);
-		assert.strictEqual(accepted, false);
-		assert.strictEqual(input.shown, true);
-		input.type(''); input.header(firstCopy);
-		assert.deepStrictEqual(input.buttons, [BACK_BUTTON]);
-		await type('second');
-		input.header(firstCopy);
-		await type('latest');
-		checks.get('latest')!(planFor('latest')); await settle();
-		const latestCopy = input.buttons[1];
-		checks.get('second')!(planFor('second')); await settle();
-		assert.strictEqual(input.buttons[1], latestCopy);
-		input.header(latestCopy); await settle();
-		assert.deepStrictEqual(ui.clipboard, [planFor('first').destination, planFor('latest').destination]);
-		assert.match(input.prompt!, /latest \(base: main\)$/);
-		await type('cancelled'); input.hide();
-		checks.get('cancelled')!(planFor('cancelled')); await settle();
-		input.header(latestCopy);
-		assert.strictEqual(await result, undefined);
-		assert.strictEqual(ui.clipboard.length, 2);
-	});
-
-	test('LIFECYCLE-1.3: a branch input that starts with git.branchPrefix alone says nothing of it until the person types; the prefix alone names no branch', async () => {
-		const { Flow } = load<typeof import('../ui/pickers/stepping')>(require.resolve('../ui/pickers/stepping'));
-		const { askWorktreeBranch } = load<typeof import('../ui/pickers/location')>(require.resolve('../ui/pickers/location'));
-		ui.branchPrefix = 'feat/';
-		const planned: string[] = [];
-		const port: WorktreePort = {
-			availability: async () => ({ available: true }),
-			plan: async (source, branch) => { planned.push(branch); return { source, branch, baseRef: 'HEAD', baseCommit: 'abc', destination: `/repo.worktrees/${branch}` }; },
-			create: async () => { throw new Error('input must not create'); },
-			remove: async () => undefined
-		};
-		const result = askWorktreeBranch(new Flow(), port, MAIN, { title: 'New Agent', back: true });
-		const input = ui.current!;
-		await new Promise(resolve => setTimeout(resolve, 200));
-		const opened = [input.value, input.prompt, input.validationMessage, [...planned]];
-		input.type('feat/x');
-		input.type('feat/');
-		await new Promise(resolve => setTimeout(resolve, 200));
-		const prefixAgain = [input.validationMessage, [...planned]];
-		input.accept();
-		await settle();
-		const entered = [input.shown, input.validationMessage];
-		input.hide();
-		assert.strictEqual(await result, undefined);
-		assert.deepStrictEqual([opened, prefixAgain, entered], [['feat/', 'Starts from main', undefined, []], ['Enter a branch name.', []], [true, 'Enter a branch name.']]);
-	});
 
 	test('UX-1.1: an Enter while the check of the same text is under way waits for that check, never asking Git again', async () => {
 		const { Flow } = load<typeof import('../ui/pickers/stepping')>(require.resolve('../ui/pickers/stepping'));
@@ -301,16 +227,6 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			environmentLabel('ssh-remote', 'ssh-remote+fxl527night'), environmentLabel('ssh-remote', `ssh-remote+${hex}`), environmentLabel('ssh-remote', 'ssh-remote+deadbeef'),
 			environmentLabel('ssh-remote'), environmentLabel('wsl', 'wsl+Ubuntu'), environmentLabel('dev-container', 'dev-container+7b7d'), environmentLabel('codespaces')
 		], ['SSH: fxl527night', 'SSH: build.example.com', 'SSH: deadbeef', 'SSH', 'WSL: Ubuntu', 'Dev Container', 'codespaces']);
-	});
-
-	test('worktree base labels preserve explicit refs while implicit HEAD uses its actual checkout', () => {
-		const { worktreeBaseLabel } = load<typeof import('../ui/pickers/location')>(require.resolve('../ui/pickers/location'));
-		const plan = { source: MAIN.id, branch: 'fix', baseRef: 'HEAD', baseCommit: 'abc', destination: '/work/fix' };
-		assert.strictEqual(worktreeBaseLabel(plan, MAIN, undefined), 'main');
-		assert.strictEqual(worktreeBaseLabel(plan, { ...MAIN, branch: undefined, detached: true }, undefined), 'HEAD');
-		for (const explicit of ['HEAD', 'release/1', 'v1.0', 'abc123']) {
-			assert.strictEqual(worktreeBaseLabel({ ...plan, baseRef: explicit }, MAIN, explicit), explicit);
-		}
 	});
 
 	suite('choices', () => {
@@ -553,32 +469,19 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 		});
 	});
 
-	test('WORKTREES-3.2: a link this Git would delete through, and a folder Git left behind, are said in the person\'s words', () => {
-		const { worktreeProblemText } = load<typeof import('../ui/pickers/location')>(require.resolve('../ui/pickers/location'));
-		assert.deepStrictEqual([
-			worktreeProblemText({ problem: { kind: 'worktree_linked', name: 'feat', link: 'node_modules\\dep' } }, 'English'),
-			worktreeProblemText({ problem: { kind: 'worktree_left', name: 'feat', folder: 'C:\\repo.worktrees\\feat' } }, 'English')
-		], [
-			'Cannot delete worktree "feat": it contains a link to another folder (node_modules\\dep), which this version of Git would delete through. Remove the link, or update Git to 2.54 or later, then try again.',
-			'Deleted worktree "feat", but folder C:\\repo.worktrees\\feat was left behind.'
-		]);
-	});
-
 	suite('Resume cwds within a location (WORKTREES-1.2)', () => {
 		const NESTED = place('loc-main-api', 'api', SHOP, { path: '/main/api', uri: 'file:///main/api', kind: 'folder', git: 'none', within: MAIN.id });
 
-		test('no picker offers a Resume cwd within a location: New Agent\'s remembered default is its anchor, a folder\'s locations leave it out, a filter on it starts at its anchor, and New Worktree\'s source is the folder\'s own', () => {
+		test('no picker offers a Resume cwd within a location: New Agent\'s remembered default is its anchor, a folder\'s locations leave it out, a filter on it starts at its anchor', () => {
 			const { defaultLocation } = load<typeof import('../ui/pickers/newAgent')>(require.resolve('../ui/pickers/newAgent'));
 			const { locationsIn } = load<typeof import('../ui/pickers/location')>(require.resolve('../ui/pickers/location'));
 			const { locationOfFilter } = load<typeof import('../ui/model')>(require.resolve('../ui/model'));
-			const { sourceIn } = load<typeof import('../ui/commands/worktree')>(require.resolve('../ui/commands/worktree'));
 			const catalog: Catalog = { locations: [NESTED, MAIN, LOGIN], folders: [SHOP], pending: false };
 			assert.deepStrictEqual([
 				defaultLocation(catalog, NESTED.id)?.id,
 				locationsIn(catalog, SHOP).map(each => each.id),
-				locationOfFilter({ kind: 'location', id: NESTED.id, label: 'api' }, catalog.locations),
-				sourceIn(catalog, SHOP)?.id
-			], [MAIN.id, [MAIN.id, LOGIN.id], MAIN.id, MAIN.id]);
+				locationOfFilter({ kind: 'location', id: NESTED.id, label: 'api' }, catalog.locations)
+			], [MAIN.id, [MAIN.id, LOGIN.id], MAIN.id]);
 		});
 	});
 

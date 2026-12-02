@@ -17,8 +17,8 @@
 			"Terminal data and input": ["base/mouseModes.ts", "base/mouseReports.ts", "base/terminalReplies.ts", "host/terminal/agentPty.ts", "host/terminal/terminalColours.ts"]
 		},
 		"Launch and locations": {
-			"Directory catalog and history": ["core/locations/catalog.ts", "host/framework/catalog.ts", "host/locations/gitEvents.ts", "host/locations/service.ts", "ui/pickers/launchLocation.ts"],
-			"Git worktrees": ["core/locations/destination.ts", "core/locations/problems.ts", "host/locations/gitRead.ts", "host/locations/index.ts", "host/locations/nativeGit.ts", "host/locations/workspaceFolders.ts", "host/locations/worktrees.ts", "ui/commands/worktree.ts", "ui/pickers/location.ts"],
+			"Directory catalog and history": ["core/locations/catalog.ts", "host/framework/catalog.ts", "ui/pickers/launchLocation.ts"],
+			"Location rows": ["ui/pickers/location.ts"],
 			"New Agent flow": ["base/terminalEnvironment.ts", "host/framework/environment.ts", "host/terminals.ts", "ui/pickers/newAgent.ts"]
 		},
 		"Panel and pickers": {
@@ -45,9 +45,8 @@
 			"Agent pickers": ["messageOf"],
 			"Card model and filtering": ["clauseOf", "messageOf"],
 			"Connection and reconnect": ["clauseOf", "messageOf"],
-			"Directory catalog and history": ["codeOf", "messageOf"],
+			"Directory catalog and history": ["messageOf"],
 			"Editor tabs": ["messageOf"],
-			"Git worktrees": ["clauseOf", "messageOf"],
 			"Legacy migration": ["codeOf", "messageOf"],
 			"New Agent flow": ["messageOf"],
 			"Root": ["messageOf"],
@@ -59,7 +58,7 @@
 			"Agent operations": ["isSameFolder"],
 			"Card model and filtering": ["homeRelative"],
 			"Directory catalog and history": ["folderKeyOf", "isEqualPath", "isInsideFolder"],
-			"Git worktrees": ["compactPath", "folderKeyOf", "homeRelative", "isInsideFolder"],
+			"Location rows": ["homeRelative"],
 			"Legacy migration": ["isSameFolder", "realFolderOf", "replaceFile"],
 			"New Agent flow": ["isEqualPath"],
 			"Pin recovery": ["isSameFolder"],
@@ -81,9 +80,8 @@
 			"Shared contracts": ["AgentRef", "AgentState", "LocationKind"]
 		},
 		"base/json.ts": {
-			"Directory catalog and history": ["isJsonObject"],
-			"Git worktrees": ["isJsonObject"],
 			"Legacy migration": ["isJsonObject"],
+			"Location rows": ["isJsonObject"],
 			"New Agent flow": ["isJsonObject", "setOwn"],
 			"Roster and Pins": ["isJsonObject"],
 			"Stale tab cleanup": ["isJsonObject"],
@@ -102,7 +100,6 @@
 			"Legacy migration": ["lineReader"]
 		},
 		"base/lock.ts": {
-			"Git worktrees": ["withLongFileLock"],
 			"Legacy migration": ["withLongFileLock"],
 			"Roster and Pins": ["LockTimeout", "withFileLock", "withLongFileLock"],
 			"Stale tab cleanup": ["withFileLock"],
@@ -130,18 +127,17 @@
 			"Stale tab cleanup": ["TERMINAL_REGISTRATION_MS", "isTerminalRegistration", "isWindowToken"]
 		},
 		"core/errors.ts": {
-			"Agent pickers": ["invalid"],
-			"Git worktrees": ["invalid"]
+			"Agent pickers": ["invalid"]
 		},
 		"core/locations/catalog.ts": {
 			"Card model and filtering": ["placeKindOf"],
-			"Git worktrees": ["isDeletableWorktree", "isWithin", "placeKindOf", "runsLaunchedIn"]
+			"Location rows": ["placeKindOf"]
 		},
 		"core/names.ts": {
 			"Agent pickers": ["labelOf", "normalizeName"],
 			"Card model and filtering": ["repeatedNames"],
 			"Editor tabs": ["repeatedNames"],
-			"Git worktrees": ["PlaceText", "placeText"],
+			"Location rows": ["PlaceText", "placeText"],
 			"New Agent flow": ["normalizeName"]
 		},
 		"core/ports.ts": {
@@ -149,10 +145,10 @@
 			"Agent pickers": ["Agents", "HumanFailure", "HumanPort", "LogPort", "RunFacts", "RunId"],
 			"Card model and filtering": ["ActivityUnknown", "Agents", "Catalog", "Disposable", "Event", "Location", "LocationId", "LocationPort", "LogPort", "RunChange", "RunFacts", "RunId", "ToolsProblem", "WorkspaceFolderInfo", "canDismiss"],
 			"Connection and reconnect": ["Disposable", "Event"],
-			"Directory catalog and history": ["Catalog", "Disposable", "Event", "FolderRead", "GitState", "LaunchPreferences", "Location", "LocationCatalog", "LocationId", "LocationPort", "LocationRemoval", "LogPort", "MachineLocation", "RunFacts", "WorkspaceFolderInfo"],
+			"Directory catalog and history": ["Catalog", "Disposable", "Event", "FolderRead", "LaunchPreferences", "Location", "LocationCatalog", "LocationId", "LocationPort", "LocationRemoval", "LogPort", "MachineLocation", "WorkspaceFolderInfo"],
 			"Editor tabs": ["Disposable", "PairFacts", "RunId"],
-			"Git worktrees": ["Agents", "Catalog", "HumanPort", "Location", "LocationId", "LocationPort", "LogPort", "MachineLocation", "WorkspaceFolderInfo", "WorktreeCreationEffects", "WorktreeError", "WorktreePlan", "WorktreePort"],
 			"Legacy migration": ["FrameworkPin", "Pin"],
+			"Location rows": ["Catalog", "Location", "LocationPort", "MachineLocation", "WorkspaceFolderInfo"],
 			"New Agent flow": ["Catalog", "Location", "LocationId", "LocationPort", "RunId"],
 			"Pin recovery": ["FrameworkPin"],
 			"Root": ["Agents", "Event", "HumanPort", "LocationPort", "LogPort", "RunId", "WorkspaceFolderInfo"],
@@ -161,9 +157,6 @@
 			"Typed queries and subscriptions": ["Disposable", "Event"],
 			"Webview": ["LogPort"],
 			"Window identity": ["LogPort"]
-		},
-		"host/editorEnvironment.ts": {
-			"Git worktrees": ["editorEnvironment"]
 		},
 		"host/framework/agentFacts.ts": {
 			"Root": ["agentKey"]
@@ -230,21 +223,6 @@
 			"Root": ["LegacyMigrationSource"],
 			"Roster and Pins": ["LEGACY_STATE_FILE", "LegacyMigrationSource", "LegacyPinMigration", "LegacySessionPin", "isFrameworkPin", "isLegacySessionPin", "isLegacyWorkspaceKey", "legacyStateFile", "readLegacyPins"]
 		},
-		"host/locations/gitEvents.ts": {
-			"Git worktrees": ["watchGitDirectory"]
-		},
-		"host/locations/gitRead.ts": {
-			"Directory catalog and history": ["Checkout", "GitError", "ListedWorktree"]
-		},
-		"host/locations/index.ts": {
-			"Root": ["createWorktreeService"]
-		},
-		"host/locations/service.ts": {
-			"Git worktrees": ["FolderSource", "GitAccess", "LocationService"]
-		},
-		"host/locations/workspaceFolders.ts": {
-			"Directory catalog and history": ["editorUriOf"]
-		},
 		"host/notify.ts": {
 			"Agent operations": ["showNotification"],
 			"Agent pickers": ["notificationText"],
@@ -266,7 +244,6 @@
 			"Window identity": ["WindowTerminals"]
 		},
 		"record/paths.ts": {
-			"Git worktrees": ["facadeHome"],
 			"New Agent flow": ["FACADE_HOME_VARIABLE"],
 			"Pin recovery": ["isFullyQualified"],
 			"Root": ["FACADE_HOME_VARIABLE", "facadeRoot"],
@@ -286,7 +263,6 @@
 		},
 		"ui/catalog.ts": {
 			"Agent pickers": ["COMMANDS"],
-			"Git worktrees": ["COMMANDS", "PANEL_VIEW"],
 			"New Agent flow": ["COMMANDS"],
 			"Root": ["COMMANDS", "PANEL_VIEW", "TEST_COMMANDS"],
 			"Webview": ["CONTEXT", "PANEL_VIEW"],
@@ -294,9 +270,6 @@
 		},
 		"ui/commands/agent.ts": {
 			"Root": ["FrameworkCardActions", "registerFrameworkAgentCommands", "targetOf"]
-		},
-		"ui/commands/worktree.ts": {
-			"Root": ["registerWorktreeCommands"]
 		},
 		"ui/model.ts": {
 			"Agent pickers": ["PanelModel"],
@@ -332,7 +305,7 @@
 			"Agent pickers": ["BACK", "Flow", "pickLoaded"],
 			"Card model and filtering": ["BACK", "Flow"],
 			"Directory catalog and history": ["BACK", "Flow"],
-			"Git worktrees": ["BACK", "Flow", "StepAction"],
+			"Location rows": ["BACK", "Flow"],
 			"New Agent flow": ["BACK", "Flow", "LoadedRows", "pickLoaded"]
 		},
 		"ui/presentation.ts": {
@@ -341,7 +314,7 @@
 			"Card model and filtering": ["agentCountText", "plainText"],
 			"Directory catalog and history": ["plainText"],
 			"Editor tabs": ["cliTerminalIcon"],
-			"Git worktrees": ["agentCountText", "plainText", "worktreeFailureText"],
+			"Location rows": ["agentCountText", "plainText"],
 			"New Agent flow": ["cliIcon", "openSettingsLabel", "plainText"],
 			"Root": ["openSettingsLabel"],
 			"Webview": ["agentCountText"]
