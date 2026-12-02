@@ -1,0 +1,295 @@
+//! Pair recipient-clock state notifications with completion records from isolated CLI sessions.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result};
+use facade_base::time::{iso_time, parse_iso_time};
+use facade_scenarios::perf::nearest_rank;
+use facade_scenarios::serde_json::{self, Value, json};
+use rusqlite::{Connection, OpenFlags};
+use serde::{Deserialize, Serialize};
+
+use super::audit::{NativeSession, user_content};
+use super::host::Agent;
+use super::ledger::{AgentId, Baton, Ledger, Reader};
+
+#[derive(Serialize, Deserialize)]
+struct End {
+    baton: Baton,
+    at: String,
+    source: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Trace {
+    agent: String,
+    ends: Vec<End>,
+    unavailable: Option<String>,
+}
+
+impl Trace {
+    pub fn unavailable(agent: &str, reason: String) -> Self {
+        Self {
+            agent: agent.into(),
+            ends: Vec::new(),
+            unavailable: Some(reason),
+        }
+    }
+}
+
+pub(super) fn read(home: &Path, reader: &Reader, tag: &str, agents: &[&str]) -> Vec<Trace> {
+    agents
+        .iter()
+        .map(|&agent| {
+            let ends = NativeSession::open(home, reader, agent).and_then(|session| match session {
+                NativeSession::Jsonl { file, cli } => scan_jsonl(&file, &cli, tag),
+                NativeSession::OpenCode { file, id } => scan_opencode(&file, &id, tag),
+            });
+            match ends {
+                Ok(ends) => Trace {
+                    agent: agent.into(),
+                    ends,
+                    unavailable: None,
+                },
+                Err(error) => Trace::unavailable(agent, format!("{error:#}")),
+            }
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct Input {
+    baton: Option<Baton>,
+    end: Option<End>,
+}
+
+impl Input {
+    fn next(&mut self, ends: &mut Vec<End>, text: &str, tag: &str) {
+        ends.extend(self.end.take());
+        self.baton = None;
+        if text.lines().any(|line| line.starts_with("📨 Message ")) {
+            let mut batons = text.lines().filter_map(|line| Baton::parse(line, tag));
+            if let Some(baton) = batons.next()
+                && batons.next().is_none()
+            {
+                self.baton = Some(baton);
+            }
+        }
+    }
+
+    fn completed(&mut self, at: SystemTime, source: &str) {
+        if let Some(baton) = &self.baton {
+            self.end = Some(End {
+                baton: baton.clone(),
+                at: iso_time(at),
+                source: source.into(),
+            });
+        }
+    }
+}
+
+fn input_text(content: &Value) -> Option<Cow<'_, str>> {
+    if let Some(text) = content.as_str() {
+        return Some(Cow::Borrowed(text));
+    }
+    let parts: Vec<_> = content
+        .as_array()?
+        .iter()
+        .filter_map(|part| part["text"].as_str())
+        .collect();
+    (!parts.is_empty()).then(|| Cow::Owned(parts.join("\n")))
+}
+
+fn scan_jsonl(file: &Path, cli: &str, tag: &str) -> Result<Vec<End>> {
+    let mut input = Input::default();
+    let mut ends = Vec::new();
+    let mut codex_turn = None;
+    for line in BufReader::new(File::open(file)?).lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let record: Value = serde_json::from_str(&line).context("incomplete native transcript")?;
+        if record["isSidechain"] == true {
+            continue;
+        }
+        if let Some(text) = user_content(&record).and_then(input_text) {
+            input.next(&mut ends, &text, tag);
+        }
+        let kind = record["type"].as_str();
+        let message = &record["message"];
+        let payload = &record["payload"];
+        let event = payload["type"].as_str();
+        let source = match cli {
+            "codex" if kind == Some("event_msg") => match event {
+                Some("task_started" | "turn_started") => {
+                    input.next(&mut ends, "", tag);
+                    codex_turn = payload["turn_id"].as_str().map(str::to_owned);
+                    None
+                }
+                Some("task_complete" | "turn_complete")
+                    if codex_turn.as_deref() == payload["turn_id"].as_str()
+                        && codex_turn.is_some() =>
+                {
+                    Some("codex_turn_complete")
+                }
+                _ => None,
+            },
+            "claude"
+                if kind == Some("assistant")
+                    && matches!(
+                        message["stop_reason"].as_str(),
+                        Some("end_turn" | "stop_sequence")
+                    ) =>
+            {
+                Some("claude_final_assistant")
+            }
+            "pi" if kind == Some("message")
+                && message["role"] == "assistant"
+                && message["stopReason"] == "stop" =>
+            {
+                Some("pi_final_assistant_saved")
+            }
+            _ => None,
+        };
+        if let Some(source) = source
+            && let Some(at) = record["timestamp"].as_str().and_then(native_time)
+        {
+            input.completed(at, source);
+        }
+    }
+    ends.extend(input.end);
+    Ok(ends)
+}
+
+fn scan_opencode(file: &Path, session: &str, tag: &str) -> Result<Vec<End>> {
+    let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut query = db
+        .prepare(
+            "SELECT type, data FROM session_message WHERE session_id = ?1
+         AND type IN ('user','idle') ORDER BY seq",
+        )
+        .context("OpenCode's explicit idle records are unavailable")?;
+    let mut rows = query.query([session])?;
+    let mut input = Input::default();
+    let mut ends = Vec::new();
+    while let Some(row) = rows.next()? {
+        let kind = row.get_ref(0)?.as_str()?;
+        let data: Value = serde_json::from_str(row.get_ref(1)?.as_str()?)?;
+        if kind == "user" {
+            input.next(&mut ends, data["text"].as_str().unwrap_or_default(), tag);
+        } else if data["outcome"] == "succeeded"
+            && let Some(ms) = data["time"]["created"].as_u64()
+            && let Some(at) = UNIX_EPOCH.checked_add(Duration::from_millis(ms))
+        {
+            input.completed(at, "opencode_idle");
+        }
+    }
+    ends.extend(input.end);
+    Ok(ends)
+}
+
+fn native_time(text: &str) -> Option<SystemTime> {
+    if let Some(time) = parse_iso_time(text) {
+        return Some(time);
+    }
+    let text = text
+        .strip_suffix('Z')
+        .or_else(|| text.strip_suffix("+00:00"))?;
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    if !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let ms = format!("{fraction:0<3}");
+    parse_iso_time(&format!("{whole}.{}Z", &ms[..3]))
+}
+
+pub(super) fn compare(
+    ledger: &Ledger,
+    agents: &[Agent],
+    sites: BTreeMap<String, Vec<Trace>>,
+) -> Value {
+    let mut profiles = Vec::new();
+    let mut pairs = Vec::new();
+    for (machine, traces) in sites {
+        let role = ledger.machine_role(&machine);
+        for trace in traces {
+            let id = AgentId {
+                machine: machine.clone(),
+                agent: trace.agent,
+            };
+            let Some(agent) = agents.iter().find(|agent| agent.id == id) else {
+                continue;
+            };
+            let mut sources = BTreeMap::<String, Vec<f64>>::new();
+            let count = trace.ends.len();
+            for end in trace.ends {
+                let Some((observed, native)) = ledger
+                    .observed_ready(&id, &end.baton)
+                    .zip(parse_iso_time(&end.at))
+                else {
+                    continue;
+                };
+                let ms = match observed.duration_since(native) {
+                    Ok(delta) => delta.as_secs_f64() * 1000.0,
+                    Err(delta) => -delta.duration().as_secs_f64() * 1000.0,
+                };
+                sources.entry(end.source.clone()).or_default().push(ms);
+                pairs.push(json!({
+                    "role": role, "profile": agent.profile, "agent": id.agent, "baton": end.baton,
+                    "source": end.source, "native_at": end.at, "ready_observed_at": iso_time(observed),
+                    "observer_minus_native_ms": ms,
+                }));
+            }
+            let paired: usize = sources.values().map(Vec::len).sum();
+            let distributions: BTreeMap<_, _> = sources
+                .into_iter()
+                .map(|(source, mut times)| {
+                    times.sort_by(f64::total_cmp);
+                    let stats = json!({
+                        "n": times.len(), "min": times.first(), "p50": nearest_rank(&times, 0.5),
+                        "p95": nearest_rank(&times, 0.95), "p99": nearest_rank(&times, 0.99),
+                        "max": times.last(),
+                    });
+                    (source, stats)
+                })
+                .collect();
+            profiles.push(json!({
+                "role": role, "profile": agent.profile, "agent": id.agent, "native_ends": count,
+                "paired": paired, "observer_minus_native_ms": distributions,
+                "unavailable": trace.unavailable,
+            }));
+        }
+    }
+    json!({"profiles": profiles, "pairs": pairs})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn a_native_codex_finish_follows_the_tool_call_and_belongs_to_its_input() -> Result<()> {
+        let temp = facade_scenarios::TestHome::new("relay-native-turn");
+        let file = temp.folder().join("native.jsonl");
+        let rows = [
+            json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"one"}}),
+            json!({"type":"response_item","payload":{"role":"user","content":[{"text":"📨 Message m4 from a1\nBaton fixture-1-f number 8"}]}}),
+            json!({"type":"event_msg","timestamp":"2026-01-01T00:00:00.025Z","payload":{"type":"mcp_tool_call_end","turn_id":"one"}}),
+            json!({"type":"event_msg","timestamp":"2026-01-01T00:00:00.030Z","payload":{"type":"task_complete","turn_id":"other"}}),
+            json!({"type":"event_msg","timestamp":"2026-01-01T00:00:00.080216Z","payload":{"type":"task_complete","turn_id":"one"}}),
+        ];
+        fs::write(&file, rows.map(|row| row.to_string()).join("\n"))?;
+        let ends = scan_jsonl(&file, "codex", "fixture")?;
+        assert_eq!(ends.len(), 1);
+        assert_eq!(ends[0].baton.value, 8);
+        assert_eq!(ends[0].at, "2026-01-01T00:00:00.080Z");
+        Ok(())
+    }
+}
