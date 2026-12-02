@@ -51,9 +51,6 @@ pub(super) fn turns(home: &Path, reader: &Reader, tag: &str, numbers: &[i64]) ->
 
 fn count(home: &Path, reader: &Reader, tag: &str, number: i64) -> Result<(usize, bool)> {
     let receipt = reader.receipt(number, tag)?;
-    let (cli, session) = reader.native_session(&receipt.recipient.agent)?;
-    let session = facade_rules::parse_session_id(&session).context("no native session ID")?;
-    let stage = home.parent().context("no isolated CLI stage")?;
     let mut baton = receipt.baton.context("no saved baton")?;
     let inbound = baton.text();
     let forward = baton.value.checked_add(1).map(|next| {
@@ -65,33 +62,50 @@ fn count(home: &Path, reader: &Reader, tag: &str, number: i64) -> Result<(usize,
         text.lines().any(|line| receipt_header(line, &id))
             && text.lines().any(|line| line.trim() == inbound)
     };
-    match cli.as_str() {
-        "opencode" => {
-            let file = within(stage, &stage.join("opencode/data/opencode/opencode.db"))?;
-            Ok((open_code(&file, &session, &inbound, matches)?, false))
+    match NativeSession::open(home, reader, &receipt.recipient.agent)? {
+        NativeSession::OpenCode { file, id } => {
+            Ok((open_code(&file, &id, &inbound, matches)?, false))
         }
-        "claude" | "codex" | "pi" => {
-            let dir = match cli.as_str() {
-                "claude" => "claude/projects",
-                "codex" => "codex/sessions",
-                _ => "pi/sessions",
-            };
-            let dir = within(stage, &stage.join(dir))?;
-            let mut files = Vec::new();
-            find_session(&dir, &session, 4, &mut files)?;
-            let [file] = files.as_slice() else {
-                anyhow::bail!(
-                    "{} native transcripts match the recorded session",
-                    files.len()
-                );
-            };
-            jsonl(
-                file,
-                matches,
-                forward.as_deref().filter(|_| cli == "claude"),
-            )
-        }
-        _ => anyhow::bail!("this CLI has no relay transcript reader"),
+        NativeSession::Jsonl { file, cli } => jsonl(
+            &file,
+            matches,
+            forward.as_deref().filter(|_| cli == "claude"),
+        ),
+    }
+}
+
+pub(super) enum NativeSession {
+    Jsonl { file: PathBuf, cli: String },
+    OpenCode { file: PathBuf, id: String },
+}
+
+impl NativeSession {
+    pub fn open(home: &Path, reader: &Reader, agent: &str) -> Result<Self> {
+        let (cli, session) = reader.native_session(agent)?;
+        let id = facade_rules::parse_session_id(&session).context("no native session ID")?;
+        let stage = home.parent().context("no isolated CLI stage")?;
+        let dir = match cli.as_str() {
+            "opencode" => {
+                let file = within(stage, &stage.join("opencode/data/opencode/opencode.db"))?;
+                return Ok(Self::OpenCode { file, id });
+            }
+            "claude" => "claude/projects",
+            "codex" => "codex/sessions",
+            "pi" => "pi/sessions",
+            _ => anyhow::bail!("this CLI has no relay transcript reader"),
+        };
+        let dir = within(stage, &stage.join(dir))?;
+        let mut files = Vec::new();
+        find_session(&dir, &id, 4, &mut files)?;
+        ensure!(
+            files.len() == 1,
+            "{} native transcripts match the recorded session",
+            files.len()
+        );
+        Ok(Self::Jsonl {
+            file: files.remove(0),
+            cli,
+        })
     }
 }
 
@@ -187,21 +201,12 @@ fn jsonl(
                 }
             }
         }
-        let content = match record["type"].as_str() {
-            Some("session" | "session_meta") => {
-                known = true;
-                continue;
+        known |= matches!(record["type"].as_str(), Some("session" | "session_meta"));
+        if let Some(content) = user_content(&record) {
+            known |= content.is_string() || content.is_array();
+            if contains(content, &matches) {
+                count += 1;
             }
-            Some("user") => &record["message"]["content"],
-            Some("message") if record["message"]["role"] == "user" => &record["message"]["content"],
-            Some("response_item") if record["payload"]["role"] == "user" => {
-                &record["payload"]["content"]
-            }
-            _ => continue,
-        };
-        known |= content.is_string() || content.is_array();
-        if contains(content, &matches) {
-            count += 1;
         }
     }
     ensure!(
@@ -209,6 +214,17 @@ fn jsonl(
         "native transcript has no recognizable session records"
     );
     Ok((count, refused && !accepted))
+}
+
+pub(super) fn user_content(record: &Value) -> Option<&Value> {
+    match record["type"].as_str()? {
+        "user" => Some(&record["message"]["content"]),
+        "message" if record["message"]["role"] == "user" => Some(&record["message"]["content"]),
+        "response_item" if record["payload"]["role"] == "user" => {
+            Some(&record["payload"]["content"])
+        }
+        _ => None,
+    }
 }
 
 fn contains(data: &Value, matches: &impl Fn(&str) -> bool) -> bool {

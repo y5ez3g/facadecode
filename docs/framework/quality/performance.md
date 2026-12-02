@@ -274,7 +274,10 @@ time from admission to the observed completion measures waiting where the agent 
 working. The Facade interval starts at the later of admission and observed completion. A
 completion observed before admission qualifies the sample for the idle delivery distribution.
 The level report gives split coverage for every direction. Use native turn ends to calibrate
-publication delay before reporting the split times as performance results. The model step runs
+publication delay before reporting the split times as performance results.
+`relay-L<n>.turn-calibration.json` keeps the paired timestamps, counts and signed delay
+distributions for one session per profile and station. It identifies the native signal for
+each pair. The model step runs
 from a confirmed receipt to the same agent's onward `send_routes.at`, joined by the request ID
 on the two sides of the send (MSG-9, MSG-44). Unmatched or unordered times have no step sample.
 The table includes p50, p95, p99 and maximum. Resource cells give median, p95, peak and an idle

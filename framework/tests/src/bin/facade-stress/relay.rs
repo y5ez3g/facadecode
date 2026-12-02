@@ -10,6 +10,8 @@ mod fleet;
 mod host;
 #[path = "relay/ledger.rs"]
 mod ledger;
+#[path = "relay/native.rs"]
+mod native;
 #[path = "relay/stations.rs"]
 mod stations;
 #[path = "relay/turns.rs"]
@@ -831,6 +833,13 @@ fn report_level(
         "duplicate_candidates": candidates, "steps": steps,
     });
     std::fs::write(
+        round
+            .recorder
+            .out()
+            .join(format!("relay-L{level}.turn-calibration.json")),
+        serde_json::to_vec_pretty(&calibrate_turns(round, agents, fleet))?,
+    )?;
+    std::fs::write(
         round.recorder.out().join(format!("relay-L{level}.json")),
         serde_json::to_vec_pretty(&report)?,
     )?;
@@ -838,4 +847,45 @@ fn report_level(
         eprintln!("relay level {level}: inspect duplicate candidates in the per-level report");
     }
     Ok(wall)
+}
+
+fn calibrate_turns(
+    round: &Round<'_>,
+    agents: &[Agent],
+    fleet: &Fleet,
+) -> facade_scenarios::serde_json::Value {
+    let mut peers: BTreeMap<&str, BTreeMap<&str, &str>> = BTreeMap::new();
+    for agent in agents {
+        peers
+            .entry(&agent.id.machine)
+            .or_default()
+            .entry(&agent.profile)
+            .or_insert(&agent.id.agent);
+    }
+    let mut traces = BTreeMap::new();
+    if let Some(observer) = &round.observer
+        && let Some(profiles) = peers.get(observer.reader.machine.as_str())
+    {
+        let selected: Vec<_> = profiles.values().copied().collect();
+        traces.insert(
+            observer.reader.machine.clone(),
+            native::read(&observer.home, &observer.reader, round.tag, &selected),
+        );
+    }
+    for (machine, remote) in fleet.workers() {
+        let Some(profiles) = peers.get(machine) else {
+            continue;
+        };
+        let selected: Vec<_> = profiles.values().copied().collect();
+        let result = remote
+            .native_turns(round.tag, &selected)
+            .unwrap_or_else(|error| {
+                selected
+                    .iter()
+                    .map(|agent| native::Trace::unavailable(agent, format!("{error:#}")))
+                    .collect()
+            });
+        traces.insert(machine.to_owned(), result);
+    }
+    native::compare(&round.ledger, agents, traces)
 }
