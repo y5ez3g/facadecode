@@ -2,6 +2,10 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
+use std::path::Path;
+
+use facade_base::process::ProcessIdentity;
+use facade_base::unix_process::{Presence, birth, presence};
 
 use super::{Machine, Map, Value, json, now_ns};
 
@@ -75,8 +79,13 @@ struct Snapshot {
 pub struct ProcessRoots {
     names: Vec<String>,
     by_cli: HashMap<String, usize>,
-    by_pid: HashMap<i32, Option<usize>>,
+    by_pid: HashMap<i32, Option<RegisteredRoot>>,
     errors: Vec<Vec<String>>,
+}
+
+struct RegisteredRoot {
+    group: usize,
+    started: Option<u64>,
 }
 
 impl Default for ProcessRoots {
@@ -91,28 +100,57 @@ impl Default for ProcessRoots {
 }
 
 impl ProcessRoots {
+    /// Register the exact process identities recorded by the isolated home's two services.
+    pub fn services(home: &Path) -> Self {
+        let mut roots = Self::default();
+        roots.register_identity(DAEMON, service_identity(home, "daemon"));
+        roots.register_identity(KEEPER, service_identity(home, "keeper"));
+        roots
+    }
+
     pub fn daemon(&mut self, pid: Result<i32, String>) {
-        self.register(DAEMON, pid);
+        self.register_identity(DAEMON, pid.and_then(read_identity));
     }
 
     pub fn keeper(&mut self, pid: Result<i32, String>) {
-        self.register(KEEPER, pid);
+        self.register_identity(KEEPER, pid.and_then(read_identity));
     }
 
     pub fn agent(&mut self, cli: &str, pid: Result<i32, String>) {
-        let group = *self.by_cli.entry(cli.to_owned()).or_insert_with(|| {
+        self.agent_identity(cli, pid.and_then(read_identity));
+    }
+
+    pub fn agent_identity(&mut self, cli: &str, identity: Result<ProcessIdentity, String>) {
+        let group = self.cli_group(cli);
+        self.register_identity(group, identity);
+    }
+
+    fn cli_group(&mut self, cli: &str) -> usize {
+        *self.by_cli.entry(cli.to_owned()).or_insert_with(|| {
             self.names.push(format!("cli_{cli}"));
             self.errors.push(Vec::new());
             self.names.len() - 1
-        });
-        self.register(group, pid);
+        })
     }
 
-    fn register(&mut self, group: usize, pid: Result<i32, String>) {
+    fn register_identity(&mut self, group: usize, identity: Result<ProcessIdentity, String>) {
+        self.register(
+            group,
+            identity.and_then(|identity| {
+                let pid = i32::try_from(identity.pid)
+                    .map_err(|_| format!("invalid PID {}", identity.pid))?;
+                let started = parse_birth(&identity.birth)
+                    .ok_or_else(|| format!("invalid birth value for PID {pid}"))?;
+                Ok((pid, Some(started)))
+            }),
+        );
+    }
+
+    fn register(&mut self, group: usize, root: Result<(i32, Option<u64>), String>) {
         use std::collections::hash_map::Entry;
-        let pid = match pid {
-            Ok(pid) if pid > 0 => pid,
-            Ok(pid) => {
+        let (pid, started) = match root {
+            Ok((pid, started)) if pid > 0 => (pid, started),
+            Ok((pid, _)) => {
                 self.errors[group].push(format!("invalid PID {pid}"));
                 return;
             }
@@ -123,12 +161,12 @@ impl ProcessRoots {
         };
         match self.by_pid.entry(pid) {
             Entry::Vacant(slot) => {
-                slot.insert(Some(group));
+                slot.insert(Some(RegisteredRoot { group, started }));
             }
             Entry::Occupied(mut slot) => {
                 let reason = format!("PID {pid} is shared by multiple registered roots");
                 if let Some(previous) = slot.get_mut().take() {
-                    self.errors[previous].push(reason.clone());
+                    self.errors[previous.group].push(reason.clone());
                 }
                 self.errors[group].push(reason);
             }
@@ -138,16 +176,61 @@ impl ProcessRoots {
     fn known(daemon: Option<i32>, keeper: Option<i32>, agents: &[(String, i32)]) -> Self {
         let mut roots = Self::default();
         for (cli, pid) in agents {
-            roots.agent(cli, Ok(*pid));
+            let group = roots.cli_group(cli);
+            roots.register(group, Ok((*pid, None)));
         }
         if let Some(pid) = daemon {
-            roots.daemon(Ok(pid));
+            roots.register(DAEMON, Ok((pid, None)));
         }
         if let Some(pid) = keeper {
-            roots.keeper(Ok(pid));
+            roots.register(KEEPER, Ok((pid, None)));
         }
         roots
     }
+}
+
+/// The identity in a test service's lock, verified against the running process.
+pub fn service_identity(home: &Path, service: &str) -> Result<ProcessIdentity, String> {
+    let text = std::fs::read_to_string(home.join(format!("framework/{service}.lock")))
+        .map_err(|error| format!("could not read {service} lock: {error}"))?;
+    let identity: ProcessIdentity = serde_json::from_str(&text)
+        .map_err(|error| format!("could not parse {service} lock: {error}"))?;
+    if identity.pid == 0 || i32::try_from(identity.pid).is_err() {
+        return Err(format!("{service} lock has no valid PID"));
+    }
+    match presence(&identity).map_err(|error| format!("could not check {service} PID: {error}"))? {
+        Presence::Running => Ok(identity),
+        Presence::Ended => Err(format!("{service} has exited")),
+        Presence::Inconclusive => Err(format!("could not verify {service} PID")),
+    }
+}
+
+fn read_identity(pid: i32) -> Result<ProcessIdentity, String> {
+    let pid = u32::try_from(pid)
+        .ok()
+        .filter(|&pid| pid > 0)
+        .ok_or_else(|| format!("invalid PID {pid}"))?;
+    let birth = birth(pid)
+        .map_err(|error| format!("could not read birth of PID {pid}: {error}"))?
+        .ok_or_else(|| format!("PID {pid} has exited"))?;
+    Ok(ProcessIdentity { pid, birth })
+}
+
+fn parse_birth(birth: &str) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let (seconds, micros) = birth.split_once('.')?;
+        if micros.len() != 6 {
+            return None;
+        }
+        seconds
+            .parse::<u64>()
+            .ok()?
+            .checked_mul(1_000_000)?
+            .checked_add(micros.parse::<u64>().ok()?)
+    }
+    #[cfg(not(target_os = "macos"))]
+    birth.parse().ok()
 }
 
 /// One sampler per machine and run. Keep the same instance across load and idle to preserve the
@@ -230,25 +313,31 @@ impl ProcessSampler {
         expected: &ProcessRoots,
     ) -> Map<String, Value> {
         let mut errors = expected.errors.clone();
-        let mut roots: HashMap<i32, usize> = expected
-            .by_pid
-            .iter()
-            .filter_map(|(&pid, &group)| Some((pid, group?)))
-            .collect();
-        self.roots.retain(|pid, _| roots.contains_key(pid));
-        roots.retain(|pid, group| {
-            let Some(process) = current.processes.get(pid) else {
-                errors[*group].push(format!("registered PID {pid} is absent"));
-                return false;
+        let mut roots = HashMap::with_capacity(expected.by_pid.len());
+        self.roots
+            .retain(|pid, _| expected.by_pid.get(pid).is_some_and(Option::is_some));
+        for (&pid, registered) in &expected.by_pid {
+            let Some(registered) = registered else {
+                continue;
             };
-            if let Some(started) = process.started
-                && *self.roots.entry(*pid).or_insert(started) != started
-            {
-                errors[*group].push(format!("registered PID {pid} was reused"));
-                return false;
+            let group = registered.group;
+            let Some(process) = current.processes.get(&pid) else {
+                errors[group].push(format!("registered PID {pid} is absent"));
+                continue;
+            };
+            let Some(started) = process.started else {
+                errors[group].push(format!("could not read birth of registered PID {pid}"));
+                continue;
+            };
+            let expected_start = registered
+                .started
+                .unwrap_or_else(|| *self.roots.entry(pid).or_insert(started));
+            if expected_start != started {
+                errors[group].push(format!("registered PID {pid} was reused"));
+                continue;
             }
-            true
-        });
+            roots.insert(pid, group);
+        }
         let mut groups: Vec<Totals> = errors
             .iter()
             .map(|failures| Totals {
@@ -571,6 +660,15 @@ fn logical_cpus() -> Option<u32> {
 mod tests {
     use super::*;
 
+    fn identity(pid: u32, started: u64) -> ProcessIdentity {
+        let birth = if cfg!(target_os = "macos") {
+            format!("{}.{:06}", started / 1_000_000, started % 1_000_000)
+        } else {
+            started.to_string()
+        };
+        ProcessIdentity { pid, birth }
+    }
+
     fn process(parent: i32, started: u64, cpu: f64, mb: f64) -> Process {
         Process {
             parent,
@@ -764,11 +862,11 @@ mod tests {
     fn registration_failures_and_duplicate_pids_invalidate_their_groups() {
         let mut expected = ProcessRoots::default();
         expected.daemon(Err("could not read daemon lock".into()));
-        expected.keeper(Ok(12));
-        expected.agent("first", Ok(10));
+        expected.register_identity(KEEPER, Ok(identity(12, 1)));
+        expected.agent_identity("first", Ok(identity(10, 1)));
         expected.agent("first", Err("agent a2: has exited".into()));
-        expected.agent("second", Ok(12));
-        expected.agent("third", Ok(20));
+        expected.agent_identity("second", Ok(identity(12, 1)));
+        expected.agent_identity("third", Ok(identity(20, 1)));
         let mut sampler = ProcessSampler::default();
         let look = |second| {
             snapshot(
@@ -795,5 +893,42 @@ mod tests {
         assert_eq!(parts["keeper_root_errors"], parts["cli_second_root_errors"]);
         assert_eq!(parts["cli_third_mb"], 6.0);
         assert_eq!(parts["cli_third_cpu_percent"], 20.0);
+    }
+
+    #[test]
+    fn first_snapshot_rejects_pids_reused_since_registration() {
+        let mut expected = ProcessRoots::default();
+        expected.register_identity(DAEMON, Ok(identity(42, 100)));
+        expected.register_identity(KEEPER, Ok(identity(44, 100)));
+        expected.agent_identity("example", Ok(identity(43, 100)));
+        let look = |second| {
+            snapshot(
+                second,
+                [
+                    (42, process(1, 200, second as f64, 16.0)),
+                    (43, process(1, 200, second as f64, 32.0)),
+                    (44, process(1, 100, second as f64, 4.0)),
+                ],
+            )
+        };
+        let mut sampler = ProcessSampler::default();
+        let first = sampler.record_registered(look(5), &expected);
+        assert!(first["daemon_mb"].is_null());
+        assert!(first["facade_mb"].is_null());
+        assert!(first["cli_example_mb"].is_null());
+        assert_eq!(first["keeper_mb"], 4.0);
+        assert_eq!(
+            first["daemon_root_errors"][0],
+            "registered PID 42 was reused"
+        );
+        assert_eq!(
+            first["cli_example_root_errors"][0],
+            "registered PID 43 was reused"
+        );
+
+        let later = sampler.record_registered(look(6), &expected);
+        assert!(later["facade_cpu_percent"].is_null());
+        assert!(later["cli_example_cpu_percent"].is_null());
+        assert_eq!(later["keeper_cpu_percent"], 100.0);
     }
 }

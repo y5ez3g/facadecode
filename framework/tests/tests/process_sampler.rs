@@ -37,15 +37,16 @@ fn native_sampler_matches_the_workers_cpu_clock_and_memory_allocation() {
     let mut input = worker.stdin.take().unwrap();
     let mut output = BufReader::new(worker.stdout.take().unwrap());
     let pid = worker.id() as i32;
-    let agents = [("worker".into(), pid)];
+    let mut roots = perf::ProcessRoots::default();
+    roots.agent("worker", Ok(pid));
     let mut sampler = perf::ProcessSampler::default();
 
     let first = read_reference(&mut output, "sampler-ready ");
     let absolute_before = perf::cpu_seconds(pid);
-    let (before_ns, before) = sampler.sample(None, None, &agents).unwrap();
+    let (before_ns, before) = sampler.sample_registered(&roots).unwrap();
     input.write_all(b"+").unwrap();
     let second = read_reference(&mut output, "sampler-done ");
-    let (after_ns, after) = sampler.sample(None, None, &agents).unwrap();
+    let (after_ns, after) = sampler.sample_registered(&roots).unwrap();
     let absolute_after = perf::cpu_seconds(pid);
     // Closing the input releases the worker and its allocation, including after a test failure.
     drop(input);
