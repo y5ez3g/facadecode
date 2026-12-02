@@ -1477,15 +1477,16 @@ mod tests {
         assert_eq!(parts["daemon_processes"], 1);
         assert!(parts["daemon_mb"].as_f64().is_some_and(|mb| mb > 0.0));
         let _ = paging();
-        let (before, after) = (machine(), {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            machine()
-        });
+        let before = machine();
         assert!(
-            after.mem_used_mb > 0.0 && after.mem_total_mb >= after.mem_used_mb,
-            "{after:?}"
+            before.mem_used_mb > 0.0 && before.mem_total_mb >= before.mem_used_mb,
+            "{before:?}"
         );
-        let cpu = after.cpu_percent_since(&before);
-        assert!((0.0..=100.0).contains(&cpu), "{cpu} {before:?} {after:?}");
+        assert!(
+            crate::wait_until(crate::LOADED_TIMEOUT, || {
+                (0.0..=100.0).contains(&machine().cpu_percent_since(&before))
+            }),
+            "host CPU counters did not advance from {before:?}"
+        );
     }
 }

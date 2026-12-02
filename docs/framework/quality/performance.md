@@ -207,9 +207,11 @@ the SSH session uses can be several ms faster than ping, so both are recorded.
   `agent_<name>_mb` is its median per-agent memory. The memory measure is physical footprint on macOS, PSS
   on Linux and private working set with private commit on Windows. Each CPU interval uses the counters of the
   same process at both ends, identified by PID and creation time. `*_cpu_percent` is relative to one logical core
-  and `*_cpu_host_percent` is relative to all cores. The first sample establishes the CPU baseline. A failed table
-  read is a failed sample. Unreadable metrics for named groups are null, and the reported process counts show the
-  coverage of the other-process totals. The summary and table report p50, p95 and peak for each resource.
+  and `*_cpu_host_percent` divides that result by the number of online logical cores. The whole-machine CPU reading
+  uses the newest baseline at least 1.5 seconds earlier and reports the window in `host_cpu_window_s`. The first
+  sample establishes the process CPU baseline. A failed table read is a failed sample. Unreadable metrics for
+  named groups are null, and the process counts show the coverage of the other-process totals. The summary and
+  table report p50, p95 and peak for each resource.
 - **Real CLIs.** Normal-path cells send one-word prompts to the cheapest available models in isolated Facade
   homes. The stress ramp starts agents in waves of ten, sends counting prompts to make them busy, then measures
   one-to-all fanout and simultaneous senders. Configuration files are compared before and after, and only what
