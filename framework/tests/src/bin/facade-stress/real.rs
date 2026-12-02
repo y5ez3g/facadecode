@@ -684,8 +684,9 @@ fn limits(ramp: &Ramp) -> Value {
             json!(shell("/usr/sbin/sysctl -n kern.tty.ptmx_max")),
         );
         #[cfg(target_os = "linux")]
-        if let Ok(pid) = service_pid(&ramp.home, "daemon") {
-            let text = std::fs::read_to_string(format!("/proc/{pid}/limits")).unwrap_or_default();
+        if let Ok(process) = perf::service_identity(&ramp.home, "daemon") {
+            let text = std::fs::read_to_string(format!("/proc/{}/limits", process.pid))
+                .unwrap_or_default();
             let lines: Vec<&str> = text
                 .lines()
                 .filter(|line| {
@@ -927,25 +928,6 @@ fn agent_pid(answer: &Value) -> Result<i32, &'static str> {
         .ok_or("inspect returned no valid PID")
 }
 
-fn service_pid(home: &Path, service: &str) -> Result<i32, String> {
-    use facade_base::process::ProcessIdentity;
-    use facade_base::unix_process::{Presence, presence};
-
-    let text = std::fs::read_to_string(home.join(format!("framework/{service}.lock")))
-        .map_err(|error| format!("could not read {service} lock: {error}"))?;
-    let record: ProcessIdentity = facade_scenarios::serde_json::from_str(text.trim())
-        .map_err(|error| format!("could not parse {service} lock: {error}"))?;
-    let pid = i32::try_from(record.pid)
-        .ok()
-        .filter(|&pid| pid > 0)
-        .ok_or_else(|| format!("{service} lock has no valid PID"))?;
-    match presence(&record).map_err(|error| format!("could not check {service} PID: {error}"))? {
-        Presence::Running => Ok(pid),
-        Presence::Ended => Err(format!("{service} has exited")),
-        Presence::Inconclusive => Err(format!("could not verify {service} PID")),
-    }
-}
-
 /// Resolve the roots before each phase. A sample then needs no socket or lock-file reads.
 struct ResourceSampler {
     roots: perf::ProcessRoots,
@@ -954,11 +936,8 @@ struct ResourceSampler {
 
 impl ResourceSampler {
     fn services(home: &Path) -> Self {
-        let mut roots = perf::ProcessRoots::default();
-        roots.daemon(service_pid(home, "daemon"));
-        roots.keeper(service_pid(home, "keeper"));
         Self {
-            roots,
+            roots: perf::ProcessRoots::services(home),
             process: perf::ProcessSampler::default(),
         }
     }
