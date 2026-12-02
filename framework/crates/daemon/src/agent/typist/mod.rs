@@ -1049,7 +1049,19 @@ impl Typist {
 
     /// `reading` as its row was probed since the last external edit. A hint reads as an empty
     /// input, a draft as a draft.
-    pub(crate) fn recall(&self, reading: BoxReading) -> BoxReading {
+    pub(crate) fn recall(&self, mut reading: BoxReading) -> BoxReading {
+        if reading.info.state == InputState::Usable
+            && self
+                .probing
+                .as_ref()
+                .or(self.late_probe.as_ref())
+                .is_some_and(|probe| probe.shows_blank_space(&reading))
+        {
+            let info = &mut reading.info;
+            info.state = InputState::Unknown;
+            info.evidence.push_str(", awaiting probe restoration");
+            return reading;
+        }
         let verdict = reading
             .line
             .as_ref()
@@ -6701,6 +6713,33 @@ mod tests {
         assert_eq!(terminal.write_all(), b" ");
         terminal.step(&mut typist, start, ANY);
         typist
+    }
+
+    /// MSG-29, MSG-31. Only the blank at an issued probe's Space is held.
+    #[test]
+    fn a_probe_waits_for_its_written_space_without_holding_other_empty_boxes() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let start = Instant::now();
+        let mut typist = typist_for("omp", &post);
+        let (typing, _) = message(&post, "hello", start + Duration::from_secs(30));
+        typist.deliver(typing);
+        terminal.reading = row("Try it", 2, true);
+        terminal.step(&mut typist, start, ANY);
+
+        let mut space = row("", 3, false);
+        space.info.state = InputState::Usable;
+        let state = |typist: &Typist, reading| typist.recall(reading).info.state;
+        assert_eq!(state(&typist, space.clone()), InputState::Usable);
+        assert_eq!(terminal.write_all(), b" ");
+        terminal.step(&mut typist, start, ANY);
+        assert_eq!(state(&typist, space.clone()), InputState::Unknown);
+        assert_eq!(state(&typist, moved(space.clone(), 1)), InputState::Usable);
+        let mut restored = space.clone();
+        restored.line.as_mut().unwrap().cursor.0 -= 1;
+        assert_eq!(state(&typist, restored), InputState::Usable);
+        typist.others_write();
+        assert_eq!(state(&typist, space), InputState::Usable);
     }
 
     /// A probe compares whole frames alone: one that the CLI is still drawing takes no part in it.

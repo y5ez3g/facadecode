@@ -9154,6 +9154,14 @@ mod tests {
         cli.write_output(prefix.as_bytes()).unwrap();
         actor.terminal.wait_for_queued_output(prefix.len()).await;
         read_buffered_frames(&mut actor, prefix.len()).await;
+        let space_paint = actor.read_screen_input();
+        assert_eq!(space_paint.info.state, InputState::Usable);
+        assert_ne!(
+            actor.typist.recall(space_paint).info.state,
+            InputState::Usable,
+            "a blank paint at the probe's Space is not a restored input"
+        );
+        assert_eq!(pending_delivery_bytes(&actor), 0);
         assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, 0x7f);
 
         let [_, _, restored] = omp_recorded_probe_frames();

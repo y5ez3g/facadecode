@@ -33,6 +33,8 @@ pub(super) struct Probe {
     since: Instant,
     /// The space echo deadline.
     echo_deadline: Instant,
+    /// The terminal took this probe's Space.
+    space_written: bool,
     /// A complete input frame already showed the space, even if an offered erase was revoked.
     space_seen: bool,
     /// Every input redraw before the echo has kept the same input, wherever it drew it.
@@ -88,6 +90,7 @@ impl Probe {
             pressed: Pressed::Space,
             since: now,
             echo_deadline: now + PROBE_STILL,
+            space_written: false,
             space_seen: false,
             follows_redraws: true,
             last: None,
@@ -113,6 +116,7 @@ impl Probe {
     /// Begins the echo budget when the terminal takes the key.
     pub(super) fn wrote_key(&mut self, now: Instant) {
         if self.pressed == Pressed::Space {
+            self.space_written = true;
             self.echo_deadline = now + PROBE_STILL;
         } else {
             self.hint_echo = None;
@@ -192,6 +196,20 @@ impl Probe {
 
     pub(super) fn can_keep_verdict(&self) -> bool {
         !self.followed
+    }
+
+    /// MSG-29, MSG-31. Some editors read as empty with the cursor one cell past where
+    /// Space went in. That paint still has the probe key at the original input position.
+    pub(super) fn shows_blank_space(&self, reading: &BoxReading) -> bool {
+        self.space_written
+            && !self.followed
+            && !reading.cursor_inferred
+            && reading.line.as_ref().is_some_and(|line| {
+                line.row == self.before.row
+                    && line.start == self.before.start
+                    && line.cursor == (self.before.cursor.0 + 1, self.before.cursor.1)
+                    && line.cells.is_empty()
+            })
     }
 
     pub(super) fn interrupt_late_restoration(&mut self) {
@@ -314,6 +332,7 @@ impl Probe {
         input_written: bool,
         synchronized: bool,
     ) {
+        self.space_written |= key == ProbeKey::Space && input_written;
         let contradicts_hint = key == ProbeKey::Space
             && self.hint_echo.as_ref().is_some_and(|echo| {
                 echo.cursor_inferred != reading.cursor_inferred || !same_input(echo, reading)

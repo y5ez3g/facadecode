@@ -94,7 +94,8 @@ flowchart TD
     Before Backspace, Facade verifies that its space still occupies the expected input position.
     A complete reading that shows the original text shifted by Space holds the draft, even before
     the first read after the key. A complete reading that contradicts a hint discards that verdict
-    for this probe.
+    for this probe. A blank paint with the caret still one cell past the probe's starting caret
+    cannot establish a usable input while that Space is outstanding.
 32. **MSG-32** A probe space that the CLI draws late (after 2 seconds) where the input started is still taken back.
     A complete redraw after a late Backspace can restore the verdict if no other input went in. Ordinary
     output needs two matching readings of the restored input. A synchronized update after the Backspace
