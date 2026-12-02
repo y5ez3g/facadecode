@@ -436,19 +436,22 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		const cwd = folder;
 		fs.mkdirSync(cwd, { recursive: true });
 		const fixture = resumeFixture(cwd);
+		// PICK-35: a Resume row shows a session's title cut after 36 characters, with `…`
+		const characters = [...fixture.title];
+		const label = characters.length > 36 ? `${characters.slice(0, 36).join('')}…` : fixture.title;
 		const before = new Set((await state()).cards.map(each => each.runId));
 		const started = async () => (await state()).cards.filter(each => !before.has(each.runId));
 		const history = vscode.commands.executeCommand('facade.resumeAgent');
 		void history.then(undefined, () => undefined);
 		try {
 			let lastPicker: ResumePickerState | undefined;
-			await until('the Resume fixture ' + fixture.title + ' to be selected', async () => {
+			await until('the Resume fixture ' + label + ' to be selected', async () => {
 				const picker = await vscode.commands.executeCommand<ResumePickerState>(RESUME_PICKER_STATE).then(value => value, () => undefined);
 				lastPicker = picker;
 				if (!picker || picker.busy || picker.active < 0) { return undefined; }
-				const target = picker.labels.indexOf(fixture.title);
+				const target = picker.labels.indexOf(label);
 				if (target < 0) { return undefined; }
-				assert.strictEqual(picker.labels.lastIndexOf(fixture.title), target, 'the Resume fixture title identifies one row');
+				assert.strictEqual(picker.labels.lastIndexOf(label), target, 'the Resume fixture title identifies one row');
 				if (target === picker.active) { return true; }
 				await vscode.commands.executeCommand(target < picker.active ? 'workbench.action.quickOpenSelectPrevious' : 'workbench.action.quickOpenSelectNext');
 				return undefined;
@@ -456,7 +459,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			// The CLI's own saved session is listed under its separator (PICK-33)
 			assert.strictEqual(lastPicker?.title, 'Resume Agent');
 			const savedAt = lastPicker!.labels.indexOf('Saved CLI Sessions');
-			assert.ok(savedAt >= 0 && savedAt < lastPicker!.labels.indexOf(fixture.title), `the saved session under Saved CLI Sessions: ${JSON.stringify(lastPicker)}`);
+			assert.ok(savedAt >= 0 && savedAt < lastPicker!.labels.indexOf(label), `the saved session under Saved CLI Sessions: ${JSON.stringify(lastPicker)}`);
 			await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
 			await history;
 			// A saved session's new agent is named by Facade Framework (AGENT-6)
@@ -616,7 +619,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			const filtered = await until('the filtered empty panel', async () => { const now = await state(); return now.empty === 'noMatch' ? now : undefined; });
 			assert.deepStrictEqual([filtered.cards.length, filtered.hidden], [0, 1]);
 			const saidFiltered = await until('the page to say so', async () => { const text = await page(); return text.length ? text.join('\n') : undefined; });
-			assert.ok(saidFiltered.includes('No agents match the current filter, though 1 other agent is running.'), saidFiltered);
+			assert.ok(saidFiltered.includes('No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one.'), saidFiltered);
 			// Show All Agents, the primary button, sets All
 			assert.strictEqual(await vscode.commands.executeCommand('facade.probe', { op: 'click', selector: '#empty button', index: 0 }), true);
 			const all = await until('All', async () => { const now = await state(); return now.cards.some(each => each.reference === outside) ? now : undefined; });

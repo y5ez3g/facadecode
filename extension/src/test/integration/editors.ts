@@ -341,6 +341,8 @@ export async function frameworkClis(program: string, home: string, deferIdle?: (
 	fs.mkdirSync(home, { recursive: true });
 	execFileSync(program, ['daemon', '--detach'], { env: { ...process.env, FACADE_HOME: home }, encoding: 'utf8', timeout: 60_000, windowsHide: true });
 	try {
+		// `daemon --detach` can return before the daemon's pipe is there
+		await until(`the scratch daemon of ${home} to listen`, () => frameworkListens(home) || undefined, 30_000);
 		const { clis, settings_problem: problem } = await frameworkCall(home, 'cli.list', {});
 		assert.ok(clis.length > 0 && problem === undefined, `Facade Framework lists its CLIs: ${JSON.stringify({ clis, problem })}`);
 		return clis.map(each => each.cli);

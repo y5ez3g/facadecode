@@ -910,7 +910,7 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: a person starts and closes claude (J07) VIEW-6, VIEW-7, PICK-11, PICK-45: This Workspace shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing; the filtered empty page counts the others and Show All Agents shows them; with none left, No running agents"
+        "name": "Journey: a person starts and closes claude (J07) VIEW-6, VIEW-7, PICK-11, PICK-45: Auto shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing; the filtered empty page counts the others and Show All Agents shows them; with none left, No running agents"
       }
     },
     {
@@ -926,7 +926,7 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: a person starts and closes claude (J07) VIEW-6, VIEW-7, PICK-11, PICK-45: This Workspace shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing; the filtered empty page counts the others and Show All Agents shows them; with none left, No running agents"
+        "name": "Journey: a person starts and closes claude (J07) VIEW-6, VIEW-7, PICK-11, PICK-45: Auto shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing; the filtered empty page counts the others and Show All Agents shows them; with none left, No running agents"
       }
     },
     {
@@ -952,7 +952,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "pickers.test",
-        "name": "Pickers: Go to Agent and Manage Machines (PICK-41, PICK-47) PICK-47, PICK-48, PICK-51: Manage Machines lists this machine first as Local, saying no state, the others with theirs, then Add Machine...; a machine's step renames it through Shell"
+        "name": "Pickers: Go to Agent and Manage Machines (PICK-41, PICK-47) PICK-47, PICK-48, PICK-51: Manage Machines lists this machine first as Local, saying no state, the others with theirs, then Add Machine...; a machine's step renames it through Facade Framework, which alone judges the name"
       }
     },
     {
@@ -966,7 +966,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "commands.test",
-        "name": "Facade Framework agent command targets (CMD-7, VIEW-44) VIEW-44: a card's menu names its exact run, including same-numbered agents on two machines"
+        "name": "Facade Framework agent command targets (CMD-7, VIEW-44) VIEW-44: a card's menu names its exact run, including same-numbered agents on two machines; the palette acts on the selected card"
       }
     },
     {
@@ -980,7 +980,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "commands.test",
-        "name": "Facade Framework agent command targets (CMD-7, VIEW-44) VIEW-44: a card's menu names its exact run, including same-numbered agents on two machines"
+        "name": "Facade Framework agent command targets (CMD-7, VIEW-44) VIEW-44: a card's menu names its exact run, including same-numbered agents on two machines; the palette acts on the selected card"
       }
     },
     {
@@ -1028,7 +1028,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "frameworkConnection.test",
-        "name": "Facade Framework connection (WIN-10) Open Settings File uses the live absolute status path and preserves an exclusive creator"
+        "name": "Facade Framework connection (WIN-10) SET-2: Edit in facade.json uses the live status path and asks Framework to create only a missing file"
       }
     },
     {

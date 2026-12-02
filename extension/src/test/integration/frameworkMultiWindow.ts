@@ -247,7 +247,7 @@ export async function activationFailure(open: OpenWindow, folder: string, env: N
 				buttons: Array.from(item.querySelectorAll('.monaco-button')).map(button => (button.textContent ?? '').trim()).filter(Boolean)
 			})).find(each => /Windows Security blocked Facade Framework|Could not start Facade Framework/.test(each.message))`));
 		if (process.platform === 'win32') {
-			assert.deepStrictEqual(notice, { message: 'Windows Security blocked Facade Framework. Learn how to allow it in your security settings.', buttons: ['Learn More'] });
+			assert.deepStrictEqual(notice, { message: 'Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings.', buttons: ['Learn More'] });
 		} else {
 			assert.match(notice.message, /^Could not start Facade Framework: .+[^.]\.$/u);
 			assert.ok(!notice.message.includes('Could not run'), `the failed step stays in the log: ${notice.message}`);

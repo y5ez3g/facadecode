@@ -85,7 +85,7 @@ suite("Install 'facade' Command in PATH (TAB-42)", () => {
 		process.env.SHELL = '/bin/bash';
 		try {
 			await asPlatform('linux', async () => {
-				const world: World = { platform: 'linux', terminalPath: '/usr/bin:/bin', home: temp.dir };
+				const world: World = { platform: 'linux', terminalPath: temp.dir, home: temp.dir };
 				const line = `export PATH='/opt/facade home/framework/bin':"$PATH"`;
 				const first = installCommand(world, FOLDER);
 				await waitFor(() => first.contexts.length > 0);

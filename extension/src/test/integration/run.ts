@@ -828,12 +828,13 @@ async function main(): Promise<void> {
 	try {
 		// `custom` alone is the program's journey, without the built-ins' six
 		if (!only || only === 'journeys' || only === 'custom') {
-			// The journeys once for each built-in: those before it in the catalog not installed, so that it is the one preselected
+			// The journeys once for each built-in: those before it in the catalog turned off, so that it is the one preselected
 			for (const [at, cli] of BUILT_INS.entries()) {
 				if (only === 'custom' || (builtIn && builtIn !== cli.id)) {
 					continue;
 				}
-				const missing = Object.fromEntries(BUILT_INS.slice(0, at).map(earlier => [earlier.id, { command: path.join(root, `unavailable-${earlier.id}`) }]));
+				// Turned off, not given a missing command: Facade Framework 0.0.2 lists a missing command as the entry's problem, a row New Agent shows
+				const missing = Object.fromEntries(BUILT_INS.slice(0, at).map(earlier => [earlier.id, { enabled: false }]));
 				// Each agent's fake draws its input as this built-in does (TERM-56, MSG-29); Muse Code's as it runs on Windows, reporting nothing:
 				// its dot follows its screen (VIEW-23)
 				const screen = terminalEnv({ FACADE_IT_AS: cli.id, ...cli.id === 'muse' ? { FACADE_IT_SCREEN: 'muse' } : {} });

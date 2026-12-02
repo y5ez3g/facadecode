@@ -293,9 +293,9 @@ async function perform(action: Action): Promise<unknown> {
 				}
 				await vscode.commands.executeCommand('facade.pinAgent', { run_id: card.runId });
 			}
-			await until(`${action.name}'s pinned terminal`, async () => {
+			await until(`${action.name}'s card Pin and native tab mark`, async () => {
 				const current = await find();
-				return current?.pinned && hasAgentTab(current) || undefined;
+				return current?.pinned && agentTab(current)?.isPinned || undefined;
 			}).catch(async error => {
 				const snapshot = await state();
 				const tabs = vscode.window.tabGroups.all.flatMap(group => group.tabs.map(tab => ({
@@ -345,6 +345,8 @@ async function perform(action: Action): Promise<unknown> {
 			return running(action.agent);
 		}
 		case 'remote-card': {
+			// Another machine's agent that this workspace did not start has its card under All, not Auto (PICK-11)
+			await filterAllAgents();
 			const { agent } = await inspect(action.agent);
 			const card = await until(`${agent.address}'s card and details`, async () => (await state()).cards.find(card =>
 				card.runId === `${agent.reference.machine_id}/${agent.reference.agent_id}`));
