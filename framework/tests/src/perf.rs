@@ -15,6 +15,7 @@
 //! [`usage`] reads a process's memory as each platform counts it: macOS's footprint (what Activity
 //! Monitor shows), Linux's PSS, Windows' private working set (and its commit).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -467,7 +468,8 @@ fn summarize_cell(cell: &str, samples: &[&Sample]) -> Value {
         "failures": failures.len(),
         "errors": errors,
     });
-    if samples.iter().any(|sample| sample.timed()) {
+    let resources = !samples.iter().any(|sample| sample.timed());
+    if !resources {
         summary["kind"] = json!("time");
         summary["t_ms"] = distribution(ok.iter().map(|sample| sample.t_ms).collect());
         // The spread of the batches' medians: how far repeated runs move this cell.
@@ -507,31 +509,34 @@ fn summarize_cell(cell: &str, samples: &[&Sample]) -> Value {
         summary["kind"] = json!("resource");
         summary["pass"] = json!(failures.is_empty());
     }
-    summary["parts"] = summarize_parts(&ok);
+    summary["parts"] = summarize_parts(&ok, resources.then_some(failures.len()));
     summary
 }
 
-/// For each numeric part: median, p95 and peak; and, over ten minutes or more, its slope per
-/// hour, warm-up samples left out.
-fn summarize_parts(samples: &[&Sample]) -> Value {
+/// For each numeric part, report median, p95, peak and the slope of steady samples. Resource
+/// coverage counts explicit null values and failed snapshots as attempts.
+fn summarize_parts(samples: &[&Sample], failed_resources: Option<usize>) -> Value {
     let mut keys: Vec<&str> = Vec::new();
     for sample in samples {
         for (key, value) in &sample.parts {
-            if value.is_number() && !keys.contains(&key.as_str()) {
+            if (value.is_number() || (failed_resources.is_some() && value.is_null()))
+                && !keys.contains(&key.as_str())
+            {
                 keys.push(key);
             }
         }
     }
     let mut parts = Map::new();
     for key in keys {
+        let mut recorded = 0;
         let points: Vec<(u64, f64, bool)> = samples
             .iter()
             .filter_map(|sample| {
                 let warm = sample.parts.get("warmup") == Some(&Value::Bool(true));
-                sample
-                    .parts
-                    .get(key)
-                    .and_then(Value::as_f64)
+                let value = sample.parts.get(key)?;
+                recorded += 1;
+                value
+                    .as_f64()
                     .filter(|value| value.is_finite())
                     .map(|value| (sample.at_ns, value, warm))
             })
@@ -544,6 +549,14 @@ fn summarize_parts(samples: &[&Sample]) -> Value {
             "p95": nearest_rank(&values, 0.95),
             "peak": values.last(),
         });
+        if let Some(failed) = failed_resources {
+            let attempted = recorded + failed;
+            part["coverage"] = json!({
+                "complete": values.len(),
+                "attempted": attempted,
+                "fraction": values.len() as f64 / attempted as f64,
+            });
+        }
         let steady: Vec<(u64, f64)> = points
             .iter()
             .filter(|(_, _, warm)| !warm)
@@ -629,16 +642,20 @@ pub fn table(summary: &Value) -> String {
             text.push('\n');
         }
         text.push_str(
-            "| Cell | Value | n | Median | p95 | Peak | Slope per hour |\n\
-             | --- | --- | ---: | ---: | ---: | ---: | ---: |\n",
+            "| Cell | Value | n | Median | p95 | Peak | Slope per hour | Coverage |\n\
+             | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |\n",
         );
         for cell in resources {
             let Some(parts) = cell["parts"].as_object() else {
                 continue;
             };
             for (key, part) in parts {
+                let coverage = part["coverage"]["attempted"].as_u64().map_or_else(
+                    || "–".to_owned(),
+                    |attempted| format!("{}/{attempted}", part["coverage"]["complete"]),
+                );
                 text.push_str(&format!(
-                    "| {} | {key} | {} | {} | {} | {} | {} |\n",
+                    "| {} | {key} | {} | {} | {} | {} | {} | {coverage} |\n",
                     cell["cell"].as_str().unwrap_or_default(),
                     part["n"],
                     ms(&part["median"]),
@@ -833,17 +850,79 @@ pub struct Machine {
     pub cpu_total_s: f64,
     pub mem_used_mb: f64,
     pub mem_total_mb: f64,
+    #[cfg(any(target_os = "linux", test))]
+    proc_stat_cpu: Option<[u64; 10]>,
 }
 
 impl Machine {
     /// The share of all cores busy between `before` and `self`, in percent.
     pub fn cpu_percent_since(&self, before: &Machine) -> f64 {
-        let total = self.cpu_total_s - before.cpu_total_s;
-        if total <= 0.0 {
-            return f64::NAN;
-        }
-        100.0 * (self.cpu_busy_s - before.cpu_busy_s) / total
+        self.checked_cpu_percent_since(before).unwrap_or(f64::NAN)
     }
+
+    fn checked_cpu_percent_since(&self, before: &Self) -> Result<f64, Cow<'static, str>> {
+        #[cfg(any(target_os = "linux", test))]
+        if let (Some(current), Some(earlier)) = (self.proc_stat_cpu, before.proc_stat_cpu) {
+            let fields = [
+                "user",
+                "nice",
+                "system",
+                "idle",
+                "iowait",
+                "irq",
+                "softirq",
+                "steal",
+                "guest",
+                "guest_nice",
+            ];
+            let mut deltas = [0u64; 10];
+            for (index, name) in fields.into_iter().enumerate() {
+                deltas[index] = current[index]
+                    .checked_sub(earlier[index])
+                    .ok_or_else(|| format!("{name} counter decreased"))?;
+            }
+            // Guest and guest_nice are already included in user and nice.
+            let total: u128 = deltas[..8].iter().copied().map(u128::from).sum();
+            let idle = u128::from(deltas[3]) + u128::from(deltas[4]);
+            return busy_percentage((total - idle) as f64, total as f64);
+        }
+        busy_percentage(
+            self.cpu_busy_s - before.cpu_busy_s,
+            self.cpu_total_s - before.cpu_total_s,
+        )
+    }
+}
+
+fn busy_percentage(busy: f64, total: f64) -> Result<f64, Cow<'static, str>> {
+    if !(busy.is_finite() && total.is_finite()) {
+        return Err("host CPU counters unavailable".into());
+    }
+    if total <= 0.0 {
+        return Err("host CPU total did not advance".into());
+    }
+    if !(0.0..=total).contains(&busy) {
+        return Err("host CPU utilization outside 0–100%".into());
+    }
+    Ok(100.0 * (busy / total))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn proc_stat_cpu(stat: &str) -> Option<[u64; 10]> {
+    let mut values = stat.lines().next()?.split_whitespace();
+    if values.next()? != "cpu" {
+        return None;
+    }
+    let mut cpu = [0; 10];
+    for (index, value) in cpu.iter_mut().enumerate() {
+        *value = if index < 8 {
+            values.next()?
+        } else {
+            values.next().unwrap_or("0")
+        }
+        .parse()
+        .ok()?;
+    }
+    Some(cpu)
 }
 
 pub fn machine() -> Machine {
@@ -1088,24 +1167,21 @@ mod platform {
     pub fn machine() -> super::Machine {
         let ticks = linux::clock_ticks();
         let stat = std::fs::read_to_string("/proc/stat").unwrap_or_default();
-        let mut times = stat.lines().next().unwrap_or_default().split_whitespace();
-        let mut cpu = [f64::NAN; 8];
-        if times.next() == Some("cpu") && ticks > 0.0 {
-            // guest and guest_nice (fields 9 and 10) are included in user and nice already.
-            for (value, field) in cpu.iter_mut().zip(times) {
-                *value = field.parse().unwrap_or(f64::NAN);
-            }
-        }
-        let total = cpu.into_iter().sum::<f64>();
-        let idle = cpu[3] + cpu[4];
+        let proc_stat_cpu = super::proc_stat_cpu(&stat);
+        let (busy, total) = proc_stat_cpu.map_or((f64::NAN, f64::NAN), |cpu| {
+            let total: u128 = cpu[..8].iter().copied().map(u128::from).sum();
+            let idle = u128::from(cpu[3]) + u128::from(cpu[4]);
+            ((total - idle) as f64 / ticks, total as f64 / ticks)
+        });
         let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
         let total_mb = kb_field(&meminfo, "MemTotal:").unwrap_or(f64::NAN) / 1024.0;
         let available_mb = kb_field(&meminfo, "MemAvailable:").unwrap_or(f64::NAN) / 1024.0;
         super::Machine {
-            cpu_busy_s: (total - idle) / ticks,
-            cpu_total_s: total / ticks,
+            cpu_busy_s: busy,
+            cpu_total_s: total,
             mem_used_mb: total_mb - available_mb,
             mem_total_mb: total_mb,
+            proc_stat_cpu,
         }
     }
 
@@ -1307,6 +1383,8 @@ mod platform {
             } else {
                 0.0
             },
+            #[cfg(test)]
+            proc_stat_cpu: None,
         }
     }
 
