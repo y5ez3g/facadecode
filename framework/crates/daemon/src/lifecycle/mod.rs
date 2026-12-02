@@ -32,6 +32,7 @@ pub(crate) trait LifecycleActivity: Send + Sync + 'static {
     fn runs_busy(&self) -> Option<String>;
     fn guest_listed(&self) -> bool;
     fn screen_writes(&self) -> usize;
+    fn stop_optional_checkpoints(&self);
     fn running_count(&self) -> usize;
     fn running_managed_agents(&self) -> Vec<AgentLabel>;
     fn keeper_api_version(&self) -> Option<ApiVersion>;
@@ -351,6 +352,8 @@ impl Lifecycle {
 
     /// Waits for screen writers and exit drains, removes the daemon socket, and exits the process.
     async fn finish_and_exit(&self, activity: &impl LifecycleActivity) -> ! {
+        // Freeze optional admission before observing the writer count, even after a quiet timeout.
+        activity.stop_optional_checkpoints();
         while activity.screen_writes() > 0 || self.count(Work::ExitCommit) > 0 {
             tokio::time::sleep(WRITERS_INTERVAL).await;
         }

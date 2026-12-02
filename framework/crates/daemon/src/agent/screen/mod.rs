@@ -1,4 +1,5 @@
 //! Durable screen changes and the lifetime of an agent's in-memory terminal.
+mod admission;
 mod codec;
 mod disk;
 mod recovery;
@@ -6,7 +7,6 @@ mod recovery;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use facade_screen::{InputEvent, ParsedOutput, Screen, TerminalColors};
@@ -14,6 +14,7 @@ use tokio::task::JoinHandle;
 
 use super::SCROLLBACK_ROWS;
 use crate::blocking_in_place;
+use admission::{Admission, Writers, Writing};
 pub(crate) use codec::Checkpoint;
 use codec::*;
 use disk::*;
@@ -24,40 +25,26 @@ pub(crate) const MAX_FEED_BYTES: usize = 64 * 1024;
 /// Maximum bytes in a screen log, including its header and record framing.
 pub(crate) const MAX_LOG_BYTES: u64 = 64 * 1024 * 1024;
 const CHECKPOINT_AFTER_BYTES: u64 = 4 * 1024 * 1024;
-const SOFT_CHECKPOINT_LIMIT: usize = 2;
 const FALLBACK_SIZE: (u16, u16) = (80, 24);
-static SCREEN_WRITERS: AtomicUsize = AtomicUsize::new(0);
+static SCREEN_WRITERS: Writers = Writers::new();
 
 /// The checkpoint task's publication and cleanup result; waiting holds no lock.
 pub(crate) type Written = Result<io::Result<Cleanup>, tokio::task::JoinError>;
 
 /// Number of checkpoints being prepared or written, read without waiting or taking a lock.
 pub(crate) fn screen_writes() -> usize {
-    SCREEN_WRITERS.load(Ordering::SeqCst)
+    SCREEN_WRITERS.active()
 }
 
-struct Writing(&'static AtomicUsize);
-
-impl Writing {
-    fn try_start(writers: &'static AtomicUsize, required: bool) -> Option<Self> {
-        if required {
-            writers.fetch_add(1, Ordering::SeqCst);
-        } else {
-            writers
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |active| {
-                    (active < SOFT_CHECKPOINT_LIMIT).then(|| active + 1)
-                })
-                .ok()?;
-        }
-        Some(Self(writers))
-    }
+pub(crate) fn stop_optional_checkpoints() {
+    SCREEN_WRITERS.stop_optional();
 }
 
-impl Drop for Writing {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
+enum CheckpointWork {
+    Retry,
+    Capture { clean: bool },
 }
+
 fn warn(text: &str) {
     facade_base::log::write("daemon", "warn", text);
 }
@@ -149,18 +136,6 @@ impl ScreenLog {
     }
     fn begin_checkpoint(&mut self, captured: Checkpoint, writing: Writing) {
         let job = self.prepare_checkpoint(captured);
-        self.start_writer(job, writing);
-    }
-    fn retry_checkpoint_if_due(&mut self, writers: &'static AtomicUsize) {
-        if !self.retry_due() {
-            return;
-        }
-        // Repair a sealed or nearly full journal even when rotations are in flight (TERM-48).
-        let Some(writing) = Writing::try_start(writers, self.file.is_none() || self.near_cap())
-        else {
-            return;
-        };
-        let job = self.prepare_retry();
         self.start_writer(job, writing);
     }
     fn retry_due(&self) -> bool {
@@ -379,6 +354,8 @@ pub(crate) struct LoggedScreen {
     title: Option<String>,
     colors: TerminalColors,
     log: Option<ScreenLog>,
+    admission: Option<Admission>,
+    optional_checkpoints: bool,
 }
 impl LoggedScreen {
     /// Creates a screen, waiting for its initial files on a blocking thread; holds no lock.
@@ -413,6 +390,8 @@ impl LoggedScreen {
             title,
             colors: TerminalColors::default(),
             log,
+            admission: None,
+            optional_checkpoints: true,
         }
     }
     /// Represents an ended screen kept only in its files; does no I/O and takes no lock.
@@ -426,6 +405,8 @@ impl LoggedScreen {
             title: None,
             colors: TerminalColors::default(),
             log: None,
+            admission: None,
+            optional_checkpoints: true,
         }
     }
     /// The terminal colors for the screen's query replies.
@@ -550,23 +531,67 @@ impl LoggedScreen {
         self.checkpoint_with_writers(&SCREEN_WRITERS);
     }
 
-    fn checkpoint_with_writers(&mut self, writers: &'static AtomicUsize) {
-        let Some(journal) = &mut self.log else {
+    pub(super) fn stop_optional_checkpoints(&mut self) {
+        self.optional_checkpoints = false;
+        self.admission = None;
+    }
+
+    fn checkpoint_with_writers(&mut self, writers: &'static Writers) {
+        let Some((work, required)) = self.checkpoint_work() else {
+            self.admission = None;
             return;
         };
+        if required {
+            self.admission = None;
+            self.start_checkpoint(work, writers.force());
+            return;
+        }
+        // Register once at a clean point, before allocating the redraw (TERM-48).
+        if self.admission.is_none()
+            && let Some(mut admission) = writers.request()
+        {
+            if let Some(writing) = admission.try_admit() {
+                self.start_checkpoint(work, writing);
+            } else {
+                self.admission = Some(admission);
+            }
+        }
+    }
+
+    fn checkpoint_work(&self) -> Option<(CheckpointWork, bool)> {
+        let journal = self.log.as_ref()?;
+        if journal.retry_due() {
+            // A sealed or nearly full journal can repair itself while rotations are in flight.
+            let required = journal.file.is_none() || journal.near_cap();
+            return (required || self.optional_checkpoints)
+                .then_some((CheckpointWork::Retry, required));
+        }
+        let clean = journal.wants_checkpoint() && self.screen().at_clean_point();
+        let required = journal.must_force_checkpoint();
+        (required || (self.optional_checkpoints && clean))
+            .then_some((CheckpointWork::Capture { clean }, required))
+    }
+
+    fn start_checkpoint(&mut self, work: CheckpointWork, writing: Writing) {
+        let journal = self.log.as_mut().expect("checkpoint has an open journal");
         let screen = self
             .screen
             .as_deref()
             .expect("the journal has an open screen");
-        journal.retry_checkpoint_if_due(writers);
-        let clean = journal.wants_checkpoint() && screen.at_clean_point();
-        let forced = journal.must_force_checkpoint();
-        if !clean && !forced {
-            return;
-        }
-        // Take the slot before allocating the redraw or opening the new journal (TERM-48).
-        let Some(writing) = Writing::try_start(writers, forced) else {
-            return;
+        let clean = match work {
+            CheckpointWork::Retry => {
+                if let Some(job) = blocking_in_place(|| journal.prepare_retry()) {
+                    journal.start_writer(Some(job), writing);
+                    return;
+                }
+                // Recognizing an already published checkpoint can leave a full current log.
+                // Keep the slot until that log has a new generation (TERM-48).
+                if !journal.must_force_checkpoint() {
+                    return;
+                }
+                screen.at_clean_point()
+            }
+            CheckpointWork::Capture { clean } => clean,
         };
         if !clean {
             warn(&format!(
@@ -581,6 +606,51 @@ impl LoggedScreen {
             journal.begin_checkpoint(captured, writing);
         });
     }
+
+    #[cfg(test)]
+    pub(super) fn queue_checkpoint_for_test(&mut self) -> (Writing, Writing) {
+        static WRITERS: Writers = Writers::new();
+        let first = WRITERS.request().unwrap().try_admit().unwrap();
+        let second = WRITERS.request().unwrap().try_admit().unwrap();
+        self.log.as_mut().unwrap().output_since_capture = CHECKPOINT_AFTER_BYTES;
+        self.checkpoint_with_writers(&WRITERS);
+        (first, second)
+    }
+
+    pub(super) fn checkpoint_waiting(&self) -> bool {
+        self.admission.is_some()
+    }
+
+    pub(super) fn checkpoint_waits(
+        &mut self,
+    ) -> (
+        impl Future<Output = Writing> + '_,
+        impl Future<Output = Written> + '_,
+    ) {
+        let admission = &mut self.admission;
+        let journal = &mut self.log;
+        (
+            async move {
+                match admission {
+                    Some(admission) => admission.admitted().await,
+                    None => std::future::pending().await,
+                }
+            },
+            async move {
+                match journal {
+                    Some(journal) => journal.checkpoint_written().await,
+                    None => std::future::pending().await,
+                }
+            },
+        )
+    }
+
+    pub(super) fn admit_checkpoint(&mut self, writing: Writing) {
+        self.admission = None;
+        if let Some((work, _)) = self.checkpoint_work() {
+            self.start_checkpoint(work, writing);
+        }
+    }
     /// Whether output must wait for the checkpoint; takes no lock and never waits.
     pub(crate) fn is_full(&self) -> bool {
         self.log.as_ref().is_some_and(ScreenLog::backpressured)
@@ -590,6 +660,7 @@ impl LoggedScreen {
         self.log.as_ref().is_some_and(ScreenLog::checkpoint_running)
     }
     /// Waits for the checkpoint task without locks; cancellation leaves the task available.
+    #[cfg(test)]
     pub(crate) async fn checkpoint_written(&mut self) -> Written {
         match &mut self.log {
             Some(journal) => journal.checkpoint_written().await,
@@ -604,6 +675,7 @@ impl LoggedScreen {
     }
     /// Drops the in-memory screen and waits for any writer before closing its log; takes no lock.
     pub(crate) async fn let_go(&mut self) {
+        self.admission = None;
         self.screen = None;
         self.held = false;
         if let Some(journal) = self.log.take() {
