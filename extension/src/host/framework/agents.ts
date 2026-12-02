@@ -9,13 +9,15 @@ import { messageOf } from '../../base/errors';
 import { isSameFolder } from '../../base/files';
 import { disposeAll } from '../../base/lifecycle';
 import type { AgentRef, DaemonOperations, DaemonTopics } from '../../base/frameworkProtocol';
-import type { LocationPort, LogPort, RunChange, RunError, RunFacts, RunId, FrameworkPin, Pin, PinLaunch } from '../../core/ports';
+import type { LocationPort, LogPort, RunChange, RunFacts, RunId, FrameworkPin, Pin, PinLaunch } from '../../core/ports';
+import { agentTarget } from '../../ui/presentation';
 import type { LegacyResumeTarget } from '../legacyPins';
-import { errorOf, unavailable } from './rpc';
-import { agentFacts, agentKey, failedPinFacts, referenceOf, referenceOfPin } from './agentFacts';
+import { showNotification } from '../notify';
+import { errorOf, isConnectionError } from './rpc';
+import { agentFacts, agentKey, referenceOf, referenceOfPin } from './agentFacts';
 import { restoreFrameworkPins } from './pinRestore';
 import { confirmsLegacyResume, matchesLegacyPin, recoverLegacyPin } from './legacyRecovery';
-import type { FrameworkTerminals } from './terminals';
+import { TerminalAgentError, type FrameworkTerminals } from './terminals';
 import { DaemonError, type FrameworkLink } from './types';
 import type { FrameworkWorkspace, WorkspacePinFailure } from './workspace';
 
@@ -30,10 +32,32 @@ type AgentMachineState = AgentsSnapshot['machines'][number];
 
 const LEGACY_RECHECK_MS = 4_000;
 const INITIAL_TERMINAL_SIZE = { cols: 80, rows: 24 };
+const AGENT_OUTPUT_SCHEME = 'facade-agent-output';
 declare const FACADE_TEST_MODE: boolean;
 
-function unconfirmedPinStart(pin: Pin): Error {
-	return new Error(vscode.l10n.t('Could not confirm the previous start of {0}.', pin.name || pin.conversation.cli));
+class PinResumeError extends Error {}
+
+function unconfirmedPinStart(): Error {
+	return new PinResumeError(vscode.l10n.t('its previous start did not complete'));
+}
+
+/** Whether a failed call may have run: the connection failed, or Facade Framework reports the outcome unknown (ARCHITECTURE-6.2). */
+export function mayHaveRun(error: unknown): boolean {
+	return isConnectionError(error)
+		|| (error instanceof DaemonError && error.reason === 'unavailable' && error.data.details?.execution === 'outcome_unknown');
+}
+
+function pinTarget(pin: Pin): string {
+	return agentTarget({ name: pin.name, cli: pin.conversation.cli, reference: '', repeated: false });
+}
+
+function openFailure(target: string, error: unknown): Error {
+	let reason = messageOf(error);
+	if (error instanceof TerminalAgentError) {
+		reason = error.reason === 'ended' ? vscode.l10n.t('the agent has ended. Use Resume Agent to continue')
+			: vscode.l10n.t('the agent is no longer running');
+	}
+	return new Error(vscode.l10n.t('Could not open {0}: {1}.', target, reason), { cause: error });
 }
 
 function tracePinRestore(phase: string, detail: unknown): void {
@@ -59,20 +83,23 @@ interface AgentDeps {
 /** Joins Facade Framework's records with the workspace's presentation (RULES-6.1). */
 export class FrameworkAgents implements vscode.Disposable {
 	private readonly records = new Map<RunId, AgentInfo>();
+	private readonly watchedRecords = new Map<RunId, AgentInfo>();
 	private readonly launches = new Map<RunId, PinLaunch>();
 	private readonly watchReferences = new Map<RunId, AgentRef>();
 	private readonly absent = new Map<RunId, AgentRef>();
 	private readonly changed = new vscode.EventEmitter<RunChange>();
 	private readonly first = Promise.withResolvers<void>();
+	private nextSnapshot?: ReturnType<typeof Promise.withResolvers<void>>;
+	private watchError?: DaemonError;
 	private readonly subscriptions: vscode.Disposable[];
 	private readonly attached = new Map<RunId, string>();
-	private readonly failures = new Map<RunId, RunError>();
 	private cards = new Map<RunId, RunFacts>();
 	private pinPositions = new Map<string, number>();
 	private pinRecovery?: Promise<unknown>;
 	private recoveringHere = false;
 	private legacyRecovery?: Promise<void>;
 	private migratedInRound = false;
+	private outputRegistered = false;
 	private legacyTimer?: ReturnType<typeof setTimeout>;
 	private readonly deferredLegacyPins = new Set<string>();
 	private pruning = false;
@@ -86,8 +113,16 @@ export class FrameworkAgents implements vscode.Disposable {
 		this.subscriptions = [
 			this.changed,
 			deps.workspace.onDidChange(() => this.render()),
-			deps.locations.onDidChange(() => this.render()),
 			deps.onDidChangeMachineNames(() => this.render()),
+			deps.terminals.onDidRequestRename(({ run, name }) => {
+				const card = this.cards.get(run);
+				if (!card) { return; }
+				const target = this.targetOf(card);
+				void this.rename(run, name).catch(error =>
+					showNotification('error', vscode.l10n.t('Could not rename {0}: {1}.', target, messageOf(error))));
+			}),
+			deps.terminals.onDidPinTab(({ run, pinned }) => this.tabPinned(run, pinned)),
+			deps.terminals.onDidCloseMarkedTab(run => this.markedTabClosed(run)),
 			deps.link.onDidConnect(() => this.captureWorkspaceMembers()),
 			deps.link.watch('agents', {}, {
 				snapshot: view => this.snapshot(view),
@@ -97,7 +132,9 @@ export class FrameworkAgents implements vscode.Disposable {
 					this.render();
 				},
 				ended: error => {
+					this.watchError = error;
 					this.first.reject(error);
+					this.nextSnapshot?.reject(error);
 					deps.notifyError(error);
 				}
 			})
@@ -178,9 +215,17 @@ export class FrameworkAgents implements vscode.Disposable {
 
 	async open(run: RunId): Promise<boolean> {
 		const card = this.cards.get(run);
-		if (!card?.framework || card.lifecycle === 'ended') { return false; }
-		const record = await this.inspect(card.framework.reference);
-		await this.show(record);
+		const known = this.records.get(run);
+		const reference = card?.framework?.reference ?? known?.reference;
+		if (!reference || !known) { return false; }
+		const target = this.targetOf(known);
+		try {
+			if (known.process === 'ended') { throw new TerminalAgentError('ended'); }
+			const record = await this.inspect(reference);
+			await this.attach(record);
+		} catch (error) {
+			throw openFailure(target, error);
+		}
 		return true;
 	}
 
@@ -195,12 +240,14 @@ export class FrameworkAgents implements vscode.Disposable {
 
 	private async stopReference(reference: AgentRef): Promise<void> {
 		const { items: [item] } = await this.deps.link.call('agent.stop', { selection: { kind: 'targets', targets: [reference] } });
-		if (item?.status === 'failed' && item.error.data.reason === 'ended') {
-			await this.inspect(reference).then(() => this.render(), () => undefined);
-			return;
+		if (item?.status === 'failed') {
+			if (item.error.data.reason !== 'ended') { throw errorOf(item.error); }
+		} else if (item?.status !== 'stopped') {
+			throw new Error(vscode.l10n.t('Facade Code did not confirm the agent stopped'));
 		}
-		if (item?.status === 'failed') { throw errorOf(item.error); }
-		if (item?.status !== 'stopped') { throw unavailable('Facade Framework did not confirm that the agent stopped.'); }
+		const run = agentKey(reference);
+		const pin = this.pins().find(each => agentKey(referenceOfPin(each)) === run);
+		if (pin) { this.deps.workspace.removePin(pin.id); }
 	}
 
 	async remove(run: RunId): Promise<void> {
@@ -208,6 +255,7 @@ export class FrameworkAgents implements vscode.Disposable {
 		if (!reference) { return; }
 		await this.deps.link.call('agent.remove', { target: reference });
 		this.records.delete(run);
+		this.watchedRecords.delete(run);
 		this.deps.workspace.forget(reference, true);
 		this.closeView(run);
 	}
@@ -218,16 +266,65 @@ export class FrameworkAgents implements vscode.Disposable {
 		await this.deps.link.call('agent.rename', { target: reference, name });
 	}
 
+	/**
+	 * The person's Pin or Unpin - from its card, the Command Palette or a key - is their attention to that agent: once saved, its tab is
+	 * shown as a click on its card shows it, a Pin opening a hidden one and an Unpin keeping it hidden, and its mark goes on there
+	 * (LIFECYCLE-3.4).
+	 */
 	async setPinned(run: RunId, pinned: boolean): Promise<void> {
 		const card = this.cards.get(run);
 		if (!card) { return; }
 		if (!pinned) {
-			if (card.pin) { this.deps.workspace.removePin(card.pin); }
-			return;
+			if (!card.pin) { return; }
+			this.deps.workspace.removePin(card.pin);
+		} else {
+			const record = this.records.get(run);
+			if (record?.type !== 'managed' || card.pin) { return; }
+			this.deps.workspace.savePin(this.pinFor(record));
 		}
+		if (pinned || this.deps.terminals.isOpen(run)) { this.showTab(run, card); }
+	}
+
+	/** Shows `run`'s tab as its card's click does; an open tab at once, before its mark's turn comes (LIFECYCLE-2.2, 3.4). */
+	private showTab(run: RunId, card: RunFacts): void {
+		const shown = this.attached.has(run)
+			? this.deps.terminals.reveal(run, { preserveFocus: false }).catch(error => { throw openFailure(this.targetOf(card), error); })
+			: this.open(run);
+		void shown.catch(error => this.notifyError(messageOf(error)));
+	}
+
+	/** The person pinned or unpinned `run`'s tab natively: its Pin follows, or the tab is undone and they are told why (LIFECYCLE-3.4). */
+	private tabPinned(run: RunId, pinned: boolean): void {
+		const card = this.cards.get(run);
+		if (!card || pinned === !!card.pin) { return; }
 		const record = this.records.get(run);
-		if (record?.type !== 'managed' || card.pin) { return; }
-		this.deps.workspace.savePin(this.pinFor(record));
+		try {
+			if (!pinned) {
+				this.deps.workspace.removePin(card.pin!);
+			} else if (card.pinnable && record?.type === 'managed') {
+				this.deps.workspace.savePin(this.pinFor(record));
+			} else {
+				this.deps.terminals.pin(run, false);
+			}
+		} catch (error) {
+			this.deps.terminals.pin(run, !!card.pin);
+			const target = this.targetOf(card);
+			const reason = messageOf(error);
+			this.notifyError(pinned ? vscode.l10n.t('Could not pin {0}: {1}.', target, reason) : vscode.l10n.t('Could not unpin {0}: {1}.', target, reason));
+		}
+	}
+
+	/** The person closed `run`'s tab showing its pin mark: it Unpins, or opens again pinned where the Unpin cannot be saved (LIFECYCLE-3.4). */
+	private markedTabClosed(run: RunId): void {
+		const card = this.cards.get(run);
+		if (!card?.pin) { return; }
+		try {
+			this.deps.workspace.removePin(card.pin);
+		} catch (error) {
+			this.deps.terminals.pin(run, true);
+			this.showTab(run, card);
+			this.notifyError(vscode.l10n.t('Could not unpin {0}: {1}.', this.targetOf(card), messageOf(error)));
+		}
 	}
 
 	dispose(): void {
@@ -235,6 +332,7 @@ export class FrameworkAgents implements vscode.Disposable {
 		this.disposed = true;
 		clearTimeout(this.legacyTimer);
 		this.first.resolve();
+		this.nextSnapshot?.reject(new Error('The workspace closed before the agents watch reconnected.'));
 		disposeAll(this.subscriptions, error => this.deps.log.event(messageOf(error)));
 	}
 
@@ -248,7 +346,11 @@ export class FrameworkAgents implements vscode.Disposable {
 		this.remember(record);
 		this.deps.workspace.show(record.reference);
 		this.reconcile();
-		await this.attach(record);
+		try {
+			await this.attach(record);
+		} catch (error) {
+			throw openFailure(this.targetOf(record), error);
+		}
 		return run;
 	}
 
@@ -260,9 +362,8 @@ export class FrameworkAgents implements vscode.Disposable {
 
 	private async attach(record: AgentInfo, pinned = false): Promise<void> {
 		if (this.disposed) { return; }
-		if (record.process !== 'running') {
-			throw new Error(vscode.l10n.t('{0} has ended. Use Resume Agent to continue it.', record.address));
-		}
+		if (record.process === 'ended') { throw new TerminalAgentError('ended'); }
+		if (record.process !== 'running') { throw new TerminalAgentError('removed'); }
 		const run = agentKey(record.reference);
 		const terminals = this.deps.terminals;
 		if (this.attached.get(run) !== record.started_at) { this.closeView(run); }
@@ -274,13 +375,14 @@ export class FrameworkAgents implements vscode.Disposable {
 				command: record.cli, cwd: record.cwd,
 				...(pinned || this.cards.get(run)?.pin ? { pinned: true as const } : {})
 			}, { reveal: false, hidden: true });
-			terminals.bind(run, { ref: record.reference, address: record.address }, !this.unreachable(record));
+			const machineName = this.deps.machineName(record.reference.machine_id);
+			terminals.bind(run, { ref: record.reference, address: record.address, machineName }, !this.unreachable(record));
 		}
 		if (pinned) {
+			// In its turn: the selection goes to the last pinned tab once all of them are open (pinnedOpened; LIFECYCLE-3.5)
 			await terminals.openPinned(run);
-			terminals.pinnedOpened();
 		} else if (!await terminals.reveal(run, { preserveFocus: false })) {
-			throw new Error(vscode.l10n.t('Could not open the terminal for {0}.', record.address));
+			throw new TerminalAgentError('removed');
 		}
 		await terminals.attached(run);
 	}
@@ -292,10 +394,11 @@ export class FrameworkAgents implements vscode.Disposable {
 	async restorePins(): Promise<void> {
 		if (this.disposed) { return; }
 		tracePinRestore('start', this.pins().map(pin => pin.agent));
+		const legacyFailures: { pin: Pin; reason: string }[] = [];
 		const recovery = this.deps.workspace.restorePinsOnce(() => {
 			tracePinRestore('recover', undefined);
 			this.recoveringHere = true;
-			return this.recoverPins();
+			return this.recoverPins((pin, reason) => legacyFailures.push({ pin, reason }));
 		});
 		this.pinRecovery = recovery;
 		const restored = await recovery.finally(() => {
@@ -308,37 +411,42 @@ export class FrameworkAgents implements vscode.Disposable {
 		if (this.disposed) { return; }
 		const pins = this.pins();
 		tracePinRestore('shared outcome', { ...restored, pins: pins.map(pin => pin.agent) });
+		const failedPins = new Set<string>();
 		for (const failed of restored.failures) {
-			const run = agentKey(failed.reference);
-			if (pins.some(pin => pin.id === failed.id && agentKey(referenceOfPin(pin)) === run)) {
-				this.failures.set(run, { reason: failed.reason, source: 'restore', at: Date.now() });
-			}
+			const pin = pins.find(pin => pin.id === failed.id && agentKey(referenceOfPin(pin)) === agentKey(failed.reference));
+			if (!pin) { continue; }
+			failedPins.add(pin.id);
+			if (restored.performed) { this.reportPinFailure(pin, failed.reason); }
 		}
+		for (const { pin, reason } of legacyFailures) { this.reportPinFailure(pin, reason); }
 		this.render();
 		for (const pin of pins) {
 			if (this.disposed) { return; }
 			const reference = referenceOfPin(pin);
 			const run = agentKey(reference);
 			const known = this.records.get(run);
-			if (this.failures.has(run) && known?.process !== 'running') { continue; }
+			if (failedPins.has(pin.id) && known?.process !== 'running') { continue; }
+			let target = pinTarget(pin);
 			try {
 				const record = restored.performed ? known : await this.inspect(reference);
 				tracePinRestore('record', { agent: pin.agent, process: record?.process, startedAt: record?.started_at });
 				if (record?.process === 'running') {
-					this.failures.delete(run);
+					target = this.targetOf(record);
 					tracePinRestore('attach', pin.agent);
 					await this.attach(record, true);
 					tracePinRestore('attached', pin.agent);
 				}
 			} catch (error) {
 				tracePinRestore('error', messageOf(error));
-				this.deps.notifyError(error);
+				this.notifyError(openFailure(target, error).message);
 			}
 		}
+		// All of them open: the selection moves once, to the last, in front (LIFECYCLE-3.5)
+		this.deps.terminals.pinnedOpened();
 		this.render();
 	}
 
-	private async recoverPins(): Promise<readonly WorkspacePinFailure[]> {
+	private async recoverPins(legacyFailure: (pin: Pin, reason: string) => void): Promise<readonly WorkspacePinFailure[]> {
 		const failed: WorkspacePinFailure[] = [];
 		await restoreFrameworkPins(this.pins(), {
 			lookup: async pin => {
@@ -366,7 +474,7 @@ export class FrameworkAgents implements vscode.Disposable {
 			},
 			resumeSession: pin => {
 				if (!pin.conversation.sessionId) {
-					throw new Error(vscode.l10n.t('This Pin has no saved session.'));
+					throw new PinResumeError(vscode.l10n.t('no saved session was found'));
 				}
 				return this.resumeOn(pin.machine_id, {
 					kind: 'session', machine_id: pin.machine_id, cli: pin.conversation.cli, session: pin.conversation.sessionId, folder: pin.cwd
@@ -393,7 +501,7 @@ export class FrameworkAgents implements vscode.Disposable {
 					this.deps.workspace.forget(reference);
 				}
 				if (!this.disposed) {
-					void vscode.window.showInformationMessage(vscode.l10n.t('Removed the Pin for {0} because its saved session is gone.', pin.name));
+					void showNotification('information', vscode.l10n.t('Removed Pin for {0} because its saved session is no longer available.', pinTarget(pin)));
 				}
 			},
 			failed: (pin, error) => {
@@ -402,13 +510,36 @@ export class FrameworkAgents implements vscode.Disposable {
 			},
 			isMissingSession: error => error instanceof DaemonError && error.reason === 'session_not_found',
 			runningWithSession: pin => this.runningWithSession(pin.machine_id, pin.conversation.cli, pin.conversation.sessionId),
-			// Wired with ARCHITECTURE-6.2 case 2: until then no failure counts as uncertain, so neither is called.
-			reconnected: () => Promise.reject(new Error('reconnected is not wired yet')),
-			isUncertain: () => false
+			reconnected: () => this.reconnected(),
+			isUncertain: mayHaveRun
 		});
 		this.migratedInRound = true;
-		await this.recoverLegacyPins(false);
+		await this.recoverLegacyPins(false, legacyFailure);
 		return failed;
+	}
+
+	private async reconnected(): Promise<void> {
+		if (this.disposed) { throw new Error('The workspace closed before the agents watch reconnected.'); }
+		if (this.watchError) { throw this.watchError; }
+		if (this.disconnected) {
+			this.nextSnapshot ??= Promise.withResolvers<void>();
+			await this.nextSnapshot.promise;
+		}
+	}
+
+	private reportPinFailure(pin: Pin, reason: string): void {
+		const target = pinTarget(pin);
+		const unpin = vscode.l10n.t('Unpin');
+		const message = vscode.l10n.t('Could not resume pinned agent {0}: {1}.', target, reason);
+		this.deps.log.event(message);
+		void showNotification('error', message, unpin).then(action => {
+			if (action !== unpin || this.disposed) { return; }
+			try {
+				this.deps.workspace.removePin(pin.id);
+			} catch (error) {
+				this.notifyError(vscode.l10n.t('Could not unpin {0}: {1}.', target, messageOf(error)));
+			}
+		});
 	}
 
 	/** Retry just the deferred legacy Pins, outside the ordinary workspace restore round. */
@@ -432,7 +563,7 @@ export class FrameworkAgents implements vscode.Disposable {
 		this.legacyTimer.unref?.();
 	}
 
-	private async recoverLegacyPins(background: boolean): Promise<void> {
+	private async recoverLegacyPins(background: boolean, reportFailure?: (pin: Pin, reason: string) => void): Promise<void> {
 		const { workspace, link } = this.deps;
 		const migration = workspace.legacyPinMigration();
 		if (!migration) { return; }
@@ -444,6 +575,19 @@ export class FrameworkAgents implements vscode.Disposable {
 			try {
 				let launchedFromSession = false;
 				let confirmed: AgentInfo | undefined;
+				const recover = (begin: (target?: LegacyResumeTarget) => Promise<boolean>, refused: () => Promise<void>) =>
+					recoverLegacyPin(pin, {
+						link,
+						inspect: target => this.inspect(target),
+						resume: async (machine, target, folder) => {
+							const result = await this.requestResume(machine, target, folder);
+							launchedFromSession = target.kind === 'session' && result.from_saved_session === true;
+							return result.agent;
+						},
+						restart: () => this.startPinned(pin, link.machineId, undefined, () => begin(), refused),
+						begin,
+						confirmedNoStart: refused,
+					});
 				const outcome = await migration.recover(pin, () => workspace.legacyPinProgress(pin), async reservation => {
 					const begin = async (target?: LegacyResumeTarget) => {
 						if (this.disposed || !workspace.pendingLegacyPins().some(each => each.id === pin.id)) { return false; }
@@ -460,18 +604,7 @@ export class FrameworkAgents implements vscode.Disposable {
 						workspace.clearLegacyPinAttempt(pin);
 						await reservation.refused();
 					};
-					confirmed = await recoverLegacyPin(pin, {
-						link,
-						inspect: target => this.inspect(target),
-						resume: async (machine, target, folder) => {
-							const result = await this.requestResume(machine, target, folder);
-							launchedFromSession = target.kind === 'session' && result.from_saved_session === true;
-							return result.agent;
-						},
-						restart: () => this.startPinned(pin, link.machineId, undefined, () => begin(), refused),
-						begin,
-						confirmedNoStart: refused,
-					});
+					confirmed = await recover(begin, refused);
 					return confirmed.reference;
 				}, async attempt => {
 					const observed = await this.inspect(attempt.reference).catch(() => undefined);
@@ -490,11 +623,18 @@ export class FrameworkAgents implements vscode.Disposable {
 					this.deferredLegacyPins.add(pin.id);
 					continue;
 				}
-				if (outcome.kind === 'unconfirmed' || this.disposed) {
+				if (this.disposed) {
 					this.deferredLegacyPins.delete(pin.id);
 					continue;
 				}
-				const { reference } = outcome;
+				if (outcome.kind === 'unconfirmed') {
+					const { cli, sessionId } = pin.conversation;
+					if (!sessionId) { throw unconfirmedPinStart(); }
+					// The existing attempt is already durable. Framework refuses a repeated resume if the original is running.
+					confirmed = this.runningWithSession(link.machineId, cli, sessionId)
+						?? await recover(async () => !this.disposed && workspace.pendingLegacyPins().some(each => each.id === pin.id), async () => {});
+				}
+				const reference = outcome.kind === 'confirmed' ? outcome.reference : confirmed!.reference;
 				checkingReference = true;
 				const record = confirmed ?? await this.inspect(reference);
 				checkingReference = false;
@@ -504,20 +644,28 @@ export class FrameworkAgents implements vscode.Disposable {
 				const recovered = this.pinFor(record, pin);
 				if (!workspace.importLegacyPin(pin, recovered)) { continue; }
 				if (launchedFromSession) { await this.restoreLegacyPinName(recovered, pin.name); }
-				if (background && this.currentPin(recovered) && record.process === 'running') { await this.attach(record, true); }
+				if (background && this.currentPin(recovered) && record.process === 'running') {
+					try { await this.attach(record, true); }
+					catch (error) { this.notifyError(openFailure(this.targetOf(record), error).message); }
+				}
 			} catch (error) {
 				const retryInspect = checkingReference && !(error instanceof DaemonError && error.reason === 'not_found');
 				if (reconcileAttempt || retryInspect) { this.deferredLegacyPins.add(pin.id); }
 				else { this.deferredLegacyPins.delete(pin.id); }
 				if (!this.disposed) {
-					const reason = vscode.l10n.t('Could not recover the legacy Pin for {0}: {1}', pin.name || pin.conversation.cli, messageOf(error));
+					const reason = messageOf(error);
 					if (workspace.reportLegacyPinFailure(pin, reason)) {
-						this.deps.log.event(reason);
-						this.deps.notifyError(new Error(reason));
+						if (reportFailure && (error instanceof DaemonError || error instanceof PinResumeError)) {
+							reportFailure(pin, reason);
+						} else {
+							this.deps.log.event(`Could not recover the legacy Pin for ${pin.name || pin.conversation.cli}: ${reason}`);
+						}
 					}
 				}
 			}
 		}
+		// The pinned tabs it opened in the background, all open: the selection moves once, to the last (LIFECYCLE-3.5)
+		if (background) { this.deps.terminals.pinnedOpened(); }
 	}
 
 	private async restoreLegacyPinName(recovered: FrameworkPin, savedName: string): Promise<void> {
@@ -549,7 +697,7 @@ export class FrameworkAgents implements vscode.Disposable {
 	/** The running managed agent with this machine, CLI and session, as the watch last reported it (ARCHITECTURE-6.2 case 2). */
 	private runningWithSession(machineId: string, cli: string, session: string | undefined): AgentInfo | undefined {
 		if (!session) { return undefined; }
-		for (const record of this.records.values()) {
+		for (const record of this.watchedRecords.values()) {
 			if (record.type === 'managed' && record.process === 'running' && record.reference.machine_id === machineId
 				&& record.cli === cli && record.session === session) { return record; }
 		}
@@ -563,7 +711,7 @@ export class FrameworkAgents implements vscode.Disposable {
 	private async startPinned(pin: Pin, machineId: string, launch: PinLaunch | undefined,
 		begin: (requestId: string) => boolean | Promise<boolean>, clear: (requestId: string) => void | Promise<void>): Promise<AgentInfo> {
 		const requestId = `start-${randomBytes(16).toString('hex')}`;
-		if (this.disposed || !await begin(requestId)) { throw unconfirmedPinStart(pin); }
+		if (this.disposed || !await begin(requestId)) { throw unconfirmedPinStart(); }
 		const local = machineId === this.deps.link.machineId;
 		const args = launch?.args;
 		try {
@@ -576,7 +724,7 @@ export class FrameworkAgents implements vscode.Disposable {
 			}, requestId);
 			if (agent.type !== 'managed' || agent.reference.machine_id !== machineId
 				|| agent.cli !== pin.conversation.cli || !isSameFolder(agent.cwd, pin.cwd)) {
-				throw unconfirmedPinStart(pin);
+				throw unconfirmedPinStart();
 			}
 			return agent;
 		} catch (error) {
@@ -610,30 +758,36 @@ export class FrameworkAgents implements vscode.Disposable {
 
 	private snapshot(view: AgentsSnapshot): void {
 		this.disconnected = false;
-		for (const [run, record] of this.records) {
-			if (record.reference.machine_id !== this.deps.link.machineId) {
-				this.records.set(run, { ...record, unreachable: true });
-			}
-		}
 		const local = this.deps.link.machineId;
+		this.markUnreachable(machine => machine !== local);
 		this.replaceRecords(local, view.agents.filter(record => record.reference.machine_id === local));
 		for (const record of view.agents) {
 			if (record.reference.machine_id !== local) { this.watchRecord(record); }
 		}
 		for (const machine of view.machines) { this.machineState(machine); }
-		this.first.resolve();
 		this.reconcile();
+		this.first.resolve();
+		this.nextSnapshot?.resolve();
+		this.nextSnapshot = undefined;
 	}
 
 	private change(change: AgentsChange): void {
 		switch (change.kind) {
-			case 'updated':
-				this.watchRecord(change.agent);
+			case 'updated': {
+				const record = change.agent;
+				const card = this.cards.get(agentKey(record.reference));
+				if (record.process === 'ended' && record.state_detail?.how === 'crashed' && card
+					&& this.deps.shownInThisWorkspace?.(card)) {
+					void this.reportCrash(record, this.targetOf(card));
+				}
+				this.watchRecord(record);
 				break;
+			}
 			case 'removed': {
 				const reference = referenceOf(change);
 				const run = agentKey(reference);
 				this.records.delete(run);
+				this.watchedRecords.delete(run);
 				this.launches.delete(run);
 				this.watchReferences.delete(run);
 				if (change.cause === 'removed') {
@@ -651,14 +805,75 @@ export class FrameworkAgents implements vscode.Disposable {
 		this.reconcile();
 	}
 
+	private targetOf(agent: Pick<AgentInfo, 'address' | 'cli' | 'name'> | RunFacts): string {
+		const name = agent.name.trim();
+		const repeated = name !== '' && this.list().some(card => card.address !== agent.address && card.name.trim() === name);
+		return agentTarget({ name, cli: agent.cli, reference: agent.address ?? '', repeated });
+	}
+
+	private notifyError(message: string): void {
+		this.deps.log.event(message);
+		void showNotification('error', message);
+	}
+
+	private async reportCrash(record: AgentInfo, target: string): Promise<void> {
+		const exit = record.exit;
+		const reason = exit?.code !== undefined ? vscode.l10n.t('exit code {0}', exit.code)
+			: exit?.signal ? vscode.l10n.t('stopped by {0}', exit.signal) : undefined;
+		const message = reason ? vscode.l10n.t('{0} ended unexpectedly: {1}.', target, reason)
+			: vscode.l10n.t('{0} ended unexpectedly.', target);
+		const resume = vscode.l10n.t('Resume');
+		const view = vscode.l10n.t('View Output');
+		this.deps.log.event(message);
+		const chosen = await showNotification('error', message, ...(record.session ? [resume, view] : [view]));
+		if (this.disposed) { return; }
+		if (chosen === resume) {
+			let resumed: AgentInfo;
+			try {
+				resumed = await this.resumeOn(record.reference.machine_id, { kind: 'agent', reference: record.reference }, record.cwd);
+			} catch (error) {
+				this.notifyError(vscode.l10n.t('Could not resume {0}: {1}.', target, messageOf(error)));
+				return;
+			}
+			try { await this.show(resumed); }
+			catch (error) { this.notifyError(messageOf(error)); }
+		} else if (chosen === view) {
+			const title = vscode.l10n.t('{0} · Output', target);
+			try { await this.viewOutput(record.reference, title); }
+			catch (error) { this.notifyError(openFailure(title, error).message); }
+		}
+	}
+
+	private async viewOutput(reference: AgentRef, title: string): Promise<void> {
+		if (!this.outputRegistered) {
+			this.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(AGENT_OUTPUT_SCHEME, {
+				provideTextDocumentContent: async uri => {
+					const params = new URLSearchParams(uri.query);
+					const machine_id = params.get('machine');
+					const agent_id = params.get('agent');
+					if (!machine_id || !agent_id) { return undefined; }
+					return (await this.deps.link.call('agent.screen', { target: { machine_id, agent_id } })).text;
+				}
+			}));
+			this.outputRegistered = true;
+		}
+		const query = new URLSearchParams({ machine: reference.machine_id, agent: reference.agent_id }).toString();
+		const uri = vscode.Uri.from({ scheme: AGENT_OUTPUT_SCHEME, path: `/${title}`, query });
+		await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri), { preview: false });
+	}
+
 	private machineState(machine: AgentMachineState): void {
 		if (machine.state === 'synced' && machine.agents) {
 			this.replaceRecords(machine.machine_id, machine.agents);
 		} else if (machine.state !== 'synced') {
-			for (const [run, record] of this.records) {
-				if (record.reference.machine_id === machine.machine_id) {
-					this.records.set(run, { ...record, unreachable: true });
-				}
+			this.markUnreachable(id => id === machine.machine_id);
+		}
+	}
+
+	private markUnreachable(matches: (machine: string) => boolean): void {
+		for (const records of [this.records, this.watchedRecords]) {
+			for (const [run, record] of records) {
+				if (matches(record.reference.machine_id)) { records.set(run, { ...record, unreachable: true }); }
 			}
 		}
 	}
@@ -670,6 +885,7 @@ export class FrameworkAgents implements vscode.Disposable {
 				this.watchReferences.delete(run);
 				this.absent.set(run, reference);
 				this.records.delete(run);
+				this.watchedRecords.delete(run);
 			}
 		}
 		for (const record of records) { this.watchRecord(record); }
@@ -687,7 +903,9 @@ export class FrameworkAgents implements vscode.Disposable {
 	}
 
 	private watchRecord(record: AgentInfo): void {
-		this.watchReferences.set(agentKey(record.reference), record.reference);
+		const run = agentKey(record.reference);
+		this.watchReferences.set(run, record.reference);
+		this.watchedRecords.set(run, record);
 		this.remember(record);
 	}
 
@@ -711,44 +929,37 @@ export class FrameworkAgents implements vscode.Disposable {
 	private render(): void {
 		const { members, pins } = this.deps.workspace.snapshot();
 		const byRef = new Map(pins.map(pin => [agentKey(referenceOfPin(pin)), pin]));
-		const locations = this.deps.locations.snapshot().locations;
-		const visible = new Map(members.map(reference => [agentKey(reference), reference]));
-		for (const [run, record] of this.records) {
-			if (record.type === 'managed' && record.process === 'running') { visible.set(run, record.reference); }
-		}
+		const listed = new Set(members.map(agentKey));
 		const next = new Map<RunId, RunFacts>();
-		for (const [run, reference] of visible) {
-			const record = this.records.get(run);
-			const pin = byRef.get(run);
-			const failure = pin && (!record || record.process === 'ended' || this.unreachable(record)) ? this.failures.get(run) : undefined;
-			const machine = this.deps.machineName(reference.machine_id);
-			if (record?.type === 'managed') {
-				next.set(run, agentFacts(record, {
-					locations, local: reference.machine_id === this.deps.link.machineId,
-					disconnected: this.unreachable(record),
-					...(machine !== undefined ? { machine } : {}),
-					...(pin !== undefined ? { pin } : {}),
-					...(failure !== undefined ? { failure } : {})
-				}));
-			} else if (pin && failure) {
-				next.set(run, failedPinFacts(pin, failure, machine));
-			}
+		for (const [run, record] of this.watchedRecords) {
+			if (record.type !== 'managed' || record.process === 'ended') { continue; }
+			const machine = record.reference.machine_id;
+			next.set(run, agentFacts(record, {
+				local: machine === this.deps.link.machineId,
+				member: listed.has(run),
+				machine: this.deps.machineName(machine),
+				disconnected: this.unreachable(record),
+				pin: byRef.get(run)
+			}));
 		}
 		const previous = this.cards;
 		const previousPinPositions = this.pinPositions;
 		this.cards = next;
 		this.pinPositions = new Map(pins.map((pin, index) => [pin.id, index]));
 		for (const [run, startedAt] of this.attached) {
-			const card = next.get(run);
 			const record = this.records.get(run);
-			if (!record || record.process === 'ended' || record.started_at !== startedAt || !card) {
-				tracePinRestore('close view', { run, startedAt, process: record?.process, recordStartedAt: record?.started_at, card: !!card });
+			if (!record || record.process === 'ended' || record.started_at !== startedAt) {
+				tracePinRestore('close view', { run, startedAt, process: record?.process, recordStartedAt: record?.started_at });
 				this.closeView(run);
 			} else {
 				this.deps.terminals.setReachable(run, !this.unreachable(record));
 				if (previous.get(run)?.name !== record.name) { this.deps.terminals.rename(run, record.name); }
+				// Its Pin changed, wherever from: its tab's mark follows (LIFECYCLE-3.4)
+				const pinned = !!next.get(run)?.pin;
+				if (next.has(run) && !!previous.get(run)?.pin !== pinned) { this.deps.terminals.pin(run, pinned); }
 			}
 		}
+		this.deps.terminals.setLabels([...next].map(([run, card]) => ({ run, name: card.name, reference: card.address! })));
 		for (const run of previous.keys()) {
 			if (!next.has(run)) { this.changed.fire({ run, kind: 'removed', cause: 'close' }); }
 		}

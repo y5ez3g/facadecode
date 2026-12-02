@@ -263,7 +263,11 @@ suite('Facade Framework terminals', () => {
 		const unavailable = new DaemonError('Lost route', 'unavailable', { reason: 'unavailable' });
 		const gone = new DaemonError('Session is gone', 'session_not_found', { reason: 'session_not_found' });
 		const unknown = new DaemonError('Agent is unknown', 'not_found', { reason: 'not_found' });
-		const lostReply = new Error('Lost resume reply');
+		const load = withModules({ vscode: { env: {}, workspace: {}, EventEmitter: TestEmitter, l10n: { t: (text: string) => text } } });
+		const { mayHaveRun } = load<typeof import('../host/framework/agents')>(require.resolve('../host/framework/agents'));
+		const { connectionClosed, responseTimeout } = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
+		const closed = connectionClosed();
+		const noAnswer = responseTimeout(30_000);
 		const waiting = new Error('Previous start unconfirmed');
 		const records = new Map([
 			[runningPin, running], [crashedPin, crashed], [refusedPin, refused],
@@ -286,13 +290,13 @@ suite('Facade Framework terminals', () => {
 			resumeExisting: async agent => {
 				effects.push(['resume record', agent]);
 				if (agent === refused) { throw refusal; }
-				throw lostReply;
+				throw closed;
 			},
 			resumeSession: async pin => {
 				effects.push(['resume session', pin]);
 				if (missingSessionAttempted) { throw gone; }
 				missingSessionAttempted = true;
-				throw lostReply;
+				throw noAnswer;
 			},
 			restart: async pin => { effects.push(['restart', pin]); return restored; },
 			unconfirmedStart: () => waiting,
@@ -310,7 +314,7 @@ suite('Facade Framework terminals', () => {
 				effects.push(['reconnected']);
 				snapshot = [restored, restoredCrash];
 			},
-			isUncertain: error => error === lostReply
+			isUncertain: mayHaveRun
 		});
 		assert.deepStrictEqual(effects, [
 			['lookup', refusedPin], ['watch', refusedPin.id, refused.session], ['resume record', refused], ['failed', refusedPin, refusal],

@@ -159,6 +159,7 @@ suite('Scoped legacy cutover', () => {
 				reportLegacyPinFailure: () => false,
 			},
 			locations: { onDidChange: disposal, snapshot: () => ({ locations: [] }) },
+			terminals: { onDidRequestRename: disposal, onDidPinTab: disposal, onDidCloseMarkedTab: disposal, setLabels: () => undefined, pinnedOpened: () => undefined },
 			onDidChangeMachineNames: disposal, machineName: () => undefined,
 			notifyError: assert.fail, log: { event: assert.fail },
 		} as never);

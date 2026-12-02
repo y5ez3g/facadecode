@@ -56,7 +56,7 @@
 			"Window identity": ["messageOf"]
 		},
 		"base/files.ts": {
-			"Agent operations": ["folderKeyOf", "isSameFolder"],
+			"Agent operations": ["isSameFolder"],
 			"Card model and filtering": ["homeRelative"],
 			"Directory catalog and history": ["folderKeyOf", "isEqualPath", "isInsideFolder"],
 			"Git worktrees": ["compactPath", "folderKeyOf", "homeRelative", "isInsideFolder"],
@@ -145,7 +145,7 @@
 			"New Agent flow": ["normalizeName"]
 		},
 		"core/ports.ts": {
-			"Agent operations": ["FrameworkPin", "Location", "LocationPort", "LogPort", "Pin", "PinLaunch", "RunChange", "RunError", "RunFacts", "RunId"],
+			"Agent operations": ["FacadeResult", "FrameworkPin", "LocationPort", "LogPort", "Pin", "PinLaunch", "RunChange", "RunFacts", "RunId", "SaidSource"],
 			"Agent pickers": ["Agents", "HumanFailure", "HumanPort", "LogPort", "RunFacts", "RunId"],
 			"Card model and filtering": ["ActivityUnknown", "Agents", "Catalog", "Disposable", "Event", "Location", "LocationId", "LocationPort", "LogPort", "RunChange", "RunFacts", "RunId", "ToolsProblem", "WorkspaceFolderInfo", "canDismiss"],
 			"Connection and reconnect": ["Disposable", "Event"],
@@ -191,14 +191,14 @@
 			"Agent operations": ["restoreFrameworkPins"]
 		},
 		"host/framework/rpc.ts": {
-			"Agent operations": ["errorOf", "unavailable"],
+			"Agent operations": ["errorOf", "isConnectionError"],
 			"Root": ["startDaemon"]
 		},
 		"host/framework/settings.ts": {
 			"Root": ["frameworkSettings", "openFacadeSettings", "openSettingsOf"]
 		},
 		"host/framework/terminals.ts": {
-			"Agent operations": ["FrameworkTerminals"],
+			"Agent operations": ["FrameworkTerminals", "TerminalAgentError"],
 			"Root": ["FrameworkTerminals"]
 		},
 		"host/framework/types.ts": {
@@ -246,6 +246,7 @@
 			"Directory catalog and history": ["editorUriOf"]
 		},
 		"host/notify.ts": {
+			"Agent operations": ["showNotification"],
 			"Agent pickers": ["notificationText"],
 			"Legacy migration": ["showNotification"],
 			"Window identity": ["showNotification"]
@@ -335,6 +336,7 @@
 			"New Agent flow": ["BACK", "Flow", "LoadedRows", "pickLoaded"]
 		},
 		"ui/presentation.ts": {
+			"Agent operations": ["agentTarget"],
 			"Agent pickers": ["cliDisplayName", "cliIcon", "editSettingsFileLabel", "launchFailureText", "plainText", "reasonOf", "reasonText"],
 			"Card model and filtering": ["agentCountText", "plainText"],
 			"Directory catalog and history": ["plainText"],
