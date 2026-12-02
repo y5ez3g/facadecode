@@ -506,14 +506,14 @@ impl LoggedScreen {
         self.mutable_screen().resize(cols, rows);
     }
     /// Logs an overdue synchronized update's end before applying it; takes no lock.
-    pub(crate) fn end_synchronized_update(&mut self, for_submission: bool) -> ParsedOutput {
+    pub(crate) fn end_synchronized_update(&mut self, retain_input: bool) -> ParsedOutput {
         self.checkpoint_if_due();
         if let Some(journal) = &mut self.log {
             blocking_in_place(|| journal.append_sync_end());
         }
         let screen = self.mutable_screen();
-        let parsed = if for_submission {
-            screen.end_synchronized_update_for_submission()
+        let parsed = if retain_input {
+            screen.end_synchronized_update_retaining_input()
         } else {
             screen.end_synchronized_update()
         };

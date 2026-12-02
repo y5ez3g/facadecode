@@ -557,15 +557,15 @@ impl Screen {
         self.end_update(false)
     }
 
-    /// TERM-57 and MSG-35. Show the timed-out update and retain its row writes for the CLI's close.
-    pub fn end_synchronized_update_for_submission(&mut self) -> ParsedOutput {
+    /// TERM-57, MSG-32, MSG-35. Show the timed-out update and retain its writes for the CLI's close.
+    pub fn end_synchronized_update_retaining_input(&mut self) -> ParsedOutput {
         self.end_update(true)
     }
 
-    fn end_update(&mut self, for_submission: bool) -> ParsedOutput {
+    fn end_update(&mut self, retain_input: bool) -> ParsedOutput {
         self.terminal.reset_damage();
         self.discard_cursor_restore();
-        self.timed_out_update = if for_submission && !self.earlier_frame && self.is_drawing() {
+        self.timed_out_update = if retain_input && !self.earlier_frame && self.is_drawing() {
             TimedOutUpdate::AwaitingClose
         } else {
             TimedOutUpdate::ClearOnRead

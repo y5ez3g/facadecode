@@ -133,6 +133,10 @@ composer updates captured under Linux load. It varies the Space and Backspace ec
 virtual clock and checks the same readings with and without synchronized-frame evidence (MSG-31, MSG-32).
 The actor replays the Oh My Pi soak prediction arriving after an empty frame. It checks that a
 reserved paste can still probe and that an attached person's draft takes priority (MSG-29, MSG-31).
+The actor also buffers a changed Space echo until Backspace's write check and verifies that a
+draft stays protected. It checks that a late ordinary redraw takes two readings, including
+when the first message withdrew and the CLI closes an update after the viewer's timeout
+(MSG-29, MSG-31, MSG-32).
 
 ### How to add a test
 
