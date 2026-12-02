@@ -16,10 +16,12 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
     ERROR_IO_PENDING, ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
-    WAIT_TIMEOUT,
+    LocalFree, WAIT_TIMEOUT,
 };
+use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
 use windows_sys::Win32::Security::{
-    EqualSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, PSID, TOKEN_QUERY, TOKEN_USER,
+    TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, ReadFile, WriteFile,
@@ -466,21 +468,30 @@ impl Drop for Stream {
 }
 
 fn authenticate(pipe: &OwnedHandle) -> io::Result<u32> {
+    // SAFETY: GetCurrentProcess returns a pseudo handle, borrowed only for this call.
+    let our_token = token_user(unsafe { GetCurrentProcess() })?;
+    // SAFETY: token_user returns aligned TOKEN_USER storage retaining the SID it points to.
+    let our_sid = unsafe { (*our_token.as_ptr().cast::<TOKEN_USER>()).User.Sid };
     let mut pid = 0;
     // SAFETY: pipe is live and pid is writable.
     if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &raw mut pid) } == 0 {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: only query access is requested; the returned process handle is owned here.
-    let process = owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) })?;
-    let peer = token_user(process.as_raw_handle())?;
-    // SAFETY: GetCurrentProcess returns a pseudo handle, borrowed only for this call.
-    let own = token_user(unsafe { GetCurrentProcess() })?;
-    // SAFETY: token_user returns aligned TOKEN_USER storage retaining the SID it points to.
-    let same_user = unsafe {
-        let peer = &*peer.as_ptr().cast::<TOKEN_USER>();
-        let own = &*own.as_ptr().cast::<TOKEN_USER>();
-        EqualSid(peer.User.Sid, own.User.Sid) != 0
+    let process = owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
+    let same_user = match process {
+        Ok(process) => {
+            let peer = token_user(process.as_raw_handle())?;
+            // SAFETY: both token buffers keep the SIDs alive.
+            unsafe { EqualSid((*peer.as_ptr().cast::<TOKEN_USER>()).User.Sid, our_sid) != 0 }
+        }
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            // SEC-15: an elevated SSH server can deny process access. Windows assigns the
+            // connected pipe's owner, which must match our account SID before hello.
+            // SAFETY: our_token keeps the SID live.
+            unsafe { pipe_owned_by(pipe, our_sid) }?
+        }
+        Err(error) => return Err(error),
     };
     if !same_user {
         return Err(io::Error::new(
@@ -489,6 +500,35 @@ fn authenticate(pipe: &OwnedHandle) -> io::Result<u32> {
         ));
     }
     Ok(pid)
+}
+
+/// Whether the connected pipe's Windows owner is `account`, which must be a live SID.
+unsafe fn pipe_owned_by(pipe: &OwnedHandle, account: PSID) -> io::Result<bool> {
+    let mut owner = ptr::null_mut();
+    let mut descriptor = ptr::null_mut();
+    // SAFETY: the pipe is live and the output slots are writable.
+    let status = unsafe {
+        GetSecurityInfo(
+            pipe.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &raw mut owner,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &raw mut descriptor,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(i32::from_ne_bytes(
+            status.to_ne_bytes(),
+        )));
+    }
+    // SAFETY: the descriptor owns the returned SID and the caller keeps account live.
+    let same = !owner.is_null() && unsafe { EqualSid(owner, account) } != 0;
+    // SAFETY: GetSecurityInfo allocated the descriptor for this call.
+    unsafe { LocalFree(descriptor) };
+    Ok(same)
 }
 
 fn token_user(process: HANDLE) -> io::Result<Vec<usize>> {

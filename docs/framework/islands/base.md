@@ -400,7 +400,9 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
   `FORK_LOCK` elsewhere. A process is known by its ID and birth, never its ID alone, and a group
   is signalled only while a member shows it is the same group. The socket folder is this user's
   alone (0700). On Windows the pipe's owner and sole access entry are the server's account SID, and a client
-  checks the server's user. On Unix the home, `framework/` and `framework/logs/` must be this user's, or a service refuses to
+  checks the server's account SID (SEC-15). If Windows denies process query access, the client compares
+  its account SID with the connected pipe's owner SID. On Unix the home, `framework/` and
+  `framework/logs/` must be this user's, or a service refuses to
   start in them; `framework/` and `framework/logs/` are made this user's alone, and the home keeps the mode
   the person gave it; on Windows they inherit their folders' access. A run is only ever given a
   launcher's path, never a build's program, so its next hook or MCP server is the current build's.

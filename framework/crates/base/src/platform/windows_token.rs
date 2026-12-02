@@ -2,13 +2,16 @@
 
 use std::ffi::c_void;
 use std::io;
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::ptr::null_mut;
 
 use windows_sys::Win32::Foundation::{HANDLE, LocalFree};
-use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
+};
 use windows_sys::Win32::Security::{
-    GetTokenInformation, PSID, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, PSID, TOKEN_INFORMATION_CLASS,
+    TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -45,6 +48,36 @@ impl TokenUserSid {
             std::slice::from_raw_parts(text, length)
         }))
     }
+}
+
+/// Whether Windows records `account` as owner of the connected pipe.
+///
+/// # Safety
+/// `account` must point to a valid SID for the duration of the call.
+pub(super) unsafe fn pipe_owned_by(pipe: BorrowedHandle<'_>, account: PSID) -> io::Result<bool> {
+    let mut owner = null_mut();
+    let mut descriptor = null_mut();
+    // SAFETY: the handle is borrowed and the output slots are writable.
+    let status = unsafe {
+        GetSecurityInfo(
+            pipe.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut descriptor,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(i32::from_ne_bytes(
+            status.to_ne_bytes(),
+        )));
+    }
+    let _descriptor = Local(descriptor);
+    // SAFETY: the descriptor owns the returned SID and the caller keeps the account SID live.
+    Ok(!owner.is_null() && unsafe { EqualSid(owner, account) } != 0)
 }
 
 /// Token information of `process`, stored in an aligned buffer.
@@ -89,5 +122,44 @@ impl Drop for Local {
     fn drop(&mut self) {
         // SAFETY: the allocation is this value's own.
         unsafe { LocalFree(self.0) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
+
+    use crate::paths::ClientSocket;
+    use crate::platform::{random_u64, sockets};
+
+    #[test]
+    fn sec_15_pipe_owner_must_match_the_account_sid() {
+        let name = format!(
+            r"\\.\pipe\facade-framework-owner-test-{}-{:016x}",
+            std::process::id(),
+            random_u64()
+        );
+        let path = Path::new(&name);
+        let _server = sockets::server_pipe(path).unwrap();
+        let client = ClientSocket::connect(path).unwrap();
+        let account = TokenUserSid::current().unwrap();
+        let other: Vec<u16> = "S-1-5-21-1-2-3-1234"
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let mut other_sid = null_mut();
+        // SAFETY: the SID string is NUL-terminated and the result slot is writable.
+        assert_ne!(
+            unsafe { ConvertStringSidToSidW(other.as_ptr(), &mut other_sid) },
+            0,
+        );
+        let other_sid = Local(other_sid);
+        // SAFETY: both SID values own the storage returned by Windows.
+        unsafe {
+            assert!(pipe_owned_by(client.handle(), account.as_raw()).unwrap());
+            assert!(!pipe_owned_by(client.handle(), other_sid.0).unwrap());
+        }
     }
 }

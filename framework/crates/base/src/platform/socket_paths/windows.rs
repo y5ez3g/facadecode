@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -28,7 +28,7 @@ use windows_sys::Win32::System::Threading::{
     CreateEventW, INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
 };
 
-use crate::platform::windows_token::TokenUserSid;
+use crate::platform::windows_token::{TokenUserSid, pipe_owned_by};
 
 /// Whether `error`'s raw code says the other end went away.
 pub(super) fn is_connection_lost(error: &io::Error) -> bool {
@@ -144,7 +144,6 @@ impl ClientSocket {
 
     /// The pipe's handle, for the checks that ask the system who serves it.
     pub(crate) fn handle(&self) -> BorrowedHandle<'_> {
-        use std::os::windows::io::AsHandle;
         self.pipe.handle.as_handle()
     }
 
@@ -265,6 +264,7 @@ fn wide(text: &OsStr) -> Vec<u16> {
 
 /// Fails with `PermissionDenied` unless the process serving `pipe` runs as this process's user.
 fn refuse_other_user(pipe: &OwnedHandle) -> io::Result<()> {
+    let ours = TokenUserSid::current()?;
     let mut pid = 0u32;
     // SAFETY: the handle is an open pipe; `pid` is written.
     if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) } == 0 {
@@ -276,15 +276,21 @@ fn refuse_other_user(pipe: &OwnedHandle) -> io::Result<()> {
     };
     // SAFETY: the result is checked, and owned once open.
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if process.is_null() {
-        return Err(refused());
-    }
-    // SAFETY: OpenProcess returned a handle that nothing else owns.
-    let process = unsafe { OwnedHandle::from_raw_handle(process) };
-    let theirs = TokenUserSid::of_process(process.as_raw_handle()).map_err(|_| refused())?;
-    let ours = TokenUserSid::current()?;
-    // SAFETY: both values own the SIDs for the duration of the comparison.
-    let same = unsafe { EqualSid(theirs.as_raw(), ours.as_raw()) != 0 };
+    let same = if process.is_null() {
+        if io::Error::last_os_error().kind() != io::ErrorKind::PermissionDenied {
+            return Err(refused());
+        }
+        // SEC-15: Windows can deny a desktop client query access to an elevated SSH server.
+        // The connected pipe's owner is assigned by Windows and must match our account SID.
+        // SAFETY: our token buffer keeps the SID live.
+        unsafe { pipe_owned_by(pipe.as_handle(), ours.as_raw()) }.map_err(|_| refused())?
+    } else {
+        // SAFETY: OpenProcess returned a handle that nothing else owns.
+        let process = unsafe { OwnedHandle::from_raw_handle(process) };
+        let theirs = TokenUserSid::of_process(process.as_raw_handle()).map_err(|_| refused())?;
+        // SAFETY: both values own the SIDs for the duration of the comparison.
+        unsafe { EqualSid(theirs.as_raw(), ours.as_raw()) != 0 }
+    };
     if same { Ok(()) } else { Err(refused()) }
 }
 

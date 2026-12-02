@@ -188,7 +188,8 @@ Windows the program is `facade.exe`, started with `CREATE_NO_WINDOW`.
 - A request stays pending until the daemon sends a line with its `id` and no `method`.
 - When it connects again, it sends the pending requests first, in their order, then the held lines, then new lines.
 - Before it sends the hello, it checks that the process at the socket's other end runs as its own user. The socket
-  folder on Unix is under `/tmp`; on Windows it compares the named pipe server's token user SID with its own. The
+  folder on Unix is under `/tmp`. On Windows it compares the named pipe server's account SID with its own.
+  If Windows denies process query access, it compares its account SID with the connected pipe's owner (SEC-15). The
   hello carries the CLI's environment, which may hold keys.
 - Once it has responded to `closing`, it sends that daemon nothing more.
 - It runs `facade daemon --detach` when its daemon cannot be reached. An installed relay can ask again after
