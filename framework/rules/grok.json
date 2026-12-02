@@ -50,6 +50,7 @@
 			{ "pattern": "^\\[Pasted: (\\d+) KB\\]$", "count": "kilobytes", "spaced": true }
 		]
 	},
+	"console": { "per_char_ms": 3, "records_above_bmp": true, "line_break": "alt_enter" },
 	"session": { "capture": "launch", "new": ["-s", "${session_id}"], "resume": ["--resume", "${session_id}"], "resume_requires_saved_session": true },
 	"mcp": { "native_relay_chain": [], "reconnects_on_startup": true },
 	"status": {

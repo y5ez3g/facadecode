@@ -220,12 +220,14 @@ pub struct ConsoleRule {
 #[serde(rename_all = "snake_case")]
 enum LineBreakKey {
     ShiftEnter,
+    AltEnter,
 }
 
 impl LineBreakKey {
     fn record(self) -> KeyRecord {
         match self {
             Self::ShiftEnter => KeyRecord::SHIFT_ENTER,
+            Self::AltEnter => KeyRecord::ALT_ENTER,
         }
     }
 }
@@ -1796,17 +1798,21 @@ mod tests {
 
     #[test]
     fn a_console_cli_s_line_breaks_go_as_the_key_its_rule_names() {
-        for cli in ["codex", "muse"] {
+        // Grok Build's own footer on Windows reads "Alt+Enter:newline".
+        for (cli, key, record) in [
+            ("codex", LineBreakKey::ShiftEnter, KeyRecord::SHIFT_ENTER),
+            ("muse", LineBreakKey::ShiftEnter, KeyRecord::SHIFT_ENTER),
+            ("grok", LineBreakKey::AltEnter, KeyRecord::ALT_ENTER),
+        ] {
             let rule = find(cli).unwrap().unwrap();
-            let named = rule.console.as_ref().unwrap().line_break;
-            assert_eq!(named, Some(LineBreakKey::ShiftEnter), "{cli}");
+            let console = rule.console.as_ref().unwrap();
+            assert_eq!(console.line_break, Some(key), "{cli}");
+            assert!(console.records_above_bmp, "{cli}");
             let typing = console_typing(rule);
             if SYSTEM == System::Windows {
-                assert_eq!(
-                    typing.unwrap().line_break,
-                    Some(KeyRecord::SHIFT_ENTER),
-                    "{cli}"
-                );
+                let typing = typing.unwrap();
+                assert_eq!(typing.line_break, Some(record), "{cli}");
+                assert!(typing.records_above_bmp, "{cli}");
             } else {
                 assert_eq!(
                     typing, None,
@@ -1814,6 +1820,12 @@ mod tests {
                 );
             }
         }
+        // The typist tests type into Grok Build with these settings.
+        let grok = find("grok").unwrap().unwrap().console.as_ref().unwrap();
+        assert_eq!(
+            (grok.per_char_ms, grok.records_above_bmp, grok.line_break),
+            (3, true, Some(LineBreakKey::AltEnter))
+        );
         // A rule that names none keeps the terminal's carriage return.
         let codex = FILES[1].1;
         let without = Rule::parse(

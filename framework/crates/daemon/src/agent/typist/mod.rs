@@ -3579,6 +3579,115 @@ mod tests {
         }
     }
 
+    /// Grok Build 1.0.97 on Windows: console input records, Alt+Enter for a line break (its footer
+    /// reads "Alt+Enter:newline"), as `framework/rules/grok.json` names it.
+    const GROK_CONSOLE: ConsoleTyping = ConsoleTyping {
+        per_char: Duration::from_millis(3),
+        records_above_bmp: true,
+        line_break: Some(facade_base::terminal::KeyRecord::ALT_ENTER),
+    };
+    /// Alt+Enter pressed: going down, then up.
+    const ALT_ENTER: &[u8] = b"\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_";
+    /// The Windows L50 message m41 to a51, which Grok Build split at its line breaks.
+    const GROK_WINDOWS_M41: &str = "📨 Message m41 from command line · no reply address: answer in your terminal\nperf-busy-50-40\ncount from 1 to 300, one number per line, no tools";
+
+    /// TERM-15 and MSG-33: on its Windows console Grok Build gets keys, not a paste, and takes a
+    /// pasted return for its own Enter once it reads keys slowly. Each line break goes as Alt+Enter
+    /// and the envelope as key-down records, with no return before the submission key.
+    #[test]
+    fn a_grok_message_with_lines_goes_with_alt_enter_and_the_envelope_as_records() {
+        let post = test_messages();
+        let start = Instant::now();
+        let (typing, _) = message(&post, GROK_WINDOWS_M41, start + Duration::from_secs(30));
+        let mut typist = Typist::new(
+            "a1",
+            Some(facade_rules::find("grok").unwrap().unwrap()),
+            Some(GROK_CONSOLE),
+            post.delivery_handle(),
+        );
+        let mut terminal = Terminal {
+            reading: input(InputState::Usable, None),
+            ..Terminal::default()
+        };
+        typist.deliver(typing);
+        terminal.step(&mut typist, start, ANY);
+        let written = terminal.write_all();
+        let header =
+            " Message m41 from command line \u{b7} no reply address: answer in your terminal";
+        assert_eq!(
+            written,
+            [
+                PASTE_START,
+                &key_down_records("📨"),
+                header.as_bytes(),
+                ALT_ENTER,
+                b"perf-busy-50-40",
+                ALT_ENTER,
+                b"count from 1 to 300, one number per line, no tools ",
+                PASTE_END,
+            ]
+            .concat()
+        );
+        assert!(!written.contains(&b'\r') && !written.contains(&b'\n'));
+        assert!(!String::from_utf8_lossy(&written).contains('📨'));
+    }
+
+    /// MSG-34: under load Grok Build on Windows drew the message one character a frame (Windows
+    /// L50, a51, m41). A draft that shows only part of the message gets no Enter however long it
+    /// stays; Enter goes once the whole message shows, as at once on an idle machine (a52, m136).
+    #[test]
+    fn grok_on_a_windows_console_presses_enter_only_over_the_whole_drawn_message() {
+        let post = test_messages();
+        let start = Instant::now();
+        let (typing, number) = message(&post, GROK_WINDOWS_M41, start + Duration::from_secs(30));
+        let mut typist = Typist::new(
+            "a1",
+            Some(facade_rules::find("grok").unwrap().unwrap()),
+            Some(GROK_CONSOLE),
+            post.delivery_handle(),
+        );
+        let mut screen = facade_screen::Screen::new(120, 30, 0);
+        let mut terminal = Terminal {
+            reading: bordered_input("grok", &mut screen, ""),
+            ..Terminal::default()
+        };
+        assert_eq!(terminal.reading.info.state, InputState::Usable);
+        typist.deliver(typing);
+        terminal.step(&mut typist, start, ANY);
+        assert!(terminal.write_all().starts_with(PASTE_START));
+        screen.observe_paint(true);
+
+        let (header, rest) = GROK_WINDOWS_M41.split_once('\n').unwrap();
+        let mut at = start;
+        for part in [
+            "📨 Message m41 from comm".to_string(),
+            header.to_string(),
+            format!("{header}\nperf-busy-50-4"),
+            format!("{header}\n{}", &rest[..rest.len() - 4]),
+        ] {
+            terminal.reading = bordered_input("grok", &mut screen, &part);
+            assert_eq!(
+                terminal.reading.info.state,
+                InputState::Draft,
+                "{part:?}: {:?}",
+                terminal.reading
+            );
+            for _ in 0..3 {
+                at += Duration::from_secs(1);
+                terminal.step(&mut typist, at, ANY);
+            }
+            assert!(terminal.write_all().is_empty(), "{part:?} is only part");
+            assert_eq!(became(&post, number), PENDING, "{part:?}");
+        }
+
+        terminal.reading = bordered_input("grok", &mut screen, &format!("{GROK_WINDOWS_M41} "));
+        at += Duration::from_secs(1);
+        terminal.step(&mut typist, at, ANY);
+        at += Duration::from_secs(1);
+        terminal.step(&mut typist, at, ANY);
+        assert_eq!(terminal.write_all(), b"\r", "the whole message shows");
+    }
+
     /// The bytes a paste is counted are never fewer than it writes, with the paste brackets or
     /// without, for a CLI that reads console input records or not: line breaks alone, of each
     /// kind and together, blank lines, characters above U+FFFF alone and among the rest. Where a
