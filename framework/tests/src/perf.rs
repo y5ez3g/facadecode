@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 mod echo;
 mod process;
 pub use echo::{EchoAttempt, EchoProbe};
-pub use process::{ProcessRoots, ProcessSampler, service_identity};
+pub use process::{ProcessRoots, ProcessSampler, registered_agent_identity, service_identity};
 
 /// Facade's own time may be this many milliseconds, or [`BUDGET_SHARE`] of the total if larger.
 pub const BUDGET_FLOOR_MS: f64 = 10.0;
