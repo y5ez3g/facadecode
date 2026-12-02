@@ -18,6 +18,7 @@ pub(super) struct Agent {
     pub address: String,
     pub profile: String,
     pub pid: Option<i32>,
+    pub model: Option<String>,
 }
 
 impl AgentId {
@@ -43,6 +44,13 @@ pub(super) fn test_home(path: &Path) -> Result<PathBuf> {
         selected.join("facade.json").is_file(),
         "relay needs a prepared facade.json"
     );
+    let framework = selected.join("framework");
+    if framework.exists() {
+        ensure!(
+            framework.canonicalize()?.starts_with(&selected),
+            "the relay's framework state must stay in its test home"
+        );
+    }
     Ok(selected)
 }
 
@@ -142,6 +150,7 @@ impl Host {
             pid: agent["pid"]
                 .as_i64()
                 .and_then(|pid| i32::try_from(pid).ok()),
+            model: agent["model"].as_str().map(str::to_owned),
         })
     }
 
@@ -254,9 +263,7 @@ impl Host {
     }
 
     pub fn pid(&self, service: &str) -> Option<i32> {
-        let path = self.home.join(format!("framework/{service}.lock"));
-        let data: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-        i32::try_from(data["pid"].as_i64()?).ok()
+        service_pid(&self.home, service)
     }
 
     pub fn stop(&mut self) -> Result<()> {
@@ -304,7 +311,7 @@ impl Drop for Host {
     }
 }
 
-fn command(home: &Path, workdir: &Path, args: &[&str]) -> Command {
+pub(super) fn command(home: &Path, workdir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(&test_binaries().facade);
     command
         .args(args)
@@ -313,4 +320,10 @@ fn command(home: &Path, workdir: &Path, args: &[&str]) -> Command {
         .current_dir(workdir)
         .stdin(Stdio::null());
     command
+}
+
+pub(super) fn service_pid(home: &Path, service: &str) -> Option<i32> {
+    let path = home.join(format!("framework/{service}.lock"));
+    let data: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    i32::try_from(data["pid"].as_i64()?).ok()
 }

@@ -70,7 +70,7 @@ impl Delivery {
         self.status != "pending" || self.withdrawn
     }
 
-    fn confirmed_baton(&self) -> bool {
+    pub fn confirmed_baton(&self) -> bool {
         self.baton.is_some() && self.status == "success" && self.typed && !self.withdrawn
     }
 
@@ -101,6 +101,13 @@ pub(super) struct Reader {
     number: i64,
     route: i64,
     pending: HashMap<i64, Option<Baton>>,
+}
+
+pub(super) struct AgentProcess {
+    pub id: String,
+    pub name: String,
+    pub profile: String,
+    pub pid: i32,
 }
 
 const COLUMNS: &str = r#"number, "from", from_machine_id, "to", request_id, text, at,
@@ -149,6 +156,62 @@ impl Reader {
             [],
             |row| row.get(0),
         )?)
+    }
+
+    pub fn processes(&self, run: &str) -> Result<Vec<AgentProcess>> {
+        let mut rows = self.db.prepare(
+            "SELECT agent_id, name, cli, pid FROM agents WHERE exit_at IS NULL AND name GLOB ?1",
+        )?;
+        let members = rows.query_map([format!("{run}-*")], |row| {
+            Ok(AgentProcess {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                profile: row.get(2)?,
+                pid: row.get(3)?,
+            })
+        })?;
+        Ok(members.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn first_exit(&self, processes: &[AgentProcess]) -> Result<Option<String>> {
+        let mut find = self.db.prepare_cached(
+            "SELECT coalesce(exit_reason, exit_signal, cast(exit_code AS TEXT), 'ended') FROM agents
+             WHERE agent_id = ?1 AND exit_at IS NOT NULL",
+        )?;
+        for process in processes {
+            let exit: Option<String> =
+                find.query_row([&process.id], |row| row.get(0)).optional()?;
+            if let Some(exit) = exit {
+                return Ok(Some(format!(
+                    "{} {} ({}): {exit}",
+                    process.profile, process.id, process.name
+                )));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn rule(&self, agent: &str) -> Result<String> {
+        Ok(self.db.query_row(
+            "SELECT coalesce(rule, cli) FROM agents WHERE agent_id = ?1",
+            [agent],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn native_session(&self, agent: &str) -> Result<(String, String)> {
+        self.db.query_row(
+            "SELECT coalesce(rule, cli), session FROM agents WHERE agent_id = ?1 AND session IS NOT NULL",
+            [agent],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).context("no saved session for this relay agent")
+    }
+
+    pub fn receipt(&self, number: i64, tag: &str) -> Result<Delivery> {
+        let mut row = self
+            .db
+            .prepare_cached(&format!("SELECT {COLUMNS} FROM messages WHERE number = ?1"))?;
+        Ok(row.query_row([number], |row| read_delivery(row, &self.machine, tag))?)
     }
 
     pub fn poll(&mut self, tag: &str) -> Result<Batch> {
@@ -321,9 +384,11 @@ impl Ledger {
     }
 
     pub fn role(&self, agent: &AgentId) -> &str {
-        self.roles
-            .get(&agent.machine)
-            .map_or("unknown", String::as_str)
+        self.machine_role(&agent.machine)
+    }
+
+    pub fn machine_role(&self, machine: &str) -> &str {
+        self.roles.get(machine).map_or("unknown", String::as_str)
     }
 
     pub fn record(&self, level: usize, recorder: &mut Recorder) -> Result<()> {
