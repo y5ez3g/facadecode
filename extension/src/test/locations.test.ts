@@ -3,9 +3,11 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as assert from 'assert';
+import * as fs from 'fs';
 import * as path from 'path';
 import type { LocationListResult } from '../base/frameworkProtocol';
 import type { WorkspaceFolderInfo } from '../core/ports';
+import { tempDir } from './util';
 import { TestEmitter, withModules } from './withModules';
 
 const SHOP: WorkspaceFolderInfo = { index: 0, name: 'shop', uri: 'file:///shop', path: '/shop' };
@@ -80,6 +82,33 @@ suite('Workspace locations (PICK-55)', () => {
 			]);
 		} finally {
 			locations.dispose();
+		}
+	});
+
+	test('PICK-27, PICK-28: choosing an alias of the main checkout never substitutes another worktree for it', async () => {
+		const temp = tempDir('fc-location-alias-');
+		const main = path.join(temp.dir, 'shop');
+		const alias = path.join(temp.dir, 'shop-link');
+		fs.mkdirSync(main);
+		fs.symlinkSync(main, alias, process.platform === 'win32' ? 'junction' : 'dir');
+		const canonical = fs.realpathSync.native(main);
+		const locations = new FrameworkLocations({
+			hostMachineId: () => HOST, folders: () => [], onDidChangeFolders: new TestEmitter<void>().event,
+			list: async () => ({ locations: [
+				{ location_id: 'main', path: canonical, kind: 'main', label: 'main' },
+				{ location_id: 'other', path: path.join(temp.dir, 'unrelated'), kind: 'worktree', label: 'other' }
+			] }),
+			log: { event: assert.fail }
+		});
+		try {
+			const local = await locations.readFolder(HOST, alias);
+			assert.deepStrictEqual([local.location.path, local.repository], [canonical, 'shop']);
+			// Even an identical spelling on this host supplies no evidence about the peer's symbolic links.
+			const peer = await locations.readFolder('gpu', alias);
+			assert.deepStrictEqual([peer.location.path, peer.repository], [alias, 'shop']);
+		} finally {
+			locations.dispose();
+			temp.remove();
 		}
 	});
 

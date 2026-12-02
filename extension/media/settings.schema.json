@@ -9,7 +9,7 @@
 	"properties": {
 		"$schema": {
 			"type": "string",
-			"description": "For the editor only. Facade Extension checks that it is a string and does not use its value."
+			"description": "The editor uses this schema URI. Facade Framework checks that the value is a string."
 		},
 		"yolo": {
 			"type": "boolean",
@@ -41,7 +41,7 @@
 			},
 			"propertyNames": {
 				"pattern": "^(?:(?:claude|codex|agy|muse|opencode|pi|devin|grok|kiro-cli|qoder|omp|copilot)|(?!(?:[cC][lL][aA][uU][dD][eE]|[cC][lL][aA][uU][dD][eE] [cC][oO][dD][eE]|[cC][oO][dD][eE][xX]|[aA][gG][yY]|[aA][nN][tT][iI][gG][rR][aA][vV][iI][tT][yY]|[mM][uU][sS][eE]|[mM][uU][sS][eE] [cC][oO][dD][eE]|[oO][pP][eE][nN][cC][oO][dD][eE]|[pP][iI]|[dD][eE][vV][iI][nN]|[gG][rR][oO][kKK]|[gG][rR][oO][kKK] [bB][uU][iI][lL][dD]|[kKK][iI][rR][oO]-[cC][lL][iI]|[kKK][iI][rR][oO]|[qQ][oO][dD][eE][rR]|[oO][mM][pP]|[oO][hH] [mM][yY] [pP][iI]|[cC][oO][pP][iI][lL][oO][tT]|[gG][iI][tT][hH][uU][bB] [cC][oO][pP][iI][lL][oO][tT] [cC][lL][iI])$)(?=[\\s\\S]*[^\\s\\p{Cf}])(?!\\s)(?![\\s\\S]*\\s$)[^\\p{Cc}]*)$",
-				"patternErrorMessage": "A CLI's name needs a visible character, no space at either end and no control character, and it cannot be a built-in CLI's ID or name in any letter case."
+				"patternErrorMessage": "Use at least one visible character. Avoid leading or trailing spaces, control characters, and names or IDs that match a built-in CLI, regardless of case."
 			},
 			"additionalProperties": { "$ref": "#/definitions/added" },
 			"defaultSnippets": [
@@ -92,7 +92,7 @@
 			"type": "array",
 			"items": { "type": "string" },
 			"default": [],
-			"markdownDescription": "Arguments, passed exactly as written and in order: no shell, nothing expanded. Options Facade Framework sets or decides itself - approvals and sandbox (`yolo`), model and effort (their fields), the folder, the session and the first task - are refused."
+			"markdownDescription": "Facade Framework passes arguments in order as written, without shell expansion. It rejects flags it manages for approvals, sandboxing (`yolo`), model, effort, the working folder, the session, or the first task."
 		},
 		"env": {
 			"type": "object",
@@ -142,7 +142,7 @@
 				"Robot: white to silver gray.",
 				"Robot: gray to near black."
 			],
-			"markdownDescription": "The entry's icon in the panel, New Agent and terminal tab. Defaults to its type's own icon, or facade-pearl for custom."
+			"markdownDescription": "The CLI's icon in the panel, New Agent, and terminal tabs. The default is the icon for its type, or `facade-pearl` for `custom`."
 		},
 		"claude": {
 			"type": "object",
@@ -351,7 +351,7 @@
 						"Qoder, with everything Facade Framework gives it, under this name.",
 						"Oh My Pi, with everything Facade Framework gives it, under this name.",
 						"GitHub Copilot CLI, with everything Facade Framework gives it, under this name.",
-						"Any other program, started in a terminal with nothing of Facade Framework's: no tools, messages, status, model, effort, Resume or Pin."
+						"Runs a custom program in a terminal without Facade tools, agent messages, CLI state detection, model or effort settings, or Resume. Pin the agent to start the program again when the workspace reopens."
 					],
 					"markdownDescription": "The CLI this entry runs."
 				}

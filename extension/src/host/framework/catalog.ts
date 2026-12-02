@@ -88,10 +88,11 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 			try {
 				const { locations } = await this.options.list(args);
 				const samePath = local ? isEqualPath : (a: string, b: string) => a === b;
-				const exact = locations.find(row => samePath(row.path, folder));
-				const row = exact ?? (locations[0]?.kind === 'main' ? locations[1] : undefined) ?? locations[0];
+				// PICK-27, PICK-28: Framework resolves links. Only this machine can resolve its selected path here.
+				const selectedPath = local ? folderKeyOf(folder) : folder;
+				const exact = locations.find(row => samePath(row.path, selectedPath));
 				const repository = this.repositoryOf(machine, locations);
-				const location = row ? machineLocation(machine, row, repository) : this.plainFolder(machine, folder);
+				const location = exact ? machineLocation(machine, exact, repository) : this.plainFolder(machine, folder);
 				const selected: FolderRead = repository === undefined ? { location } : { location, repository: repository.name };
 				report.read = { exact: exact ? location : undefined };
 				this.changed.fire();

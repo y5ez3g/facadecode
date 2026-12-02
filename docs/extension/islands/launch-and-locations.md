@@ -48,7 +48,7 @@ flowchart LR
   ([TAB-42](../spec/terminals.md)).
 - The words of New Agent and its steps (PICK-15 to PICK-28), among them `Could not read locations: {0}.`; a refused
   start's `Could not start {0}: {1}.` ([AGENT-5](../spec/workspace-agents.md)); and
-  `Could not install the facade command in PATH: {0}.` ([TAB-44](../spec/terminals.md)).
+  `Could not install the 'facade' command in PATH: {0}.` ([TAB-44](../spec/terminals.md)).
 
 It keeps nothing on disk of its own. Install 'facade' Command in PATH, once the person confirms, writes the person's
 shell startup files or, on Windows, the stored user PATH ([TAB-44](../spec/terminals.md)).
@@ -117,7 +117,9 @@ gone and `onDidChange`.
 
 **Reading one folder.** `readFolder` sends `location.list` for one folder on its machine, with `scope` naming another
 machine, shares a read of the same folder under way, keeps the location at exactly that path, or none, and fires
-`onDidChange`. A worktree's location takes its repository's name and main folder from the `main` row of the same
+`onDidChange`. The workspace host can resolve symbolic links in its own folders. Where a peer reports no exact
+match for the requested path, New Agent keeps that path. A worktree's location takes its repository's name and
+main folder from the `main` row of the same
 answer (`repositoryOf`). `agentAt` reads each running agent's folder once, as the agents watch first reports the
 agent, where memory does not know the folder (PICK-54). `locationAt` and `placeOf` answer from memory: the
 workspace's locations first, then the folder's own read; `placeOf` answers a plain folder where neither knows it. On

@@ -140,7 +140,7 @@ function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, pro
 	const local = target.location.machine === deps.hostMachineId();
 	const usable = result.clis.filter(cli => cli.available);
 	if (!local && !usable.length) {
-		return { items: options, placeholder: vscode.l10n.t("No usable CLI found on {0}. Install or configure a CLI there", machineNameOf(deps, target.location.machine)) };
+		return { items: options, placeholder: vscode.l10n.t("No CLI is available on {0}. Install or configure one on that machine.", machineNameOf(deps, target.location.machine)) };
 	}
 	const rows: CliRow[] = usable.map(cli => ({ label: plainText(cli.display_name), iconPath: cliIcon(deps.media, deps.icons(cli.cli)), does: 'start', cli }));
 	if (local && !usable.length) {

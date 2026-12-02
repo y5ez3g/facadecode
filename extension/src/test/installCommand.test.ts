@@ -94,7 +94,7 @@ suite("Install 'facade' Command in PATH (TAB-42)", () => {
 				// Dismissed: nothing changes
 				await first.command.installFacadeCommand();
 				assert.deepStrictEqual(first.modals, [{
-					message: 'Install the facade command in PATH?',
+					message: "Install the 'facade' command in PATH?",
 					detail: "Add /opt/facade home/framework/bin to PATH in ~/.profile, ~/.bashrc. Open a new terminal to use 'facade'.",
 					buttons: ['Install']
 				}]);
@@ -161,7 +161,7 @@ suite("Install 'facade' Command in PATH (TAB-42)", () => {
 			const { command, contexts, notices } = installCommand(world, WINDOWS_FOLDER);
 			await waitFor(() => contexts.length > 0);
 			await command.installFacadeCommand();
-			assert.deepStrictEqual(notices, ['Could not install the facade command in PATH: Access to the registry key is denied.']);
+			assert.deepStrictEqual(notices, ["Could not install the 'facade' command in PATH: Access to the registry key is denied."]);
 			assert.strictEqual(command.facadeCommandMissing(), true);
 		});
 	});
