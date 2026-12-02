@@ -963,7 +963,8 @@ mod platform {
     pub fn cpu_seconds(pid: i32) -> f64 {
         macos::resources(pid)
             .as_ref()
-            .map_or(f64::NAN, macos::cpu_seconds)
+            .and_then(macos::cpu_seconds)
+            .unwrap_or(f64::NAN)
     }
 
     fn task_info(pid: i32) -> Option<libc::proc_taskinfo> {
