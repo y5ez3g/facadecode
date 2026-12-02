@@ -2199,7 +2199,12 @@ impl Typist {
             }
             let step = match batch.phase {
                 DeliveryPhase::AwaitingPaste => {
-                    self.await_paste(batch, rule, now, may_write && paused.is_none(), seen)
+                    let writes = if paused.is_some() {
+                        BoxWrites::ObserveOnly
+                    } else {
+                        writes
+                    };
+                    self.await_paste(batch, rule, now, offset, writes, seen)
                 }
                 DeliveryPhase::Draft => {
                     self.check_draft(batch, rule, now, offset, modes, may_write, paused, seen)
@@ -2323,13 +2328,25 @@ impl Typist {
         batch: Batch,
         rule: &PasteRule,
         now: Instant,
-        may_write: bool,
+        offset: u64,
+        writes: BoxWrites,
         seen: InputObservation<'_>,
     ) -> Step {
+        let may_write = writes == BoxWrites::Allowed;
         let deadline = batch.deadline().expect("reserved paste");
         if now >= deadline {
             let reason = self.unpasted_reason(&seen, may_write);
             return self.expire_reserved_paste(batch, now, reason);
+        }
+        // MSG-29, MSG-31. The output checked before a paste can change an empty editor to an
+        // unsure one. Probe it under the existing reservation, before any paste bytes go in.
+        if !self.paste_held
+            && matches!(writes, BoxWrites::Allowed | BoxWrites::ProbeOnly)
+            && seen.can_probe
+            && self.unprobed(&seen.current)
+        {
+            self.batch = Some(batch);
+            return self.begin_probe(&seen.current, now, offset);
         }
         if may_write
             && !self.paste_held
