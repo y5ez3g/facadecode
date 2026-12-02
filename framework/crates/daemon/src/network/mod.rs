@@ -13,7 +13,7 @@ mod topology;
 mod wake;
 mod wire;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -153,6 +153,7 @@ pub(crate) enum Event {
     },
     RoutesChanged {
         machines: Vec<MachineInfo>,
+        remembered_routes: BTreeMap<String, Vec<String>>,
     },
 }
 

@@ -25,6 +25,7 @@ use crate::network::{Event, FrontConnection, MachineGreeting, is_uuid_v4};
 use crate::network_operations::{machine_query_failure, machine_query_result, machine_selector};
 use crate::records::root_of;
 use crate::server::Client;
+use crate::store::MachineObservation;
 use crate::{Daemon, SavedConnection, SavedSsh, blocking_in_place};
 
 pub(crate) enum MachineStream {
@@ -46,20 +47,25 @@ pub(crate) async fn follow_network(
 ) {
     while let Some(event) = events.recv().await {
         match event {
-            Event::RoutesChanged { machines } => {
-                for row in machines
+            Event::RoutesChanged {
+                machines,
+                remembered_routes,
+            } => {
+                let observations = machines
                     .iter()
                     .filter(|row| row.machine_id != daemon.machine_id && row.route.is_some())
+                    .map(|row| MachineObservation {
+                        machine_id: &row.machine_id,
+                        name: &row.name,
+                        remembered_route: remembered_routes.get(&row.machine_id).map(Vec::as_slice),
+                    });
+                if let Err(error) =
+                    blocking_in_place(|| daemon.store.remember_topology(observations))
                 {
-                    if let Err(error) = blocking_in_place(|| {
-                        daemon.store.remember_machine(&row.machine_id, &row.name)?;
-                        if let Some(route) = daemon.network.remembered_route(&row.machine_id) {
-                            daemon.store.remember_route(&row.machine_id, &route)?;
-                        }
-                        Ok::<_, anyhow::Error>(())
-                    }) {
-                        crate::log("warn", &format!("could not save a machine name: {error:#}"));
-                    }
+                    crate::log(
+                        "warn",
+                        &format!("could not save the machine topology: {error:#}"),
+                    );
                 }
                 daemon.follow_remote_agents(&machines);
                 daemon.publish_machine_table();

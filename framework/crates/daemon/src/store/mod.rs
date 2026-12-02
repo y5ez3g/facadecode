@@ -40,6 +40,7 @@ mod messages;
 mod windows;
 
 pub(crate) use guests::{GuestRecord, GuestTable};
+pub(crate) use machines::MachineObservation;
 pub(crate) use messages::{
     CleanupProgress, CommandRequest, DraftDigest, DraftProof, Gone, InboxPage, Kept, KeptMessage,
     KeptPaste, MessageTable, PasteHeader, RequestId, SendRoute, SendRouteBinding, Settlement,
