@@ -1838,6 +1838,18 @@ impl Actor {
             }
             InputEvent::TimedOutUpdateClosed(screen, writes) => {
                 if !ended
+                    && after_probe
+                    && typist.watches_late_probe_restore()
+                    && state.native_wait().is_none()
+                {
+                    let reading = read_box(rule, ended, None, screen, untouched, false);
+                    if reading.frame_writes(screen, writes) == CursorRowWrites::Current {
+                        // MSG-32. The CLI closed a frame the viewer already showed at timeout.
+                        // It can supply an ordinary reading, without the synchronized shortcut.
+                        typist.observe_probe_frame(reading, true, true, false);
+                    }
+                }
+                if !ended
                     && observes_delivery
                     && before_edit
                     && !gate.blocks_delivery()
@@ -2149,7 +2161,11 @@ impl Actor {
             && self
                 .terminal
                 .delivery_frame_precedes_edit(self.terminal.output_position());
-        let fed = self.screen_mut().end_synchronized_update(for_submission);
+        let for_probe =
+            self.typist.watches_late_probe_restore() && self.terminal.output_follows_probe();
+        let fed = self
+            .screen_mut()
+            .end_synchronized_update(for_submission || for_probe);
         let screen = self.screen().screen();
         let frame_complete = !screen.has_unfinished_unit();
         let (reading, menu_redrawn) =
@@ -9023,6 +9039,253 @@ mod tests {
                 expect_cli_input(&mut cli, paste);
             }
         }
+    }
+
+    fn omp_recorded_probe_frames() -> [&'static [u8]; 3] {
+        let mut frames = include_bytes!("typist/omp-load.log").split(|&byte| byte == b'\n');
+        [
+            frames.next().unwrap(),
+            frames.next().unwrap(),
+            frames.next().unwrap(),
+        ]
+    }
+
+    async fn omp_with_queued_backspace(
+        home: &Path,
+        messages: &Messages,
+    ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
+        let (mut actor, mut cli) = test_actor_sized(home, messages, "omp", 120, 30).await;
+        let initial = omp_rows("", 4);
+        read_output(&mut actor, &mut cli, initial.as_bytes()).await;
+        let [prediction, space, _] = omp_recorded_probe_frames();
+        read_output(&mut actor, &mut cli, prediction).await;
+        let settled = queue_a_message(
+            &mut actor,
+            messages,
+            Instant::now() + Duration::from_secs(5),
+        );
+        actor.type_next();
+        assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, b' ');
+        read_output(&mut actor, &mut cli, space).await;
+        assert_eq!(actor.terminal.queued(), 1, "Space offered Backspace");
+        (actor, cli, settled)
+    }
+
+    /// MSG-29, MSG-31. The CLI initially draws only Space; the queued output at the Backspace
+    /// handoff then reveals the original text shifted to the right. Only Space belongs to us.
+    #[tokio::test]
+    async fn omp_erase_recheck_keeps_the_draft_revealed_behind_space() {
+        let home = crate::test_folder::TestFolder::new("actor-omp-recheck-draft");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, _settled) = omp_with_queued_backspace(&home, &messages).await;
+        let revealed = omp_rows(
+            " \x1b[38;2;107;114;128mperf-fan-100-60: reply with the single word ok\x1b[39m",
+            5,
+        );
+        cli.write_output(revealed.as_bytes()).unwrap();
+        actor.terminal.wait_for_queued_output(revealed.len()).await;
+        assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, 0x7f);
+
+        let [_, _, restored] = omp_recorded_probe_frames();
+        read_output(&mut actor, &mut cli, restored).await;
+        let restored = actor.read_screen_input();
+        assert!(restored.unsure);
+        assert_eq!(
+            pending_delivery_bytes(&actor),
+            0,
+            "the original text is a draft"
+        );
+        assert_eq!(actor.typist.recall(restored).info.state, InputState::Draft);
+        assert_eq!(actor.terminal.queued(), 0);
+    }
+
+    /// MSG-29, MSG-31. Changed text behind the cursor or a missing space cannot authorize erase.
+    #[tokio::test]
+    async fn omp_erase_recheck_rejects_different_text_and_missing_space() {
+        let changed = omp_rows(" \x1b[38;2;107;114;128mModel options\x1b[39m", 5);
+        let [_, _, restored] = omp_recorded_probe_frames();
+        for changed in [changed.as_bytes(), restored] {
+            let home = crate::test_folder::TestFolder::new("actor-omp-recheck-no-space");
+            let (messages, _) = messages();
+            let (mut actor, mut cli, _settled) = omp_with_queued_backspace(&home, &messages).await;
+            cli.write_output(changed).unwrap();
+            actor.terminal.wait_for_queued_output(changed.len()).await;
+            assert!(
+                read_queued_probe_input(&mut actor, &mut cli)
+                    .await
+                    .is_empty()
+            );
+
+            read_output(&mut actor, &mut cli, restored).await;
+            advance_late_probe(&mut actor, Duration::from_millis(2_100)).await;
+            assert_ne!(
+                actor.typist.recall(actor.read_screen_input()).info.state,
+                InputState::Usable
+            );
+            assert_eq!(pending_delivery_bytes(&actor), 0);
+            assert_eq!(actor.terminal.queued(), 0);
+        }
+    }
+
+    async fn omp_waiting_for_late_backspace(
+        home: &Path,
+        messages: &Messages,
+    ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
+        let (mut actor, mut cli, settled) = omp_with_queued_backspace(home, messages).await;
+        assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, 0x7f);
+        advance_late_probe(&mut actor, Duration::from_millis(2_100)).await;
+        assert!(!actor.typist.probing());
+        assert!(actor.typist.watches_late_probe_restore());
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+        (actor, cli, settled)
+    }
+
+    async fn advance_late_probe(actor: &mut Actor, elapsed: Duration) {
+        tokio::time::pause();
+        tokio::time::advance(elapsed).await;
+        actor.type_next();
+        tokio::time::resume();
+    }
+
+    fn omp_ordinary_frame(frame: &str) -> &[u8] {
+        frame
+            .strip_prefix("\x1b[?2026h")
+            .unwrap()
+            .strip_suffix("\x1b[?2026l")
+            .unwrap()
+            .as_bytes()
+    }
+
+    /// MSG-29, MSG-32. The same composer reads usable while it still holds Space. Only a
+    /// complete redraw at the restored caret and a second matching read release the next paste.
+    #[tokio::test]
+    async fn omp_late_backspace_accepts_an_ordinary_empty_redraw() {
+        let home = crate::test_folder::TestFolder::new("actor-omp-late-ordinary");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, _settled) = omp_waiting_for_late_backspace(&home, &messages).await;
+        read_output(&mut actor, &mut cli, omp_ordinary_frame(&omp_rows(" ", 5))).await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        advance_late_probe(&mut actor, Duration::from_millis(100)).await;
+        assert!(actor.typist.watches_late_probe_restore());
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+
+        read_output(&mut actor, &mut cli, omp_ordinary_frame(&omp_rows("", 4))).await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        assert!(actor.typist.watches_late_probe_restore());
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+        advance_late_probe(&mut actor, Duration::from_millis(100)).await;
+        assert!(!actor.typist.watches_late_probe_restore());
+        let paste = b"\x1b[200~a message \x1b[201~";
+        write_input(&mut actor).await;
+        expect_cli_input(&mut cli, paste);
+    }
+
+    /// MSG-32. Expiring one message does not consume the late echo from the terminal. The
+    /// composer can still recover when its redraw finishes after the screen's timeout.
+    #[tokio::test]
+    async fn omp_late_backspace_accepts_an_ordinary_redraw_after_withdrawal() {
+        let home = crate::test_folder::TestFolder::new("actor-omp-late-withdrawal");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, settled) = omp_waiting_for_late_backspace(&home, &messages).await;
+        advance_late_probe(&mut actor, Duration::from_secs(5)).await;
+        assert!(matches!(
+            settled.borrow().as_ref(),
+            Some(Settled::Withdrawn(message))
+                if message.delivery.reason == Some(DeliveryFailure::InputUnknown)
+        ));
+        let _next = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(5),
+        );
+        actor.type_next();
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+
+        let complete = omp_rows("", 4);
+        let close = "\x1b[?2026l";
+        read_output(
+            &mut actor,
+            &mut cli,
+            complete.strip_suffix(close).unwrap().as_bytes(),
+        )
+        .await;
+        assert!(actor.screen().screen().is_drawing());
+        actor.end_sync();
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        advance_late_probe(&mut actor, Duration::from_millis(100)).await;
+        assert_eq!(
+            pending_delivery_bytes(&actor),
+            0,
+            "no proof at screen timeout"
+        );
+        read_output(&mut actor, &mut cli, close.as_bytes()).await;
+        assert!(actor.typist.watches_late_probe_restore());
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+        advance_late_probe(&mut actor, Duration::from_millis(100)).await;
+        assert!(!actor.typist.watches_late_probe_restore());
+        let paste = b"\x1b[200~a message \x1b[201~";
+        write_input(&mut actor).await;
+        expect_cli_input(&mut cli, paste);
+    }
+
+    /// MSG-29, MSG-30. A menu interrupts a candidate for the second reading.
+    #[tokio::test]
+    async fn omp_late_backspace_does_not_unlock_a_menu() {
+        let home = crate::test_folder::TestFolder::new("actor-omp-late-menu");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, _settled) = omp_waiting_for_late_backspace(&home, &messages).await;
+        read_output(&mut actor, &mut cli, omp_ordinary_frame(&omp_rows("", 4))).await;
+        let menu = concat!(
+            "\x1b[?25l\x1b[2J\x1b[1;1H╭─ Models ─────────┬───────────────────────────────────────────────────────╮",
+            "\x1b[29;1H│ ⏎/→ models · ↑/↓ providers · type to search · ⌥←/⌥→ kind · ⎋ close  │"
+        );
+        read_output(&mut actor, &mut cli, menu.as_bytes()).await;
+        assert_eq!(
+            actor.read_screen_input().info.state,
+            InputState::Interaction
+        );
+        advance_late_probe(&mut actor, Duration::from_millis(100)).await;
+        assert!(actor.typist.watches_late_probe_restore());
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+        assert_eq!(actor.terminal.queued(), 0);
+    }
+
+    /// MSG-29. Even keeping the original caret cannot turn a visible draft into a restoration.
+    #[tokio::test]
+    async fn omp_late_backspace_does_not_unlock_a_draft() {
+        let home = crate::test_folder::TestFolder::new("actor-omp-late-draft");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, _settled) = omp_waiting_for_late_backspace(&home, &messages).await;
+        read_output(
+            &mut actor,
+            &mut cli,
+            omp_ordinary_frame(&omp_rows("a draft", 4)),
+        )
+        .await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
+        advance_late_probe(&mut actor, Duration::from_millis(100)).await;
+        assert!(actor.typist.watches_late_probe_restore());
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+        assert_eq!(actor.terminal.queued(), 0);
+    }
+
+    /// MSG-29. An attached person's edit takes priority over the late restoration's next read.
+    #[tokio::test]
+    async fn omp_late_backspace_does_not_unlock_an_attached_person_s_edit() {
+        let home = crate::test_folder::TestFolder::new("actor-omp-late-attach");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, _settled) = omp_waiting_for_late_backspace(&home, &messages).await;
+        read_output(&mut actor, &mut cli, omp_ordinary_frame(&omp_rows("", 4))).await;
+        actor
+            .take_input(Input::Raw(b"x".to_vec()), actor.run)
+            .unwrap();
+        assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b"x");
+        read_output(&mut actor, &mut cli, omp_rows("x", 5).as_bytes()).await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
+        advance_late_probe(&mut actor, Duration::from_millis(100)).await;
+        assert!(!actor.typist.watches_late_probe_restore());
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+        assert_eq!(actor.terminal.queued(), 0);
     }
 
     /// MSG-29, MSG-31. In the Oh My Pi soak the message was waiting when the editor first drew

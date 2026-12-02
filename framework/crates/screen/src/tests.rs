@@ -390,7 +390,7 @@ fn timed_out_submission_rows_belong_only_to_the_same_native_close() {
             b"\x1b[?2026h\x1b[?25l\x1b[2;1H\x1b[2K\x1b[4;1H",
             Some(&mut observe),
         );
-        screen.end_synchronized_update_for_submission();
+        screen.end_synchronized_update_retaining_input();
         screen.feed_observing(b"\x1b[2;1H\x1b[?25h", Some(&mut observe));
         assert_eq!(closed.get(), 0, "the native update has not closed");
         match boundary {

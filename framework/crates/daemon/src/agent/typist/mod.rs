@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use self::probe::{Next, PROBE_READ, Probe};
+use self::probe::{LateRestoration, Next, PROBE_READ, Probe};
 use super::{ESCAPE_DELAY, SLOWEST_DRAW, Submission};
 use crate::Sender;
 use crate::messages::{DeliveryHandle, Outcome, RESPONSE_GRACE};
@@ -1134,6 +1134,33 @@ impl Typist {
         }
     }
 
+    fn observe_late_probe<'a>(
+        &mut self,
+        now: Instant,
+        observe: &dyn Fn() -> InputObservation<'a>,
+    ) -> Option<Instant> {
+        let mut probe = self.late_probe.take()?;
+        let seen = observe();
+        let mut read_again = None;
+        if seen.can_probe {
+            if probe.erasing() {
+                match probe.late_restoration(now, &seen.current) {
+                    Some(LateRestoration::Confirmed(verdict)) => {
+                        self.probed.insert(probe.row().to_vec(), verdict);
+                        return None;
+                    }
+                    Some(LateRestoration::ReadAgain(at)) => read_again = Some(at),
+                    None => {}
+                }
+            } else if probe.echoed_late(now, &seen.current) {
+                self.probing = Some(probe);
+                return None;
+            }
+        }
+        self.late_probe = Some(probe);
+        read_again
+    }
+
     /// Advances receipt accounting, then a probe, one call or delivery; persistence may block, no
     /// typist lock. `observe` reads the input box, where a step needs it.
     pub(crate) fn step<'a>(
@@ -1208,31 +1235,15 @@ impl Typist {
             .receipt
             .as_ref()
             .and_then(|receipt| receipt.paused(now));
+        let mut late_read = None;
         match writes {
             BoxWrites::AwaitingEscape if self.probing.is_some() => {
                 return self.advance_delivery(now, queued, modes, writes, observe, pause);
             }
             BoxWrites::AwaitingEscape => {}
             BoxWrites::Allowed | BoxWrites::ProbeOnly | BoxWrites::ObserveOnly => {
-                if writes != BoxWrites::ObserveOnly
-                    && pause.is_none()
-                    && self.probing.is_none()
-                    && let Some(mut probe) = self.late_probe.take()
-                {
-                    let seen = observe();
-                    if seen.can_probe
-                        && probe.erasing()
-                        && let Some(verdict) = probe.late_restoration(&seen.current)
-                    {
-                        self.probed.insert(probe.row().to_vec(), verdict);
-                    } else if seen.can_probe
-                        && !probe.erasing()
-                        && probe.echoed_late(now, &seen.current)
-                    {
-                        self.probing = Some(probe);
-                    } else {
-                        self.late_probe = Some(probe);
-                    }
+                if writes != BoxWrites::ObserveOnly && pause.is_none() && self.probing.is_none() {
+                    late_read = self.observe_late_probe(now, observe);
                 }
                 if let Some(probe) = self.probing.take()
                     && let Some(mut step) = self.continue_probe(probe, now, queued, &read_screen)
@@ -1267,7 +1278,7 @@ impl Typist {
         if self.current.is_none() && !self.pasting() {
             self.current = self.calls.pop_front();
         }
-        if self.current.is_some() {
+        let mut step = if self.current.is_some() {
             match pause {
                 Some(at) => Step::wait(Some(at)),
                 None if !self.forget_paste_draft() => Step::wait(Some(now + READ_INTERVAL)),
@@ -1275,7 +1286,11 @@ impl Typist {
             }
         } else {
             self.advance_delivery(now, queued, modes, writes, observe, pause)
+        };
+        if let Some(at) = late_read {
+            step.wake = Some(step.wake.map_or(at, |wake| at.min(wake)));
         }
+        step
     }
 
     /// Stops every call and delivery with its actual write progress; delivery persistence may block.
@@ -1798,6 +1813,9 @@ impl Typist {
     pub(super) fn saw_interaction(&mut self) {
         if let Some(probe) = &mut self.probing {
             probe.interrupt_redraws();
+        }
+        if let Some(probe) = self.late_probe.as_mut().filter(|p| p.erasing()) {
+            probe.interrupt_late_restoration();
         }
         if let Some(batch) = &mut self.batch {
             batch.interrupted |= matches!(batch.phase, DeliveryPhase::Submitting);

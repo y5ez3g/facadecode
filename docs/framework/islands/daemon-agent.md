@@ -396,8 +396,11 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     A synchronized Backspace redraw must restore the original row or show the empty composer at
     its original caret. Other output needs two matching complete readings at least 100 ms apart.
     The probe releases the person's queued input when restoration is proved or the key's echo
-    budget expires. A late synchronized Backspace can still settle the verdict if another key
-    has not gone in (MSG-32). Automatic delivery waits while that restoration is pending.
+    budget expires. A complete late Backspace redraw can still settle the verdict if another key
+    has not gone in (MSG-32). It must restore the input at its original visible caret. The CLI's
+    synchronized close or two matching ordinary readings settle it. When a synchronized update
+    has timed out in the viewer, its later close can supply the first ordinary reading.
+    Automatic delivery waits while restoration is pending, even if an earlier message expires.
     Backspace requires evidence of the space while the probe is active. A Space that shows only
     after its budget, as a CLI busy
     with startup hooks draws it, resumes the probe when a complete frame shows it at the original
@@ -411,9 +414,10 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     Space that shows the verified input position and the space, with no question, menu or
     intervening external edit. The probe checks that Backspace restored the input before offering
     delivery.
-    An unread draw or menu supplies no authority to erase. New output sends an unissued erase
-    back to the actor for a fresh reading of the available prefix. The row's verdict stays with
-    this run.
+    New output sends an unissued erase back to the actor for a fresh reading of the available
+    prefix. A changed echo discards the prior hint verdict. The new echo can show the original
+    text shifted by Space and prove a draft while still letting Backspace remove that Space.
+    The probe keeps the resulting verdict for this run.
 - **Never does:** write the terminal (it hands its bytes to the actor); read the screen except through the reading the actor gives it; take the person's keys; touch the database.
 - **Interface.** The daemon builds `Typing::text(text, enter, sender)`, `Typing::keys(names)` and
   `MessageTyping::{new, start_prompt}(text, number, deadline, submission)`. The actor uses
