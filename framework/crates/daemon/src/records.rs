@@ -358,26 +358,22 @@ pub(crate) fn lookup_matches<'a>(
 }
 
 /// The shared Shell, MCP and Go to Agent row for a record with its canonical address filled in.
-pub(crate) fn list_row(info: &wire::AgentInfo) -> wire::AgentListEntry {
-    list_row_with_session(info, None)
-}
-
 /// Projects the record with the session name supplied by its holder.
 pub(crate) fn list_row_with_session(
-    info: &wire::AgentInfo,
+    info: wire::AgentInfo,
     session_name: Option<String>,
 ) -> wire::AgentListEntry {
     wire::AgentListEntry {
-        reference: info.reference.clone(),
-        address: info.address.clone(),
-        name: info.name.clone(),
+        reference: info.reference,
+        address: info.address,
+        name: info.name,
         kind: info.kind,
         state: info.state,
-        cli: info.cli.clone(),
-        title: info.title.clone(),
+        cli: info.cli,
+        title: info.title,
         session_name,
-        folder: info.cwd.clone(),
-        started_at: info.started_at.clone(),
+        folder: info.cwd,
+        started_at: info.started_at,
     }
 }
 
@@ -574,7 +570,7 @@ const DEFAULT_NAMES: [&str; 140] = [
 ];
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use facade_base::model::agent::{ManagedAgentState, ToolsState};
 
     use super::*;
@@ -583,7 +579,13 @@ mod tests {
     const OTHER_MACHINE: &str = "adc7bed6-e018-47ba-aa88-2040512d915b";
 
     /// Agent `id`, named `name`, started by `creator` in the tree of `root`, its run's YOLO `yolo`.
-    fn agent(id: &str, name: &str, creator: Option<&str>, root: &str, yolo: bool) -> ManagedAgent {
+    pub(crate) fn agent(
+        id: &str,
+        name: &str,
+        creator: Option<&str>,
+        root: &str,
+        yolo: bool,
+    ) -> ManagedAgent {
         ManagedAgent {
             address: None,
             label: None,

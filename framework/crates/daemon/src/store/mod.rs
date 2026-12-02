@@ -16,9 +16,11 @@
 //! cannot be read at all is logged and skipped, and its ID still keeps the run, screen files and
 //! session files that go with it from cleanup. A database that cannot be read stops the start.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 #[cfg(test)]
 use facade_base::model::machine::WindowDescription;
@@ -182,6 +184,49 @@ pub(crate) struct LaunchDetails {
     pub(crate) session_name: Option<String>,
 }
 
+/// The SQL projection keeps the launch options encoded until the connection is unlocked.
+struct StoredLaunchDetails {
+    started_at: Option<String>,
+    source: Option<CreationSource>,
+    options: Option<String>,
+    session_name: Option<String>,
+}
+
+impl StoredLaunchDetails {
+    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+        let source: Option<String> = row.get(1)?;
+        let creator: Option<String> = row.get(3)?;
+        let start_window: Option<String> = row.get(4)?;
+        let start_machine: Option<String> = row.get(5)?;
+        let source = match source.as_deref() {
+            Some("agent") => Some(CreationSource::Agent),
+            Some("command_line") => Some(CreationSource::CommandLine),
+            Some("vs_code") => Some(CreationSource::VsCode),
+            None if creator.is_some() => Some(CreationSource::Agent),
+            None if start_window.is_some() => Some(CreationSource::VsCode),
+            None if start_machine.is_some() => Some(CreationSource::CommandLine),
+            _ => None,
+        };
+        Ok(Self {
+            started_at: row.get(0)?,
+            source,
+            options: row.get(2)?,
+            session_name: row.get::<_, Option<String>>(6).ok().flatten(),
+        })
+    }
+
+    fn decode(self) -> LaunchDetails {
+        LaunchDetails {
+            started_at: self.started_at,
+            source: self.source,
+            options: self
+                .options
+                .and_then(|data| serde_json::from_str(&data).ok()),
+            session_name: self.session_name,
+        }
+    }
+}
+
 /// The run identity retained for a reconnecting relay. It is never part of an agent view.
 pub(crate) struct RelayRunRecord {
     pub(crate) process: ProcessIdentity,
@@ -209,6 +254,8 @@ pub(crate) struct OpenedStore {
 /// `facade.db`, with its one connection.
 pub(crate) struct Store {
     connection: Mutex<Connection>,
+    #[cfg(test)]
+    connection_locks: AtomicUsize,
 }
 
 impl Store {
@@ -315,6 +362,8 @@ impl Store {
         Ok(OpenedStore {
             store: Arc::new(Store {
                 connection: Mutex::new(connection),
+                #[cfg(test)]
+                connection_locks: AtomicUsize::new(0),
             }),
             machine_id,
             machine_name,
@@ -323,13 +372,20 @@ impl Store {
         })
     }
 
+    fn lock_connection(&self) -> MutexGuard<'_, Connection> {
+        let connection = self.connection.lock().unwrap();
+        #[cfg(test)]
+        self.connection_locks.fetch_add(1, Ordering::Relaxed);
+        connection
+    }
+
     /// Runs `work` in one transaction and commits it. Blocks.
     fn transaction<T>(
         &self,
         what: impl FnOnce() -> String,
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> anyhow::Result<T> {
-        let mut connection = self.connection.lock().unwrap();
+        let mut connection = self.lock_connection();
         let done = connection.transaction().and_then(|transaction| {
             let value = work(&transaction)?;
             let committing = facade_base::perf_now!();
@@ -349,7 +405,7 @@ impl Store {
         what: impl FnOnce() -> String,
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> anyhow::Result<T> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         // A measurement build counts a statement that changed rows as a commit, timed with it.
         #[cfg(feature = "perf")]
         let (changes, began) = (connection.total_changes(), facade_base::perf::now_ns());
@@ -634,33 +690,49 @@ impl Store {
 
         let details = self.with(
             || format!("read the launch details of {agent_id}"),
-            |connection| connection.query_row(
-                "SELECT started_at, creation_source, launch_options, creator, start_window_id, start_machine_id, session_name FROM agents WHERE agent_id = ?1",
-                [agent_id],
-                |row| {
-                    let source: Option<String> = row.get(1)?;
-                    let creator: Option<String> = row.get(3)?;
-                    let start_window: Option<String> = row.get(4)?;
-                    let start_machine: Option<String> = row.get(5)?;
-                    let source = match source.as_deref() {
-                        Some("agent") => Some(CreationSource::Agent),
-                        Some("command_line") => Some(CreationSource::CommandLine),
-                        Some("vs_code") => Some(CreationSource::VsCode),
-                        None if creator.is_some() => Some(CreationSource::Agent),
-                        None if start_window.is_some() => Some(CreationSource::VsCode),
-                        None if start_machine.is_some() => Some(CreationSource::CommandLine),
-                        _ => None,
-                    };
-                    Ok(LaunchDetails {
-                        started_at: row.get(0)?,
-                        source,
-                        options: row.get::<_, Option<String>>(2)?.and_then(|data| serde_json::from_str(&data).ok()),
-                        session_name: row.get::<_, Option<String>>(6).ok().flatten(),
-                    })
-                },
-            ).optional(),
+            |connection| {
+                connection
+                    .query_row(
+                        "SELECT started_at, creation_source, launch_options, creator, start_window_id,
+                                start_machine_id, session_name FROM agents WHERE agent_id = ?1",
+                        [agent_id],
+                        StoredLaunchDetails::read,
+                    )
+                    .optional()
+            },
         )?;
-        Ok(details.unwrap_or_default())
+        Ok(details.map(StoredLaunchDetails::decode).unwrap_or_default())
+    }
+
+    /// Reads the selected agents' committed launch details in one SQLite snapshot. Blocks.
+    /// A single JSON parameter keeps the query independent of SQLite's parameter limit.
+    pub(crate) fn launch_details_for(
+        &self,
+        agent_ids: &[&str],
+    ) -> anyhow::Result<HashMap<String, LaunchDetails>> {
+        if agent_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let ids = serde_json::to_string(agent_ids)?;
+        let rows = self.with(
+            || "read the selected agents' launch details".to_owned(),
+            |connection| {
+                let mut query = connection.prepare_cached(
+                    "SELECT started_at, creation_source, launch_options, creator, start_window_id,
+                            start_machine_id, session_name, agent_id FROM agents
+                     WHERE agent_id IN (SELECT value FROM json_each(?1))",
+                )?;
+                query
+                    .query_map([ids], |row| {
+                        Ok((row.get(7)?, StoredLaunchDetails::read(row)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            },
+        )?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, details)| (id, details.decode()))
+            .collect())
     }
 
     pub(crate) fn launch_command(&self, agent_id: &str) -> anyhow::Result<Option<String>> {
@@ -842,7 +914,36 @@ impl Store {
         migrate(&mut connection, settings::Settings::default).unwrap();
         Arc::new(Store {
             connection: Mutex::new(connection),
+            connection_locks: AtomicUsize::new(0),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count_selects(&self) -> Arc<AtomicUsize> {
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+
+        let selects = Arc::new(AtomicUsize::new(0));
+        let counted = selects.clone();
+        self.connection
+            .lock()
+            .unwrap()
+            .trace_v2(
+                TraceEventCodes::SQLITE_TRACE_STMT,
+                Some(move |event: TraceEvent<'_>| {
+                    if let TraceEvent::Stmt(_, sql) = event
+                        && sql.trim_start().starts_with("SELECT ")
+                    {
+                        counted.fetch_add(1, Ordering::Relaxed);
+                    }
+                }),
+            )
+            .unwrap();
+        selects
+    }
+
+    #[cfg(test)]
+    pub(crate) fn connection_locks(&self) -> usize {
+        self.connection_locks.load(Ordering::Relaxed)
     }
 }
 

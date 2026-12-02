@@ -4997,6 +4997,10 @@ fn authenticated_peer_lists_exact_holder_records_and_local_access_is_refused() {
     );
     assert_eq!(records[0]["agent"]["pid"], peer_run.pid, "{response}");
 
+    // DAPI-11: the name resolves at the holder even with an agent of the same name and number here.
+    let named = person.call_ok("agent.inspect", json!({ "target": "worker@peer" }));
+    assert_eq!(named["agent"]["reference"], expected, "{named}");
+
     let denied = connect(&peer).call("internal.agent_records", json!({ "active": true }));
     assert_eq!(error_reason(&denied), "refused", "{denied}");
     assert!(denied.get("result").is_none(), "{denied}");

@@ -324,8 +324,14 @@ Records owns agent numbers, default names and target lookup within the caller's 
   reachable machines as a probing `list`. The lookup probes saved routes without waking them and
   includes ended records. When it finds nothing, the not-found error lists the sleeping and
   unreachable machines it did not search in its `machines` detail and message. A numbered address with a machine goes directly to that machine.
-- `list_row` projects the shared `AgentListEntry`. Its public row contains the canonical address,
-  name, kind, state, CLI, title, folder and latest start time. Shell, MCP and the editor use that row.
+- The daemon reads the selected local agents' launch details together for a roster, a lookup,
+  an initial agent watch or a resume list. One statement and one acquisition of the Store
+  connection lock cover the projection, and an empty selection skips that read. Every row in
+  the projection uses its own committed details from that statement, including the session name.
+  All rows of a holder use the same machine selector. (DAPI-11, DAPI-13, DAPI-17, DAPI-22)
+- `list_row_with_session` projects the shared `AgentListEntry`. Its public row contains the canonical
+  address, name, kind, state, CLI, title, session name, folder and latest start time. Shell, MCP
+  and the editor use that row.
 
 ### windows and locations
 

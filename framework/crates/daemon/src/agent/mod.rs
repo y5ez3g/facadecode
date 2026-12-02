@@ -484,6 +484,15 @@ impl AgentHandle {
         }
     }
 
+    /// Records used by tests that project agent state without starting actors or CLIs.
+    #[cfg(test)]
+    pub(crate) fn for_record(info: ManagedAgent, rule: String) -> Self {
+        Self {
+            rule: Some(rule),
+            ..Self::guest(info)
+        }
+    }
+
     pub(crate) fn id(&self) -> &str {
         &self.id
     }
