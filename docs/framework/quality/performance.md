@@ -229,9 +229,10 @@ waiting for the Store connection mutex took at most 0.7 µs at p95 across the fo
 - Grok Build 1.0.97 on Windows reads typed keys about 50 ms apart on a fully loaded machine, so a message longer
   than about 500 characters cannot be typed within the 29.5-second delivery limit there; the delivery fails clearly
   and Facade clears its own unsent text.
-- Under heavy load Facade sometimes cannot read a recipient's input line (one Oh My Pi agent of 100 on a busy
-  6 vCPU machine). It then types nothing and withdraws the message at its deadline, so the sender is told it was
-  not delivered and nothing is duplicated; the sender is not told why.
+- The PR4 Linux ramp and soak each withdrew one Oh My Pi message whose input remained ambiguous.
+  A waiting Shell send and an MCP failure notice explain when Facade cannot recognize the input
+  (MSG-19, MSG-23). The stress driver now includes the receipt's reason, text written and Enter
+  written when it records a withdrawal.
 - Agent start on Windows stays about 270 ms over the CLI's own start: most of it passes before the CLI starts
   Facade's relay, in Windows process creation.
 - **Linux file-watch limit.** Each Linux user may open 128 inotify instances by default
