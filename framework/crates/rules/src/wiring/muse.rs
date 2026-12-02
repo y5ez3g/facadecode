@@ -6,7 +6,10 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use facade_base::instructions::qualify_managed_tools;
+use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::programs::{on_path, program_of};
+#[cfg(windows)]
+use facade_base::start::StartCommand;
 use facade_base::system::env_var;
 use serde_json::{Map, Value, json};
 
@@ -16,9 +19,9 @@ use super::hook::{MUSE_MANAGED_SERVER, MUSE_SERVER_VARIABLE};
 use super::servers::{Entry, SERVER};
 use super::settings::{spans, without};
 use super::{INSTRUCTIONS_FILE, Server, Wiring, settings};
-use crate::Rule;
 use crate::args::{ArgsGrammar, key_parts};
 use crate::formats::{HookArg, facade_hook, parse_jsonc};
+use crate::{LaunchOrigin, Rule};
 
 pub(super) fn tools(
     grammar: &ArgsGrammar,
@@ -233,6 +236,56 @@ pub enum MuseEffort {
     MissingModel,
     MissingSavedEffort,
     Unavailable,
+}
+
+pub(crate) fn muse_effort_error(why: MuseEffort, origin: LaunchOrigin) -> ErrorBody {
+    let (model, example, effort) = match origin {
+        LaunchOrigin::Agent => ("model", "muse-ember-1.0", "effort"),
+        LaunchOrigin::Person => ("--model", "--model muse-ember-1.0", "--effort"),
+    };
+    match why {
+        MuseEffort::MissingModel => ErrorBody::invalid_argument(format!(
+            "Muse sets effort per model, and Facade could not find which model this run uses. Pass {model} (for example {example}), or leave {effort} out to use Muse's own setting."
+        )),
+        MuseEffort::MissingSavedEffort => ErrorBody::new(
+            Reason::Unsupported,
+            format!(
+                "Muse needs a saved effort in its settings to keep a per-run override. Set one once in Muse (for example, muse --effort low), or leave {effort} out to use Muse's own setting."
+            ),
+        ),
+        _ => ErrorBody::new(
+            Reason::Unsupported,
+            format!(
+                "This launch cannot set Muse's effort for one run. Leave {effort} out to use Muse's own setting."
+            ),
+        ),
+    }
+}
+
+/// START-21, START-30, SEC-23: a Muse batch wrapper cannot carry its per-run JSON. Refuse before
+/// writing launch notes or sending the command to the keeper. The refusal needs no argument text.
+#[cfg(windows)]
+pub(crate) fn check_muse_launch(
+    launch: &StartCommand<String>,
+    env: &BTreeMap<String, String>,
+    effort: MuseEffort,
+    origin: LaunchOrigin,
+) -> Result<(), ErrorBody> {
+    use facade_base::programs::{is_batch_command, quoted_command};
+
+    let cwd = Path::new(&launch.folder);
+    if quoted_command(&launch.program, &launch.args, env, cwd).is_err() {
+        if is_batch_command(&launch.program, env, cwd) {
+            return Err(ErrorBody::new(
+                Reason::Unsupported,
+                "Muse's Windows batch wrapper runs through cmd.exe, which cannot pass Facade's per-run settings. Reinstall Muse with its installer or put muse-bin-<version>.exe on PATH.",
+            ));
+        }
+        if effort == MuseEffort::Applied {
+            return Err(muse_effort_error(MuseEffort::Unavailable, origin));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn scope_effort(

@@ -47,7 +47,8 @@ flowchart LR
 - The keeper owns the CLI processes; the daemon holds a copy of each terminal and asks the keeper to start, stop and
   sync runs.
 - [Rules](rules.md) interprets each CLI; the daemon never names a CLI outside the texts a model reads.
-- Nothing in the daemon writes `facade.json`; [base](base.md) reads it.
+- The daemon reads settings through [Base](base.md), which atomically creates the template if `facade.json`
+  is missing (SET-2).
 - Only the daemon writes and prunes `framework/logs/daemon.log` and writes and migrates `framework/facade.db`.
 - The parts receive their dependencies on construction and report back through returns, events, traits or
   closures, as the [rules between islands](architecture.md#rules-between-islands) require.
