@@ -19,7 +19,7 @@ function fakeEditor() {
 	const handlers = new Map<string, Command>();
 	const executed: string[] = [];
 	const extensionsChanged = new TestEmitter<void>();
-	const notices: { readonly kind: 'warning' | 'information'; readonly text: string; readonly actions: readonly string[]; answer(choice: string | undefined): void }[] = [];
+	const notices: { readonly kind: 'error' | 'information'; readonly text: string; readonly actions: readonly string[]; answer(choice: string | undefined): void }[] = [];
 	const providers = new Map<string, { resolveWebviewView(view: unknown): void }>();
 	const vscode = {
 		env: { language: 'en', sessionId: SESSION },
@@ -44,7 +44,7 @@ function fakeEditor() {
 				providers.set(id, provider);
 				return { dispose: () => providers.delete(id) };
 			},
-			showWarningMessage: (text: string, ...actions: string[]) => new Promise(resolve => notices.push({ kind: 'warning', text, actions, answer: resolve })),
+			showErrorMessage: (text: string, ...actions: string[]) => new Promise(resolve => notices.push({ kind: 'error', text, actions, answer: resolve })),
 			showInformationMessage: (text: string, ...actions: string[]) => new Promise(resolve => notices.push({ kind: 'information', text, actions, answer: resolve }))
 		},
 		Disposable: { from: (...parts: { dispose(): void }[]) => ({ dispose: () => parts.forEach(part => part.dispose()) }) }
@@ -114,7 +114,7 @@ suite('The window component as the workspace extension waits for it (ARCHITECTUR
 		assert.ok(editor.executed.filter(id => id === WINDOW_IDENTITY_COMMAND).length >= 1);
 	});
 
-	test('missing, the panel and one warning say what to do in plain words, each opening the component in the Extensions view; once it answers, a reload is offered once', async () => {
+	test('missing, the panel and one error notification say what to do in plain words, each opening the component in the Extensions view; once it answers, a reload is offered once', async () => {
 		const editor = fakeEditor();
 		editor.handlers.set('extension.open', () => undefined);
 		editor.handlers.set('workbench.action.reloadWindow', () => undefined);
@@ -122,10 +122,10 @@ suite('The window component as the workspace extension waits for it (ARCHITECTUR
 		const shown = editor.component.showComponentMissing({ subscriptions } as never, SESSION);
 		assert.strictEqual(subscriptions.length, 1);
 
-		const [warning] = editor.notices;
-		assert.deepStrictEqual([warning.kind, warning.actions], ['warning', ['Show Window Component']]);
-		assert.match(warning.text, /requires its Window Component.*Active agents continue running\./);
-		warning.answer('Show Window Component');
+		const [notice] = editor.notices;
+		assert.deepStrictEqual([notice.kind, notice.actions], ['error', ['Show Window Component']]);
+		assert.match(notice.text, /requires its Window Component.*Active agents continue running\./);
+		notice.answer('Show Window Component');
 		await tick();
 		assert.deepStrictEqual(editor.executed, ['extension.open']);
 
@@ -151,7 +151,7 @@ suite('The window component as the workspace extension waits for it (ARCHITECTUR
 		await tick();
 		await tick();
 		const offers = editor.notices.filter(notice => notice.kind === 'information');
-		assert.deepStrictEqual(offers.map(notice => [notice.text, notice.actions]), [['The Facade Code Window Component is installed. Reload the window to start Facade Extension.', ['Reload Window']]]);
+		assert.deepStrictEqual(offers.map(notice => [notice.text, notice.actions]), [['The Facade Code Window Component is installed. Reload the window to start Facade Code.', ['Reload Window']]]);
 		offers[0].answer('Reload Window');
 		await tick();
 		assert.strictEqual(editor.executed.at(-1), 'workbench.action.reloadWindow');
@@ -193,7 +193,7 @@ suite('The window component as the workspace extension waits for it (ARCHITECTUR
 		for (const id of ['facade.newAgent', 'facade.resumeAgent']) {
 			await (editor.handlers.get(id) as () => unknown)();
 		}
-		assert.deepStrictEqual(editor.notices.map(notice => [notice.kind, notice.text, notice.actions]), Array(3).fill(['warning', editor.notices[0].text, ['Show Window Component']]));
+		assert.deepStrictEqual(editor.notices.map(notice => [notice.kind, notice.text, notice.actions]), Array(3).fill(['error', editor.notices[0].text, ['Show Window Component']]));
 		shown.dispose();
 		assert.deepStrictEqual(contributed.filter(id => editor.handlers.has(id)), []);
 	});

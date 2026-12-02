@@ -16,6 +16,7 @@ import {
 import type { LogPort } from '../core/ports';
 import { nextOwnerClaim } from '../record/ownership';
 import { COMMANDS, PANEL_VIEW } from '../ui/catalog';
+import { showNotification } from './notify';
 
 /** The window component's extension ID. */
 export const WINDOW_COMPONENT = 'facade.facadecode-window';
@@ -119,7 +120,7 @@ export async function waitForWindowIdentity(session: string, waitMs = COMPONENT_
  */
 export function showComponentMissing(context: vscode.ExtensionContext, session: string): vscode.Disposable {
 	const show = vscode.l10n.t("Show Window Component");
-	const explanation = vscode.l10n.t("Facade Extension requires its Window Component. Install and enable \"Facade Code Window Component\" on this computer, then reload the window. Active agents continue running.");
+	const explanation = vscode.l10n.t("Facade Code requires its Window Component. Install and enable \"Facade Code Window Component\" on this computer, then reload the window. Active agents continue running.");
 	const open = () => void vscode.commands.executeCommand('extension.open', WINDOW_COMPONENT);
 	const view = vscode.window.registerWebviewViewProvider(PANEL_VIEW, {
 		resolveWebviewView: webviewView => {
@@ -133,13 +134,13 @@ export function showComponentMissing(context: vscode.ExtensionContext, session: 
 			});
 		}
 	});
-	const warn = () => void vscode.window.showWarningMessage(explanation, show).then(choice => {
+	const notify = () => void showNotification('error', explanation, show).then(choice => {
 		if (choice === show) {
 			open();
 		}
 	});
-	warn();
-	const commands = Object.values(COMMANDS).map(id => vscode.commands.registerCommand(id, warn));
+	notify();
+	const commands = Object.values(COMMANDS).map(id => vscode.commands.registerCommand(id, notify));
 	let offered = false;
 	let asking = false;
 	// Its command answering is what says it is there now, in whichever extension host the editor runs it. The editor tells of the
@@ -160,7 +161,7 @@ export function showComponentMissing(context: vscode.ExtensionContext, session: 
 		}
 		offered = true;
 		const reload = vscode.l10n.t("Reload Window");
-		void vscode.window.showInformationMessage(vscode.l10n.t("The Facade Code Window Component is installed. Reload the window to start Facade Extension."), reload).then(choice => {
+		void showNotification('information', vscode.l10n.t("The Facade Code Window Component is installed. Reload the window to start Facade Code."), reload).then(choice => {
 			if (choice === reload) {
 				void vscode.commands.executeCommand('workbench.action.reloadWindow');
 			}

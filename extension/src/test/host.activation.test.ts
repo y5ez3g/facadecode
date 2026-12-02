@@ -369,14 +369,14 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		const failure = await service.activateFacade(context() as never).then(() => assert.fail('Facade Extension started'), (err: unknown) => err);
 		assert.ok(failure instanceof service.ActivationError);
 		assert.deepStrictEqual([failure.message, failure.reloadHelps, failure.opensSetting, process.env.FACADE_HOME],
-			['Facade Extension: Home "facade" must start with ~/ or be absolute. No agent can start until it is fixed.', false, 'facade.home', before]);
+			['Home path "facade" must start with ~/ or be absolute. No agents can start until it is resolved.', false, 'facade.home', before]);
 		service.sayActivationFailed({ subscriptions: [] } as never, failure);
 		assert.deepStrictEqual(shown, [{ text: failure.message, items: ['Open Settings'] }]);
 		// One of another JSON type is set all the same, and no path: never read as unset, which would use another home
 		home = 42;
 		const typed = await withModules({ vscode: api() })<typeof import('../host/service')>(require.resolve('../host/service')).activateFacade(context() as never)
 			.then(() => assert.fail('Facade Extension started'), (err: unknown) => err as Error);
-		assert.deepStrictEqual([typed.message, process.env.FACADE_HOME], ['Facade Extension: Home "42" must start with ~/ or be absolute. No agent can start until it is fixed.', before]);
+		assert.deepStrictEqual([typed.message, process.env.FACADE_HOME], ['Home path "42" must start with ~/ or be absolute. No agents can start until it is resolved.', before]);
 	});
 
 	test('fixing an unusable Facade Extension: Home offers the reload that uses it, as any other change does; a change elsewhere offers nothing (ARCHITECTURE-3.1)', async () => {

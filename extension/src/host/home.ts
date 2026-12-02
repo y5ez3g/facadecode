@@ -11,6 +11,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { isSameFolder, replaceFile } from '../base/files';
 import { FACADE_HOME_VARIABLE, isFullyQualified } from '../record/paths';
+import { showNotification } from './notify';
 
 /** The setting `facade.home`, by its section and key. */
 const SECTION = 'facade';
@@ -56,7 +57,7 @@ function reloadOffer(context: vscode.ExtensionContext, reloadText: () => string)
 	context.subscriptions.push({ dispose: () => { live = false; } });
 	return () => {
 		const reload = vscode.l10n.t("Reload Window");
-		void vscode.window.showInformationMessage(reloadText(), reload).then(choice => {
+		void showNotification('information', reloadText(), reload).then(choice => {
 			if (live && choice === reload) {
 				void vscode.commands.executeCommand('workbench.action.reloadWindow');
 			}
@@ -67,7 +68,7 @@ function reloadOffer(context: vscode.ExtensionContext, reloadText: () => string)
 /** A Facade Extension: Home that is no usable path, as the person typed it: the window starts no agent rather than use another home. */
 export class UnusableHome extends Error {
 	constructor(readonly value: string) {
-		super(`Facade Extension: Home is not a usable folder: ${value}`);
+		super(`Facade Code: Home is not a usable folder: ${value}`);
 	}
 }
 
@@ -213,5 +214,5 @@ export function homeReloadText(): string {
  * {0} is the value as the person typed it.
  */
 export function unusableHomeText(value: string): string {
-	return vscode.l10n.t("Facade Extension: Home \"{0}\" must start with ~/ or be absolute. No agent can start until it is fixed.", value);
+	return vscode.l10n.t("Home path \"{0}\" must start with ~/ or be absolute. No agents can start until it is resolved.", value);
 }
