@@ -248,11 +248,25 @@ impl Ramp<'_> {
         stdout(&self.run(&["screen", "-n", &lines.to_string(), id]).1)
     }
 
-    fn pid(&self, service: &str) -> Option<i32> {
-        let text =
-            std::fs::read_to_string(self.home.join(format!("framework/{service}.lock"))).ok()?;
-        let record: Value = facade_scenarios::serde_json::from_str(text.trim()).ok()?;
-        record["pid"].as_i64().map(|pid| pid as i32)
+    fn service_pid(&self, service: &str) -> Result<i32, String> {
+        use facade_base::process::ProcessIdentity;
+        use facade_base::unix_process::{Presence, presence};
+
+        let text = std::fs::read_to_string(self.home.join(format!("framework/{service}.lock")))
+            .map_err(|error| format!("could not read {service} lock: {error}"))?;
+        let record: ProcessIdentity = facade_scenarios::serde_json::from_str(text.trim())
+            .map_err(|error| format!("could not parse {service} lock: {error}"))?;
+        let pid = i32::try_from(record.pid)
+            .ok()
+            .filter(|&pid| pid > 0)
+            .ok_or_else(|| format!("{service} lock has no valid PID"))?;
+        match presence(&record)
+            .map_err(|error| format!("could not check {service} PID: {error}"))?
+        {
+            Presence::Running => Ok(pid),
+            Presence::Ended => Err(format!("{service} has exited")),
+            Presence::Inconclusive => Err(format!("could not verify {service} PID")),
+        }
     }
 
     fn save_screen(&self, level: usize, name: &str, id: &str) {
@@ -528,8 +542,8 @@ pub(super) fn ramp(options: &SuiteOptions, recorder: &mut Recorder) {
             }
         }
         if stop.is_none() {
-            let watched = agent_pids(&mut wire, &agents, &clis);
-            let mut resources = ResourceSampler::new(&ramp, &watched);
+            let mut resources =
+                ResourceSampler::new(&ramp, &mut wire, agents.iter().chain([&probe]));
             idle_phase(&ramp, &mut row, &mut resources, recorder);
             let busy: Vec<RealAgent> = agents
                 .iter()
@@ -653,7 +667,7 @@ pub(super) fn ramp(options: &SuiteOptions, recorder: &mut Recorder) {
     drop(wire);
     drop(_cleanup);
     // Does the memory come back?
-    let mut resources = ResourceSampler::new(&ramp, &[]);
+    let mut resources = ResourceSampler::default();
     let began = Instant::now();
     let mut round = 0;
     while began.elapsed() < Duration::from_secs(options.cooldown_seconds) {
@@ -690,7 +704,7 @@ fn limits(ramp: &Ramp) -> Value {
             json!(shell("/usr/sbin/sysctl -n kern.tty.ptmx_max")),
         );
         #[cfg(target_os = "linux")]
-        if let Some(pid) = ramp.pid("daemon") {
+        if let Ok(pid) = ramp.service_pid("daemon") {
             let text = std::fs::read_to_string(format!("/proc/{pid}/limits")).unwrap_or_default();
             let lines: Vec<&str> = text
                 .lines()
@@ -917,41 +931,50 @@ fn note_not_ready(
     }
 }
 
-/// Each agent's CLI process and the CLI it runs.
-fn agent_pids(wire: &mut Wire, agents: &[RealAgent], clis: &[Cli]) -> Vec<(String, i32)> {
-    agents
-        .iter()
-        .filter_map(|agent| {
-            let pid = wire.call("agent.inspect", json!({ "target": agent.id }))["result"]["agent"]
-                ["pid"]
-                .as_i64()?;
-            Some((clis[agent.cli].cli.clone(), pid as i32))
-        })
-        .collect()
+fn agent_pid(answer: &Value) -> Result<i32, &'static str> {
+    let agent = &answer["result"]["agent"];
+    let error = &answer["error"];
+    if agent["process"] == "ended" || error["data"]["reason"] == "ended" {
+        return Err("has exited");
+    }
+    if error.is_object() {
+        return Err("could not be inspected");
+    }
+    agent["pid"]
+        .as_i64()
+        .and_then(|pid| i32::try_from(pid).ok())
+        .filter(|&pid| pid > 0)
+        .ok_or("inspect returned no valid PID")
 }
 
-/// The test home's services and CLI roots are resolved before starting the load. A sample can
-/// then read the whole process tree even when the caller's descriptor table is full.
-struct ResourceSampler<'a> {
-    daemon: Option<i32>,
-    keeper: Option<i32>,
-    agents: &'a [(String, i32)],
+/// Resolve the roots once before the load. A sample then needs no socket or lock-file reads.
+#[derive(Default)]
+struct ResourceSampler {
+    roots: perf::ProcessRoots,
     process: perf::ProcessSampler,
 }
 
-impl<'a> ResourceSampler<'a> {
-    fn new(ramp: &Ramp, agents: &'a [(String, i32)]) -> Self {
-        Self {
-            daemon: ramp.pid("daemon"),
-            keeper: ramp.pid("keeper"),
-            agents,
-            process: perf::ProcessSampler::default(),
+impl ResourceSampler {
+    fn new<'a>(
+        ramp: &Ramp,
+        wire: &mut Wire,
+        agents: impl IntoIterator<Item = &'a RealAgent>,
+    ) -> Self {
+        let mut sampler = Self::default();
+        sampler.roots.daemon(ramp.service_pid("daemon"));
+        sampler.roots.keeper(ramp.service_pid("keeper"));
+        for agent in agents {
+            let answer = wire.call("agent.inspect", json!({ "target": agent.id }));
+            let pid =
+                agent_pid(&answer).map_err(|reason| format!("agent {}: {reason}", agent.name));
+            sampler.roots.agent(&ramp.clis[agent.cli].cli, pid);
         }
+        sampler
     }
 
     fn take(&mut self, suite: &str, cell: &str, round: u32) -> Sample {
         let mut sample = Sample::new(suite, cell, 1, round);
-        match self.process.sample(self.daemon, self.keeper, self.agents) {
+        match self.process.sample_registered(&self.roots) {
             Ok((at, parts)) => {
                 sample.at_ns = at;
                 sample.parts = parts;
@@ -972,7 +995,7 @@ struct Loads {
 
 /// Takes a process snapshot every second until the busy phase ends.
 fn sample_load(
-    sampler: &mut ResourceSampler<'_>,
+    sampler: &mut ResourceSampler,
     suite: &str,
     level: usize,
     sampling: &AtomicBool,
@@ -1040,12 +1063,7 @@ fn note_load(recorder: &mut Recorder, row: &mut Row, level: usize, loads: Loads)
     );
 }
 
-fn idle_phase(
-    ramp: &Ramp,
-    row: &mut Row,
-    sampler: &mut ResourceSampler<'_>,
-    recorder: &mut Recorder,
-) {
+fn idle_phase(ramp: &Ramp, row: &mut Row, sampler: &mut ResourceSampler, recorder: &mut Recorder) {
     let suite = ramp.options.suite.as_str();
     let cell = format!("ramp.real.L{}.idle", row.agents);
     let began = Instant::now();
@@ -1545,7 +1563,8 @@ fn write_rows(out: &Path, rows: &[Row], stop: Option<&str>, clis: &[Cli]) {
         let agents_mb: Vec<f64> = row
             .idle
             .iter()
-            .filter_map(|p| Some(p.get("agents_mb")?.as_f64()? / row.agents.max(1) as f64))
+            // The probe participates in resource sampling but does not carry load prompts.
+            .filter_map(|p| Some(p.get("agents_mb")?.as_f64()? / (row.agents + 1) as f64))
             .collect();
         text.push_str(&format!(
             "| {} | {} | {} | {} / {} | {} / {} | {} | {} | {} / {} | {} | {} | {} | {} / {} | {} | {} | {} / {} | {} ({}) | {} ({}) | {} |\n",
@@ -1606,7 +1625,33 @@ fn write_rows(out: &Path, rows: &[Row], stop: Option<&str>, clis: &[Cli]) {
 
 #[cfg(test)]
 mod tests {
-    use super::classify;
+    use super::{agent_pid, classify, json};
+
+    #[test]
+    fn inspect_distinguishes_exits_failed_reads_and_invalid_pids() {
+        assert_eq!(
+            agent_pid(&json!({"result": {"agent": {"process": "ended", "pid": 42}}})),
+            Err("has exited")
+        );
+        assert_eq!(
+            agent_pid(&json!({"error": {"data": {"reason": "ended"}}})),
+            Err("has exited")
+        );
+        assert_eq!(
+            agent_pid(&json!({"error": {"code": -32000}})),
+            Err("could not be inspected")
+        );
+        for pid in [json!(null), json!(0), json!(-1), json!(u32::MAX)] {
+            assert_eq!(
+                agent_pid(&json!({"result": {"agent": {"process": "running", "pid": pid}}})),
+                Err("inspect returned no valid PID")
+            );
+        }
+        assert_eq!(
+            agent_pid(&json!({"result": {"agent": {"process": "running", "pid": 42}}})),
+            Ok(42)
+        );
+    }
 
     #[test]
     fn a_limit_tip_is_not_a_limit() {

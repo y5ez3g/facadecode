@@ -328,7 +328,7 @@ pub(super) fn soak(
     row: &mut Row,
     busy: &[RealAgent],
     probe: &RealAgent,
-    resources: &mut ResourceSampler<'_>,
+    resources: &mut ResourceSampler,
     recorder: &mut Recorder,
     level: usize,
 ) -> String {

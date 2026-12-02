@@ -70,6 +70,86 @@ struct Snapshot {
     processes: Processes,
 }
 
+/// The roots a run expects, including any it could not resolve. Register each service and agent
+/// once before collecting resources. A PID shared by two registrations belongs to neither group.
+pub struct ProcessRoots {
+    names: Vec<String>,
+    by_cli: HashMap<String, usize>,
+    by_pid: HashMap<i32, Option<usize>>,
+    errors: Vec<Vec<String>>,
+}
+
+impl Default for ProcessRoots {
+    fn default() -> Self {
+        Self {
+            names: SERVICES.map(str::to_owned).to_vec(),
+            by_cli: HashMap::new(),
+            by_pid: HashMap::new(),
+            errors: vec![Vec::new(); SERVICES.len()],
+        }
+    }
+}
+
+impl ProcessRoots {
+    pub fn daemon(&mut self, pid: Result<i32, String>) {
+        self.register(DAEMON, pid);
+    }
+
+    pub fn keeper(&mut self, pid: Result<i32, String>) {
+        self.register(KEEPER, pid);
+    }
+
+    pub fn agent(&mut self, cli: &str, pid: Result<i32, String>) {
+        let group = *self.by_cli.entry(cli.to_owned()).or_insert_with(|| {
+            self.names.push(format!("cli_{cli}"));
+            self.errors.push(Vec::new());
+            self.names.len() - 1
+        });
+        self.register(group, pid);
+    }
+
+    fn register(&mut self, group: usize, pid: Result<i32, String>) {
+        use std::collections::hash_map::Entry;
+        let pid = match pid {
+            Ok(pid) if pid > 0 => pid,
+            Ok(pid) => {
+                self.errors[group].push(format!("invalid PID {pid}"));
+                return;
+            }
+            Err(reason) => {
+                self.errors[group].push(reason);
+                return;
+            }
+        };
+        match self.by_pid.entry(pid) {
+            Entry::Vacant(slot) => {
+                slot.insert(Some(group));
+            }
+            Entry::Occupied(mut slot) => {
+                let reason = format!("PID {pid} is shared by multiple registered roots");
+                if let Some(previous) = slot.get_mut().take() {
+                    self.errors[previous].push(reason.clone());
+                }
+                self.errors[group].push(reason);
+            }
+        }
+    }
+
+    fn known(daemon: Option<i32>, keeper: Option<i32>, agents: &[(String, i32)]) -> Self {
+        let mut roots = Self::default();
+        for (cli, pid) in agents {
+            roots.agent(cli, Ok(*pid));
+        }
+        if let Some(pid) = daemon {
+            roots.daemon(Ok(pid));
+        }
+        if let Some(pid) = keeper {
+            roots.keeper(Ok(pid));
+        }
+        roots
+    }
+}
+
 /// One sampler per machine and run. Keep the same instance across load and idle to preserve the
 /// interval for CPU. The PIDs must come from that run's isolated home on that machine (ENG-23).
 #[derive(Default)]
@@ -89,6 +169,14 @@ impl ProcessSampler {
         daemon: Option<i32>,
         keeper: Option<i32>,
         agents: &[(String, i32)],
+    ) -> io::Result<(u64, Map<String, Value>)> {
+        self.sample_registered(&ProcessRoots::known(daemon, keeper, agents))
+    }
+
+    /// Samples the complete list of expected roots and keeps registration failures in its groups.
+    pub fn sample_registered(
+        &mut self,
+        expected: &ProcessRoots,
     ) -> io::Result<(u64, Map<String, Value>)> {
         let at_ns = now_ns();
         #[cfg(target_os = "macos")]
@@ -122,9 +210,10 @@ impl ProcessSampler {
             paging,
             processes,
         };
-        Ok((at_ns, self.record(current, daemon, keeper, agents)))
+        Ok((at_ns, self.record_registered(current, expected)))
     }
 
+    #[cfg(test)]
     fn record(
         &mut self,
         current: Snapshot,
@@ -132,34 +221,41 @@ impl ProcessSampler {
         keeper: Option<i32>,
         agents: &[(String, i32)],
     ) -> Map<String, Value> {
-        let mut names = SERVICES.map(str::to_owned).to_vec();
-        let mut by_cli = HashMap::new();
-        let mut roots = HashMap::with_capacity(agents.len() + 2);
-        for (cli, pid) in agents {
-            let group = *by_cli.entry(cli.as_str()).or_insert_with(|| {
-                names.push(format!("cli_{cli}"));
-                names.len() - 1
-            });
-            roots.insert(*pid, group);
-        }
-        roots.extend(daemon.map(|pid| (pid, DAEMON)));
-        roots.extend(keeper.map(|pid| (pid, KEEPER)));
+        self.record_registered(current, &ProcessRoots::known(daemon, keeper, agents))
+    }
 
-        let mut groups = vec![Totals::default(); names.len()];
+    fn record_registered(
+        &mut self,
+        current: Snapshot,
+        expected: &ProcessRoots,
+    ) -> Map<String, Value> {
+        let mut errors = expected.errors.clone();
+        let mut roots: HashMap<i32, usize> = expected
+            .by_pid
+            .iter()
+            .filter_map(|(&pid, &group)| Some((pid, group?)))
+            .collect();
         self.roots.retain(|pid, _| roots.contains_key(pid));
         roots.retain(|pid, group| {
             let Some(process) = current.processes.get(pid) else {
-                groups[*group].missing_roots += 1;
+                errors[*group].push(format!("registered PID {pid} is absent"));
                 return false;
             };
             if let Some(started) = process.started
                 && *self.roots.entry(*pid).or_insert(started) != started
             {
-                groups[*group].missing_roots += 1;
+                errors[*group].push(format!("registered PID {pid} was reused"));
                 return false;
             }
             true
         });
+        let mut groups: Vec<Totals> = errors
+            .iter()
+            .map(|failures| Totals {
+                missing_roots: failures.len(),
+                ..Totals::default()
+            })
+            .collect();
         let owners = process_owners(&current.processes, &roots);
         let mut by_agent: HashMap<i32, Totals> = HashMap::new();
         for (pid, process) in &current.processes {
@@ -188,27 +284,37 @@ impl ProcessSampler {
                 logical_cpus: current.logical_cpus,
             })
         });
-        for (index, (name, group)) in names.iter().zip(&groups).enumerate() {
+        for (index, (name, group)) in expected.names.iter().zip(&groups).enumerate() {
             if index != CONSOLES || cfg!(windows) {
                 group.write(&mut parts, name, interval, index == OTHER);
+                if !errors[index].is_empty() {
+                    parts.insert(format!("{name}_root_errors"), json!(&errors[index]));
+                }
             }
         }
         let facade = groups[DAEMON]
             .combine(groups[KEEPER])
             .combine(groups[RELAYS]);
         facade.write(&mut parts, "facade", interval, false);
+        if facade.missing_roots > 0 {
+            let reasons: Vec<_> = [DAEMON, KEEPER, RELAYS]
+                .into_iter()
+                .flat_map(|group| &errors[group])
+                .collect();
+            parts.insert("facade_root_errors".into(), json!(reasons));
+        }
         let agents_total = groups[SERVICES.len()..]
             .iter()
             .copied()
             .fold(Totals::default(), Totals::combine);
         parts.insert("agents_mb".into(), json!(agents_total.memory(false)));
-        let mut memory_by_cli = vec![Vec::new(); names.len()];
+        let mut memory_by_cli = vec![Vec::new(); expected.names.len()];
         for (pid, totals) in by_agent {
             if let Some(mb) = totals.memory(false) {
                 memory_by_cli[roots[&pid]].push(mb);
             }
         }
-        for (&cli, &group) in &by_cli {
+        for (cli, &group) in &expected.by_cli {
             let values = &mut memory_by_cli[group];
             values.sort_by(f64::total_cmp);
             let median = groups[group]
@@ -216,8 +322,9 @@ impl ProcessSampler {
                 .and_then(|_| super::nearest_rank(values, 0.5));
             parts.insert(format!("agent_{cli}_mb"), json!(median));
         }
-        for (name, pid) in [("daemon", daemon), ("keeper", keeper)] {
-            if let Some(pid) = pid.filter(|pid| roots.contains_key(pid)) {
+        for (&pid, &group) in &roots {
+            if group == DAEMON || group == KEEPER {
+                let name = &expected.names[group];
                 let process = &current.processes[&pid];
                 let threads = process
                     .threads
@@ -651,5 +758,42 @@ mod tests {
         assert_eq!(parts["cli_example_cpu_percent"]["coverage"]["complete"], 1);
         assert_eq!(parts["cli_example_cpu_percent"]["coverage"]["attempted"], 3);
         assert_eq!(parts["cli_example_cpu_percent"]["p95"], 100.0);
+    }
+
+    #[test]
+    fn registration_failures_and_duplicate_pids_invalidate_their_groups() {
+        let mut expected = ProcessRoots::default();
+        expected.daemon(Err("could not read daemon lock".into()));
+        expected.keeper(Ok(12));
+        expected.agent("first", Ok(10));
+        expected.agent("first", Err("agent a2: has exited".into()));
+        expected.agent("second", Ok(12));
+        expected.agent("third", Ok(20));
+        let mut sampler = ProcessSampler::default();
+        let look = |second| {
+            snapshot(
+                second,
+                [
+                    (10, process(1, 1, second as f64 / 5.0, 4.0)),
+                    (12, process(1, 1, second as f64 / 5.0, 8.0)),
+                    (20, process(1, 1, second as f64 / 5.0, 6.0)),
+                ],
+            )
+        };
+        sampler.record_registered(look(1), &expected);
+        let parts = sampler.record_registered(look(2), &expected);
+        for prefix in ["daemon", "keeper", "facade", "cli_first", "cli_second"] {
+            assert!(parts[format!("{prefix}_mb").as_str()].is_null());
+            assert!(parts[format!("{prefix}_cpu_percent").as_str()].is_null());
+        }
+        assert_eq!(parts["daemon_root_errors"][0], "could not read daemon lock");
+        assert_eq!(parts["cli_first_root_errors"][0], "agent a2: has exited");
+        assert_eq!(
+            parts["keeper_root_errors"][0],
+            "PID 12 is shared by multiple registered roots"
+        );
+        assert_eq!(parts["keeper_root_errors"], parts["cli_second_root_errors"]);
+        assert_eq!(parts["cli_third_mb"], 6.0);
+        assert_eq!(parts["cli_third_cpu_percent"], 20.0);
     }
 }
