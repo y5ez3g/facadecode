@@ -26,7 +26,9 @@ use facade_base::{
     model::terminal::{DEFAULT_TERMINAL_SIZE, InputInfo, InputState},
 };
 use facade_rules::{BoxReading, InputRule, PasteDisclosure, Rule};
-use facade_screen::{CursorRowWrites, InputEvent, ParsedOutput, StatusEvent, TerminalColors};
+use facade_screen::{
+    CursorRowWrites, FrameEnd, InputEvent, ParsedOutput, StatusEvent, TerminalColors,
+};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -1758,7 +1760,10 @@ impl Actor {
         if self.readiness.is_under_way() {
             self.step_start();
             self.type_next();
-        } else if self.typist.reads_input() || self.typist.probing() {
+        } else if self.typist.reads_input()
+            || self.typist.probing()
+            || self.typist.watches_late_probe_restore()
+        {
             self.type_next();
         }
         self.follow_enter();
@@ -1864,7 +1869,7 @@ impl Actor {
                     }
                 }
             }
-            InputEvent::Frame(screen, terminal_writes) => {
+            InputEvent::Frame(screen, terminal_writes, end) => {
                 let watch = gate.blocks_delivery()
                     || typist.reads_input()
                     || observes_submission
@@ -1907,7 +1912,12 @@ impl Actor {
                     } else {
                         reading.clone()
                     };
-                    typist.observe_probe_frame(probe_reading, input_written, complete);
+                    typist.observe_probe_frame(
+                        probe_reading,
+                        input_written,
+                        complete,
+                        end == FrameEnd::SynchronizedUpdate && state.native_wait().is_none(),
+                    );
                 }
                 if !watch {
                     return;
@@ -2513,6 +2523,7 @@ impl Actor {
             reveal_ready,
         };
         let probing = self.typist.probing();
+        let watching_restore = self.typist.watches_late_probe_restore();
         let pasting = self.typist.pasting();
         let (rule, ended) = (self.input_rule, self.ended());
         let undrawn = self.undrawn;
@@ -2734,12 +2745,19 @@ impl Actor {
         if pasting && !self.typist.pasting() && !submitted {
             self.untouched_input = false;
         }
-        if probing && !still_probing {
+        let probe_released_keys = probing && !still_probing;
+        let finished_late_restore =
+            watching_restore && !still_probing && !self.typist.watches_late_probe_restore();
+        if probe_released_keys || finished_late_restore {
             self.finish_observing_probe();
+        }
+        if probe_released_keys {
             self.release_held();
-            if self.input_gate.has_post_wait_composer() {
-                self.typist_at = Some(now);
-            }
+        }
+        if (probe_released_keys || finished_late_restore)
+            && self.input_gate.has_post_wait_composer()
+        {
+            self.typist_at = Some(now);
         }
     }
 
@@ -3004,7 +3022,9 @@ impl Actor {
     }
 
     fn finish_observing_probe(&mut self) {
-        self.terminal.stop_observing_probe();
+        if !self.typist.watches_late_probe_restore() {
+            self.terminal.stop_observing_probe();
+        }
         if self.readiness.is_under_way() {
             self.ready_at = Some(Instant::now());
         }
@@ -3218,6 +3238,9 @@ impl Actor {
         }
         // Terminal reports, such as focus and mouse, edit nothing: a late probe space stays Facade's.
         if first_edit.is_some() || partial_start.is_some() {
+            if self.typist.watches_late_probe_restore() {
+                self.terminal.stop_observing_probe();
+            }
             self.typist.others_write();
         }
         self.terminal.push(&keys);
@@ -8950,6 +8973,56 @@ mod tests {
         );
     }
 
+    /// MSG-29, MSG-31, MSG-32. A real editor drawing across a late Backspace is still evidence
+    /// after the hold expires, until the person's next edit reaches the terminal.
+    #[tokio::test]
+    async fn omp_late_backspace_restores_the_probe_until_other_keys_go_in() {
+        for edited in [false, true] {
+            let home = crate::test_folder::TestFolder::new("actor-omp-late-probe");
+            let (messages, _) = messages();
+            let (mut actor, mut cli) = test_actor_sized(&home, &messages, "omp", 120, 30).await;
+            let prediction = omp_rows("\x1b[38;2;107;114;128mCheck the build\x1b[39m", 4);
+            let space = omp_rows(" ", 5);
+            read_output(&mut actor, &mut cli, prediction.as_bytes()).await;
+            let _settled = queue_a_message(
+                &mut actor,
+                &messages,
+                Instant::now() + Duration::from_secs(20),
+            );
+            actor.type_next();
+            assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, b' ');
+            read_output(&mut actor, &mut cli, space.as_bytes()).await;
+            assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, 0x7f);
+
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_millis(2_100)).await;
+            actor.type_next();
+            tokio::time::resume();
+            assert!(!actor.typist.probing());
+            assert!(actor.typist.watches_late_probe_restore());
+            assert_eq!(pending_delivery_bytes(&actor), 0);
+
+            if edited {
+                actor
+                    .take_input(Input::Raw(b"x".to_vec()), actor.run)
+                    .unwrap();
+                write_input(&mut actor).await;
+                expect_cli_input(&mut cli, b"x");
+            }
+            read_output(&mut actor, &mut cli, prediction.as_bytes()).await;
+            let paste = b"\x1b[200~a message \x1b[201~";
+            assert_eq!(
+                pending_delivery_bytes(&actor),
+                if edited { 0 } else { paste.len() }
+            );
+            assert!(!actor.typist.watches_late_probe_restore());
+            if !edited {
+                write_input(&mut actor).await;
+                expect_cli_input(&mut cli, paste);
+            }
+        }
+    }
+
     /// A menu opened and closed after recovery leaves the same hint. Its probe still runs.
     #[tokio::test]
     async fn devin_probes_its_hint_after_a_menu_closes_during_recovery() {
@@ -9312,11 +9385,12 @@ mod tests {
             parts.push(format!(
                 "\x1b[10;1H\x1b[2K  the turn goes on{moved}\x1b[?2026l"
             ));
-            parts.push(synchronized("\x1b[16;1H\x1b[2K›  \x1b[7m \x1b[0m"));
             for part in parts {
                 read_output(&mut actor, &mut cli, part.as_bytes()).await;
                 assert_eq!(actor.terminal.queued(), 0, "{case}");
             }
+            let echo = synchronized("\x1b[16;1H\x1b[2K›  \x1b[7m \x1b[0m");
+            read_output(&mut actor, &mut cli, echo.as_bytes()).await;
             tokio::time::pause();
             for _ in 0..3 {
                 if let Some(wake) = actor.typist_at {

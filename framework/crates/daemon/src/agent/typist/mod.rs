@@ -926,9 +926,8 @@ pub(crate) struct Typist {
     agent: String,
     /// A probe under way: nothing else is typed until it is done.
     probing: Option<Probe>,
-    /// The last probe, whose space did not show by its deadline: it takes the space back if the
-    /// space shows later. The row is not probed again this run.
-    unechoed: Option<Probe>,
+    /// The last probe awaiting a late echo, without holding other input.
+    late_probe: Option<Probe>,
     /// What each row this run's probes tried was found to be: a row is tried once a run.
     probed: HashMap<Vec<LineCell>, ProbeVerdict>,
     /// The run's start waits on an input a probe may tell.
@@ -964,7 +963,7 @@ impl Typist {
             paste_held: false,
             agent: agent.to_string(),
             probing: None,
-            unechoed: None,
+            late_probe: None,
             probed: HashMap::new(),
             probe_wanted: false,
             enter_ms: None,
@@ -978,7 +977,7 @@ impl Typist {
     pub(crate) fn clear_probes(&mut self) {
         self.probed.clear();
         self.probing = None;
-        self.unechoed = None;
+        self.late_probe = None;
         self.probe_wanted = false;
     }
 
@@ -1032,7 +1031,7 @@ impl Typist {
     /// Keys other than a probe's go into the input: the person's, or a call's. A probe space that
     /// has not shown may sit before or after them, so no Backspace goes for it.
     pub(crate) fn others_write(&mut self) {
-        self.unechoed = None;
+        self.late_probe = None;
         if let Some(probe) = &mut self.probing {
             probe.followed();
         }
@@ -1091,7 +1090,7 @@ impl Typist {
         let line = reading.line.clone().expect("an unprobed reading has a row");
         self.probed.insert(line.cells.clone(), ProbeVerdict::Other);
         self.probing = Some(Probe::new(line, now));
-        self.unechoed = None;
+        self.late_probe = None;
         self.record_write(offset, 1);
         Step {
             write: b" ".to_vec(),
@@ -1128,8 +1127,8 @@ impl Typist {
                 self.probed.insert(probe.row().to_vec(), verdict);
                 None
             }
-            Next::Unechoed => {
-                self.unechoed = Some(probe);
+            Next::LateEcho => {
+                self.late_probe = Some(probe);
                 None
             }
         }
@@ -1218,13 +1217,21 @@ impl Typist {
                 if writes != BoxWrites::ObserveOnly
                     && pause.is_none()
                     && self.probing.is_none()
-                    && let Some(mut probe) = self.unechoed.take()
+                    && let Some(mut probe) = self.late_probe.take()
                 {
                     let seen = observe();
-                    if seen.can_probe && probe.echoed_late(now, &seen.current) {
+                    if seen.can_probe
+                        && probe.erasing()
+                        && let Some(verdict) = probe.late_restoration(&seen.current)
+                    {
+                        self.probed.insert(probe.row().to_vec(), verdict);
+                    } else if seen.can_probe
+                        && !probe.erasing()
+                        && probe.echoed_late(now, &seen.current)
+                    {
                         self.probing = Some(probe);
                     } else {
-                        self.unechoed = Some(probe);
+                        self.late_probe = Some(probe);
                     }
                 }
                 if let Some(probe) = self.probing.take()
@@ -1273,7 +1280,7 @@ impl Typist {
 
     /// Stops every call and delivery with its actual write progress; delivery persistence may block.
     pub(crate) fn fail_all(&mut self, written: u64, why: &str) {
-        (self.probing, self.unechoed, self.probe_wanted) = (None, None, false);
+        (self.probing, self.late_probe, self.probe_wanted) = (None, None, false);
         if let Some(mut call) = self.current.take() {
             let mut remaining = call.strokes.len();
             let mut partial = false;
@@ -1621,6 +1628,11 @@ impl Typist {
         self.probing.is_some()
     }
 
+    /// Whether a late Backspace can still be confirmed from output after its write.
+    pub(super) fn watches_late_probe_restore(&self) -> bool {
+        self.late_probe.as_ref().is_some_and(Probe::erasing)
+    }
+
     pub(super) fn probe_is_erasing(&self) -> bool {
         self.probing.as_ref().is_some_and(Probe::erasing)
     }
@@ -1656,9 +1668,14 @@ impl Typist {
         reading: BoxReading,
         input_written: bool,
         complete: bool,
+        synchronized: bool,
     ) {
-        if let (Some(probe), Some(rule)) = (&mut self.probing, self.rule) {
-            probe.saw_frame(&rule.input, reading, input_written, complete);
+        let probe = self
+            .probing
+            .as_mut()
+            .or_else(|| self.late_probe.as_mut().filter(|probe| probe.erasing()));
+        if let (Some(probe), Some(rule)) = (probe, self.rule) {
+            probe.saw_frame(&rule.input, reading, input_written, complete, synchronized);
         }
     }
 
@@ -2163,6 +2180,13 @@ impl Typist {
             );
             return Step::default();
         };
+        // MSG-29, MSG-32. The probe has released the person's keys, but its space may still
+        // occupy what the input reader calls an empty row.
+        let writes = if self.watches_late_probe_restore() {
+            BoxWrites::ObserveOnly
+        } else {
+            writes
+        };
         let may_write = writes == BoxWrites::Allowed;
         let mut follows = None;
         if let Some(batch) = self.batch.take() {
@@ -2285,7 +2309,9 @@ impl Typist {
         match (seen.native_wait, info.state) {
             (Some(_), _) | (_, InputState::Interaction) => DeliveryFailure::InputInteraction,
             (_, InputState::Draft) if seen.draft_after_menu => DeliveryFailure::InputDraft,
-            (_, _) if seen.waits_for_frame => DeliveryFailure::InputUnknown,
+            (_, _) if seen.waits_for_frame || self.watches_late_probe_restore() => {
+                DeliveryFailure::InputUnknown
+            }
             (_, InputState::Usable) if may_write => DeliveryFailure::Timeout,
             (_, InputState::Usable | InputState::Draft) => DeliveryFailure::InputDraft,
             _ => DeliveryFailure::InputUnknown,
@@ -3377,7 +3403,7 @@ mod tests {
                 .as_ref()
                 .is_none_or(|receipt| receipt.complete(self.written as u64))
             {
-                typist.observe_probe_frame(reading.clone(), true, true);
+                typist.observe_probe_frame(reading.clone(), true, true, false);
             }
             let observed_at = self.observed_at.unwrap_or(now);
             let empty_after_write = (self.after_write
