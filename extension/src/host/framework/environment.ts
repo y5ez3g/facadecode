@@ -2,8 +2,8 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The environment of the Facade Framework: what a start's `env` carries to framework (CLIS-1.2's layers, less the entry's own `env`, which framework
-// applies), what the window's own terminals are given, and the command that puts `facade` on the person's PATH (ARCHITECTURE-6.6).
+// The environment of the Facade Framework: what a start's `env` carries to framework (TAB-39's layers, less the entry's own `env`, which framework
+// applies), what the window's own terminals are given, and the command that puts `facade` on the person's PATH (TAB-39).
 
 import { execFile } from 'child_process';
 import * as fs from 'fs';
@@ -18,11 +18,11 @@ import { CONTEXT } from '../../ui/catalog';
 import { showNotification } from '../notify';
 import { destinationEnvironment } from '../terminals';
 
-/** The switch that keeps Claude Code from installing its VS Code extension and showing a welcome no message goes past (CLIS-1.2). */
+/** The switch that keeps Claude Code from installing its VS Code extension and showing a welcome no message goes past (TAB-40). */
 const AUTO_INSTALL_SWITCH = 'CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL';
 
 /**
- * The environment a start or resume at `location` sends framework in its `env`: CLIS-1.2's host, `terminal.integrated.env` and default
+ * The environment a start or resume at `location` sends framework in its `env`: TAB-40's host, `terminal.integrated.env` and default
  * profile layers for the location, without ELECTRON_RUN_AS_NODE, with `TERM_PROGRAM=vscode` and `COLORTERM=truecolor`, the switch
  * against Claude Code's extension install where no layer sets it, and `FACADE_HOME=<home>`. The entry's own `env` is framework's.
  */
@@ -37,7 +37,7 @@ export function startEnvironment(location: Pick<Location, 'uri'> | undefined, ho
 }
 
 /**
- * Gives the window's terminals the switch against Claude Code's extension install, and no PATH (ARCHITECTURE-6.6): the PATH an earlier
+ * Gives the window's terminals the switch against Claude Code's extension install, and no PATH (TAB-41): the PATH an earlier
  * version prepended in this persistent collection goes. Without a `home` (a legacy implementation window) the switch goes too. No other
  * variable is touched: `FACADE_HOME` stays `useFacadeHome`'s.
  */
@@ -93,7 +93,7 @@ function sameFolder(a: string, b: string): boolean {
 }
 
 /**
- * `Install 'facade' Command in PATH` (ARCHITECTURE-6.6): offered while `facade` is not on the PATH the window's terminals start with and
+ * `Install 'facade' Command in PATH` (TAB-42): offered while `facade` is not on the PATH the window's terminals start with and
  * what Install writes is not in place - the line in a startup file, or on Windows the folder in the stored user PATH.
  */
 export class FacadeCommand implements vscode.Disposable {
@@ -110,7 +110,7 @@ export class FacadeCommand implements vscode.Disposable {
 		return this.missing;
 	}
 
-	/** The modal of ARCHITECTURE-6.6, then the change; a failure: `Could not install the facade command in PATH: {0}.` */
+	/** The modal of TAB-43, then the change; a failure: `Could not install the facade command in PATH: {0}.` */
 	async installFacadeCommand(): Promise<void> {
 		const windows = process.platform === 'win32';
 		const files = windows ? [] : this.startupFiles();

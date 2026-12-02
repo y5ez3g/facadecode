@@ -13,7 +13,7 @@ import * as net from 'net';
 export type Reached = { readonly socket: net.Socket } | { readonly socket?: undefined; readonly absent: boolean; readonly reason: string };
 
 /**
- * Whether a failure to connect, by its `code`, proves nothing listens there (ARCHITECTURE-2.3): no such name; or on POSIX a name
+ * Whether a failure to connect, by its `code`, proves nothing listens there (CALL-1): no such name; or on POSIX a name
  * nothing listens on, as a process that ended leaves its socket file. A Windows pipe goes with its process, so a refusal there
  * proves nothing. The one rule for the windows that start ptyd and for a ptyd that takes over its socket.
  */
@@ -21,7 +21,7 @@ export function provesAbsent(code: string | undefined): boolean {
 	return code === 'ENOENT' || (process.platform !== 'win32' && code === 'ECONNREFUSED');
 }
 
-/** Connects to `socketPath` within `ms` (ARCHITECTURE-2.1, 2.3): see {@link Reached}. */
+/** Connects to `socketPath` within `ms` (CALL-1): see {@link Reached}. */
 export function connectWithin(socketPath: string, ms: number): Promise<Reached> {
 	return new Promise(resolve => {
 		const socket = net.connect(socketPath);

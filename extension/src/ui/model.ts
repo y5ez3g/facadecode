@@ -17,19 +17,19 @@ export interface PanelModelDeps {
 	readonly hostMachineId: () => string;
 	readonly prefs: PanelPrefs;
 	readonly words: CardWords;
-	/** Settles once the `agents` watch has loaded: until then the panel is loading (PANEL-1.1). */
+	/** Settles once the `agents` watch has loaded: until then the panel is loading (VIEW-4). */
 	readonly ready: Promise<unknown>;
-	/** Where a card's agent works, as its details say it, from memory: none where memory has no report for its folder (PANEL-1.5). */
+	/** Where a card's agent works, as its details say it, from memory: none where memory has no report for its folder (VIEW-33). */
 	readonly place: (run: RunId) => DetailPlace | undefined;
-	/** Where a card's agent works, read first for details that found none in memory (PANEL-1.5). */
+	/** Where a card's agent works, read first for details that found none in memory (VIEW-33). */
 	readonly details: (run: RunId) => Promise<DetailFacts | undefined>;
-	/** Whether the editor's window has the focus: Done's editor layer asks (PANEL-1.4). */
+	/** Whether the editor's window has the focus: Done's editor layer asks (VIEW-24). */
 	readonly focused?: () => boolean;
-	/** The icon each CLI shows, by its API ID, from one reading of the settings file (CONFIGURATION-2.4); none: each name's own. */
+	/** The icon each CLI shows, by its API ID, from one reading of the settings file (VIEW-16); none: each name's own. */
 	readonly icons?: () => (cli: string) => string;
 }
 
-/** The selected agent, as the palette's context keys say it (UX-3.1, 3.2). */
+/** The selected agent, as the palette's context keys say it (CMD-9, CMD-4). */
 export interface SelectedAgent {
 	readonly run: RunId;
 	readonly pinned?: boolean;
@@ -38,15 +38,15 @@ export interface SelectedAgent {
 	readonly canMoveDown?: boolean;
 }
 
-/** A location of Filter Agents (PANEL-2.3): where agents run now, or one the filter checks, and how many agents run there. */
+/** A location of Filter Agents (PICK-2): where agents run now, or one the filter checks, and how many agents run there. */
 export interface FilterRow {
 	readonly location: MachineLocation;
 	readonly count: number;
 }
 
 /**
- * The panel's one state (PANEL-3.1): the `agents` watch's running agents in the two queues' order (PANEL-2.1), the filter (PANEL-2.3),
- * the selection, and every card already decided (PANEL-1.3-1.5). Whatever changes in one moment goes out as one state at the end of the
+ * The panel's one state (VIEW-57): the `agents` watch's running agents in the two queues' order (VIEW-41), the filter (PICK-11),
+ * the selection, and every card already decided (VIEW-12, VIEW-25, VIEW-33). Whatever changes in one moment goes out as one state at the end of the
  * microtask (VIEW-57). Facade Framework already coalesces its reports (MSG-50). A change to a card the filter hides,
  * or to a field no card shows, sends nothing.
  */
@@ -60,17 +60,17 @@ export class PanelModel implements Disposable {
 	private selectedRun: RunId | undefined;
 	private pendingSelection: string | undefined;
 	private loading = true;
-	/** Runs removed by a normal exit since the last state: their cards may fade out (UX-2.2). */
+	/** Runs removed by a normal exit since the last state: their cards may fade out (VIEW-51). */
 	private readonly exited = new Set<RunId>();
-	/** Facade Framework's last state of each run, for Done's editor layer (PANEL-1.4). */
+	/** Facade Framework's last state of each run, for Done's editor layer (VIEW-24). */
 	private readonly states = new Map<RunId, AgentState>();
-	/** Runs Done's editor layer says are done: a turn ended while its tab was not in front (PANEL-1.4). */
+	/** Runs Done's editor layer says are done: a turn ended while its tab was not in front (VIEW-24). */
 	private readonly done = new Set<RunId>();
 	/** The agent whose terminal tab is active, where one is. */
 	private active: RunId | undefined;
 	private current: PanelState;
 	private selection: SelectedAgent | undefined;
-	/** The cards the last state showed: a reported change to any other draws nothing (PANEL-3.1). */
+	/** The cards the last state showed: a reported change to any other draws nothing (VIEW-57). */
 	private shown = new Set<RunId>();
 	/** What the last state was made of, its revision and the description's titles aside: an equal one is not sent again. */
 	private said = '';
@@ -123,17 +123,17 @@ export class PanelModel implements Disposable {
 		return this.current;
 	}
 
-	/** The cards drawn again: the settings file changed, and with it the icons they show (CONFIGURATION-2.4). */
+	/** The cards drawn again: the settings file changed, and with it the icons they show (VIEW-16). */
 	refresh(): void {
 		this.schedule();
 	}
 
-	/** The selected agent, as of the state sent last: what a palette command without a target is about (UX-3.1). */
+	/** The selected agent, as of the state sent last: what a palette command without a target is about (CMD-7). */
 	selectedAgent(): SelectedAgent | undefined {
 		return this.selection;
 	}
 
-	/** Selects a card: a click, Go to Agent, a person's own launch (PANEL-2.1). */
+	/** Selects a card: a click, Go to Agent, a person's own launch (VIEW-43). */
 	select(run: RunId): RunFacts | undefined {
 		const facts = this.deps.agents.get(run);
 		if (facts) {
@@ -145,7 +145,7 @@ export class PanelModel implements Disposable {
 
 	/**
 	 * The editor's active terminal changed: selection follows an owned agent's terminal and survives a file or an unrelated terminal in
-	 * front (PANEL-2.1), `undefined` being such a one; an agent's tab in front of the person is no longer Done (PANEL-1.4).
+	 * front (VIEW-43), `undefined` being such a one; an agent's tab in front of the person is no longer Done (VIEW-24).
 	 */
 	activated(run: RunId | undefined): void {
 		this.active = run;
@@ -156,21 +156,21 @@ export class PanelModel implements Disposable {
 		this.schedule();
 	}
 
-	/** The window gained or lost the focus: the agent whose tab is in front of the person is no longer Done (PANEL-1.4). */
+	/** The window gained or lost the focus: the agent whose tab is in front of the person is no longer Done (VIEW-24). */
 	focusChanged(focused: boolean): void {
 		if (focused && this.active !== undefined && this.done.delete(this.active)) {
 			this.schedule();
 		}
 	}
 
-	/** Whether `run`'s name repeats among this window's cards, those the filter hides too (PANEL-1.3). */
+	/** Whether `run`'s name repeats among this window's cards, those the filter hides too (VIEW-13). */
 	repeated(run: RunId): boolean {
 		const name = this.deps.agents.get(run)?.name.trim();
 		return !!name && repeatedNames(this.deps.agents.list()).has(name);
 	}
 
 	/**
-	 * PANEL-2.3's Auto: ① it works in a workspace folder's location or a folder inside one, worktrees included; ② this
+	 * PICK-11's Auto: ① it works in a workspace folder's location or a folder inside one, worktrees included; ② this
 	 * workspace's roster lists it, or it descends from one the roster lists; ③ it is pinned in this workspace.
 	 */
 	shownInThisWorkspace(facts: RunFacts): boolean {
@@ -191,26 +191,26 @@ export class PanelModel implements Disposable {
 		return false;
 	}
 
-	/** The filter (PANEL-2.3). */
+	/** The filter (PICK-11). */
 	currentFilter(): PanelFilterSetting {
 		return this.filter;
 	}
 
-	/** Sets the filter, kept in workspace storage (PANEL-2.3). */
+	/** Sets the filter, kept in workspace storage (PICK-12). */
 	setFilter(filter: PanelFilterSetting): void {
 		this.filter = filter;
 		this.deps.prefs.setFilter(filter);
 		this.schedule();
 	}
 
-	/** How many running agents `filter` shows (PANEL-2.3), from the records already held. */
+	/** How many running agents `filter` shows (PICK-7), from the records already held. */
 	count(filter: PanelFilterSetting): number {
 		const matches = this.matching(filter);
 		return this.deps.agents.list().filter(matches).length;
 	}
 
 	/**
-	 * The locations Filter Agents lists (PANEL-2.3): each where an agent runs now, with how many run there, and each the filter checks.
+	 * The locations Filter Agents lists (PICK-2): each where an agent runs now, with how many run there, and each the filter checks.
 	 */
 	filterRows(): FilterRow[] {
 		const rows = new Map<string, { location: MachineLocation; count: number }>();
@@ -228,7 +228,7 @@ export class PanelModel implements Disposable {
 				rows.set(key, { location: this.deps.locations.placeOf(place.machine, place.folder), count: 0 });
 			}
 		}
-		// Each worktree listed brings its repository's row, which counts the agents of the main folder alone (PANEL-2.3)
+		// Each worktree listed brings its repository's row, which counts the agents of the main folder alone (PICK-6)
 		for (const { location } of [...rows.values()]) {
 			const main = leadingRepository(location, (machine, folder) => this.deps.locations.placeOf(machine, folder));
 			const key = main && this.placeKey(main.machine, main.path);
@@ -239,7 +239,7 @@ export class PanelModel implements Disposable {
 		return [...rows.values()];
 	}
 
-	/** Moves a shown card one place up or down within its area, hidden cards keeping theirs (PANEL-2.1). Answers whether it moved. */
+	/** Moves a shown card one place up or down within its area, hidden cards keeping theirs (VIEW-42). Answers whether it moved. */
 	move(run: RunId, by: -1 | 1): boolean {
 		const runs = this.deps.agents.list();
 		const byId = new Map(runs.map(each => [each.id, each]));
@@ -254,7 +254,7 @@ export class PanelModel implements Disposable {
 		return true;
 	}
 
-	/** Where a card's agent works, for its details where its card had no place: read first, its details then shown whole (PANEL-1.5). */
+	/** Where a card's agent works, for its details where its card had no place: read first, its details then shown whole (VIEW-33). */
 	details(run: RunId): Promise<DetailFacts | undefined> {
 		return this.deps.details(run);
 	}
@@ -272,7 +272,7 @@ export class PanelModel implements Disposable {
 
 	/**
 	 * What the model keeps of a run's change: Done's editor layer - a turn that ends while its tab is not in front of the person is Done
-	 * until its next turn starts (PANEL-1.4).
+	 * until its next turn starts (VIEW-24).
 	 */
 	private remember(facts: RunFacts): void {
 		const state = facts.framework?.state;
@@ -316,7 +316,7 @@ export class PanelModel implements Disposable {
 			if (this.selectedRun === change.run) { this.deps.prefs.setSelection(key); }
 		}
 		if (this.pinByRun.get(change.run) !== pin) {
-			// Pinned, it goes last among the Pins; unpinned, first among the other cards, just below the Pins it left (PANEL-2.1)
+			// Pinned, it goes last among the Pins; unpinned, first among the other cards, just below the Pins it left (VIEW-41)
 			this.setOrder(pin ? atEnd(this.order, key) : atStart(this.order, key));
 		}
 		this.pinByRun.set(change.run, pin);
@@ -362,7 +362,7 @@ export class PanelModel implements Disposable {
 		}
 	}
 
-	/** What a state says: its revision aside, and the titles cards' descriptions say - a title alone draws nothing (PANEL-3.1). */
+	/** What a state says: its revision aside, and the titles cards' descriptions say - a title alone draws nothing (VIEW-57). */
 	private fingerprint(state: PanelState, selection: SelectedAgent | undefined): string {
 		return JSON.stringify([{ ...state, revision: 0, cards: state.cards.map(card => ({ ...card, session: undefined })) }, selection]);
 	}
@@ -383,7 +383,7 @@ export class PanelModel implements Disposable {
 		const matches = this.matching(this.filter);
 		const shown = ids.filter(id => matches(byId.get(id)));
 		const shownSet = new Set(shown);
-		// Counted among all of this window's cards, those the filter hides too (PANEL-1.3)
+		// Counted among all of this window's cards, those the filter hides too (VIEW-13)
 		const repeated = repeatedNames(runs);
 		const icon = this.deps.icons?.();
 		const menuOf = (id: string) => {
@@ -393,7 +393,7 @@ export class PanelModel implements Disposable {
 		};
 		const cards = shown.map(id => {
 			const facts = byId.get(id)!;
-			// What the details name its session by: its CLI's name for it, else its title (PANEL-1.5)
+			// What the details name its session by: its CLI's name for it, else its title (VIEW-33)
 			const session = facts.sessionName?.trim() || facts.title;
 			const place = this.deps.place(id);
 			return cardOf(facts, {
@@ -436,7 +436,7 @@ export class PanelModel implements Disposable {
 		};
 	}
 
-	/** The run IDs of `runs` as the panel lists them: Pins first in their kept order, then the stack, any it does not know yet last (PANEL-2.1). */
+	/** The run IDs of `runs` as the panel lists them: Pins first in their kept order, then the stack, any it does not know yet last (VIEW-41). */
 	private arrangedIds(runs: readonly RunFacts[]): string[] {
 		const orderedByAge = [...runs].sort((a, b) => a.createdAt - b.createdAt);
 		const byKey = new Map(orderedByAge.map(run => [this.deps.prefs.keyOf(run), run.id]));
@@ -450,7 +450,7 @@ export class PanelModel implements Disposable {
 
 	/**
 	 * The filter with an earlier version's location or folder resolved, as the window's catalog names its folder: kept for good once it
-	 * is (PANEL-2.3).
+	 * is (PICK-12).
 	 */
 	private resolved(): PanelFilterSetting {
 		const filter = this.filter;
@@ -472,7 +472,7 @@ export class PanelModel implements Disposable {
 		return this.filter;
 	}
 
-	/** Which running agents `filter` shows (PANEL-2.3). */
+	/** Which running agents `filter` shows (PICK-11). */
 	private matching(filter: PanelFilterSetting): (facts: RunFacts | undefined) => boolean {
 		if (filter === this.filter) { filter = this.resolved(); }
 		switch (filter.kind) {
@@ -488,7 +488,7 @@ export class PanelModel implements Disposable {
 		}
 	}
 
-	/** The location an agent works in, as `location.list` reports it for its folder on its machine (PANEL-4.3). */
+	/** The location an agent works in, as `location.list` reports it for its folder on its machine (PICK-11). */
 	private placeOfRun(facts: RunFacts): MachineLocation | undefined {
 		const machine = facts.framework?.reference.machine_id;
 		return machine === undefined || !facts.cwd ? undefined : this.deps.locations.placeOf(machine, facts.cwd);

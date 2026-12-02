@@ -102,7 +102,7 @@ function socketFolderIsOurs(dir: string): boolean {
 /** Opens one socket to this user's framework, before hello. */
 export async function connectDaemonSocket(home: string, waitMs: number): Promise<Reached> {
 	const socket = daemonSocketPath(home);
-	// On Windows the extension relies on the daemon pipe's DACL (ARCHITECTURE-1.4,
+	// On Windows the extension relies on the daemon pipe's DACL (CALL-1,
 	// PROTOCOL "Connect to the daemon"). The folder check is Unix's.
 	if (process.platform !== 'win32' && !socketFolderIsOurs(path.dirname(socket))) {
 		return { absent: true, reason: 'the socket folder does not exist yet' };

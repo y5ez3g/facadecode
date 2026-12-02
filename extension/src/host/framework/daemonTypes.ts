@@ -4,7 +4,7 @@
 
 import type { ErrorData } from '../../base/frameworkProtocol';
 
-/** Facade Framework's `facade` program in this extension's package, relative to its folder (ARCHITECTURE-1.4). */
+/** Facade Framework's `facade` program in this extension's package, relative to its folder (WIN-2). */
 export const FACADE_PROGRAM = process.platform === 'win32' ? 'bin/facade.exe' : 'bin/facade';
 
 /** A failed call. The message is for the editor, and `english` is for the log. */

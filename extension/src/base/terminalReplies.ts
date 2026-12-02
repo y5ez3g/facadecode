@@ -3,7 +3,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 // What an editor terminal answers for the questions a program asks it, kept from the program unless it is the answer it waits
-// for, now (ARCHITECTURE-2.3). VS Code's terminal answers a question as it draws it, and its answer comes back to the program through
+// for, now (TAB-23). VS Code's terminal answers a question as it draws it, and its answer comes back to the program through
 // the window and ptyd: for a terminal behind other tabs that is when its tab is opened, and for any terminal on a busy machine it can
 // pass the moment a program waits - Codex 200 to 300 ms. A program that stopped waiting reads the answer as typed keys: an Escape that
 // interrupts its turn, then `]10;rgb:cccc/cccc/cccc\` in its input, as Codex did on 2026-11-03. So ptyd answers, at once, what its
@@ -86,7 +86,7 @@ export class TerminalReplies {
 		this.cursors += data.match(CURSOR_QUESTION)?.length ?? 0;
 	}
 
-	/** What of `data` answers a question, the person's keys left out: as while Facade Extension holds a tab in front for its mark (LIFECYCLE-3.4). */
+	/** What of `data` answers a question, the person's keys left out: as while Facade Extension holds a tab in front for its mark (TAB-16). */
 	answersOnly(data: string): string {
 		return data.match(ANSWER)?.join('') ?? '';
 	}

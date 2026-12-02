@@ -2,10 +2,10 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The legacy cutover's driver (ARCHITECTURE-1.4, VERIFICATION-5.2): an extension beside an installed released legacy build of Facade Extension
+// The legacy cutover's driver (WIN-22): an extension beside an installed released legacy build of Facade Extension
 // Code, in an editor that runs no extension tests, as the installed packages have none of the suite's commands. In the released build
 // it starts two agents as a person does and pins the first, so their two distinct sessions and the one Pin are saved - and, where the
-// runner asks, a third whose CLI never names its session (ARCHITECTURE-6.2) - the runner
+// runner asks, a third whose CLI never names its session (WIN-28) - the runner
 // then installs the candidate pair and asks for a reload. Each window reports its actions to FACADE_IT_CUTOVER and accepts
 // requests from `<FACADE_IT_CUTOVER>.<role>.<step>`. A released window can enter text into its own live terminal or stop its agents.
 // A candidate window can show its notifications and exercise the Settings file action. The driver is copied alone.
@@ -125,7 +125,7 @@ function observeInput(terminal: vscode.Terminal, run: string): () => void {
 
 /**
  * A third agent where the runner asks for one, its fake CLI told to report no session: a released build's agent whose CLI never named
- * its conversation, which the upgrade stops and cannot resume (VERIFICATION-5.2).
+ * its conversation, which the upgrade stops and cannot resume (WIN-28).
  */
 async function sessionlessAgent(home: string) {
 	const asked = `${OUT}.${ROLE}.sessionless`;

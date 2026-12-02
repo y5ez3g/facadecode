@@ -28,7 +28,7 @@ impl ManagedAgent {
     }
 }
 
-/// A CLI a start can run: an entry of Facade Framework's settings file (CONFIGURATION-2.1).
+/// A CLI a start can run: an entry of Facade Framework's settings file (SET-6, SET-8, SET-17).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CliInfo {
     /// The name a start gives: a built-in's, such as `claude`, or the name of a CLI the settings
@@ -48,7 +48,7 @@ pub struct CliInfo {
     /// Omitted otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_installed: bool,
-    /// Whether a start can choose its model and its effort (CLIS-1.4).
+    /// Whether a start can choose its model and its effort (SET-12).
     pub overrides: Overrides,
 }
 
@@ -86,7 +86,7 @@ pub struct ManagedAgent {
     /// The display name. Names are nonempty but may repeat.
     pub name: String,
     /// The CLI: the name of its entry in Facade Framework's settings file, a built-in's such as `claude` or
-    /// an added one such as `Codex · work` (CONFIGURATION-2.1), or the program's file name for a
+    /// an added one such as `Codex · work` (SET-6, SET-8, SET-17), or the program's file name for a
     /// program started by its path or name.
     pub cli: String,
     /// The CLI's working folder at startup.

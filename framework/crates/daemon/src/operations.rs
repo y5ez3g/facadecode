@@ -405,7 +405,7 @@ impl Daemon {
     }
 
     /// One start: its CLI's entry, model, effort and prompt checked first, then its worktree made
-    /// where it asks for one, then its CLI started there (CLIS-4.2). A start that fails after making
+    /// where it asks for one, then its CLI started there (DAPI-20, LIFE-34, LIFE-35). A start that fails after making
     /// its worktree says that the worktree stays.
     async fn start_once(
         self: &Arc<Self>,
@@ -1312,7 +1312,7 @@ impl Daemon {
             )));
         }
         // A resume is a new launch: YOLO and the entry come from the settings file as it is now,
-        // the entry of the same kind as the agent ran (RULES-4.2, CONFIGURATION-3.4).
+        // the entry of the same kind as the agent ran (LIFE-24, LIFE-25, SET-16, ).
         let settings = command_line::read_settings()?;
         let yolo = settings.yolo;
         let details = crate::blocking_in_place(|| self.store.launch_details(&id))
@@ -1559,7 +1559,7 @@ impl Daemon {
     }
 
     /// Renames an agent and returns its record. A blank name gets a default name, as a start
-    /// without one does (LIFECYCLE-2.1).
+    /// without one does (LIFE-9, LIFE-19).
     pub(crate) async fn rename(
         self: &Arc<Self>,
         agent: &AgentHandle,

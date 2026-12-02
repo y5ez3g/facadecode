@@ -43,7 +43,7 @@ pub fn first_control(text: &str) -> Option<String> {
 /// The most characters an agent's name takes where Facade Framework shows it.
 const NAME_CHARS: usize = 120;
 
-/// Untrusted text as one line to show (CLIS-2.3): invisible formatting removed, control characters
+/// Untrusted text as one line to show : invisible formatting removed, control characters
 /// and runs of white space as one space, trimmed, and at most `most` characters, the last an
 /// ellipsis where it was cut between whole graphemes.
 pub fn display_line(text: &str, most: usize) -> String {

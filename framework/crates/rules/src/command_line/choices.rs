@@ -1,4 +1,4 @@
-//! Model and effort (CONFIGURATION-3.3, CLIS-1.4). A rule's `choices` section says which arguments
+//! Model and effort (SET-12, ). A rule's `choices` section says which arguments
 //! pass each one to the CLI and how to read choices already present in native arguments.
 
 use std::sync::LazyLock;
@@ -90,7 +90,7 @@ impl Choices {
     }
 
     /// Whether the person's own `words` for the CLI, parsed with `grammar`, already pick the model
-    /// and the effort (CONFIGURATION-3.3). What they pick belongs to the start, so an entry's
+    /// and the effort (SET-12). What they pick belongs to the start, so an entry's
     /// choice is not added on top.
     pub fn chosen_in(&self, grammar: &ArgsGrammar, words: &[String]) -> (bool, bool) {
         let [model, effort] = self
@@ -178,7 +178,7 @@ mod tests {
     use super::{Choices, Spelling};
     use crate::find;
 
-    /// Each CLI takes a model and an effort in its own spelling (CLIS-1.4). Muse Code's
+    /// Each CLI takes a model and an effort in its own spelling (SET-12). Muse Code's
     /// native effort option applies to the selected model. OpenCode takes neither from Facade Framework.
     #[test]
     fn each_cli_takes_a_model_and_an_effort_in_its_own_spelling() {
@@ -262,7 +262,7 @@ mod tests {
     }
 
     /// A start's own words choose a model or an effort in any spelling their CLI reads, but never
-    /// inside another option's value or after the end of the options (CONFIGURATION-3.3).
+    /// inside another option's value or after the end of the options (SET-12).
     #[test]
     fn a_start_s_own_words_choose_a_model_or_an_effort_in_each_cli_s_spelling() {
         let chosen = |cli: &str, words: &[&str]| {

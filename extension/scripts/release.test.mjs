@@ -428,7 +428,7 @@ function disposableRelease(t, { legacy = false, split = false, product = 'extens
 	const revision = pinned(['commit-tree', tree, '-m', 'Disposable release source']);
 	pinned(['update-ref', 'refs/tags/' + tag, revision]);
 	const source = { revision, tree, run: '1234', attempt: '1' };
-	// A split Extension carries its declared Framework's release, built from another commit (ARCHITECTURE-4.3)
+	// A split Extension carries its declared Framework's release, built from another commit (DEV-14)
 	const build = `${frameworkVersion}+${split ? 'framework.' : ''}1700000000.${split && product === 'extension' ? 'f'.repeat(40) : revision}`;
 	fs.writeFileSync(github, JSON.stringify({ created: false, latest: 'extension/' + oldVersion }));
 	fs.mkdirSync(mirror);

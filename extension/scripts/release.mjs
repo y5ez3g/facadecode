@@ -340,7 +340,7 @@ function nativeReleaseAssets(inputDir, { product, version }, build, packages) {
 	return { artifacts, archives };
 }
 
-/** The Framework build a tag's packages carry: an Extension's declared Framework release (ARCHITECTURE-4.3), else its tagged source's. */
+/** The Framework build a tag's packages carry: an Extension's declared Framework release (DEV-14), else its tagged source's. */
 async function taggedBuild({ product, frameworkVersion, declaredFramework, revision }) {
 	if (product === 'extension' && declaredFramework) return releasedFrameworkBuild(declaredFramework);
 	return sourceBuild(frameworkVersion, revision, { legacy: product === 'extension' && !declaredFramework });

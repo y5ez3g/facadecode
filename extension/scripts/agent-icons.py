@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild the terminal icon font from the shipped logos (LIFECYCLE-2.2).
+"""Rebuild the terminal icon font from the shipped logos (TAB-13).
 
 Asset maintenance only; neither packaging nor runtime needs Python. In a temporary
 venv install fonttools==4.60.1 and pillow==11.3.0, then run this file. COLR v0 keeps

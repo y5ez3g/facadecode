@@ -6,15 +6,15 @@
 // its arguments and the variables of Facade Extension's it was given, and takes part in the Program Status Protocol (OSC 7501) as the built-ins
 // do: it asks whether its terminal takes reports and, once answered, reports that it is idle. It waits as an agent does, drawing its
 // input the way the built-in FACADE_IT_AS names draws its own - Claude Code's by default - so that Facade Extension's reader for that CLI
-// recognizes it (CLIS-2.1). Typed or pasted text is a draft; Enter submits it, clearing the box, printing what it got and appending
+// recognizes it (TERM-56, MSG-29). Typed or pasted text is a draft; Enter submits it, clearing the box, printing what it got and appending
 // it to `<record>.received.<agent>`; Ctrl+U clears it. A native prompt after `--`, or OpenCode's `--prompt`, is taken as its first
-// message. It finds the Facade Extension server where that built-in finds it (CLIS-2.2), starts it as the CLI would - Antigravity's only once
+// message. It finds the Facade Extension server where that built-in finds it (START-25), starts it as the CLI would - Antigravity's only once
 // its MCP panel opens, by `/mcp`, or its first turn - and runs each `<record>.mcp-script.<agent>` that appears, in turn, writing
 // every answer to `<record>.mcp.<agent>` as a JSON line; `$name` strings take values earlier answers saved under that name, and
 // `until` repeats a step until its answer holds a text. With FACADE_IT_SCREEN=muse it is Muse Code as it runs on Windows: it
-// reports nothing, and ptyd reads its status from its screen (CLIS-2.3). `<record>.quirks.<agent>`, while there, has it take
+// reports nothing, and ptyd reads its status from its screen (MSG-48, DAPI-19). `<record>.quirks.<agent>`, while there, has it take
 // Enter as a slow or busy CLI does - missing so many Enters, or taking a submission only so long after its Enter - or draw a
-// screen no reader recognizes (RULES-1.6) - or ask its terminal a question, as a CLI does - or exit with a code. Everything it is given comes in a JSON line of
+// screen no reader recognizes (MSG-29) - or ask its terminal a question, as a CLI does - or exit with a code. Everything it is given comes in a JSON line of
 // `<record>.stdin.<agent>` too, as it came.
 
 import { execFileSync, spawn } from 'child_process';
@@ -112,7 +112,7 @@ if (sessionFile) {
 		}
 	}
 }
-// Claude Code names its conversation to Facade Extension's SessionStart hook, from the settings it was started with, as it starts (CLIS-2.2): the
+// Claude Code names its conversation to Facade Extension's SessionStart hook, from the settings it was started with, as it starts (START-16, START-25): the
 // Facade Framework learns the session so, where the legacy implementation's file above says it. A resumed conversation keeps its ID; a new one has one.
 {
 	const given = args.indexOf('--settings');
@@ -165,7 +165,7 @@ process.stdout.write('fake agent ready\r\n');
 
 const NBSP = ' ';
 const PLACEHOLDER = 'Try a task';
-/** The built-in whose native input and surrounding transcript this fixture draws (CLIS-2.1, 2.3). */
+/** The built-in whose native input and surrounding transcript this fixture draws (TERM-56, MSG-48). */
 const as = process.env.FACADE_IT_AS ?? (process.env.FACADE_IT_SCREEN === 'muse' ? 'muse' : 'claude');
 const lines: string[] = [as === 'muse' ? '  Muse Code 1.4.14' : 'fake agent ready'];
 
@@ -173,7 +173,7 @@ function appendTranscript(text: string): void {
 	lines.push(...text.split('\n').map((line, index) => as === 'muse' ? `${index === 0 ? '❯ ' : '  '}${line}` : line));
 }
 let draft = '';
-/** Where the paste in its draft starts: what was typed before it stays as typed, as a lead does (COLLABORATION-2.1). */
+/** Where the paste in its draft starts: what was typed before it stays as typed, as a lead does (MSG-39). */
 let pastedFrom: number | undefined;
 
 // A native prompt: after `--`, or OpenCode's `--prompt`
@@ -193,7 +193,7 @@ const inverse = (text: string) => `\x1b[7m${text}\x1b[27m`;
 const SAVE_CURSOR = '\x1b7';
 
 /**
- * Its input as each built-in draws its own, `shown` its draft or nothing (CLIS-2.1): Claude Code's frame with a dim placeholder;
+ * Its input as each built-in draws its own, `shown` its draft or nothing (TERM-56, MSG-29): Claude Code's frame with a dim placeholder;
  * Codex's prompt above its footer; Antigravity's `>` frame with its hints under it; Muse Code's frame, its upper rule labeled, its
  * model line under it; Pi's editor between two rules with its own cursor drawn, its folder and figures under it; OpenCode's box with
  * its bar, its placeholder words, its agent row and its bottom.
@@ -233,9 +233,9 @@ interface Quirks {
 	readonly title?: string;
 	/** A separate, undecorated report title, sent after the terminal title to catch source-precedence regressions. */
 	readonly reportedTitle?: string;
-	/** Questions to its terminal - its cursor, the device attributes, its colours - written once, as the quirk is given (ARCHITECTURE-2.3). */
+	/** Questions to its terminal - its cursor, the device attributes, its colours - written once, as the quirk is given (TAB-23). */
 	readonly ask?: string;
-	/** An exit with this code, as the quirk is given: a CLI that ends by itself, a crash where it is not 0 (RULES-3.3). */
+	/** An exit with this code, as the quirk is given: a CLI that ends by itself, a crash where it is not 0 (LIFE-15). */
 	readonly exit?: number;
 }
 const QUIRKS = `${record}.quirks.${agent}`;
@@ -260,7 +260,7 @@ function draw(): void {
 	if (!draft) {
 		pastedFrom = undefined;
 	}
-	// Each CLI's placeholder for a long paste, counted as that CLI counts it (CLIS-2.1), after what was typed before the paste
+	// Each CLI's placeholder for a long paste, counted as that CLI counts it (MSG-33, MSG-35), after what was typed before the paste
 	const typed = draft.slice(0, pastedFrom ?? 0);
 	const pasted = draft.slice(pastedFrom ?? 0);
 	const lineCount = pasted.split('\n').length;
@@ -427,7 +427,7 @@ function start(): void {
 	}
 	const decoder = new StringDecoder('utf8');
 	process.stdin.on('data', (chunk: Buffer) => {
-		// The bytes before decoding, so a person's terminal input can be checked independently of its screen (LIFECYCLE-2.2).
+		// The bytes before decoding, so a person's terminal input can be checked independently of its screen (TAB-15).
 		fs.appendFileSync(`${record}.bytes.${agent}`, chunk);
 		if (process.env.FACADE_IT_CUTOVER) {
 			const target = `${record}.trace-input-pid`;
@@ -471,7 +471,7 @@ function start(): void {
 	// Bracketed paste on, as Claude Code turns it on: a paste comes whole, its line breaks no Enter
 	process.stdout.write('\x1b[?2004h');
 	draw();
-	// Muse Code as it runs on Windows takes no part in the Program Status Protocol: its screen is read instead (CLIS-2.3)
+	// Muse Code as it runs on Windows takes no part in the Program Status Protocol: its screen is read instead (MSG-48, DAPI-19)
 	if (process.env.FACADE_IT_SCREEN !== 'muse') {
 		process.stdout.write(`${ESC}]7501;?${ST}`);
 	}
@@ -490,7 +490,7 @@ function start(): void {
 
 /**
  * Whether it stands in for Antigravity: the legacy implementation's `agy-settings.json`, or the built-in this fixture was told to draw
- * (CLIS-3.4). Read that CLI's settings from its file, or from the earlier framework's inline JSON. The keys alone tell nothing, as
+ * (START-28). Read that CLI's settings from its file, or from the earlier framework's inline JSON. The keys alone tell nothing, as
  * a Claude Code entry's own may hold the same ones.
  */
 const settingsAt = args.indexOf('--settings');
@@ -510,7 +510,7 @@ function tomlValue(text: string): unknown {
 }
 
 /**
- * The Facade Extension server it was given, found where each built-in finds it (CLIS-2.2): Claude Code's `--mcp-config`, Codex's
+ * The Facade Extension server it was given, found where each built-in finds it (START-25): Claude Code's `--mcp-config`, Codex's
  * `-c mcp_servers.facade.*`, Pi's `-e` extension, OpenCode's inline configuration, Antigravity's plugin (`agyPlugin`), Muse Code's
  * entry in the folder's `.mcp.json` with its `${NAME:-}` references read from its environment. None where it was given none.
  */

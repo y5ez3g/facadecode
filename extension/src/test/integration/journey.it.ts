@@ -25,9 +25,9 @@ const AVATAR = process.env.FACADE_IT_AVATAR ?? `avatar-${CLI}.png`;
 const AGENTS_HOME = process.env.FACADE_IT_AGENTS_HOME;
 
 /**
- * The arguments each built-in is started with in a folder with YOLO on, the default (CLIS-1.3, 3.3), after its Facade Framework tools' own,
- * which the tools' journey checks (CLIS-3.2); Claude Code's and Codex's are checked apart.
- * The suite's program starts with exactly its args (CONFIGURATION-2.3).
+ * The arguments each built-in is started with in a folder with YOLO on, the default (START-11, START-12), after its Facade Framework tools' own,
+ * which the tools' journey checks (START-7); Claude Code's and Codex's are checked apart.
+ * The suite's program starts with exactly its args (START-24).
  */
 const ARGUMENTS: { readonly [cli: string]: readonly string[] } = {
 	agy: ['--mode', 'accept-edits', '--dangerously-skip-permissions'],
@@ -123,7 +123,7 @@ async function newCard(): Promise<PanelState['cards'][number]> {
 	const before = new Set((await state()).cards.map(card => card.runId));
 	const launch = vscode.commands.executeCommand('facade.newAgent');
 	// The picker shows once its CLIs are found: accepted as soon as it is there, however long that takes. A new card goes last
-	// (PANEL-2.1): it is the one not there before.
+	// (VIEW-41): it is the one not there before.
 	const card = until('a new card', async () => {
 		const now = await state();
 		const added = now.cards.find(card => !before.has(card.runId));
@@ -138,7 +138,7 @@ async function newCard(): Promise<PanelState['cards'][number]> {
 	return added;
 }
 
-/** A card leaves once its agent's end is confirmed (LIFECYCLE-3.1, PANEL-2.1). */
+/** A card leaves once its agent's end is confirmed (AGENT-14, VIEW-9). */
 async function cardLeft(runId: string): Promise<void> {
 	await until('the stopped card to leave', async () =>
 		(await state()).cards.every(card => card.runId !== runId) ? true : undefined);
@@ -149,7 +149,7 @@ async function stopAndRemove(runId: string): Promise<void> {
 	await cardLeft(runId);
 }
 
-/** An agent Facade Framework starts for a terminal in `folder`, not for this window (PANEL-2.3 ②): its full reference. */
+/** An agent Facade Framework starts for a terminal in `folder`, not for this window (PICK-11 ②): its full reference. */
 async function startForTerminal(folder: string, name: string): Promise<string> {
 	fs.mkdirSync(folder, { recursive: true });
 	const user = path.join(path.dirname(RECORD), 'terminal-agent-home');
@@ -205,7 +205,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		const pidFile = `${RECORD}.${alias}`;
 		const pid = await until('the fake CLI to start', async () => fixturePid(pidFile));
 		assert.ok(alive(pid));
-		// A built-in's maker avatar; a program's white robot, on its card and its tab (PANEL-1.3, LIFECYCLE-2.2, CONFIGURATION-2.4)
+		// A built-in's maker avatar; a program's white robot, on its card and its tab (VIEW-15, TAB-13, VIEW-16)
 		if (CUSTOM) {
 			assert.deepStrictEqual(card.avatar, { file: 'robot-pearl-face.svg', eyes: 'robot-eyes.svg' });
 			assert.strictEqual(((terminal.creationOptions as vscode.TerminalOptions).iconPath as vscode.ThemeIcon).id, 'facade-robot-pearl');
@@ -240,7 +240,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		} else if (CLI === 'pi') {
 			assert.strictEqual(launch.args.includes('--approve'), false, 'startup approvals for a person starting Pi');
 		}
-		// Check the folder trust in Antigravity's isolated settings (CLIS-3.3).
+		// Check the folder trust in Antigravity's isolated settings (START-12).
 		if (CLI === 'agy') {
 			// Facade Framework gives the run's settings by file, or inline in earlier builds
 			const argument = launch.args[launch.args.indexOf('--settings') + 1];
@@ -250,8 +250,8 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			assert.strictEqual(folderTrusted, false, 'folder trust for a person starting Antigravity');
 		}
 		// The CLI asked whether its terminal takes reports, was answered by ptyd and reported idle - or, Muse Code reporting nothing,
-		// its screen showed its empty input: the card says not working, without a dot (CLIS-2.3). Until then it was
-		// starting, never red (CLIS-2.3)
+		// its screen showed its empty input: the card says not working, without a dot (VIEW-23). Until then it was
+		// starting, never red (VIEW-23)
 		const dots = new Set([card.dot]);
 		const reported = await until('its idle report', async () => {
 			const now = (await state()).cards.find(each => each.runId === card.runId);
@@ -267,7 +267,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			await new Promise(resolve => setTimeout(resolve, 1_000));
 			const shown = (await state()).cards.find(each => each.runId === card.runId);
 			assert.ok(shown);
-			// The card's lines and accessible label never say a title (PANEL-1.4); the details' title line is the CLI's own (PANEL-1.5)
+			// The card's lines and accessible label never say a title (VIEW-25); the details' title line is the CLI's own (VIEW-33)
 			const said = [shown.name, shown.line, shown.label];
 			assert.deepStrictEqual(said.filter(line => /Checking responsive layout|检查标题更新|Plain activity title/.test(line)), [], JSON.stringify(shown));
 			assert.strictEqual(unspun(terminal.name), card.name, 'CLI titles never change the native terminal name');
@@ -281,7 +281,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		} catch (error) {
 			throw new Error(`${error.message}. Run ${card.runId}, fixture PID ${pid}.`, { cause: error });
 		}
-		// Its card leaves once the end is confirmed, as every ended agent's does (LIFECYCLE-3.1)
+		// Its card leaves once the end is confirmed, as every ended agent's does (AGENT-14)
 		await cardLeft(card.runId);
 		firstRun = undefined;
 	});
@@ -308,7 +308,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		}
 	});
 
-	test('LIFECYCLE-2.2: a person types English, Chinese and emoji in an agent terminal, unchanged and without submitting', async function () {
+	test('TAB-15: a person types English, Chinese and emoji in an agent terminal, unchanged and without submitting', async function () {
 		if (CUSTOM) { this.skip(); }
 		const card = await newCard();
 		let watching: vscode.Disposable | undefined;
@@ -346,12 +346,12 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		}
 	});
 
-	test('LIFECYCLE-2.2: a split of an agent\'s tab becomes, in the new group, an ordinary terminal in the agent\'s folder; the agent stays in its group, no agent starts, and no empty tab is left', async function () {
+	test('TAB-10: a split of an agent\'s tab becomes, in the new group, an ordinary terminal in the agent\'s folder; the agent stays in its group, no agent starts, and no empty tab is left', async function () {
 		if (CLI !== 'claude') { this.skip(); }
 		this.timeout(90_000);
 		const seen = () => JSON.stringify({
 			groups: vscode.window.tabGroups.all.map(group => ({ column: group.viewColumn, active: group.isActive, tabs: group.tabs.map(tab => [tab.input instanceof vscode.TabInputTerminal ? 'terminal' : 'other', unspun(tab.label), tab.isActive]) })),
-			// What the editor says of each terminal's start: a copy has neither a shell nor a pseudoterminal of its own (LIFECYCLE-2.2)
+			// What the editor says of each terminal's start: a copy has neither a shell nor a pseudoterminal of its own (TAB-10)
 			terminals: vscode.window.terminals.map(each => [each.name, Object.fromEntries(Object.entries(each.creationOptions).map(([key, value]) => [key, key === 'env' ? (value ? 'set' : value) : key === 'pty' ? 'pty' : value]))])
 		});
 		const cards: string[] = [];
@@ -368,7 +368,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			const copied = await until('a copy, or none', async () => opened.length ? true : undefined, 5_000).catch(() => false);
 			if (!copied) {
 				listening.dispose();
-				// No copy reported, so none to put a terminal in place of: the agent stays as it was, alone (LIFECYCLE-2.2). Only an editor
+				// No copy reported, so none to put a terminal in place of: the agent stays as it was, alone (TAB-10). Only an editor
 				// before 1.144 may make none - 1.105 opens an empty group - so that a later one making none is a regression seen
 				const [major, minor] = vscode.version.split('.').map(Number);
 				assert.ok(major === 1 && minor < 144, `VS Code ${vscode.version} copies a terminal tab it splits, and no copy was seen: ${seen()}`);
@@ -401,7 +401,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		}
 	});
 
-	test('PANEL-3.3: native Modern UI settings reach the webview initially and on live changes, with a traditional fallback on older editors', async function () {
+	test('VIEW-67: native Modern UI settings reach the webview initially and on live changes, with a traditional fallback on older editors', async function () {
 		if (CLI !== 'claude') { this.skip(); }
 		const setting = 'workbench.experimental.modernUI';
 		const configuration = vscode.workspace.getConfiguration();
@@ -429,7 +429,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		}
 	});
 
-	test('LIFECYCLE-3.3, 3.4: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab\'s follow each other both ways', async function () {
+	test('AGENT-6, TAB-27: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab\'s follow each other both ways', async function () {
 		if (CUSTOM) { this.skip(); }
 		const folder = vscode.workspace.workspaceFolders![0].uri.fsPath;
 		// Facade Framework matches the exact queried folder
@@ -453,13 +453,13 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 				await vscode.commands.executeCommand(target < picker.active ? 'workbench.action.quickOpenSelectPrevious' : 'workbench.action.quickOpenSelectNext');
 				return undefined;
 			}).catch(error => { throw new Error(`${(error as Error).message}; picker: ${JSON.stringify(lastPicker)}`); });
-			// The CLI's own saved session is listed under its separator (LIFECYCLE-3.2)
+			// The CLI's own saved session is listed under its separator (PICK-33)
 			assert.strictEqual(lastPicker?.title, 'Resume Agent');
 			const savedAt = lastPicker!.labels.indexOf('Saved CLI Sessions');
 			assert.ok(savedAt >= 0 && savedAt < lastPicker!.labels.indexOf(fixture.title), `the saved session under Saved CLI Sessions: ${JSON.stringify(lastPicker)}`);
 			await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
 			await history;
-			// A saved session's new agent is named by Facade Framework (LIFECYCLE-3.3)
+			// A saved session's new agent is named by Facade Framework (AGENT-6)
 			const card = await until('the resumed card', async () => (await started())[0]);
 			assert.ok(/^[A-Z][a-z]{2,7}$/.test(card.name) && card.name !== fixture.title, `Resume assigns a short name, not the history title: ${card.name}`);
 			const alias = fixtureAlias(card);
@@ -479,7 +479,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			const agentTab = (pinned: boolean) => vscode.window.tabGroups.all.flatMap(group => group.tabs)
 				.some(tab => tab.input instanceof vscode.TabInputTerminal && unspun(tab.label) === card.name && tab.isPinned === pinned);
 			const tabs = () => JSON.stringify(vscode.window.tabGroups.all.flatMap(group => group.tabs).map(tab => ({ label: tab.label, pinned: tab.isPinned, active: tab.isActive, groupActive: tab.group.isActive })));
-			// LIFECYCLE-3.4: a Pin from either surface saves the same intent and updates the other; Unpin synchronizes too
+			// TAB-27: a Pin from either surface saves the same intent and updates the other; Unpin synchronizes too
 			await until('the Pin to mark its native tab', async () => agentTab(true) || undefined).catch(error => {
 				throw new Error(`${(error as Error).message}: ${tabs()}`);
 			});
@@ -513,7 +513,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		}
 	});
 
-	test('PANEL-1.3: a card\'s Pin button pins and unpins only its own agent\'s session', async function () {
+	test('VIEW-21: a card\'s Pin button pins and unpins only its own agent\'s session', async function () {
 		// Once, with the first built-in: the button is the panel's, whatever the CLI
 		if (CLI !== 'claude') {
 			this.skip();
@@ -560,7 +560,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 	});
 
 	// Last in the suite, as it leaves the filter at All
-	test('PANEL-1.2, 2.3, LIFECYCLE-2.3: Auto shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing; the filtered empty page counts the others and Show All Agents shows them; with none left, No running agents', async function () {
+	test('VIEW-6, VIEW-7, PICK-11, PICK-45: Auto shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing; the filtered empty page counts the others and Show All Agents shows them; with none left, No running agents', async function () {
 		// Once, with the first built-in: the filter is the panel's, whatever the CLI
 		if (CLI !== 'claude') {
 			this.skip();

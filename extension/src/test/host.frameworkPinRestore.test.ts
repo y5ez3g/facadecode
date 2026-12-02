@@ -9,7 +9,7 @@ import { TestEmitter, withModules } from './withModules';
 
 const MACHINE = '00000000-0000-4000-8000-000000000001';
 
-suite('Facade Framework agents: a reload brings the pinned tabs back (LIFECYCLE-3.5)', () => {
+suite('Facade Framework agents: a reload brings the pinned tabs back (TAB-36)', () => {
 	test('DAPI-28: a lost Pin restart reuses its request ID and an expired restart sends nothing', async () => {
 		const now = Date.now();
 		const requestId = `start-${now - 5_000}-${'f'.repeat(32)}`;

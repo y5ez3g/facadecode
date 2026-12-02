@@ -90,7 +90,7 @@ export function readLegacyPins(file: string | undefined): LegacyPinInput | undef
 	}
 	const pins: Pin[] = [];
 	const unrecognized: unknown[] = [];
-	// Preserve the unsupported input while recovering only the recognized Pin format (ARCHITECTURE-4.2).
+	// Preserve the unsupported input while recovering only the recognized Pin format (WIN-25).
 	for (const pin of saved) {
 		if (isPin(pin)) { pins.push(pin); }
 		else { unrecognized.push(pin); }

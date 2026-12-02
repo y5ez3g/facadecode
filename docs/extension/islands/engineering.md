@@ -387,11 +387,12 @@ serves with other bytes than the Release's stops the release.
 
 ### Retired rule IDs
 
-Facade Framework's code and docs still cite rule IDs of the extension's documents that 0.1.5 had. Those documents are
-gone; a Framework change will rename the citations. Until then each ID below means the rule that covers it now.
-`CONFIGURATION-3` and `CONFIGURATION-4` appear only in lists, as `CONFIGURATION-2, 3` and `CONFIGURATION-1.4, 2, 3, 4`.
+Until 0.1.6, Facade Framework's code and docs cited rule IDs of the extension's documents that 0.1.5 had. Those
+documents are gone, and the citations now name the rules that cover them. The table stays as the key to older
+commits, pull requests and issues: each ID below means the rule that covers it now. `CONFIGURATION-3` and
+`CONFIGURATION-4` appeared only in lists, as `CONFIGURATION-2, 3` and `CONFIGURATION-1.4, 2, 3, 4`.
 
-| Old ID | Cited in | Covered now by |
+| Old ID | Cited in before 0.1.6 | Covered now by |
 | --- | --- | --- |
 | CONFIGURATION-1 | `framework/crates/base/src/settings.rs` | [SET-1](../../framework/spec/interfaces/settings.md) to SET-5 |
 | CONFIGURATION-1.3 | `framework/crates/base/src/settings.rs` (`TEMPLATE`) | [SET-2](../../framework/spec/interfaces/settings.md) |

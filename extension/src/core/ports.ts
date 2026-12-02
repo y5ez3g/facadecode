@@ -2,7 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The contracts between the core and its environment (ARCHITECTURE-1.3): the core decides, these ports act. Only plain data
+// The contracts between the core and its environment (ISL-7): the core decides, these ports act. Only plain data
 // crosses them, so the core is tested with fakes and never imports vscode, sockets or a CLI's screen parser.
 
 import type { AgentRef, AgentState } from '../base/frameworkProtocol';
@@ -15,14 +15,14 @@ export interface Disposable {
 /** Subscribes `listener`; the returned disposable unsubscribes it. */
 export type Event<T> = (listener: (value: T) => void) => Disposable;
 
-/** One accepted launch, unique across the client network and never reassigned: `run-<32 hex>` (RULES-2.2). */
+/** One accepted launch, unique across the client network and never reassigned: `run-<32 hex>` (AGENT-9, LIFE-1). */
 export type RunId = string;
 
-/** A qualified execution location: `loc-<hash of environment and canonical path>` (RULES-2.4, WORKTREES-1.2). */
+/** A qualified execution location: `loc-<hash of environment and canonical path>` (PICK-54, PICK-5). */
 export type LocationId = string;
 
 // ---------------------------------------------------------------------------------------------------------------------------
-// Locations (WORKTREES-1)
+// Locations (PICK-54)
 
 export interface WorkspaceFolderInfo {
 	readonly index: number;
@@ -39,11 +39,11 @@ export interface Location {
 	readonly id: LocationId;
 	/** The execution path in its own environment, as opened (not canonicalized for display). */
 	readonly path: string;
-	/** The location's URI, keeping the window's remote authority (WORKTREES-3.1). */
+	/** The location's URI, keeping the window's remote authority (PICK-5). */
 	readonly uri: string;
 	/** `local`, or the remote environment the window runs in. */
 	readonly environment: string;
-	/** Its branch, else its folder's name (WORKTREES-1.2). */
+	/** Its branch, else its folder's name (VIEW-33). */
 	readonly label: string;
 	/** The workspace folders this location is associated with, first the one it is listed under. */
 	readonly folders: readonly WorkspaceFolderInfo[];
@@ -57,13 +57,13 @@ export interface Location {
 	readonly git: GitState;
 	/**
 	 * For a folder inside a main checkout, worktree or folder - a conversation's own folder, which Resume runs it in - the location it
-	 * is inside: no picker offers it, and its agents count and show as that location's (WORKTREES-1.2).
+	 * is inside: no picker offers it, and its agents count and show as that location's (PICK-5).
 	 */
 	readonly within?: LocationId;
 }
 
 export interface Catalog {
-	/** Editor folder order; within a folder, the opened location first (WORKTREES-1.2). */
+	/** Editor folder order; within a folder, the opened location first (PICK-5). */
 	readonly locations: readonly Location[];
 	readonly folders: readonly WorkspaceFolderInfo[];
 	/** Whether Git metadata is still being read for some folder; plain folders are always present. */
@@ -74,18 +74,18 @@ export interface LocationPort {
 	/** Validates a conversation cwd inside this window, without changing successful-launch history. */
 	conversationLocation?(cwd: string): Location | undefined;
 	rememberLocation?(cwd: string): LocationId | undefined;
-	/** Returns at once; ordinary folders are always present, Git metadata follows (WORKTREES-1.1). */
+	/** Returns at once; ordinary folders are always present, Git metadata follows (PICK-54). */
 	snapshot(): Catalog;
 	resolve(id: LocationId): Location | undefined;
-	/** Re-reads Git where needed; errors stay with the caller (WORKTREES-1.1, 1.3). */
+	/** Re-reads Git where needed; errors stay with the caller (PICK-54, PICK-55). */
 	refresh(): Promise<void>;
 	readonly onDidChange: Event<void>;
 }
 
-/** A location from location.list, identified by its machine and path (WORKTREES-1.2). */
+/** A location from location.list, identified by its machine and path (PICK-5). */
 export interface MachineLocation extends PlaceFacts {
 	readonly machine: string;
-	/** A worktree's repository's main folder, or a bare repository's own, on the same machine (PANEL-2.3). */
+	/** A worktree's repository's main folder, or a bare repository's own, on the same machine (PICK-4). */
 	readonly mainPath?: string;
 }
 
@@ -115,26 +115,26 @@ export interface LaunchPreferences {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
-// CLIs (CLIS-1, CLIS-3)
+// CLIs
 
 /**
- * Why an agent runs without its Facade Framework tools, as the card says it in plain words (PANEL-1.4): its CLI starts through cmd.exe, which
+ * Why an agent runs without its Facade Framework tools, as the card says it in plain words (VIEW-26): its CLI starts through cmd.exe, which
  * cannot take their arguments; the files they need could not be written; or its folder holds another `facade` skill or server.
  */
 /**
- * Why a run has no Facade Framework tools, for the person's words (CLIS-2.2): its CLI runs through cmd.exe, its files could not be written, a
+ * Why a run has no Facade Framework tools, for the person's words (VIEW-26): its CLI runs through cmd.exe, its files could not be written, a
  * file of the person's is in the way, or a variable of theirs the tools' would go on could not be read.
  */
 export type ToolsProblem = 'cmd' | 'files' | 'conflict' | 'variable' | 'disconnected';
 
-/** A reason Facade Extension itself gives, by its kind and values, so that the person's language can say it (UX-2.4); the English is its message. */
+/** A reason Facade Extension itself gives, by its kind and values, so that the person's language can say it (EXT-13); the English is its message. */
 export interface FacadeReason {
 	readonly kind: string;
 	readonly values: readonly string[];
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
-// Execution: the agent's editor terminal and its process, held by ptyd (ARCHITECTURE-2.3, LIFECYCLE-1.5, 2.2, 3.1)
+// Execution: the agent's editor terminal and its process, held by ptyd (TAB-23)
 
 /** What the terminal shows of a run, from acceptance on. */
 export interface PairFacts {
@@ -144,14 +144,14 @@ export interface PairFacts {
 	readonly displayName: string;
 	readonly command: string;
 	readonly cwd: string;
-	/** Where its tab is to open, or that it stays hidden: a reload opens a pinned agent's there, in its turn (LIFECYCLE-3.5). */
+	/** Where its tab is to open, or that it stays hidden: a reload opens a pinned agent's there, in its turn (TAB-38). */
 	readonly tab?: TabPlace;
-	/** Its agent holds a Pin: the group's one unpinned agent tab does not count it (LIFECYCLE-2.2). */
+	/** Its agent holds a Pin: the group's one unpinned agent tab does not count it (TAB-26). */
 	readonly pinned?: true;
 }
 
 /**
- * Where a run's tab is, kept with its process - a reload opens a pinned agent's tab in that group (LIFECYCLE-3.5, ARCHITECTURE-3.1): open
+ * Where a run's tab is, kept with its process - a reload opens a pinned agent's tab in that group (TAB-38, DATA-7): open
  * in the editor group of `column`, or hidden. None is a build's that kept no such record.
  */
 export type TabPlace = { readonly column: number } | 'hidden';
@@ -160,7 +160,7 @@ export type Activity = 'working' | 'not_working' | 'unknown';
 
 /**
  * What a Facade result reports, read from the first sentence of Facade Framework's own result text, whose record has no result kind;
- * a sentence it does not recognize is `other` (COLLABORATION-2.2). `agent` is the other agent's name, `recipient` its reference.
+ * a sentence it does not recognize is `other` (VIEW-30). `agent` is the other agent's name, `recipient` its reference.
  */
 export type FacadeResult = { readonly kind: 'requires'; readonly agent: string; readonly need: 'permission' | 'input' | 'sign-in' | 'attention' }
 	| { readonly kind: 'toolsUnavailable'; readonly agent: string }
@@ -171,7 +171,7 @@ export type FacadeResult = { readonly kind: 'requires'; readonly agent: string; 
 	| { readonly kind: 'other' };
 
 /**
- * Who sent what a card's second line says, as Facade Framework's record keeps it (PANEL-1.4, 1.5): the person typing in its terminal,
+ * Who sent what a card's second line says, as Facade Framework's record keeps it (VIEW-29, VIEW-38): the person typing in its terminal,
  * `facade send` from the command line, another agent by its name, or a Facade result. `alias` and `window` are an earlier build's
  * and are never set for a Facade Framework card.
  */
@@ -180,9 +180,9 @@ export type SaidSource = { readonly kind: 'person' } | { readonly kind: 'command
 	| { readonly kind: 'facade'; readonly result?: FacadeResult };
 
 // ---------------------------------------------------------------------------------------------------------------------------
-// Conversations (RULES-2.2, 4.2; CLIS-2.4; LIFECYCLE-3.2, 3.3)
+// Conversations (; ; PICK-30)
 
-/** A conversation's identity: its execution environment, CLI and the vendor's exact session ID (RULES-2.2). */
+/** A conversation's identity: its execution environment, CLI and the vendor's exact session ID (AGENT-19). */
 export interface ConversationKey {
 	readonly environment: string;
 	readonly cli: string;
@@ -191,17 +191,17 @@ export interface ConversationKey {
 
 /**
  * The conversation a Pin restores: without a session where its agent was pinned before its CLI named one. That Pin starts a new
- * conversation of the CLI and takes the one the CLI names (LIFECYCLE-3.4).
+ * conversation of the CLI and takes the one the CLI names.
  */
 export type PinnedConversation = Omit<ConversationKey, 'sessionId'> & {
 	readonly sessionId?: string;
-	/** The built-in its CLI ran, where known: a restoration under an entry of another type is refused (CONFIGURATION-3.4). */
+	/** The built-in its CLI ran, where known: a restoration under an entry of another type is refused (AGENT-32). */
 	readonly builtIn?: string;
 };
 
-/** Saved intent to restore an exact conversation in this workspace (RULES-2.2, 4.2; LIFECYCLE-3.4). */
+/** Saved intent to restore an exact conversation in this workspace (AGENT-19). */
 export interface Pin {
-	/** `pin-<hex>`: identifies the Pin across runs; the panel orders the Pin area by it (PANEL-2.1). */
+	/** `pin-<hex>`: identifies the Pin across runs; the panel orders the Pin area by it (VIEW-41). */
 	readonly id: string;
 	readonly conversation: PinnedConversation;
 	readonly location: LocationId;
@@ -226,12 +226,12 @@ export type FrameworkPin = Pin & {
 };
 
 // ---------------------------------------------------------------------------------------------------------------------------
-// Runs as the core records them (RULES-2.2, 3.1)
+// Runs as the core records them (VIEW-9)
 
 export interface RunError {
-	/** The reason as the person reads it, in their language where Facade Extension words it (UX-2.4). */
+	/** The reason as the person reads it, in their language where Facade Extension words it (EXT-13). */
 	readonly reason: string;
-	/** The same reason in English, for agents and logs (UX-1.3, MCP-1.2), where it differs from `reason`. */
+	/** The same reason in English, for agents and logs (WIN-36), where it differs from `reason`. */
 	readonly english?: string;
 	/** Where the error came from: `launch`, `cli`, `exit`, `activity`, `location`... */
 	readonly source: string;
@@ -239,12 +239,12 @@ export interface RunError {
 }
 
 export interface RunFacts {
-	/** The Facade Framework facts for a card on the Facade Framework (PANEL-4.1). */
+	/** The Facade Framework facts for a card on the Facade Framework (VIEW-9). */
 	readonly framework?: {
 		readonly reference: AgentRef;
 		readonly state: Exclude<AgentState, 'online'>;
 		readonly machine?: string;
-		/** Whether its machine is this window's: the details add ` · {machine}` otherwise (PANEL-1.5). Always set for a card. */
+		/** Whether its machine is this window's: the details add ` · {machine}` otherwise (VIEW-33). Always set for a card. */
 		readonly local?: boolean;
 	};
 	/** The copyable, machine-qualified Facade Framework reference. */
@@ -252,20 +252,20 @@ export interface RunFacts {
 	readonly sessionId?: string;
 	readonly resumable?: boolean;
 	/**
-	 * Whether it can be pinned (LIFECYCLE-3.4): its conversation is known to be saved, or it runs a CLI that names the conversation
-	 * it holds, also before it has one (LIFECYCLE-3.4).
+	 * Whether it can be pinned (AGENT-17): its conversation is known to be saved, or it runs a CLI that names the conversation
+	 * it holds, also before it has one (AGENT-22).
 	 */
 	readonly pinnable?: boolean;
 	readonly pin?: string;
-	/** This workspace's roster lists it: started or resumed here, or descended from one that was (PANEL-2.3's ②). */
+	/** This workspace's roster lists it: started or resumed here, or descended from one that was (PICK-11's ②). */
 	readonly member?: true;
 	readonly id: RunId;
-	/** `#aN` (LIFECYCLE-2.1, RULES-2.3): unique across the client network and never reassigned. */
+	/** `#aN` (LIFE-1): unique across the client network and never reassigned. */
 	readonly alias: string;
 	readonly name: string;
 	readonly cli: string;
 	/**
-	 * The built-in whose adapter runs it, as its launch planned it (CONFIGURATION-2.3): its store, exits and session hooks go by it whatever
+	 * The built-in whose adapter runs it, as its launch planned it (START-24): its store, exits and session hooks go by it whatever
 	 * the settings say later. None for a program, and for a run an earlier build started, whose `cli` is its built-in where it ran one.
 	 */
 	readonly builtIn?: string;
@@ -282,39 +282,39 @@ export interface RunFacts {
 	readonly startedAt?: number;
 	readonly activity: Activity;
 	readonly disconnected?: boolean;
-	/** Whether the run's CLI proved it reports activity; without it activity is unknown (RULES-3.2). */
+	/** Whether the run's CLI proved it reports activity; without it activity is unknown. */
 	readonly reporting: boolean;
-	/** Its bound passed before its CLI showed its activity or its Facade Framework tools connected: it did not start properly, red (RULES-3.2). */
+	/** Its bound passed before its CLI showed its activity or its Facade Framework tools connected: it did not start properly, red (VIEW-26). */
 	readonly notReady?: true;
 	readonly blocker?: { readonly kind: 'permission' | 'question' | 'auth' | 'unknown'; readonly text?: string };
 	/**
-	 * Its conversation's complete title as its CLI stores it in its own history, the one Resume Agent lists (CLIS-2.4): none before its CLI
+	 * Its conversation's complete title as its CLI stores it in its own history, the one Resume Agent lists (VIEW-33): none before its CLI
 	 * saved the conversation. Never its terminal's title, nor a CLI's report's.
 	 */
 	readonly title?: string;
 	/**
 	 * Its CLI's own name for its session, as the agents watch gives the editor one (`session_name`): the name its details say for the
-	 * session, before the title (PANEL-1.5). Facade Framework 0.0.2 gives the editor none (DAPI-17).
+	 * session, before the title (VIEW-33). Facade Framework 0.0.2 gives the editor none (DAPI-17).
 	 */
 	readonly sessionName?: string;
 	/**
-	 * The last message sent to it (PANEL-1.4): what its CLI took from its input after the person's Enter, or a message Facade Extension
+	 * The last message sent to it (VIEW-29): what its CLI took from its input after the person's Enter, or a message Facade Extension
 	 * delivered. Its card's second line says it from then on.
 	 */
 	readonly said?: string;
-	/** Who sent `said`, kept with it (PANEL-1.4, 1.5). */
+	/** Who sent `said`, kept with it (VIEW-29, VIEW-38). */
 	readonly saidSource?: SaidSource;
-	/** Where its tab is (LIFECYCLE-3.5). */
+	/** Where its tab is (TAB-38). */
 	readonly tab?: TabPlace;
-	/** The unresolved error that makes the card red (RULES-3.2): launch failure, abnormal exit, reported error. */
+	/** The unresolved error that makes the card red (VIEW-23): launch failure, abnormal exit, reported error. */
 	readonly error?: RunError;
-	/** How the process ended, where it ended and the pair is retained (abnormal exit or failed launch, RULES-3.3). */
+	/** How the process ended, where it ended and the pair is retained (abnormal exit or failed launch). */
 	readonly end?: { readonly kind: 'abnormal' | 'failed'; readonly code?: number; readonly signal?: string; readonly at: number };
-	/** Its creation tree: the person's agent it comes from, and the agent that started it where an agent did (RULES-2.2, 4.3). */
+	/** Its creation tree: the person's agent it comes from, and the agent that started it where an agent did (LIFE-29, PICK-11). */
 	readonly root: RunId;
 	readonly creator?: RunId;
 	readonly origin: 'human' | 'agent';
-	/** The request ID its creator gave the start: the same one again answers this run, never another start (MCP-1.1). */
+	/** The request ID its creator gave the start: the same one again answers this run, never another start. */
 	readonly requestId?: string;
 	/** The original creation prompt's message ID; no new prompt is inferred from a repeated request. */
 	readonly promptId?: string;
@@ -322,39 +322,39 @@ export interface RunFacts {
 	readonly startCallId?: string;
 	/** Reserved final receipt, allocated before accepting this start. */
 	readonly resultMessageId?: string;
-	/** The model and effort this start asked for, where it asked (CLIS-1.4). */
+	/** The model and effort this start asked for, where it asked. */
 	readonly model?: string;
 	readonly effort?: string;
-	/** Its CLI's installed version, where the installation says it: shown in diagnostics only (CLIS-2.1). */
+	/** Its CLI's installed version, where the installation says it: shown in diagnostics only. */
 	readonly version?: string;
-	/** Tool connection axis (RULES-3.1): injected and connecting, connected, failed to inject, or none injected (CLIS-2.2). */
+	/** Tool connection axis (VIEW-26): injected and connecting, connected, failed to inject, or none injected (VIEW-26). */
 	readonly tools: 'connecting' | 'available' | 'unavailable' | 'not_injected';
 	/** Why the Facade Framework tools could not be injected, where they could not: the CLI runs without them. English, for agents and the log. */
 	readonly toolsReason?: string;
-	/** The same, by kind, for the person's words (PANEL-1.4). */
+	/** The same, by kind, for the person's words (VIEW-26). */
 	readonly toolsProblem?: ToolsProblem;
 }
 
 export interface RunChange {
 	readonly run: RunId;
-	/** For `removed`: an exit removes after its process ended normally; a close or location removal at once (UX-2.2). */
+	/** For `removed`: an exit removes after its process ended normally; a close or location removal at once (VIEW-51). */
 	readonly cause?: 'exit' | 'close' | 'transfer';
 	/** `added`, `removed` (pair gone), `lifecycle` (state/error/end), `reported` (activity/title/blocker), `renamed`. */
 	readonly kind: 'added' | 'removed' | 'lifecycle' | 'reported' | 'renamed';
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
-// The person (RULES-1.8, UX-1.2)
+// The person (WIN-19, EXT-11)
 
 export interface HumanPort {
 	/**
-	 * A human operation's error, worded by the UI, in the related window only (RULES-1.8): one notification, with Edit in
-	 * facade.json where the settings file caused it (UX-1.2).
+	 * A human operation's error, worded by the UI, in the related window only (WIN-19): one notification, with Edit in
+	 * facade.json where the settings file caused it (EXT-11).
 	 */
 	error(text: string, options?: { readonly settingsFile?: boolean }): void;
 }
 
-/** Shell's own `facade machine` commands, as Manage Machines runs them (RULES-6.7, COLLABORATION-5.3). */
+/** Shell's own `facade machine` commands, as Manage Machines runs them (PICK-53). */
 export interface FacadeShell {
 	/** Opens an editor terminal named `name` running the bundled `facade machine <args>` (Add Machine, Sign In). */
 	terminal(name: string, args: readonly string[]): void;
@@ -363,12 +363,12 @@ export interface FacadeShell {
 export interface LogPort {
 	/** Structured diagnostic facts only; callers never include prompts, terminal output or complete environments. */
 	fact?(event: string, fields: Readonly<Record<string, unknown>>): void;
-	/** One line of the agents log: UTC, safe references, no secrets or message text (ARCHITECTURE-3.3). */
+	/** One line of the agents log: UTC, safe references, no secrets or message text (WIN-36). */
 	event(text: string): void;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
-// What the UI and the tools call (LIFECYCLE-4.1: one launch service and one run record for every origin)
+// What the UI and the tools call (: one launch service and one run record for every origin)
 
 export interface Agents {
 	pins(): readonly Pin[];

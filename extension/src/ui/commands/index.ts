@@ -8,7 +8,7 @@ import { registerPanelUi, type FrameworkUiDeps, type PanelUi } from './panel';
 
 export type { FrameworkUiDeps };
 
-/** The panel's commands (`ui/commands/panel.ts`) and Open Settings; Edit in facade.json and Install are the host's (UX-3.1). */
+/** The panel's commands (`ui/commands/panel.ts`) and Open Settings; Edit in facade.json and Install are the host's (CMD-1). */
 export function registerFrameworkUi(deps: FrameworkUiDeps): PanelUi {
 	const panel = registerPanelUi(deps);
 	return {

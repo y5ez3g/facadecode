@@ -2,7 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The focus probe (FACADE_IT_ONLY=probe; LIFECYCLE-2.2, 3.4, 3.5): evidence, not a gate, about keys typed while a mark has borrowed
+// The focus probe (FACADE_IT_ONLY=probe; TAB-16, TAB-31, TAB-36): evidence, not a gate, about keys typed while a mark has borrowed
 // the focus and about covered fronts that cannot be brought back. Each of its sessions is an isolated official VS Code - user data,
 // extensions, shared data and a Facade Extension root of its own, fake CLIs only - opened with `--remote-debugging-port` on a free port of this
 // computer's loopback, where focusProbeDriver.ts, beside it, types CDP-injected keyboard events into that window's own workbench page:
@@ -28,7 +28,7 @@ export interface FocusProbeContext {
 	readonly endMatching: (text: string) => void;
 	/** The suite's editor settings. */
 	readonly settings: { readonly [setting: string]: unknown };
-	/** Writes Facade Extension's settings file in a session's Facade Extension root: the built-ins but Claude Code's turned off (CONFIGURATION-1.1). */
+	/** Writes Facade Extension's settings file in a session's Facade Extension root: the built-ins but Claude Code's turned off (WIN-4). */
 	readonly facadeSettings: (facade: string) => void;
 	readonly extension: string;
 	readonly windowComponent: string;
@@ -181,7 +181,7 @@ function summary(evidence: { generatedAt: string; input: string; snapshot: objec
 		'',
 		`Build: ${cell(JSON.stringify(evidence.snapshot))}.`,
 		'',
-		'A native case (N) judges its method: a lost or misdirected key, or a front not brought back, is a FAILURE. Facade Extension\'s cases (F) are judged by the rules as they stand (LIFECYCLE-3.4, 3.5): the person\'s own Pin or Unpin shows its agent\'s tab with the focus, as a click on its card does, and the keys after it are that agent\'s CLI\'s; a reload brings back the pinned agents\' tabs alone, one at a time in the Pins\' order, each marked before the next opens, nothing given back, the last in front of the active group with the panel\'s selection on it; a key reaching anything the person did not type into, or a front not as those rules leave it, is a FAILURE; a reload\'s lost keys, which reached nothing and which the owner accepts, are counted apart from misdirected ones. BLOCKED means the case could not be measured.',
+		'A native case (N) judges its method: a lost or misdirected key, or a front not brought back, is a FAILURE. Facade Extension\'s cases (F) are judged by the rules as they stand (TAB-31, TAB-36): the person\'s own Pin or Unpin shows its agent\'s tab with the focus, as a click on its card does, and the keys after it are that agent\'s CLI\'s; a reload brings back the pinned agents\' tabs alone, one at a time in the Pins\' order, each marked before the next opens, nothing given back, the last in front of the active group with the panel\'s selection on it; a key reaching anything the person did not type into, or a front not as those rules leave it, is a FAILURE; a reload\'s lost keys, which reached nothing and which the owner accepts, are counted apart from misdirected ones. BLOCKED means the case could not be measured.',
 		'',
 		'| Case | Question | Done | Measured | Verdict |',
 		'| --- | --- | --- | --- | --- |',

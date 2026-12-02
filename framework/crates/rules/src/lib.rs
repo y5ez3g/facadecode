@@ -110,9 +110,9 @@ pub struct Rule {
     #[serde(default)]
     pub launch: CommandLineRule,
     /// How the CLI reads its arguments, which of them Facade Framework sets or decides itself, and
-    /// which a managed run cannot take: what an entry's `args` cannot hold (CLIS-3.1).
+    /// which a managed run cannot take: what an entry's `args` cannot hold (SET-11).
     pub arguments: args::ArgsGrammar,
-    /// The arguments that give the CLI a model and an effort (CLIS-1.4). A CLI that names none
+    /// The arguments that give the CLI a model and an effort (SET-12). A CLI that names none
     /// takes neither from Facade Framework.
     #[serde(default)]
     pub choices: Choices,
@@ -128,7 +128,7 @@ pub struct Rule {
     pub status_glyph: Option<StatusGlyph>,
     /// What a run's start types so that the CLI starts Facade Framework's tools before its first turn, for a
     /// CLI that starts a folder's servers only with its first turn or its panel of MCP servers
-    /// (COLLABORATION-2.2).
+    /// (START-42, START-47).
     #[serde(default)]
     pub ready_tools: Option<ReadyTools>,
     /// What the CLI's MCP client does that Facade Framework's MCP server answers to.
@@ -138,7 +138,7 @@ pub struct Rule {
     #[serde(default)]
     pub yolo: YoloRule,
     /// What typing into the CLI needs where it reads console input records, as Codex and Muse Code
-    /// do on Windows (CLIS-2.1). See [`console_typing`].
+    /// do on Windows (MSG-34). See [`console_typing`].
     #[serde(default)]
     pub console: Option<ConsoleRule>,
 }

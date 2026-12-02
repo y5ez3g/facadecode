@@ -55,7 +55,7 @@ const CHUNK_BYTES: usize = 1 << 20;
 
 // The program a command names.
 
-/// The program a `command` names (CONFIGURATION-2.2). A bare name, without `/`, is returned as it
+/// The program a `command` names (SET-7, SET-9, SET-13, SET-14). A bare name, without `/`, is returned as it
 /// is, for the `PATH` to find. `~` and `~/…` are under `HOME` as `env`, the environment it starts
 /// with, gives it, else as this process has it. Any other relative path is from its folder `cwd`,
 /// and an absolute one is itself.

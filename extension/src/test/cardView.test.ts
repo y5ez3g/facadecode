@@ -38,8 +38,8 @@ const line = (facts: RunFacts, editorDone = false) => {
 	return [dot, stateText, line];
 };
 
-suite('Cards: dot, second line and label (RULES-3.2, PANEL-1.3-1.5)', () => {
-	test('PANEL-1.4: the dot lights what the person must act on - green starting or working, steady yellow requiring attention, red an error - and none for Done, Idle, Unknown or Reconnecting…', () => {
+suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', () => {
+	test('VIEW-23, VIEW-22: the dot lights what the person must act on - green starting or working, steady yellow requiring attention, red an error - and none for Done, Idle, Unknown or Reconnecting…', () => {
 		assert.deepStrictEqual([
 			line(inState('starting')), line(inState('working')), line(inState('waiting_for_you')), line(inState('error')),
 			line(inState('just_done')), line(inState('idle')), line(inState('unknown')), line(inState('idle', { disconnected: true }))
@@ -50,7 +50,7 @@ suite('Cards: dot, second line and label (RULES-3.2, PANEL-1.3-1.5)', () => {
 		]);
 	});
 
-	test('PANEL-1.4: an error says its CLI\'s words without a leading Error: of theirs, else why Facade found it wrong; it comes before an unreachable machine and every other line', () => {
+	test('VIEW-26: an error says its CLI\'s words without a leading Error: of theirs, else why Facade found it wrong; it comes before an unreachable machine and every other line', () => {
 		const said = { said: 'Fix the build', saidSource: { kind: 'person' } } as const;
 		assert.deepStrictEqual([
 			line(inState('error', { error: { reason: 'Error: quota exceeded', source: 'cli', at: 1 }, disconnected: true, ...said })),
@@ -61,13 +61,13 @@ suite('Cards: dot, second line and label (RULES-3.2, PANEL-1.3-1.5)', () => {
 		].map(([, , text]) => text), ['Error: quota exceeded', 'Facade tools disconnected', 'Facade tools unavailable', 'Startup timed out: check terminal', 'Error: check terminal']);
 	});
 
-	test('PANEL-1.4: an unreachable machine says Reconnecting… over what it requires and what was sent; once reachable, its latest content', () => {
+	test('VIEW-10: an unreachable machine says Reconnecting… over what it requires and what was sent; once reachable, its latest content', () => {
 		const waiting = inState('waiting_for_you', { blocker: { kind: 'permission' }, said: 'Go', saidSource: { kind: 'person' } });
 		assert.deepStrictEqual([line({ ...waiting, disconnected: true }), line(waiting)],
 			[['none', 'Reconnecting…', 'Reconnecting…'], ['attention', 'Attention required', 'Permission required']]);
 	});
 
-	test('PANEL-1.4: what it requires the person for, with its CLI\'s words after a colon - a leading approve or answer of theirs removed - over what was sent', () => {
+	test('VIEW-27: what it requires the person for, with its CLI\'s words after a colon - a leading approve or answer of theirs removed - over what was sent', () => {
 		const wait = (kind: NonNullable<RunFacts['blocker']>['kind'], text?: string) =>
 			line(inState('waiting_for_you', { blocker: { kind, ...text ? { text } : {} }, said: 'Go', saidSource: { kind: 'person' } }))[2];
 		assert.deepStrictEqual([
@@ -79,7 +79,7 @@ suite('Cards: dot, second line and label (RULES-3.2, PANEL-1.3-1.5)', () => {
 		]);
 	});
 
-	test('PANEL-1.4, 1.5: the last item sent says who sent it by its mark, from the record\'s source, never from its text; the label says the source in words', () => {
+	test('VIEW-29, VIEW-38: the last item sent says who sent it by its mark, from the record\'s source, never from its text; the label says the source in words', () => {
 		const sent = (saidSource: RunFacts['saidSource'], said = '📨 Check the build') => {
 			const card = cardOf(inState('idle', { said, ...saidSource ? { saidSource } : {} }), input);
 			return [card.line, card.label];
@@ -96,7 +96,7 @@ suite('Cards: dot, second line and label (RULES-3.2, PANEL-1.3-1.5)', () => {
 		]);
 	});
 
-	test('COLLABORATION-2.2: a Facade result is worded from what Facade Framework\'s record says it reports, never from its text; one not recognized is Agent update', () => {
+	test('VIEW-30: a Facade result is worded from what Facade Framework\'s record says it reports, never from its text; one not recognized is Agent update', () => {
 		const results: NonNullable<Extract<RunFacts['saidSource'], { kind: 'facade' }>['result']>[] = [
 			{ kind: 'requires', agent: 'Maker', need: 'permission' }, { kind: 'requires', agent: 'Maker', need: 'input' },
 			{ kind: 'requires', agent: 'Maker', need: 'sign-in' }, { kind: 'requires', agent: 'Maker', need: 'attention' },
@@ -112,12 +112,12 @@ suite('Cards: dot, second line and label (RULES-3.2, PANEL-1.3-1.5)', () => {
 		]);
 	});
 
-	test('PANEL-1.4: Done by either decider - Facade Framework\'s, or the editor\'s layer the model passes - with no dot, New response before anything was sent', () => {
+	test('VIEW-24, VIEW-31: Done by either decider - Facade Framework\'s, or the editor\'s layer the model passes - with no dot, New response before anything was sent', () => {
 		assert.deepStrictEqual([line(inState('just_done')), line(inState('idle'), true), line(inState('working'), true)],
 			[['none', 'Done', 'New response'], ['none', 'Done', 'New response'], ['working', 'Working', 'Working on a task']]);
 	});
 
-	test('PANEL-1.3, 1.5: a card is its name and full reference, the reference alone in the name\'s style without one; the label says name, reference, Pinned, CLI, state and second line, never a location; the description\'s facts come with it', () => {
+	test('VIEW-12, VIEW-38, VIEW-39: a card is its name and full reference, the reference alone in the name\'s style without one; the label says name, reference, Pinned, CLI, state and second line, never a location; the description\'s facts come with it', () => {
 		const card = cardOf(inState('working', { pin: 'pin-1', title: '  Fix login  ' }), { ...input, repeated: true, selected: true, session: 'Fix login' });
 		const unnamed = cardOf(inState('idle', { name: '  ' }), { ...input, repeated: true });
 		assert.deepStrictEqual(card, {
@@ -129,7 +129,7 @@ suite('Cards: dot, second line and label (RULES-3.2, PANEL-1.3-1.5)', () => {
 			['', undefined, true, undefined, 'a1@devbox, Claude Code, Idle, Ready for input']);
 	});
 
-	test('avatars: each built-in\'s maker avatar and each robot, files of media/agents; a name with no icon known shows a program\'s (PANEL-1.3, CONFIGURATION-2.4)', () => {
+	test('avatars: each built-in\'s maker avatar and each robot, files of media/agents; a name with no icon known shows a program\'s (VIEW-15)', () => {
 		const builtIns = ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot'];
 		assert.deepStrictEqual(builtIns.map(icon => avatarOf(icon)), [
 			{ file: 'avatar-claude.png' }, { file: 'avatar-codex.png' }, { file: 'avatar-antigravity.png' }, { file: 'avatar-muse.png' }, { file: 'avatar-opencode.png' }, { file: 'avatar-pi.png' },

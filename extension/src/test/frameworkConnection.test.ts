@@ -96,7 +96,7 @@ const welcome = {
 	ops: ['agent.inspect', 'future.operation'], topics: ['agents', 'attach', 'machines', 'future.topic'],
 };
 
-suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
+suite('Facade Framework connection (WIN-10)', () => {
 	test('DAPI-38, NET-4: a refusal that gives the command to repair it says that command, quoted where a word needs it; others say Facade Framework\'s message alone', () => {
 		const { errorOf } = withModules({ vscode })<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 		const signIn = errorOf({ code: -32000, message: 'SSH needs interaction.', data: { reason: 'ssh_interaction_required', details: {
@@ -172,7 +172,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 		} finally { home.remove(); }
 	});
 
-	test('picks up the native startup window after detach returns at the lock (ARCHITECTURE-6.1)', async () => {
+	test('picks up the native startup window after detach returns at the lock (WIN-3)', async () => {
 		const previousNow = process.hrtime.bigint;
 		const ticket = { generation: '0000000000001020', pid: welcome.pid + 1, birth: 'original-daemon' };
 		let now = 0;

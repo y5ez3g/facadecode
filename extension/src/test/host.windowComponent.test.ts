@@ -33,7 +33,7 @@ function fakeEditor() {
 	return { component, handlers, executed };
 }
 
-suite('The window component as the workspace extension asks it for its terminal tabs (ARCHITECTURE-6.3)', () => {
+suite('The window component as the workspace extension asks it for its terminal tabs (TAB-20)', () => {
 
 	test('a component that answers for this window owns its terminal tabs; one that answers for another window is none', async () => {
 		const editor = fakeEditor();

@@ -19,7 +19,7 @@ export interface FrameworkCardActions {
 }
 
 /**
- * The run a command is about (UX-3.1, 3.2): the one named by `{run_id}` - a card's menu gives it - or, given nothing, the selected
+ * The run a command is about (CMD-7, CMD-4): the one named by `{run_id}` - a card's menu gives it - or, given nothing, the selected
  * run where the command is in the Command Palette (`palette`); a context-only command never substitutes it. Undefined where that run is not this window's now: a stale target does nothing.
  * Anything else is refused, never guessed at.
  */
@@ -40,14 +40,14 @@ export interface AgentActionDeps {
 	readonly notifyError: HumanPort['error'];
 }
 
-/** What one running agent's commands do (LIFECYCLE-2.1, 3.1, 3.4): each acts on that exact agent and says its own failure. */
+/** What one running agent's commands do (AGENT-10, AGENT-12, AGENT-17): each acts on that exact agent and says its own failure. */
 export interface AgentActions {
 	renameAgent(run: RunId): Promise<void>;
 	stopAgent(run: RunId): Promise<void>;
 	setPinned(run: RunId, pinned: boolean): Promise<void>;
 }
 
-/** Rename, Stop, Pin and Unpin of the agent a command names: a failure says `Could not {action} {target}: {reason}.` (UX-1.3). */
+/** Rename, Stop, Pin and Unpin of the agent a command names: a failure says `Could not {action} {target}: {reason}.` (EXT-12). */
 export function agentActions(deps: AgentActionDeps): AgentActions {
 	const { agents } = deps;
 	const failing = async (facts: RunFacts, words: (target: string, reason: string) => string, does: () => Promise<unknown>) => {

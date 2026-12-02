@@ -25,13 +25,13 @@ function isPlace(does: Item['does']): does is FilterPlace {
 	return typeof does === 'object';
 }
 
-/** What All or Auto shows, and its number: as a badge where `badges`, else after the words (PANEL-2.3). */
+/** What All or Auto shows, and its number: as a badge where `badges`, else after the words (PICK-7). */
 function counted(words: string, count: number, badges: boolean): Pick<Item, 'description' | 'buttons'> {
 	if (count === 0) { return { description: words }; }
 	return badges ? { description: words, buttons: [badgeButton(count)] } : { description: `${words} · ${agentCountText(count)}` };
 }
 
-/** The rows of Filter Agents (PANEL-2.3), with their numbers as the picker opens. */
+/** The rows of Filter Agents (PICK-2), with their numbers as the picker opens. */
 function itemsOf(model: Model, deps: FilterDeps, badges: boolean): Item[] {
 	const host = deps.hostMachineId();
 	const first: Item[] = [
@@ -72,7 +72,7 @@ function filterOf(checked: readonly Item[]): PanelFilterSetting {
 }
 
 /**
- * Filter Agents (PANEL-2.3): one native multi-select of All (every running agent), Auto (this workspace's agents) and the locations
+ * Filter Agents (PICK-1): one native multi-select of All (every running agent), Auto (this workspace's agents) and the locations
  * where agents run, grouped by machine, each with its number; busy, with no rows, while the agent list loads. Checking All or Auto
  * unchecks every other row, a location unchecks those two, and none checked is Auto. A search keeps
  * every location of a machine whose name it matches. Enter applies the checked rows, Escape changes nothing. Where the editor allows

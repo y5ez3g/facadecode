@@ -2,12 +2,12 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The panel's wire contract (PANEL-3.1): plain types shared by the host (`src/ui`) and the page. The host applies every business
+// The panel's wire contract (VIEW-58): plain types shared by the host (`src/ui`) and the page. The host applies every business
 // rule - order, filter, dot, second line, details, menu - and the page only draws what it is sent and reports what the person did.
 
 export type PlaceIcon = 'repo' | 'worktree' | 'folder';
 
-/** Where an agent works, as its details say it (PANEL-1.5): its location's icon, name and quieter context. */
+/** Where an agent works, as its details say it (VIEW-33): its location's icon, name and quieter context. */
 export interface DetailPlace {
 	readonly icon: PlaceIcon;
 	readonly name: string;
@@ -28,14 +28,14 @@ export interface Card {
 	readonly line: string;
 	readonly label: string;
 	readonly session?: string;
-	/** Where it works, as the extension knows it: none until it does (PANEL-1.5). */
+	/** Where it works, as the extension knows it: none until it does (VIEW-33). */
 	readonly place?: DetailPlace;
 	readonly path: string;
 	readonly startedAt?: number;
 	readonly menu: { readonly moveUp: boolean; readonly moveDown: boolean };
 }
 
-/** Where a card's agent works, read for its details where the extension did not know it (PANEL-1.5). */
+/** Where a card's agent works, read for its details where the extension did not know it (VIEW-33). */
 export interface DetailFacts {
 	readonly runId: string;
 	readonly place?: DetailPlace;
@@ -47,7 +47,7 @@ export interface PanelState {
 	readonly loading: boolean;
 	readonly cards: readonly Card[];
 	readonly cardCount: number;
-	/** An opaque key of the current filter: the cards a new one shows enter without motion (UX-2.2). */
+	/** An opaque key of the current filter: the cards a new one shows enter without motion (VIEW-50). */
 	readonly filter: string;
 	readonly empty?: 'noAgents' | 'noMatch';
 	readonly hidden: number;
@@ -63,7 +63,7 @@ export interface Outcome {
 	readonly reason?: 'gone' | 'failed';
 }
 
-/** Native list scrolling and scrollbar appearance (PANEL-3.3): the person's settings and the window's zoom. */
+/** Native list scrolling and scrollbar appearance (VIEW-65): the person's settings and the window's zoom. */
 export interface Scrolling {
 	/** `workbench.list.mouseWheelScrollSensitivity`: what a wheel's movement is multiplied by. */
 	readonly sensitivity: number;

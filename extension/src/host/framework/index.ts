@@ -36,13 +36,13 @@ type MachineInfo = DaemonTopics['machines']['snapshot'][number];
 interface FrameworkDeps {
 	readonly root: string;
 	readonly home: string;
-	/** The `Facade Extension` log, which outlives a failed start so that Show Log can open it (ARCHITECTURE-6.5). */
+	/** The `Facade Extension` log, which outlives a failed start so that Show Log can open it (WIN-36). */
 	readonly output: vscode.LogOutputChannel;
 	readonly legacy?: LegacyMigrationSource;
 }
 
 /**
- * A failed start that has its own words (ARCHITECTURE-6.5), shown as they are and with no action but Open Settings at `opensSetting`
+ * A failed start that has its own words (WIN-16), shown as they are and with no action but Open Settings at `opensSetting`
  * where a setting is what to fix: an unusable Facade Extension: Home, a FACADE_HOME that is not absolute, or a workspace record that
  * cannot be read.
  */
@@ -70,12 +70,12 @@ function panelPreferences(state: vscode.Memento): FrameworkUiDeps['workspaceStat
 	};
 }
 
-/** The extension host connects to its own Facade Framework, including in Remote SSH windows (RULES-6.7). */
+/** The extension host connects to its own Facade Framework, including in Remote SSH windows (EXT-6). */
 export async function activateFramework(context: vscode.ExtensionContext, deps: FrameworkDeps): Promise<() => Promise<void>> {
 	const log: LogPort = { event: text => deps.output.info(text) };
 	const disposables: vscode.Disposable[] = [];
 	let stopAgents: (() => Promise<unknown> | undefined) | undefined;
-	// The step that failed goes to the log alone: the person sees the innermost reason (ARCHITECTURE-6.5)
+	// The step that failed goes to the log alone: the person sees the innermost reason (WIN-15)
 	let step = 'connect to Facade Framework';
 	try {
 		const build: unknown = context.extension.packageJSON.facadeFrameworkVersion;
@@ -107,13 +107,13 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 				legacy: deps.legacy
 			});
 		} catch (error) {
-			// A corrupted roster or Pin recovery record says so in its own words, with no action (ARCHITECTURE-6.5)
+			// A corrupted roster or Pin recovery record says so in its own words, with no action (WIN-16)
 			throw new ActivationError(messageOf(error), undefined, { cause: error });
 		}
 		disposables.push(workspace);
 		step = 'set up the terminals';
 		const terminalOwner = await optionalTerminalOwner(context, deps.home, log);
-		// The settings file Facade Framework reads, in the same Facade home (CONFIGURATION-1.1): each entry's icon (CONFIGURATION-2.4)
+		// The settings file Facade Framework reads, in the same Facade home (WIN-4): each entry's icon (VIEW-16)
 		const settingsFile = path.join(deps.root, 'facade.json');
 		const icon = (cli: string) => entryIcon(settingsFile, cli);
 		const colours = new WindowColours();
@@ -176,7 +176,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 		const notifyError = (error: unknown): void => {
 			reportError(messageOf(error), { settingsFile: error instanceof HostSettingsError });
 		};
-		// The panel's Auto filter, once the panel exists: crash notifications show for its agents alone (RULES-3.3, PANEL-2.3)
+		// The panel's Auto filter, once the panel exists: crash notifications show for its agents alone (AGENT-15, PICK-11)
 		let shownInThisWorkspace: ((facts: RunFacts) => boolean) | undefined;
 		const agents = new FrameworkAgents({
 			link, terminals, workspace, locations,
@@ -185,7 +185,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			environment: environmentAt,
 			notifyError, log,
 			shownInThisWorkspace: facts => shownInThisWorkspace?.(facts) ?? false,
-			// No action: a reload is offered only once a test shows it restores the updates (ARCHITECTURE-6.7)
+			// No action: a reload is offered only once a test shows it restores the updates (WIN-20)
 			updatesLost: error => {
 				log.event(`Facade Code stopped receiving agent updates: ${error instanceof DaemonError ? error.english : messageOf(error)}`);
 				void showNotification('error', vscode.l10n.t("Facade Code stopped receiving agent updates: {0}.", clauseOf(messageOf(error))));

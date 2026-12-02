@@ -5,14 +5,14 @@
 import * as path from 'path';
 import type { LocationKind } from '../base/frameworkProtocol';
 
-/** A trimmed display label (LIFECYCLE-2.1). Spaces and duplicates are allowed; a blank one is filled in, and IDs identify agents. */
+/** A trimmed display label (AGENT-9). Spaces and duplicates are allowed; a blank one is filled in, and IDs identify agents. */
 export function normalizeName(raw: string): string {
 	return raw.trim();
 }
 
 /**
  * The names two or more of `runs` have, whole and case-sensitively after trimming: each of those agents shows its short ID on its card
- * and its open tab (PANEL-1.3, LIFECYCLE-2.2). An empty name is none: it shows its ID anyway.
+ * and its open tab (VIEW-13, TAB-11). An empty name is none: it shows its ID anyway.
  */
 export function repeatedNames(runs: readonly { readonly name: string }[]): ReadonlySet<string> {
 	const seen = new Set<string>();
@@ -34,7 +34,7 @@ export interface PlaceFacts {
 }
 
 /**
- * The repository row that leads `location` where it is a worktree (PANEL-2.3, LIFECYCLE-1.3): its repository's main folder, as
+ * The repository row that leads `location` where it is a worktree (PICK-2, PICK-24): its repository's main folder, as
  * `placeOf` places it, a repository even where that folder has not been read yet.
  */
 export function leadingRepository<T extends PlaceFacts & { readonly machine: string; readonly mainPath?: string }>(
@@ -53,12 +53,12 @@ export interface PlaceText {
 	readonly context: string;
 }
 
-/** Names a location for pickers and details using its machine's path conventions (WORKTREES-1.2). */
+/** Names a location for pickers and details using its machine's path conventions (PICK-5). */
 export function placeText(place: PlaceFacts, home: string, windows: boolean): PlaceText {
 	const paths = windows ? path.win32 : path.posix;
 	const parent = paths.dirname(place.path);
 	const isHome = !!home && place.kind === 'folder' && paths.relative(home, place.path) === '';
-	// The home folder is `~`, as a shell prompt says it (PANEL-2.3)
+	// The home folder is `~`, as a shell prompt says it (PICK-5)
 	const name = isHome ? '~' : parent === place.path ? place.path : paths.basename(place.path) || place.path;
 	const icon = place.kind === 'main' ? 'repo' : place.kind;
 	const detailName = place.kind === 'folder' ? name : place.label || name;

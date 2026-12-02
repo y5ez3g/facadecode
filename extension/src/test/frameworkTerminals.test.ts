@@ -16,7 +16,7 @@ const server = '00000000-0000-4000-8000-000000000003';
 const none = { dispose() { } };
 
 suite('Facade Framework terminals', () => {
-	test('a tab\'s native Pin, its marked close and its group reach the agents, and a Pin reaches its tab (LIFECYCLE-3.4, 3.5)', async () => {
+	test('a tab\'s native Pin, its marked close and its group reach the agents, and a Pin reaches its tab (TAB-26, TAB-36)', async () => {
 		type Reports = { pinned(run: string, pinned: boolean): void; placed(run: string, column: number | undefined): void; closed(run: string, marked: boolean): void };
 		let reports!: Reports;
 		const marks: [string, boolean][] = [];
@@ -74,7 +74,7 @@ suite('Facade Framework terminals', () => {
 		reloaded.dispose();
 	});
 
-	test('Attach redraws after a refused watch or lost connection, ignores old watches and reports dropped input once per disconnect (RULES-6.3)', async () => {
+	test('Attach redraws after a refused watch or lost connection, ignores old watches and reports dropped input once per disconnect (TAB-25)', async () => {
 		const watches: { args: () => AttachWatchArgs; listener: AttachListener; disposed: boolean }[] = [];
 		const retries = new Set<() => void>();
 		const sent: string[] = [];
@@ -229,7 +229,7 @@ suite('Facade Framework terminals', () => {
 		colors.dispose();
 	});
 
-	test('Pin recovery adopts running sessions, reconciles lost Resume replies and distinguishes removal, expiry and failure (RULES-6.4)', async () => {
+	test('Pin recovery adopts running sessions, reconciles lost Resume replies and distinguishes removal, expiry and failure (AGENT-24)', async () => {
 		const at = '2026-11-17T00:00:00.000Z';
 		const root = { machine_id: gpu, agent_id: 'a7' };
 		const running: AgentInfo = {

@@ -2,7 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// New Agent (LIFECYCLE-1.1-1.5, 5.1): the usable CLIs of the location's machine, then where and as whom the agent will work; choosing a
+// New Agent (PICK-15, PICK-16, PICK-24, AGENT-4, PICK-18): the usable CLIs of the location's machine, then where and as whom the agent will work; choosing a
 // CLI sends one `agent.start`.
 
 import { stat } from 'fs/promises';
@@ -26,7 +26,7 @@ type StartArgs = DaemonOperations['agent.start']['args'];
 export interface LaunchPickerDeps {
 	readonly media: vscode.Uri;
 	readonly locations: LocationCatalog;
-	/** LaunchLocationHistory's: the root's start receipt writes them (LIFECYCLE-1.2); New Agent only reads them. */
+	/** LaunchLocationHistory's: the root's start receipt writes them (PICK-23); New Agent only reads them. */
 	readonly preferences: { preferences(): LaunchPreferences };
 	readonly hostMachineId: () => string;
 	readonly machines: () => readonly MachineInfo[];
@@ -117,7 +117,7 @@ function unavailable(error: unknown): string {
 	return vscode.l10n.t("Unavailable: {0}", clauseOf(messageOf(error)));
 }
 
-/** `{0} · {1} · {2}`: the folder's name, its context and the machine's name; or the worktree to make (LIFECYCLE-1.1). */
+/** `{0} · {1} · {2}`: the folder's name, its context and the machine's name; or the worktree to make (PICK-19). */
 function whereText(deps: LaunchPickerDeps, target: LaunchTarget): string {
 	const machine = machineNameOf(deps, target.location.machine);
 	if (target.branch !== undefined) {

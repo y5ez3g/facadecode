@@ -13,23 +13,23 @@ import { AgentPty } from './agentPty';
 /** One run's terminal resource; process state and subscriptions belong to the execution coordinator. */
 export interface AgentTerminal {
 	readonly pty: AgentPty;
-	/** Opens its tab: in the active group, or in `column`'s where that is given - the last group where it is gone (LIFECYCLE-3.5). */
+	/** Opens its tab: in the active group, or in `column`'s where that is given - the last group where it is gone (TAB-36). */
 	open(reveal: boolean, column?: number): void;
 	/**
-	 * Opens its tab in its turn, as a reload or a restart brings its pinned agent back (LIFECYCLE-3.5): as `open` does, in front of its
+	 * Opens its tab in its turn, as a reload or a restart brings its pinned agent back (TAB-36): as `open` does, in front of its
 	 * group as the newest tab there, what it covers not shown again and no activation moving the panel's selection until its turn is
-	 * over (PANEL-2.1). False where its tab is open or opening already.
+	 * over (VIEW-43). False where its tab is open or opening already.
 	 */
 	openInTurn(column?: number): boolean;
-	/** Its turn over: where its tab `opened`, its mark goes on now, in front as it is, nothing given back (LIFECYCLE-3.4, 3.5). */
+	/** Its turn over: where its tab `opened`, its mark goes on now, in front as it is, nothing given back (TAB-36). */
 	markOpened(opened: boolean): Promise<void>;
 	reveal(preserveFocus: boolean): boolean;
 	/** Whether its tab is open now: a terminal, not one Facade Extension is hiding. A pinned agent's before its turn, or a hidden card's, has none. */
 	isOpen(): boolean;
-	/** Closes its tab, the run and its pseudoterminal going on: opened again, it draws the run's screen (LIFECYCLE-2.2). */
+	/** Closes its tab, the run and its pseudoterminal going on: opened again, it draws the run's screen (TAB-7). */
 	hide(): boolean;
 	rename(name: string): void;
-	/** Its agent's reference, and whether the agent's name repeats (LIFECYCLE-2.2). */
+	/** Its agent's reference, and whether the agent's name repeats (TAB-11). */
 	label(reference: string, repeated: boolean): void;
 	dispose(): void;
 }
@@ -50,17 +50,17 @@ interface TerminalEntry {
 	applyingPin?: boolean;
 	/** A restored terminal opens behind the editor it covered - a terminal no agent's with its terminal; this is not a human activation. */
 	background?: { readonly since: number; readonly covered?: vscode.Tab; readonly coveredTerminal?: vscode.Terminal };
-	/** Its tab is closing as Facade Extension hid it: no close of the person's (LIFECYCLE-2.2). */
+	/** Its tab is closing as Facade Extension hid it: no close of the person's (TAB-6). */
 	hiding?: boolean;
-	/** Facade Extension's Pin of its agent, which a group's one unpinned agent tab counts - its mark following (LIFECYCLE-2.2, 3.4). */
+	/** Facade Extension's Pin of its agent, which a group's one unpinned agent tab counts - its mark following (TAB-26). */
 	pinned?: boolean;
 	/** The group its tab is to open in; none, the active one. */
 	openIn?: number;
-	/** When Facade Extension's Pin of its agent last changed, by this host's clock: a mark changed on its unknown tab after it wins (LIFECYCLE-3.4). */
+	/** When Facade Extension's Pin of its agent last changed, by this host's clock: a mark changed on its unknown tab after it wins (TAB-34). */
 	pinnedAt?: number;
-	/** The group its tab was last told to be in (LIFECYCLE-3.5). */
+	/** The group its tab was last told to be in (TAB-38). */
 	placedColumn?: number;
-	/** Its tab opens in its turn, a reload's or a restart's pinned agent's, until its mark is put on (openInTurn; LIFECYCLE-3.5). */
+	/** Its tab opens in its turn, a reload's or a restart's pinned agent's, until its mark is put on (openInTurn; TAB-36). */
 	turn?: boolean;
 	/** What its opening behind the person's work is expected to bring to the front, withdrawn once its tab is known. */
 	opensExpected?: () => void;
@@ -70,22 +70,22 @@ interface TerminalEntry {
 
 interface TerminalOptions {
 	readonly media: vscode.Uri;
-	/** The icon a CLI's tab shows, by its API ID, as the settings file says it now (CONFIGURATION-2.4); none: each name's own. */
+	/** The icon a CLI's tab shows, by its API ID, as the settings file says it now (TAB-13); none: each name's own. */
 	readonly icon?: (cli: string) => string;
 	readonly log: (line: string) => void;
 	readonly terminalOwner?: TerminalOwner & { readonly remote: boolean };
 	readonly activated: (run: RunId | undefined) => void;
-	/** The person closed `run`'s tab - `marked` where it showed its pin mark - as the editor reports a close of theirs (LIFECYCLE-2.2, 3.4). */
+	/** The person closed `run`'s tab - `marked` where it showed its pin mark - as the editor reports a close of theirs (TAB-6, TAB-28). */
 	readonly closed: (run: RunId, marked: boolean) => void;
 	readonly pinned?: (run: RunId, pinned: boolean) => void;
 	readonly renamed?: (run: RunId, name: string) => void;
-	/** The window's terminal colours, which each terminal reports as it opens and the theme changes (ARCHITECTURE-2.3). */
+	/** The window's terminal colours, which each terminal reports as it opens and the theme changes (TAB-22). */
 	readonly colours?: WindowColours;
-	/** Where `run`'s tab is now: open in the group of `column`, or hidden - kept for a reload (LIFECYCLE-2.2, 3.5). */
+	/** Where `run`'s tab is now: open in the group of `column`, or hidden - kept for a reload (TAB-38). */
 	readonly placed?: (run: RunId, column: number | undefined) => void;
 }
 
-/** A group's front as Facade Extension brings it back: its tab, and the terminal it shows where that is a terminal no agent's (LIFECYCLE-3.4). */
+/** A group's front as Facade Extension brings it back: its tab, and the terminal it shows where that is a terminal no agent's (TAB-31). */
 interface Front {
 	readonly tab: vscode.Tab;
 	readonly terminal?: vscode.Terminal;
@@ -93,7 +93,7 @@ interface Front {
 
 /**
  * What Facade Extension expects in front of the active group from an action of its own, until when: a change to it is Facade Extension's, whenever the
- * editor tells it within that; any other change is the person's (LIFECYCLE-3.4, 3.5).
+ * editor tells it within that; any other change is the person's (TAB-32).
  */
 interface Expected {
 	readonly column: number | undefined;
@@ -101,32 +101,32 @@ interface Expected {
 	readonly until: number;
 }
 
-/** Active-terminal and active-tab changes within this interval identify one change (LIFECYCLE-2.2). */
+/** Active-terminal and active-tab changes within this interval identify one change (TAB-8). */
 const TOGETHER_MS = 250;
 /** A terminal created by Facade Extension may be correlated with an opening tab for this long. */
 const OPENING_MS = 2_000;
-/** The editor's commands that focus its first to eighth group, by view column: a group made the active one (LIFECYCLE-2.2, 3.4). */
+/** The editor's commands that focus its first to eighth group, by view column: a group made the active one (TAB-4, TAB-31). */
 const GROUP_FOCUS = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth'].map(nth => `workbench.action.focus${nth}EditorGroup`);
 /** The editor's commands that focus the group after and before the active one: a group past the eighth is reached step by step. */
 const FOCUS_NEXT_GROUP = 'workbench.action.focusNextGroup';
 const FOCUS_PREVIOUS_GROUP = 'workbench.action.focusPreviousGroup';
-/** How long what Facade Extension expects in front from an action of its own is waited for: a change to it within this is Facade Extension's (LIFECYCLE-3.4, 3.5). */
+/** How long what Facade Extension expects in front from an action of its own is waited for: a change to it within this is Facade Extension's (TAB-32). */
 const EXPECT_MS = 3_000;
 /** How long after an opening tab is known its front still counts as Facade Extension's: the editor tells of it in more than one event. */
 const OPENED_MS = 500;
 /** How long after the person showed an agent's tab a mark goes on where that tab comes to the front, never by borrowing the focus. */
 const SHOWN_MARK_MS = 3_000;
-/** A tab of an agent closed while its terminal stays open is that tab moved where one tab opens within this (LIFECYCLE-2.2). */
+/** A tab of an agent closed while its terminal stays open is that tab moved where one tab opens within this (TAB-8). */
 const MOVE_MS = 1_000;
 
-/** A copy's tab opens within this of its terminal, and is told apart from other tabs by it (LIFECYCLE-2.2). */
+/** A copy's tab opens within this of its terminal, and is told apart from other tabs by it (TAB-10). */
 const COPIES_MS = 100;
 
 /** Owns native terminal resources, tab identity, names and focus; it never starts or ends a CLI process. */
 export class AgentTerminals implements vscode.Disposable {
 	private readonly entries = new Map<RunId, TerminalEntry>();
 	private opening: { readonly pair: TerminalEntry; readonly at: number }[] = [];
-	/** Agents' tabs closed with their terminals still open: moved, where one tab opens to take each (LIFECYCLE-2.2). */
+	/** Agents' tabs closed with their terminals still open: moved, where one tab opens to take each (TAB-8). */
 	private movedOut: { readonly pair: TerminalEntry; readonly at: number }[] = [];
 	/** Agents' tabs behind the person's work waiting for their mark to follow their Pin, and whether one is being marked. */
 	private marks: TerminalEntry[] = [];
@@ -142,24 +142,24 @@ export class AgentTerminals implements vscode.Disposable {
 	private readonly markFailures = new Map<TerminalEntry, number>();
 	/** The last pinned tab a reload or a restart opened in its turn: the panel's selection goes to it once their tabs are open (turnsOver). */
 	private lastTurn: TerminalEntry | undefined;
-	/** What Facade Extension's own actions are to bring to the front, and how many marks hold a tab in front now (LIFECYCLE-3.4). */
+	/** What Facade Extension's own actions are to bring to the front, and how many marks hold a tab in front now (TAB-31). */
 	private expected: Expected[] = [];
 	private borrowing = 0;
 	/** This window's terminals are gone: no mark goes on, and one under way does nothing more. */
 	private disposed = false;
-	/** Marks go on one at a time, whoever asks - the queue's and a tab opened in its turn alike (LIFECYCLE-3.4). */
+	/** Marks go on one at a time, whoever asks - the queue's and a tab opened in its turn alike (TAB-33). */
 	private markLane: Promise<void> = Promise.resolve();
 	/** How often the person has brought something to the front, and what was in front last. */
 	private personMoves = 0;
 	private seenFront: { readonly column?: number; readonly tab?: vscode.Tab } = {};
-	/** Copies of agents' tabs the editor made, each becoming an ordinary terminal: their tabs told apart as they become active (LIFECYCLE-2.2). */
+	/** Copies of agents' tabs the editor made, each becoming an ordinary terminal: their tabs told apart as they become active (TAB-10). */
 	private copies: vscode.Terminal[] = [];
-	/** When each copy's terminal opened, and its tab, as it became active with that terminal (LIFECYCLE-2.2). */
+	/** When each copy's terminal opened, and its tab, as it became active with that terminal (TAB-10). */
 	private readonly copyAt = new Map<vscode.Terminal, number>();
 	private readonly copyTabs = new Map<vscode.Terminal, vscode.Tab>();
 	/** Terminal tabs no agent's that opened lately: where a copy's tab became active with no terminal, the one that opened with it. */
 	private strayOpened: { readonly tab: vscode.Tab; readonly at: number }[] = [];
-	/** Terminal tabs Facade Extension cannot tell: the mark each showed last, and when it changed - a person's pin or unpin there (LIFECYCLE-3.4). */
+	/** Terminal tabs Facade Extension cannot tell: the mark each showed last, and when it changed - a person's pin or unpin there (TAB-34). */
 	private readonly strayMarks = new WeakMap<vscode.Tab, { readonly pinned: boolean; readonly changedAt?: number }>();
 	private activationOrder = 0;
 	private terminalActivation?: { readonly at: number; readonly order: number };
@@ -168,7 +168,7 @@ export class AgentTerminals implements vscode.Disposable {
 	private readonly disposables: vscode.Disposable[] = [];
 	private creation = Promise.resolve();
 	private revealRequested?: { readonly pair: TerminalEntry; readonly preserveFocus: boolean };
-	/** The system's reduced-motion preference as the panel's page said it last; none until it has (LIFECYCLE-2.2). */
+	/** The system's reduced-motion preference as the panel's page said it last; none until it has (TAB-14). */
 	private systemReduced: boolean | undefined;
 
 	constructor(private readonly options: TerminalOptions) {
@@ -190,7 +190,7 @@ export class AgentTerminals implements vscode.Disposable {
 				const pair = terminal && this.pairOf(terminal);
 				if (pair) { this.applyPin(pair); }
 				// A terminal made behind the person's work, becoming active as it opens, moves no selection; nor does anything while a reload's
-				// or a restart's pinned tab opens in its turn, the selection going to the last of them once they are open (PANEL-2.1, LIFECYCLE-3.5)
+				// or a restart's pinned tab opens in its turn, the selection going to the last of them once they are open (VIEW-43, TAB-37)
 				if (!this.inTurn() && (!pair || !this.opensBehind(pair))) {
 					this.options.activated(pair?.run);
 				}
@@ -220,7 +220,7 @@ export class AgentTerminals implements vscode.Disposable {
 					return;
 				}
 				// The person closed the tab - not the window going: it is hidden, the agent going on, and the same pseudoterminal opens
-				// in a new tab as its card opens it (LIFECYCLE-2.2). A close of a tab showing its pin mark Unpins (3.4).
+				// in a new tab as its card opens it (TAB-6). A close of a tab showing its pin mark Unpins (3.4).
 				if (terminal.exitStatus?.reason !== vscode.TerminalExitReason.Shutdown) {
 					this.options.closed(pair.run, marked);
 				}
@@ -230,7 +230,7 @@ export class AgentTerminals implements vscode.Disposable {
 
 	/**
 	 * The pinned tabs a reload or a restart opened in their turns are open: the panel's selection, which none of them moved, goes to the
-	 * last one opened - in front of its group - where one did; else it stays as it was (PANEL-2.1, LIFECYCLE-3.5).
+	 * last one opened - in front of its group - where one did; else it stays as it was (VIEW-43, TAB-37).
 	 */
 	turnsOver(): void {
 		const last = this.lastTurn;
@@ -245,7 +245,7 @@ export class AgentTerminals implements vscode.Disposable {
 		return [...this.entries.values()].some(pair => pair.turn);
 	}
 
-	/** Facade Extension's Pin of `run` changed: its tab's mark follows at once, in front or not (LIFECYCLE-3.4). */
+	/** Facade Extension's Pin of `run` changed: its tab's mark follows at once, in front or not (TAB-26). */
 	pin(run: RunId, pinned: boolean): void {
 		const pair = this.entries.get(run);
 		if (pair) {
@@ -306,7 +306,7 @@ export class AgentTerminals implements vscode.Disposable {
 		}
 	}
 
-	/** `mark` once the marks before it are done, whoever asked for them (LIFECYCLE-3.4). */
+	/** `mark` once the marks before it are done, whoever asked for them (TAB-33). */
 	private inLane(mark: () => Promise<void>): Promise<void> {
 		const turn = this.markLane.then(mark, mark);
 		this.markLane = turn.then(() => undefined, () => undefined);
@@ -343,7 +343,7 @@ export class AgentTerminals implements vscode.Disposable {
 	}
 
 	/**
-	 * Puts `pair`'s tab's mark where its Pin wants it (LIFECYCLE-3.4). In front of the active group the editor marks it as it is,
+	 * Puts `pair`'s tab's mark where its Pin wants it (TAB-31). In front of the active group the editor marks it as it is,
 	 * nothing of the person's taken. Else Facade Extension brings it to the front - its group made the active one, step by step past the
 	 * eighth - the person's keys reaching its terminal meanwhile not its CLI's, marks it, and gives back its group's front, the person's
 	 * group with the focus and its front, and the focus to the panel where its card asked. The person bringing something else to the
@@ -358,7 +358,7 @@ export class AgentTerminals implements vscode.Disposable {
 			return;
 		}
 		// A mark that did not go on is tried again only once its tab is known anew, its Pin or Unpin is asked again, or the person brings
-		// its tab to the front, where it goes on as it is: never in a loop (LIFECYCLE-3.4)
+		// its tab to the front, where it goes on as it is: never in a loop (TAB-33)
 		if (this.markFailures.has(pair)) {
 			return;
 		}
@@ -371,7 +371,7 @@ export class AgentTerminals implements vscode.Disposable {
 			await this.settle(() => this.inFront(pair), 500);
 		}
 		// The person showed its tab a moment ago - its card's Pin or Unpin does: marked where it comes to the front, never by borrowing the
-		// focus, which went to it with the person's showing (LIFECYCLE-3.4)
+		// focus, which went to it with the person's showing (TAB-29)
 		if (Date.now() - (pair.shownAt ?? -Infinity) < SHOWN_MARK_MS && !this.inFront(pair) && !await this.settle(() => this.inFront(pair), 2_000)) {
 			this.failedMark(pair, 'did not come to the front as the person showed it');
 			return;
@@ -386,7 +386,7 @@ export class AgentTerminals implements vscode.Disposable {
 		const elsewhere = column !== groups.activeTabGroup.viewColumn;
 		const ownFront = elsewhere && !opened && pair.tab.group ? this.frontOf(pair.tab.group) : undefined;
 		const moves = this.personMoves;
-		// The person's keys reaching any agent's terminal while Facade Extension holds the focus are not its CLI's (LIFECYCLE-2.2, 3.4)
+		// The person's keys reaching any agent's terminal while Facade Extension holds the focus are not its CLI's (TAB-16)
 		this.borrow(true);
 		// Shown in its group, which the editor may make the active one
 		const shown = this.expect(column, tab => this.isPairTab(tab, pair));
@@ -405,7 +405,7 @@ export class AgentTerminals implements vscode.Disposable {
 			await this.applyMark(pair, wanted);
 		} finally {
 			try {
-				// A tab just opened stays in front, its group the active one: nothing is given back (LIFECYCLE-3.5). The person brought another
+				// A tab just opened stays in front, its group the active one: nothing is given back (TAB-37). The person brought another
 				// tab to the front meanwhile, the mark on or not: theirs stands, nothing given back over it
 				if (!opened && this.personMoves === moves) {
 					await this.giveBack(pair, ownFront, before, beforeColumn);
@@ -419,7 +419,7 @@ export class AgentTerminals implements vscode.Disposable {
 
 	/**
 	 * The editor's pin or unpin of the active group's front tab, `pair`'s: checked, and a mark it changed on another tab undone - on a
-	 * tab not known yet, once it is - never taken for the person's (LIFECYCLE-3.4).
+	 * tab not known yet, once it is - never taken for the person's (TAB-32).
 	 */
 	private async applyMark(pair: TerminalEntry, wanted: boolean): Promise<void> {
 		const others = [...this.entries.values()].filter(each => each !== pair && each.tab).map(each => ({ pair: each, tab: each.tab!, pinned: each.tab!.isPinned }));
@@ -488,7 +488,7 @@ export class AgentTerminals implements vscode.Disposable {
 		this.options.log(`${pair.run}'s tab ${why}; its mark waits for its next showing`);
 	}
 
-	/** Facade Extension holds the focus for a mark, or no longer: while it does, the person's keys reach no agent's CLI (LIFECYCLE-2.2, 3.4). */
+	/** Facade Extension holds the focus for a mark, or no longer: while it does, the person's keys reach no agent's CLI (TAB-16). */
 	private borrow(on: boolean): void {
 		this.borrowing = Math.max(0, this.borrowing + (on ? 1 : -1));
 		for (const pair of this.entries.values()) {
@@ -496,7 +496,7 @@ export class AgentTerminals implements vscode.Disposable {
 		}
 	}
 
-	/** Whether `tab` is `pair`'s, the one it is known by (LIFECYCLE-2.2). */
+	/** Whether `tab` is `pair`'s, the one it is known by (TAB-8). */
 	private isPairTab(tab: vscode.Tab | undefined, pair: TerminalEntry): boolean {
 		return !!tab && this.pairOfTab(tab) === pair;
 	}
@@ -504,7 +504,7 @@ export class AgentTerminals implements vscode.Disposable {
 	/**
 	 * Whether `pair`'s tab is the active group's front, as the editor has it now. A terminal tab Facade Extension does not know is its tab only
 	 * where its own is gone - the editor rebuilt its tabs as new objects - and its terminal is the active one; never while its own is
-	 * there, as the editor sets the active terminal before it shows that terminal's tab (LIFECYCLE-2.2).
+	 * there, as the editor sets the active terminal before it shows that terminal's tab (TAB-8).
 	 */
 	private inFront(pair: TerminalEntry): boolean {
 		const active = vscode.window.tabGroups.activeTabGroup.activeTab;
@@ -537,7 +537,7 @@ export class AgentTerminals implements vscode.Disposable {
 
 	/**
 	 * What a mark took the front from, given back: `ownFront`, its tab's group's front, without the focus; the person's group, `column`,
-	 * active again with the focus and `before` in front; the focus to the panel where its card asked (LIFECYCLE-3.4).
+	 * active again with the focus and `before` in front; the focus to the panel where its card asked (TAB-31).
 	 */
 	private async giveBack(pair: TerminalEntry, ownFront: Front | undefined, before: Front | undefined, column: number | undefined): Promise<void> {
 		if (this.disposed) {
@@ -578,7 +578,7 @@ export class AgentTerminals implements vscode.Disposable {
 	/**
 	 * Makes `column`'s group the active one with the focus, as the editor's focus commands do: the first to eighth by their own, one
 	 * past them from the eighth by the next group's, each step checked - no command where no such group is, as one would make it
-	 * (LIFECYCLE-2.2, 3.4). Facade Extension's own unless the person's `own` says otherwise; whether that group is the active one after.
+	 * (TAB-4, TAB-31). Facade Extension's own unless the person's `own` says otherwise; whether that group is the active one after.
 	 */
 	private async focusColumn(column: number, own = true, stepping = true): Promise<boolean> {
 		if (this.disposed) {
@@ -631,7 +631,7 @@ export class AgentTerminals implements vscode.Disposable {
 	}
 
 	/**
-	 * Brings `front` back in front of its group (LIFECYCLE-2.2, 3.4). In the active group with the focus, by its place among the group's
+	 * Brings `front` back in front of its group (TAB-31). In the active group with the focus, by its place among the group's
 	 * tabs, the editor's own commands, which bring any kind back and its focus with it; else as the editor shows its kind again - a
 	 * terminal by its terminal, a file by `vscode.open`, a text or notebook diff by `vscode.diff`, a notebook or custom editor by
 	 * `vscode.openWith` - and, where that fails in the active group, by its place. One the editor opened instead of it, of the same
@@ -772,7 +772,7 @@ export class AgentTerminals implements vscode.Disposable {
 
 	/**
 	 * What is in front changed: the person's doing where Facade Extension did nothing a moment before - a newer choice of theirs, which no front
-	 * Facade Extension would bring back overrides (LIFECYCLE-3.4).
+	 * Facade Extension would bring back overrides (TAB-32).
 	 */
 	private noteFront(): void {
 		const group = vscode.window.tabGroups.activeTabGroup;
@@ -790,7 +790,7 @@ export class AgentTerminals implements vscode.Disposable {
 				pair.shownAt = undefined;
 			}
 		}
-		// Its tab in front, the person's doing: a mark that waited goes on there as it is (LIFECYCLE-3.4) - not for a tab a showing's steps
+		// Its tab in front, the person's doing: a mark that waited goes on there as it is (TAB-33) - not for a tab a showing's steps
 		// past the eighth only pass on their way
 		const shown = seen.tab && this.pairOfTab(seen.tab);
 		if (this.borrowing === 0 && shown && this.markFailures.delete(shown)) {
@@ -798,7 +798,7 @@ export class AgentTerminals implements vscode.Disposable {
 		}
 	}
 
-	/** Closes `pair`'s tab as Facade Extension hides it: no close of the person's, its agent going on (LIFECYCLE-2.2). */
+	/** Closes `pair`'s tab as Facade Extension hides it: no close of the person's, its agent going on (TAB-6). */
 	private hidePair(pair: TerminalEntry): boolean {
 		const terminal = pair.terminal;
 		if (this.entries.get(pair.run) !== pair || !terminal) {
@@ -807,7 +807,7 @@ export class AgentTerminals implements vscode.Disposable {
 		if (this.revealRequested?.pair === pair) { this.revealRequested = undefined; }
 		pair.hiding = true;
 		// Closed for the run now rather than as the editor says so later: what the run writes meanwhile is answered by a stand-in where
-		// its supervisor leaves its queries to the window, not lost to a terminal going (ARCHITECTURE-2.3)
+		// its supervisor leaves its queries to the window, not lost to a terminal going (TAB-23)
 		pair.pty.close();
 		terminal.dispose();
 		return true;
@@ -824,7 +824,7 @@ export class AgentTerminals implements vscode.Disposable {
 	}
 
 	/**
-	 * Whether a busy tab's spinner keeps one frame still (LIFECYCLE-2.2, UX-2.2), as the editor stills its own progress: always with
+	 * Whether a busy tab's spinner keeps one frame still (TAB-14), as the editor stills its own progress: always with
 	 * `workbench.reduceMotion` on, never with it off; at `auto`, until the panel's page says the system allows motion - the extension
 	 * host cannot read it - and again once it says the system asks for less.
 	 */
@@ -860,7 +860,7 @@ export class AgentTerminals implements vscode.Disposable {
 			...reveal ? {} : { background: { since: Date.now(), ...covered ? { covered } : {} } }
 		};
 		this.entries.set(facts.run, pair);
-		/** Where its tab is to open, as its record keeps it (LIFECYCLE-3.5). */
+		/** Where its tab is to open, as its record keeps it (TAB-36). */
 		const place = (column: number | undefined) => {
 			if (column !== undefined) {
 				pair.openIn = column;
@@ -956,7 +956,7 @@ export class AgentTerminals implements vscode.Disposable {
 
 	/**
 	 * A terminal the editor opened that Facade Extension did not: a copy of an agent's tab where it has neither a shell nor a pseudoterminal of
-	 * its own and the name an agent's tab was opened under - a person's own shell never is (LIFECYCLE-2.2).
+	 * its own and the name an agent's tab was opened under - a person's own shell never is (TAB-10).
 	 */
 	private maybeCopy(terminal: vscode.Terminal): void {
 		if (this.pairOf(terminal)) {
@@ -1004,7 +1004,7 @@ export class AgentTerminals implements vscode.Disposable {
 		copy.dispose();
 	}
 
-	/** A copy's tab: the one it became active with, else the one terminal tab no agent's that opened with it (LIFECYCLE-2.2). */
+	/** A copy's tab: the one it became active with, else the one terminal tab no agent's that opened with it (TAB-10). */
 	private copyTabOf(copy: vscode.Terminal): vscode.Tab | undefined {
 		const present = new Set(vscode.window.tabGroups.all.flatMap(group => group.tabs));
 		const known = this.copyTabs.get(copy);
@@ -1048,7 +1048,7 @@ export class AgentTerminals implements vscode.Disposable {
 			}
 		} finally {
 			// This window's runs are reattached. Pinned tabs ahead of any Pin yet to be restored are open, each marked as it opened; those behind
-			// one open later, each in its turn, a queued mark leaving a tab in its turn alone. Nothing is given back (LIFECYCLE-3.5). Marks
+			// one open later, each in its turn, a queued mark leaving a tab in its turn alone. Nothing is given back (TAB-36). Marks
 			// that waited go on now, one after another
 			clearTimeout(this.restoringTimer);
 			this.restoring = false;
@@ -1058,7 +1058,7 @@ export class AgentTerminals implements vscode.Disposable {
 
 	/**
 	 * A pinned sequence's tabs are open: a recreated local registry may retire its predecessor's UI resources for the runs registered by now,
-	 * once, and releases each hidden run's old tab - at the activation's end and after each later restoration (ARCHITECTURE-2.2).
+	 * once, and releases each hidden run's old tab - at the activation's end and after each later restoration (WIN-34).
 	 * Facade Framework can also supply confirmed run keys whose tabs this host has not recreated.
 	 */
 	async retirePredecessor(knownRuns: readonly RunId[] = []): Promise<void> {
@@ -1066,7 +1066,7 @@ export class AgentTerminals implements vscode.Disposable {
 		if (!owner) { return; }
 		const restored = [...this.entries.values()];
 		await this.creation;
-		// Every reattached run, its tab open again or hidden: a hidden one's old tab would otherwise stay, dead (ARCHITECTURE-2.2)
+		// Every reattached run, its tab open again or hidden: a hidden one's old tab would otherwise stay, dead (WIN-34)
 		const kept = restored.filter(pair => this.entries.get(pair.run) === pair);
 		const unrebuilt = [...new Set(knownRuns)].filter(run => !this.entries.has(run));
 		const runs = [...kept.map(pair => pair.run), ...unrebuilt];
@@ -1089,19 +1089,19 @@ export class AgentTerminals implements vscode.Disposable {
 			setTimeout(() => { if (pair.opensExpected === withdraw) { pair.opensExpected = undefined; withdraw(); } }, OPENING_MS);
 		}
 		// The person's opening of an unpinned agent's tab where the group shows another: that one goes as this one opens on its screen,
-		// one taking the other's place at once, not once this one is seen open (LIFECYCLE-2.2)
+		// one taking the other's place at once, not once this one is seen open (TAB-5)
 		pair.terminal = vscode.window.createTerminal({
 			name: pty.creationName(),
 			pty,
 			iconPath: cliTerminalIcon(this.options.icon?.(cli) ?? cli),
-			// The editor area alone (LIFECYCLE-2.2); never restored by the editor itself after a reload, which reattaches instead
+			// The editor area alone (TAB-1); never restored by the editor itself after a reload, which reattaches instead
 			location: { viewColumn: this.columnFor(pair), preserveFocus: !reveal },
 			isTransient: true
 		});
 		this.opening.push({ pair, at: Date.now() });
 	}
 
-	/** The group `pair`'s tab opens in: the one it was in, the last one where that is gone, else the active one (LIFECYCLE-3.5). */
+	/** The group `pair`'s tab opens in: the one it was in, the last one where that is gone, else the active one (TAB-36). */
 	private columnFor(pair: TerminalEntry): vscode.ViewColumn {
 		return pair.openIn === undefined ? vscode.ViewColumn.Active : this.openingColumn(pair.openIn) ?? vscode.ViewColumn.Active;
 	}
@@ -1141,7 +1141,7 @@ export class AgentTerminals implements vscode.Disposable {
 			let result = await request({ ...owner, kind: 'begin', run: pair.run });
 			if (result === false && current()) {
 				// A window component that started again - its extension host restarted while this one went on - knows no owner: told
-				// this activation's claim again, it registers this activation's terminals from now on (ARCHITECTURE-2.2)
+				// this activation's claim again, it registers this activation's terminals from now on (WIN-35)
 				if (await request({ ...owner, kind: 'activate' }) === true && current()) {
 					result = await request({ ...owner, kind: 'begin', run: pair.run });
 				}
@@ -1189,7 +1189,7 @@ export class AgentTerminals implements vscode.Disposable {
 	}
 
 	/**
-	 * Tabs opened, closed or changed (LIFECYCLE-2.2). A terminal tab that opens is the tab of the one terminal Facade Extension created and
+	 * Tabs opened, closed or changed (TAB-8). A terminal tab that opens is the tab of the one terminal Facade Extension created and
 	 * is waiting for one, where exactly one tab and one terminal are; any other number is ambiguous, and nothing is matched.
 	 */
 	private tabsChanged(event: vscode.TabChangeEvent): void {
@@ -1197,7 +1197,7 @@ export class AgentTerminals implements vscode.Disposable {
 		this.noteFront();
 		const now = Date.now();
 		this.opening = this.opening.filter(each => now - each.at <= OPENING_MS && this.entries.get(each.pair.run) === each.pair);
-		// An agent's tab closed while its terminal stays open has moved, where one tab opens to take it (LIFECYCLE-2.2)
+		// An agent's tab closed while its terminal stays open has moved, where one tab opens to take it (TAB-8)
 		for (const tab of event.closed) {
 			const pair = this.pairOfTab(tab);
 			if (pair) {
@@ -1214,7 +1214,7 @@ export class AgentTerminals implements vscode.Disposable {
 			this.match(pair, opened[0]);
 			this.uncover(pair, opened[0]);
 		} else if (opened.length === 1 && this.movedOut.length === 1 && !this.opening.length) {
-			// One moved: the tab that opens is its (LIFECYCLE-2.2)
+			// One moved: the tab that opens is its (TAB-8)
 			const { pair } = this.movedOut.shift()!;
 			this.match(pair, opened[0]);
 		} else if (opened.length && this.movedOut.length) {
@@ -1229,10 +1229,10 @@ export class AgentTerminals implements vscode.Disposable {
 			}
 			this.opening = [];
 		}
-		// What opened that is no agent's tab: a copy's among them (LIFECYCLE-2.2)
+		// What opened that is no agent's tab: a copy's among them (TAB-10)
 		this.strayOpened = [...this.strayOpened.filter(each => now - each.at <= 3 * COPIES_MS),
 			...opened.filter(tab => !this.pairOfTab(tab)).map(tab => ({ tab, at: now }))];
-		// A mark changed on a tab Facade Extension cannot tell is the person's: kept with that tab until it is known (LIFECYCLE-3.4)
+		// A mark changed on a tab Facade Extension cannot tell is the person's: kept with that tab until it is known (TAB-34)
 		for (const tab of [...event.opened, ...event.changed]) {
 			if (tab.input instanceof vscode.TabInputTerminal && !this.pairOfTab(tab)) {
 				const before = this.strayMarks.get(tab);
@@ -1262,7 +1262,7 @@ export class AgentTerminals implements vscode.Disposable {
 		this.noteFront();
 	}
 
-	/** Where `pair`'s tab is, told for its record: a reload opens a pinned agent's there (LIFECYCLE-3.5). */
+	/** Where `pair`'s tab is, told for its record: a reload opens a pinned agent's there (TAB-38). */
 	private place(pair: TerminalEntry, column: number | undefined): void {
 		pair.placedColumn = column;
 		this.options.placed?.(pair.run, column);
@@ -1277,7 +1277,7 @@ export class AgentTerminals implements vscode.Disposable {
 		const before = this.seenFront;
 		this.noteFront();
 		const present = new Set(vscode.window.tabGroups.all.flatMap(group => group.tabs));
-		// Groups number themselves anew as one closes, opens or moves (LIFECYCLE-3.5): a tab still known is in its group's number; one
+		// Groups number themselves anew as one closes, opens or moves (TAB-38): a tab still known is in its group's number; one
 		// the editor's new objects leave unknown follows the groups that closed - each in the number it had - and those that opened
 		const closed = (event?.closed ?? []).map(group => group.viewColumn).filter(Number.isFinite).sort((a, b) => b - a);
 		const opened = (event?.opened ?? []).map(group => group.viewColumn).filter(Number.isFinite).sort((a, b) => a - b);
@@ -1301,7 +1301,7 @@ export class AgentTerminals implements vscode.Disposable {
 		// The editor rebuilt its tabs as new objects, this change dropping the old object of the agent's tab that was the active group's
 		// front, that group still the active one - its number shifted for the groups that closed and opened: the terminal tab no agent's in
 		// front of it is that tab again, its terminal the active one. Any other unknown tab stays unknown until it next becomes active with
-		// its terminal (LIFECYCLE-2.2)
+		// its terminal (TAB-8)
 		const front = vscode.window.tabGroups.activeTabGroup.activeTab;
 		// That group survived this change and is the active one: a closed group's tabs, joined into another, are not its front there
 		const still = before.column !== undefined && !closed.includes(before.column) && shifted(before.column) === vscode.window.tabGroups.activeTabGroup.viewColumn;
@@ -1326,7 +1326,7 @@ export class AgentTerminals implements vscode.Disposable {
 	}
 
 	/**
-	 * What each run's tab shows now, read from the run's own terminal - never matched by a title, which can repeat (LIFECYCLE-2.2).
+	 * What each run's tab shows now, read from the run's own terminal - never matched by a title, which can repeat (TAB-12).
 	 * The editor's naming of a tab by the name its terminal was created with is undone. A person's rename of a tab is told, as the
 	 * name they gave it; then the tab says the agent's name - its new one where the rename took, else the one it has.
 	 */
@@ -1347,7 +1347,7 @@ export class AgentTerminals implements vscode.Disposable {
 
 	/**
 	 * Where the active terminal and the active tab changed together, the active tab is the active terminal's: matched where neither
-	 * is matched otherwise; a conflict is ambiguous, and nothing changes (LIFECYCLE-2.2). Never by a tab's label.
+	 * is matched otherwise; a conflict is ambiguous, and nothing changes (TAB-8). Never by a tab's label.
 	 */
 	private correlate(): void {
 		if (!this.terminalActivation || Math.abs(this.terminalActivation.at - this.tabActivatedAt) > TOGETHER_MS) {
@@ -1356,7 +1356,7 @@ export class AgentTerminals implements vscode.Disposable {
 		const terminal = vscode.window.activeTerminal;
 		const pair = terminal && this.pairOf(terminal);
 		const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
-		// A copy's tab, active with the copy's terminal: where the agent started in its place opens (LIFECYCLE-2.2)
+		// A copy's tab, active with the copy's terminal: where the agent started in its place opens (TAB-10)
 		if (terminal && this.copies.includes(terminal) && tab?.input instanceof vscode.TabInputTerminal && !this.pairOfTab(tab)) {
 			this.copyTabs.set(terminal, tab);
 		}
@@ -1379,11 +1379,11 @@ export class AgentTerminals implements vscode.Disposable {
 
 	/**
 	 * `tab`, the new tab of a terminal made behind the person's work, opened active over the tab they had in front: that one is shown
-	 * again, without focus - a file, notebook or custom editor by its resource, another agent's terminal by its pair (LIFECYCLE-2.2).
+	 * again, without focus - a file, notebook or custom editor by its resource, another agent's terminal by its pair (TAB-37).
 	 */
 	private uncover(pair: TerminalEntry, tab: vscode.Tab): void {
 		// A reload's or a restart's pinned tab opening in its turn stays in front, its mark put on there: nothing it covers is shown again
-		// (LIFECYCLE-3.5)
+		// (TAB-37)
 		if (pair.turn) {
 			return;
 		}
@@ -1421,7 +1421,7 @@ export class AgentTerminals implements vscode.Disposable {
 		}
 		// A mark the person changed while the tab was unknown wins where that change came after Facade Extension's last Pin or Unpin of the agent,
 		// however many changes there were - two that ended on the mark it showed before included; else Facade Extension's Pin stands, its mark to
-		// follow (LIFECYCLE-3.4)
+		// follow (TAB-34)
 		// A mark Facade Extension put on this tab by mistake, before it knew it, is undone - never taken for the person's
 		if (this.wrongMarks.has(tab)) {
 			this.wrongMarks.delete(tab);
@@ -1443,7 +1443,7 @@ export class AgentTerminals implements vscode.Disposable {
 		}
 		this.applyPin(pair);
 		// A tab whose mark differs from its Pin - one opened behind the person's work - follows at once, not once it is next active; one
-		// opening in its turn takes it as its turn ends (LIFECYCLE-3.4)
+		// opening in its turn takes it as its turn ends (TAB-26)
 		if (pair.wantedPin !== undefined && tab.isPinned !== pair.wantedPin) {
 			this.markNow(pair);
 		}
@@ -1458,7 +1458,7 @@ export class AgentTerminals implements vscode.Disposable {
 		return undefined;
 	}
 
-	/** The pair whose terminal `terminal` is, by identity: never by its name (LIFECYCLE-2.2). */
+	/** The pair whose terminal `terminal` is, by identity: never by its name (TAB-8). */
 	private pairOf(terminal: vscode.Terminal): TerminalEntry | undefined {
 		for (const pair of this.entries.values()) {
 			if (pair.terminal === terminal) {

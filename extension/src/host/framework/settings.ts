@@ -18,7 +18,7 @@ export function shownFile(file: string, home: string = os.homedir()): string {
 }
 
 /**
- * The icon the CLI `cli` shows (CONFIGURATION-2.4), read from the settings file `file` now: its entry's `icon`, else its entry's
+ * The icon the CLI `cli` shows (VIEW-16), read from the settings file `file` now: its entry's `icon`, else its entry's
  * `type`, else - no entry, or no file - the ID itself. Cards, tabs and pickers draw a value they know no image for as `facade-pearl`,
  * as they do `custom`.
  */
@@ -39,7 +39,7 @@ export function entryIcon(file: string, cli: string): string {
 	return typeof icon === 'string' ? icon : typeof type === 'string' ? type : cli;
 }
 
-/** Open VS Code's Facade Framework section or the configured setting itself (CONFIGURATION-1.2). */
+/** Open VS Code's Facade Framework section or the configured setting itself (CMD-10). */
 export function openFacadeSettings(query: string): Thenable<unknown> {
 	return vscode.env.remoteName !== undefined
 		? vscode.commands.executeCommand('workbench.action.openRemoteSettings', { query })
@@ -55,7 +55,7 @@ export async function openSettingsOf(extensionId: string): Promise<void> {
 }
 
 /**
- * Open the execution host's actual settings file on demand (CONFIGURATION-7.1, UX-6.2). A failure is one sentence (UX-1.3):
+ * Open the execution host's actual settings file on demand (CMD-11). A failure is one sentence (EXT-12):
  * `open` rejects with it and the command shows it.
  */
 export function frameworkSettings(options: { readonly status: () => Promise<{ readonly settings_file: string }>; readonly listClis: () => Promise<unknown> }): {

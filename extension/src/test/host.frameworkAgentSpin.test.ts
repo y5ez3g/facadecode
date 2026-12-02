@@ -10,7 +10,7 @@ const MACHINE = '00000000-0000-4000-8000-000000000001';
 const REFERENCE = { machine_id: MACHINE, agent_id: 'a7' };
 const RUN = `${MACHINE}/a7`;
 
-suite('Facade Framework agents: a busy tab spins (LIFECYCLE-2.2)', () => {
+suite('Facade Framework agents: a busy tab spins (TAB-14)', () => {
 	test('an agent\'s tab spins while its card\'s dot is green, from the tab\'s opening on, and stops otherwise', async () => {
 		const record: AgentInfo = {
 			reference: REFERENCE, address: 'a7@here', type: 'managed', name: 'Fixture', cli: 'codex', args: [], cwd: '/work',

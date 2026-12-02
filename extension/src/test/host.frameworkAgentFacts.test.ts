@@ -14,7 +14,7 @@ const RECORD: AgentInfo = {
 };
 const VIEW = { local: true, member: true, disconnected: false };
 
-suite('Facade Framework agents: what the details name the session by (PANEL-1.5, DAPI-17)', () => {
+suite('Facade Framework agents: what the details name the session by (VIEW-33, DAPI-17)', () => {
 	test('where the agents watch gives the editor the CLI\'s name for the session (Facade Framework 0.0.3), the facts keep it, trimmed, beside the title', () => {
 		const facts = agentFacts({ ...RECORD, session_name: '  Login redirect loop  ' } as AgentInfo, VIEW);
 		assert.deepStrictEqual([facts.sessionName, facts.title], ['Login redirect loop', '✳ Fix the login']);

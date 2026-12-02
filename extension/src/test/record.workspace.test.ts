@@ -11,7 +11,7 @@ import { keepWorkspaceUri, workspaceRecord } from '../record/workspace';
 import { facadeHome } from '../record/paths';
 import { tempDir, writeWindowRecord } from './util';
 
-suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3.1)', () => {
+suite('Record: the workspace a window claims its runs under (DATA-2)', () => {
 	let temp: ReturnType<typeof tempDir>;
 
 	setup(() => {
@@ -37,7 +37,7 @@ suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3
 	});
 	teardown(() => temp.remove());
 
-	test('a workspace\'s key comes from its URI, the same for every window of it; one the workspace kept wins - a folder window that became a multi-root workspace keeps the folder\'s (ARCHITECTURE-2.2)', () => {
+	test('a workspace\'s key comes from its URI, the same for every window of it; one the workspace kept wins - a folder window that became a multi-root workspace keeps the folder\'s (DATA-2)', () => {
 		const folder = workspaceRecord('file:///work/shop', temp.dir);
 		const again = workspaceRecord('file:///work/shop/', temp.dir);
 		const other = workspaceRecord('file:///work/docs', temp.dir);
@@ -48,7 +48,7 @@ suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3
 		assert.match(folder.key, /^[0-9a-f]{16}$/);
 	});
 
-	test('a window without folders, which starts no agent, keeps no ledger entry for its URI - a new one each session - and keeps its key across its reloads (RULES-5.3, ARCHITECTURE-2.4)', () => {
+	test('a window without folders, which starts no agent, keeps no ledger entry for its URI - a new one each session - and keeps its key across its reloads (DATA-2, DATA-3)', () => {
 		const first = workspaceRecord('untitled:session-1', temp.dir, undefined, { token: 'empty-window', folders: [] });
 		keepWorkspaceUri('untitled:session-1', first, temp.dir);
 		const reloaded = workspaceRecord('untitled:session-2', temp.dir, first.key, { token: 'empty-window', folders: [] });
@@ -148,7 +148,7 @@ suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3
 		}
 	});
 
-	test('ARCHITECTURE-2.2: a window whose extensions restart finds the key it claimed its runs under, by its editor session, while it still has the folder it had first; another session, another window\'s folders or a broken record find none', () => {
+	test('DATA-9: a window whose extensions restart finds the key it claimed its runs under, by its editor session, while it still has the folder it had first; another session, another window\'s folders or a broken record find none', () => {
 		const key = workspaceRecord('file:///work/shop', temp.dir).key;
 		writeWindowRecord('session-1', key, ['file:///work/shop'], temp.dir);
 		const broken = path.join(temp.dir, 'windows', 'broken.json');
@@ -162,7 +162,7 @@ suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3
 	});
 });
 
-suite('Record: the Facade Extension directory (ARCHITECTURE-3.1)', () => {
+suite('Record: the Facade Extension directory (DATA-1)', () => {
 	test('FACADE_HOME names an absolute folder; a relative one is refused, never read as the person\'s own ~/.facade, and an empty one is unset', () => {
 		const absolute = path.resolve('facade-root');
 		assert.strictEqual(facadeHome({ FACADE_HOME: absolute }), path.join(absolute, 'extension'));

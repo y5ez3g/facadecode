@@ -30,7 +30,7 @@ interface AgentPresentation {
 	readonly pin?: FrameworkPin;
 }
 
-/** Reads the opening clause of the Framework's result, as stored on one line in `said` (COLLABORATION-2.2). */
+/** Reads the opening clause of the Framework's result, as stored on one line in `said` (VIEW-30). */
 function facadeResult(text: string): FacadeResult {
 	const result = text.replace(/^🔔\s+(?:Facade \(cannot reply\) · )?/u, '');
 	const failed = /^Message \S+ to (\S+) failed\./.exec(result);
@@ -68,9 +68,9 @@ function saidSource({ from, from_name, text }: NonNullable<AgentInfo['said']>): 
 	}
 }
 
-/** Card facts for a managed agent (PANEL-4.1). */
+/** Card facts for a managed agent (VIEW-9). */
 /**
- * Its CLI's own name for the session, as the agents watch gives it to the editor (PANEL-1.5). Facade Framework 0.0.2 gives none: its
+ * Its CLI's own name for the session, as the agents watch gives it to the editor (VIEW-33). Facade Framework 0.0.2 gives none: its
  * `AgentInfo` has no `session_name`, which it gives a Terminal's list and inspect alone (DAPI-17). A blank one is none.
  */
 function sessionNameOf(info: AgentInfo): string | undefined {

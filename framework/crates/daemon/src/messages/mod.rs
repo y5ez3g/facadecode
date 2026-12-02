@@ -54,7 +54,7 @@ pub(crate) use inbox::{InboxRead, InboxSelection, read_before_deadline};
 pub(crate) use outcome::{Due, Outcome};
 pub(crate) use restart::{Recipient, TakeUp, decide};
 
-/// How long messages are kept (RULES-5.3).
+/// How long messages are kept (MSG-9, STORE-12).
 pub(crate) const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// How long past a deadline the typist has to say how the delivery ended, and as long again where

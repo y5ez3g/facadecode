@@ -78,7 +78,7 @@ function installCommand(world: World, programFolder: string) {
 	return { command, modals, contexts, notices, writes };
 }
 
-suite("Install 'facade' Command in PATH (ARCHITECTURE-6.6)", () => {
+suite("Install 'facade' Command in PATH (TAB-42)", () => {
 	test('Linux: offered while the command is missing; asks first, then adds the line to ~/.profile and ~/.bashrc once, and is gone', async () => {
 		const temp = tempDir('facade-install-');
 		const previousShell = process.env.SHELL;

@@ -78,7 +78,7 @@ const LEGACY_PIN_RECOVERY = 'orchestrator-legacy-pins.json';
 const WINDOW_FILE_FORMAT = /^[0-9a-f]{16}\.json$/;
 const EMPTY: SavedRoster = { version: 1, members: [], pins: [], hidden: [], imported: false, importedPins: false };
 
-/** Open the shared roster using the URI's canonical key (ARCHITECTURE-6.2). */
+/** Open the shared roster using the URI's canonical key (AGENT-1). */
 export function openFrameworkWorkspace(context: vscode.ExtensionContext, options: {
 	readonly home: string;
 	readonly log: LogPort;
@@ -328,7 +328,7 @@ function activationIsLive(activation: Activation, selfStart: number): boolean {
 // Each workspace in this process must record the same start even if the native lookup is intermittent.
 let ownActivationStart: number | undefined;
 
-/** A group of simultaneously open workspace hosts shares one restore result (RULES-6.4). */
+/** A group of simultaneously open workspace hosts shares one restore result (AGENT-23). */
 class PinRestoreRound implements Disposable {
 	private readonly file: string;
 	private readonly restoreLock: string;
@@ -733,7 +733,7 @@ export class FrameworkWorkspace implements Disposable {
 		}));
 	}
 
-	/** Reorder current Pins while keeping the slots of Pins absent from the panel's order (PANEL-4.2). */
+	/** Reorder current Pins while keeping the slots of Pins absent from the panel's order (VIEW-42). */
 	reorderPins(ids: readonly string[]): void {
 		const requested = new Set(ids);
 		const before = this.current.pins.filter(pin => requested.has(pin.id)).map(pin => pin.id);

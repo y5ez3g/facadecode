@@ -78,7 +78,7 @@ class Memory implements Storage {
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
+suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 	let agents: Agents;
 	let locations: Locations;
 	let storage: Memory;
@@ -111,7 +111,7 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 
 	teardown(() => models.forEach(model => model.dispose()));
 
-	test('PANEL-1.1, 1.2: until the agents watch loads it is loading and says no empty state; then why it is empty - none running anywhere, or how many the filter hides', async () => {
+	test('VIEW-4, VIEW-6: until the agents watch loads it is loading and says no empty state; then why it is empty - none running anywhere, or how many the filter hides', async () => {
 		let loaded!: () => void;
 		const model = make(new Promise<void>(resolve => loaded = resolve));
 		await tick();
@@ -165,7 +165,7 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 			[1, [2, '🧑‍💻 Three'], [2, undefined], 3, 'error', 'Fix login']);
 	});
 
-	test('PANEL-1.5: a card carries all its details say, from memory - its CLI\'s name for its session, else its title, and where it works where memory knows it - so that they draw at once; only a card without a place has it read', async () => {
+	test('VIEW-33: a card carries all its details say, from memory - its CLI\'s name for its session, else its title, and where it works where memory knows it - so that they draw at once; only a card without a place has it read', async () => {
 		const model = make();
 		const worktree: DetailPlace = { icon: 'worktree', name: 'login-fix', context: 'shop' };
 		places.set(key(1), worktree);
@@ -182,7 +182,7 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		], { runId: key(2), place: { icon: 'folder', name: 'elsewhere', context: '/tmp' } }, 1]);
 	});
 
-	test('PANEL-2.3: Auto shows ① an agent in a workspace location or a folder inside one, worktrees included, ② one this workspace\'s roster lists or its descendants, ③ a Pin; not one only opened elsewhere', async () => {
+	test('PICK-11: Auto shows ① an agent in a workspace location or a folder inside one, worktrees included, ② one this workspace\'s roster lists or its descendants, ③ a Pin; not one only opened elsewhere', async () => {
 		const model = make();
 		agents.add(run(1));
 		agents.add(run(2, { cwd: '/shop/src/api' }));
@@ -195,7 +195,7 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		agents.add(run(9, { cwd: MAIN.path, framework: { reference: { machine_id: 'devbox', agent_id: 'a9' }, state: 'idle', local: false } }));
 		await tick();
 		const shown = names(model.state());
-		// Pins first (PANEL-2.1). A window without a folder keeps ② and ③
+		// Pins first (VIEW-41). A window without a folder keeps ② and ③
 		locations.workspace = [];
 		agents.update(key(1), state(1, 'idle'), 'lifecycle');
 		await tick();
@@ -221,7 +221,7 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		]);
 	});
 
-	test('PANEL-2.3, ARCHITECTURE-3.1: the filter persists per workspace - nothing for Auto, no choice for All; an earlier version\'s one-folder filter is that location checked once the catalog names it; machine, CLI, State and Pin choices are dropped', async () => {
+	test('PICK-12, DATA-7: the filter persists per workspace - nothing for Auto, no choice for All; an earlier version\'s one-folder filter is that location checked once the catalog names it; machine, CLI, State and Pin choices are dropped', async () => {
 		const model = make();
 		model.setFilter({ kind: 'all' });
 		const all = storage.values.get('facade.panel.filter');
@@ -248,7 +248,7 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		]);
 	});
 
-	test('PANEL-1.4: a turn that ends while its tab is not in front of the person is Done until its tab comes to the front or its next turn starts', async () => {
+	test('VIEW-24: a turn that ends while its tab is not in front of the person is Done until its tab comes to the front or its next turn starts', async () => {
 		const model = make();
 		agents.add(run(1));
 		agents.add(run(2));
@@ -281,7 +281,7 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		]);
 	});
 
-	test('PANEL-1.3: equal names among all of this window\'s cards each show their full reference, those the filter hides counted; a duplicate going removes it; empty names are no duplicates', async () => {
+	test('VIEW-13: equal names among all of this window\'s cards each show their full reference, those the filter hides counted; a duplicate going removes it; empty names are no duplicates', async () => {
 		const model = make();
 		agents.add(run(1, { name: 'Ada' }));
 		agents.add(run(2, { name: ' Ada ', cwd: ELSEWHERE.path }));
@@ -297,7 +297,7 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		]);
 	});
 
-	test('PANEL-2.1: selection follows the last active agent terminal, survives a file in front and goes with its card', async () => {
+	test('VIEW-43: selection follows the last active agent terminal, survives a file in front and goes with its card', async () => {
 		const model = make();
 		agents.add(run(1));
 		agents.add(run(2));
@@ -311,7 +311,7 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		assert.deepStrictEqual([kept, model.selectedAgent(), model.state().exited], [key(2), undefined, [key(2)]]);
 	});
 
-	test('PANEL-2.3: a worktree listed in Filter Agents brings its repository\'s row, which counts the main folder\'s agents alone; checking it shows those agents, not its worktrees\'', async () => {
+	test('PICK-11: a worktree listed in Filter Agents brings its repository\'s row, which counts the main folder\'s agents alone; checking it shows those agents, not its worktrees\'', async () => {
 		const fix: MachineLocation = { ...LOGIN, path: '/shop.worktrees/fix', label: 'fix', mainPath: MAIN.path };
 		locations.known.push(fix);
 		agents.add(run(1, { cwd: fix.path }));
@@ -328,7 +328,7 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		]);
 	});
 
-	test('PANEL-2.1: a reload keeps the selected card by its agent reference, telling apart the same agent number on two machines', async () => {
+	test('VIEW-43: a reload keeps the selected card by its agent reference, telling apart the same agent number on two machines', async () => {
 		const on = (machine: string, n: number, id: string): RunFacts => ({ ...run(n), id, member: true, framework: { reference: { machine_id: machine, agent_id: `a${n}` }, state: 'idle', local: machine === HERE } });
 		agents.add(on(HERE, 1, 'first-here'));
 		agents.add(on('gpu', 1, 'first-gpu'));
@@ -348,7 +348,7 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		assert.strictEqual(model.selectedAgent()?.run, 'second-here');
 	});
 
-	test('U05, PANEL-2.1: Pins come first in their kept order; a new Pin goes last among the Pins, an Unpin first below them; Move Up/Down stays within its area; the order survives a new model', async () => {
+	test('U05, VIEW-41, VIEW-42: Pins come first in their kept order; a new Pin goes last among the Pins, an Unpin first below them; Move Up/Down stays within its area; the order survives a new model', async () => {
 		agents.saved = ['pin-a'];
 		agents.add(run(1, { pin: 'pin-a' }));
 		agents.add(run(2));
@@ -387,7 +387,7 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		]);
 	});
 
-	test('PANEL-2.1: with a filter, Move Up/Down passes the next shown card, a hidden Pin keeping its slot; the selected card\'s moves are the palette\'s', async () => {
+	test('VIEW-42: with a filter, Move Up/Down passes the next shown card, a hidden Pin keeping its slot; the selected card\'s moves are the palette\'s', async () => {
 		agents.saved = ['pin-a', 'pin-b', 'pin-c'];
 		agents.add(run(1, { pin: 'pin-c' }));
 		agents.add(run(2, { pin: 'pin-a', cwd: ELSEWHERE.path }));

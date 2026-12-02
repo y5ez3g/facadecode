@@ -20,7 +20,7 @@ class Memento {
 	update(key: string, value: unknown): Thenable<void> { this.writes.push(key); this.values.set(key, value); return Promise.resolve(); }
 }
 
-suite('Facade Framework: New Agent\'s start in this window (LIFECYCLE-1.2, 1.5)', () => {
+suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', () => {
 	async function launchHarness() {
 		const disposal = () => ({ dispose: () => undefined });
 		const vscode = {
@@ -124,7 +124,7 @@ suite('Facade Framework: New Agent\'s start in this window (LIFECYCLE-1.2, 1.5)'
 		};
 	}
 
-	test('PICK-23, LIFECYCLE-1.5: only an accepted start updates the last CLI and, for a local start, the last folder', async () => {
+	test('PICK-23, AGENT-4: only an accepted start updates the last CLI and, for a local start, the last folder', async () => {
 		const { pickers, state, sent, record, refused, refusal, stop, answerNext } = await launchHarness();
 		const size = { cols: 80, rows: 24 };
 		try {

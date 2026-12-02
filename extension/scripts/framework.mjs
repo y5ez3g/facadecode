@@ -1,4 +1,4 @@
-// Facade Framework's two programs for the extension (ARCHITECTURE-4.3): `facade` and `facade-mcp` for this host's target, put in
+// Facade Framework's two programs for the extension (DEV-10): `facade` and `facade-mcp` for this host's target, put in
 // bin/, from where packaging and the integration build take them. A Windows package carries facade.exe and facade-mcp.exe, with
 // ConPTY in bin/conpty/. `stageFramework()` takes them from where FACADE_FRAMEWORK_PROGRAMS says:
 //   unset or `release`   the signed programs of the GitHub release framework/<facadeFrameworkVersion>, downloaded over HTTPS

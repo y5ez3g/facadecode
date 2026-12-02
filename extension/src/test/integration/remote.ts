@@ -217,7 +217,7 @@ async function main(): Promise<void> {
 
 	// Every built-in with a fake points to it on every computer, and every other CLI Facade Framework knows is turned off, in the Facade
 	// Extension settings file of each, written again with each new Facade Extension root: the run never starts a person's real CLI
-	// (CONFIGURATION-1.1)
+	// (WIN-4)
 	const BUILT_INS = ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi'];
 	const knownClis = await frameworkClis(frameworkProgram(path.join(extension, 'bin')), `${root}/cli-catalog`);
 	const facadeSettings = (fake: string) => JSON.stringify({ clis: Object.fromEntries([

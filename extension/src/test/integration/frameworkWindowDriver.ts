@@ -2,7 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// A workspace extension beside Facade Extension exercises real close and reload (RULES-4.1, LIFECYCLE-3.5).
+// A workspace extension beside Facade Extension exercises real close and reload (TAB-35).
 // The runner keeps this workspace's profile and starts the next window when this one deactivates.
 
 import * as assert from 'assert';
@@ -168,13 +168,13 @@ async function checkLive(before: RunningAgent): Promise<void> {
 	assert.deepStrictEqual((await listed()).map(each => each.reference.agent_id), [before.id]);
 }
 
-/** The person's Stop Agent: the agent ends, its card and tab leave once the end is confirmed, and its Pin goes (LIFECYCLE-3.1). */
+/** The person's Stop Agent: the agent ends, its card and tab leave once the end is confirmed, and its Pin goes (AGENT-13). */
 export async function stop(card: Card): Promise<void> {
 	await vscode.commands.executeCommand('facade.stopAgent', { run_id: card.runId });
 	await ended(card);
 }
 
-/** A stop from the command line: the agent ends and its card leaves, its Pin kept (LIFECYCLE-3.4). */
+/** A stop from the command line: the agent ends and its card leaves, its Pin kept (AGENT-14). */
 export async function stopFromShell(card: Card): Promise<void> {
 	facade('stop', agentNumber(card));
 	await ended(card);
@@ -241,7 +241,7 @@ async function stopForTerminal(reference: string): Promise<void> {
 	await until(`${reference}'s card to leave`, async () => !await cardOf(reference) || undefined);
 }
 
-/** The person's and the command line's stops before the window closes, and the Pins they leave (LIFECYCLE-3.1, 3.4). */
+/** The person's and the command line's stops before the window closes, and the Pins they leave (AGENT-13, AGENT-21). */
 async function closeAfterStops(began: RunningAgent): Promise<void> {
 	const unpinned = await newCard();
 	const unpinnedAgent = await running(aliasOf(unpinned).slice(1));
@@ -276,7 +276,7 @@ export async function activate(): Promise<void> {
 		const previous = steps.findLast(step => step.phase === 'closed');
 		const updates = steps.findLast(step => step.phase === 'updates');
 		if (previous?.after === 'reload' && updates?.phase === 'updates' && !steps.some(step => step.phase === 'updates-reloaded')) {
-			// VERIFICATION-5.3: the reload after the agents watch lost its updates - whether it brings them back decides Reload Window
+			// WIN-20: the reload after the agents watch lost its updates - whether it brings them back decides Reload Window
 			const { agent } = updates.detail;
 			const restored = await until(`${agent}'s card after the reload`, async () => !!await cardOf(agent) || undefined, 30_000).then(() => true, () => false);
 			write({ phase: 'updates-reloaded', detail: { agent, restored } });
@@ -308,7 +308,7 @@ export async function activate(): Promise<void> {
 			write({ phase: 'replaced', detail: { daemon: before.daemon, replacement: replacement.daemon, keeper: before.keeper, agent: began.agent } });
 			if (remote) { write({ phase: 'done' }); return; }
 
-			// VERIFICATION-5.3, ARCHITECTURE-6.7: an agent started after the daemon was replaced - whether the window's agents watch
+			// WIN-12, WIN-20: an agent started after the daemon was replaced - whether the window's agents watch
 			// still brings its card, or only a reload does (then the next activation looks)
 			const watched = await startForTerminal(began.agent.cwd, 'Started after the replacement');
 			const followed = await until(`${watched}'s card`, async () => !!await cardOf(watched) || undefined, 20_000).then(() => true, () => false);

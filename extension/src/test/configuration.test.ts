@@ -14,7 +14,7 @@ const displayed = (file: string) => {
 	return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `~${path.sep}${rel}` : file;
 };
 
-suite('Opening the execution host settings (CONFIGURATION-7.1, UX-6.2)', () => {
+suite('Opening the execution host settings (CMD-11)', () => {
 	const l10n = { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d+)\}/g, (_, index: string) => String(args[Number(index)])) };
 	let temp: ReturnType<typeof tempDir>;
 	let previousHome: string | undefined;

@@ -37,7 +37,7 @@ export interface AgentPickerDeps {
 	readonly repeated: (run: RunId) => boolean;
 	readonly icons: (cli: string) => string;
 	readonly media: vscode.Uri;
-	/** The one way the UI notifies (UX-1.2). */
+	/** The one way the UI notifies (EXT-10). */
 	readonly notifyError: HumanPort['error'];
 }
 
@@ -50,7 +50,7 @@ export interface AgentPickers {
 	setPinned(run: RunId, pinned: boolean): Promise<void>;
 }
 
-/** The agent pickers and the commands on one agent (LIFECYCLE-2.1, 2.3, 3.1, 3.2, 3.4, COLLABORATION-5.3). */
+/** The agent pickers and the commands on one agent (AGENT-10, PICK-41, AGENT-12, PICK-30, AGENT-17, PICK-47). */
 export function createAgentPickers(deps: AgentPickerDeps): AgentPickers {
 	const run = async (command: (flow: Flow) => Promise<void>) => {
 		const flow = new Flow();
@@ -107,7 +107,7 @@ export function createFrameworkPickers(deps: FrameworkPickerDeps): FrameworkPick
 
 interface AgentRow extends vscode.QuickPickItem {
 	readonly cli: string;
-	/** What search matches that the row does not show (LIFECYCLE-2.3, 3.2). */
+	/** What search matches that the row does not show (PICK-44, PICK-37). */
 	readonly searchText: string;
 }
 
@@ -128,7 +128,7 @@ function agoText(time: number | undefined): string | undefined {
 	return time !== undefined && Number.isFinite(time) ? ago(time, Date.now(), vscode.env.language) : undefined;
 }
 
-/** A row's `{folder} · {context}`, from the location Facade Framework reported at that path (WORKTREES-1.2). */
+/** A row's `{folder} · {context}`, from the location Facade Framework reported at that path (PICK-5). */
 function placeParts(deps: Pick<AgentPickerDeps, 'locations' | 'hostMachineId'>, machine: string, folder: string): [string, string] {
 	const { name, context } = placeTextOf(deps.locations.placeOf(machine, folder), deps.hostMachineId());
 	return [name, context];
@@ -140,7 +140,7 @@ async function refreshPlaces(deps: Pick<AgentPickerDeps, 'locations'>, places: r
 	await deps.locations.refresh([...unique.values()]).catch(() => undefined);
 }
 
-/** Rows grouped by machine: this machine first as `{0} · Local`, the others by name; the newest first within each (LIFECYCLE-2.3, 3.2). */
+/** Rows grouped by machine: this machine first as `{0} · Local`, the others by name; the newest first within each (PICK-42, PICK-33). */
 function byMachineNewest<T>(rows: readonly { readonly machine: string; readonly at: number; readonly row: T }[], hostMachineId: string,
 	nameOf: (machine: string) => string): (T | vscode.QuickPickItem)[] {
 	const groups = new Map<string, { readonly machine: string; readonly at: number; readonly row: T }[]>();
@@ -161,13 +161,13 @@ function machineNameOf(deps: Pick<AgentPickerDeps, 'machines' | 'hostMachineId'>
 		|| (machine === deps.hostMachineId() ? vscode.l10n.t("This machine") : machine.slice(0, 8));
 }
 
-/** Whether root's settings check caused it: a local start's settings problem, which Edit in facade.json resolves (UX-1.2). */
+/** Whether root's settings check caused it: a local start's settings problem, which Edit in facade.json resolves (AGENT-7). */
 function settingsFileCaused(error: unknown): boolean {
 	const cause: unknown = error instanceof Error ? error.cause : undefined;
 	return typeof cause === 'object' && cause !== null && Reflect.get(cause, 'reason') === 'configuration_invalid';
 }
 
-/** Settles every item's work, at most eight at a time (LIFECYCLE-3.2). */
+/** Settles every item's work, at most eight at a time (PICK-31). */
 async function eightAtATime<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<PromiseSettledResult<R>[]> {
 	const results: PromiseSettledResult<R>[] = [];
 	let next = 0;
@@ -194,7 +194,7 @@ function answered<T>(results: readonly PromiseSettledResult<T>[]): T[] {
 
 interface ResumeRow extends AgentRow {
 	readonly candidate: ResumeCandidate;
-	/** How a failure names it (LIFECYCLE-3.3). */
+	/** How a failure names it (AGENT-7). */
 	readonly target: string;
 }
 
@@ -342,7 +342,7 @@ interface RunningRow extends AgentRow {
 }
 
 /**
- * Go to Agent (LIFECYCLE-2.3, 5.2): the `agents` watch's running agents of every reachable machine, grouped by machine, the newest
+ * Go to Agent (PICK-41, PICK-42): the `agents` watch's running agents of every reachable machine, grouped by machine, the newest
  * first; choosing one opens its terminal and selects its card.
  */
 async function goToAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
@@ -390,7 +390,7 @@ async function goToAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 	}
 }
 
-/** A machine's state as Manage Machines says it; none for this machine, always online (COLLABORATION-5.3). */
+/** A machine's state as Manage Machines says it; none for this machine, always online (PICK-47). */
 function machineStateText(state: MachineState): string {
 	switch (state) {
 		case 'online': return vscode.l10n.t("Online");
@@ -406,7 +406,7 @@ type MachineRow = vscode.QuickPickItem & ({ readonly machine: MachineInfo } | { 
 type MachineAction = vscode.QuickPickItem & { readonly does: 'signIn' | 'ssh' | 'rename' | 'remove' };
 
 /**
- * Manage Machines (COLLABORATION-5.3, RULES-6.7): this computer's machines, managed through Shell's own `facade machine` commands;
+ * Manage Machines (PICK-47): this computer's machines, managed through Shell's own `facade machine` commands;
  * the editor only opens their terminals and draws their pickers.
  */
 async function manageMachines(deps: AgentPickerDeps, flow: Flow): Promise<void> {

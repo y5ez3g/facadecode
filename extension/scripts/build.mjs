@@ -1,6 +1,6 @@
 // Assembles the extension in build/extension/, as it ships: its manifest and the manifest's translations, which VS Code reads
 // only beside it; its README, license and notices; media/; the translations of what the code says; and the code, bundled into
-// dist/ - the panel's page in dist/webview/, the one part of dist/ the webview may load (PANEL-3.2).
+// dist/ - the panel's page in dist/webview/, the one part of dist/ the webview may load (VIEW-63).
 // Packaging uses this stage; integration fixtures are staged separately.
 import * as esbuild from 'esbuild';
 import * as fs from 'node:fs';
@@ -29,7 +29,7 @@ delete manifest.devDependencies;
 delete manifest.dependencies;
 fs.writeFileSync(path.join(stage, 'package.json'), `${JSON.stringify(manifest, undefined, '\t')}\n`);
 const windowManifest = JSON.parse(fs.readFileSync(path.join(root, 'window', 'package.json'), 'utf8'));
-// Installed with it through its extension pack, never as a dependency that blocks activation in a remote window (ARCHITECTURE-4.3)
+// Installed with it through its extension pack, never as a dependency that blocks activation in a remote window (DEV-11)
 if (windowManifest.version !== manifest.version || !manifest.extensionPack?.includes(`${windowManifest.publisher}.${windowManifest.name}`) || manifest.extensionDependencies?.length) {
 	throw new Error('The workspace extension must install its matching window component through its extension pack.');
 }
@@ -46,7 +46,7 @@ for (const file of ['LICENSE.txt', 'ThirdPartyNotices.txt']) {
 	fs.copyFileSync(path.join(root, file), path.join(stage, file));
 	fs.copyFileSync(path.join(root, file), path.join(windowStage, file));
 }
-// Repository setup links belong to the checkout. Preserve all other README content unchanged (ARCHITECTURE-4.1).
+// Repository setup links belong to the checkout. Preserve all other README content unchanged (DEV-7).
 const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
 fs.writeFileSync(path.join(stage, 'README.md'), packageReadme(readme));
 // The Marketplace shows it as the extension's Changelog

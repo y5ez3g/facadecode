@@ -43,13 +43,13 @@ function unconfirmedPinStart(): Error {
 	return new PinResumeError(vscode.l10n.t('its previous start did not complete'));
 }
 
-/** Whether a failed call may have run: the connection failed, or Facade Framework reports the outcome unknown (ARCHITECTURE-6.2). */
+/** Whether a failed call may have run: the connection failed, or Facade Framework reports the outcome unknown (CALL-14). */
 export function mayHaveRun(error: unknown): boolean {
 	return isConnectionError(error)
 		|| (error instanceof DaemonError && error.reason === 'unavailable' && error.data.details?.execution === 'outcome_unknown');
 }
 
-/** Whether its tab spins: while its card's dot is green (LIFECYCLE-2.2, RULES-3.2). */
+/** Whether its tab spins: while its card's dot is green (TAB-14, VIEW-23). */
 function busy(card: RunFacts | undefined): boolean {
 	return !!card && dotOf(cardStateOf(card, false)) === 'working';
 }
@@ -83,13 +83,13 @@ interface AgentDeps {
 	readonly environment: (folder: string | undefined) => Record<string, string>;
 	readonly notifyError: (error: unknown) => void;
 	readonly log: LogPort;
-	/** PANEL-2.3's Auto, the workspace's agents, for crash notifications (RULES-3.3); without it none shows. */
+	/** PICK-11's Auto, the workspace's agents, for crash notifications (AGENT-15); without it none shows. */
 	readonly shownInThisWorkspace?: (facts: RunFacts) => boolean;
-	/** The agents watch ended (ARCHITECTURE-6.7): the window words the lost updates; without it, `notifyError` reports it. */
+	/** The agents watch ended (WIN-20): the window words the lost updates; without it, `notifyError` reports it. */
 	readonly updatesLost?: (error: unknown) => void;
 }
 
-/** Joins Facade Framework's records with the workspace's presentation (RULES-6.1). */
+/** Joins Facade Framework's records with the workspace's presentation (AGENT-2). */
 export class FrameworkAgents implements vscode.Disposable {
 	private readonly records = new Map<RunId, AgentInfo>();
 	private readonly watchedRecords = new Map<RunId, AgentInfo>();
@@ -264,7 +264,7 @@ export class FrameworkAgents implements vscode.Disposable {
 	/**
 	 * The person's Pin or Unpin - from its card, the Command Palette or a key - is their attention to that agent: once saved, its tab is
 	 * shown as a click on its card shows it, a Pin opening a hidden one and an Unpin keeping it hidden, and its mark goes on there
-	 * (LIFECYCLE-3.4).
+	 * (TAB-29).
 	 */
 	async setPinned(run: RunId, pinned: boolean): Promise<void> {
 		const card = this.cards.get(run);
@@ -280,7 +280,7 @@ export class FrameworkAgents implements vscode.Disposable {
 		if (pinned || this.deps.terminals.isOpen(run)) { this.showTab(run, card); }
 	}
 
-	/** Shows `run`'s tab as its card's click does; an open tab at once, before its mark's turn comes (LIFECYCLE-2.2, 3.4). */
+	/** Shows `run`'s tab as its card's click does; an open tab at once, before its mark's turn comes (TAB-4, TAB-29). */
 	private showTab(run: RunId, card: RunFacts): void {
 		const shown = this.attached.has(run)
 			? this.deps.terminals.reveal(run, { preserveFocus: false }).catch(error => { throw openFailure(this.targetOf(card), error); })
@@ -288,7 +288,7 @@ export class FrameworkAgents implements vscode.Disposable {
 		void shown.catch(error => this.notifyError(messageOf(error)));
 	}
 
-	/** The person pinned or unpinned `run`'s tab natively: its Pin follows, or the tab is undone and they are told why (LIFECYCLE-3.4). */
+	/** The person pinned or unpinned `run`'s tab natively: its Pin follows, or the tab is undone and they are told why (TAB-27). */
 	private tabPinned(run: RunId, pinned: boolean): void {
 		const card = this.cards.get(run);
 		if (!card || pinned === !!card.pin) { return; }
@@ -309,7 +309,7 @@ export class FrameworkAgents implements vscode.Disposable {
 		}
 	}
 
-	/** The person closed `run`'s tab showing its pin mark: it Unpins, or opens again pinned where the Unpin cannot be saved (LIFECYCLE-3.4). */
+	/** The person closed `run`'s tab showing its pin mark: it Unpins, or opens again pinned where the Unpin cannot be saved (TAB-28). */
 	private markedTabClosed(run: RunId): void {
 		const card = this.cards.get(run);
 		if (!card?.pin) { return; }
@@ -375,7 +375,7 @@ export class FrameworkAgents implements vscode.Disposable {
 			terminals.spin(run, busy(this.cards.get(run)));
 		}
 		if (pinned) {
-			// In its turn: the selection goes to the last pinned tab once all of them are open (pinnedOpened; LIFECYCLE-3.5)
+			// In its turn: the selection goes to the last pinned tab once all of them are open (pinnedOpened; TAB-36)
 			await terminals.openPinned(run);
 		} else if (!await terminals.reveal(run, { preserveFocus: false })) {
 			throw new TerminalAgentError('removed');
@@ -437,7 +437,7 @@ export class FrameworkAgents implements vscode.Disposable {
 				this.notifyError(openFailure(target, error).message);
 			}
 		}
-		// All of them open: the selection moves once, to the last, in front (LIFECYCLE-3.5)
+		// All of them open: the selection moves once, to the last, in front (TAB-36)
 		this.deps.terminals.pinnedOpened();
 		this.render();
 	}
@@ -659,7 +659,7 @@ export class FrameworkAgents implements vscode.Disposable {
 				}
 			}
 		}
-		// The pinned tabs it opened in the background, all open: the selection moves once, to the last (LIFECYCLE-3.5)
+		// The pinned tabs it opened in the background, all open: the selection moves once, to the last (TAB-36)
 		if (background) { this.deps.terminals.pinnedOpened(); }
 	}
 
@@ -689,7 +689,7 @@ export class FrameworkAgents implements vscode.Disposable {
 		});
 	}
 
-	/** The running managed agent with this machine, CLI and session, as the watch last reported it (ARCHITECTURE-6.2 case 2). */
+	/** The running managed agent with this machine, CLI and session, as the watch last reported it (AGENT-25 case 2). */
 	private runningWithSession(machineId: string, cli: string, session: string | undefined): AgentInfo | undefined {
 		if (!session) { return undefined; }
 		for (const record of this.watchedRecords.values()) {
@@ -959,7 +959,7 @@ export class FrameworkAgents implements vscode.Disposable {
 			} else {
 				this.deps.terminals.setReachable(run, !this.unreachable(record));
 				if (previous.get(run)?.name !== record.name) { this.deps.terminals.rename(run, record.name); }
-				// Its Pin changed, wherever from: its tab's mark follows (LIFECYCLE-3.4)
+				// Its Pin changed, wherever from: its tab's mark follows (TAB-26)
 				const pinned = !!next.get(run)?.pin;
 				if (next.has(run) && !!previous.get(run)?.pin !== pinned) { this.deps.terminals.pin(run, pinned); }
 				this.deps.terminals.spin(run, busy(next.get(run)));

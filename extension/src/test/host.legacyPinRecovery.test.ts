@@ -82,7 +82,7 @@ async function supervisor(runs: readonly string[], pin: string) {
 	};
 }
 
-suite('0.1.5 Pin recovery (ARCHITECTURE-6.2)', () => {
+suite('0.1.5 Pin recovery (WIN-30)', () => {
 	test('case 3: a sessionless Pin that several stopped legacy agents match starts a new agent rather than waiting for one of them', async () => {
 		const f = await supervisor(['run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'run-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'], SESSIONLESS.id);
 		try {

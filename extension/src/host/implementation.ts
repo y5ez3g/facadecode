@@ -22,7 +22,7 @@ const EMPTY_WORKSPACE_KEY = 'facade.orchestratorEmptyWorkspaceKey';
 
 /**
  * The released 0.1.5 workspace this window continues, where the URI ledger or the native window verifies one, or, for a window
- * without a folder whose native token is gone after an editor restart, the workspace key VS Code's storage kept (ARCHITECTURE-6.2).
+ * without a folder whose native token is gone after an editor restart, the workspace key VS Code's storage kept (WIN-23).
  */
 export async function legacyPredecessor(context: vscode.ExtensionContext, home: string): Promise<LegacyPredecessor | undefined> {
 	const folders = (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.toString());
@@ -74,7 +74,7 @@ export interface LegacyUpgrade {
 }
 
 /**
- * ARCHITECTURE-1.4, steps 1 and 2: once Facade Framework is connected, stops this workspace's legacy agents and confirms
+ * WIN-26, steps 1 and 2: once Facade Framework is connected, stops this workspace's legacy agents and confirms
  * their exits, before the workspace reads its Pins. Answers nothing where no legacy agent of this workspace ran.
  */
 export async function stopLegacyAgents(home: string, predecessor: LegacyPredecessor | undefined,
@@ -96,7 +96,7 @@ export async function stopLegacyAgents(home: string, predecessor: LegacyPredeces
 	return { resume: deps => resumeStopped(result, deps, log) };
 }
 
-/** ARCHITECTURE-1.4, steps 3 and 4, and the one notification. */
+/** WIN-28, WIN-29, steps 3 and 4, and the one notification. */
 async function resumeStopped(stop: LegacyStop, deps: LegacyResume, log: (text: string) => void): Promise<void> {
 	let resumed = 0;
 	let failed = stop.unconfirmed.length;
@@ -106,7 +106,7 @@ async function resumeStopped(stop: LegacyStop, deps: LegacyResume, log: (text: s
 			failed++;
 			log(`Could not resume legacy agent ${run.run}: it has no session ID.`);
 		} else if (run.pin !== undefined) {
-			// Workspace agents resume a pinned one as they restore the Pins (ARCHITECTURE-6.2).
+			// Workspace agents resume a pinned one as they restore the Pins (WIN-28).
 			if (deps.pinned(run.pin)) { resumed++; }
 			else {
 				failed++;

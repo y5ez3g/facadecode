@@ -17,12 +17,12 @@ const contributes = manifest.contributes;
 /** A manifest string as the English window shows it. */
 const english = (value: string) => value.replace(/^%(.+)%$/, (_, key) => nls[key] ?? `<missing ${key}>`);
 
-/** The catalog of UX-3.1 (public, in its table's order) and UX-3.2 (context only) of this build: ID, English title, icon. */
+/** The catalog of CMD-1 (public, in its table's order) and CMD-4 (context only) of this build: ID, English title, icon. */
 const PUBLIC: readonly [string, string, string?][] = [
-	// Facade Extension's own copy of codicons' `new-session`, which VS Code before 1.111 has not (PANEL-1.1)
+	// Facade Extension's own copy of codicons' `new-session`, which VS Code before 1.111 has not (VIEW-2)
 	['facade.newAgent', 'New Agent...', '$(facade-new-agent)'],
 	['facade.resumeAgent', 'Resume Agent...', '$(history)'],
-	// The same icon whether or not a filter is active (PANEL-1.1)
+	// The same icon whether or not a filter is active (VIEW-1)
 	['facade.filter', 'Filter Agents...', '$(list-filter)'],
 	['facade.goToAgent', 'Go to Agent...'],
 	['facade.renameAgent', 'Rename Agent...'],
@@ -43,13 +43,13 @@ const HIDDEN: readonly [string, string, string?][] = [
 const OUTSIDE_PANEL = new Set(['facade.openSettingsFile', 'facade.installCommand']);
 const TEST_COMMANDS = ['facade.state', 'facade.selectRow', 'facade.openAgent', 'facade.probe'];
 
-suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)', () => {
+suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)', () => {
 
-	test('one view container and webview, startup activation, native New Agent and CLI icons; no keybindings or languages (PANEL-1.1, LIFECYCLE-2.2, UX-2.1, 2.3)', () => {
+	test('one view container and webview, startup activation, native New Agent and CLI icons; no keybindings or languages (VIEW-1, TAB-13, VIEW-47, CMD-8)', () => {
 		assert.deepStrictEqual([Object.keys(contributes), manifest.activationEvents], [['viewsContainers', 'views', 'commands', 'menus', 'icons', 'configuration', 'jsonValidation'], ['onStartupFinished']]);
 		// Facade Extension's own copy of codicons' `new-session`, at its codicon's code point in the font beside the manifest
 		assert.deepStrictEqual(contributes.icons['facade-new-agent'], { description: '%icon.newAgent%', default: { fontPath: './media/new-agent.woff', fontCharacter: '\\EC84' } });
-		// Besides New Agent's, each built-in's logo and each of Facade Extension's robots, for terminal tabs (CONFIGURATION-2.4)
+		// Besides New Agent's, each built-in's logo and each of Facade Extension's robots, for terminal tabs (TAB-13)
 		assert.deepStrictEqual(Object.keys(contributes.icons).sort(), ['facade-new-agent', ...['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot'].map(cli => `facade-cli-${cli}`), ...ROBOTS.map(robot => `facade-robot-${robot}`)].sort());
 		assert.ok(fs.statSync(path.join(ROOT, 'media', 'new-agent.woff')).isFile());
 		assert.strictEqual(english('%icon.newAgent%'), 'New Agent icon');
@@ -58,7 +58,7 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 		assert.strictEqual(english('%view.container%'), 'Facade Code');
 	});
 
-	test('every command has one catalog ID and its title in the Facade Code category (UX-3.1, UX-6.1)', () => {
+	test('every command has one catalog ID and its title in the Facade Code category (CMD-1)', () => {
 		const commands = contributes.commands.map((each: { command: string; title: string; category: string; icon?: string }) => [each.command, english(each.title), ...each.icon ? [each.icon] : []]);
 		assert.deepStrictEqual(commands, [...PUBLIC, ...HIDDEN].map(([id, title, icon]) => [id, title, ...icon ? [icon] : []]));
 		assert.deepStrictEqual(commands.map(([id]: string[]) => id).sort(), Object.values(COMMANDS).sort());
@@ -71,7 +71,7 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 		}
 	});
 
-	test('menus and their conditions are UX-3.1\'s: the title bar, the `…` menu, the card menu and the Command Palette (PANEL-1.1, 2.2, UX-3.1, 3.2)', () => {
+	test('menus and their conditions are as specified: the title bar, the `…` menu, the card menu and the Command Palette (VIEW-2, VIEW-3, VIEW-44, CMD-2, CMD-3, CMD-4, CMD-5)', () => {
 		const card = "webviewId == 'facade.agents' && webviewSection == 'agent'";
 		const ready = 'facade.implementation == framework';
 		assert.deepStrictEqual(contributes.menus, {
@@ -87,7 +87,7 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 				{ command: 'facade.renameAgent', when: card, group: '1_agent@1' },
 				{ command: 'facade.moveUp', when: `${card} && webviewMoveUp`, group: '2_move@1' },
 				{ command: 'facade.moveDown', when: `${card} && webviewMoveDown`, group: '2_move@2' },
-				// Stops at once, with no confirmation (LIFECYCLE-3.1)
+				// Stops at once, with no confirmation (AGENT-12)
 				{ command: 'facade.stopAgent', when: card, group: '3_stop@1' }
 			],
 			// New Agent... and Open Settings always; the rest once Facade Framework is ready or as the selected card allows
@@ -109,7 +109,7 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 		});
 	});
 
-	test('PANEL-1.1: the view\'s native `…` menu is Install \'facade\' Command in PATH while offered, Manage Machines..., a line, Open Settings - in that order, as the editor sorts groups and their order', () => {
+	test('VIEW-3: the view\'s native `…` menu is Install \'facade\' Command in PATH while offered, Manage Machines..., a line, Open Settings - in that order, as the editor sorts groups and their order', () => {
 		type Entry = { command: string; group: string };
 		const more = (contributes.menus['view/title'] as Entry[]).filter(each => !each.group.startsWith('navigation'));
 		const placed = more.map(each => ({ command: each.command, group: each.group.split('@')[0], order: Number(each.group.split('@')[1]) }))
@@ -118,7 +118,7 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 		assert.deepStrictEqual(shown, ['facade.installCommand', 'facade.manageMachines', '──', 'facade.openSettings']);
 	});
 
-	test('settings retain Facade Home, link to facade.json, and keep its schema (CONFIGURATION-7.1, UX-6.2)', () => {
+	test('settings retain Facade Home, link to facade.json, and keep its schema (CMD-13, CMD-14)', () => {
 		assert.deepStrictEqual(contributes.configuration.map((section: { id: string; title: string; order: number }) => [section.id, english(section.title), section.order]), [['facade.agents', 'Facade Code', 2]]);
 		const settings: Record<string, { type: string; default: unknown; scope: string; order?: number; pattern?: string; patternErrorMessage?: string; markdownDescription: string }> = contributes.configuration[0].properties;
 		// A real setting, a path: the box VS Code draws for it has no Edit in settings.json button; a workspace cannot set it
@@ -137,7 +137,7 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 		// Every description resolves; no retired setting survives
 		const keys = [...JSON.stringify(contributes).matchAll(/"%([\w.]+)%"/g)].map(match => match[1]);
 		assert.deepStrictEqual(keys.filter(key => nls[key] === undefined), []);
-		// How long a start or stop is waited for is no setting (MCP-1.3)
+		// How long a start or stop is waited for is no setting (CMD-13)
 		for (const retired of ['agentLocation', 'worktrees"', 'taskDelay', 'unattended', 'enterDelay', 'trust', 'facade.agents.', 'waitSeconds']) {
 			assert.ok(!JSON.stringify(contributes.configuration).includes(retired), retired);
 		}
@@ -219,7 +219,7 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 			return ids;
 		};
 
-		test('the Facade Framework panel registers exactly its UI commands from the manifest (UX-3.2, E03)', () => {
+		test('the Facade Framework panel registers exactly its UI commands from the manifest (CMD-1, E03)', () => {
 			const expected = [...PUBLIC, ...HIDDEN].map(([id]) => id).filter(id => !OUTSIDE_PANEL.has(id));
 			assert.deepStrictEqual(registered(false).sort(), expected.sort());
 		});
@@ -238,7 +238,7 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 			assert.deepStrictEqual(launchCalls, ['settingsChanged', 'prefetch']);
 		});
 
-		test('the integration build adds only state, selectRow, openAgent and probe, which no manifest lists (UX-3.2)', () => {
+		test('the integration build adds only state, selectRow, openAgent and probe, which no manifest lists (CMD-16)', () => {
 			const shipping = new Set(registered(false));
 			const extra = registered(true).filter(id => !shipping.has(id));
 			assert.deepStrictEqual(extra.sort(), [...TEST_COMMANDS].sort());

@@ -4,7 +4,7 @@ node_modules
 npm-debug.log
 *.tsbuildinfo
 
-# Native agent integration files are local runtime state (ARCHITECTURE-4.1).
+# Native agent integration files are local runtime state.
 .agents/
 
 # IDE application bundles are emitted beside ide/.

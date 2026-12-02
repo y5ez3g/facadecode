@@ -156,7 +156,7 @@ def _commands(root: Path, rows: dict[str, str]) -> None:
         commands = [symbols[name] for name in names]
         registered.update(commands)
         _add(rows, "vscode-framework", "command", commands, path)
-    # Every contributed command has a serving handler: the catalog is UX-3.1's table and nothing else.
+    # Every contributed command has a serving handler: the catalog is CMD-1's table and nothing else.
     unserved = declared - registered
     if unserved:
         raise ValueError(f"{MANIFEST}: commands without a serving handler: {sorted(unserved)}")
@@ -186,7 +186,7 @@ def _legacy_migration(root: Path, rows: dict[str, str]) -> None:
     requests = _section(source, r"^interface Requests {\n", r"^}", LEGACY_SUPERVISOR)
     names = _keys(requests, LEGACY_SUPERVISOR, "legacy migration requests")
     if names != {"hello", "list", "conversations", "claim", "terminate"}:
-        raise ValueError(f"{LEGACY_SUPERVISOR}: expected the released supervisor requests the upgrade makes (ARCHITECTURE-1.4)")
+        raise ValueError(f"{LEGACY_SUPERVISOR}: expected the released supervisor requests the upgrade makes (WIN-24, WIN-26)")
     _add(rows, "legacy-cutover", "request", names, LEGACY_SUPERVISOR)
 
 

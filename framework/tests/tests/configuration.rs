@@ -1,5 +1,5 @@
-//! The CLIs and names of Facade Framework's settings file (CONFIGURATION-1.4, 2, 3, 4; LIFECYCLE-2.1;
-//! CLIS-1.4): `facade start`, `start_agent` and `facade resume` run a CLI as its entry in
+//! The CLIs and names of Facade Framework's settings file (SET-4, SEC-1, START-14, LIFE-9, SET-6 to SET-9, SET-10 to SET-12, SET-16, SET-5, SET-9, SEC-45; LIFE-19;
+//! SET-12): `facade start`, `start_agent` and `facade resume` run a CLI as its entry in
 //! `facade.json` says - its program, `args`, `env`, `model` and `effort` - an added CLI of a
 //! built-in's type as that built-in runs, and one of type `custom` as a program; an entry that is
 //! wrong, or turned off, refuses its own starts alone; `cli.list` lists the entries; and an
@@ -432,7 +432,7 @@ fn start_agent_and_the_cli_catalog_use_the_settings_file() {
 
 /// A resume runs the CLI with the arguments its start recorded, though the entry's `args` changed
 /// since; it refuses an entry that now runs another CLI, and one the file no longer has, rather
-/// than run another in its place (CONFIGURATION-3.4).
+/// than run another in its place (SET-16, LIFE-25).
 #[test]
 fn a_resume_runs_its_start_s_args_and_refuses_an_entry_retyped_or_gone() {
     let home = TestHome::new("configresume");
@@ -617,7 +617,7 @@ fn started_with(
 
 /// A model or an effort among the words after the CLI's name in `facade start` is the start's own,
 /// read in every spelling the CLI takes: it wins over the entry's, which is then not added, so the
-/// CLI gets one such option (CONFIGURATION-3.3). Codex refuses a second `--model`. The entry's
+/// CLI gets one such option (SET-12). Codex refuses a second `--model`. The entry's
 /// choice that the words leave stays.
 #[test]
 fn a_model_or_effort_in_a_start_s_own_words_wins_over_its_entry_s() {
@@ -787,7 +787,7 @@ fn a_muse_batch_refusal_keeps_credentials_out_of_errors_notes_and_logs() {
 }
 
 /// An entry's `args` are read as its CLI reads them where Facade Framework merges them with its own
-/// (CLIS-3.1, 3.4): Antigravity's `-settings` is its `--settings`, merged into the one the run
+/// (SET-11, START-28): Antigravity's `-settings` is its `--settings`, merged into the one the run
 /// gets, and Claude Code's `--append-system-prompt` keeps its text, which looks like `--settings`.
 #[test]
 fn an_entry_s_args_are_merged_as_their_cli_reads_them() {
@@ -823,7 +823,7 @@ fn an_entry_s_args_are_merged_as_their_cli_reads_them() {
     assert_eq!(prompt, Some("--settings={\"a\": 1}"), "{claude:?}");
 }
 
-/// MCP names an entry's setting and lookup directory (CONFIGURATION-2.2, 4.1). Shell names the
+/// MCP names an entry's setting and lookup directory (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17, SEC-45). Shell names the
 /// machine and program, distinguishing a PATH search from an explicit path.
 #[test]
 fn an_entry_s_program_that_cannot_run_is_said_by_its_setting() {
@@ -906,7 +906,7 @@ fn an_entry_s_program_that_cannot_run_is_said_by_its_setting() {
 }
 
 /// An entry its `enabled` turns off is refused with what is wrong where it is wrong: a variable its
-/// `env` reads that the agent's environment has not (CONFIGURATION-2.2, 4.1).
+/// `env` reads that the agent's environment has not (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17, SEC-45).
 #[test]
 fn a_turned_off_entry_that_is_wrong_is_listed_with_what_is_wrong() {
     let home = TestHome::new("configoffwrong");
@@ -931,7 +931,7 @@ fn a_turned_off_entry_that_is_wrong_is_listed_with_what_is_wrong() {
 }
 
 /// A settings file wrong as a whole lists no CLI: its problems, which stand for every start, are
-/// said once beside the catalog (CONFIGURATION-4.1).
+/// said once beside the catalog (SET-5, SET-9, SET-13, SET-17, SEC-45).
 #[test]
 fn a_file_wrong_as_a_whole_lists_no_cli_and_says_its_problems_once() {
     let home = TestHome::new("configwhole");
@@ -1029,7 +1029,7 @@ fn start_agent_refuses_a_blank_model_or_effort() {
     assert_eq!(processes(), before, "nothing started");
 }
 
-/// A resume refuses an entry that is now turned off, or wrong, as a start does (CONFIGURATION-3.4).
+/// A resume refuses an entry that is now turned off, or wrong, as a start does (SET-16, LIFE-25).
 #[test]
 fn a_resume_refuses_an_entry_turned_off_or_wrong() {
     let home = TestHome::new("configresumeoff");
@@ -1098,7 +1098,7 @@ fn a_resume_refuses_an_entry_turned_off_or_wrong() {
 
 /// An entry of a built-in's type runs its own `command` in place of the built-in's program; one
 /// under `~/` is in the home of the environment it starts with, and a relative one is from the
-/// agent's folder (CONFIGURATION-2.2).
+/// agent's folder (SET-7, SET-9, SET-13, SET-14).
 #[test]
 fn an_entry_s_command_runs_in_place_of_its_type_s_program() {
     let home = TestHome::new("configcommand");
@@ -1193,7 +1193,7 @@ fn a_name_of_the_editor_s_spaces_alone_is_blank() {
 }
 
 /// An agent renamed to a blank name, and a guest, are named as a start without a name is: from
-/// `names` (LIFECYCLE-2.1).
+/// `names` (LIFE-9, LIFE-19).
 #[test]
 fn a_blank_rename_and_a_guest_are_named_from_names() {
     let home = TestHome::new("confignamed");
@@ -1219,7 +1219,7 @@ fn a_blank_rename_and_a_guest_are_named_from_names() {
 }
 
 /// A start that its settings refuse makes no worktree, though it asks for one: what does not depend
-/// on the new folder is checked before Git makes it (CLIS-4.2). So are a name no CLI of the file
+/// on the new folder is checked before Git makes it (DAPI-20, LIFE-34, LIFE-35). So are a name no CLI of the file
 /// has, which is said at the location the start asked for, an entry turned off, an effort its CLI
 /// takes none of, and a settings file wrong as a whole.
 #[test]
@@ -1379,7 +1379,7 @@ fn dumped(file: &std::path::Path) -> Vec<String> {
 
 /// An agent inherits the environment of the agent that starts it from its tools, as a shell started
 /// from another inherits its variables: what the creator's entry set or removed reaches the CLIs it
-/// starts, and their own entries apply on top (CONFIGURATION-2.1, 3.2).
+/// starts, and their own entries apply on top (SET-6, SET-8, SET-17, SET-10).
 #[test]
 fn an_agent_starts_agents_with_its_own_environment() {
     let home = TestHome::new("configenvtools");

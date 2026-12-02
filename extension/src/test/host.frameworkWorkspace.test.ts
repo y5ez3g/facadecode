@@ -102,10 +102,10 @@ async function bringsBackFolderlessWorkspace(home: string, withPin: boolean): Pr
 	}
 }
 
-suite('Facade Framework workspace roster (RULES-6.1)', () => {
+suite('Facade Framework workspace roster (AGENT-1)', () => {
 	for (const failsOnOpen of [true, false]) {
 		const when = failsOnOpen ? 'cannot open' : 'fails after opening';
-		test(`a native watch that ${when} falls back and retries a transient roster read (ARCHITECTURE-3.1)`, () => {
+		test(`a native watch that ${when} falls back and retries a transient roster read (AGENT-1)`, () => {
 			const temp = tempDir('fd-framework-watch-');
 			const file = path.join(temp.dir, 'orchestrator-workspace.json');
 			const messages: string[] = [];
@@ -171,7 +171,7 @@ suite('Facade Framework workspace roster (RULES-6.1)', () => {
 		});
 	}
 
-	test('a fresh window imports the exact saved empty workspace before its URI ledger existed (ARCHITECTURE-6.2)', async () => {
+	test('a fresh window imports the exact saved empty workspace before its URI ledger existed (DATA-9)', async () => {
 		const temp = tempDir('fd-framework-saved-empty-');
 		const pin = {
 			id: 'saved-pin', location: 'folder', cwd: '/work', name: 'Legacy Fixture',
@@ -243,7 +243,7 @@ suite('Facade Framework workspace roster (RULES-6.1)', () => {
 		}
 	});
 
-	test('an interrupted v1 conversion corroborates a different workspace Pin only with an exact durable record (ARCHITECTURE-6.2)', async () => {
+	test('an interrupted v1 conversion corroborates a different workspace Pin only with an exact durable record (AGENT-31)', async () => {
 		const temp = tempDir('fd-framework-partial-conversion-');
 		const { FrameworkWorkspace } = withModules({ vscode: { EventEmitter: TestEmitter } })
 			<typeof import('../host/framework/workspace')>(require.resolve('../host/framework/workspace'));
@@ -292,7 +292,7 @@ suite('Facade Framework workspace roster (RULES-6.1)', () => {
 		}
 	});
 
-	test('startup settings and the one restart attempt survive another window, and the Pin follows the new reference and session (RULES-6.4)', () => {
+	test('startup settings and the one restart attempt survive another window, and the Pin follows the new reference and session (AGENT-26)', () => {
 		const temp = tempDir('fd-framework-restart-');
 		const { FrameworkWorkspace } = withModules({ vscode: { EventEmitter: TestEmitter } })
 			<typeof import('../host/framework/workspace')>(require.resolve('../host/framework/workspace'));

@@ -5,7 +5,7 @@
 import * as vscode from 'vscode';
 import { PROGRAM_ICON, robotOf } from '../base/robot';
 
-/** Native agent presentation shared by pickers, terminal tabs and notifications (ARCHITECTURE-1.3). */
+/** Native agent presentation shared by pickers, terminal tabs and notifications (ISL-11). */
 const LOGOS: { readonly [cli: string]: { readonly name: string; readonly light: string; readonly dark: string } } = {
 	claude: { name: 'Claude Code', light: 'claude.svg', dark: 'claude.svg' },
 	codex: { name: 'Codex', light: 'codex-light.svg', dark: 'codex-dark.svg' },
@@ -21,12 +21,12 @@ const LOGOS: { readonly [cli: string]: { readonly name: string; readonly light: 
 	copilot: { name: 'GitHub Copilot CLI', light: 'copilot-light.svg', dark: 'copilot-dark.svg' }
 };
 
-/** The name behind a built-in's logo, for searching rows that show only that logo (LIFECYCLE-2.3). */
+/** The name behind a built-in's logo, for searching rows that show only that logo (PICK-44). */
 export function cliDisplayName(cli: string): string {
 	return Object.hasOwn(LOGOS, cli) ? LOGOS[cli].name : cli;
 }
 
-/** Names an agent in a failure or notice, adding its reference when its name repeats (UX-1.3). */
+/** Names an agent in a failure or notice, adding its reference when its name repeats (EXT-12). */
 export function agentTarget(agent: { readonly name: string; readonly cli: string; readonly reference: string; readonly repeated: boolean }): string {
 	const name = agent.name.trim();
 	if (!name) {
@@ -36,7 +36,7 @@ export function agentTarget(agent: { readonly name: string; readonly cli: string
 }
 
 /**
- * The icon `icon` as one there is (CONFIGURATION-2.4): itself, a built-in's logo or a robot; anything else - a CLI's name where no icon
+ * The icon `icon` as one there is (VIEW-16): itself, a built-in's logo or a robot; anything else - a CLI's name where no icon
  * is known for it - as a program's.
  */
 function knownIcon(icon: string): string {
@@ -44,7 +44,7 @@ function knownIcon(icon: string): string {
 }
 
 /**
- * An entry's icon in native pickers (LIFECYCLE-2.2, CONFIGURATION-2.4): a built-in's logo, in each theme's variant where it has two, or
+ * An entry's icon in native pickers (TAB-1, VIEW-16): a built-in's logo, in each theme's variant where it has two, or
  * a robot's image - the same files as its card's. Terminal tabs use cliTerminalIcon.
  */
 export function cliIcon(media: vscode.Uri, icon: string): vscode.IconPath {
@@ -58,7 +58,7 @@ export function cliIcon(media: vscode.Uri, icon: string): vscode.IconPath {
 }
 
 /**
- * An entry's icon on its terminal tab (LIFECYCLE-2.2, CONFIGURATION-2.4): a glyph Facade Extension contributes, which survives the native file-icon
+ * An entry's icon on its terminal tab (TAB-13): a glyph Facade Extension contributes, which survives the native file-icon
  * theme rules that can hide a tab's image icon - a built-in's logo in the theme's text color, or a robot in its own colors.
  */
 export function cliTerminalIcon(icon: string): vscode.ThemeIcon {
@@ -70,30 +70,30 @@ export function cliTerminalIcon(icon: string): vscode.ThemeIcon {
 
 /**
  * `text` as a picker's row or an input box's message shows it, word for word: the editor draws `$(name)` there as a theme icon, and a
- * name, path, branch or conversation title may hold it (PANEL-3.2). A title draws it as it is, and is given it as it is.
+ * name, path, branch or conversation title may hold it (VIEW-64). A title draws it as it is, and is given it as it is.
  */
 export function plainText(text: string): string {
 	return text.replace(/\$\(/g, '\\$(');
 }
 
-/** How many agents, in words, as Filter Agents and New Agent's Location say it alike (PANEL-2.3, LIFECYCLE-1.3). */
+/** How many agents, in words, as Filter Agents and New Agent's Location say it alike (PICK-8). */
 export function agentCountText(count: number): string {
 	return count === 1 ? vscode.l10n.t("1 agent") : vscode.l10n.t("{0} agents", count);
 }
 
-/** The command that opens the editor's Settings at Facade Extension's section, as its gear and its items in New Agent say it (UX-1.3). */
+/** The command that opens the editor's Settings at Facade Extension's section, as its gear and its items in New Agent say it (CMD-1). */
 export function openSettingsLabel(): string {
 	return vscode.l10n.t("Open Settings");
 }
 
-/** The link that opens facade.json, as Facade Extension's Settings section says it, and so the button of an error it holds (UX-1.3). */
+/** The link that opens facade.json, as Facade Extension's Settings section says it, and so the button of an error it holds (CMD-1). */
 export function editSettingsFileLabel(): string {
 	return vscode.l10n.t("Edit in facade.json");
 }
 
 
 /**
- * History-list age in the window's language (UX-2.4). Unit thresholds, rounding and short phrases follow VS Code's
+ * History-list age in the window's language (PICK-35). Unit thresholds, rounding and short phrases follow VS Code's
  * `fromNow` with `ago` enabled (Microsoft, MIT; ThirdPartyNotices.txt). No private editor API is imported.
  */
 export function ago(time: number, now: number, language: string): string {

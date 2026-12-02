@@ -4,11 +4,11 @@
 
 import type { RunFacts } from './ports';
 
-/** A card's state as its accessible label says it (PANEL-1.4, RULES-3.2): Facade Framework's, Done's editor layer and reachability added. */
+/** A card's state as its accessible label says it (VIEW-22): Facade Framework's, Done's editor layer and reachability added. */
 export type CardState = 'starting' | 'working' | 'attention' | 'error' | 'done' | 'idle' | 'unknown' | 'reconnecting';
 
 /**
- * A run's state (PANEL-1.4): an error first, then an unreachable machine, then Facade Framework's own state, `done` where either
+ * A run's state (VIEW-22): an error first, then an unreachable machine, then Facade Framework's own state, `done` where either
  * decider says so - Facade Framework's `just_done`, or `editorDone`, the editor's layer. Nothing Facade Framework does not report.
  */
 export function cardStateOf(facts: RunFacts, editorDone: boolean): CardState {
@@ -25,7 +25,7 @@ export function cardStateOf(facts: RunFacts, editorDone: boolean): CardState {
 	}
 }
 
-/** The dot of a state (PANEL-1.4): green while it starts or works, steady yellow while it requires attention, red for an error. */
+/** The dot of a state (VIEW-23): green while it starts or works, steady yellow while it requires attention, red for an error. */
 export function dotOf(state: CardState): 'working' | 'attention' | 'error' | 'none' {
 	return state === 'starting' || state === 'working' ? 'working' : state === 'attention' ? 'attention' : state === 'error' ? 'error' : 'none';
 }

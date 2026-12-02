@@ -55,7 +55,7 @@ export interface WindowView {
 	readonly cards: readonly { readonly id: string; readonly name: string; readonly pinned: boolean; readonly column: number | null }[];
 	readonly hidden: number;
 	readonly terminals: number;
-	/** The panel's filter key: `workspace`, `all` or its locations' (PANEL-2.3). */
+	/** The panel's filter key: `workspace`, `all` or its locations' (PICK-11). */
 	readonly filter: string;
 }
 
@@ -94,7 +94,7 @@ async function view(): Promise<WindowView> {
 	};
 }
 
-/** Opens a running agent's terminal, as Go to Agent and a card do; opening adds it to no workspace (LIFECYCLE-2.3, PANEL-2.3). */
+/** Opens a running agent's terminal, as Go to Agent and a card do; opening adds it to no workspace (PICK-45, PICK-11). */
 async function openCard(reference: string): Promise<{ readonly runId: string; readonly name: string }> {
 	const { agent } = await inspect(reference);
 	assert.strictEqual(agent.process, 'running', `${agent.address} is running`);
@@ -105,7 +105,7 @@ async function openCard(reference: string): Promise<{ readonly runId: string; re
 }
 
 /**
- * Filter Agents set to All: a filter of this window's own, saved with its workspace state (PANEL-2.3). All is one of
+ * Filter Agents set to All: a filter of this window's own, saved with its workspace state (PICK-12). All is one of
  * the picker's first two rows; each try checks the next of them and keeps the one whose check sets the panel's filter to all.
  */
 async function filterAllAgents(): Promise<void> {
@@ -178,7 +178,7 @@ async function perform(action: Action): Promise<unknown> {
 			return true;
 		case 'request-refused-agent':
 			await vscode.commands.executeCommand('notifications.clearAll');
-			// New Agent shows the startup failure again (ARCHITECTURE-6.5) and resolves only once the person answers it: it is not
+			// New Agent shows the startup failure again (WIN-18) and resolves only once the person answers it: it is not
 			// waited for, and the runner reads the notification
 			void vscode.commands.executeCommand('facade.newAgent').then(undefined, () => undefined);
 			await new Promise(resolve => setTimeout(resolve, 1_000));
@@ -357,7 +357,7 @@ async function perform(action: Action): Promise<unknown> {
 		case 'unpin':
 		case 'stop':
 		case 'shell-stop': {
-			// By the agent's identity: an agent this window's filter hides has no card until a Pin adds it to Auto (PANEL-2.3 ③)
+			// By the agent's identity: an agent this window's filter hides has no card until a Pin adds it to Auto (PICK-11 ③)
 			const { agent } = await inspect(action.agent);
 			const run = runOf(agent.reference);
 			const listed = async () => (await state()).cards.find(each => each.runId === run);
@@ -369,7 +369,7 @@ async function perform(action: Action): Promise<unknown> {
 				await vscode.commands.executeCommand('facade.unpinAgent', { run_id: run });
 				await until('the same card without its Pin', async () => { const card = await listed(); return card && !card.pinned ? card : undefined; });
 			} else {
-				// The person's Stop Agent removes the Pin; a stop from the command line keeps it (LIFECYCLE-3.1, 3.4)
+				// The person's Stop Agent removes the Pin; a stop from the command line keeps it (AGENT-13, AGENT-21)
 				if (action.kind === 'stop') { await vscode.commands.executeCommand('facade.stopAgent', { run_id: run }); }
 				else { facade('stop', action.agent); }
 				await until(`#${action.agent} to end and its card to leave`, async () =>
@@ -472,7 +472,7 @@ export async function activate(): Promise<void> {
 		const incompatible = process.env.FACADE_IT_WINDOW_INCOMPATIBLE === '1';
 		const failedStart = process.env.FACADE_IT_WINDOW_STARTUP_FAILURE === '1';
 		// A refused start: activation names only the step that failed, its reason going to the log; the person's words are the panel's
-		// and the notification's, which the runner reads (ARCHITECTURE-6.5)
+		// and the notification's, which the runner reads (WIN-15)
 		const refused = incompatible || failedStart;
 		let machineId: string | null = null;
 		if (refused) {

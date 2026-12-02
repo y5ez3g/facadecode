@@ -9,12 +9,12 @@ import { replaceFile } from '../base/files';
 import { isJsonObject } from '../base/json';
 import { isWindowToken } from '../base/windowIdentity';
 
-/** A window's handover record that is there but holds no identity: no reload reads another (ARCHITECTURE-2.2). */
+/** A window's handover record that is there but holds no identity: no reload reads another (WIN-32). */
 export class DamagedWindowRecord extends Error { }
 
 /**
  * One local window's handover record in the directory the editor supplies. Its native-window lifetime is verified in the
- * integration matrix (ARCHITECTURE-2.2), not derived by parsing the directory or matching workspace folders. Throws
+ * integration matrix (WIN-32), not derived by parsing the directory or matching workspace folders. Throws
  * DamagedWindowRecord for a record that holds no identity, and what failed for one that could not be read or written.
  */
 export function windowToken(directory: string): string {

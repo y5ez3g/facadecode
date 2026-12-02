@@ -1941,7 +1941,7 @@ impl Harness {
     }
 }
 
-/// A run's start readies Antigravity's tools before its first turn, as COLLABORATION-2.2 says:
+/// A run's start readies Antigravity's tools before its first turn, as START-42, START-47 says:
 /// `/mcp` once the input first reads empty, Enter once it shows alone, and Escape once the
 /// panel shows the tools ready. A message sent meanwhile waits for it, as behind a draft, and
 /// goes in after.
@@ -2488,7 +2488,7 @@ impl Harness {
 }
 
 /// A run with permission answers Claude Code's question about trusting the launch's folder as a
-/// person would (CLIS-3.3), each key once the screen has been still for a moment, as Claude
+/// person would (START-12, START-13, SEC-4), each key once the screen has been still for a moment, as Claude
 /// Code 2.1.322 loses keys that come before it draws its question again: Down once the question
 /// shows, then Enter once the selection shows on the answer that trusts, never Enter alone,
 /// which would end the run. It answers once: the question coming back is the person's.

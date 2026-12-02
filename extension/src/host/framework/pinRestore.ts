@@ -20,7 +20,7 @@ export interface PinRestoreDeps {
 	expired(pin: FrameworkPin): void;
 	failed(pin: FrameworkPin, error: unknown): void;
 	isMissingSession(error: unknown): boolean;
-	/** The running managed agent of the watch with the Pin's machine, CLI and session, if any (ARCHITECTURE-6.2 case 2). */
+	/** The running managed agent of the watch with the Pin's machine, CLI and session, if any (AGENT-25 case 2). */
 	runningWithSession(pin: FrameworkPin): AgentInfo | undefined;
 	/** Resolves after the next connection's first `agents` snapshot; rejects once the window's agents are disposed. */
 	reconnected(): Promise<void>;
@@ -28,7 +28,7 @@ export interface PinRestoreDeps {
 	isUncertain(error: unknown): boolean;
 }
 
-/** Restore Pins in saved order, once each, using the running machine's facts (RULES-6.4). */
+/** Restore Pins in saved order, once each, using the running machine's facts (AGENT-24). */
 export async function restoreFrameworkPins(pins: readonly FrameworkPin[], deps: PinRestoreDeps): Promise<void> {
 	for (const pin of pins) {
 		let result: PinRecord;
@@ -75,7 +75,7 @@ export async function restoreFrameworkPins(pins: readonly FrameworkPin[], deps: 
 	}
 }
 
-/** Reconcile a lost resume reply against the next agents snapshot (ARCHITECTURE-6.2). */
+/** Reconcile a lost resume reply against the next agents snapshot (AGENT-25). */
 async function resumePin(pin: FrameworkPin, resume: () => Promise<AgentInfo>, deps: PinRestoreDeps): Promise<AgentInfo> {
 	const running = deps.runningWithSession(pin);
 	if (running) { return running; }

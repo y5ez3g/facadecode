@@ -19,7 +19,7 @@ const CURRENT_BUILD: &str = "current-build";
 const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";
 
 /// What cmd.exe reads as its own in an argument, or which ends one: text with any of these that
-/// goes through it could run commands or lose what follows (CLIS-1.2). Parentheses reach a batch
+/// goes through it could run commands or lose what follows (START-22, SET-13). Parentheses reach a batch
 /// file's `%*` whole, quoted or not, and are not among them.
 const CMD_SPECIAL: [char; 9] = ['"', '%', '^', '&', '|', '<', '>', '!', '\n'];
 
@@ -28,10 +28,10 @@ const CHUNK_BYTES: usize = 1 << 20;
 
 // The program a command names.
 
-/// The program a `command` names (CONFIGURATION-2.2), as on Unix, with `\` as well as `/` in a
+/// The program a `command` names (SET-7, SET-9, SET-13, SET-14), as on Unix, with `\` as well as `/` in a
 /// path and the home folder from [`crate::platform::system::home_folder_in`]. A path is the file
 /// itself, or else, as Windows finds programs, the first with one of `env`'s `PATHEXT` extensions
-/// added that runs (CLIS-1.2): `~/bin/fakecli` is `~/bin/fakecli.exe`.
+/// added that runs (START-22, SET-13): `~/bin/fakecli` is `~/bin/fakecli.exe`.
 pub fn program_of(command: &str, env: &BTreeMap<String, String>, cwd: &str) -> String {
     let home_relative = match command.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => {

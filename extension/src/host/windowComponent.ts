@@ -2,7 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The local component can retire stale Facade Framework tabs (ARCHITECTURE-6.3).
+// The local component can retire stale Facade Framework tabs (WIN-34).
 
 import * as vscode from 'vscode';
 import { messageOf } from '../base/errors';
@@ -13,7 +13,7 @@ import {
 import type { LogPort } from '../core/ports';
 import { nextOwnerClaim } from '../record/ownership';
 
-/** The local component can retire a previous host's terminal tabs (ARCHITECTURE-6.3). */
+/** The local component can retire a previous host's terminal tabs (WIN-34). */
 export async function optionalTerminalOwner(_context: vscode.ExtensionContext, home: string, log: LogPort): Promise<
 	(TerminalOwner & { readonly remote: boolean }) | undefined
 > {

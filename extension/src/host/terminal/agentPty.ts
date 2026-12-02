@@ -18,16 +18,16 @@ const COLOUR_QUESTIONS = '\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]12;?\x1b\\';
 /** The most names said for a tab that are still told from a person's as the tab shows them: far more than are ever on their way. */
 const MOST_SAID = 32;
 
-/** How often a working agent's tab turns its spinner to the next frame (LIFECYCLE-2.2). */
+/** How often a working agent's tab turns its spinner to the next frame (TAB-14). */
 const FRAME_MS = 100;
 
-/** A tab title as the editor shows it, which drops line breaks and tabs from what it is given (LIFECYCLE-2.2). */
+/** A tab title as the editor shows it, which drops line breaks and tabs from what it is given (TAB-12). */
 function shownAs(title: string): string {
 	return title.replace(/[\n\r\t]/g, '');
 }
 
 /**
- * What an agent's tab showing a title means (LIFECYCLE-2.2): `reset`, the editor naming it by the name its terminal was created
+ * What an agent's tab showing a title means (TAB-12): `reset`, the editor naming it by the name its terminal was created
  * with, as it does after each open of its pseudoterminal; or the name a person gave the tab.
  */
 export type TabShown = 'reset' | { readonly renamed: string };
@@ -41,9 +41,9 @@ export interface RunScreen {
 }
 
 /**
- * What an agent terminal shows of its run's process: a screen stream with complete redraws from Facade Framework (RULES-6.3), and
+ * What an agent terminal shows of its run's process: a screen stream with complete redraws from Facade Framework (TAB-25), and
  * what it types. Facade Framework answers the program's terminal queries itself: the editor terminal's answers to them are kept from
- * the program (ARCHITECTURE-2.3).
+ * the program (TAB-23).
  */
 export interface ScreenBinding {
 	watchScreen(draw: (screen: RunScreen) => void): Disposable;
@@ -64,7 +64,7 @@ function noteLine(text: string): string {
 }
 
 /**
- * An agent's editor terminal (LIFECYCLE-1.5, 2.2): a Pseudoterminal that exists from the accepted launch on, before any process.
+ * An agent's editor terminal (TAB-1): a Pseudoterminal that exists from the accepted launch on, before any process.
  * Once bound to the run's process, it shows the run - its screen as it stands, then each numbered output after it, never one twice -
  * and a dim line once the process ended. Its tab shows the agent's name and its reference where needed; its CLI's titles
  * are shown nowhere, and its status belongs to the panel.
@@ -101,7 +101,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 	private ended = false;
 	/** The line saying how its process ended, once it did: drawn after the run's screen. */
 	private exitLine: string | undefined;
-	/** The name the terminal was created with, which the editor gives its tab once more after each open (LIFECYCLE-2.2). */
+	/** The name the terminal was created with, which the editor gives its tab once more after each open (TAB-12). */
 	private created: string;
 	/** Whether the editor's naming of the tab by {@link created} is to come: from each open until it is seen or the agent renamed. */
 	private resetDue = false;
@@ -109,21 +109,21 @@ export class AgentPty implements vscode.Pseudoterminal {
 	private said: string[] = [];
 	/** What the tab was last seen showing. */
 	private seen: string;
-	/** The mouse reports the person's clicks type, a release the editor could not measure given its press's position (LIFECYCLE-2.2). */
+	/** The mouse reports the person's clicks type, a release the editor could not measure given its press's position (TAB-17). */
 	private readonly mouse = new MouseReports();
-	/** The terminal's mouse as what was written to it set it: settings that would change nothing are not written (LIFECYCLE-2.2). */
+	/** The terminal's mouse as what was written to it set it: settings that would change nothing are not written (TAB-18). */
 	private readonly mouseModes = new MouseModes();
-	/** The program's questions written to the editor's terminal, by which its answers reach the program or not (ARCHITECTURE-2.3). */
+	/** The program's questions written to the editor's terminal, by which its answers reach the program or not (TAB-23). */
 	private readonly replies: TerminalReplies;
-	/** Whether Facade Extension holds its tab in front for a mark: the person's keys meanwhile are left out (LIFECYCLE-3.4). */
+	/** Whether Facade Extension holds its tab in front for a mark: the person's keys meanwhile are left out (TAB-16). */
 	private muted = false;
-	/** Whether its tab spins while the agent works, the frame it shows and what turns it (LIFECYCLE-2.2). */
+	/** Whether its tab spins while the agent works, the frame it shows and what turns it (TAB-14). */
 	private spinning = false;
 	private frame = 0;
 	private spinner: ReturnType<typeof setInterval> | undefined;
 	/**
-	 * `still` says whether the editor is to reduce motion: the tab then shows one frame while the agent works (LIFECYCLE-2.2). `learn`
-	 * hears each colour the editor's terminal reports, the window's to tell ptyd (ARCHITECTURE-2.3).
+	 * `still` says whether the editor is to reduce motion: the tab then shows one frame while the agent works (TAB-14). `learn`
+	 * hears each colour the editor's terminal reports, the window's to tell ptyd (TAB-23).
 	 */
 	constructor(private name: string, private readonly still: () => boolean = () => false,
 		learn?: (osc: '10' | '11' | '12', rgb: string) => void) {
@@ -134,11 +134,11 @@ export class AgentPty implements vscode.Pseudoterminal {
 
 	/**
 	 * Asks the editor's terminal for its colours, where it is open: its answers teach the window the colours ptyd answers a program
-	 * asking them, and reach no program (ARCHITECTURE-2.3).
+	 * asking them, and reach no program (TAB-23).
 	 */
 	askColours(): void {
 		if (this.opened) {
-			// Its answers are the window's, whatever the run's supervisor: never typed into the program (ARCHITECTURE-2.3)
+			// Its answers are the window's, whatever the run's supervisor: never typed into the program (TAB-23)
 			this.replies.askedColours();
 			this.writeEmitter.fire(COLOUR_QUESTIONS);
 		}
@@ -153,7 +153,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 		return this.screenGrid;
 	}
 
-	/** Apply the Attach frame's grid before writing its bytes (ARCHITECTURE-6.3). */
+	/** Apply the Attach frame's grid before writing its bytes (TAB-21). */
 	setGrid(grid: vscode.TerminalDimensions): void {
 		if (this.screenGrid?.columns === grid.columns && this.screenGrid.rows === grid.rows) {
 			return;
@@ -180,7 +180,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 	}
 
 	/**
-	 * Shows the run's process from now on (ARCHITECTURE-2.3): its screen is watched now where the terminal is open, else as it
+	 * Shows the run's process from now on (TAB-7): its screen is watched now where the terminal is open, else as it
 	 * opens. A terminal not open keeps none of the run's output for later, so it takes the screen anew as it opens.
 	 */
 	bind(binding: ScreenBinding): void {
@@ -198,7 +198,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 	 * Output numbered `seq`: drawn once, after the screen it follows, by a terminal open as it comes. A terminal not open does not
 	 * keep it for later: replayed, the questions in it - its terminal's colours, its cursor - would be answered long after the program
 	 * stopped waiting, and it would read the answer as typed keys, an Escape among them. It takes the run's screen anew as it opens,
-	 * which holds no question (ARCHITECTURE-2.3).
+	 * which holds no question (TAB-7).
 	 */
 	output(seq: number, data: string): void {
 		if (this.applied !== undefined && seq > this.applied) {
@@ -236,7 +236,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 		}
 	}
 
-	/** Gives its tab the name it has again, once open: the editor or a person named the tab otherwise meanwhile (LIFECYCLE-2.2). */
+	/** Gives its tab the name it has again, once open: the editor or a person named the tab otherwise meanwhile (TAB-12). */
 	sayName(): void {
 		if (this.opened) {
 			this.say();
@@ -245,7 +245,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 
 	/**
 	 * Sets the reference and whether its name repeats among the window's cards. An open tab shows the new title;
-	 * a hidden one has it as it next opens (LIFECYCLE-2.2).
+	 * a hidden one has it as it next opens (TAB-11).
 	 */
 	label(reference: string, repeated: boolean): void {
 		const before = this.tabName();
@@ -258,7 +258,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 	}
 
 	/**
-	 * The tab's name (LIFECYCLE-2.2): the agent's display name with its reference where needed, shown after the
+	 * The tab's name (TAB-11): the agent's display name with its reference where needed, shown after the
 	 * spinner while it is busy.
 	 */
 	tabName(): string {
@@ -267,7 +267,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 		return this.repeated ? `${this.name} · ${this.reference}` : this.name;
 	}
 
-	/** Spins a frame before the agent's name on its tab while it is busy, and shows the name alone once it is not (LIFECYCLE-2.2). */
+	/** Spins a frame before the agent's name on its tab while it is busy, and shows the name alone once it is not (TAB-14). */
 	spin(working: boolean): void {
 		if (working === this.spinning) {
 			return;
@@ -284,7 +284,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 		}
 	}
 
-	/** Whether motion is wanted changed: a busy tab's spinner stops on its frame, or turns again (LIFECYCLE-2.2). */
+	/** Whether motion is wanted changed: a busy tab's spinner stops on its frame, or turns again (TAB-14). */
 	motionChanged(): void {
 		const still = this.still();
 		if (!this.spinning || still === (this.spinner === undefined)) {
@@ -306,12 +306,12 @@ export class AgentPty implements vscode.Pseudoterminal {
 		}, FRAME_MS);
 	}
 
-	/** What its tab is given to show: the name, after the spinner's frame while the agent is busy (LIFECYCLE-2.2). */
+	/** What its tab is given to show: the name, after the spinner's frame while the agent is busy (TAB-14). */
 	private titled(): string {
 		return this.spinning ? `${FRAMES[this.frame]} ${this.tabName()}` : this.tabName();
 	}
 
-	/** The name its current native terminal was created under: what a copy of its tab is named (LIFECYCLE-2.2). */
+	/** The name its current native terminal was created under: what a copy of its tab is named (TAB-10). */
 	createdName(): string {
 		return this.created;
 	}
@@ -324,7 +324,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 	}
 
 	/**
-	 * The tab shows `title` now (LIFECYCLE-2.2): undefined where that is no change, or a name this terminal said - the editor shows
+	 * The tab shows `title` now (TAB-12): undefined where that is no change, or a name this terminal said - the editor shows
 	 * them in the order they were said, each perhaps late; `reset` where the editor named the tab by the name the terminal was created
 	 * with, as it does after each open; else the complete name the person gave it.
 	 */
@@ -338,7 +338,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 			this.resetDue = false;
 			return 'reset';
 		}
-		// Match titles we sent, including their spinner frames, before interpreting a native rename (LIFECYCLE-2.2).
+		// Match titles we sent, including their spinner frames, before interpreting a native rename (TAB-12).
 		const spun = spunName(shown);
 		let at = this.said.indexOf(shown);
 		if (at < 0 && spun !== undefined) { at = this.said.indexOf(spun); }
@@ -354,7 +354,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 	}
 
 	/**
-	 * A name typed on the tab, with one trailing ` · {reference}` removed if it is this tab's own (LIFECYCLE-2.2).
+	 * A name typed on the tab, with one trailing ` · {reference}` removed if it is this tab's own (TAB-12).
 	 */
 	private withoutOwnReference(named: string): string {
 		if (!this.reference) { return named; }
@@ -373,7 +373,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 		this.resetDue = true;
 		this.size = dimensions;
 		this.screenGrid = undefined;
-		// A terminal opened, or opened anew, has the default mouse until it is written (LIFECYCLE-2.2)
+		// A terminal opened, or opened anew, has the default mouse until it is written (TAB-18)
 		this.mouseModes.reset();
 		const waiting = this.unopened;
 		this.unopened = [];
@@ -396,8 +396,8 @@ export class AgentPty implements vscode.Pseudoterminal {
 	}
 
 	close(): void {
-		// Closing the tab is the window's to report as the person's close (LIFECYCLE-3.1); nothing ends here. Its terminal is gone, though:
-		// nothing more is written to it, and a terminal opened anew draws the run's screen anew (ARCHITECTURE-2.3)
+		// Closing the tab is the window's to report as the person's close (TAB-1); nothing ends here. Its terminal is gone, though:
+		// nothing more is written to it, and a terminal opened anew draws the run's screen anew (TAB-7)
 		for (const waiter of this.openWaiters.splice(0)) {
 			waiter(false);
 		}
@@ -411,21 +411,21 @@ export class AgentPty implements vscode.Pseudoterminal {
 		// A screen still being taken was for the terminal that went
 		this.ticket++;
 		this.stopWatching();
-		// The questions written to the terminal that went are answered by none that opens later (ARCHITECTURE-2.3)
+		// The questions written to the terminal that went are answered by none that opens later (TAB-23)
 		this.replies.reset();
 	}
 
-	/** Leaves out the person's keys while Facade Extension holds its tab in front for its mark, its answers to the program still going (LIFECYCLE-3.4). */
+	/** Leaves out the person's keys while Facade Extension holds its tab in front for its mark, its answers to the program still going (TAB-16). */
 	muteInput(muted: boolean): void {
 		this.muted = muted;
 	}
 
 	/**
 	 * What the person typed, and what the editor's terminal answered for the program's questions, straight to its process - but for
-	 * the answers ptyd gives itself and those that come too late for the program to wait for them (ARCHITECTURE-2.3).
+	 * the answers ptyd gives itself and those that come too late for the program to wait for them (TAB-23).
 	 */
 	handleInput(given: string): void {
-		// Facade Extension holds its tab in front for its mark: what the person types meanwhile is not its CLI's (LIFECYCLE-3.4)
+		// Facade Extension holds its tab in front for its mark: what the person types meanwhile is not its CLI's (TAB-16)
 		const data = this.muted ? this.replies.answersOnly(given) : given;
 		if (this.binding && !this.ended && data) {
 			// Read for the colours it teaches; the editor's answers kept from the program, which Facade Framework answers itself
@@ -463,7 +463,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 		const said = shownAs(name);
 		if (said === shownAs(this.seen)) {
 			// The tab shows it already - a person named it so - and no change will say so: the names said before it are over, and a
-			// person naming the tab one of them again renames the agent (LIFECYCLE-2.2)
+			// person naming the tab one of them again renames the agent (TAB-12)
 			this.said = [said];
 		} else {
 			this.said.push(said);
@@ -498,7 +498,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 	/** Draws the run's screen as it stood at output `seq` - a complete redraw - then how its process ended where it did. */
 	private draw(screen: string, seq: number): void {
 		this.applied = seq;
-		// The screen holds the mouse its program set: what was cut off before it belongs to output it stands for (LIFECYCLE-2.2)
+		// The screen holds the mouse its program set: what was cut off before it belongs to output it stands for (TAB-18)
 		this.mouseModes.reset();
 		this.write(screen);
 		if (this.exitLine) {
@@ -524,7 +524,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 		this.unopened.push(data);
 	}
 
-	/** Writes `data` to the open terminal, but for mouse settings that would change nothing in it (LIFECYCLE-2.2). */
+	/** Writes `data` to the open terminal, but for mouse settings that would change nothing in it (TAB-18). */
 	private show(data: string): void {
 		const shown = this.mouseModes.shown(data);
 		if (shown) {

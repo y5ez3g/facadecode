@@ -14,8 +14,8 @@ const FACTS: RunFacts = {
 	root: RUN, origin: 'human', tools: 'not_injected'
 };
 
-suite('Facade Framework agent command targets (UX-3.1, PANEL-4.2)', () => {
-	test('PANEL-2.2, 4.2: a card\'s menu names its exact run, including same-numbered agents on two machines; the palette acts on the selected card', async () => {
+suite('Facade Framework agent command targets (CMD-7, VIEW-44)', () => {
+	test('VIEW-44: a card\'s menu names its exact run, including same-numbered agents on two machines; the palette acts on the selected card', async () => {
 		const done: unknown[][] = [];
 		const renames: unknown[] = [];
 		const local = { ...FACTS, id: 'workstation/a3', alias: 'a3', address: 'a3@workstation', pinnable: true };
@@ -59,7 +59,7 @@ suite('Facade Framework agent command targets (UX-3.1, PANEL-4.2)', () => {
 		]);
 	});
 
-	test('LIFECYCLE-3.4, UX-1.3: a Pin or Unpin from a card that fails says Could not pin {0}: {1}. or Could not unpin {0}: {1}.', async () => {
+	test('AGENT-18, EXT-12: a Pin or Unpin from a card that fails says Could not pin {0}: {1}. or Could not unpin {0}: {1}.', async () => {
 		const said: string[] = [];
 		const unpinned = { ...FACTS, id: 'workstation/a3', address: 'a3@workstation', pinnable: true };
 		const pinned = { ...FACTS, id: 'workstation/a4', address: 'a4@workstation', pin: 'pin-a4' } satisfies RunFacts;

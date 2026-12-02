@@ -267,7 +267,7 @@ const after = (args: readonly string[], option: string) => args[args.indexOf(opt
 
 /**
  * Check the Facade Extension server and approval settings the agent received at launch, and the access to the Rust relay.
- * See CLIS-1.3 and CLIS-2.2.
+ * See START-11 and START-20, START-25.
  */
 function assertTools(alias: string): void {
 	const { args, env } = argsOf(alias);
@@ -286,11 +286,11 @@ function assertTools(alias: string): void {
 	assert.ok(server.args[0] === '--run-credential' && typeof server.args[1] === 'string' && server.args[1].length > 0,
 		'framework wrote the actual run credential into the private MCP configuration');
 	assert.ok(!args.includes('--plugin-dir'), 'framework launches without the Facade Extension skill plugin');
-	assert.strictEqual(after(args, '--allowedTools'), 'mcp__facade', "Facade Extension's own tools never ask for approval (CLIS-2.2)");
+	assert.strictEqual(after(args, '--allowedTools'), 'mcp__facade', "Facade Extension's own tools never ask for approval (START-20, START-25)");
 }
 
-/** How a creation prompt goes in for this CLI (COLLABORATION-2.2): natively, the option before it, or after startup for Antigravity. */
-/** The reader of each built-in's input (CLIS-2.1), as the diagnostics report names it. */
+/** How a creation prompt goes in for this CLI: natively, the option before it, or after startup for Antigravity. */
+/** The reader of each built-in's input, as the diagnostics report names it. */
 
 /** The Facade Framework address goes back into tool calls. */
 const discover = (): Step => ({ tool: 'list_agents', arguments: {} });
@@ -404,7 +404,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		await vscode.commands.executeCommand('facade.stopAgent', { run_id: card.runId }).then(undefined, () => undefined);
 	});
 
-	// MCP-7.1, MCP-7.5, RULES-6.7
+	// MCP-15, PICK-47
 	test('keeps an accepted Facade Framework MCP send through late relay cancellation and reads it once', async function () {
 		if (CLI !== 'claude') { this.skip(); }
 		this.timeout(120_000);
@@ -526,7 +526,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		assert.strictEqual(human?.status, 'failure', JSON.stringify(human));
 		assert.strictEqual(human?.data?.window_delivery, undefined);
 		const notice = await failedDelivery(alias, target, held.data.id);
-		// The deadline can win before the typist reports the blocking state (RULES-1.5).
+		// The deadline can win before the typist reports the blocking state (MSG-19).
 		assert.match(notice, /Facade never types over a draft|the deadline passed before/);
 		assert.ok(notice.includes('Facade withdrew the message.'), notice);
 		assert.deepStrictEqual(rawBytes(), before, 'no terminal bytes reached the listener during the blocked send');
@@ -616,7 +616,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 	});
 });
 
-(CLI === 'claude' && PEER ? suite : suite.skip)('Journey: an agent works with an agent of another window on this computer (J15, M01, M03, COLLABORATION-1.1)', () => {
+(CLI === 'claude' && PEER ? suite : suite.skip)('Journey: an agent works with an agent of another window on this computer (J15, M01, M03, AGENT-2, LIFE-29)', () => {
 	suiteSetup(async () => {
 		await vscode.extensions.getExtension('facade.facadecode')!.activate();
 		await until('the panel state', async () => (await state())?.loading === false ? true : undefined);

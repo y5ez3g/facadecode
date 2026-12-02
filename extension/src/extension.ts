@@ -7,9 +7,9 @@ import { activateFacade, sayActivationFailed } from './host/service';
 
 let deactivating: (() => Promise<void>) | undefined;
 
-/** Facade Extension: a panel of this window's agents, each CLI in its own editor terminal (PRODUCT-1.1). */
+/** Facade Extension: a panel of this window's agents, each CLI in its own editor terminal (EXT-1). */
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-	// The log outlives a failed start, for its Show Log (ARCHITECTURE-6.5)
+	// The log outlives a failed start, for its Show Log (WIN-36)
 	const output = vscode.window.createOutputChannel('Facade Code', { log: true });
 	context.subscriptions.push(output);
 	try {
@@ -20,7 +20,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	}
 }
 
-/** Detaches from the agents' processes: they keep running in Facade Framework and can reconnect on reload (RULES-4.1). */
+/** Detaches from the agents' processes: they keep running in Facade Framework and can reconnect on reload (WIN-21). */
 export function deactivate(): Promise<void> | undefined {
 	return deactivating?.();
 }

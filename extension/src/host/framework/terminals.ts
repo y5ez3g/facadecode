@@ -16,7 +16,7 @@ import { encodeTerminalInput, type FrameworkLink, type ResizeAttach } from './ty
 type TerminalOptions = ConstructorParameters<typeof AgentTerminals>[0];
 type Options = Pick<TerminalOptions, 'media' | 'icon' | 'log' | 'colours' | 'terminalOwner'> & {
 	readonly viewer: string;
-	/** The editor's workspace storage: where each agent's tab is, for a reload (LIFECYCLE-3.5, ARCHITECTURE-3.1). */
+	/** The editor's workspace storage: where each agent's tab is, for a reload (TAB-38, DATA-7). */
 	readonly places?: Pick<vscode.Memento, 'get' | 'update'>;
 };
 type Target = { readonly ref: AgentRef; readonly address: string; readonly machineName?: string };
@@ -27,11 +27,11 @@ type Size = ScreenSnapshot['size'];
 type TabPlace = NonNullable<PairFacts['tab']>;
 
 const OPEN_WAIT_MS = 10_000;
-/** Where each agent's tab is, by run, in the editor's workspace storage (LIFECYCLE-3.5). */
+/** Where each agent's tab is, by run, in the editor's workspace storage (TAB-38). */
 const PLACES_KEY = 'facade.tabPlaces';
 const SCREEN_RETRY_MS = 250;
 
-/** The watched agent ended or was removed before its terminal attached (LIFECYCLE-5.2). */
+/** The watched agent ended or was removed before its terminal attached (TAB-24). */
 export class TerminalAgentError extends Error {
 	constructor(readonly reason: 'ended' | 'removed') {
 		super(reason);
@@ -62,7 +62,7 @@ interface View {
 	disconnected: boolean;
 }
 
-/** One editor's Attach views. Each native tab holds its own watch (RULES-6.3, LIFECYCLE-5.3). */
+/** One editor's Attach views. Each native tab holds its own watch (TAB-20). */
 export class FrameworkTerminals implements vscode.Disposable {
 	private readonly terminals: AgentTerminals;
 	private readonly pairs = new Map<RunId, Pair>();
@@ -71,10 +71,10 @@ export class FrameworkTerminals implements vscode.Disposable {
 	readonly onDidActivate = this.activations.event;
 	private readonly renameRequests = new vscode.EventEmitter<{ readonly run: RunId; readonly name: string }>();
 	readonly onDidRequestRename = this.renameRequests.event;
-	/** The person pinned or unpinned an agent's tab natively (LIFECYCLE-3.4). */
+	/** The person pinned or unpinned an agent's tab natively (TAB-27). */
 	private readonly tabPins = new vscode.EventEmitter<{ readonly run: RunId; readonly pinned: boolean }>();
 	readonly onDidPinTab = this.tabPins.event;
-	/** The person closed an agent's tab showing its pin mark (LIFECYCLE-2.2, 3.4). */
+	/** The person closed an agent's tab showing its pin mark (TAB-6, TAB-28). */
 	private readonly markedCloses = new vscode.EventEmitter<RunId>();
 	readonly onDidCloseMarkedTab = this.markedCloses.event;
 	private readonly colourChanges?: Disposable;
@@ -102,7 +102,7 @@ export class FrameworkTerminals implements vscode.Disposable {
 
 	openPair(given: PairFacts, options: { readonly reveal: boolean; readonly hidden?: boolean }): void {
 		if (this.pairs.has(given.run)) { return; }
-		// A reload opens a pinned agent's tab in the group it was in (LIFECYCLE-3.5)
+		// A reload opens a pinned agent's tab in the group it was in (TAB-36)
 		const kept = given.tab ?? this.places()[given.run];
 		const facts: PairFacts = kept ? { ...given, tab: kept } : given;
 		const terminal = this.terminals.create(facts, options.reveal);
@@ -114,7 +114,7 @@ export class FrameworkTerminals implements vscode.Disposable {
 		}
 	}
 
-	/** Refreshes labels from all cards in this window, including those hidden by its filter (PANEL-1.3). */
+	/** Refreshes labels from all cards in this window, including those hidden by its filter (VIEW-13). */
 	setLabels(cards: readonly { readonly run: RunId; readonly name: string; readonly reference: string }[]): void {
 		const repeated = repeatedNames(cards);
 		this.labels = new Map(cards.map(({ run, name, reference }) => [run, {
@@ -179,7 +179,7 @@ export class FrameworkTerminals implements vscode.Disposable {
 		this.pairs.get(run)?.terminal.rename(name);
 	}
 
-	/** `run`'s Pin changed: its tab's mark follows (LIFECYCLE-3.4). */
+	/** `run`'s Pin changed: its tab's mark follows (TAB-26). */
 	pin(run: RunId, pinned: boolean): void {
 		if (this.pairs.has(run)) { this.terminals.pin(run, pinned); }
 	}
@@ -189,7 +189,7 @@ export class FrameworkTerminals implements vscode.Disposable {
 		return this.pairs.get(run)?.terminal.isOpen() ?? false;
 	}
 
-	/** Turns the spinner on `run`'s tab while its card's dot is green, and stops it otherwise (LIFECYCLE-2.2). */
+	/** Turns the spinner on `run`'s tab while its card's dot is green, and stops it otherwise (TAB-14). */
 	spin(run: RunId, busy: boolean): void {
 		this.pairs.get(run)?.terminal.pty.spin(busy);
 	}
@@ -248,7 +248,7 @@ export class FrameworkTerminals implements vscode.Disposable {
 		return this.options.places?.get<Record<RunId, TabPlace>>(PLACES_KEY) ?? {};
 	}
 
-	/** Keeps where `run`'s tab is, for a reload - nothing once its run is gone (LIFECYCLE-3.5). */
+	/** Keeps where `run`'s tab is, for a reload - nothing once its run is gone (TAB-38). */
 	private place(run: RunId, place: TabPlace | undefined): void {
 		const store = this.options.places;
 		const places = this.places();

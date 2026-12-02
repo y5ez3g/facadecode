@@ -3,7 +3,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 // The conversion journey's driver, an extension beside Facade Extension in an editor that runs no extension tests: the editor refuses
-// to enter a workspace in a test run, which is the journey (ARCHITECTURE-2.2). In the folder window it checks Pin and Unpin
+// to enter a workspace in a test run, which is the journey (DATA-2). In the folder window it checks Pin and Unpin
 // across real reloads, then adds a folder. The editor restarts the extensions, this one with them, which then says what Facade Extension
 // shows. Each step is a line of FACADE_IT_CONVERSION for the runner to judge; setup runs only on the first activation.
 
@@ -14,7 +14,7 @@ import type { PanelState } from '../../webview/protocol';
 import { agentNumber, frameworkCall } from './editors';
 
 /**
- * A tab title without the spinner's frame a busy agent's tab shows before its name (LIFECYCLE-2.2).
+ * A tab title without the spinner's frame a busy agent's tab shows before its name (TAB-14).
  */
 const unspun = (title: string) => title.replace(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] /u, '');
 
@@ -84,7 +84,7 @@ async function until<T>(what: string, probe: () => Promise<T | undefined>, ms = 
 
 /**
  * Whether a saved Pin of this window's workspaces restores `session`: a Pin made before its CLI named its conversation takes it once
- * the window hears it (LIFECYCLE-3.4), and a window closed before that restores a new conversation instead.
+ * the window hears it (AGENT-22), and a window closed before that restores a new conversation instead.
  */
 function pinHolds(session: string): boolean {
 	const root = path.join(process.env.FACADE_HOME!, 'extension', 'workspaces');
@@ -133,7 +133,7 @@ async function pinState(runId: string, pinned: boolean): Promise<void> {
 export async function activate(): Promise<void> {
 	try {
 		await vscode.extensions.getExtension('facade.facadecode')!.activate();
-		// The window's runs are claimed and shown once its state stops loading: how long after the reload was asked for (RULES-4.1)
+		// The window's runs are claimed and shown once its state stops loading: how long after the reload was asked for (WIN-21)
 		await until('the panel state', async () => (await state())?.loading === false ? true : undefined, 90_000);
 		const claimedAt = Date.now();
 		const steps = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8').trim().split('\n').filter(Boolean)
@@ -152,7 +152,7 @@ export async function activate(): Promise<void> {
 			const alias = agentNumber(card);
 			const pid = await until(`the CLI to start for ${alias}`, async () => pidOf(alias));
 			// Its terminal open, as a person sees it before adding a folder: one the restart beat to opening tells the editor no
-			// process, which leaves its tab beside the new one, as Facade Extension retires no tab it cannot tell from another's (ARCHITECTURE-2.2)
+			// process, which leaves its tab beside the new one, as Facade Extension retires no tab it cannot tell from another's (WIN-34)
 			const terminal = await until('its terminal', async () => vscode.window.terminals.find(each => unspun(each.name).startsWith(card.name)));
 			let opened = false;
 			void Promise.resolve(terminal.processId).then(() => { opened = true; }, () => { opened = true; });
@@ -164,7 +164,7 @@ export async function activate(): Promise<void> {
 			await vscode.commands.executeCommand('facade.pinAgent', { run_id: card.runId });
 			await pinState(card.runId, true);
 			const session = await until('the persisted native session ID', async () => sessionOf(card.runId, alias), NATIVE ? 60_000 : 20_000);
-			// Pin is offered before the CLI names its conversation (LIFECYCLE-3.4): its record takes the session once the window hears it
+			// Pin is offered before the CLI names its conversation (AGENT-22): its record takes the session once the window hears it
 			await until('the Pin to take the session', async () => pinHolds(session) || undefined, NATIVE ? 60_000 : 20_000);
 			// A busy window: more agents beside it, each running, for the reload to claim (VERIFICATION G2, J14)
 			for (let started = 1; started <= LOAD; started++) {
@@ -189,7 +189,7 @@ export async function activate(): Promise<void> {
 			const alias = agentNumber(card);
 			const pid = await until('the restored CLI process', async () => pidOf(alias));
 			const session = await until('the restored native session identity', async () => sessionOf(card.runId, alias));
-			// The reopened window's cards and terminals, and the Facade Framework records in this Facade home (RULES-4.1).
+			// The reopened window's cards and terminals, and the Facade Framework records in this Facade home (AGENT-23, TAB-35).
 			const { cards } = await state();
 			write({ phase: 'reopened', runId: card.runId, pid, session, terminals: vscode.window.terminals.length, cards: cards.map(each => ({ alias: agentNumber(each), dot: each.dot })), ...FRAMEWORK ? { framework: await frameworkAgents() } : {} });
 			return;

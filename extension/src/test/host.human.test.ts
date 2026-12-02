@@ -5,7 +5,7 @@
 import * as assert from 'assert';
 import { withModules } from './withModules';
 
-suite('Host: the person in this window (RULES-1.8, UX-1.2)', () => {
+suite('Host: the person in this window (WIN-19, EXT-11)', () => {
 	function human() {
 		const shown: { readonly text: string; readonly actions: readonly string[] }[] = [];
 		const executed: string[] = [];
@@ -20,7 +20,7 @@ suite('Host: the person in this window (RULES-1.8, UX-1.2)', () => {
 		return { human: new WindowHuman(), shown, executed, choose: (action: string | undefined) => { choose = action; } };
 	}
 
-	test('UX-1.2: an error is one line with no Show, and Edit in facade.json only where the settings file caused it', async () => {
+	test('EXT-10, EXT-11: an error is one line with no Show, and Edit in facade.json only where the settings file caused it', async () => {
 		const { human: person, shown, executed, choose } = human();
 		person.error('Could not pin Ada: disk full.');
 		person.error('Could not stop Ada:\nunable to reach devbox.', {});

@@ -12,7 +12,7 @@ import * as path from 'path';
 const ROOT = path.join(__dirname, '..', '..', '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'l10n.mjs');
 
-/** The translated languages of UX-2.4. */
+/** The translated languages of DEV-18. */
 const LOCALES = ['zh-cn', 'zh-tw', 'pt-br', 'es', 'ru', 'de', 'ja', 'fr', 'ko', 'tr', 'pl'] as const;
 
 function run(command: 'check' | 'export', root?: string): { readonly status: number | null; readonly output: string } {
@@ -46,7 +46,7 @@ const shown = ({ file, english, text }: Text): string => `${file}: ${JSON.string
 const IDS = /`[^`]*`|\b[\w-]+(?:\.[\w-]+)+\b|\.worktreeinclude|\.facade\/worktrees\.json|git worktree(?: [a-z]+)?|\b[a-z]+_worktrees?\b/g;
 const words = (text: string): string => text.replace(IDS, ' ');
 
-suite('Localization: every text in every language (ARCHITECTURE-4.4, UX-5.1)', () => {
+suite('Localization: every text in every language (DEV-18)', () => {
 
 	test('the repository passes `node scripts/l10n.mjs check`: keys, placeholders and manifest strings complete in all languages', () => {
 		const { status, output } = run('check');
@@ -63,7 +63,7 @@ suite('Localization: every text in every language (ARCHITECTURE-4.4, UX-5.1)', (
 		}
 	});
 
-	test('PANEL-1.4: the card\'s renamed words are in every bundle under their new English texts, and no bundle keeps an old one', () => {
+	test('VIEW-25: the card\'s renamed words are in every bundle under their new English texts, and no bundle keeps an old one', () => {
 		const renamed: readonly (readonly [old: string, now: string])[] = [
 			['Needs permission', 'Permission required'],
 			['Permission needed', 'Permission required'],
@@ -225,7 +225,7 @@ suite('Localization: every text in every language (ARCHITECTURE-4.4, UX-5.1)', (
 	});
 });
 
-/** Names no language translates (UX-2.4), and the built-in CLIs' product names. */
+/** Names no language translates (DEV-20), and the built-in CLIs' product names. */
 const NAMES = ['Facade Code', 'Facade Framework', 'Facade Extension', 'CLI', 'YOLO', 'Claude Code', 'Codex', 'Antigravity', 'Muse Code', 'OpenCode', 'Pi'];
 
 /**
@@ -236,7 +236,7 @@ const says = (text: string, name: string): boolean => new RegExp(`(?<![A-Za-z0-9
 
 /**
  * Each language's word for a Git worktree - Microsoft's, which the Git extension's commands use - and for a working location,
- * which may be a plain folder (UX-1.3); each as its forms are found in a text. `not` is what a text of that language must
+ * which may be a plain folder (DEV-18); each as its forms are found in a text. `not` is what a text of that language must
  * never say for either.
  */
 const TERMS: { readonly [locale in typeof LOCALES[number]]: { readonly worktree: RegExp; readonly location: RegExp; readonly not: RegExp } } = {
@@ -253,9 +253,9 @@ const TERMS: { readonly [locale in typeof LOCALES[number]]: { readonly worktree:
 	'pl': { worktree: /drzew\S* robocz|robocz\S* drzew/i, location: /lokalizac\S* robocz/i, not: /worktree/i }
 };
 
-suite('Localization: the words each language has for Facade Extension\'s things (UX-2.4)', () => {
+suite('Localization: the words each language has for Facade Extension\'s things (DEV-18)', () => {
 
-	test('PANEL-1.5: each label a screen reader says before a card\'s details\' facts, from a `Label: {0}` text, keeps its one value last, after its colon, in every language - so that taking the value away leaves the label', () => {
+	test('VIEW-37: each label a screen reader says before a card\'s details\' facts, from a `Label: {0}` text, keeps its one value last, after its colon, in every language - so that taking the value away leaves the label', () => {
 		const labels = ['Session: {0}', 'Agent reference: {0}', 'Start time: {0}', 'Location: {0}', 'Path: {0}'];
 		const wrong: string[] = [];
 		for (const locale of ['', ...LOCALES]) {
@@ -284,7 +284,7 @@ suite('Localization: the words each language has for Facade Extension\'s things 
 		assert.deepStrictEqual(wrong, []);
 	});
 
-	test('Chinese writes that English word as Agent, capitalized, in titles and sentences alike - never agent - its IDs and code kept as they are (UX-2.4)', () => {
+	test('Chinese writes that English word as Agent, capitalized, in titles and sentences alike - never agent - its IDs and code kept as they are (DEV-20)', () => {
 		const wrong = (['zh-cn', 'zh-tw'] as const).flatMap(locale => textsOf(locale).filter(text => /(?<![A-Za-z0-9_])agents?(?![A-Za-z0-9_])/.test(words(text.text)))).map(shown);
 		assert.deepStrictEqual(wrong, []);
 	});
@@ -308,7 +308,7 @@ suite('Localization: the words each language has for Facade Extension\'s things 
 		assert.deepStrictEqual(wrong, []);
 	});
 
-	test('a command\'s title is the same words in the palette, its pickers, buttons and the settings that name it (UX-1.3)', () => {
+	test('a command\'s title is the same words in the palette, its pickers, buttons and the settings that name it (CMD-1)', () => {
 		const englishNls = readJson(path.join(ROOT, 'l10n', 'package.nls.json'));
 		const english = readJson(path.join(ROOT, 'l10n', 'bundle.l10n.json'));
 		const bare = (title: string): string => title.replace(/(?:\.\.\.|…)$/, '');

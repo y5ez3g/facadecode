@@ -115,7 +115,7 @@ async function fixture(published = true) {
 }
 
 suite('Scoped legacy cutover', () => {
-	test('a previously confirmed shared Pin retries exact inspection after a disconnect (RULES-6.4)', async () => {
+	test('a previously confirmed shared Pin retries exact inspection after a disconnect (AGENT-31)', async () => {
 		const wanted = pin('second-workspace-pin');
 		const agent: AgentInfo = {
 			reference: REFERENCE, address: 'a7@this-machine', type: 'managed', name: 'Fixture',
@@ -179,7 +179,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('stops this workspace’s agents at the released home-suffixed supervisor without any registry (ARCHITECTURE-1.4)', async () => {
+	test('stops this workspace’s agents at the released home-suffixed supervisor without any registry (WIN-24)', async () => {
 		const f = await fixture(false);
 		const other = await fixture(false);
 		try {
@@ -199,7 +199,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('defers a new Pin recovery when released supervisor enumeration fails (ARCHITECTURE-1.4)', async () => {
+	test('defers a new Pin recovery when released supervisor enumeration fails (WIN-30)', async () => {
 		const f = await fixture();
 		try {
 			f.rows.forEach(row => { row.ended = true; });
@@ -232,7 +232,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('freezes the saved Pins before it stops the workspace’s agents (ARCHITECTURE-1.4)', async () => {
+	test('freezes the saved Pins before it stops the workspace’s agents (WIN-25)', async () => {
 		const f = await fixture();
 		try {
 			const saved = pin('pin-a', 'scope-a');
@@ -249,7 +249,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('settles a missing queued run only on its exact supervisor’s verified list (ARCHITECTURE-1.4)', async () => {
+	test('settles a missing queued run only on its exact supervisor’s verified list (WIN-27)', async () => {
 		const f = await fixture();
 		try {
 			const a = legacyPinMigration(f.home, A);
@@ -274,7 +274,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('stops nothing while the supervisor cannot list the workspace’s runs (ARCHITECTURE-1.4)', async () => {
+	test('stops nothing while the supervisor cannot list the workspace’s runs (WIN-24)', async () => {
 		const f = await fixture();
 		try {
 			const other = { ...f.rows[0], run: 'run-cccccccccccccccccccccccccccccccc' };
@@ -293,7 +293,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('opens Facade Framework while an unconfirmed stop keeps its Pin pending (ARCHITECTURE-1.4)', async () => {
+	test('opens Facade Framework while an unconfirmed stop keeps its Pin pending (WIN-27)', async () => {
 		const f = await fixture();
 		try {
 			const migration = legacyPinMigration(f.home, A);
@@ -312,7 +312,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('stops a run another released window shows and keeps the unrecognized Pin entries (ARCHITECTURE-1.4)', async () => {
+	test('stops a run another released window shows and keeps the unrecognized Pin entries (WIN-26, WIN-25)', async () => {
 		const f = await fixture();
 		try {
 			const saved = pin('pin-a', 'scope-a');
@@ -329,7 +329,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('preserves an older v1 request fence and defers its Pin when custody was unproven (ARCHITECTURE-1.4)', async function () {
+	test('preserves an older v1 request fence and defers its Pin when custody was unproven (WIN-30)', async function () {
 		if (process.platform === 'win32') { this.skip(); }
 		const f = await fixture();
 		try {
@@ -347,7 +347,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('holds only the matching session across directories and shares one result across Pin IDs (ARCHITECTURE-1.4)', async function () {
+	test('holds only the matching session across directories and shares one result across Pin IDs (WIN-30)', async function () {
 		if (process.platform === 'win32') { this.skip(); }
 		const f = await fixture();
 		try {
@@ -375,7 +375,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('two workspace Pins for an exact legacy run share a durable recovery after exit (ARCHITECTURE-1.4)', async function () {
+	test('two workspace Pins for an exact legacy run share a durable recovery after exit (WIN-30)', async function () {
 		if (process.platform === 'win32') { this.skip(); }
 		const f = await fixture();
 		try {
@@ -420,7 +420,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('confirms an exact historical reference once despite unreadable legacy inventory (ARCHITECTURE-1.4)', async () => {
+	test('confirms an exact historical reference once despite unreadable legacy inventory (WIN-30)', async () => {
 		const f = await fixture();
 		try {
 			f.rows[0].ended = true;
@@ -458,7 +458,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('persists an ambiguous resume and refuses a late-discovered session holder (RULES-6.4)', async function () {
+	test('persists an ambiguous resume and refuses a late-discovered session holder (AGENT-31)', async function () {
 		if (process.platform === 'win32') { this.skip(); }
 		const f = await fixture();
 		try {
@@ -481,7 +481,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('reconciles a lost exact Facade Framework resume only after that reference starts a newer run (RULES-6.4)', async function () {
+	test('reconciles a lost exact Facade Framework resume only after that reference starts a newer run (AGENT-31)', async function () {
 		if (process.platform === 'win32') { this.skip(); }
 		const f = await fixture();
 		try {
@@ -516,7 +516,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('preserves a pending Pin through a reference conflict and never imports it again after Unpin (RULES-6.4)', async () => {
+	test('preserves a pending Pin through a reference conflict and never imports it again after Unpin (AGENT-33)', async () => {
 		const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fd-legacy-pin-'));
 		const file = path.join(home, 'workspace-state.json');
 		const previous = pin('pin-old');

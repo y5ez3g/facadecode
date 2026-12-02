@@ -396,7 +396,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "host.activation.test",
-        "name": "A window whose Facade Extension cannot start says what helps (ARCHITECTURE-2.2, UX-2.4) Facade Extension: Home that the person set is this window's Facade home before anything reads it: FACADE_HOME for what the window starts, and for its terminals; never set, FACADE_HOME is left as it is (ARCHITECTURE-3.1)"
+        "name": "A window whose Facade Extension cannot start says what helps (WIN-32, WIN-4) Facade Extension: Home that the person set is this window's Facade home before anything reads it: FACADE_HOME for what the window starts, and for its terminals; never set, FACADE_HOME is left as it is (WIN-4, WIN-7)"
       }
     },
     {
@@ -409,7 +409,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "host.legacyCutover.test",
-        "name": "Scoped legacy cutover stops this workspace’s agents at the released home-suffixed supervisor without any registry (ARCHITECTURE-1.4)"
+        "name": "Scoped legacy cutover stops this workspace’s agents at the released home-suffixed supervisor without any registry (WIN-24)"
       }
     },
     {
@@ -422,7 +422,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "legacySupervisor.test",
-        "name": "Legacy supervisor transport (ARCHITECTURE-1.4) observes the released supervisor with read-only requests"
+        "name": "Legacy supervisor transport (WIN-24) observes the released supervisor with read-only requests"
       }
     },
     {
@@ -435,7 +435,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "legacySupervisor.test",
-        "name": "Legacy supervisor transport (ARCHITECTURE-1.4) observes the released supervisor with read-only requests"
+        "name": "Legacy supervisor transport (WIN-24) observes the released supervisor with read-only requests"
       }
     },
     {
@@ -448,7 +448,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "legacySupervisor.test",
-        "name": "Legacy supervisor transport (ARCHITECTURE-1.4) observes the released supervisor with read-only requests"
+        "name": "Legacy supervisor transport (WIN-24) observes the released supervisor with read-only requests"
       }
     },
     {
@@ -462,7 +462,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "host.legacyCutover.test",
-        "name": "Scoped legacy cutover stops this workspace’s agents at the released home-suffixed supervisor without any registry (ARCHITECTURE-1.4)"
+        "name": "Scoped legacy cutover stops this workspace’s agents at the released home-suffixed supervisor without any registry (WIN-24)"
       }
     },
     {
@@ -756,7 +756,7 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: a person starts and closes claude (J07) LIFECYCLE-3.3, 3.4: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab's follow each other both ways"
+        "name": "Journey: a person starts and closes claude (J07) AGENT-6, TAB-27: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab's follow each other both ways"
       }
     },
     {
@@ -910,7 +910,7 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: a person starts and closes claude (J07) PANEL-1.2, 2.3, LIFECYCLE-2.3: This Workspace shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing; the filtered empty page counts the others and Show All Agents shows them; with none left, No running agents"
+        "name": "Journey: a person starts and closes claude (J07) VIEW-6, VIEW-7, PICK-11, PICK-45: This Workspace shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing; the filtered empty page counts the others and Show All Agents shows them; with none left, No running agents"
       }
     },
     {
@@ -926,7 +926,7 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: a person starts and closes claude (J07) PANEL-1.2, 2.3, LIFECYCLE-2.3: This Workspace shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing; the filtered empty page counts the others and Show All Agents shows them; with none left, No running agents"
+        "name": "Journey: a person starts and closes claude (J07) VIEW-6, VIEW-7, PICK-11, PICK-45: This Workspace shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing; the filtered empty page counts the others and Show All Agents shows them; with none left, No running agents"
       }
     },
     {
@@ -939,7 +939,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "installCommand.test",
-        "name": "Install 'facade' Command in PATH (ARCHITECTURE-6.6) Linux: offered while the command is missing; asks first, then adds the line to ~/.profile and ~/.bashrc once, and is gone"
+        "name": "Install 'facade' Command in PATH (TAB-42) Linux: offered while the command is missing; asks first, then adds the line to ~/.profile and ~/.bashrc once, and is gone"
       }
     },
     {
@@ -952,7 +952,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "pickers.test",
-        "name": "Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.3) COLLABORATION-5.3: Manage Machines lists this machine first as Local, saying no state, the others with theirs, then Add Machine...; a machine's step renames it through Shell"
+        "name": "Pickers: Go to Agent and Manage Machines (PICK-41, PICK-47) PICK-47, PICK-48, PICK-51: Manage Machines lists this machine first as Local, saying no state, the others with theirs, then Add Machine...; a machine's step renames it through Shell"
       }
     },
     {
@@ -966,7 +966,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "commands.test",
-        "name": "Facade Framework agent command targets (UX-3.1, PANEL-4.2) PANEL-2.2, 4.2: a card's menu names its exact run, including same-numbered agents on two machines"
+        "name": "Facade Framework agent command targets (CMD-7, VIEW-44) VIEW-44: a card's menu names its exact run, including same-numbered agents on two machines"
       }
     },
     {
@@ -980,7 +980,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "commands.test",
-        "name": "Facade Framework agent command targets (UX-3.1, PANEL-4.2) PANEL-2.2, 4.2: a card's menu names its exact run, including same-numbered agents on two machines"
+        "name": "Facade Framework agent command targets (CMD-7, VIEW-44) VIEW-44: a card's menu names its exact run, including same-numbered agents on two machines"
       }
     },
     {
@@ -1028,7 +1028,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "frameworkConnection.test",
-        "name": "Facade Framework connection (ARCHITECTURE-1.4) Open Settings File uses the live absolute status path and preserves an exclusive creator"
+        "name": "Facade Framework connection (WIN-10) Open Settings File uses the live absolute status path and preserves an exclusive creator"
       }
     },
     {
@@ -1045,7 +1045,7 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: a person starts and closes claude (J07) LIFECYCLE-3.3, 3.4: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab's follow each other both ways"
+        "name": "Journey: a person starts and closes claude (J07) AGENT-6, TAB-27: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab's follow each other both ways"
       }
     },
     {
@@ -1069,7 +1069,7 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: a person starts and closes claude (J07) LIFECYCLE-3.3, 3.4: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab's follow each other both ways"
+        "name": "Journey: a person starts and closes claude (J07) AGENT-6, TAB-27: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab's follow each other both ways"
       }
     },
     {
@@ -1112,7 +1112,7 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: a person starts and closes claude (J07) LIFECYCLE-3.3, 3.4: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab's follow each other both ways"
+        "name": "Journey: a person starts and closes claude (J07) AGENT-6, TAB-27: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab's follow each other both ways"
       }
     },
     {
@@ -1207,7 +1207,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "webview.test",
-        "name": "The agent panel in Chromium the Facade Framework cards, revision and pending open belong to the current page and exact action ID (PANEL-3.1, 3.2)"
+        "name": "The agent panel in Chromium the Facade Framework cards, revision and pending open belong to the current page and exact action ID (VIEW-59)"
       }
     },
     {
@@ -1231,7 +1231,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "webview.test",
-        "name": "The agent panel in Chromium the Facade Framework cards, revision and pending open belong to the current page and exact action ID (PANEL-3.1, 3.2)"
+        "name": "The agent panel in Chromium the Facade Framework cards, revision and pending open belong to the current page and exact action ID (VIEW-59)"
       }
     },
     {
@@ -1246,7 +1246,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "panel.view.test",
-        "name": "The panel's view: what it takes from its webview, and which page it answers (PANEL-1.1, 3.1, 3.2) the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)"
+        "name": "The panel's view: what it takes from its webview, and which page it answers (VIEW-1, VIEW-59, VIEW-61) the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (VIEW-59, VIEW-60)"
       }
     },
     {
@@ -1260,7 +1260,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "panel.view.test",
-        "name": "The panel's view: what it takes from its webview, and which page it answers (PANEL-1.1, 3.1, 3.2) the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)"
+        "name": "The panel's view: what it takes from its webview, and which page it answers (VIEW-1, VIEW-59, VIEW-61) the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (VIEW-59, VIEW-60)"
       }
     },
     {
@@ -1291,7 +1291,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "panel.view.test",
-        "name": "The panel's view: what it takes from its webview, and which page it answers (PANEL-1.1, 3.1, 3.2) the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)"
+        "name": "The panel's view: what it takes from its webview, and which page it answers (VIEW-1, VIEW-59, VIEW-61) the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (VIEW-59, VIEW-60)"
       }
     },
     {
@@ -1304,7 +1304,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "host.activation.test",
-        "name": "A window whose Facade Extension cannot start says what helps (ARCHITECTURE-2.2, UX-2.4) the identity command answers the current session with the persisted window token and component version, refuses stale sessions and leaves damaged records intact (ARCHITECTURE-2.2)"
+        "name": "A window whose Facade Extension cannot start says what helps (WIN-32, WIN-4) the identity command answers the current session with the persisted window token and component version, refuses stale sessions and leaves damaged records intact (WIN-32)"
       }
     },
     {
@@ -1424,7 +1424,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "windowTerminals.test",
-        "name": "Window terminal registration: actual objects across workspace host generations ARCHITECTURE-2.2, LIFECYCLE-3.5: after pinned tabs open, retirement includes hidden and confirmed unrecreated runs"
+        "name": "Window terminal registration: actual objects across workspace host generations WIN-34, TAB-36: after pinned tabs open, retirement includes hidden and confirmed unrecreated runs"
       }
     },
     {

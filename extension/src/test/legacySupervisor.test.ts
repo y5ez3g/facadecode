@@ -11,7 +11,7 @@ import { lineReader } from '../base/lines';
 import { PtydClient, PTYD_PROTOCOL, ptydSocketPath, releasedPtydSockets } from '../host/migration/supervisor';
 import { tempDir } from './util';
 
-suite('Legacy supervisor transport (ARCHITECTURE-1.4)', () => {
+suite('Legacy supervisor transport (WIN-24)', () => {
 	test('Windows enumerates a bound pipe with the released home and build suffixes', async function () {
 		if (process.platform !== 'win32') { this.skip(); }
 		const temp = tempDir('fd-old-pipe-');

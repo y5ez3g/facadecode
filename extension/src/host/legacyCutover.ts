@@ -440,7 +440,7 @@ async function stopAt(home: string, owner: string, listing: Listing, runs: reado
 }
 
 /**
- * ARCHITECTURE-1.4: stops this workspace's legacy agents, and no other workspace's, and confirms each exit. The workspace's
+ * WIN-26: stops this workspace's legacy agents, and no other workspace's, and confirms each exit. The workspace's
  * saved Pins are frozen first, because a released window of the same workspace that is still open can drop a Pin as its agent ends.
  */
 export async function stopLegacyRuns(home: string, owner: string): Promise<LegacyStop> {
@@ -544,7 +544,7 @@ export function legacyPinMigration(home: string, owner: string): LegacyPinMigrat
 				readonly previous?: ReturnType<typeof previousAttempt>;
 			} | undefined => {
 				const matching = record.runs.filter(row => exactPinRun(pin, row));
-				// ARCHITECTURE-6.2 case 3: a sessionless Pin that several legacy runs match is none's alone. It goes on unmatched,
+				// WIN-30 case 3: a sessionless Pin that several legacy runs match is none's alone. It goes on unmatched,
 				// so that a new agent starts with its name, CLI and folder.
 				const exact = !pin.conversation.sessionId && matching.length > 1 ? [] : matching;
 				const key = recoveryKey(pin, owner, exact[0]);

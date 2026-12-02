@@ -193,8 +193,5 @@ read. Nothing rewrites an existing file.
 
 ### Inconsistencies and open questions
 
-- Code comments in `framework/crates/base/src/settings.rs` and `framework/crates/rules/src/command_line/entries.rs`
-  cite Facade Extension's `CONFIGURATION-x.y` and `RULES-4.3` numbers. Effect: a reader is sent to the Extension's
-  document for Facade Framework's rule. Options: cite SET- IDs there, or keep both.
 - SET-18 has no test that reads a `clis.agent` entry itself; the tests cover a missing type and an old type
   (`cursor`, `kiro`) on another key. Option: add the `agent` key to `an_entry_s_type_is_its_built_in_s_or_one_it_names`.

@@ -2,7 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The legacy cutover journeys (ARCHITECTURE-1.4, VERIFICATION-5.2): the released legacy pair installed in an isolated profile, two
+// The legacy cutover journeys (WIN-22): the released legacy pair installed in an isolated profile, two
 // agents with distinct sessions started there and the first pinned, then the candidate pair installed over it. The runner observes
 // the fake CLI PIDs, the Facade Framework agent records and workspace Pins. A driver beside the installed packages runs the editor actions.
 //
@@ -45,7 +45,7 @@ export interface CutoverContext {
 	readonly current: string | undefined;
 	/** The editor settings of every profile: isolated terminals, nothing that stops a test. */
 	readonly settings: { readonly [setting: string]: unknown };
-	/** The earlier editor settings a released legacy build reads its CLIs from (CONFIGURATION-6.1). */
+	/** The earlier editor settings a released legacy build reads its CLIs from. */
 	readonly legacyCliSettings: { readonly [setting: string]: unknown };
 	/** Writes Facade Extension's settings file in `facade` with only Claude Code on, each built-in a fake CLI. */
 	readonly facadeSettings: (facade: string) => void;
@@ -125,7 +125,7 @@ async function frameworkAgents(facade: string): Promise<AgentInfo[]> {
 	return Promise.all(agents.filter(agent => agent.type === 'managed').map(async agent => (await frameworkCall(facade, 'agent.inspect', { target: agent.reference })).agent));
 }
 
-/** The upgrade's one notification (ARCHITECTURE-1.4), as the candidate words it in English. */
+/** The upgrade's one notification (WIN-29), as the candidate words it in English. */
 const UPDATED = /^Facade Extension updated\./u;
 
 type Notice = { readonly message: string; readonly buttons: readonly string[] };
@@ -143,7 +143,7 @@ async function notices(window: TestWindow): Promise<Notice[]> {
 	}
 }
 
-/** The cutover journal (ARCHITECTURE-1.4) in the Facade Extension root's extension folder: the legacy runs it stopped and the saved Pins. */
+/** The cutover journal (WIN-25) in the Facade Extension root's extension folder: the legacy runs it stopped and the saved Pins. */
 type Journal = {
 	readonly version: number;
 	readonly runs: readonly {
@@ -163,7 +163,7 @@ function journal(facade: string): Journal | undefined {
 	}
 }
 
-/** Each workspace's legacy Pin import progress (ARCHITECTURE-6.2), by its workspace key. */
+/** Each workspace's legacy Pin import progress (WIN-30), by its workspace key. */
 function legacyPinProgress(facade: string): { [key: string]: unknown } {
 	const workspaces = path.join(facade, 'extension', 'workspaces');
 	return Object.fromEntries((fs.existsSync(workspaces) ? fs.readdirSync(workspaces) : [])
@@ -172,7 +172,7 @@ function legacyPinProgress(facade: string): { [key: string]: unknown } {
 }
 
 /**
- * The recovered Pin as the workspace roster saved it (ARCHITECTURE-6.2): the roster for this owner, holding exactly the original
+ * The recovered Pin as the workspace roster saved it (AGENT-31): the roster for this owner, holding exactly the original
  * Pin, of the legacy session and with the confirmed identity of `agent` on this machine, and its import settled. A released legacy Pin
  * has no machine or agent until its exact native session is resumed on Facade Framework, so a session-only or guessed identity fails here.
  */
@@ -425,7 +425,7 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		const snapshot = journal(facade);
 		assertStoppedRows(workspace, scoped(workspace, snapshot));
 		assertSnapshot(workspace, snapshot);
-		// The agent without a session is stopped and not resumed: the one launch per session above leaves none for it (VERIFICATION-5.2)
+		// The agent without a session is stopped and not resumed: the one launch per session above leaves none for it (WIN-28)
 		await said(shown, workspace.sessionless ? 'Facade Extension updated. 2 agents resumed, 1 failed to resume.' : 'Facade Extension updated. 2 agents resumed.');
 		await verifySettings(win);
 		return recovered;

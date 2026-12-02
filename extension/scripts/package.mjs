@@ -1,4 +1,4 @@
-// Packages the extension as it ships (ARCHITECTURE-4.3): the production build, then a VSIX of the workspace extension in
+// Packages the extension as it ships (DEV-12): the production build, then a VSIX of the workspace extension in
 // build/extension/, with its Facade Framework programs, into build/vsix/. The integration stage is a separate build.
 //
 // It is made for one target, `--target <target>` or this host's - only ever this host's, whose artifacts the build loads and

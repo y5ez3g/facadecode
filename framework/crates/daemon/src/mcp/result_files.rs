@@ -3,7 +3,7 @@
 //!
 //! - `screen-<time>-<process>-<n>.txt`: a screen, deleted after 30 days;
 //! - `messages-m<first>-<time>-<process>-<n>.json`: messages, deleted once its first, oldest
-//!   message is no longer kept (COLLABORATION-4.2);
+//!   message is no longer kept (LIFE-46);
 //! - `agents-<time>-<process>-<n>.json`: a list of agents, never deleted.
 
 use std::path::{Path, PathBuf};

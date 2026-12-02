@@ -1,4 +1,4 @@
-// Optional evidence from the full Linux x64 release-script test step. ARCHITECTURE-4.3.
+// Optional evidence from the full Linux x64 release-script test step. DEV-15.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';

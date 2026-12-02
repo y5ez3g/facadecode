@@ -13,7 +13,7 @@ import { isJsonObject } from '../../base/json';
 import { lineReader } from '../../base/lines';
 import type { OwnerClaim } from '../../base/ownership';
 
-// Observation of the released TypeScript supervisor, and the stop of one workspace's runs there (ARCHITECTURE-1.4).
+// Observation of the released TypeScript supervisor, and the stop of one workspace's runs there (WIN-24).
 export const PTYD_PROTOCOL = 17;
 export const EARLIER_PROTOCOLS = [8, 9, 10, 11, 12, 13, 14, 15, 16] as const;
 const WAIT_MS = 2_000;

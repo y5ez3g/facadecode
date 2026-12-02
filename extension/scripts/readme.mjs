@@ -1,4 +1,4 @@
-/** Preserve the product description while omitting the checkout-only instructions (ARCHITECTURE-4.1). */
+/** Preserve the product description while omitting the checkout-only instructions (DEV-7). */
 export function packageReadme(readme) {
 	const starts = [...readme.matchAll(/<!--\s*repository-only:/g)];
 	if (!starts.length) return readme;

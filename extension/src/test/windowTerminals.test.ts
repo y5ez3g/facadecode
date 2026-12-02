@@ -205,7 +205,7 @@ suite('Window terminal registration: actual objects across workspace host genera
 	});
 
 	test('malformed requests, changed session and equal-generation different tokens cannot mutate registration', () => {
-		// A retire's hidden runs, where it names any, are run IDs alone (ARCHITECTURE-2.2)
+		// A retire's hidden runs, where it names any, are run IDs alone (WIN-34)
 		for (const value of [null, [], {}, { ...owner, kind: 'unknown' }, { ...owner, kind: 'begin', run: '' },
 			{ ...owner, kind: 'retire', runs: ['run-a'], hidden: 'run-a' }, { ...owner, kind: 'retire', runs: ['run-a'], hidden: [3] }, { ...owner, kind: 'retire', runs: ['run-a'], hidden: [''] }]) {
 			assert.strictEqual(isTerminalRegistration(value), false);
@@ -229,7 +229,7 @@ suite('Window terminal registration: actual objects across workspace host genera
 		assert.deepStrictEqual([oldA.disposed, oldB.disposed, terminals.length], [1, 1, 2]);
 	});
 
-	test('a window component that started again while this activation went on is told its claim again, and registers its next terminal (ARCHITECTURE-2.2)', async () => {
+	test('a window component that started again while this activation went on is told its claim again, and registers its next terminal (WIN-35)', async () => {
 		// The local extension host restarted alone: its new registry knows no owner, and this activation did not activate again
 		registry.dispose();
 		const { WindowTerminals: Registry } = load<typeof import('../host/windowTerminals')>(require.resolve('../host/windowTerminals'));
@@ -247,7 +247,7 @@ suite('Window terminal registration: actual objects across workspace host genera
 		assert.strictEqual(terminals.length, 1);
 	});
 
-	test('a native claim survives reloads without registration and is consumed by an exact successor (ARCHITECTURE-2.2)', () => {
+	test('a native claim survives reloads without registration and is consumed by an exact successor (WIN-35)', () => {
 		const { WindowTerminals: Registry } = load<typeof import('../host/windowTerminals')>(require.resolve('../host/windowTerminals'));
 		const claim = owner.claim;
 		const retired = () => JSON.parse(fs.readFileSync(path.join(storage.dir, 'terminals.json'), 'utf8')).retired;
@@ -329,7 +329,7 @@ suite('Window terminal registration: actual objects across workspace host genera
 		});
 	}
 
-	test('ARCHITECTURE-2.2, LIFECYCLE-3.5: after pinned tabs open, retirement includes hidden and confirmed unrecreated runs', async () => {
+	test('WIN-34, TAB-36: after pinned tabs open, retirement includes hidden and confirmed unrecreated runs', async () => {
 		const legacy = '#a3@id:00000000000040008000000000000003';
 		bind('run-a', 'Old'); bind('run-b', 'Old other');
 		bind(legacy, 'Confirmed old v2 tab'); bind('unknown', 'Unconfirmed old tab');
@@ -351,7 +351,7 @@ suite('Window terminal registration: actual objects across workspace host genera
 		assert.strictEqual(current.disposed, 0, 'the registered current tab stays open');
 	});
 
-	test('ARCHITECTURE-2.2: retire waits for a tab still being created, so that its run is named as registered, not as hidden', async () => {
+	test('WIN-34: retire waits for a tab still being created, so that its run is named as registered, not as hidden', async () => {
 		bind('run-a', 'Old');
 		const old = restartLocalHost();
 		const runtime = manager(false);
@@ -366,7 +366,7 @@ suite('Window terminal registration: actual objects across workspace host genera
 		assert.deepStrictEqual([kinds.slice(-3), sent.hidden, old.map(each => each.disposed)], [['begin', 'finish', 'retire'], [], [1]]);
 	});
 
-	test('LIFECYCLE-3.5: where the local registry outlived the extension host, a run brought back with its tab hidden has its old registered terminal disposed of as the pinned sequence ends; one that opened again had it replaced already', async () => {
+	test('TAB-36: where the local registry outlived the extension host, a run brought back with its tab hidden has its old registered terminal disposed of as the pinned sequence ends; one that opened again had it replaced already', async () => {
 		const oldA = bind('run-a', 'Shown'), oldB = bind('run-b', 'Hidden');
 		nextHost(true);
 		const runtime = manager();
@@ -388,7 +388,7 @@ suite('Window terminal registration: actual objects across workspace host genera
 		assert.deepStrictEqual(record.retired.map(each => each.runs.map(run => run.run)), [['run-a']]);
 	});
 
-	test('ARCHITECTURE-2.2: the group retire is once only - a later restoration\'s retire, its run now back, disposes of nothing', async () => {
+	test('WIN-34: the group retire is once only - a later restoration\'s retire, its run now back, disposes of nothing', async () => {
 		bind('run-a', 'A'); bind('run-b', 'B');
 		const old = restartLocalHost();
 		bind('run-a', 'A new');

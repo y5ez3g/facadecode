@@ -14,7 +14,7 @@ import { plainText } from '../presentation';
 import { byMachine, locationItem, nativeLook } from './location';
 import { BACK, Flow, pickLoaded } from './stepping';
 
-/** Where New Agent starts its agent: a location, or a worktree to make from it on `branch` (WORKTREES-5.1). */
+/** Where New Agent starts its agent: a location, or a worktree to make from it on `branch` (PICK-28). */
 export interface LaunchTarget {
 	readonly location: MachineLocation;
 	readonly branch?: string;

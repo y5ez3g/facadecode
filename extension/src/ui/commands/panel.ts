@@ -15,7 +15,7 @@ import { createAgentPickers, createFrameworkPickers, type FrameworkPickerDeps } 
 import { placeTextOf } from '../pickers/location';
 import { targetOf, type FrameworkCardActions } from './agent';
 
-/** Defined by the build: true only in the integration suite's build, whose test commands the shipped one has none of (UX-3.2). */
+/** Defined by the build: true only in the integration suite's build, whose test commands the shipped one has none of (DEV-8). */
 declare const FACADE_TEST_MODE: boolean;
 
 export interface FrameworkUiDeps {
@@ -24,7 +24,7 @@ export interface FrameworkUiDeps {
 	readonly locations: LocationCatalog;
 	readonly workspaceState: ConstructorParameters<typeof PanelPrefs>[0];
 	readonly onDidActivate: Event<RunId | undefined>;
-	/** facade.json was saved, created or removed: the cards' icons and New Agent's kept CLI lists may have changed (CONFIGURATION-2.4, PICK-18). */
+	/** facade.json was saved, created or removed: the cards' icons and New Agent's kept CLI lists may have changed (VIEW-16, PICK-18). */
 	readonly onDidChangeSettings: Event<void>;
 	readonly openSettings: () => Promise<void>;
 	readonly extensionUri: vscode.Uri;
@@ -36,13 +36,13 @@ export interface FrameworkUiDeps {
 
 export interface PanelUi {
 	readonly disposables: vscode.Disposable[];
-	/** PANEL-2.3's Auto for any running agent's facts. */
+	/** PICK-11's Auto for any running agent's facts. */
 	readonly shownInThisWorkspace: (facts: RunFacts) => boolean;
 }
 
 /**
- * The panel and its commands (PANEL, UX-3.1): the model, the view and the agent pickers, the island's commands, and what the page's
- * actions do - each on its card's own run, revalidated (PANEL-3.1).
+ * The panel and its commands (PANEL, CMD-1): the model, the view and the agent pickers, the island's commands, and what the page's
+ * actions do - each on its card's own run, revalidated (VIEW-60).
  */
 export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 	const { agents, locations } = deps;
@@ -59,7 +59,7 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 		icons: () => deps.pickers.icons
 	});
 	const media = vscode.Uri.joinPath(deps.extensionUri, 'media');
-	// New Agent stays Launch's flow; the agent pickers and the commands on one agent are createAgentPickers' (PANEL-4.2)
+	// New Agent stays Launch's flow; the agent pickers and the commands on one agent are createAgentPickers' (VIEW-44)
 	const launch = createFrameworkPickers({ ...deps.pickers, locations, media, select: run => model.select(run) });
 	// PICK-18: once the workspace is loaded, keep the CLI list the first New Agent opens with.
 	void deps.ready.then(() => launch.prefetch(), () => undefined);
@@ -80,7 +80,7 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 		media,
 		notifyError: deps.notifyError
 	});
-	/** A palette command on one agent: the run its card's menu names, else the selected card's; never another (UX-3.1). */
+	/** A palette command on one agent: the run its card's menu names, else the selected card's; never another (CMD-7). */
 	const onAgent = (id: string, does: (run: RunId) => unknown) => vscode.commands.registerCommand(id, (arg?: unknown) => {
 		const run = targetOf(arg, model, agents, true);
 		return run === undefined ? undefined : does(run);
@@ -146,8 +146,8 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 }
 
 /**
- * Where a card's agent works, as its details say it (PANEL-1.5): its folder's location as `location.list` reported it on its machine,
- * from memory, named as WORKTREES-1.2 names a location for the details - ` · {machine}` after the context for an agent on another
+ * Where a card's agent works, as its details say it (VIEW-33): its folder's location as `location.list` reported it on its machine,
+ * from memory, named as VIEW-33 names a location for the details - ` · {machine}` after the context for an agent on another
  * machine. None where memory has no report for the folder, unless `orFolder`: then the folder itself.
  */
 function placeOfRun(deps: FrameworkUiDeps, run: RunId, orFolder: boolean): DetailPlace | undefined {
@@ -163,7 +163,7 @@ function placeOfRun(deps: FrameworkUiDeps, run: RunId, orFolder: boolean): Detai
 }
 
 /**
- * Where a card's agent works, for details that wait for it (PANEL-1.5): memory had no report for its folder, so it is read on its
+ * Where a card's agent works, for details that wait for it (VIEW-33): memory had no report for its folder, so it is read on its
  * machine first; where that read fails, the details name the folder itself, so that they still show.
  */
 async function detailsOf(deps: FrameworkUiDeps, run: RunId): Promise<DetailFacts | undefined> {

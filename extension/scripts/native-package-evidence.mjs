@@ -134,7 +134,7 @@ export function captureNativePackage(directory, target, version, source, {
 	assert.ok(parsed.time, label + ' has no dated BUILD');
 	if (!editor || frameworkVersion !== undefined) assert.ok(parsed.framework, label + ' BUILD has no Framework release marker');
 	// An Extension that declares its Framework may carry that Framework's release, of another commit: its exact build is checked
-	// by whoever records or releases it (ARCHITECTURE-4.3)
+	// by whoever records or releases it (DEV-15)
 	if (!editor || frameworkVersion === undefined) {
 		assert.equal(parsed?.revision, source.revision, label + ' BUILD differs from the source revision');
 	}
@@ -223,7 +223,7 @@ async function main(args) {
 		const record = captureNativePackage(directory, values.target, version, source, {
 			product, frameworkVersion, verifySignatures: values.sign, macSigning, verifyMacSignatures: macReceipt !== undefined,
 		});
-		// The programs packaging took (ARCHITECTURE-4.3): an Extension's declared Framework release unless CI built framework/
+		// The programs packaging took (DEV-14): an Extension's declared Framework release unless CI built framework/
 		const released = frameworkVersion !== undefined && process.env.FACADE_FRAMEWORK_PROGRAMS !== 'source';
 		assert.equal(record.build, released ? await releasedFrameworkBuild(frameworkVersion) : sourceBuild(frameworkVersion ?? version),
 			released ? `Native package BUILD differs from the release framework/${frameworkVersion}` : 'Native package BUILD differs from its source commit');

@@ -11,7 +11,7 @@ import { TestEmitter, withModules } from './withModules';
 const SHOP: WorkspaceFolderInfo = { index: 0, name: 'shop', uri: 'file:///shop', path: '/shop' };
 const HOST = 'local-id';
 
-suite('Workspace locations (WORKTREES-1.3)', () => {
+suite('Workspace locations (PICK-55)', () => {
 	const vscode = {
 		EventEmitter: TestEmitter,
 		Uri: {
@@ -21,7 +21,7 @@ suite('Workspace locations (WORKTREES-1.3)', () => {
 	};
 	const { FrameworkLocations } = withModules({ vscode })<typeof import('../host/framework/catalog')>(require.resolve('../host/framework/catalog'));
 
-	test('PICK-13, WORKTREES-1.3: the watch learns new folders and refreshes the workspace for local arrivals outside it', async () => {
+	test('PICK-13, PICK-54, PICK-55: the watch learns new folders and refreshes the workspace for local arrivals outside it', async () => {
 		const worktree = '/shop.worktrees/handoff';
 		const main: LocationListResult['locations'][number] = { location_id: 'loc-main', path: SHOP.path, label: 'shop', kind: 'main', source_folder: SHOP.path };
 		let rows = [main];
@@ -56,7 +56,7 @@ suite('Workspace locations (WORKTREES-1.3)', () => {
 		}
 	});
 
-	test('PANEL-2.3: a worktree\'s location names its repository\'s main folder, which leads it in the pickers - from the workspace\'s read and from a folder read on another machine', async () => {
+	test('PICK-54: a worktree\'s location names its repository\'s main folder, which leads it in the pickers - from the workspace\'s read and from a folder read on another machine', async () => {
 		const main: LocationListResult['locations'][number] = { location_id: 'loc-main', path: SHOP.path, label: 'shop', kind: 'main', source_folder: SHOP.path };
 		const worktree: LocationListResult['locations'][number] = { location_id: 'loc-fix', path: '/shop.worktrees/fix', label: 'fix', kind: 'worktree', source_folder: SHOP.path };
 		const locations = new FrameworkLocations({
@@ -83,7 +83,7 @@ suite('Workspace locations (WORKTREES-1.3)', () => {
 		}
 	});
 
-	test('WORKTREES-1.3: agents arriving while a read runs, as a window\'s first agents do during its first read, make one more read for all of them', async () => {
+	test('PICK-55: agents arriving while a read runs, as a window\'s first agents do during its first read, make one more read for all of them', async () => {
 		const main: LocationListResult['locations'][number] = { location_id: 'loc-main', path: SHOP.path, label: 'shop', kind: 'main', source_folder: SHOP.path };
 		let answerFirst = () => { };
 		const first = new Promise<void>(resolve => { answerFirst = resolve; });

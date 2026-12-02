@@ -2,14 +2,14 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The focus probe's driver (FACADE_IT_ONLY=probe; LIFECYCLE-2.2, 3.4, 3.5): measured facts about the two residuals of Facade Extension's marks -
+// The focus probe's driver (FACADE_IT_ONLY=probe; TAB-16, TAB-31, TAB-36): measured facts about the two residuals of Facade Extension's marks -
 // keys typed while a mark has borrowed the focus, and covered fronts that cannot be brought back. It runs in an isolated editor that
 // runs no tests: alone for the editor's native behaviour (phase `native`), beside Facade Extension for its marks (`facade`, and `reload`,
 // whose window reloads). Its input is CDP-injected keyboard events (cdpInput.ts) into its own workbench page, which go wherever that
 // page's DOM focus is - not OS-level keyboard or IME input, which this does not cover. Each case is a line of FACADE_IT_PROBE for the
 // runner (focusProbe.ts): what was done, when each key was injected relative to the steps, what received it - a terminal's CLI by
 // the input it logs, a text document by its changes, or nothing - and a verdict. A native case's is its method's: a lost or
-// misdirected key, or a front not brought back, is a FAILURE. Facade Extension's are judged by the rules as they stand (LIFECYCLE-3.4, 3.5): the
+// misdirected key, or a front not brought back, is a FAILURE. Facade Extension's are judged by the rules as they stand (TAB-31, TAB-36): the
 // person's own Pin or Unpin shows its agent's tab with the focus, as a click on its card does, the keys after it that agent's CLI's; a
 // reload brings back the pinned agents' tabs alone, one at a time in the Pins' order, each marked before the next opens, nothing given
 // back, the last in front of the active group with the panel's selection on it; a key reaching anything the person did not type into,
@@ -1122,7 +1122,7 @@ const atPanel = (key: Placed) => key.to === `webview:${PANEL}` || key.to.startsW
 const isAgentLabel = (label: string | undefined, agent: Card) => !!label && (label === agent.name || label.startsWith(`${agent.name} `));
 
 /**
- * A reload's turns as `host`'s tab events told them (LIFECYCLE-3.5): the agent tabs that opened, by alias, in turn, each once, and
+ * A reload's turns as `host`'s tab events told them (TAB-36): the agent tabs that opened, by alias, in turn, each once, and
  * those that opened before every agent tab that opened before them showed its mark.
  */
 function turnsOf(host: readonly HostEvent[], agents: readonly Card[]): { readonly order: string[]; readonly unmarkedBefore: string[] } {
@@ -1171,7 +1171,7 @@ function misdirected(key: Placed, agents: readonly Card[]): boolean {
 	return !!doc && (!focus.startsWith('editor ') || !focus.endsWith(doc[1]));
 }
 
-/** Whether the panel's selection is on `card` (PANEL-2.1). */
+/** Whether the panel's selection is on `card` (VIEW-43). */
 async function selectedIs(card: Card | undefined): Promise<boolean> {
 	return !!card && (await state().catch(() => undefined))?.cards.find(each => each.selected)?.runId === card.runId;
 }
@@ -1180,7 +1180,7 @@ async function selectedIs(card: Card | undefined): Promise<boolean> {
 const inAgent = (at: { readonly d?: Where }, agent: Card) => at.d?.where === 'terminal' && whereName(at.d).includes(`"${agent.name}`);
 
 /**
- * Keys typed across the person's own Pin or Unpin, which shows its agent's tab with the focus as a click on its card does (LIFECYCLE-3.4):
+ * Keys typed across the person's own Pin or Unpin, which shows its agent's tab with the focus as a click on its card does (TAB-29):
  * each reaching where the person was or that agent's CLI, and none where the person was again once one has reached that CLI - the focus
  * never given back over the person's showing. One typed as the focus moves can reach nothing, as with a click on a card: told apart.
  */
@@ -1361,7 +1361,7 @@ async function f4(variant: 'cmd1' | 'cmd3' | 'ctrltab', via: Via): Promise<CaseR
 	// was in front of it
 	const shownStays = variant === 'ctrltab' || isAgentLabel(frontsSettled.g2, agent);
 	// The person's shortcut came before the mark could go on where the Pin showed its tab: it waits for that tab's next showing
-	// (LIFECYCLE-3.4), and goes on as the person brings it to the front again
+	// (TAB-33), and goes on as the person brings it to the front again
 	let markedLater: number | undefined;
 	if (pinned === undefined) {
 		const asked = Date.now();
@@ -1421,7 +1421,7 @@ async function f3Setup(variant: 'quick' | 'settled'): Promise<void> {
  * F3 after its reload: keys typed all through the restoration of the six pinned agents, which open one at a time in the Pins' order -
  * the order they were pinned in - each marked before the next opens, nothing given back: each group's front is its last pinned agent
  * opened, the last of all in front of the active group with the panel's selection on it, and no key reaches what it was not typed into
- * (LIFECYCLE-3.5, PANEL-2.1).
+ * (TAB-36, VIEW-43).
  */
 async function f3After(activatedAt: number): Promise<CaseResult> {
 	const lines = said();
@@ -1467,7 +1467,7 @@ async function f3After(activatedAt: number): Promise<CaseResult> {
 		id: setup.variant === 'settled' ? 'F3-settled' : 'F3',
 		title: `type during a reload that restores 6 pinned agents across 3 groups${setup.variant === 'settled' ? ', the fronts arranged more than 4 s after Facade Extension\'s last action' : ''}`,
 		done: `before the reload: ${JSON.stringify(setup.fronts)}, focus ${setup.person}, arranged ${setup.pauseMs ? `${setup.pauseMs} ms apart, past Facade Extension's 3 s` : 'at once after the marks'}; marks ${JSON.stringify(setup.marks)}; after it the driver typed a key every 100 ms from ${since - reloadedAt} ms after the reload request until 5 s after every mark was back`,
-		measured: `driver up ${activatedAt - reloadedAt} ms, typing from ${since - reloadedAt} ms (focus then ${whereName(person.d)}), Facade Extension active ${activeAt === undefined ? 'never' : `${activeAt - reloadedAt} ms`}, all marks back ${back === undefined ? 'never' : `${back - reloadedAt} ms`} after the reload request; tabs opened ${turns.order.join(' → ') || 'none'} (${inOrder ? 'in' : 'not in'} the Pins' order${turns.unmarkedBefore.length ? `; ${turns.unmarkedBefore.join(', ')} before the one before was marked` : ''}); keys: ${tally(got.placed)} - lost ${lost.length} (accepted), misdirected ${bad.length}; each group's fronts in turn: ${Object.entries(sequence).map(([group, fronts]) => `${group} ${fronts.join(' → ')}`).join('; ') || 'none seen'}; fronts after: ${JSON.stringify(frontsAfter)}${frontsWrong.length ? ` (not as LIFECYCLE-3.5 leaves them: ${frontsWrong.join('; ')})` : ''}; active group ${activeGroup}; the selection ${selected ? 'on' : 'not on'} ${last.alias}; focus at the end ${whereName(end.d)}`,
+		measured: `driver up ${activatedAt - reloadedAt} ms, typing from ${since - reloadedAt} ms (focus then ${whereName(person.d)}), Facade Extension active ${activeAt === undefined ? 'never' : `${activeAt - reloadedAt} ms`}, all marks back ${back === undefined ? 'never' : `${back - reloadedAt} ms`} after the reload request; tabs opened ${turns.order.join(' → ') || 'none'} (${inOrder ? 'in' : 'not in'} the Pins' order${turns.unmarkedBefore.length ? `; ${turns.unmarkedBefore.join(', ')} before the one before was marked` : ''}); keys: ${tally(got.placed)} - lost ${lost.length} (accepted), misdirected ${bad.length}; each group's fronts in turn: ${Object.entries(sequence).map(([group, fronts]) => `${group} ${fronts.join(' → ')}`).join('; ') || 'none seen'}; fronts after: ${JSON.stringify(frontsAfter)}${frontsWrong.length ? ` (not as TAB-36 leaves them: ${frontsWrong.join('; ')})` : ''}; active group ${activeGroup}; the selection ${selected ? 'on' : 'not on'} ${last.alias}; focus at the end ${whereName(end.d)}`,
 		verdict: bad.length || frontsWrong.length || back === undefined || !inOrder || turns.unmarkedBefore.length || activeGroup !== last.group || !selected ? 'FAILURE' : 'PASS',
 		agents: setup.agents, intent, frontsBefore: setup.fronts, frontsAfter, frontsWrong, marks, order: turns.order, unmarkedBefore: turns.unmarkedBefore, activeGroup, selected,
 		lost: lost.length, misdirected: bad.length, sequence, focusEnd: whereName(end.d), readyMs: ready - reloadedAt, borrow, texts: got.texts,
@@ -1514,7 +1514,7 @@ async function f7Setup(variant: 'front' | 'pinned-front'): Promise<void> {
 /**
  * F7 after its reload: of the six agents, the pinned ones' tabs alone come back - one at a time in the Pins' order, the order they were
  * pinned in, each once and marked before the next opens - the others' staying hidden though each was open, the group's front among
- * them; the last pinned in front of the group, the active one, nothing given back, the panel's selection on it (LIFECYCLE-3.5, PANEL-2.1).
+ * them; the last pinned in front of the group, the active one, nothing given back, the panel's selection on it (TAB-37, VIEW-43).
  */
 async function f7After(activatedAt: number): Promise<CaseResult> {
 	const lines = said();
@@ -1546,7 +1546,7 @@ async function f7After(activatedAt: number): Promise<CaseResult> {
 		id: setup.variant === 'pinned-front' ? 'F7-pinned-front' : 'F7',
 		title: `a reload of six agents in one group, two of them pinned${setup.variant === 'pinned-front' ? ' and the group\'s front pinned too' : ''}: the pinned ones' tabs alone, the order they come to the front in`,
 		done: `before the reload: fronts ${JSON.stringify(setup.fronts)}, last active in the order ${setup.lastActive.join(', ')}, pinned ${setup.pinned.join(', ')}; marks ${JSON.stringify(setup.marks)}; no file of the person's`,
-		measured: `driver up ${activatedAt - reloadedAt} ms, Facade Extension active ${activeAt === undefined ? 'never' : `${activeAt - reloadedAt} ms`}, the pinned tabs back and marked ${back === undefined ? 'never' : `${back - reloadedAt} ms`} after the reload request; tabs opened ${turns.order.join(' → ') || 'none'} (${inOrder ? 'as' : 'not as'} LIFECYCLE-3.5's ${expected.join(' → ')}${once ? '' : '; one more than once'}${turns.unmarkedBefore.length ? `; ${turns.unmarkedBefore.join(', ')} before the one before was marked` : ''}); group 1's fronts in turn: ${sequence.join(' → ') || 'none seen'}; front after ${frontsAfter.g1}; marks ${JSON.stringify(marks)}; the selection ${selected ? 'on' : 'not on'} ${last.alias}; focus at the end ${whereName(end.d)}`,
+		measured: `driver up ${activatedAt - reloadedAt} ms, Facade Extension active ${activeAt === undefined ? 'never' : `${activeAt - reloadedAt} ms`}, the pinned tabs back and marked ${back === undefined ? 'never' : `${back - reloadedAt} ms`} after the reload request; tabs opened ${turns.order.join(' → ') || 'none'} (${inOrder ? 'as' : 'not as'} TAB-36's ${expected.join(' → ')}${once ? '' : '; one more than once'}${turns.unmarkedBefore.length ? `; ${turns.unmarkedBefore.join(', ')} before the one before was marked` : ''}); group 1's fronts in turn: ${sequence.join(' → ') || 'none seen'}; front after ${frontsAfter.g1}; marks ${JSON.stringify(marks)}; the selection ${selected ? 'on' : 'not on'} ${last.alias}; focus at the end ${whereName(end.d)}`,
 		verdict: inOrder && once && !turns.unmarkedBefore.length && lastFront && marksRight && selected ? 'PASS' : 'FAILURE',
 		agents: setup.agents, pinned: setup.pinned, lastActive: setup.lastActive, expected, order: turns.order, unmarkedBefore: turns.unmarkedBefore, sequence, once, inOrder,
 		frontsBefore: setup.fronts, frontsAfter, marks, marksRight, lastFront, selected, focusEnd: whereName(end.d), host: hostRows(host, reloadedAt), log: facadeLog(reloadedAt)
@@ -1601,7 +1601,7 @@ async function f8Setup(variant: 'file' | 'agent'): Promise<void> {
  * group 1's later pinned tabs opening after it in turn. Nothing is given back, to the person or over them: each later tab's group is made
  * the active one for its mark, and at the end group 1 is the active one with its last pinned agent in front, the panel's selection on
  * it; groups 2 and 3 show what was left there - the person's files, or for `agent` group 2's pinned agent, which opened over its file
- * - and the next keys typed reach that last agent's CLI or nothing (LIFECYCLE-3.5, PANEL-2.1).
+ * - and the next keys typed reach that last agent's CLI or nothing (TAB-37, VIEW-43).
  */
 async function f8After(activatedAt: number): Promise<CaseResult> {
 	const lines = said();
@@ -1702,7 +1702,7 @@ async function f9Setup(): Promise<void> {
  * F9 after its reload: as group 1's pinned agent's tab opens, the person opens a file of theirs in group 2, with the focus; group 2's
  * pinned agent's tab then opens over it in its turn, and nothing is given back: at the end it is in front of group 2, the active group,
  * the panel's selection on it, their file behind it, and the next keys typed reach that agent's CLI or nothing - never the file they
- * can no longer see, or another CLI (LIFECYCLE-3.5, PANEL-2.1).
+ * can no longer see, or another CLI (TAB-37, VIEW-43).
  */
 async function f9After(activatedAt: number): Promise<CaseResult> {
 	const lines = said();
@@ -1756,7 +1756,7 @@ async function f9After(activatedAt: number): Promise<CaseResult> {
 /**
  * F6: a palette Pin of an agent whose tab is behind a front no resource reopens - a markdown preview (webview) or the Settings UI - in
  * group 2, the person in their file in group 1: the Pin shows the agent's tab in front of it with the focus, as a click on its card
- * does, and marks it there, that front staying behind (LIFECYCLE-3.4).
+ * does, and marks it there, that front staying behind (TAB-29).
  */
 async function f6(kind: 'webview' | 'settings'): Promise<CaseResult> {
 	await resetFacade();
@@ -1829,7 +1829,7 @@ async function floatingGroup(agent: Card, name: string): Promise<vscode.TabGroup
 	await cmd('workbench.action.moveEditorToNewWindow');
 	const group = await until(`${agent.alias}'s tab in a floating window`, () => { const tab = agentTab(agent); return tab && tab.group.viewColumn !== 1 ? tab.group : undefined; }, 8_000);
 	await sleep(800);
-	// Active there with its terminal once: Facade Extension knows a moved tab again so (LIFECYCLE-2.2)
+	// Active there with its terminal once: Facade Extension knows a moved tab again so (TAB-8)
 	await cmd('facade.openAgent', { run_id: agent.runId });
 	await sleep(1_000);
 	revealedIn = { activeTabGroup: vscode.window.tabGroups.activeTabGroup.viewColumn, activeTab: brief(vscode.window.tabGroups.activeTabGroup.activeTab), activeTerminal: vscode.window.activeTerminal ? unspun(vscode.window.activeTerminal.name) : null, agentTabActive: !!agentTab(agent)?.isActive };
@@ -1950,7 +1950,7 @@ async function f5ReloadSetup(): Promise<void> {
  * F5-reload after it, keys typed throughout: the two pinned agents' tabs back in turn in the Pins' order - the floating window's, pinned
  * first, in the main window's last group, its own gone as the reload's tabs open - each marked before the next opens; nothing given
  * back, group 1's agent in front of it, the active group, the panel's selection on it; the floating window's file in front there as
- * the editor brings that window back; no key reaching what it was not typed into (LIFECYCLE-3.5, PANEL-2.1).
+ * the editor brings that window back; no key reaching what it was not typed into (TAB-37, VIEW-43).
  */
 async function f5ReloadAfter(activatedAt: number): Promise<CaseResult> {
 	const lines = said();
@@ -1986,7 +1986,7 @@ async function f5ReloadAfter(activatedAt: number): Promise<CaseResult> {
 	const floatGroup = groupOf('f5r-float.txt');
 	const floatFront = floatGroup?.activeTab ? unspun(floatGroup.activeTab.label) : undefined;
 	const borrow = borrowOf(got.focus, since, whereName(person.d), reloadedAt);
-	// Each back where LIFECYCLE-3.5 puts it: group 1's in group 1; the floating window's in the main window's last group, its own gone as
+	// Each back where TAB-36 puts it: group 1's in group 1; the floating window's in the main window's last group, its own gone as
 	// the reload's tabs open - the editor opens that window again after them - which is group 1 here
 	const moved = setup.agents.map((agent, index) => ({ agent, want: index === 0 ? agent.group : 1 })).filter(each => agentTab(each.agent)?.group.viewColumn !== each.want)
 		.map(each => `${each.agent.alias}: group ${each.agent.group} → ${agentTab(each.agent)?.group.viewColumn ?? 'hidden'}, not ${each.want}`);
@@ -1995,7 +1995,7 @@ async function f5ReloadAfter(activatedAt: number): Promise<CaseResult> {
 	return {
 		id: 'F5-reload', title: 'a reload with a floating editor window: a pinned agent behind its file there, another behind the person\'s file in group 1',
 		done: `before the reload: fronts ${JSON.stringify(setup.fronts)}, marks ${JSON.stringify(setup.marks)}, pages ${JSON.stringify(setup.pages)}, focus ${setup.person}; after it a key every 100 ms from ${since - reloadedAt} ms`,
-		measured: `driver up ${activatedAt - reloadedAt} ms, typing from ${since - reloadedAt} ms after the reload request; pages after ${JSON.stringify(pages)}; floating window's file ${floatGroup ? `in group ${floatGroup.viewColumn}, its front ${floatFront}` : 'not open'}; tabs back ${back === undefined ? 'not all' : `${back - reloadedAt} ms`} after the reload request, opened ${turns.order.join(' → ') || 'none'} (${inOrder ? 'in' : 'not in'} the Pins' order${turns.unmarkedBefore.length ? `; ${turns.unmarkedBefore.join(', ')} before the one before was marked` : ''}), marks ${JSON.stringify(marks)}${moved.length ? ` (not where LIFECYCLE-3.5 puts them: ${moved.join('; ')})` : ' (the floating window\'s back in the main window, as LIFECYCLE-3.5 puts it)'}; fronts ${JSON.stringify(setup.fronts)} → ${JSON.stringify(frontsAfter)}; active group ${activeGroup}; the selection ${selected ? 'on' : 'not on'} ${main.alias}; Facade Extension active ${activeAt === undefined ? 'never' : `${activeAt - reloadedAt} ms`}; focus away from the person ${borrow.ms === undefined ? (borrow.leftMs === undefined ? 'never' : `from ${borrow.leftMs} ms, not back`) : `${borrow.ms} ms (${borrow.leftMs} → ${borrow.backMs} ms)`}; keys: ${tally(got.placed)} - lost ${lost.length} (accepted), misdirected ${bad.length}; focus at the end ${whereName(end.d)}`,
+		measured: `driver up ${activatedAt - reloadedAt} ms, typing from ${since - reloadedAt} ms after the reload request; pages after ${JSON.stringify(pages)}; floating window's file ${floatGroup ? `in group ${floatGroup.viewColumn}, its front ${floatFront}` : 'not open'}; tabs back ${back === undefined ? 'not all' : `${back - reloadedAt} ms`} after the reload request, opened ${turns.order.join(' → ') || 'none'} (${inOrder ? 'in' : 'not in'} the Pins' order${turns.unmarkedBefore.length ? `; ${turns.unmarkedBefore.join(', ')} before the one before was marked` : ''}), marks ${JSON.stringify(marks)}${moved.length ? ` (not where TAB-36 puts them: ${moved.join('; ')})` : ' (the floating window\'s back in the main window, as TAB-36 puts it)'}; fronts ${JSON.stringify(setup.fronts)} → ${JSON.stringify(frontsAfter)}; active group ${activeGroup}; the selection ${selected ? 'on' : 'not on'} ${main.alias}; Facade Extension active ${activeAt === undefined ? 'never' : `${activeAt - reloadedAt} ms`}; focus away from the person ${borrow.ms === undefined ? (borrow.leftMs === undefined ? 'never' : `from ${borrow.leftMs} ms, not back`) : `${borrow.ms} ms (${borrow.leftMs} → ${borrow.backMs} ms)`}; keys: ${tally(got.placed)} - lost ${lost.length} (accepted), misdirected ${bad.length}; focus at the end ${whereName(end.d)}`,
 		verdict: ok ? 'PASS' : 'FAILURE',
 		agents: setup.agents, intent, order: turns.order, unmarkedBefore: turns.unmarkedBefore, activeGroup, selected, frontsBefore: setup.fronts, frontsAfter, marks, moved, lost: lost.length, misdirected: bad.length, pagesBefore: setup.pages, pagesAfter: pages, readyMs: ready - reloadedAt, borrow, texts: got.texts, focusEnd: whereName(end.d),
 		keys: keyRows(got.placed, reloadedAt, key => !misdirected(key, setup.agents)), focus: focusRows(got.focus, reloadedAt), host: hostRows(got.host, reloadedAt), foreign: got.foreign, log: facadeLog(reloadedAt)

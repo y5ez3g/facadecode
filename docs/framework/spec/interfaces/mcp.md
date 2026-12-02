@@ -210,10 +210,6 @@ ignore case.
 
 ### Inconsistencies and open questions
 
-- Framework code cites the Extension document's section numbers as `MCP-1.1`, `MCP-1.2` and `MCP-1.3`
-  (`framework/crates/daemon/src/mcp/lines.rs` `list_tools`, the header of `framework/tests/tests/reliability.rs`),
-  which read like this file's IDs. Effect: a rule check would match the wrong rule. Options: cite MCP-6 and MCP-7
-  there, or keep the Extension's numbers with an `extension/` prefix.
 - `framework/crates/daemon/src/mcp/result_files.rs` still cleans `framework/results/`, which current tools no longer
   write because results are inline. Options: keep the cleanup for files left by older builds, or remove it with a
   storage note.

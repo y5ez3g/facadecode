@@ -9,7 +9,7 @@
 //! and the catalog names the failure as a problem, because a failed read is no proof that a place
 //! is gone.
 //!
-//! Git is started as WORKTREES-4.2 asks: straight from its arguments with no shell, with the
+//! Git is started as LIFE-34 asks: straight from its arguments with no shell, with the
 //! variables that would send it to another repository or to a prompt program removed, without
 //! optional locks, in English, and for at most 10 seconds a read. Worktrees made into the same
 //! `.worktrees` folder are made one after another; a single daemon serves every window of an
@@ -684,7 +684,7 @@ fn partial_failure(destination: &str, error: &GitError, kept: Kept) -> ErrorBody
     failure
 }
 
-/// The folder a worktree of `branch` gets (WORKTREES-2.2): the branch without a leading `prefix`,
+/// The folder a worktree of `branch` gets (LIFE-34): the branch without a leading `prefix`,
 /// with `-` for every control character and every character in [`NOT_IN_FOLDER_NAMES`], the same on
 /// every system. None for a name some system cannot hold.
 #[cfg(test)]

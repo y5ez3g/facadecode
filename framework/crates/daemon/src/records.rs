@@ -1,5 +1,5 @@
 //! Agent records: the #aN numbers, default names, and what a reference names
-//! within a client's reach (RULES-2.3, RULES-4.3).
+//! within a client's reach (LIFE-3 to LIFE-8, DAPI-10, DAPI-11, SEC-1, SEC-8, MCP-16).
 //!
 //! Reach decides which agents a client can find, list, read, type into, stop and send to. The
 //! person, through an editor window or a `facade` command acting for no agent, reaches every agent,

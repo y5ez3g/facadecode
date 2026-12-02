@@ -10,7 +10,7 @@ import { editSettingsFileLabel } from '../ui/presentation';
 import { showNotification } from './notify';
 
 /**
- * The person in this window (RULES-1.8, UX-1.2): one error notification for a human operation's error, offering only Edit in
+ * The person in this window (WIN-19, EXT-11): one error notification for a human operation's error, offering only Edit in
  * facade.json where the settings file caused it - the file opened as the link of that name on Facade Extension's Settings
  * section opens it. Dismissal changes nothing.
  */

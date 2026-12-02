@@ -11,7 +11,7 @@ import { agentCountText, plainText } from '../presentation';
 
 type Placed = MachineLocation;
 
-/** Names a location using its own machine's path conventions (WORKTREES-1.2). */
+/** Names a location using its own machine's path conventions (PICK-5). */
 export function placeTextOf(location: Placed, hostMachineId: string): PlaceText {
 	if (location.machine === hostMachineId) {
 		return placeText(location, os.homedir(), process.platform === 'win32');
@@ -20,7 +20,7 @@ export function placeTextOf(location: Placed, hostMachineId: string): PlaceText 
 }
 
 /**
- * A location's icon, name, context, and where agents work in it, their number (PANEL-2.3, LIFECYCLE-1.3) - a repository's of its main
+ * A location's icon, name, context, and where agents work in it, their number (PICK-5, PICK-24) - a repository's of its main
  * folder alone, as its row stands for that folder. The number is a badge at the row's end where the picker has `nativeLook`, else
  * ` · {0} agents` after the context.
  */
@@ -50,7 +50,7 @@ function badgeImage(count: number, dark: boolean): vscode.Uri {
 	return vscode.Uri.parse(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`);
 }
 
-/** A row's agent count as a badge button at its right end, its tooltip the count in words (PANEL-2.3, LIFECYCLE-1.3). */
+/** A row's agent count as a badge button at its right end, its tooltip the count in words (PICK-8). */
 export function badgeButton(count: number): vscode.QuickInputButton {
 	return { iconPath: { light: badgeImage(count, false), dark: badgeImage(count, true) }, tooltip: agentCountText(count) };
 }
@@ -70,9 +70,9 @@ function withVisibleButtons(properties: unknown): unknown {
 }
 
 /**
- * Asks the workbench for the look of Source Control Graph's reference picker (PANEL-2.3, LIFECYCLE-1.3): no select-all box beside the
+ * Asks the workbench for the look of Source Control Graph's reference picker (PICK-8): no select-all box beside the
  * search, and every row button shown without a hover, so that a row's count can be its badge. The extension API has neither option.
- * This is the extension's one use of VS Code internals (ARCHITECTURE-1.2): the extension host sends the workbench what its Quick Pick's
+ * This is the extension's one use of VS Code internals (PICK-8): the extension host sends the workbench what its Quick Pick's
  * internal `update` is given, and the workbench sets each property as it is. Call it before the picker's items are set. Answers whether
  * it could ask; where it could not, the counts stay in the rows' descriptions.
  */
@@ -97,7 +97,7 @@ function samePlace(machine: string, a: string, b: string, hostMachineId: string)
 }
 
 /**
- * One machine's locations in the pickers' order (PANEL-2.3, LIFECYCLE-1.3): the repositories by name, each followed at once by its own
+ * One machine's locations in the pickers' order (PICK-4): the repositories by name, each followed at once by its own
  * worktrees by name; then the plain folders by name; the home folder last. A worktree whose repository is not listed goes by its
  * repository's name among the repositories.
  */

@@ -18,10 +18,10 @@ import { showNotification } from './notify';
 
 export { ActivationError };
 
-/** The page Windows Security's Learn More opens (ARCHITECTURE-6.5); a placeholder until it exists. */
+/** The page Windows Security's Learn More opens (WIN-17); a placeholder until it exists. */
 export const WINDOWS_SECURITY_PAGE = 'https://facadecode.com/windows-security';
 
-/** The `Facade Extension` log: the whole chain of a failed start goes there, and Show Log opens it (ARCHITECTURE-3.3, 6.5). */
+/** The `Facade Extension` log: the whole chain of a failed start goes there, and Show Log opens it (WIN-36). */
 export interface StartupLog {
 	error(line: string): void;
 	show(): void;
@@ -29,7 +29,7 @@ export interface StartupLog {
 
 type StartupAction = 'reload' | 'showLog' | 'learnMore' | 'openSetting';
 
-/** What a failed start says, in the panel and its notification, and the only actions that can resolve it (ARCHITECTURE-6.5). */
+/** What a failed start says, in the panel and its notification, and the only actions that can resolve it (WIN-15). */
 interface StartupWords {
 	readonly text: string;
 	readonly actions: readonly StartupAction[];
@@ -63,7 +63,7 @@ function wordsOf(err: unknown): StartupWords {
 	}
 }
 
-/** Each error of the chain in English, outermost first, for the log (UX-2.4). */
+/** Each error of the chain in English, outermost first, for the log (WIN-36). */
 function chainOf(err: unknown): string {
 	const lines: string[] = [];
 	for (let error: unknown = err; error !== undefined; error = error instanceof Error ? error.cause : undefined) {
@@ -77,7 +77,7 @@ function escaped(text: string): string {
 	return text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
 }
 
-/** The panel in place of its progress and cards: the words, and Learn More where Windows Security blocked the program (PANEL-1.2). */
+/** The panel in place of its progress and cards: the words, and Learn More where Windows Security blocked the program (VIEW-8). */
 function failurePage(words: StartupWords): string {
 	const learnMore = words.actions.includes('learnMore')
 		? `<p><a class="button" href="${WINDOWS_SECURITY_PAGE}">${escaped(vscode.l10n.t("Learn More"))}</a></p>` : '';
@@ -93,8 +93,8 @@ function failurePage(words: StartupWords): string {
 
 /**
  * A window whose Facade Framework could not start says why in one line, in the panel and a notification, with only the actions that can
- * resolve it; the whole chain goes to the log (ARCHITECTURE-6.5). Each of Facade Extension's commands shows the notification again,
- * rather than that the editor has no such command (ARCHITECTURE-4.3).
+ * resolve it; the whole chain goes to the log (WIN-15). Each of Facade Extension's commands shows the notification again,
+ * rather than that the editor has no such command (WIN-18).
  */
 export function sayActivationFailed(context: vscode.ExtensionContext, err: unknown, log: StartupLog): void {
 	log.error(`Facade Extension could not start: ${chainOf(err)}`);
@@ -142,7 +142,7 @@ export function sayActivationFailed(context: vscode.ExtensionContext, err: unkno
 	}
 }
 
-/** Resolve the execution home before checking for a prior implementation (ARCHITECTURE-1.4). */
+/** Resolve the execution home before checking for a prior implementation (WIN-1). */
 export async function activateFacade(context: vscode.ExtensionContext, output: vscode.LogOutputChannel): Promise<() => Promise<void>> {
 	let root: string;
 	try {
@@ -160,7 +160,7 @@ export async function activateFacade(context: vscode.ExtensionContext, output: v
 	const home = path.join(root, 'extension');
 	const predecessor = await legacyPredecessor(context, home);
 	const stop = await activateFramework(context, { root, home, output, legacy: { predecessor, pins: owner => legacyPinMigration(home, owner) } });
-	// Only New Agent... and Open Settings are in the Command Palette until Facade Framework is ready (UX-3.1)
+	// Only New Agent... and Open Settings are in the Command Palette until Facade Framework is ready (CMD-6)
 	await vscode.commands.executeCommand('setContext', 'facade.implementation', 'framework');
 	return stop;
 }

@@ -1599,7 +1599,7 @@ fn antigravity_gets_the_plugin_and_its_tools_allowed_beside_the_person_s_own_rul
 }
 
 /// Antigravity's merged settings, which may hold the person's keys, reach it in a file of the
-/// run's, and its command line names only that file (CLIS-3.4).
+/// run's, and its command line names only that file (START-28).
 #[test]
 fn antigravity_s_settings_reach_it_in_a_file_of_the_run_s_never_on_its_command_line() {
     let cwd = scratch("agysecret");
@@ -1623,7 +1623,7 @@ fn antigravity_s_settings_reach_it_in_a_file_of_the_run_s_never_on_its_command_l
     );
 }
 
-/// The merges read the person's words as their CLI reads them (CLIS-3.1): Antigravity's
+/// The merges read the person's words as their CLI reads them (SET-11): Antigravity's
 /// `-settings` and `-settings=` are its `--settings`, merged into the one Facade Framework passes; Muse
 /// Code's `-chooks=` is its `-c hooks=`; Claude Code's; and a `--settings` that is another
 /// option's value is that option's, and stays.

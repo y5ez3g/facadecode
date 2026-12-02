@@ -16,7 +16,7 @@ function runFacts(facts: Pick<RunFacts, 'id' | 'alias' | 'name'>): RunFacts {
 }
 
 /** The panel's view and its webview's page, with no editor behind them: what the extension posts, and what the page says to it. */
-suite('The panel\'s view: what it takes from its webview, and which page it answers (PANEL-1.1, 3.1, 3.2)', () => {
+suite('The panel\'s view: what it takes from its webview, and which page it answers (VIEW-1, VIEW-59, VIEW-61)', () => {
 	const none = { dispose: () => undefined };
 	let posted: { readonly type: string;[key: string]: unknown }[];
 	let acts: [string, string | undefined][];
@@ -120,7 +120,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		delete (globalThis as { FACADE_TEST_MODE?: boolean }).FACADE_TEST_MODE;
 	});
 
-	test('PANEL-1.5, UX-2.3: Show Agent Details focuses the view, then tells the page that said it is ready which card\'s details to open; a page not ready yet is told once it is', async () => {
+	test('VIEW-37: Show Agent Details focuses the view, then tells the page that said it is ready which card\'s details to open; a page not ready yet is told once it is', async () => {
 		await panel.showDetails('run-2');
 		const before = posted.filter(message => message.type === 'details').length;
 		await say({ type: 'ready', page: page(1), reducedMotion: false });
@@ -129,7 +129,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 			[['facade.agents.focus', 'facade.agents.focus'], 0, [[page(1), 'run-2'], [page(1), 'run-3']]]);
 	});
 
-	test('LIFECYCLE-2.2: the page says the system\'s reduced-motion preference with ready and as it changes; an earlier page\'s is not heard, a malformed one refused', async () => {
+	test('TAB-14: the page says the system\'s reduced-motion preference with ready and as it changes; an earlier page\'s is not heard, a malformed one refused', async () => {
 		await say({ type: 'ready', page: page(1), reducedMotion: false });
 		await say({ type: 'motion', page: page(1), reduced: true });
 		await say({ type: 'motion', page: page(2), reduced: false });
@@ -145,7 +145,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.deepStrictEqual([before, states().map(each => [each.page, each.state.revision])], [0, [[page(1), 2], [page(1), 3]]]);
 	});
 
-	test('the page that said it is ready is told the list settings its wheel follows - VS Code\'s defaults where one is not a number - and told again as they or the window\'s zoom change, nothing else (PANEL-3.1, 3.3)', async () => {
+	test('the page that said it is ready is told the list settings its wheel follows - VS Code\'s defaults where one is not a number - and told again as they or the window\'s zoom change, nothing else (VIEW-65)', async () => {
 		const scrolls = () => posted.filter(message => message.type === 'scrolling').map(message => [message.page, message.scrolling]);
 		settings = { 'workbench.list.mouseWheelScrollSensitivity': 'much' };
 		await say({ type: 'ready', page: page(1) });
@@ -160,7 +160,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		]);
 	});
 
-	test('PANEL-3.3: effective Modern UI is sent before cards, updated live independently of color theme and refreshed after hiding', async () => {
+	test('VIEW-67: effective Modern UI is sent before cards, updated live independently of color theme and refreshed after hiding', async () => {
 		settings = { 'workbench.experimental.modernUI': true };
 		await say({ type: 'ready', page: page(1) });
 		assert.deepStrictEqual(posted.map(message => message.type), ['scrolling', 'state']);
@@ -182,7 +182,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.equal((posted.at(-2)!.scrolling as { modernUI: boolean }).modernUI, false);
 	});
 
-	test('a message of an unknown type, without a field its type has, with a field of the wrong type or any other field is refused and logged, and nothing is done (PANEL-3.2)', async () => {
+	test('a message of an unknown type, without a field its type has, with a field of the wrong type or any other field is refused and logged, and nothing is done (VIEW-61)', async () => {
 		await say({ type: 'ready', page: page(1) });
 		const refused = [
 			{ type: 'navigate', page: page(1), url: 'command:workbench.action.reloadWindow' },
@@ -212,7 +212,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.ok(logged.every(line => line.startsWith('The panel refused a message from its webview')), logged.join('\n'));
 	});
 
-	test('what the person did on the page goes to the panel\'s actions with its card\'s run, and its outcome back to that page under its action ID (PANEL-1.2, 2.2, 3.1)', async () => {
+	test('what the person did on the page goes to the panel\'s actions with its card\'s run, and its outcome back to that page under its action ID (VIEW-7, VIEW-60)', async () => {
 		await say({ type: 'ready', page: page(1) });
 		answer = async () => acts.length === 1 ? 'gone' : undefined;
 		for (const [what, target] of [['open', 'run-2'], ['new'], ['showAll'], ['resume'], ['rename', 'run-3'], ['pin', 'run-4'], ['unpin', 'run-5']]) {
@@ -235,7 +235,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.deepStrictEqual([before, acts, logged.length], [[], [['open', 'run-1']], 1]);
 	});
 
-	test('the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)', async () => {
+	test('the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (VIEW-59, VIEW-60)', async () => {
 		panel.dispose();
 		const local = runFacts({ id: 'workstation/a1', alias: 'a1', name: 'Gauge' });
 		const peer = runFacts({ id: 'devbox/a1', alias: 'a1', name: 'Gauge' });
@@ -294,7 +294,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.deepStrictEqual([late, posted.filter(message => message.type === 'outcome')], [[], [{ type: 'outcome', page: page(2), action: `${page(2)}-1`, ok: false, reason: 'failed' }]]);
 	});
 
-	test('PANEL-1.1, UX-3.2: the badge counts the shown cards whose dot is yellow or red - none at zero - nothing is said beside the title, and the context keys come from the same state', async () => {
+	test('VIEW-5, CMD-9: the badge counts the shown cards whose dot is yellow or red - none at zero - nothing is said beside the title, and the context keys come from the same state', async () => {
 		const card = (runId: string, dot: Card['dot']): Card => ({ runId, selected: false, name: runId, reference: `${runId}@devbox`, dot, stateText: '', line: '', label: '', path: '/work', menu: { moveUp: false, moveDown: false } });
 		const badges = [view.badge];
 		front = { run: 'a1', pinnable: true, canMoveDown: true };
@@ -314,7 +314,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		]);
 	});
 
-	test('the view shows its own progress while this window\'s runs are not yet known, and draws nothing false meanwhile (PANEL-1.1)', () => {
+	test('the view shows its own progress while this window\'s runs are not yet known, and draws nothing false meanwhile (VIEW-4)', () => {
 		panel.dispose();
 		state = stateOf(1, { loading: true });
 		progress = 0;
@@ -322,7 +322,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.strictEqual(progress, 1);
 	});
 
-	test('the page loads only bundled resources under an exact CSP, with its words escaped, and no probe flag (PANEL-3.2, UX-3.2)', () => {
+	test('the page loads only bundled resources under an exact CSP, with its words escaped, and no probe flag (VIEW-63, VIEW-64, DEV-8, VIEW-16)', () => {
 		const html = view.webview.html;
 		assert.match(html, /content="default-src 'none'; style-src vscode-resource:; img-src vscode-resource:; script-src 'nonce-[A-Za-z0-9+/=]{24}';"/);
 		// Never all of dist/: the extension's and ptyd's code stay out of the page's reach
@@ -345,7 +345,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.match(String(strings.otherAgents), /^No agents match the current filter, but \S+ agents are running elsewhere\. Click Show All Agents to view them, or New Agent to start one\.$/);
 	});
 
-	test('the shipped build answers no probe; the integration build has the page shown answer one (UX-3.2)', async () => {
+	test('the shipped build answers no probe; the integration build has the page shown answer one (DEV-8)', async () => {
 		const shipped = [await panel.probe({ op: 'read', selector: '.name' }), posted.filter(message => message.type === 'probe').length];
 		panel.dispose();
 		posted = [];

@@ -11,7 +11,7 @@ const MACHINE = '00000000-0000-4000-8000-000000000001';
 const REFERENCE = { machine_id: MACHINE, agent_id: 'a7' };
 const RUN = `${MACHINE}/a7`;
 
-suite('Facade Framework agents: Pins and native tab pins (LIFECYCLE-3.4)', () => {
+suite('Facade Framework agents: Pins and native tab pins (AGENT-17)', () => {
 	test('a Pin from either surface saves and updates the other; a marked close Unpins; a Pin or Unpin that cannot be saved is undone and said', async () => {
 		const record: AgentInfo = {
 			reference: REFERENCE, address: 'a7@here', type: 'managed', name: 'Fixture', cli: 'codex', args: [], cwd: '/work',

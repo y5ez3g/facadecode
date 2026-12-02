@@ -11,7 +11,7 @@ import { TestEmitter, withModules } from './withModules';
 const COLOURS = '\x1b]10;?\x1b\\\x1b]11;?\x1b\\';
 const ANSWERED = '\x1b]10;rgb:cccc/cccc/cccc\x1b\\\x1b]11;rgb:1919/1a1a/1b1b\x1b\\';
 
-suite('An editor terminal\'s answers reach the program only as the answer it waits for (ARCHITECTURE-2.3)', () => {
+suite('An editor terminal\'s answers reach the program only as the answer it waits for (TAB-23)', () => {
 
 	// Codex, made behind other tabs, asked its terminal's colours; VS Code drew the question - and answered it - once the tab was
 	// opened, minutes later: Codex read an Escape and `]10;rgb:cccc/cccc/cccc\]11;rgb:1919/1a1a/1b1b\` in its input (2026-11-03).
@@ -60,7 +60,7 @@ suite('An editor terminal\'s answers reach the program only as the answer it wai
 	});
 });
 
-suite('An agent\'s terminal draws its run as it stands, from its screen (ARCHITECTURE-2.3)', () => {
+suite('An agent\'s terminal draws its run as it stands, from its screen (TAB-7)', () => {
 	const made: { dispose(): void }[] = [];
 	teardown(() => { made.splice(0).forEach(each => each.dispose()); });
 	const load = () => {
@@ -134,7 +134,7 @@ suite('An agent\'s terminal draws its run as it stands, from its screen (ARCHITE
 		assert.ok(drawn.join('').endsWith('screen at 2'));
 	});
 
-	test('mouse settings its CLI writes again that change nothing never reach the terminal, which would stop a drag in progress; a terminal opened anew takes them with its screen (LIFECYCLE-2.2)', () => {
+	test('mouse settings its CLI writes again that change nothing never reach the terminal, which would stop a drag in progress; a terminal opened anew takes them with its screen (TAB-18)', () => {
 		const { pty, drawn, taken, binding } = load();
 		const mouse = '\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h';
 		pty.open({ columns: 80, rows: 24 });
@@ -155,7 +155,7 @@ suite('An agent\'s terminal draws its run as it stands, from its screen (ARCHITE
 		assert.strictEqual(drawn[drawn.length - 1], 'after');
 	});
 
-	test('a screen sent to the watch of an opening before the last is not drawn: the last opening\'s screen and what comes after it are (ARCHITECTURE-2.3)', () => {
+	test('a screen sent to the watch of an opening before the last is not drawn: the last opening\'s screen and what comes after it are (TAB-23)', () => {
 		const { pty, drawn, taken, binding } = load();
 		pty.bind(binding);
 		pty.open({ columns: 80, rows: 24 });
@@ -189,7 +189,7 @@ suite('An agent\'s terminal draws its run as it stands, from its screen (ARCHITE
 		assert.deepStrictEqual([typed, learned], [['hello\r'], ['10 cccc/cccc/cccc', '11 1919/1a1a/1b1b']]);
 	});
 
-	test('the editor\'s answers to the window\'s own colour questions - as a tab opens, as the theme changes - reach no program (ARCHITECTURE-2.3)', () => {
+	test('the editor\'s answers to the window\'s own colour questions - as a tab opens, as the theme changes - reach no program (TAB-23)', () => {
 		const { pty, taken, typed, binding } = load();
 		pty.bind(binding);
 		pty.open({ columns: 80, rows: 24 });

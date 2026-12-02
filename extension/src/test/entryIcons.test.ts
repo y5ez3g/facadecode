@@ -11,7 +11,7 @@ import { TEST_COMMANDS } from '../ui/catalog';
 import { tempDir } from './util';
 import { TestEmitter, withModules } from './withModules';
 
-suite('Entry icons (CONFIGURATION-2.4)', () => {
+suite('Entry icons (VIEW-16)', () => {
 	test('each CLI shows its entry\'s icon, else its type\'s, else its own ID, read from facade.json as it is now', () => {
 		const { entryIcon } = withModules({ vscode: {} })<typeof import('../host/framework/settings')>(require.resolve('../host/framework/settings'));
 		const home = tempDir('facade-icons-');

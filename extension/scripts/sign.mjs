@@ -1,4 +1,4 @@
-// Signs a Windows package's programs with the publisher's certificate (ARCHITECTURE-4.3), the one the IDE's
+// Signs a Windows package's programs with the publisher's certificate (DEV-13), the one the IDE's
 // build/win32/sign.ts signs with, which Azure Artifact Signing keeps: signtool hashes each file here, the digest goes to Azure
 // and the signature comes back. No key is on this machine - the Azure CLI's sign-in is what lets it sign: `az login` on a
 // person's computer, azure/login in the release run.

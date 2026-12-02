@@ -32,7 +32,7 @@ class Ui {
 	/** `updateWorkspaceFolders` as it was called; `folders` applies a change the way the editor does, after it was asked. */
 	readonly updates: unknown[][] = [];
 	folders: ((start: number, deleteCount: number, added: readonly { readonly uri: { readonly path: string } }[]) => void) | undefined;
-	/** Whether a Quick Pick has the extension host's internal `update`, as VS Code's has (ARCHITECTURE-1.2), or one that throws. */
+	/** Whether a Quick Pick has the extension host's internal `update`, as VS Code's has (DEV-2), or one that throws. */
 	native: boolean | 'throws' = false;
 }
 
@@ -179,7 +179,7 @@ const LOGIN = place('loc-login', 'login-fix', SHOP, { branch: 'login-fix' });
 const GUIDE = place('loc-guide', 'guide', DOCS, { kind: 'folder' });
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Agent (LIFECYCLE-1, 2, PANEL-2.3)', () => {
+suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Agent (PICK-15, PICK-1, AGENT-12)', () => {
 	let ui: Ui;
 	let load: <T>(file: string) => T;
 
@@ -224,7 +224,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 		});
 	}
 
-	test('UX-1.1: an Enter while the check of the same text is under way waits for that check, never asking Git again', async () => {
+	test('PICK-27: an Enter while the check of the same text is under way waits for that check, never asking Git again', async () => {
 		const { Flow } = load<typeof import('../ui/pickers/stepping')>(require.resolve('../ui/pickers/stepping'));
 		const asked: string[] = [];
 		let answer!: () => void;
@@ -242,7 +242,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 		assert.deepStrictEqual(asked, ['feat/x']);
 	});
 
-	test('UX-2.4: list ages follow VS Code\'s short words - but just now under 30 s - its unit thresholds and rounding, including old conversations', () => {
+	test('PICK-35: list ages follow VS Code\'s short words - but just now under 30 s - its unit thresholds and rounding, including old conversations', () => {
 		const { ago } = load<typeof import('../ui/presentation')>(require.resolve('../ui/presentation'));
 		const now = Date.UTC(2026, 10, 1, 12);
 		const cases: readonly [number, string][] = [
@@ -261,7 +261,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 		assert.strictEqual(ago(future, now, 'en'), new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'medium' }).format(future));
 	});
 
-	test('UX-2.4: time phrases use the shipped editor-language translations', () => {
+	test('PICK-35: time phrases use the shipped editor-language translations', () => {
 		const translated = vscodeFor(ui);
 		const bundle = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../l10n/bundle.l10n.zh-cn.json'), 'utf8')) as Record<string, string>;
 		translated.l10n.t = (text, ...args) => (bundle[text] ?? text).replace(/\{(\d+)\}/g, (_, n) => String(args[Number(n)]));
@@ -411,7 +411,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			await choosing;
 		});
 
-		test('RULES-6.5: same-name machines keep their canonical selectors, including a saved sleeping machine', async () => {
+		test('PICK-26: same-name machines keep their canonical selectors, including a saved sleeping machine', async () => {
 			const { FrameworkLocations } = load<typeof import('../host/framework/catalog')>(require.resolve('../host/framework/catalog'));
 			const localId = '11111111-0000-4000-8000-000000000000';
 			const first: MachineInfo = {
@@ -766,7 +766,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			}
 		});
 
-		test('LIFECYCLE-1.3, ARCHITECTURE-1.2: with the editor\'s update, the Location step\'s rows end with a badge of the agents running there, where any run, and a click on it chooses the row', async () => {
+		test('PICK-24, DEV-2: with the editor\'s update, the Location step\'s rows end with a badge of the agents running there, where any run, and a click on it chooses the row', async () => {
 			ui.native = true;
 			const asked: string[] = [];
 			const { newAgent } = frameworkPickers({
@@ -794,7 +794,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			assert.deepStrictEqual(asked, [DOCS.path, SHOP.path]);
 		});
 
-		test('LIFECYCLE-1.3, PANEL-2.3: the Location step orders its rows as Filter Agents does - a worktree where an agent runs led by its repository\'s row, plain folders after, the home folder last as ~', async () => {
+		test('PICK-24, PICK-4: the Location step orders its rows as Filter Agents does - a worktree where an agent runs led by its repository\'s row, plain folders after, the home folder last as ~', async () => {
 			const fix: MachineLocation = { machine: 'local-id', path: '/x/app.wt/fix', kind: 'worktree', label: 'fix', repository: 'app', mainPath: '/x/app' };
 			const catalog = launchCatalog(() => [DOCS]);
 			const { newAgent } = frameworkPickers({
@@ -812,7 +812,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			assert.deepStrictEqual(labels, ['This machine · Local', 'app', 'fix', 'docs', '~', 'Options', 'New Location...']);
 		});
 
-		test('LIFECYCLE-1.5: a start Facade Framework refuses selects no card and says Could not start {0}: {1}., with Edit in facade.json where the settings file caused it', async () => {
+		test('AGENT-5: a start Facade Framework refuses selects no card and says Could not start {0}: {1}., with Edit in facade.json where the settings file caused it', async () => {
 			const said: unknown[][] = [];
 			const sent: StartArgs[] = [];
 			const settingsError = new Error('facade.json line 3: unexpected token.');
@@ -873,7 +873,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			}
 		});
 
-		test('ARCHITECTURE-3.2: New Agent\'s rows show $(…) in a CLI\'s name, a machine\'s, a folder\'s, a typed name and a settings problem as text, never as an icon', async () => {
+		test('PICK-19, PICK-20: New Agent\'s rows show $(…) in a CLI\'s name, a machine\'s, a folder\'s, a typed name and a settings problem as text, never as an icon', async () => {
 			const folder: WorkspaceFolderInfo = { ...SHOP, name: '$(rocket) shop', path: '/$(rocket) shop' };
 			const { newAgent } = frameworkPickers({
 				locations: launchCatalog(() => [folder]),
@@ -1208,7 +1208,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			}
 		});
 
-		test('PANEL-2.3: one multi-select titled Filter Agents - All, then Auto, each saying what it shows and its number, then the locations where agents run by machine, this machine first as Local - opening with the current filter checked; without the editor\'s update, each number is in the row\'s description', async () => {
+		test('PICK-1, PICK-2, PICK-8: one multi-select titled Filter Agents - All, then Auto, each saying what it shows and its number, then the locations where agents run by machine, this machine first as Local - opening with the current filter checked; without the editor\'s update, each number is in the row\'s description', async () => {
 			const { input, done } = open({ kind: 'locations', places: [{ machine: 'devbox', folder: '/work/api' }] });
 			const shown = [input.title, input.placeholder, input.canSelectMany, input.matchOnDescription,
 				input.items.map(item => [item.label, item.kind === -1 ? 'separator' : item.description]), checked(input)];
@@ -1234,7 +1234,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			assert.deepStrictEqual(fallback, [['Agents on every machine · 7 agents', 0], ['Agents in this workspace, started from it or pinned in it · 3 agents', 0], [undefined, 0], ['/ · 2 agents', 0], [undefined, 0], ['/work · 1 agent', 0]]);
 		});
 
-		test('PANEL-2.3, ARCHITECTURE-1.2: with the editor\'s update, Filter Agents has no select-all box and each number is a round badge ending its row, every row button always visible', async () => {
+		test('PICK-8: with the editor\'s update, Filter Agents has no select-all box and each number is a round badge ending its row, every row button always visible', async () => {
 			ui.native = true;
 			const { input, done } = open({ kind: 'workspace' });
 			const picker = input as NativeInput;
@@ -1259,7 +1259,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			assert.match(shop.dark, />2<\/text>/u);
 		});
 
-		test('PANEL-2.3: each machine lists its repositories by name, each followed at once by its own worktrees by name, then its plain folders by name - a folder inside a repository among them, equal names by their parent folders - and the home folder last, as ~; a row\'s badge is its own count, none for none', async () => {
+		test('PICK-4, PICK-5, PICK-6: each machine lists its repositories by name, each followed at once by its own worktrees by name, then its plain folders by name - a folder inside a repository among them, equal names by their parent folders - and the home folder last, as ~; a row\'s badge is its own count, none for none', async () => {
 			ui.native = true;
 			const home = os.homedir();
 			const at = (...parts: string[]) => path.join(home, ...parts);
@@ -1289,7 +1289,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			assert.deepStrictEqual(notes, [process.platform === 'win32' ? at('a') : '~/a', process.platform === 'win32' ? at('b') : '~/b']);
 		});
 
-		test('PANEL-2.3: a click on a row\'s badge checks or unchecks that row, as a click on its box does', async () => {
+		test('PICK-9: a click on a row\'s badge checks or unchecks that row, as a click on its box does', async () => {
 			ui.native = true;
 			const { input, done, set } = open({ kind: 'workspace' });
 			const badge = (label: string) => {
@@ -1330,7 +1330,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			]);
 		});
 
-		test('PANEL-2.3: while the agent list loads the picker is busy with no rows, then opens with the current filter checked', async () => {
+		test('PICK-1: while the agent list loads the picker is busy with no rows, then opens with the current filter checked', async () => {
 			const { input, loaded, done } = open({ kind: 'all' }, true);
 			const loading = [input.busy, input.items.length];
 			loaded();
@@ -1340,7 +1340,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			assert.deepStrictEqual([loading, ready], [[true, 0], [false, 6, ['All']]]);
 		});
 
-		test('PANEL-2.3: a search that matches a machine\'s name keeps every location of that machine, whatever it says of them, checked rows staying checked', async () => {
+		test('PICK-10: a search that matches a machine\'s name keeps every location of that machine, whatever it says of them, checked rows staying checked', async () => {
 			const { input, done } = open({ kind: 'locations', places: [{ machine: 'here', folder: '/shop' }] });
 			input.type('m910');
 			const kept = [input.items.filter(item => item.alwaysShow).map(item => item.label), checked(input)];
@@ -1353,7 +1353,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 	});
 });
 
-suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.3)', () => {
+suite('Pickers: Go to Agent and Manage Machines (PICK-41, PICK-47)', () => {
 	const HOST = 'local-id';
 	const GPU = 'gpu-id';
 	let ui: Ui;
@@ -1370,7 +1370,7 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 		const unexpected = () => assert.fail('unexpected picker operation');
 		return createAgentPickers({
 			media: { path: '/extension/media' } as never,
-			// Every agent works in a worktree of `shop`: its row says the worktree's folder, then its repository (WORKTREES-1.2)
+			// Every agent works in a worktree of `shop`: its row says the worktree's folder, then its repository (PICK-5)
 			locations: {
 				snapshot: () => ({ folders: [], locations: [], pending: false }),
 				locationAt: unexpected, readFolder: unexpected,
@@ -1407,7 +1407,7 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 		framework: { reference: { machine_id: machineId, agent_id: id.split('/')[1] } }
 	});
 
-	test('LIFECYCLE-2.3: Go to Agent lists every running agent by machine - this one first as Local, the newest first - names repeated with their reference, a nameless one by its title; choosing opens and selects it', async () => {
+	test('PICK-42, PICK-43, PICK-45: Go to Agent lists every running agent by machine - this one first as Local, the newest first - names repeated with their reference, a nameless one by its title; choosing opens and selects it', async () => {
 		const agents = [
 			running(`${HOST}/a1`, HOST, 'Sensor', minutesAgo(10)),
 			running(`${HOST}/a2`, HOST, 'Sensor', minutesAgo(1)),
@@ -1436,7 +1436,7 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 		assert.deepStrictEqual([opened, selected], [[`${GPU}/a3`], [`${GPU}/a3`]]);
 	});
 
-	test('LIFECYCLE-2.3: with no agent running, Go to Agent says so in its placeholder; an unnamed local machine separates as This machine · Local', async () => {
+	test('PICK-42: with no agent running, Go to Agent says so in its placeholder; an unnamed local machine separates as This machine · Local', async () => {
 		const going = agentPickers({ agents: { list: () => [], get: () => undefined } as never }).goToAgent();
 		await waitFor(() => !!ui.current && !ui.current.busy && ui.current.placeholder === 'No running agents available to open');
 		assert.deepStrictEqual(ui.current!.items, []);
@@ -1460,7 +1460,7 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 		await unnamed;
 	});
 
-	test('LIFECYCLE-2.3, UX-1.3: where the running agents cannot be read, Go to Agent closes and says why', async () => {
+	test('PICK-46, EXT-12: where the running agents cannot be read, Go to Agent closes and says why', async () => {
 		const errors: string[] = [];
 		const ready = Promise.reject(new Error('Facade Code did not respond in 10 seconds'));
 		ready.catch(() => undefined);
@@ -1470,7 +1470,7 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 		assert.ok(!ui.current?.shown, 'the picker is closed');
 	});
 
-	test('COLLABORATION-5.3, PICK-51: Manage Machines lists this machine first as Local, saying no state, the others with theirs, then Add Machine...; a machine\'s step renames it through Facade Framework, which alone judges the name', async () => {
+	test('PICK-47, PICK-48, PICK-51: Manage Machines lists this machine first as Local, saying no state, the others with theirs, then Add Machine...; a machine\'s step renames it through Facade Framework, which alone judges the name', async () => {
 		const renames: [string, string][] = [];
 		const errors: string[] = [];
 		const refusal = 'a machine name begins with a lowercase letter or digit and uses lowercase letters, digits and hyphens';
@@ -1513,7 +1513,7 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 		await managing;
 	});
 
-	test('COLLABORATION-5.3, PICK-52: removing a machine asks first, then removes it through Facade Framework; a failure says Facade Framework\'s reason', async () => {
+	test('PICK-52: removing a machine asks first, then removes it through Facade Framework; a failure says Facade Framework\'s reason', async () => {
 		const removed: string[] = [];
 		const errors: string[] = [];
 		ui.answer = 'Remove';
@@ -1537,7 +1537,7 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 		await managing;
 	});
 
-	test('COLLABORATION-5.3: Add Machine... opens a terminal running Shell\'s own add with what was typed; this machine\'s step offers Rename... alone', async () => {
+	test('PICK-47: Add Machine... opens a terminal running Shell\'s own add with what was typed; this machine\'s step offers Rename... alone', async () => {
 		const terminals: [string, readonly string[]][] = [];
 		const facade = { terminal: (name: string, args: readonly string[]) => { terminals.push([name, args]); } };
 		const adding = agentPickers({ machines: () => MACHINES, facade }).manageMachines();

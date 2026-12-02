@@ -31,7 +31,7 @@ const LEGACY_RESUME_REFUSALS = new Set([
 // these IDs to the same built-in and refuses settings that attempt to change its type.
 const LEGACY_BUILT_INS = new Set(['agy', 'claude', 'codex', 'muse', 'opencode', 'pi']);
 
-/** Recover a TypeScript Pin in its exact local environment (ARCHITECTURE-6.2, RULES-6.4). */
+/** Recover a TypeScript Pin in its exact local environment (AGENT-31). */
 export async function recoverLegacyPin(pin: LegacySessionPin, recovery: LegacyRecovery): Promise<AgentInfo> {
 	const { cli, sessionId: session } = pin.conversation;
 	if (!isFullyQualified(pin.cwd) || pin.conversation.environment !== editorEnvironment()) {

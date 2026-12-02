@@ -29,7 +29,7 @@ interface LocationOptions {
 	readonly hostMachineId: () => string;
 }
 
-/** Facade Framework's locations for this workspace, associated with their source roots (RULES-6.5). */
+/** Facade Framework's locations for this workspace, associated with their source roots (PICK-54). */
 export class FrameworkLocations implements LocationCatalog, Disposable {
 	private readonly changed = new vscode.EventEmitter<void>();
 	readonly onDidChange = this.changed.event;
@@ -141,7 +141,7 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 
 	/**
 	 * An agent appeared in `folder` on `machine`. On this machine and outside every workspace location, it may work in a worktree made
-	 * since the workspace's locations were read, by Shell or another window: they are read again (WORKTREES-1.3, PANEL-2.3). With a
+	 * since the workspace's locations were read, by Shell or another window: they are read again (PICK-55, PICK-11). With a
 	 * read in flight, such as the window's first one while its first agents arrive, one more read follows it for all of them.
 	 */
 	async agentAt(machine: string, folder: string): Promise<void> {
@@ -278,7 +278,7 @@ export class LaunchLocationHistory {
 		};
 	}
 
-	/** Remembers a person's accepted start (LIFECYCLE-1.2). */
+	/** Remembers a person's accepted start (PICK-23). */
 	rememberStart({ cli, machine, folder }: { readonly cli: string; readonly machine: string; readonly folder: string }): void {
 		this.save('facade.launch.cli', cli);
 		if (machine === this.hostMachineId()) {
@@ -306,7 +306,7 @@ export class LaunchLocationHistory {
 	}
 }
 
-/** A row as a location; a worktree's carries its repository's name and main folder, which leads it in the pickers (PANEL-2.3). */
+/** A row as a location; a worktree's carries its repository's name and main folder, which leads it in the pickers (PICK-4). */
 function machineLocation(machine: string, row: LocationRows[number], repository: Repository | undefined): MachineLocation {
 	const { path, kind, label } = row;
 	return kind === 'worktree' && repository !== undefined

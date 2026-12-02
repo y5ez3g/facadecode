@@ -127,7 +127,7 @@ async function expectListed(window: DrivenWindow, id: string): Promise<void> {
 	});
 }
 
-/** A running agent of another workspace: no card under Auto, counted as hidden, with `terminals` tabs open (PANEL-2.3). */
+/** A running agent of another workspace: no card under Auto, counted as hidden, with `terminals` tabs open (PICK-11). */
 async function expectHidden(window: DrivenWindow, id: string, terminals: number): Promise<void> {
 	let last: WindowView | undefined;
 	await until(`${id} hidden in ${window.ready.folder} with ${terminals} terminal tabs`, async () => {
@@ -170,7 +170,7 @@ export async function missingSessionUnpin(open: OpenWindow, folder: string, env:
 	assert.deepStrictEqual([pin.machine_id, pin.conversation.sessionId], [first.ready.machineId, missing.session]);
 	const pins = () => (JSON.parse(fs.readFileSync(file, 'utf8')) as { pins: FrameworkPin[] }).pins.map(each => each.agent).sort();
 	assert.deepStrictEqual(pins(), [missing.id, unpinned.id].sort());
-	// A stop from the command line keeps the Pin; the person's Stop removes it (LIFECYCLE-3.1, 3.4)
+	// A stop from the command line keeps the Pin; the person's Stop removes it (AGENT-13, AGENT-21)
 	await first.act({ kind: 'shell-stop', agent: missing.id });
 	await first.act({ kind: 'stop', agent: unpinned.id });
 	assert.deepStrictEqual(pins(), [missing.id], 'only the Pin of the agent stopped from the command line remains on disk before reopening');
@@ -239,7 +239,7 @@ export async function activationFailure(open: OpenWindow, folder: string, env: N
 	const workbench = await window.workbench();
 	try {
 		await window.act({ kind: 'show-notifications' });
-		// ARCHITECTURE-6.5: a program that cannot start is Windows Security's block on Windows, with Learn More and no Reload Window;
+		// WIN-17: a program that cannot start is Windows Security's block on Windows, with Learn More and no Reload Window;
 		// elsewhere the generic sentence with its innermost reason, the failed step in the log alone
 		const notice = await until('the startup failure notification', async () => workbench.cdp.evaluate<{ message: string; buttons: string[] } | undefined>(
 			`Array.from(document.querySelectorAll('.notification-list-item')).map(item => ({
@@ -300,7 +300,7 @@ export async function incompatibleActivation(open: OpenWindow, folder: string, e
 		error => { console.error(error); process.exit(1); },
 	);
 	process.once('SIGTERM', terminate);
-	// ARCHITECTURE-6.5: Facade Framework of another version has its own words and no action
+	// WIN-16: Facade Framework of another version has its own words and no action
 	const reason = 'Facade Framework on this machine is a different version. Update Facade Extension, then reload the window.';
 	try {
 		await new Promise<void>((resolve, reject) => {
@@ -467,7 +467,7 @@ export async function shellHandoff(open: OpenWindow, folder: string, facade: str
 	assert.notStrictEqual(restored.pid, before.pid);
 	assert.deepStrictEqual(starts().slice(priorStarts), [restored.pid], 'reopening started the saved Pin once');
 	await restoredPeer.act({ kind: 'close-shell-view', name });
-	// LIFECYCLE-3.4: closing a tab that shows its Pin mark Unpins the agent; the card stays while the agent runs.
+	// TAB-28: closing a tab that shows its Pin mark Unpins the agent; the card stays while the agent runs.
 	await until('closing the marked tab to keep the card and Unpin it', async () => {
 		const peer = await restoredPeer.act<WindowView>({ kind: 'snapshot' });
 		return peer.terminals === 0 && peer.cards.some(card => card.name === name && !card.pinned) || undefined;
@@ -549,7 +549,7 @@ export async function sharedAttachJourney(open: OpenWindow, folder: string, faca
 	run(replacement ?? facade, 'stop', address);
 }
 
-/** RULES-6.3. Real Shell and VS Code views apply a shared grid and keep their own capacity. */
+/** TAB-21. Real Shell and VS Code views apply a shared grid and keep their own capacity. */
 async function sharedShellAttach(window: DrivenWindow, folder: string, facade: string, env: NodeJS.ProcessEnv, address: string, editorText: string): Promise<void> {
 	const initial = await window.act<AttachView>({ kind: 'shell-attach-view' });
 	assert.deepStrictEqual(initial.grid, initial.capacity);
@@ -625,7 +625,7 @@ export async function frameworkMultiWindow(open: OpenWindow, journey: WindowJour
 	const screen = 'Shared agent screen';
 	const before = await first.act<RunningAgent>({ kind: 'start', screen });
 	await expectAgent(first, before.id, false);
-	// The other workspace's Auto leaves out an agent of this one; opening it there adds nothing (PANEL-2.3, LIFECYCLE-2.3)
+	// The other workspace's Auto leaves out an agent of this one; opening it there adds nothing (PICK-11, PICK-45)
 	const other = await start(peer, 'b');
 	await expectHidden(other, before.id, 0);
 	assertSameRun(await other.act<RunningAgent>({ kind: 'adopt', agent: before.id }), before);
@@ -635,7 +635,7 @@ export async function frameworkMultiWindow(open: OpenWindow, journey: WindowJour
 	const sender = await other.act<RunningAgent>({ kind: 'start' });
 	await other.act({ kind: 'send', to: before.id, text: 'Message from the other workspace' });
 	await other.act({ kind: 'stop', agent: sender.id });
-	// A Pin adds the agent to its workspace (PANEL-2.3 ③)
+	// A Pin adds the agent to its workspace (PICK-11 ③)
 	await first.act({ kind: 'pin', agent: before.id });
 	await other.act({ kind: 'pin', agent: before.id });
 	await first.close();
@@ -648,7 +648,7 @@ export async function frameworkMultiWindow(open: OpenWindow, journey: WindowJour
 	assertSameRun(await firstBack.act<RunningAgent>({ kind: 'running', agent: before.id, screen }), before);
 	console.log('  ✔ Both windows reach the same agent and open their own views of its process and screen');
 
-	// A stop from the command line keeps both workspaces' Pins; the card leaves each window (LIFECYCLE-3.4)
+	// A stop from the command line keeps both workspaces' Pins; the card leaves each window (AGENT-14)
 	await firstBack.act({ kind: 'shell-stop', agent: before.id });
 	await other.act({ kind: 'wait-for-exit', pid: before.pid });
 	await until('both workspaces to drop the stopped agent\'s card and tab', async () => {
@@ -674,7 +674,7 @@ export async function frameworkMultiWindow(open: OpenWindow, journey: WindowJour
 	await sameWorkspace(start, journey);
 }
 
-/** The person's Stop Agent ends a pinned agent at once: its card and tabs leave every window, and its workspace's Pin goes (LIFECYCLE-3.1). */
+/** The person's Stop Agent ends a pinned agent at once: its card and tabs leave every window, and its workspace's Pin goes (AGENT-13). */
 async function personStop(windows: readonly DrivenWindow[], home: string, live: RunningAgent): Promise<void> {
 	const source = windows[0];
 	const machine = source.ready.machineId;

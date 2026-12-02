@@ -10,7 +10,7 @@ import * as path from 'path';
 import { isWindowIdentity, WINDOW_IDENTITY_COMMAND, WINDOW_LEGACY_INSTANCE_COMMAND, WINDOW_TERMINAL_OWNER_COMMAND, WINDOW_TERMINALS_COMMAND } from '../base/windowIdentity';
 import { withModules } from './withModules';
 
-suite('A window whose Facade Extension cannot start says what helps (ARCHITECTURE-2.2, UX-2.4)', () => {
+suite('A window whose Facade Extension cannot start says what helps (WIN-32, WIN-4)', () => {
 	let temp: string;
 	let commands: Map<string, (...args: unknown[]) => unknown>;
 	let shown: { readonly text: string; readonly items: readonly string[] }[];
@@ -128,7 +128,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		return { ...editor, dispose: () => subscriptions.splice(0).reverse().forEach(subscription => subscription.dispose()) };
 	}
 
-	test('the identity command answers the current session with the persisted window token and component version, refuses stale sessions and leaves damaged records intact (ARCHITECTURE-2.2)', async () => {
+	test('the identity command answers the current session with the persisted window token and component version, refuses stale sessions and leaves damaged records intact (WIN-32)', async () => {
 		const before = process.env.FACADE_HOME;
 		const facadeRoot = path.join(temp, 'home');
 		home = facadeRoot;
@@ -180,7 +180,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		assert.strictEqual(await commands.get(WINDOW_IDENTITY_COMMAND)!('session-before'), undefined, 'a late request of another editor session is not answered');
 	});
 
-	test('native identity starts the local writer of the remembered Facade home (ARCHITECTURE-3.1)', async () => {
+	test('native identity starts the local writer of the remembered Facade home (WIN-9)', async () => {
 		const before = process.env.FACADE_HOME;
 		const initial = path.join(temp, 'local-home');
 		const changed = path.join(temp, 'changed-home');
@@ -211,7 +211,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		}
 	});
 
-	test('native remote identity reads the remembered local home and sees writes during watch registration (ARCHITECTURE-3.1)', async () => {
+	test('native remote identity reads the remembered local home and sees writes during watch registration (WIN-9)', async () => {
 		const before = process.env.FACADE_HOME;
 		const storage = path.join(temp, 'storage');
 		const record = path.join(storage, 'home.json');
@@ -267,7 +267,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		assert.deepStrictEqual([typeof answer.unreadable, 'damaged' in answer, 'token' in answer], ['string', false, false]);
 	});
 
-	test('a window whose Facade Extension could not start: each of its commands says why, as its notification does, never that the editor has no such command; a start that failed other than in Facade Framework\'s program says Facade Code (ARCHITECTURE-4.3, WIN-15, EXT-12)', async () => {
+	test('a window whose Facade Extension could not start: each of its commands says why, as its notification does, never that the editor has no such command; a start that failed other than in Facade Framework\'s program says Facade Code (WIN-18, WIN-15, EXT-12)', async () => {
 		const vscode = api();
 		const service = withModules({ vscode })<typeof import('../host/service')>(require.resolve('../host/service'));
 		const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'package.json'), 'utf8')) as { contributes: { commands: { command: string }[] } };
@@ -276,7 +276,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		assert.deepStrictEqual(manifest.contributes.commands.map(each => each.command).filter(id => !commands.has(id)), [], 'every contributed command answers');
 		await vscode.commands.executeCommand('facade.newAgent');
 		await vscode.commands.executeCommand('facade.resumeAgent');
-		// The innermost reason alone, and the whole chain in the log (ARCHITECTURE-6.5)
+		// The innermost reason alone, and the whole chain in the log (WIN-15)
 		assert.deepStrictEqual(shown, Array(3).fill({ text: 'Could not start Facade Code: The terminals did not start.', items: ['Show Log'] }));
 		assert.deepStrictEqual(logged, ['Facade Extension could not start: Could not set up the terminals. <- The terminals did not start.']);
 	});
@@ -289,7 +289,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		assert.deepStrictEqual(shown, [{ text: 'Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings.', items: ['Learn More'] }]);
 	});
 
-	test('Facade Extension: Home that the person set is this window\'s Facade home before anything reads it: FACADE_HOME for what the window starts, and for its terminals; never set, FACADE_HOME is left as it is (ARCHITECTURE-3.1)', async () => {
+	test('Facade Extension: Home that the person set is this window\'s Facade home before anything reads it: FACADE_HOME for what the window starts, and for its terminals; never set, FACADE_HOME is left as it is (WIN-4, WIN-7)', async () => {
 		const before = process.env.FACADE_HOME;
 		try {
 			home = '~/facade-elsewhere';
@@ -318,7 +318,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		}
 	});
 
-	test('a Windows Facade home names its drive or share: \\folder alone, on whichever drive a process is in, is refused as a relative path is, and so is such a FACADE_HOME (ARCHITECTURE-3.1)', () => {
+	test('a Windows Facade home names its drive or share: \\folder alone, on whichever drive a process is in, is refused as a relative path is, and so is such a FACADE_HOME (WIN-5, WIN-6)', () => {
 		const { homePathOf } = withModules({ vscode: api() })<typeof import('../host/home')>(require.resolve('../host/home'));
 		const { facadeRoot } = withModules({})<typeof import('../record/paths')>(require.resolve('../record/paths'));
 		const windows = ['C:\\Users\\Ada\\.facade', 'c:/facade', '\\\\server\\share\\facade', '//server/share/facade', '~\\.facade', '\\Users\\Ada\\.facade', '/facade', 'C:facade', '\\\\server', 'facade'];
@@ -334,7 +334,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		assert.deepStrictEqual(['/facade', '\\facade', 'C:facade', 'C:\\facade', '\\\\server\\share'].map(read), [undefined, undefined, undefined, 'C:\\facade', '\\\\server\\share']);
 	});
 
-	test('a Facade Extension: Home that is no path starts nothing in this window, never another home, and offers Open Settings at that setting (ARCHITECTURE-3.1, UX-2.4)', async () => {
+	test('a Facade Extension: Home that is no path starts nothing in this window, never another home, and offers Open Settings at that setting (WIN-6, WIN-4)', async () => {
 		const before = process.env.FACADE_HOME;
 		home = 'facade';
 		const vscode = api();
@@ -352,7 +352,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		assert.deepStrictEqual([typed.message, process.env.FACADE_HOME], ['Home path "42" must start with ~/ or be absolute. No agents can start until it is resolved.', before]);
 	});
 
-	test('fixing an unusable Facade Extension: Home offers the reload that uses it, as any other change does; a change elsewhere offers nothing (ARCHITECTURE-3.1)', async () => {
+	test('fixing an unusable Facade Extension: Home offers the reload that uses it, as any other change does; a change elsewhere offers nothing (WIN-8)', async () => {
 		home = 'facade';
 		const service = withModules({ vscode: api() })<typeof import('../host/service')>(require.resolve('../host/service'));
 		await service.activateFacade(context() as never, log as never).then(() => assert.fail('Facade Extension started'), () => undefined);
@@ -364,7 +364,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		assert.deepStrictEqual(informed, [{ text: 'The new Facade home applies only after the window reloads.', items: ['Reload Window'] }]);
 	});
 
-	test('in a remote window, Open Settings opens the Remote tab of the editor\'s Settings, where Facade Extension\'s machine settings are; in a local window, the User tab (CONFIGURATION-1.2)', async () => {
+	test('in a remote window, Open Settings opens the Remote tab of the editor\'s Settings, where Facade Extension\'s machine settings are; in a local window, the User tab (WIN-6)', async () => {
 		home = 'facade';
 		choose = 'Open Settings';
 		for (const [remote, command] of [[undefined, 'workbench.action.openSettings2'], ['ssh-remote', 'workbench.action.openRemoteSettings']] as const) {
@@ -382,7 +382,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		}
 	});
 
-	test('Open Settings opens Facade Extension\'s section on the User tab, or the Remote tab in a remote window; there a person whose Settings open as JSON, whom the editor would show the remote settings.json without the section, gets facade.json itself (CONFIGURATION-1.2)', async () => {
+	test('Open Settings opens Facade Extension\'s section on the User tab, or the Remote tab in a remote window; there a person whose Settings open as JSON, whom the editor would show the remote settings.json without the section, gets facade.json itself (CMD-10)', async () => {
 		const opened: string[] = [];
 		for (const [remote, editor, expected] of [
 			[undefined, undefined, 'workbench.action.openSettings2 {"query":"@ext:facade.facade-code"}'],
@@ -402,7 +402,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		}
 	});
 
-	test('a change of Facade Extension: Home that leaves the folder the window uses - the same written another way, or FACADE_HOME\'s own folder where none was set - offers no reload; one to another folder does (ARCHITECTURE-3.1)', async () => {
+	test('a change of Facade Extension: Home that leaves the folder the window uses - the same written another way, or FACADE_HOME\'s own folder where none was set - offers no reload; one to another folder does (WIN-8)', async () => {
 		const before = process.env.FACADE_HOME;
 		try {
 			const change = () => configurationChanged.forEach(listener => listener({ affectsConfiguration: (each: string) => each === 'facade.home' }));

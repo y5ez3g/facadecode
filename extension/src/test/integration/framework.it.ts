@@ -68,7 +68,7 @@ const pinnedSession = (session: string) => pins().some(each => each.conversation
 		assert.deepStrictEqual(await listed(), [], 'no agent runs before this journey starts one');
 	});
 
-	test('ARCHITECTURE-6.6: the window\'s terminal gets FACADE_HOME and the auto-install switch but no PATH, and its `facade list` shows the agent the editor started', async function () {
+	test('TAB-41: the window\'s terminal gets FACADE_HOME and the auto-install switch but no PATH, and its `facade list` shows the agent the editor started', async function () {
 		this.timeout(90_000);
 		const card = await newCard();
 		const out = path.join(path.dirname(RECORD), 'terminal-list');
@@ -109,7 +109,7 @@ const pinnedSession = (session: string) => pins().some(each => each.conversation
 		}
 	});
 
-	test('LIFECYCLE-3.1, 3.4: a stop from the command line and a crash keep the Pin, the card leaving each time; Resume Agent brings the agent back at its own number, pinned; the person\'s Stop removes the Pin', async function () {
+	test('AGENT-13, AGENT-21: a stop from the command line and a crash keep the Pin, the card leaving each time; Resume Agent brings the agent back at its own number, pinned; the person\'s Stop removes the Pin', async function () {
 		this.timeout(120_000);
 		const first = await newCard();
 		const alias = aliasOf(first);

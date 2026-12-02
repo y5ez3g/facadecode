@@ -5,7 +5,7 @@
 import type { Card } from '../webview/protocol';
 
 /**
- * What the host sends of who a card's agent is, as lines tests compare (PANEL-1.3, 1.5): `Agent: name · reference`, then its
+ * What the host sends of who a card's agent is, as lines tests compare (VIEW-12, VIEW-33): `Agent: name · reference`, then its
  * session's title where the card has one, `Session: value`. The page adds when it started and, as its details open, where it works.
  */
 export function linesOf(card: Pick<Card, 'name' | 'reference' | 'session'>): string[] {

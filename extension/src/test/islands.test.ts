@@ -76,7 +76,7 @@ function reachable(graph: SourceGraph, root: string): Set<string> {
 	return visited;
 }
 
-suite('Extension island interfaces (ISLANDS, ARCHITECTURE-1.3)', () => {
+suite('Extension island interfaces (ISLANDS, ISL-1)', () => {
 	test('each production file has one owner and imports only public names granted to it', () => {
 		const map = path.join(path.dirname(SOURCE_ROOT), 'islands.json');
 		const contracts: Contracts = JSON.parse(fs.readFileSync(map, 'utf8'));

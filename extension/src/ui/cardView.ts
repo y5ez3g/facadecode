@@ -9,11 +9,11 @@ import { PROGRAM_ICON, robotOf } from '../base/robot';
 import type { Card, DetailPlace } from '../webview/protocol';
 import { cliDisplayName } from './presentation';
 
-/** The words a card is said in, in the person's language (PANEL-1.4, 1.5, COLLABORATION-2.2). */
+/** The words a card is said in, in the person's language (VIEW-25, VIEW-38, VIEW-30). */
 export interface CardWords {
-	/** Each state as the accessible label says it (PANEL-1.4). */
+	/** Each state as the accessible label says it (VIEW-22). */
 	readonly states: { readonly [state in CardState]: string };
-	/** The second line's words (PANEL-1.4), each `{0}` its CLI's. */
+	/** The second line's words (VIEW-25), each `{0}` its CLI's. */
 	readonly error: (words: string) => string;
 	readonly errorUnworded: string;
 	readonly toolsDisconnected: string;
@@ -32,7 +32,7 @@ export interface CardWords {
 	readonly working: string;
 	readonly newResponse: string;
 	readonly stateUnavailable: string;
-	/** A Facade result's summary (COLLABORATION-2.2), each `{0}` the other agent's name, or the recipient's reference. */
+	/** A Facade result's summary (VIEW-30), each `{0}` the other agent's name, or the recipient's reference. */
 	readonly results: {
 		readonly requires: { readonly [need in Extract<FacadeResult, { kind: 'requires' }>['need']]: (agent: string) => string };
 		readonly toolsUnavailable: (agent: string) => string;
@@ -42,7 +42,7 @@ export interface CardWords {
 		readonly sendFailed: (recipient: string) => string;
 		readonly other: string;
 	};
-	/** The accessible label's words (PANEL-1.5): `Pinned`, and the second line's source said in words rather than by its mark. */
+	/** The accessible label's words (VIEW-38): `Pinned`, and the second line's source said in words rather than by its mark. */
 	readonly pinned: string;
 	readonly lastInput: (text: string) => string;
 	readonly lastFromAgent: (sender: string, text: string) => string;
@@ -50,7 +50,7 @@ export interface CardWords {
 	readonly facadeResult: (summary: string) => string;
 }
 
-/** The words a card is said in, in the window's language (PANEL-1.4, 1.5). */
+/** The words a card is said in, in the window's language (VIEW-25, VIEW-38). */
 export function cardWords(): CardWords {
 	return {
 		states: {
@@ -114,12 +114,12 @@ export function cardWords(): CardWords {
 	};
 }
 
-/** The mark of the person's own input on its card: someone at a computer, as `📨` marks a message and `🔔` a Facade result (PANEL-1.4). */
+/** The mark of the person's own input on its card: someone at a computer, as `📨` marks a message and `🔔` a Facade result (VIEW-29). */
 export const PERSON_MARK = '\u{1F9D1}‍\u{1F4BB}';
 const MESSAGE_MARK = '\u{1F4E8}';
 const RESULT_MARK = '\u{1F514}';
 
-/** What a card's dot and second line say (PANEL-1.4), and the second line as a screen reader hears it (PANEL-1.5). */
+/** What a card's dot and second line say (VIEW-25), and the second line as a screen reader hears it (VIEW-38). */
 export interface CardStatus {
 	readonly state: CardState;
 	readonly dot: Card['dot'];
@@ -128,13 +128,13 @@ export interface CardStatus {
 	readonly heard: string;
 }
 
-/** Its CLI's words with a leading word of theirs removed, as the second line says them (PANEL-1.4); empty where nothing is left. */
+/** Its CLI's words with a leading word of theirs removed, as the second line says them (VIEW-25); empty where nothing is left. */
 function wordsOf(text: string | undefined, leading: RegExp): string {
 	return (text ?? '').trim().replace(leading, '').trim();
 }
 
 /**
- * A card's dot and second line (PANEL-1.4): the first of six that holds - an error; an unreachable machine; what it requires the person
+ * A card's dot and second line (VIEW-25): the first of six that holds - an error; an unreachable machine; what it requires the person
  * for; its start; the last item sent to it, marked by who sent it as Facade Framework's record keeps it; else its state's own words.
  * `editorDone` is Done's editor layer, which the model decides.
  */
@@ -184,7 +184,7 @@ export function statusOf(facts: RunFacts, words: CardWords, editorDone = false):
 	return plain(state === 'working' ? words.working : state === 'idle' ? words.readyForInput : state === 'done' ? words.newResponse : words.stateUnavailable);
 }
 
-/** A Facade result's summary (COLLABORATION-2.2), worded from what Facade Framework's record says it reports, never from its text. */
+/** A Facade result's summary (VIEW-30), worded from what Facade Framework's record says it reports, never from its text. */
 function resultText(result: FacadeResult | undefined, words: CardWords): string {
 	const { results } = words;
 	switch (result?.kind) {
@@ -198,7 +198,7 @@ function resultText(result: FacadeResult | undefined, words: CardWords): string 
 	}
 }
 
-/** The maker avatars of the built-in CLIs, by API ID, in `media/agents` (PANEL-1.3). */
+/** The maker avatars of the built-in CLIs, by API ID, in `media/agents` (VIEW-15). */
 const AVATARS: { readonly [cli: string]: string } = {
 	claude: 'avatar-claude.png',
 	codex: 'avatar-codex.png',
@@ -215,7 +215,7 @@ const AVATARS: { readonly [cli: string]: string } = {
 };
 
 /**
- * A card's avatar (PANEL-1.3, CONFIGURATION-2.4), by the icon its CLI's entry shows: a built-in's maker avatar, or a robot. Anything else
+ * A card's avatar (VIEW-15), by the icon its CLI's entry shows: a built-in's maker avatar, or a robot. Anything else
  * - a CLI's name where no icon is known for it - shows a program's.
  */
 export function avatarOf(icon: string): NonNullable<Card['avatar']> {
@@ -226,21 +226,21 @@ export function avatarOf(icon: string): NonNullable<Card['avatar']> {
 /** What the model decides of a card beside its facts. */
 export interface CardInput {
 	readonly selected: boolean;
-	/** Its name repeats among this window's cards (PANEL-1.3). */
+	/** Its name repeats among this window's cards (VIEW-13). */
 	readonly repeated: boolean;
 	readonly menu: Card['menu'];
 	readonly words: CardWords;
-	/** Done's editor layer (PANEL-1.4). */
+	/** Done's editor layer (VIEW-24). */
 	readonly editorDone: boolean;
-	/** What its details and description name its session by: its CLI's name for it, else its title, as the card was drawn (PANEL-1.5). */
+	/** What its details and description name its session by: its CLI's name for it, else its title, as the card was drawn (VIEW-33). */
 	readonly session?: string;
-	/** Where it works, as its details say it, where the extension knows it (PANEL-1.5). */
+	/** Where it works, as its details say it, where the extension knows it (VIEW-33). */
 	readonly place?: DetailPlace;
 	readonly icon?: string;
 }
 
 /**
- * A running agent's card (PANEL-1.3-1.5): its name and full reference, its dot and second line by {@link statusOf}, and the accessible
+ * A running agent's card (VIEW-12, VIEW-25, VIEW-38): its name and full reference, its dot and second line by {@link statusOf}, and the accessible
  * label - name, reference, `Pinned`, CLI, state, second line in words. The page reckons how long ago it started.
  */
 export function cardOf(facts: RunFacts, input: CardInput): Card {

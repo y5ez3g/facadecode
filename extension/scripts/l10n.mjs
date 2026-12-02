@@ -1,4 +1,4 @@
-// Localization exporter and checker (ARCHITECTURE-4.4, UX-5.1). Repository-owned and repeatable: it reads the code with the
+// Localization exporter and checker (DEV-19). Repository-owned and repeatable: it reads the code with the
 // repository's pinned `typescript` and the translations under l10n/, and needs no language pack or temporary file.
 //
 //   node scripts/l10n.mjs export   rewrites l10n/bundle.l10n.json with exactly the texts the code passes to vscode.l10n.t
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 const ts = createRequire(import.meta.url)('typescript');
 
-/** The translated languages (UX-2.4); English is the source and the fallback. */
+/** The translated languages (DEV-18); English is the source and the fallback. */
 export const LOCALES = ['zh-cn', 'zh-tw', 'pt-br', 'es', 'ru', 'de', 'ja', 'fr', 'ko', 'tr', 'pl'];
 
 const REPOSITORY = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -307,7 +307,7 @@ export function check(root = REPOSITORY) {
 	for (const file of fs.readdirSync(at.l10n)) {
 		const match = /^(?:bundle\.l10n|package\.nls)\.(.+)\.json$/.exec(file);
 		if (match && !LOCALES.includes(match[1])) {
-			problems.push(`${file}: ${match[1]} is not a supported language (UX-2.4)`);
+			problems.push(`${file}: ${match[1]} is not a supported language (DEV-18)`);
 		}
 	}
 	return problems;

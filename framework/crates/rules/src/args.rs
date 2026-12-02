@@ -1,13 +1,13 @@
 //! How each CLI reads its arguments, as its rule file's `arguments` describes it: options with
 //! their values, configuration overrides, arguments that are no option's, and the end of the
-//! options. Facade Framework reads a settings entry's `args` this way (CONFIGURATION-3.1, CLIS-3.1): they may
+//! options. Facade Framework reads a settings entry's `args` this way (SET-11, ): they may
 //! hold no option or configuration key Facade Framework sets or decides itself, no option only a
 //! standalone launch takes, and no task, file or folder, which Facade Framework gives the CLI itself.
 //! An entry of type `custom` has its arguments passed as they are.
 
 use serde::Deserialize;
 
-/// The `arguments` section of a rule (CLIS-3.1). Each field names options by how the CLI writes
+/// The `arguments` section of a rule (SET-11). Each field names options by how the CLI writes
 /// them:
 ///
 /// | field | what it lists |
@@ -183,7 +183,7 @@ impl Iterator for Reader<'_> {
 }
 
 impl ArgsGrammar {
-    /// What is wrong with `args`, the entry's `args` at `setting` (CONFIGURATION-3.1, 4.1). Each
+    /// What is wrong with `args`, the entry's `args` at `setting` (SET-11, SET-5, SET-9, SET-13, SET-17, SEC-45). Each
     /// problem names the place and the option or key, never a value, which may be a secret.
     pub fn problems(&self, args: &[String], setting: &str) -> Vec<String> {
         self.problems_at(args, setting)
@@ -266,7 +266,7 @@ impl ArgsGrammar {
     }
 
     /// Every `option` in `args`, in each spelling the CLI reads it by itself (its value apart,
-    /// after `=`, or none), with its value (CLIS-3.1). Text that only looks like the option, as
+    /// after `=`, or none), with its value (SET-11). Text that only looks like the option, as
     /// another option's value or after the end of the options, is not it.
     pub fn found(&self, args: &[String], option: &str) -> Vec<Found> {
         let mut found = Vec::new();
@@ -304,7 +304,7 @@ impl ArgsGrammar {
         })
     }
 
-    /// The configuration overrides in `args`, in order, with their keys and values (CLIS-3.1), as
+    /// The configuration overrides in `args`, in order, with their keys and values (SET-11), as
     /// Codex reads `-c key=value`. None where one has no text, as a `-c` at the end.
     pub fn overrides(&self, args: &[String]) -> Option<Vec<Override>> {
         let mut overrides = Vec::new();

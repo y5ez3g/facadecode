@@ -44,7 +44,7 @@ async function failedStart(error: NodeJS.ErrnoException): Promise<StartupFailure
 
 const refusal = (code: string, errno: number, message: string): NodeJS.ErrnoException => Object.assign(new Error(message), { code, errno });
 
-suite('Windows Security blocking Facade Framework (ARCHITECTURE-6.5, VERIFICATION-5.3)', () => {
+suite('Windows Security blocking Facade Framework (WIN-17)', () => {
 	const blocked: readonly (readonly [string, NodeJS.ErrnoException])[] = [
 		['its program missing, as after a quarantine', refusal('ENOENT', -4058, 'spawn facade.exe ENOENT')],
 		['a start refused because the file holds a virus', refusal('UNKNOWN', 225, 'spawn UNKNOWN')],

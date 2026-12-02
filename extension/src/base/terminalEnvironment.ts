@@ -2,7 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The one environment rule of CLIS-1.2, shared by discovery and launch so that the program found is the program started: the
+// The one environment rule of TAB-39, shared by discovery and launch so that the program found is the program started: the
 // execution extension host's environment, the folder's `terminal.integrated.env.<platform>`, the `env` map of the default
 // terminal profile, then the run's own variables. No shell is started to find more.
 
@@ -11,10 +11,10 @@ import { setOwn } from './json';
 /** Environment variables as a process holds them. */
 export type Environment = { readonly [name: string]: string | undefined };
 
-/** A configured environment map: a string sets the variable, null removes it, an omitted name inherits (CLIS-1.2). */
+/** A configured environment map: a string sets the variable, null removes it, an omitted name inherits (TAB-39). */
 export type EnvironmentMap = { readonly [name: string]: string | null };
 
-/** The configured layers over the host's environment, lowest first (CLIS-1.2). */
+/** The configured layers over the host's environment, lowest first (TAB-39). */
 export interface EnvironmentLayers {
 	/** The execution extension host's environment; `${env:NAME}` reads it. */
 	readonly host: Environment;
@@ -22,12 +22,12 @@ export interface EnvironmentLayers {
 	readonly terminal?: EnvironmentMap;
 	/** The `env` map of the profile `terminal.integrated.defaultProfile.<platform>` names; none adds nothing. */
 	readonly profile?: EnvironmentMap;
-	/** The entry's `env` (CONFIGURATION-3.2). */
+	/** The entry's `env` (TAB-39). */
 	readonly launch?: EnvironmentMap;
 }
 
 /**
- * What every agent terminal is given over its layers (CLIS-1.2): no ELECTRON_RUN_AS_NODE, which would make an Electron-based CLI run
+ * What every agent terminal is given over its layers (TAB-40): no ELECTRON_RUN_AS_NODE, which would make an Electron-based CLI run
  * as Node, and VS Code's terminal program and colour depth.
  */
 export const AGENT_TERMINAL_VARIABLES: readonly { readonly name: string; readonly value: string | null }[] = [
@@ -60,7 +60,7 @@ function caseless(platform: NodeJS.Platform): boolean {
 	return platform === 'win32';
 }
 
-/** Whether the inherited variable `name` stays out of an agent's environment: the editor's own, or a session's (CLIS-1.2). */
+/** Whether the inherited variable `name` stays out of an agent's environment: the editor's own, or a session's (TAB-39). */
 function leftOut(name: string, platform: NodeJS.Platform): boolean {
 	const key = caseless(platform) ? name.toUpperCase() : name;
 	return key !== EDITOR_VARIABLE_KEPT && (SESSION_VARIABLES.has(key) || EDITOR_VARIABLES.some(pattern => pattern.test(key)));
@@ -121,7 +121,7 @@ export function setVariable(env: { [name: string]: string }, name: string, value
 	setOwn(env, kept ?? name, value);
 }
 
-/** `value` with each `${env:NAME}` read from the host's environment, an unset one empty (CLIS-1.2). */
+/** `value` with each `${env:NAME}` read from the host's environment, an unset one empty (TAB-39). */
 export function withHostVariables(value: string, host: Environment, platform: NodeJS.Platform = process.platform): string {
 	return value.replace(/\$\{env:(?<name>[^}]+)\}/g, (_, name: string) => variableOf(host, name, platform) ?? '');
 }
@@ -135,7 +135,7 @@ function applied(env: { [name: string]: string }, map: EnvironmentMap | undefine
 
 /**
  * The environment a CLI is found and started with in a destination folder, before its run's own variables: the layers in their
- * order (CLIS-1.2) - the host's as VS Code's terminal inherits it, without the editor's own variables or an earlier session's - then
+ * order (TAB-39) - the host's as VS Code's terminal inherits it, without the editor's own variables or an earlier session's - then
  * what every agent terminal has - no ELECTRON_RUN_AS_NODE, which would make an Electron-based CLI run as Node, and VS Code's terminal
  * program and colour depth. A configured layer sets what it names, any of those too.
  */

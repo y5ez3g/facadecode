@@ -169,7 +169,7 @@ export interface ChangedParams {
 	readonly change: AgentsChange | MachinesChange | ScreenChange;
 }
 
-/** A CLI a start can run: an entry of Facade Framework's settings file (CONFIGURATION-2.1). */
+/** A CLI a start can run: an entry of Facade Framework's settings file (SET-6, SET-8, SET-17). */
 export interface CliInfo {
 	readonly cli: string;
 	readonly display_name: string;

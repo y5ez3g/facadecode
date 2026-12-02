@@ -3,11 +3,11 @@
  *--------------------------------------------------------------------------------------------*/
 
 // The panel's webview: this window's agents as a chat app lists its contacts - the CLI's avatar with a dot saying only what is known,
-// the name and location, and the most useful known fact (PANEL-1.3, 1.4). The extension sends every card already decided; the page
-// keeps only its scroll position and the card the keyboard is on, and reports what the person did (PANEL-3.1). The list is one Tab
+// the name and location, and the most useful known fact (VIEW-12, VIEW-25). The extension sends every card already decided; the page
+// keeps only its scroll position and the card the keyboard is on, and reports what the person did (VIEW-58). The list is one Tab
 // stop that the arrows, Home, End and the page keys move, typing goes to a card by its name, Enter or Space opens it and F2 renames
-// it, as VS Code's lists have it (UX-2.3); a wheel scrolls it as one of those lists, by the person's list settings, and its
-// scrollbar overlays the content without taking layout width (PANEL-3.3).
+// it, as VS Code's lists have it (VIEW-54); a wheel scrolls it as one of those lists, by the person's list settings, and its
+// scrollbar overlays the content without taking layout width (VIEW-67).
 
 import { act, Browsing, Check, contrastAt, contrastOf, el, face, isBoolean, isNumber, isObject, isShaped, isString, isStrings, lookOf, button, page, post, saveBrowsing, savedBrowsing, strings, agoOf, agoChangesIn } from './dom';
 import { Card, DetailFacts, DetailPlace, PanelState, PlaceIcon, Scrolling } from './protocol';
@@ -16,18 +16,18 @@ import { cancelSmoothScroll, gliding, setScrolling, takeWheel } from './wheel';
 import { installScrollbar } from './scrollbar';
 import { installViewport, pageDimensions } from './viewport';
 
-/** Defined by the build: true only in the integration suite's build, whose probe the shipped page compiles out (UX-3.2). */
+/** Defined by the build: true only in the integration suite's build, whose probe the shipped page compiles out (DEV-8). */
 declare const FACADE_TEST_MODE: boolean;
 
 const list = document.getElementById('list') as HTMLElement;
 const empty = document.getElementById('empty') as HTMLElement;
-// No menu outside a card, not even the webview's own Cut/Copy/Paste; a card's context adds its own actions (PANEL-2.2). On the page's
+// No menu outside a card, not even the webview's own Cut/Copy/Paste; a card's context adds its own actions (VIEW-45). On the page's
 // root, not its body: a right click below the last card lands on the root, which the body does not reach down to
 document.documentElement.dataset.vscodeContext = JSON.stringify({ preventDefaultContextMenuItems: true });
 list.setAttribute('role', 'listbox');
 list.setAttribute('aria-label', strings.agents);
 
-/** Where state changes are said to a screen reader: politely, and only the dot's state, never a progress tick (PANEL-1.5). */
+/** Where state changes are said to a screen reader: politely, and only the dot's state, never a progress tick (VIEW-40). */
 const status = el('div', 'visually-hidden');
 status.setAttribute('role', 'status');
 status.setAttribute('aria-live', 'polite');
@@ -35,7 +35,7 @@ document.body.append(status);
 
 let state: PanelState = { revision: 0, loading: true, cards: [], cardCount: 0, filter: '', hidden: 0 };
 let stateReceivedAt = performance.now();
-/** Where the person was when this view last hid: restored on the first list drawn, without taking input focus (PANEL-3.1). */
+/** Where the person was when this view last hid: restored on the first list drawn, without taking input focus (VIEW-62). */
 let restoring = savedBrowsing();
 
 const DOTS: readonly unknown[] = ['working', 'attention', 'error', 'none'];
@@ -60,27 +60,27 @@ const isState: Check = value => isShaped(value, {
 	exited: isStrings
 });
 
-/** What the extension may send this page, by type: the fields each has beside its type and its page, and those it may have (PANEL-3.2). */
+/** What the extension may send this page, by type: the fields each has beside its type and its page, and those it may have (VIEW-61). */
 const isScrolling: Check = value => isShaped(value, { sensitivity: isNumber, fastSensitivity: isNumber, smooth: isBoolean, zoomFactor: value => isNumber(value) && (value as number) > 0 }, { scrollByPage: isBoolean, modernUI: isBoolean });
 const INCOMING: { readonly [type: string]: readonly [required: Readonly<Record<string, Check>>, optional?: Readonly<Record<string, Check>>] } = {
 	state: [{ state: isState }],
 	outcome: [{ action: isString, ok: isBoolean }, { reason: value => value === 'gone' || value === 'failed' }],
 	scrolling: [{ scrolling: isScrolling }],
-	// Show Agent Details: the details of the card of run `run`, for the keyboard (PANEL-1.5)
+	// Show Agent Details: the details of the card of run `run`, for the keyboard (VIEW-37)
 	details: [{ run: isString }],
-	// Where a card's agent works, read as its details opened where the extension did not know it (PANEL-1.5)
+	// Where a card's agent works, read as its details opened where the extension did not know it (VIEW-33)
 	inspected: [{ details: isDetailFacts }],
 	...(typeof FACADE_TEST_MODE !== 'undefined' && FACADE_TEST_MODE ? { probe: [{ id: isNumber, op: isString, selector: isString }, { index: isNumber }] as const } : {})
 };
 
-/** The run of the card the keyboard is on: the list's one Tab stop, the selected card's or the first until the person moves it (UX-2.3). */
+/** The run of the card the keyboard is on: the list's one Tab stop, the selected card's or the first until the person moves it (VIEW-53). */
 let keyed: string | undefined;
 /** Whether the person put the keyboard on {@link keyed} - its keys, a click, a screen reader - rather than it following the selection. */
 let keyedByPerson = false;
-/** What was typed to go to a card by its name, and when its last character came: characters within 750 ms combine (UX-2.3). */
+/** What was typed to go to a card by its name, and when its last character came: characters within 750 ms combine (VIEW-55). */
 let typed = { text: '', at: -Infinity };
 const TYPEAHEAD_MS = 750;
-/** The keys the list acts on beside typed characters, and the menu's key (UX-2.3). */
+/** The keys the list acts on beside typed characters, and the menu's key (VIEW-54). */
 const LIST_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageDown', 'PageUp', 'Enter', ' ', 'F2', 'ContextMenu']);
 
 /** The open actions this page sent, by action ID: a card whose open failed loses the highlight the click gave it at once. */
@@ -173,7 +173,7 @@ function render(): void {
 		renderList();
 		fitPlaces();
 		checkQuietText();
-		// Open details say their card as it is now (PANEL-1.5)
+		// Open details say their card as it is now (VIEW-35)
 		fillDetails();
 	} catch (err) {
 		post({ type: 'error', message: err instanceof Error ? err.stack ?? err.message : String(err) });
@@ -181,7 +181,7 @@ function render(): void {
 }
 
 function renderList(): void {
-	// Nothing until this window's runs are known: not an empty list a moment before the agents come (PANEL-1.1)
+	// Nothing until this window's runs are known: not an empty list a moment before the agents come (VIEW-4)
 	if (state.loading) {
 		empty.hidden = true;
 		return;
@@ -208,7 +208,7 @@ function themeColor(variable: string, property: 'color' | 'backgroundColor' = 'c
 /**
  * Where the theme's quieter colour is its text colour - Light Modern's is - nothing would read as quieter than the rest: the panel's
  * quieter text takes the text colour at 75%, the dimming chosen for it, where that keeps 4.5:1 on the side
- * bar and on the hover colour (UX-2.1). A high contrast theme keeps its colours whole.
+ * bar and on the hover colour (VIEW-48). A high contrast theme keeps its colours whole.
  */
 function checkFlatDim(): void {
 	const kind = document.body.classList;
@@ -223,13 +223,13 @@ checkFlatDim();
 /** How far a robot's eyes move toward the pointer, at most, as a part of its face's width; and how much of the way they go each frame. */
 const EYE_REACH = 4 / 32;
 const EYE_EASE = 0.25;
-/** The pointer position while it is in the panel, kept through focus changes and temporary menu handoffs (PANEL-1.3). */
+/** The pointer position while it is in the panel, kept through focus changes and temporary menu handoffs (VIEW-17). */
 let pointerAt: { readonly x: number; readonly y: number } | undefined;
 let looking = 0;
 const eyesAt = new WeakMap<HTMLElement, { x: number; y: number }>();
 
 /**
- * Moves each robot's eyes a step toward the last pointer position (PANEL-1.3), the full reach once it is a face and a half away -
+ * Moves each robot's eyes a step toward the last pointer position (VIEW-17), the full reach once it is a face and a half away -
  * not at all with reduced motion. No position means looking ahead. It stops once every pair is
  * where it looks, so that a still panel computes nothing.
  */
@@ -274,18 +274,18 @@ function lookSoon(): void {
 		looking = requestAnimationFrame(look);
 	}
 }
-/** Pointer capture can deliver movement beyond the viewport without a leave event (PANEL-1.3). */
+/** Pointer capture can deliver movement beyond the viewport without a leave event (VIEW-17). */
 function insidePanel(event: MouseEvent): boolean {
 	return event.clientX >= 0 && event.clientX < window.innerWidth && event.clientY >= 0 && event.clientY < window.innerHeight;
 }
 
-/** A pointer gone from the panel no longer gives the eyes a target (PANEL-1.3). */
+/** A pointer gone from the panel no longer gives the eyes a target (VIEW-17). */
 function lookAhead(): void {
 	pointerAt = undefined;
 	lookSoon();
 }
 
-// Focus alone says nothing about where the pointer is: clicking a card can focus its terminal (PANEL-1.3).
+// Focus alone says nothing about where the pointer is: clicking a card can focus its terminal (VIEW-17).
 for (const type of ['pointerover', 'pointermove', 'pointerdown'] as const) {
 	document.addEventListener(type, event => { pointerAt = insidePanel(event) ? { x: event.clientX, y: event.clientY } : undefined; lookSoon(); });
 }
@@ -304,7 +304,7 @@ const themeChanged = () => {
 
 /**
  * Where the selected card's quieter text - its second line, short ID and Pin at 80% - would read below 4.5:1 on the selection, the
- * theme's selected text is drawn whole (UX-2.1). A translucent selection, whose look depends on what is under it, is not measured.
+ * theme's selected text is drawn whole (VIEW-48). A translucent selection, whose look depends on what is under it, is not measured.
  */
 function checkQuietText(): void {
 	const selected = list.querySelector<HTMLElement>('.item.agent.selected');
@@ -316,7 +316,7 @@ function checkQuietText(): void {
 	document.body.classList.toggle('whole-quiet-text', contrast !== undefined && contrast < 4.5);
 }
 
-/** Whether `element` is all in view: only such a card closes up as it leaves; one out of view or cut by an edge goes at once (UX-2.2). */
+/** Whether `element` is all in view: only such a card closes up as it leaves; one out of view or cut by an edge goes at once (VIEW-51). */
 function inView(element: HTMLElement): boolean {
 	const { visibleTop, visibleBottom } = pageDimensions();
 	const box = element.getBoundingClientRect();
@@ -326,7 +326,7 @@ function inView(element: HTMLElement): boolean {
 /**
  * A card whose process ended normally, in view: it fades as its row closes up from the height it has, 150 ms accelerating as Fluent's
  * exits do, out of the Tab order and the accessibility tree at once, the cards under it rising with it. One that ends while the list
- * glides goes at once instead, the glide going on (UX-2.2, PANEL-3.3).
+ * glides goes at once instead, the glide going on (VIEW-51).
  */
 function collapse(element: HTMLElement): void {
 	element.style.setProperty('--facade-closing-height', `${element.getBoundingClientRect().height}px`);
@@ -380,7 +380,7 @@ type EmptyPart =
 	| { readonly kind: 'button'; readonly text: string; readonly run: () => void; readonly secondary?: true };
 
 /**
- * No card to show, said as VS Code's own views say it, for why (PANEL-1.2): no agent runs anywhere - New Agent and Resume Agent; the
+ * No card to show, said as VS Code's own views say it, for why (VIEW-6): no agent runs anywhere - New Agent and Resume Agent; the
  * filter hides those that run - how many, Show All Agents and New Agent. None while there are cards or while loading.
  */
 function emptyParts(): readonly EmptyPart[] {
@@ -390,7 +390,7 @@ function emptyParts(): readonly EmptyPart[] {
 				{ kind: 'button', text: strings.resumeAgent, run: () => act('resume'), secondary: true }];
 		case 'noMatch':
 			return [
-				// Hidden by the filter, running elsewhere: how many (PANEL-1.2)
+				// Hidden by the filter, running elsewhere: how many (VIEW-6)
 				{
 					kind: 'text',
 					text: state.hidden === 1 ? strings.otherAgent : strings.otherAgents.replace('{0}', String(state.hidden))
@@ -433,7 +433,7 @@ interface Drawn {
 	readonly name: HTMLElement;
 	readonly top: HTMLElement;
 	readonly line: HTMLElement;
-	/** The buttons at the first line's end while the pointer is on the card: its details, its menu, and its Pin where it has one (PANEL-1.3). */
+	/** The buttons at the first line's end while the pointer is on the card: its details, its menu, and its Pin where it has one (VIEW-19). */
 	readonly actions: HTMLElement;
 	readonly info: HTMLButtonElement;
 	readonly gear: HTMLButtonElement;
@@ -445,16 +445,16 @@ interface Drawn {
 
 /** The cards on the list by run ID, as drawn last; none before the first draw. */
 let drawn: Map<string, Drawn> | undefined;
-/** The cards drawn after the first draw, by when they came: one the person started scrolls into view as it is selected (PANEL-2.1). */
+/** The cards drawn after the first draw, by when they came: one the person started scrolls into view as it is selected (VIEW-43). */
 const arrived = new Map<string, number>();
 /** How long a new card waits to be selected to scroll into view: a person's start selects it within a state or two. */
 const ARRIVED_MS = 2_000;
-/** The filter the cards were drawn for last: another shows its cards at once, without motion (UX-2.2). */
+/** The filter the cards were drawn for last: another shows its cards at once, without motion (VIEW-50). */
 let drawnFilter: string | undefined;
 
 /**
- * Draws `cards` in their order. A card keeps its element, face and dot through every change of what it says (PANEL-3.2); a new card
- * opens in 200 ms, except on the first draw, a change of filter or with reduced motion (UX-2.2); a card whose process ended
+ * Draws `cards` in their order. A card keeps its element, face and dot through every change of what it says (VIEW-58); a new card
+ * opens in 200 ms, except on the first draw, a change of filter or with reduced motion (VIEW-50, VIEW-51); a card whose process ended
  * normally, in view, fades out in 150 ms, and any other card gone - one the filter hides, one that ends while the list glides - goes
  * at once.
  */
@@ -474,7 +474,7 @@ function draw(cards: readonly Card[]): void {
 				animate(entry.element, 'opening');
 			}
 		} else if (entry.card.stateText !== card.stateText) {
-			// An agent without a name said by its reference, as its card shows it (PANEL-1.3)
+			// An agent without a name said by its reference, as its card shows it (VIEW-40)
 			said.push(`${card.name || card.reference}: ${card.stateText}`);
 		}
 		update(entry, card);
@@ -512,7 +512,7 @@ function draw(cards: readonly Card[]): void {
 		}
 	}
 	drawn = next;
-	// A new card goes last in its area (PANEL-2.1): the one the person started, selected, scrolls into view; an agent's does not
+	// A new card goes last in its area (VIEW-41, VIEW-43): the one the person started, selected, scrolls into view; an agent's does not
 	for (const [run, at] of arrived) {
 		if (!next.has(run) || performance.now() - at > ARRIVED_MS) {
 			arrived.delete(run);
@@ -539,18 +539,18 @@ function draw(cards: readonly Card[]): void {
 	if (menuOn && next.get(menuOn.card.runId) !== menuOn) {
 		clearMenu();
 	}
-	// Said once for the whole state, and only where it changed: no repeated announcement of the same state (PANEL-1.5)
+	// Said once for the whole state, and only where it changed: no repeated announcement of the same state (VIEW-40)
 	const announcement = said.join('. ');
 	if (announcement && status.textContent !== announcement) {
 		status.textContent = announcement;
 	}
 }
 
-/** A card's element and its parts, as a chat app draws a contact: avatar with its dot, then two lines (PANEL-1.3). */
+/** A card's element and its parts, as a chat app draws a contact: avatar with its dot, then two lines (VIEW-11). */
 function make(card: Card): Drawn {
 	const element = el('div', 'item agent');
 	element.dataset.run = card.runId;
-	// An option of the list, focusable by the pointer and the keys; the list's one Tab stop is the keyboard's card alone (UX-2.3)
+	// An option of the list, focusable by the pointer and the keys; the list's one Tab stop is the keyboard's card alone (VIEW-53)
 	element.setAttribute('role', 'option');
 	element.tabIndex = -1;
 	const avatar = el('span', 'avatar');
@@ -567,7 +567,7 @@ function make(card: Card): Drawn {
 	body.append(top, bottom);
 	element.append(avatar, body);
 	// Its buttons, for the pointer alone: the keyboard has F2, Shift+F10 and the menu key, and a screen reader the card's description
-	// (PANEL-1.3, 1.5, UX-2.3)
+	// (VIEW-20, VIEW-39, VIEW-54)
 	const actions = el('span', 'actions');
 	actions.setAttribute('aria-hidden', 'true');
 	const info = action('details-button', detailsIcon());
@@ -592,17 +592,17 @@ function make(card: Card): Drawn {
 		act(entry.card.pinned ? 'unpin' : 'pin', entry.card.runId);
 	});
 	// A press on a button puts the keyboard on its card - its Tab stop and the focus, the selection where it was - so that the keys go
-	// on from it once what the button opened closes (UX-2.3)
+	// on from it once what the button opened closes (VIEW-20)
 	for (const button of [info, gear, pinButton]) {
 		button.addEventListener('pointerdown', () => {
 			// But for the ⓘ of its own open details with the focus in them: the focus leaving would close them, and its click open them
-			// again. Its click closes them, the focus going back to the card (PANEL-1.5)
+			// again. Its click closes them, the focus going back to the card (VIEW-32)
 			if (button !== info || detailed !== entry || !details.contains(document.activeElement)) {
 				keyboardTo(entry);
 			}
 		});
 	}
-	// Its description says how long ago it started: as of now, where it gets the focus, however long since the last state (PANEL-1.5)
+	// Its description says how long ago it started: as of now, where it gets the focus, however long since the last state (VIEW-39)
 	element.addEventListener('focus', () => describe(entry));
 	element.addEventListener('click', () => open(entry.card.runId));
 	return entry;
@@ -617,7 +617,7 @@ function keyboardTo(entry: Drawn): void {
 	rememberBrowsing();
 }
 
-/** One of a card's buttons: no Tab stop of its own, and never the focus itself - a press gives it to the button's card (PANEL-1.3). */
+/** One of a card's buttons: no Tab stop of its own, and never the focus itself - a press gives it to the button's card (VIEW-20). */
 function action(kind: string, icon: SVGSVGElement): HTMLButtonElement {
 	const element = el('button', `action ${kind}`);
 	element.type = 'button';
@@ -643,7 +643,7 @@ function setHovered(entry: Drawn, on: boolean): void {
 	}
 }
 
-// Keep the mouse exit signal too: it was the panel's original way to notice leaving the webview (PANEL-1.3).
+// Keep the mouse exit signal too: it was the panel's original way to notice leaving the webview (VIEW-17).
 for (const type of ['pointerout', 'mouseout'] as const) {
 	document.addEventListener(type, event => {
 		if (!event.relatedTarget) {
@@ -657,7 +657,7 @@ for (const type of ['pointerout', 'mouseout'] as const) {
 }
 
 /**
- * Where the page last knew the pointer to be (PANEL-2.2). `seen`: as its events say. `taken`: the page heard that the pointer left
+ * Where the page last knew the pointer to be (VIEW-46). `seen`: as its events say. `taken`: the page heard that the pointer left
  * while a card's menu was open - as it does at the pointer's first move once the editor shows the menu in its window over the page,
  * unless its menus are native - and the pointer may be on the card still. `awaited`: the menu closed, and the page waits for the
  * pointer's next event to say where it is.
@@ -723,7 +723,7 @@ function refit(entry: Drawn): void {
 	fitCardTop(entry.top, entry.name, entry.card.name || entry.card.reference);
 }
 
-/** Says on a card what its state says now, in place: no node replaced but a face whose avatar changed (PANEL-3.2). */
+/** Says on a card what its state says now, in place: no node replaced but a face whose avatar changed (VIEW-58). */
 function update(entry: Drawn, card: Card): void {
 	entry.card = card;
 	const { element } = entry;
@@ -735,14 +735,14 @@ function update(entry: Drawn, card: Card): void {
 	if (!entry.dot.classList.contains(card.dot)) {
 		entry.dot.className = `dot ${card.dot}`;
 	}
-	// The name's text is the fitting's, which shows as much of it as fits (PANEL-1.3)
-	// Its full reference after a name that repeats, quieter, with no separator; no location or machine mark (PANEL-1.3)
+	// The name's text is the fitting's, which shows as much of it as fits (VIEW-14)
+	// Its full reference after a name that repeats, quieter, with no separator; no location or machine mark (VIEW-13)
 	const place = JSON.stringify([card.pinned, card.repeated && card.reference]);
 	if (place !== entry.place) {
 		entry.place = place;
 		entry.top.replaceChildren(entry.name, ...card.repeated ? [el('span', 'short-id', card.reference)] : [], ...card.pinned ? [pin()] : [], entry.actions);
 	}
-	// The Pin button where the card can be pinned or unpinned, filled where it is pinned as its passive Pin is (PANEL-1.3)
+	// The Pin button where the card can be pinned or unpinned, filled where it is pinned as its passive Pin is (VIEW-21)
 	const pinnable = card.pinned === true || card.pinnable === true;
 	element.classList.toggle('pinnable', pinnable);
 	element.classList.toggle('pinned', card.pinned === true);
@@ -758,7 +758,7 @@ function update(entry: Drawn, card: Card): void {
 	element.classList.toggle('selected', card.selected);
 	element.setAttribute('aria-selected', String(card.selected));
 	element.setAttribute('aria-label', card.label);
-	// What its details say, for a screen reader (PANEL-1.5)
+	// What its details say, for a screen reader (VIEW-39)
 	describe(entry);
 	element.dataset.vscodeContext = contextOf(card);
 }
@@ -776,7 +776,7 @@ const PIN_PATH = "M10.0589 2.44511C9.34701 1.73063 8.14697 1.90829 7.67261 2.798
 /** The Pin's outer contour alone: the filled Pin of a pinned card. */
 const PIN_FILLED_PATH = PIN_PATH.slice(0, PIN_PATH.indexOf('Z') + 1);
 
-/** VS Code's own gear and info icons - codicons `gear` and `info`: a card's menu and details (PANEL-1.3). */
+/** VS Code's own gear and info icons - codicons `gear` and `info`: a card's menu and details (VIEW-19). */
 const GEAR_PATH = "M7.99997 6C6.89497 6 5.99997 6.895 5.99997 8C5.99997 9.105 6.89497 10 7.99997 10C9.10497 10 9.99997 9.105 9.99997 8C9.99997 6.895 9.10497 6 7.99997 6ZM7.99997 9C7.44797 9 6.99997 8.552 6.99997 8C6.99997 7.448 7.44797 7 7.99997 7C8.55197 7 8.99997 7.448 8.99997 8C8.99997 8.552 8.55197 9 7.99997 9ZM14.565 9.715L13.279 8.628C13.245 8.599 13.213 8.567 13.184 8.533C12.888 8.186 12.931 7.667 13.279 7.372L14.565 6.285C14.693 6.177 14.742 6.003 14.691 5.844C14.386 4.903 13.882 4.04 13.219 3.308C13.139 3.22 13.027 3.172 12.912 3.172C12.865 3.172 12.818 3.18 12.773 3.196L11.186 3.761C11.144 3.776 11.1 3.788 11.056 3.796C11.006 3.805 10.956 3.81 10.907 3.81C10.515 3.81 10.167 3.532 10.094 3.134L9.79097 1.482C9.76097 1.318 9.63397 1.188 9.46997 1.153C8.98997 1.051 8.49897 1 8.00097 1C7.50297 1 7.01097 1.052 6.53097 1.153C6.36697 1.188 6.23997 1.318 6.20997 1.482L5.90797 3.134C5.89997 3.178 5.88797 3.221 5.87297 3.263C5.75197 3.6 5.43397 3.81 5.09397 3.81C5.00197 3.81 4.90797 3.794 4.81597 3.762L3.22897 3.197C3.18397 3.181 3.13597 3.173 3.08997 3.173C2.97497 3.173 2.86297 3.221 2.78297 3.309C2.11897 4.041 1.61597 4.904 1.30997 5.845C1.25797 6.004 1.30797 6.178 1.43597 6.286L2.72197 7.373C2.75597 7.402 2.78797 7.434 2.81697 7.468C3.11297 7.815 3.06997 8.334 2.72197 8.629L1.43597 9.716C1.30797 9.824 1.25897 9.998 1.30997 10.157C1.61497 11.098 2.11897 11.961 2.78297 12.693C2.86297 12.781 2.97497 12.829 3.08997 12.829C3.13697 12.829 3.18397 12.821 3.22897 12.805L4.81597 12.24C4.85797 12.225 4.90197 12.213 4.94597 12.205C4.99597 12.196 5.04597 12.192 5.09497 12.192C5.48697 12.192 5.83497 12.47 5.90797 12.868L6.20997 14.52C6.23997 14.684 6.36697 14.814 6.53097 14.849C7.01097 14.951 7.50297 15.002 8.00097 15.002C8.49897 15.002 8.99097 14.95 9.46997 14.849C9.63397 14.814 9.76097 14.684 9.79097 14.52L10.094 12.868C10.102 12.824 10.114 12.781 10.129 12.739C10.25 12.402 10.568 12.192 10.908 12.192C11 12.192 11.094 12.208 11.186 12.24L12.772 12.805C12.818 12.821 12.865 12.829 12.911 12.829C13.026 12.829 13.138 12.781 13.218 12.693C13.882 11.961 14.385 11.098 14.69 10.157C14.742 9.998 14.692 9.824 14.564 9.716L14.565 9.715ZM12.728 11.726L11.521 11.296C11.323 11.226 11.117 11.19 10.908 11.19C10.139 11.19 9.44697 11.676 9.18797 12.399C9.15397 12.492 9.12897 12.588 9.11097 12.686L8.88097 13.937C8.59097 13.979 8.29597 14 8.00097 14C7.70597 14 7.41097 13.979 7.11997 13.936L6.89097 12.685C6.73197 11.818 5.97697 11.189 5.09497 11.189C4.98697 11.189 4.87697 11.199 4.76597 11.219C4.66897 11.237 4.57397 11.262 4.47997 11.295L3.27297 11.725C2.90497 11.264 2.61097 10.759 2.39397 10.214L3.36797 9.391C3.74097 9.076 3.96797 8.634 4.00797 8.148C4.04797 7.662 3.89497 7.19 3.57797 6.818C3.51397 6.743 3.44297 6.672 3.36797 6.608L2.39397 5.785C2.61097 5.24 2.90497 4.734 3.27297 4.274L4.47997 4.704C4.67797 4.774 4.88397 4.81 5.09397 4.81C5.86297 4.81 6.55497 4.324 6.81397 3.601C6.84797 3.507 6.87297 3.411 6.89097 3.314L7.11997 2.063C7.41097 2.021 7.70597 1.999 8.00097 1.999C8.29597 1.999 8.59097 2.02 8.88097 2.062L9.10997 3.313C9.26897 4.18 10.024 4.809 10.906 4.809C11.014 4.809 11.124 4.799 11.234 4.779C11.331 4.761 11.427 4.736 11.521 4.703L12.728 4.273C13.096 4.733 13.39 5.239 13.607 5.784L12.634 6.607C12.261 6.922 12.033 7.364 11.994 7.85C11.954 8.336 12.107 8.809 12.424 9.18C12.489 9.256 12.559 9.326 12.635 9.39L13.609 10.213C13.392 10.758 13.098 11.264 12.73 11.724L12.728 11.726Z";
 const INFO_PATH = "M8.49902 7.49998C8.49902 7.22384 8.27517 6.99998 7.99902 6.99998C7.72288 6.99998 7.49902 7.22384 7.49902 7.49998V10.5C7.49902 10.7761 7.72288 11 7.99902 11C8.27517 11 8.49902 10.7761 8.49902 10.5V7.49998ZM8.74807 5.50001C8.74807 5.91369 8.41271 6.24905 7.99903 6.24905C7.58535 6.24905 7.25 5.91369 7.25 5.50001C7.25 5.08633 7.58535 4.75098 7.99903 4.75098C8.41271 4.75098 8.74807 5.08633 8.74807 5.50001ZM8 1C4.13401 1 1 4.13401 1 8C1 11.866 4.13401 15 8 15C11.866 15 15 11.866 15 8C15 4.13401 11.866 1 8 1ZM2 8C2 4.68629 4.68629 2 8 2C11.3137 2 14 4.68629 14 8C14 11.3137 11.3137 14 8 14C4.68629 14 2 11.3137 2 8Z";
 
@@ -800,7 +800,7 @@ const pinIcon = (filled: boolean) => icon('pin-icon', [['path', { d: filled ? PI
 const gearIcon = () => icon('gear-icon', [['path', { d: GEAR_PATH }]]);
 const detailsIcon = () => icon('details-icon', [['path', { d: INFO_PATH }]]);
 
-/** A pinned card's passive Pin, filled, at its first line's end, where the Pin button takes its place under the pointer (PANEL-1.3). */
+/** A pinned card's passive Pin, filled, at its first line's end, where the Pin button takes its place under the pointer (VIEW-18). */
 function pin(): HTMLElement {
 	const element = el('span', 'pin');
 	element.setAttribute('aria-hidden', 'true');
@@ -808,14 +808,14 @@ function pin(): HTMLElement {
 	return element;
 }
 
-// ---- A card's details (PANEL-1.5): its ⓘ, or Show Agent Details, opens them under the card as Fluent's info button opens its
+// ---- A card's details (VIEW-32): its ⓘ, or Show Agent Details, opens them under the card as Fluent's info button opens its
 // popover - what it works on, who the agent is, when it started and where it works: its title, its name, its time, then its place,
 // each such fact after its icon. Esc, a press elsewhere, the ⓘ again, the focus leaving them,
 // a scroll or the view losing the focus closes them. Open, they follow the card's state: a fact's words are written again only where
 // they changed, and those with selected text in them once the selection ends ----
 
 /**
- * The details' icons (PANEL-1.5), each VS Code's and meaning there and in Facade Extension what it means here: codicon `comment-discussion` for a
+ * The details' icons (VIEW-33), each VS Code's and meaning there and in Facade Extension what it means here: codicon `comment-discussion` for a
  * conversation's title, as VS Code's chat marks a conversation; `tag` for who - its name and ID - `clockface` for when it started; and
  * for where, those Facade Extension's location pickers give a main checkout, a worktree and a folder - `repo`, `worktree`, `folder`.
  */
@@ -844,7 +844,7 @@ function fact(mark: SVGSVGElement): Fact {
 	return { row, label, value };
 }
 
-/** A localized `Label: {0}`'s words before its value, which every language keeps last (PANEL-1.5). */
+/** A localized `Label: {0}`'s words before its value, which every language keeps last (VIEW-37). */
 function labelOf(template: string): string {
 	return template.replace('{0}', '');
 }
@@ -857,11 +857,11 @@ details.setAttribute('aria-hidden', 'true');
 const detailsArrow = el('span', 'details-arrow');
 const detailsScroll = el('div', 'details-scroll');
 detailsScroll.tabIndex = -1;
-// Four lines: the conversation's title, who the agent is, when it started, where it works (PANEL-1.5)
+// Four lines: the conversation's title, who the agent is, when it started, where it works (VIEW-33)
 const detailsFacts = el('div', 'details-facts');
 const detailsTitle = fact(icon('fact-icon', [['path', { d: TALK_PATH }]]));
 const detailsWho = fact(icon('fact-icon', [['path', { d: TAG_PATH }]]));
-// The dialog is named by who the agent is (PANEL-1.5)
+// The dialog is named by who the agent is (VIEW-37)
 detailsWho.value.id = 'facade-details-title';
 const detailsStarted = fact(icon('fact-icon', [['path', { d: CLOCK_PATH }]]));
 let placeIcon: PlaceIcon = 'repo';
@@ -883,7 +883,7 @@ let detailsAbove: boolean | undefined;
 let detailsClock = 0;
 /** A fact's words changed while text in it was selected: they are written once the selection ends. */
 let detailsPending = false;
-/** Opened for a card whose place the host has not said yet: unseen until it has, then all four lines at once (PANEL-1.5). */
+/** Opened for a card whose place the host has not said yet: unseen until it has, then all four lines at once (VIEW-33). */
 let detailsWaiting = false;
 /** Show Agent Details opened them: the focus goes into them as they show. */
 let detailsByKeyboard = false;
@@ -900,10 +900,10 @@ function toggleDetails(entry: Drawn): void {
 }
 
 /**
- * Opens `entry`'s details as Fluent's popover enters (UX-2.2): fading in as they slide 10 px in from the ⓘ's side, over 400 ms
- * slowing to a stop, all four lines drawn at once from what the card says (PANEL-1.5). Where the host has not said where it works yet,
+ * Opens `entry`'s details as Fluent's popover enters (VIEW-32): fading in as they slide 10 px in from the ⓘ's side, over 400 ms
+ * slowing to a stop, all four lines drawn at once from what the card says (VIEW-33). Where the host has not said where it works yet,
  * they ask and stay unseen until it answers, then show all four together, never three and then the fourth. For the pointer the focus
- * stays on their card, for the keyboard it goes into them as they show (UX-2.3).
+ * stays on their card, for the keyboard it goes into them as they show (VIEW-37).
  */
 function openDetails(entry: Drawn, keyboard: boolean): void {
 	if (detailed !== entry) {
@@ -933,7 +933,7 @@ function openDetails(entry: Drawn, keyboard: boolean): void {
 	}
 }
 
-/** Shows the details of `entry`, all four lines written, as they enter (UX-2.2); the focus in them where the keyboard opened them. */
+/** Shows the details of `entry`, all four lines written, as they enter (VIEW-51); the focus in them where the keyboard opened them. */
 function revealDetails(entry: Drawn): void {
 	details.removeAttribute('aria-hidden');
 	fillDetails();
@@ -960,7 +960,7 @@ function placeOfCard(card: Card): DetailPlace | undefined {
 
 /**
  * Closes the details, the focus first: back to their card where it was in them and the person closed them - Esc, the ⓘ, a scroll - to
- * the keyboard's card where their card went, left where the person put it else. Then gone at once, as Fluent's popover leaves (UX-2.2).
+ * the keyboard's card where their card went, left where the person put it else. Then gone at once, as Fluent's popover leaves (VIEW-32).
  */
 function closeDetails(why: Closing): void {
 	const entry = detailed;
@@ -990,7 +990,7 @@ function closeDetails(why: Closing): void {
 }
 
 /**
- * Writes the open details from their card as it is now, and places them (PANEL-1.5): the session, `-` without one; the full reference;
+ * Writes the open details from their card as it is now, and places them (VIEW-33, VIEW-34): the session, `-` without one; the full reference;
  * when it started; where it works - as the card says it, else as the host read it for them.
  */
 function fillDetails(): void {
@@ -1052,7 +1052,7 @@ document.addEventListener('selectionchange', () => {
 	}
 });
 
-/** Says the open details' start again at the next age where its words change, from the start and clock their card has now (PANEL-1.5). */
+/** Says the open details' start again at the next age where its words change, from the start and clock their card has now (VIEW-35). */
 function scheduleDetailsClock(): void {
 	window.clearTimeout(detailsClock);
 	const startedAt = detailed?.card.startedAt;
@@ -1061,24 +1061,24 @@ function scheduleDetailsClock(): void {
 	}
 }
 
-/** `Started {0}`, how long ago the card's agent started by the host's clock, in the short words or a screen reader's full ones (PANEL-1.5). */
+/** `Started {0}`, how long ago the card's agent started by the host's clock, in the short words or a screen reader's full ones (VIEW-36). */
 function startedOf(card: Card, now: number, full = false): string | undefined {
 	if (card.startedAt === undefined) {
 		return undefined;
 	}
 	// "Started 5 mins ago" is one unit: a line that wraps breaks before it. Within the sentence, a language's word that begins a list's
-	// line - Vor, Il y a - begins it in lower case. A start ahead of the clock is the locale's whole date and time (UX-2.4)
+	// line - Vor, Il y a - begins it in lower case. A start ahead of the clock is the locale's whole date and time (VIEW-36)
 	const ago = agoOf(card.startedAt, now, strings.ago, full);
 	const when = card.startedAt > now ? ago : (ago.charAt(0).toLocaleLowerCase(document.documentElement.lang || undefined) + ago.slice(1)).replace(/ /gu, ' ');
 	return strings.started.replace(/ (?=\{0\})/u, ' ').replace('{0}', () => when);
 }
 
-/** Now by the host's clock: its time as it sent the state, and the time gone by since (PANEL-1.5). */
+/** Now by the host's clock: its time as it sent the state, and the time gone by since (VIEW-36). */
 function nowOf(): number {
 	return state.clockAt === undefined ? Date.now() : state.clockAt + Math.max(0, performance.now() - stateReceivedAt);
 }
 
-/** What a screen reader is told of a card beyond its label (PANEL-1.5): its session's title where it has one, reference, start and path. */
+/** What a screen reader is told of a card beyond its label (VIEW-39): its session's title where it has one, reference, start and path. */
 function descriptionOf(card: Card): string {
 	return [
 		card.session ? strings.session.replace('{0}', () => card.session!) : '',
@@ -1126,14 +1126,14 @@ function placeDetails(entry: Drawn): void {
 	detailsArrow.style.left = `${Math.min(Math.max(at.left + at.width / 2 - left - 6, 8), Math.max(8, width - 20))}px`;
 }
 
-/** Where the theme's quieter colour reads below 4.5:1 on the editor's hover colour, the details' icons take its text colour (UX-2.1). */
+/** Where the theme's quieter colour reads below 4.5:1 on the editor's hover colour, the details' icons take its text colour (VIEW-48). */
 function checkDetailQuiet(): void {
 	details.classList.remove('plain-quiet');
 	const contrast = contrastOf(getComputedStyle(detailsMore).color, getComputedStyle(details).backgroundColor);
 	details.classList.toggle('plain-quiet', contrast !== undefined && contrast < 4.5);
 }
 
-/** Show Agent Details: the card scrolled into view as little as it takes, then its details opened with the focus in them (UX-2.3). */
+/** Show Agent Details: the card scrolled into view as little as it takes, then its details opened with the focus in them (VIEW-37). */
 function detailsByKey(run: string): void {
 	const entry = drawn?.get(run);
 	if (!entry) {
@@ -1200,7 +1200,7 @@ window.addEventListener('scroll', () => {
 		placeDetails(detailed);
 	}
 }, { passive: true });
-// The view resized: open details stay, placed again, as wide as their card and on the side they opened on while they fit there (PANEL-1.5)
+// The view resized: open details stay, placed again, as wide as their card and on the side they opened on while they fit there (VIEW-34)
 window.addEventListener('resize', () => {
 	if (detailed) {
 		placeDetails(detailed);
@@ -1220,7 +1220,7 @@ details.addEventListener('wheel', event => {
 	}
 }, { passive: false });
 
-// ---- A card's menu (PANEL-2.2): its gear's, a left click as the panel's every action is; Shift+F10 and the menu key open it too. A
+// ---- A card's menu (VIEW-44): its gear's, a left click as the panel's every action is; Shift+F10 and the menu key open it too. A
 // right click opens nothing: on macOS it leaves an inactive window inactive, and the editor would show the menu in the active one ----
 
 /** The card whose menu its gear or a key opened: it keeps its buttons while the editor shows the menu. */
@@ -1234,7 +1234,7 @@ let menuShown = false;
 let menusOpened = 0;
 let menuMarked = 0;
 
-/** Opens `entry`'s menu under its gear: the webview reads the menu's context from the card, as for a right click on it (PANEL-2.2). */
+/** Opens `entry`'s menu under its gear: the webview reads the menu's context from the card, as for a right click on it (VIEW-44). */
 function openMenu(entry: Drawn): void {
 	closeDetails('menu');
 	clearMenu();
@@ -1272,7 +1272,7 @@ function clearMenu(): void {
 }
 
 // The editor marks the page while its menu shows; the card the menu is of keeps its buttons until it closes, and the card the pointer
-// was on stays as under it until the page hears of the pointer again: the press that closed the menu reached the menu (PANEL-2.2)
+// was on stays as under it until the page hears of the pointer again: the press that closed the menu reached the menu (VIEW-46)
 new MutationObserver(() => {
 	if (document.body.classList.contains('vscode-context-menu-visible')) {
 		menuShown = true;
@@ -1296,13 +1296,13 @@ document.addEventListener('contextmenu', event => {
 	}
 });
 
-/** A short name stays whole; a long one ellipsizes at its end, its short ID and Pin kept whole (PANEL-1.3). */
+/** A short name stays whole; a long one ellipsizes at its end, its short ID and Pin kept whole (VIEW-14). */
 function fitPlaces(): void {
 	for (const entry of drawn?.values() ?? []) {
 		fitCardTop(entry.top, entry.name, entry.card.name || entry.card.reference);
 	}
 }
-// The list's height changing - a card above open details closing up or arriving - moves their card: they follow it (PANEL-1.5)
+// The list's height changing - a card above open details closing up or arriving - moves their card: they follow it (VIEW-34)
 new ResizeObserver(() => {
 	fitPlaces();
 	if (detailed) {
@@ -1312,7 +1312,7 @@ new ResizeObserver(() => {
 void document.fonts.ready.then(fitPlaces);
 document.fonts.addEventListener('loadingdone', fitPlaces);
 
-/** What the menu of a card is given (PANEL-2.2): its run, and which of its actions apply now. */
+/** What the menu of a card is given (VIEW-44): its run, and which of its actions apply now. */
 function contextOf(card: Card): string {
 	const { menu } = card;
 	return JSON.stringify({
@@ -1324,7 +1324,7 @@ function contextOf(card: Card): string {
 	});
 }
 
-/** Whether the person asked for less motion: by VS Code's `workbench.reduceMotion`, as it marks the page, or their system's (UX-2.2). */
+/** Whether the person asked for less motion: by VS Code's `workbench.reduceMotion`, as it marks the page, or their system's (VIEW-52). */
 function reducedMotion(): boolean {
 	return document.body.classList.contains('vscode-reduce-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
@@ -1367,7 +1367,7 @@ function animate(element: HTMLElement, name: string): void {
 
 /**
  * Makes the keyboard's card the list's one Tab stop: the card the person moved to while it is there, else the selected card, else the
- * first. Focus and selection stay apart (PANEL-2.1).
+ * first. Focus and selection stay apart (VIEW-43).
  */
 function rove(): void {
 	if (!drawn?.size) {
@@ -1391,7 +1391,7 @@ function shownCards(): HTMLElement[] {
 	return [...list.querySelectorAll<HTMLElement>('.item.agent:not(.closing)')];
 }
 
-/** Puts the keyboard on `card`: focused, scrolled into view as little as it takes (UX-2.3). */
+/** Puts the keyboard on `card`: focused, scrolled into view as little as it takes (VIEW-54). */
 function goTo(card: HTMLElement | undefined): void {
 	if (!card) {
 		return;
@@ -1400,13 +1400,13 @@ function goTo(card: HTMLElement | undefined): void {
 	keyedByPerson = true;
 	rove();
 	card.focus({ preventScroll: true });
-	// The keyboard ends a wheel's glide (PANEL-3.3)
+	// The keyboard ends a wheel's glide (VIEW-66)
 	cancelSmoothScroll();
 	card.scrollIntoView({ block: 'nearest' });
 	rememberBrowsing();
 }
 
-/** How far Page Up and Page Down move: the cards fully in view, less one, and at least one (PANEL-3.3). */
+/** How far Page Up and Page Down move: the cards fully in view, less one, and at least one (VIEW-54). */
 function pageOf(cards: readonly HTMLElement[]): number {
 	const { visibleTop, visibleBottom } = pageDimensions();
 	const visible = cards.filter(card => {
@@ -1431,7 +1431,7 @@ function typeahead(char: string, cards: readonly HTMLElement[], at: number): voi
 	}
 }
 
-// The keys of VS Code's lists on the keyboard's card (UX-2.3); a key held with Ctrl, Alt or Cmd is the editor's. The view focused on
+// The keys of VS Code's lists on the keyboard's card (VIEW-54); a key held with Ctrl, Alt or Cmd is the editor's. The view focused on
 // no card - its rename box closed, which gives the focus back to the view alone - the key is the keyboard's card's, which has the
 // focus again, as a VS Code list's focused row does
 document.addEventListener('keydown', event => {
@@ -1472,7 +1472,7 @@ document.addEventListener('keydown', event => {
 			act('rename', run);
 			break;
 		case 'F10':
-			// Shift+F10, as the menu key; F10 alone is the editor's (UX-2.3)
+			// Shift+F10, as the menu key; F10 alone is the editor's (VIEW-54)
 			if (!event.shiftKey) {
 				return;
 			}
@@ -1509,7 +1509,7 @@ list.addEventListener('focusin', event => {
 	}
 });
 
-/** Opens the menu of the card of run `run` from the keyboard, under its gear as the gear's click would (PANEL-2.2, UX-2.3). */
+/** Opens the menu of the card of run `run` from the keyboard, under its gear as the gear's click would (VIEW-44). */
 function menuByKey(run: string): void {
 	const entry = drawn?.get(run);
 	if (entry) {
@@ -1532,7 +1532,7 @@ function highlight(runId: string | undefined): void {
 }
 
 // The system's reduced-motion preference, which the extension host cannot read: said with ready and as it changes, for the agents'
-// tab spinners under `workbench.reduceMotion: auto` (LIFECYCLE-2.2, UX-2.2)
+// tab spinners under `workbench.reduceMotion: auto` (TAB-14, VIEW-52)
 const systemMotion = matchMedia('(prefers-reduced-motion: reduce)');
 systemMotion.addEventListener('change', () => { post({ type: 'motion', reduced: systemMotion.matches }); lookSoon(); });
 post({ type: 'ready', reducedMotion: systemMotion.matches });

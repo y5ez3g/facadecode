@@ -37,7 +37,7 @@ function terminal(): { write(data: string): Promise<void>; mouse(): string; chan
 	};
 }
 
-suite('Mouse settings that would change nothing never reach an editor terminal (LIFECYCLE-2.2)', () => {
+suite('Mouse settings that would change nothing never reach an editor terminal (TAB-18)', () => {
 
 	test('Claude Code\'s settings again, which its first input after five seconds brings - often the press that starts a selection - are not written; what it writes with them is', () => {
 		const modes = new MouseModes();

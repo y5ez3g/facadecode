@@ -17,7 +17,7 @@ export function tempDir(prefix: string): { dir: string; remove(): void } {
 
 /**
  * The record an earlier build kept for `window` under `home`'s `windows` folder: the workspace key it claimed its runs under,
- * its folders and its workspace URI (ARCHITECTURE-2.2), as `record/workspace.ts` reads it.
+ * its folders and its workspace URI (WIN-32), as `record/workspace.ts` reads it.
  */
 export function writeWindowRecord(window: string, key: string, folders: readonly string[], home: string, workspaceUri?: string): void {
 	const dir = path.join(home, 'windows');
