@@ -84,6 +84,9 @@ pub struct BoxReading {
     pub paste_drawing: Option<PasteDrawing>,
     /// A complete prompt draft has unstyled text and a visible terminal cursor.
     pub plain_draft: bool,
+    /// The real caret is at the end of a complete framed draft. Zero puts it after the last
+    /// text. A positive count proves that many unwrapped blank rows through the caret's row.
+    pub trailing_blank_rows: Option<usize>,
     /// Unknown because the only input row may be a hint or a draft. A space typed and taken back
     /// tells them apart.
     pub unsure: bool,
@@ -177,6 +180,7 @@ impl BoxReading {
             line: None,
             paste_drawing: None,
             plain_draft: false,
+            trailing_blank_rows: None,
             unsure: false,
         }
     }
@@ -414,7 +418,7 @@ fn read_box_in_frame(
         reading.paste_tail = None;
     }
     let wrapped_cursor = reading.wrapped_padding_cursor(view, cursor);
-    let (paste_drawing, plain_draft) = match paint {
+    let (paste_drawing, plain_draft, paste_screen) = match paint {
         BoxPaint::Paste(paint) if !screen.cursor_inferred => {
             let drawing = reading.paste_drawing(view, paint, cursor);
             let plain = matches!(rule, InputRule::Prompt(_))
@@ -424,15 +428,15 @@ fn read_box_in_frame(
                 && cursor == view.cursor
                 && paint.output_frame_complete()
                 && reading.plain_draft(view, paint, cursor);
-            (drawing, plain)
+            (drawing, plain, Some(paint))
         }
         BoxPaint::Cleanup(paint) => {
             if !reading.painted(rule, view, paint, wrapped_cursor.is_some(), cursor) {
                 reading = unknown("the CLI has not redrawn the input box after the cleanup write");
             }
-            (None, false)
+            (None, false, None)
         }
-        BoxPaint::Paste(_) | BoxPaint::None => (None, false),
+        BoxPaint::Paste(_) | BoxPaint::None => (None, false, None),
     };
     let Reading {
         state,
@@ -482,18 +486,24 @@ fn read_box_in_frame(
             row.checked_sub(top)?,
         ))
     });
-    let redrawn = redraw_rows.zip(redraw).is_some_and(|(rows, terminal)| {
-        let mut drawn = false;
-        for row in rows {
-            for cell in screen.row(row).iter().filter(|cell| draws(cell)) {
-                if !terminal.frame_printed_cell(row, cell.column) {
-                    return false;
-                }
-                drawn = true;
-            }
-        }
-        drawn
-    });
+    let trailing_blank_rows = if matches!(rule, InputRule::Frame(_))
+        && state == InputState::Draft
+        && hidden.is_none()
+        && (view.cursor_visible || screen.own_cursor(cursor.1, cursor.0))
+        && let (Some(terminal), Some(draft), Some((byte, _)), Some(start), Some(rows)) = (
+            paste_screen,
+            draft.as_deref(),
+            draft_cursor,
+            draft_start,
+            &redraw_rows,
+        ) {
+        screen.framed_draft_blank_rows(draft, byte, start, rows, terminal)
+    } else {
+        None
+    };
+    let redrawn = redraw_rows
+        .zip(redraw)
+        .is_some_and(|(rows, terminal)| screen.redrew(rows, terminal));
     (
         BoxReading {
             info,
@@ -505,6 +515,7 @@ fn read_box_in_frame(
             line,
             paste_drawing,
             plain_draft,
+            trailing_blank_rows,
             unsure,
         },
         redrawn,
@@ -1173,6 +1184,51 @@ impl<'a> Screen<'a> {
         self.row(y)
             .iter()
             .any(|cell| cell.column == column && cell.inverse)
+    }
+
+    fn framed_draft_blank_rows(
+        &self,
+        draft: &str,
+        byte: usize,
+        (left, first): (usize, usize),
+        rows: &Range<usize>,
+        terminal: &facade_screen::Screen,
+    ) -> Option<usize> {
+        let (column, row) = self.cursor;
+        // The closing rule immediately follows the caret's row.
+        if row + 2 != rows.end {
+            return None;
+        }
+        let mut lines = draft.rsplit('\n');
+        let last_line = lines.next()?;
+        let last_text_row = first + lines.count();
+        match row.checked_sub(last_text_row)? {
+            0 => (byte >= last_line.len()).then_some(0),
+            blank_rows
+                if column == left
+                    && (last_text_row + 1..=row).all(|row| {
+                        self.continues.get(row) == Some(&false)
+                            && self.from(row, left).iter().all(|cell| cell.text() == " ")
+                    })
+                    && self.redrew(rows.clone(), terminal) =>
+            {
+                Some(blank_rows)
+            }
+            _ => None,
+        }
+    }
+
+    fn redrew(&self, rows: Range<usize>, terminal: &facade_screen::Screen) -> bool {
+        let mut drawn = false;
+        for row in rows {
+            for cell in self.row(row).iter().filter(|cell| draws(cell)) {
+                if !terminal.frame_printed_cell(row, cell.column) {
+                    return false;
+                }
+                drawn = true;
+            }
+        }
+        drawn
     }
 
     fn cursor_at(&self, column: usize, row: usize) -> bool {

@@ -549,6 +549,8 @@ struct DraftCheck {
     /// The draft this paste showed as last, through menus and unread frames since: a placeholder's
     /// number tells it from another paste.
     shown: Option<String>,
+    /// The first Enter was offered with the caret at the end of the frame's last text row.
+    first_enter_at_text_end: bool,
     /// How long keys wait for the paste at most.
     hold_until: Instant,
     reveal: PasteReveal,
@@ -643,6 +645,7 @@ impl DraftCheck {
             observed: false,
             stable: None,
             shown: None,
+            first_enter_at_text_end: false,
             hold_until,
             reveal: if can_reveal {
                 PasteReveal::Available
@@ -730,6 +733,25 @@ impl DraftCheck {
     /// Whether `reading` shows this paste alone, as the draft it showed as last.
     fn shows_own(&mut self, rule: &PasteRule, reading: &BoxReading) -> bool {
         self.matches(rule, reading) && self.is_same(reading)
+    }
+
+    /// MSG-36, MSG-37: each written Enter can add one blank row to the same literal draft.
+    fn added_final_line_breaks(
+        &self,
+        rule: &PasteRule,
+        reading: &BoxReading,
+        enters_written: u8,
+    ) -> Option<usize> {
+        let rows = reading.trailing_blank_rows?;
+        (rows > 0
+            && rows <= usize::from(enters_written)
+            && self.first_enter_at_text_end
+            && self.shown.as_deref().is_some_and(|shown| {
+                reading.draft.as_deref() == Some(shown)
+                    && !facade_rules::is_paste_placeholder(rule, shown)
+            })
+            && self.is_original_in(reading))
+        .then_some(rows)
     }
 
     fn cleanup_count(&self, rule: &PasteRule) -> Option<usize> {
@@ -2357,6 +2379,7 @@ impl Typist {
                 batch.erase = None;
                 batch.draft.stable = None;
                 batch.draft.shown = None;
+                batch.draft.first_enter_at_text_end = false;
                 batch.draft.observed = false;
                 batch.phase = DeliveryPhase::Draft;
             }
@@ -2566,6 +2589,14 @@ impl Typist {
                 return Step::wait(Some((now + READ_INTERVAL).min(deadline)));
             }
             crate::pause_for_test("before-message-enter");
+            if batch.submissions == 0 {
+                draft.first_enter_at_text_end = reading.trailing_blank_rows == Some(0)
+                    && !draft
+                        .paste
+                        .text
+                        .trim_end_matches([' ', '\t'])
+                        .ends_with(['\r', '\n']);
+            }
             return self.send_submission(batch);
         }
         self.batch = Some(batch);
@@ -2663,7 +2694,14 @@ impl Typist {
         {
             if batch.draft.is_same(reading) {
                 if retry.is_some_and(|retry| now >= retry)
-                    && (!self.checks_paste_end(rule) || batch.draft.sees_paste_end(rule, reading))
+                    && (!self.checks_paste_end(rule)
+                        || batch.draft.sees_paste_end(rule, reading)
+                        || (batch.submissions == 1
+                            && batch.draft.added_final_line_breaks(
+                                rule,
+                                reading,
+                                batch.submissions,
+                            ) == Some(1)))
                 {
                     facade_base::perf_count!("typist.retry_submit", 1);
                     return self.send_submission(batch);
@@ -2866,7 +2904,12 @@ impl Typist {
                     .is_none_or(|earlier| rule.rechecks_cleanup() && progress.written > earlier)
             {
                 let count = if progress == CleanupProgress::default() && proved {
-                    draft.erase_count(rule, reading, self.checks_paste_end(rule))
+                    let added_breaks = draft
+                        .added_final_line_breaks(rule, reading, batch.submissions)
+                        .unwrap_or_default();
+                    draft
+                        .erase_count(rule, reading, self.checks_paste_end(rule))
+                        .map(|count| count + added_breaks)
                 } else {
                     proof.and_then(|proof| {
                         draft.paste.remaining_after_cleanup(
@@ -4917,6 +4960,31 @@ mod tests {
             ),
         );
         assert!(!typist.occupies_input());
+    }
+
+    /// MSG-37: a blank row needs a written Enter before it can increase the erase count.
+    #[test]
+    fn cleanup_counts_only_blank_rows_explained_by_written_enters() {
+        let rule = facade_rules::find("muse").unwrap().unwrap();
+        let mut draft = DraftCheck::new("message".into(), Instant::now(), false);
+        draft.first_enter_at_text_end = true;
+        draft.shown = Some("message".into());
+        let mut reading = input(InputState::Draft, Some("message"));
+        reading.trailing_blank_rows = Some(2);
+
+        assert_eq!(
+            draft.added_final_line_breaks(&rule.paste, &reading, 1),
+            None
+        );
+        assert_eq!(
+            draft.added_final_line_breaks(&rule.paste, &reading, 2),
+            Some(2)
+        );
+        reading.trailing_blank_rows = None;
+        assert_eq!(
+            draft.added_final_line_breaks(&rule.paste, &reading, 2),
+            None
+        );
     }
 
     /// The retry interval starts with the actual key write. Retries leave the original hold and

@@ -3902,6 +3902,210 @@ mod tests {
         (actor, cli)
     }
 
+    // Muse 1.4.25 on Windows, 120 columns by 30 rows. The composer and its cursor are
+    // from the recording. The clock and the CLI's responses to the new keys are controlled.
+    const MUSE_WINDOWS_DRAFT: &str = "📨 Message m35 from command line · no reply address: answer in your terminal\n\
+         perf-busy-25-11\ncount from 1 to 300, one number per line, no tools";
+
+    fn muse_windows_output() -> Vec<&'static [u8]> {
+        let mut rest = include_bytes!("muse-1.4.25-win32-delivery.log")
+            .strip_prefix(b"facade screen log\n")
+            .unwrap();
+        std::iter::from_fn(|| {
+            let end = rest.iter().position(|&byte| byte == b'\n')?;
+            let size = std::str::from_utf8(&rest[..end])
+                .unwrap()
+                .strip_prefix("output ")
+                .unwrap()
+                .parse()
+                .unwrap();
+            let (output, remaining) = rest[end + 1..].split_at(size);
+            rest = remaining.strip_prefix(b"\n").unwrap();
+            Some(output)
+        })
+        .collect()
+    }
+
+    async fn replay_muse_output(actor: &mut Actor, cli: &mut TestCli, frames: &[&[u8]]) {
+        for &frame in frames {
+            if frame.len() < 1000 {
+                read_output(actor, cli, frame).await;
+            } else {
+                // A full recorded redraw can fill the Darwin PTY before the actor reads.
+                let mut writer = cli.try_clone().unwrap();
+                let bytes = frame.to_owned();
+                let writing = tokio::task::spawn_blocking(move || writer.write_output(&bytes));
+                read_buffered_frames(actor, frame.len()).await;
+                writing.await.unwrap().unwrap();
+            }
+        }
+    }
+
+    async fn muse_windows_first_enter(
+        home: &Path,
+        messages: &Messages,
+        frames: &[&[u8]],
+        deadline: Instant,
+    ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
+        let (mut actor, mut cli) = test_actor_sized(home, messages, "muse", 120, 30).await;
+        let rule = facade_rules::find("muse").unwrap().unwrap();
+        // Use Muse's Windows console settings on every host playing the recorded output.
+        let console = facade_rules::ConsoleTyping {
+            per_char: Duration::from_millis(1),
+            records_above_bmp: true,
+            line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+        };
+        actor.typist = Typist::new(
+            &actor.id,
+            Some(rule),
+            Some(console),
+            messages.delivery_handle(),
+        );
+        // The earlier startup records negotiate terminal modes. Begin with the empty composer.
+        replay_muse_output(&mut actor, &mut cli, &frames[6..24]).await;
+        let (kept, settled) = post_new(messages, message(0, "a1"));
+        actor.typist.deliver(MessageTyping::new(
+            MUSE_WINDOWS_DRAFT.into(),
+            crate::messages::number(&kept),
+            deadline,
+            Submission {
+                text: MUSE_WINDOWS_DRAFT.into(),
+                sender: Sender::person(),
+            },
+        ));
+        actor.type_next();
+        let paste = actor.pending_delivery.as_ref().unwrap();
+        assert!(matches!(paste.kind, DeliveryWrite::Paste));
+        let bytes = paste.write.clone();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, &bytes);
+        replay_muse_output(&mut actor, &mut cli, &frames[24..123]).await;
+        tokio::time::advance(Duration::from_millis(120)).await;
+        actor.type_next();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\r");
+        (actor, cli, settled)
+    }
+
+    /// MSG-36, MSG-37: both Enters add a blank row. The erase includes both breaks and the next
+    /// message gets the empty composer.
+    #[tokio::test(start_paused = true)]
+    async fn muse_retries_once_and_clears_both_added_blank_rows() {
+        // The PTY uses the real clock. Hold Tokio's clock until the test advances it.
+        let (keep_clock, clock) = std::sync::mpsc::channel::<()>();
+        let blocked = tokio::task::spawn_blocking(move || {
+            let _ = clock.recv_timeout(Duration::from_secs(15));
+        });
+        let home = crate::test_folder::TestFolder::new("actor-muse-blank-row");
+        let (messages, _) = messages();
+        let frames = muse_windows_output();
+        assert_eq!(frames.len(), 299);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let (mut actor, mut cli, first) =
+            muse_windows_first_enter(&home, &messages, &frames, deadline).await;
+        let retry_at = Instant::now() + Duration::from_millis(1782);
+        assert_eq!(actor.typist_at, Some(retry_at));
+
+        let redraw = std::str::from_utf8(frames[123]).unwrap();
+        let after = redraw.replace("\x1b[8;3H", "\x1b[8;4H");
+        let two_blank_rows = redraw
+            .replace("\x1b[10;1H", "\x1b[11;1H")
+            .replace("\x1b[9;1H", "\x1b[9;1H  \x1b[10;1H");
+        let text_on_row = redraw.replace("\x1b[9;1H", "x\x1b[9;1H");
+        for other in [&after, &two_blank_rows, &text_on_row] {
+            replay_muse_output(&mut actor, &mut cli, &[other.as_bytes()]).await;
+            let reading = actor.read_screen_input();
+            assert_eq!(reading.info.state, InputState::Draft);
+            assert_eq!(reading.trailing_blank_rows, None);
+        }
+        replay_muse_output(&mut actor, &mut cli, &frames[123..153]).await;
+        let retained = actor.read_screen_input();
+        assert_eq!(retained.draft.as_deref(), Some(MUSE_WINDOWS_DRAFT));
+        assert_eq!(retained.trailing_blank_rows, Some(1));
+        tokio::time::advance(Duration::from_millis(1781)).await;
+        actor.type_next();
+        assert!(actor.pending_delivery.is_none());
+        tokio::time::advance(Duration::from_millis(1)).await;
+        actor.type_next();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\r");
+
+        // The retry adds a second blank row and puts the caret at its start.
+        let second_break = two_blank_rows.replace("\x1b[8;3H", "\x1b[9;3H");
+        replay_muse_output(&mut actor, &mut cli, &[second_break.as_bytes()]).await;
+        assert_eq!(actor.read_screen_input().trailing_blank_rows, Some(2));
+        tokio::time::advance(Duration::from_millis(1782)).await;
+        actor.type_next();
+        assert!(actor.pending_delivery.is_none());
+        assert!(first.borrow().is_none());
+
+        tokio::time::advance(deadline - Instant::now()).await;
+        actor.type_next();
+        let erase = actor
+            .pending_delivery
+            .as_ref()
+            .expect("the draft is erasable");
+        assert!(matches!(erase.kind, DeliveryWrite::Erase { .. }));
+        assert_eq!(erase.write.len(), 145);
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, &[0x7f; 145]);
+        assert!(matches!(
+            first.borrow().as_ref(),
+            Some(Settled::Kept(message))
+                if message.delivery.status == DeliveryStatus::Failure
+                    && message.delivery.enter_written == Some(true)
+        ));
+
+        let next = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(5),
+        );
+        // The first Backspace restores the recorded frame with a single blank row.
+        replay_muse_output(&mut actor, &mut cli, &frames[123..124]).await;
+        replay_muse_output(&mut actor, &mut cli, &frames[153..]).await;
+        assert_eq!(actor.read_screen_input().draft.as_deref(), Some("📨"));
+        assert!(actor.pending_delivery.is_none() && next.borrow().is_none());
+        // The next Backspace removes the two display cells of the envelope.
+        read_output(&mut actor, &mut cli, b"\x1b[5;3H  \x1b[5;3H").await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+        read_output(&mut actor, &mut cli, b"\x1b[5;3Ha message \x1b[5;13H").await;
+        tokio::time::advance(Duration::from_millis(120)).await;
+        actor.type_next();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\r");
+        read_output(&mut actor, &mut cli, b"\x1b[5;3H          \x1b[5;3H").await;
+        assert!(was_delivered(&next));
+        drop(keep_clock);
+        blocked.await.unwrap();
+    }
+
+    /// MSG-36: a completed submission cancels the retry.
+    #[tokio::test(start_paused = true)]
+    async fn muse_does_not_retry_enter_when_the_composer_empties() {
+        let (keep_clock, clock) = std::sync::mpsc::channel::<()>();
+        let blocked = tokio::task::spawn_blocking(move || {
+            let _ = clock.recv_timeout(Duration::from_secs(15));
+        });
+        let home = crate::test_folder::TestFolder::new("actor-muse-empty-after-enter");
+        let (messages, _) = messages();
+        let frames = muse_windows_output();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let (mut actor, mut cli, settled) =
+            muse_windows_first_enter(&home, &messages, &frames, deadline).await;
+        replay_muse_output(&mut actor, &mut cli, &frames[123..125]).await;
+        let empty = "\x1b[5;1H\x1b[J❯ \x1b[6;1H─\x1b[119b\x1b[5;3H";
+        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+        tokio::time::advance(Duration::from_millis(1782)).await;
+        actor.type_next();
+        assert!(actor.pending_delivery.is_none());
+        assert!(was_delivered(&settled));
+        drop(keep_clock);
+        blocked.await.unwrap();
+    }
+
     async fn starting_grok(folder: &Path, messages: &Messages) -> (Actor, TestCli) {
         let (mut actor, cli) = test_actor_sized(folder, messages, "grok", 120, 40).await;
         actor
