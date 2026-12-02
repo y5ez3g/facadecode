@@ -119,7 +119,7 @@ saved settings for the next request.
 
 - **Runtime**: tokio's multi-thread runtime (`framework/crates/daemon/src/lib.rs` `run`). On macOS and Linux it has as many workers as the
   machine's parallelism, at least 2 and at most 16, and 4 when the parallelism cannot be read. On Windows it has 2
-  workers, and its blocking pool has up to 10 threads, which end after 150 ms idle.
+  workers. On all three platforms its blocking pool has up to 64 threads, which retire after one second of inactivity.
 - **Tasks** include one actor for each managed agent with its terminal, screen, state and typist, and one task for each
   connection, call and watch. The layer also follows runs, Guests, results and long waits, sweeps expired data and
   handles idle exit.

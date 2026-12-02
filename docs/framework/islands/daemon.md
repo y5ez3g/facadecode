@@ -133,9 +133,9 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   can load the catalog and cannot register as a Guest. A native relay reconnecting to the same
   daemon needs its in-memory binding and renewed proof. A new daemon refuses a reconnect without
   the original binding. Each open request reserves its ID until its response task ends.
-- On Windows, the daemon keeps two Tokio workers for asynchronous work. The blocking pool has
-  up to ten threads and returns idle threads after 150 ms. Its SQLite connection uses a 128 KiB
-  page cache target with WAL and FULL synchronization.
+- The daemon's blocking pool has up to 64 threads and returns idle threads after one second on all
+  platforms. On Windows, the daemon keeps two Tokio workers for asynchronous work and its SQLite
+  connection uses a 128 KiB page cache target with WAL and FULL synchronization.
 - A terminal can request takeover by a newer build. The daemon checks the target daemon's
   supported API separately from the version negotiated with the keeper holding its CLIs.
   A compatible takeover hands each PTY back to the new daemon through `agent.sync`.

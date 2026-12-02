@@ -492,18 +492,17 @@ pub fn run() -> anyhow::Result<()> {
             .clamp(2, 16)
     };
     let mut builder = tokio::runtime::Builder::new_multi_thread();
+    // The daemon owns one blocking pool policy for all platforms (ARCH-6).
     builder
         .worker_threads(workers)
         .thread_name("facade-worker")
+        .max_blocking_threads(64)
+        .thread_keep_alive(Duration::from_secs(1))
         .enable_all();
     #[cfg(feature = "perf")]
     builder
         .on_thread_start(facade_base::perf::thread_started)
         .on_thread_stop(facade_base::perf::thread_stopped);
-    #[cfg(windows)]
-    builder
-        .max_blocking_threads(10)
-        .thread_keep_alive(Duration::from_millis(150));
     #[cfg(feature = "perf")]
     apply_perf_runtime_overrides(&mut builder).map_err(|err| failed(&mut channel, err))?;
     let runtime = builder
