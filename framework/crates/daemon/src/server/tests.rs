@@ -76,6 +76,7 @@ impl Service for Hellos {
         _: DaemonCall,
         _: WhenFull,
         _: Cancel,
+        _: Option<std::time::Instant>,
     ) -> Result<Value, ErrorBody> {
         Ok(json!({}))
     }

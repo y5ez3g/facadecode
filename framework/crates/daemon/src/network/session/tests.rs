@@ -42,6 +42,7 @@ impl SessionHandler for Handler {
     async fn receive(
         &self,
         forward: ForwardParams,
+        _arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
         _resize_route: Option<&WatchRoute>,
