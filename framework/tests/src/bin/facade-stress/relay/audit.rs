@@ -476,6 +476,43 @@ mod tests {
     }
 
     #[test]
+    fn an_accepted_codex_call_does_not_hide_a_different_pending_call() -> Result<()> {
+        // Synthetic Codex rollout with two tool call IDs for the same onward baton.
+        let home = TestHome::new("relay-codex-pending-audit");
+        let file = home.folder().join("rollout.jsonl");
+        let input = json!({"type":"response_item", "payload":{
+            "type":"message", "role":"user", "content":[{"type":"input_text","text":INBOUND}]
+        }});
+        let send = |id| {
+            json!({"type":"response_item", "payload":{
+                "type":"function_call", "call_id":id, "name":"mcp__facade__send_message",
+                "arguments":json!({"text":OUTBOUND}).to_string()
+            }})
+        };
+        let result = json!({"type":"response_item", "payload":{
+            "type":"function_call_output", "call_id":"first", "output":"{\"status\":\"success\"}"
+        }});
+        let accepted = send("first");
+        let pending = send("second");
+        fs::write(&file, format!("{input}\n{accepted}\n{result}\n"))?;
+        let outcome = || jsonl(&file, "codex", |text| text == INBOUND, Some(OUTBOUND));
+        assert_eq!(outcome()?, (1, Outcome::Accepted));
+        fs::write(&file, format!("{input}\n{accepted}\n{result}\n{pending}\n"))?;
+        let (native_turns, forward) = outcome()?;
+        assert_eq!((native_turns, forward), (1, Outcome::Unavailable));
+        assert_eq!(
+            stall(Some(&Audit {
+                number: 22,
+                native_turns: Some(native_turns),
+                unavailable: None,
+                forward,
+            })),
+            "tool_result_unavailable"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_matching_pi_send_failure_is_read_from_its_tool_result() -> Result<()> {
         // Synthetic Pi JSONL using ToolCall and ToolResultMessage from Pi's packages/ai/src/types.ts.
         let home = TestHome::new("relay-pi-audit");
