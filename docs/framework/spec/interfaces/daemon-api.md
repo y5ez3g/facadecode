@@ -205,9 +205,10 @@ Each detail below belongs to the rule named at its end.
   a pinned record also accepts `not_found` with
   `details.record_removal` of `expired` or `removed`. (DAPI-19)
 - `location.list`, `cli.list` and `daemon.status` select one machine and default to local. Locations are known work
-  folders; CLI discovery uses the given folder and environment; status gives the home, settings path, build,
-  process IDs and local agent count, and for a Terminal every saved machine it tried, with the reason for each that
-  did not answer. (DAPI-14, DAPI-16)
+  folders. CLI discovery uses the given folder and environment. A Unix lookup without an environment uses the
+  same login defaults and background refresh as [MCP discovery](mcp.md#rules) (MCP-9). Status gives the home,
+  settings path, build, process IDs and local agent count, and for a Terminal every saved machine it tried, with
+  the reason for each that did not answer. (DAPI-14, DAPI-16)
 
 **Starts, stops and resumes**
 

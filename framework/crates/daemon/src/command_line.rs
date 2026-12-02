@@ -4,6 +4,9 @@
 //! The paths a program is found by are `facade_base::programs`; what a CLI adds to its command line
 //! and environment is `facade_rules`.
 
+#[cfg(unix)]
+mod login_inventory;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Stdio;
@@ -12,12 +15,16 @@ use std::time::Duration;
 use crate::operations::StartRequest;
 use facade_base::model::agent::{CliInfo, Overrides};
 use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::model::machine::CliListResult;
 use facade_base::settings::Settings;
 use facade_rules::Rule;
 use facade_rules::entries::{self, Entry, LaunchOptions};
 use tokio::io::AsyncReadExt;
 
 use crate::{Daemon, blocking_in_place};
+
+#[cfg(unix)]
+pub(crate) use login_inventory::LoginInventory;
 
 /// The settings file, read for a start or a resume: its problems refuse either.
 pub(crate) fn read_settings() -> Result<Settings, ErrorBody> {
@@ -315,26 +322,32 @@ pub(crate) fn creator_environment(
     Ok(env)
 }
 
-/// The CLIs a start can run in a window; or, where the settings file is wrong as a whole, none and
-/// its problems.
-#[derive(Default)]
-struct Clis {
-    rows: Vec<CliInfo>,
-    settings_problem: Option<String>,
-}
-
 impl Daemon {
     pub(crate) async fn cli_list(
         &self,
         folder: Option<String>,
         environment: BTreeMap<String, String>,
-    ) -> Result<facade_base::model::machine::CliListResult, ErrorBody> {
+    ) -> Result<CliListResult, ErrorBody> {
+        #[cfg(unix)]
+        if environment.is_empty() {
+            let login = self
+                .login_inventory
+                .context(async {
+                    let (mut environment, home) = read_login_environment().await?;
+                    blocking_in_place(|| {
+                        crate::runs::restore_launch_environment(&mut environment, None);
+                    });
+                    Ok(login_inventory::LoginContext { environment, home })
+                })
+                .await?;
+            return Ok(clis_from(
+                &login.environment,
+                folder.as_deref().unwrap_or(&login.home),
+            ));
+        }
+
         let (environment, folder) = self.launch_context(folder, environment).await?;
-        let clis = clis_from(&Ok(environment), &folder);
-        Ok(facade_base::model::machine::CliListResult {
-            clis: clis.rows,
-            settings_problem: clis.settings_problem,
-        })
+        Ok(clis_from(&environment, &folder))
     }
 
     /// Carries the initiating environment on local starts and queries. An absent folder or
@@ -359,24 +372,28 @@ impl Daemon {
     pub(crate) async fn login_environment(
         &self,
     ) -> Result<(BTreeMap<String, String>, String), ErrorBody> {
-        let env = facade_base::system::login_environment(std::time::Duration::from_secs(3))
-            .await
-            .map_err(|error| {
-                ErrorBody::new(
-                    Reason::Unavailable,
-                    format!("could not read this machine's login environment: {error:#}"),
-                )
-            })?;
-        let home = facade_base::system::home_folder_in(&env)
-            .and_then(|path| path.into_os_string().into_string().ok())
-            .ok_or_else(|| {
-                ErrorBody::new(
-                    Reason::Unavailable,
-                    "this machine's login environment has no user home folder",
-                )
-            })?;
-        Ok((env, home))
+        read_login_environment().await
     }
+}
+
+async fn read_login_environment() -> Result<(BTreeMap<String, String>, String), ErrorBody> {
+    let env = facade_base::system::login_environment(Duration::from_secs(3))
+        .await
+        .map_err(|error| {
+            ErrorBody::new(
+                Reason::Unavailable,
+                format!("could not read this machine's login environment: {error:#}"),
+            )
+        })?;
+    let home = facade_base::system::home_folder_in(&env)
+        .and_then(|path| path.into_os_string().into_string().ok())
+        .ok_or_else(|| {
+            ErrorBody::new(
+                Reason::Unavailable,
+                "this machine's login environment has no user home folder",
+            )
+        })?;
+    Ok((env, home))
 }
 
 /// The CLIs a start with `environment` can run in `folder` (CONFIGURATION-4.1): the settings
@@ -384,17 +401,17 @@ impl Daemon {
 /// whether it can start there, else why not: what is wrong with its entry, or that its program
 /// cannot run there. A settings file wrong as a whole lists none, and its problems, which stand
 /// for every start, are said once.
-fn clis_from(environment: &Result<BTreeMap<String, String>, ErrorBody>, folder: &str) -> Clis {
+fn clis_from(environment: &BTreeMap<String, String>, folder: &str) -> CliListResult {
     let settings = match blocking_in_place(facade_base::settings::read) {
         Ok(settings) => settings,
         Err(problems) => {
-            return Clis {
-                rows: Vec::new(),
+            return CliListResult {
+                clis: Vec::new(),
                 settings_problem: Some(problems),
             };
         }
     };
-    let rows = entries::read(&settings)
+    let clis = entries::read(&settings)
         .iter()
         .filter_map(|entry| {
             let checked = cli_problem(entry, environment, folder)?;
@@ -417,38 +434,25 @@ fn clis_from(environment: &Result<BTreeMap<String, String>, ErrorBody>, folder: 
             })
         })
         .collect();
-    Clis {
-        rows,
+    CliListResult {
+        clis,
         settings_problem: None,
     }
 }
 
-/// Whether `entry` can start in `folder` for an agent with `environment`, else why not; `None`
-/// where it is not listed there. Where the agent's environment cannot be read, what its `env`
-/// reads is not known: an entry turned on or with problems says why, and the others are not
-/// listed. Only a program not found is `not_found`.
+/// Whether `entry` can start in `folder` with `env`. A valid disabled entry is omitted.
 fn cli_problem(
     entry: &Entry,
-    environment: &Result<BTreeMap<String, String>, ErrorBody>,
+    env: &BTreeMap<String, String>,
     folder: &str,
 ) -> Option<Result<(), ErrorBody>> {
-    let env = match environment {
-        Ok(env) => env,
-        Err(error) if entry.enabled || !entry.problems.is_empty() => {
-            return Some(Err(ErrorBody::new(
-                Reason::Unavailable,
-                error.message.clone(),
-            )));
-        }
-        Err(_) => return None,
-    };
-    if !entry.listed(env) {
-        return None;
-    }
     let problems = entry.problems_with(env);
     if !problems.is_empty() {
         let message = problems.join("; ");
         return Some(Err(ErrorBody::new(Reason::InvalidSettings, message)));
+    }
+    if !entry.enabled {
+        return None;
     }
     let program =
         blocking_in_place(|| entry.resolve_program(Path::new(folder), &entry.environment(env)));

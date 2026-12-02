@@ -433,6 +433,45 @@ fn mcp_cli_names_match_the_managed_and_guest_default_start_contexts() {
     }
 }
 
+/// MCP-9 checks installed programs on each lookup, including with saved login defaults.
+#[test]
+fn mcp_discovery_checks_executables_on_each_listing() {
+    let home = TestHome::new("mcp-cli-install");
+    let directory = home.project.join("bin");
+    let program = format!("installed-cli{}", std::env::consts::EXE_SUFFIX);
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({
+            "clis": {
+                "installed-cli": {
+                    "type": "custom",
+                    "program": program,
+                    "env": { "PATH": directory }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut guest = McpTestClient::spawn(&home, home.command(&test_binaries().mcp));
+    let machine = home.hello_result().unwrap();
+    let machine_id = machine["machine_id"].as_str().unwrap();
+    let mut listed = || {
+        let roster = guest.call("list_agents", json!({}));
+        let row = mcp_machine(&roster, machine_id);
+        row["clis"]
+            .as_array()
+            .expect("CLI names")
+            .contains(&json!("installed-cli"))
+    };
+
+    assert!(!listed());
+    install_program(&directory, "installed-cli", &test_binaries().fakecli);
+    assert!(listed());
+    std::fs::remove_file(directory.join(program)).unwrap();
+    assert!(!listed());
+}
+
 #[test]
 fn an_opencode_start_refuses_model_and_effort_together() {
     let home = TestHome::new("mcp-opencode-options");
