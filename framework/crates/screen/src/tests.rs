@@ -220,7 +220,7 @@ fn printed_glyphs_follow_frames_and_input_boundaries_across_reads() {
     screen.feed_observing(
         b"gh\x1b[?2026hij\x1b[?2026lkl",
         Some(&mut |event| {
-            if let InputEvent::Frame(screen, _) = event {
+            if let InputEvent::Frame(screen, _, _) = event {
                 frames.push(
                     (0..12)
                         .filter(|&column| screen.frame_printed_cell(0, column))
@@ -236,12 +236,14 @@ fn printed_glyphs_follow_frames_and_input_boundaries_across_reads() {
 fn input_frames_and_reports_keep_their_output_order() {
     let mut screen = Screen::new(40, 5, 0);
     let mut observed = Vec::new();
+    let mut ends = Vec::new();
     let mut observe = |event: InputEvent<'_>| match event {
         InputEvent::Status { .. } => observed.push(String::from("status")),
-        InputEvent::Frame(screen, CursorRowWrites::Current) => {
-            observed.push(screen.text(1).join("\n"))
+        InputEvent::Frame(screen, CursorRowWrites::Current, end) => {
+            observed.push(screen.text(1).join("\n"));
+            ends.push(end);
         }
-        InputEvent::Frame(_, _)
+        InputEvent::Frame(_, _, _)
         | InputEvent::TimedOutUpdateClosed(_, _)
         | InputEvent::PositionedHiddenCursor(_, _) => {}
     };
@@ -252,6 +254,14 @@ fn input_frames_and_reports_keep_their_output_order() {
     );
     assert!(parsed.cursor_row_cells_written);
     assert_eq!(observed, ["old", "status", "draft", "empty"]);
+    assert_eq!(
+        ends,
+        [
+            FrameEnd::OutputBoundary,
+            FrameEnd::SynchronizedUpdate,
+            FrameEnd::SynchronizedUpdate,
+        ]
+    );
 }
 
 #[test]
@@ -260,10 +270,10 @@ fn only_completed_frames_can_follow_a_report() {
     let mut observed = Vec::new();
     let mut observe = |event: InputEvent<'_>| match event {
         InputEvent::Status { .. } => observed.push(String::from("status")),
-        InputEvent::Frame(screen, CursorRowWrites::Current) => {
+        InputEvent::Frame(screen, CursorRowWrites::Current, _) => {
             observed.push(screen.text(1).join("\n"))
         }
-        InputEvent::Frame(_, _)
+        InputEvent::Frame(_, _, _)
         | InputEvent::TimedOutUpdateClosed(_, _)
         | InputEvent::PositionedHiddenCursor(_, _) => {}
     };
@@ -291,7 +301,7 @@ fn a_cursor_restored_after_sync_retains_the_frames_writes_across_reads() {
             let parsed = screen.feed_observing(
                 chunk,
                 Some(&mut |event| {
-                    if let InputEvent::Frame(screen, CursorRowWrites::Current) = event
+                    if let InputEvent::Frame(screen, CursorRowWrites::Current, _) = event
                         && screen.view().cursor_visible
                     {
                         assert_eq!(screen.cursor(), (6, 1));
@@ -345,7 +355,7 @@ fn a_cursor_reveal_does_not_reuse_writes_across_output_or_input_boundaries() {
     ] {
         let mut screen = Screen::new(20, 5, 0);
         let mut observe = |event: InputEvent<'_>| {
-            if let InputEvent::Frame(screen, _) | InputEvent::PositionedHiddenCursor(screen, _) =
+            if let InputEvent::Frame(screen, _, _) | InputEvent::PositionedHiddenCursor(screen, _) =
                 event
                 && screen.cursor() == (6, 1)
             {
@@ -371,7 +381,7 @@ fn timed_out_submission_rows_belong_only_to_the_same_native_close() {
                 assert_eq!(screen.cursor(), (0, 1));
                 closed.set(closed.get() + 1);
             }
-            InputEvent::Frame(_, CursorRowWrites::Current) => {
+            InputEvent::Frame(_, CursorRowWrites::Current, _) => {
                 panic!("carried rows cannot count as a regular frame")
             }
             _ => {}

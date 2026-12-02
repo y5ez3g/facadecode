@@ -280,7 +280,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
 
 - **Owns.** The calls and messages waiting, the paste in the input until the input holds none of it,
   where its bytes are in the terminal, its pauses, and what it submitted. It also owns the probe
-  under way, the last probe whose space has not shown (`unechoed`), and the findings for the rows
+  under way, the last probe awaiting a late echo (`late_probe`), and the findings for the rows
   probed in this run (`probed`).
 - The actor allows unstyled hint probes for automatic delivery to a freshly launched input. Up,
   Down and a final Enter sent through Attach or a named key call to a recognized startup menu before
@@ -387,11 +387,16 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     input row lets the typist use a previous hint verdict or apply the same reversible probe.
     A confirmed hint provides the empty reading. A later complete frame with a draft gives the
     delivery deadline its draft reason while the input remains protected.
-  - From the write receipt for Space or Backspace, the probe checks the row every 100 ms and waits
-    up to two seconds for that key's redraw. Two matching complete readings can establish whether
-    the original row was a hint or a draft. The probe settles when the input is restored or the
-    key's echo budget expires, releasing the person's queued input. Backspace requires evidence of
-    the space while the probe is active. A Space that shows only after its budget, as a CLI busy
+  - From the write receipt for Space or Backspace, the probe waits up to two seconds for that key's
+    redraw. A synchronized update closed by the CLI after the write, with a visible caret and
+    the matching input drawn in that update, can establish the verdict immediately (MSG-31).
+    A synchronized Backspace redraw must restore the original row or show the empty composer at
+    its original caret. Other output needs two matching complete readings at least 100 ms apart.
+    The probe releases the person's queued input when restoration is proved or the key's echo
+    budget expires. A late synchronized Backspace can still settle the verdict if another key
+    has not gone in (MSG-32). Automatic delivery waits while that restoration is pending.
+    Backspace requires evidence of the space while the probe is active. A Space that shows only
+    after its budget, as a CLI busy
     with startup hooks draws it, resumes the probe when a complete frame shows it at the original
     position: Backspace goes and the row gets its verdict. Once the person's edits or a call go
     into the input after the Space, a late Space is left as it is; terminal reports such as focus
