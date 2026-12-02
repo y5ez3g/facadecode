@@ -1793,7 +1793,7 @@ impl Actor {
         let before_next = self.terminal.output_between_submissions();
         let observes_submission = self.observes_submission();
         let observes_delivery = self.terminal.output_follows_delivery_write();
-        let after_probe = self.terminal.output_follows_probe();
+        let probe_key = self.terminal.output_probe_key();
         let before_edit = self.terminal.delivery_frame_precedes_edit(position);
         let untouched = self.untouched_input;
         let first_hint = untouched && self.before_input_box;
@@ -1838,15 +1838,15 @@ impl Actor {
             }
             InputEvent::TimedOutUpdateClosed(screen, writes) => {
                 if !ended
-                    && after_probe
-                    && typist.watches_late_probe_restore()
+                    && probe_key == Some(ProbeKey::Backspace)
+                    && typist.can_keep_probe_restore_frame()
                     && state.native_wait().is_none()
                 {
                     let reading = read_box(rule, ended, None, screen, untouched, false);
                     if reading.frame_writes(screen, writes) == CursorRowWrites::Current {
                         // MSG-32. The CLI closed a frame the viewer already showed at timeout.
                         // It can supply an ordinary reading, without the synchronized shortcut.
-                        typist.observe_probe_frame(reading, true, true, false);
+                        typist.observe_probe_frame(ProbeKey::Backspace, reading, true, true, false);
                     }
                 }
                 if !ended
@@ -1888,7 +1888,7 @@ impl Actor {
                     || before_next
                     || observes_delivery
                     || state.watches_question_composer();
-                if !watch && !after_probe {
+                if !watch && probe_key.is_none() {
                     return;
                 }
                 let frame_closed = screen.synchronized_update_deadline().is_none();
@@ -1918,13 +1918,16 @@ impl Actor {
                 let menu_composer_redrawn = waiting_for_menu_composer && complete && redrawn;
                 let input_written = writes == CursorRowWrites::Current;
                 *drew_input.get_or_insert(false) |= input_written || disclosed.is_some();
-                if after_probe && (input_written || complete) {
+                if let Some(key) = probe_key
+                    && (input_written || complete)
+                {
                     let probe_reading = if untouched && input_written {
                         read_box(rule, ended, None, screen, true, false)
                     } else {
                         reading.clone()
                     };
                     typist.observe_probe_frame(
+                        key,
                         probe_reading,
                         input_written,
                         complete,
@@ -2161,8 +2164,8 @@ impl Actor {
             && self
                 .terminal
                 .delivery_frame_precedes_edit(self.terminal.output_position());
-        let for_probe =
-            self.typist.watches_late_probe_restore() && self.terminal.output_follows_probe();
+        let for_probe = self.typist.can_keep_probe_restore_frame()
+            && self.terminal.output_probe_key() == Some(ProbeKey::Backspace);
         let fed = self
             .screen_mut()
             .end_synchronized_update(for_submission || for_probe);
@@ -2701,7 +2704,8 @@ impl Actor {
                 self.terminal.push_probe_erase(step.write[0]);
                 step.write.clear();
             } else {
-                self.terminal.observe_probe_from(queued + 1);
+                self.terminal
+                    .observe_probe_from(queued + 1, ProbeKey::Space);
             }
         }
         let still_observing = self.typist.awaiting_cleanup_frame();
@@ -9099,6 +9103,36 @@ mod tests {
         assert_eq!(actor.terminal.queued(), 0);
     }
 
+    /// MSG-29, MSG-31. The finite prefix can contain two complete frames. A later blank paint
+    /// cannot revive the hint after the first frame has shown the shifted draft.
+    #[tokio::test]
+    async fn omp_erase_recheck_retains_draft_evidence_between_frames() {
+        let home = crate::test_folder::TestFolder::new("actor-omp-recheck-two-frames");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, _settled) = omp_with_queued_backspace(&home, &messages).await;
+        let repaint = |editor| {
+            synchronized(&format!(
+                "\x1b[30;1H\x1b[2K\x1b[38;2;139;117;255m╰─ \x1b[39m{editor}\x1b[30;5H"
+            ))
+        };
+        let shifted = repaint(
+            " \x1b[38;2;107;114;128mperf-fan-100-60: reply with the single word ok\x1b[39m",
+        );
+        let space = repaint(" ");
+        let prefix = shifted + &space;
+        cli.write_output(prefix.as_bytes()).unwrap();
+        actor.terminal.wait_for_queued_output(prefix.len()).await;
+        assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, 0x7f);
+
+        let [_, _, restored] = omp_recorded_probe_frames();
+        read_output(&mut actor, &mut cli, restored).await;
+        let raw = actor.read_screen_input();
+        assert!(raw.unsure);
+        assert_eq!(actor.typist.recall(raw).info.state, InputState::Draft);
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+        assert_eq!(actor.terminal.queued(), 0);
+    }
+
     /// MSG-29, MSG-31. Changed text behind the cursor or a missing space cannot authorize erase.
     #[tokio::test]
     async fn omp_erase_recheck_rejects_different_text_and_missing_space() {
@@ -9226,6 +9260,74 @@ mod tests {
         let paste = b"\x1b[200~a message \x1b[201~";
         write_input(&mut actor).await;
         expect_cli_input(&mut cli, paste);
+    }
+
+    /// MSG-32, TERM-57. The screen can time out before the probe releases its hold for keys.
+    /// Only the CLI's eventual close and an ordinary reread can settle that restoration.
+    #[tokio::test]
+    async fn omp_late_backspace_keeps_a_frame_that_timed_out_while_active() {
+        let home = crate::test_folder::TestFolder::new("actor-omp-timeout-while-active");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, _settled) = omp_with_queued_backspace(&home, &messages).await;
+        assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, 0x7f);
+        advance_late_probe(&mut actor, Duration::from_millis(1_500)).await;
+
+        let update = omp_rows("", 4);
+        let close = "\x1b[?2026l";
+        read_output(
+            &mut actor,
+            &mut cli,
+            update.strip_suffix(close).unwrap().as_bytes(),
+        )
+        .await;
+        assert!(actor.screen().screen().is_drawing());
+        advance_late_probe(&mut actor, Duration::from_millis(160)).await;
+        assert!(actor.typist.probing());
+        actor.end_sync();
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+
+        advance_late_probe(&mut actor, Duration::from_millis(500)).await;
+        assert!(actor.typist.watches_late_probe_restore());
+        read_output(&mut actor, &mut cli, close.as_bytes()).await;
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+        advance_late_probe(&mut actor, Duration::from_millis(100)).await;
+        assert!(!actor.typist.watches_late_probe_restore());
+        let paste = b"\x1b[200~a message \x1b[201~";
+        write_input(&mut actor).await;
+        expect_cli_input(&mut cli, paste);
+    }
+
+    /// MSG-32. An update drawn while Backspace is only queued cannot prove its later effect.
+    #[tokio::test]
+    async fn omp_late_backspace_cannot_use_the_close_of_a_frame_drawn_before_its_write() {
+        let home = crate::test_folder::TestFolder::new("actor-omp-timeout-before-backspace");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, _settled) = omp_with_queued_backspace(&home, &messages).await;
+        let update = omp_rows(" ", 5);
+        let close = "\x1b[?2026l";
+        let open = update.strip_suffix(close).unwrap().as_bytes();
+        cli.write_output(open).unwrap();
+        actor.terminal.wait_for_queued_output(open.len()).await;
+        assert!(actor.read_ready_probe_output());
+        assert!(actor.screen().screen().is_drawing());
+        assert_eq!(actor.terminal.queued(), 1);
+        assert!(actor.typist.probe_is_erasing());
+        assert!(matches!(
+            actor.terminal.output_probe_key(),
+            Some(ProbeKey::Space)
+        ));
+        actor.end_sync();
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+        assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, 0x7f);
+
+        advance_late_probe(&mut actor, Duration::from_millis(2_100)).await;
+        assert!(actor.typist.watches_late_probe_restore());
+        read_output(&mut actor, &mut cli, close.as_bytes()).await;
+        advance_late_probe(&mut actor, Duration::from_millis(100)).await;
+        assert!(actor.typist.watches_late_probe_restore());
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+        assert_eq!(actor.terminal.queued(), 0);
     }
 
     /// MSG-29, MSG-30. A menu interrupts a candidate for the second reading.
