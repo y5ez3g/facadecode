@@ -155,7 +155,7 @@ function folderlessPinsForUri(home: string, uri: string, key: unknown, restarted
 	return undefined;
 }
 
-/** Read the native-window record from v2's keepWindowKey, including a folderless record with no sidecar. */
+/** Read the native-window record v2 kept under windows/, including a folderless record with no sidecar. */
 function folderlessWindowKey(file: string, uri: string): string | undefined {
 	let record: unknown;
 	try {
@@ -548,7 +548,7 @@ export class FrameworkWorkspace implements Disposable {
 			}
 			const previous = pinFile || windows.any ? await legacyWindowInstance() : undefined;
 			if (previous) {
-				// The extension host holds keepWindowKey's files, while only the UI component has the native token.
+				// The extension host holds v2's window records, while only the UI component has the native token.
 				const windowFile = `${createHash('sha256').update(previous.token).digest('hex').slice(0, 16)}.json`;
 				const key = folderlessWindowKey(path.join(folderless.home, 'windows', windowFile), folderless.uri);
 				if (key) {

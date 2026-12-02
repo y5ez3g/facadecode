@@ -112,7 +112,7 @@ export function workspaceRecord(workspaceUri: string, home: string = facadeHome(
 }
 
 /**
- * Called inside this activation's writeAsOwner fence. One atomic ledger moves A's binding to B on Save As; A's old local
+ * One atomic ledger moves A's binding to B on Save As; A's old local
  * state cannot recover B's runs. The former key remains reserved, including when another owner replaces its destination.
  */
 export function keepWorkspaceUri(workspaceUri: string, record: WorkspaceRecord, home: string = facadeHome()): void {
@@ -141,9 +141,6 @@ export function keepWorkspaceUri(workspaceUri: string, record: WorkspaceRecord, 
 		replaceFile(file, `${JSON.stringify(state)}\n`);
 	}, { keepLive: true });
 }
-
-/** How long a window's handover record is kept in the execution environment. */
-const WINDOW_RECORD_MS = 30 * 24 * 60 * 60_000;
 
 /** What a window said of the runs it claims (ARCHITECTURE-2.2): their workspace key and the folders it had then. */
 /** The identity comes from the local window component, including when the execution component runs remotely. */
@@ -185,21 +182,4 @@ function windowKey(state: WorkspaceUris, window: string, folders: readonly strin
 		}
 	}
 	return said.key;
-}
-
-/** Says that this window, with `folders`, claims its runs under `key`; records older than a month go. */
-export function keepWindowKey(window: string, key: string, folders: readonly string[], home: string = facadeHome(), now = Date.now(), workspaceUri?: string): void {
-	const dir = path.join(home, 'windows');
-	fs.mkdirSync(dir, { recursive: true });
-	for (const name of fs.readdirSync(dir)) {
-		const file = path.join(dir, name);
-		try {
-			if (now - fs.statSync(file).mtimeMs > WINDOW_RECORD_MS) {
-				fs.rmSync(file, { force: true });
-			}
-		} catch {
-			// Gone already
-		}
-	}
-	replaceFile(windowFile(home, window), `${JSON.stringify({ key, folders, at: now, ...(workspaceUri !== undefined ? { uri: normalizedUri(workspaceUri) } : {}) })}\n`);
 }

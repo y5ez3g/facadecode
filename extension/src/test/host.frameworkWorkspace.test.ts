@@ -11,8 +11,8 @@ import type { AgentInfo, AgentRef } from '../base/frameworkProtocol';
 import { withLongFileLock } from '../base/lock';
 import { WINDOW_LEGACY_INSTANCE_COMMAND } from '../base/windowIdentity';
 import { createHash } from 'crypto';
-import { keepWindowKey, keepWorkspaceUri, resolveWorkspaceRecord, workspaceRecord } from '../record/workspace';
-import { tempDir } from './util';
+import { keepWorkspaceUri, resolveWorkspaceRecord, workspaceRecord } from '../record/workspace';
+import { tempDir, writeWindowRecord } from './util';
 import { TestEmitter, withModules } from './withModules';
 
 const local = '00000000-0000-4000-8000-000000000001';
@@ -26,7 +26,7 @@ async function bringsBackFolderlessWorkspace(home: string, withPin: boolean): Pr
 	const previous = workspaceRecord(previousUri, home, undefined, { token, folders: [] });
 	const identityFile = path.join(previous.dir, 'identity.json');
 	const originalIdentity = fs.readFileSync(identityFile, 'utf8');
-	if (!withPin) { keepWindowKey(token, previous.key, [], home, Date.now(), previousUri); }
+	if (!withPin) { writeWindowRecord(token, previous.key, [], home, previousUri); }
 	const agent = { machine_id: local, agent_id: 'a7' };
 	const pin = {
 		id: 'stored-pin', machine_id: gpu, agent: 'a7', location: 'folder', cwd: '/work',

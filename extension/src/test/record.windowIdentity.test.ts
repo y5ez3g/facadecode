@@ -8,8 +8,8 @@ import * as path from 'path';
 import { isWindowIdentity, isWindowToken } from '../base/windowIdentity';
 import { DamagedWindowRecord, windowToken } from '../record/windowIdentity';
 import { beginWindowTerminals, claimRetiredTerminals, retireWindowTerminals } from '../record/windowTerminals';
-import { keepWindowKey, workspaceRecord } from '../record/workspace';
-import { tempDir } from './util';
+import { workspaceRecord } from '../record/workspace';
+import { tempDir, writeWindowRecord } from './util';
 
 suite('Record: local window handover identity', () => {
 	let temp: ReturnType<typeof tempDir>;
@@ -22,7 +22,7 @@ suite('Record: local window handover identity', () => {
 		const token = windowToken(first);
 		assert.ok(isWindowToken(token));
 		const owner = workspaceRecord('file:///work/repo', temp.dir).key;
-		keepWindowKey(token, owner, ['file:///work/repo'], temp.dir);
+		writeWindowRecord(token, owner, ['file:///work/repo'], temp.dir);
 		const later = { version: 1, token: windowToken(first), session: 'after-save-as' };
 		assert.ok(isWindowIdentity(later, 'after-save-as'));
 		assert.strictEqual(isWindowIdentity(later, 'before-save-as'), false);

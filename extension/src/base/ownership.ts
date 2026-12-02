@@ -21,6 +21,3 @@ export function isOwnerClaim(value: unknown): value is OwnerClaim {
 		&& typeof value.token === 'string' && !!value.token
 		&& Number.isSafeInteger(value.generation) && (value.generation as number) >= 1;
 }
-
-/** Executes a synchronous disk mutation only while its activation still owns the shared record. */
-export type OwnedWrite = (write: () => void) => void;

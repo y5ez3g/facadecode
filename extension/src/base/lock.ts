@@ -31,9 +31,6 @@ const RELEASE_RETRIES = 5;
  */
 const HOLD_FORSAKEN_MS = 10 * 60_000;
 
-/** Runs `fn` while holding a lock on `file`; for a file that several windows read and write. */
-export type FileLock = <T>(file: string, fn: () => T) => T;
-
 /**
  * How a lock is taken: `keepLive`, never over a holder whose process still runs, whatever the lock's age - only once it
  * ended, or its process id is another process's, which the start time the lock records tells - as the machine's counters

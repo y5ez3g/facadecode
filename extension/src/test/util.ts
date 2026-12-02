@@ -2,6 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -12,6 +13,17 @@ export function tempDir(prefix: string): { dir: string; remove(): void } {
 	const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 	// A Git process a test started may hold its folder a moment after it answered, longer on a busy Windows machine
 	return { dir, remove: () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }) };
+}
+
+/**
+ * The record an earlier build kept for `window` under `home`'s `windows` folder: the workspace key it claimed its runs under,
+ * its folders and its workspace URI (ARCHITECTURE-2.2), as `record/workspace.ts` reads it.
+ */
+export function writeWindowRecord(window: string, key: string, folders: readonly string[], home: string, workspaceUri?: string): void {
+	const dir = path.join(home, 'windows');
+	fs.mkdirSync(dir, { recursive: true });
+	fs.writeFileSync(path.join(dir, `${crypto.createHash('sha256').update(window).digest('hex').slice(0, 16)}.json`),
+		`${JSON.stringify({ key, folders, at: Date.now(), ...(workspaceUri !== undefined ? { uri: workspaceUri } : {}) })}\n`);
 }
 
 /**

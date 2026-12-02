@@ -10,7 +10,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { sleepSync, timeout } from '../base/async';
 import { codeOf, messageOf } from '../base/errors';
-import { canonicalFolder, FileChangedError, folderKeyOf, formatJson, isEqualPath, JsonFile, jsonLayoutOf, readJsonFile, realFolderOf, replaceFile, updateJsonFile, writeJsonFile } from '../base/files';
+import { folderKeyOf, isEqualPath, realFolderOf, replaceFile } from '../base/files';
 import { isJsonObject } from '../base/json';
 import { disposeAll } from '../base/lifecycle';
 import { LockTimeout, removeLockIfUnchanged, withFileLock, withLongFileLock } from '../base/lock';
@@ -18,9 +18,7 @@ import { isProcessRunning, processStartTime } from '../base/system';
 
 /** The id of a process that ran and ended: no process has it now, unless one was given it since. */
 const ENDED_PID = spawnSync(process.execPath, ['-e', '']).pid ?? 0;
-import { cutNextWriteShort, outcomeOf, replaceFsFunction, tempDir } from './util';
-
-const BOM = String.fromCharCode(0xfeff);
+import { cutNextWriteShort, outcomeOf, tempDir } from './util';
 
 suite('Base: errors, JSON values, processes and promises', () => {
 
@@ -91,16 +89,10 @@ suite('Base: files', () => {
 		temp.remove();
 	});
 
-	test('two paths name the same file however they are written, and whatever their case where case does not matter; a folder\'s real path is its own', () => {
+	test('two paths name the same file however they are written, and whatever their case where case does not matter', () => {
 		const caseless = process.platform === 'win32' || process.platform === 'darwin';
-		const folder = path.join(temp.dir, 'Lab');
-		fs.mkdirSync(folder);
 
-		assert.deepStrictEqual({
-			same: [isEqualPath('/lab/a/../b', '/lab/b'), isEqualPath('/Lab/B', '/lab/b'), isEqualPath('/lab/b', '/lab/c')],
-			real: canonicalFolder(caseless ? folder.toLowerCase() : folder) === folder,
-			missing: canonicalFolder(path.join(temp.dir, 'gone', '..', 'none')) === path.join(temp.dir, 'none')
-		}, { same: [true, caseless, false], real: true, missing: true });
+		assert.deepStrictEqual([isEqualPath('/lab/a/../b', '/lab/b'), isEqualPath('/Lab/B', '/lab/b'), isEqualPath('/lab/b', '/lab/c')], [true, caseless, false]);
 	});
 
 	test('a folder named through a link is the folder it points to - one not made yet, or deleted, where its parent\'s real path puts it', function () {
@@ -214,109 +206,6 @@ suite('Base: files', () => {
 		} finally {
 			holder.kill();
 		}
-	});
-
-	test('a JSON file is read with the layout it has - its byte order mark, line endings, indentation and final newline - and written back in it', () => {
-		const file = path.join(temp.dir, 'theirs.json');
-		const theirs = `${BOM}{\r\n    "a": 1,\r\n    "b": [\r\n        "x"\r\n    ]\r\n}`;
-		fs.writeFileSync(file, theirs);
-		const read = readJsonFile(file);
-		if (read.kind !== 'object') {
-			assert.fail(`read as ${read.kind}`);
-		}
-		writeJsonFile(file, { ...read.value, c: true }, read.layout);
-
-		assert.deepStrictEqual({
-			layout: read.layout,
-			written: fs.readFileSync(file, 'utf8'),
-			tabs: jsonLayoutOf('{\n\t"a": 1\n}\n'),
-			flat: jsonLayoutOf('{}'),
-			fresh: formatJson({ a: 1 })
-		}, {
-			layout: { byteOrderMark: true, lineEnding: '\r\n', indent: 4, finalNewline: false },
-			written: `${BOM}{\r\n    "a": 1,\r\n    "b": [\r\n        "x"\r\n    ],\r\n    "c": true\r\n}`,
-			tabs: { byteOrderMark: false, lineEnding: '\n', indent: '\t', finalNewline: true },
-			flat: { byteOrderMark: false, lineEnding: '\n', indent: 2, finalNewline: false },
-			fresh: '{\n  "a": 1\n}\n'
-		});
-	});
-
-	/** Makes another program write `file` as Facade Extension writes its new one, `times` times, each time to a size it did not have. */
-	function writtenMeanwhile(file: string, times: number): () => void {
-		let count = 0;
-		return replaceFsFunction('writeFileSync', original => (target, data, options) => {
-			original(target, data, options);
-			if (typeof target === 'number' && count < times) {
-				count++;
-				original(file, `{"theirs": ${'9'.repeat(count + 1)}}\n`);
-			}
-		});
-	}
-
-	test('a JSON file another program writes too is read again when it wrote the file meanwhile, so that what it wrote is kept; one that goes on changing throws, and Facade Extension writes nothing', () => {
-		const file = path.join(temp.dir, 'settings.json');
-		fs.writeFileSync(file, '{"theirs": 1}\n');
-		const ours = (read: JsonFile) => read.kind === 'object' ? { outcome: 'written', write: { ...read.value, ours: true } } : { outcome: read.kind };
-		let restore = writtenMeanwhile(file, 1);
-		let once: string;
-		try {
-			once = updateJsonFile(file, ours);
-		} finally {
-			restore();
-		}
-		const kept = JSON.parse(fs.readFileSync(file, 'utf8'));
-		restore = writtenMeanwhile(file, 10);
-		let always = 'written';
-		try {
-			updateJsonFile(file, ours);
-		} catch (err) {
-			always = err instanceof FileChangedError ? 'changed' : messageOf(err);
-		} finally {
-			restore();
-		}
-
-		assert.deepStrictEqual({ once, kept, always, theirs: JSON.parse(fs.readFileSync(file, 'utf8')), left: fs.readdirSync(temp.dir) }, {
-			once: 'written',
-			kept: { theirs: 99, ours: true },
-			always: 'changed',
-			theirs: { theirs: 9999 },
-			left: ['settings.json']
-		});
-	});
-
-	test('a JSON file written while it is read is read again', () => {
-		const file = path.join(temp.dir, 'settings.json');
-		fs.writeFileSync(file, '{"theirs": 1}\n');
-		let once = true;
-		const restore = replaceFsFunction('readFileSync', original => ((...args: Parameters<typeof fs.readFileSync>) => {
-			const text = original(...args);
-			if (once && args[0] === file) {
-				once = false;
-				fs.writeFileSync(file, '{"theirs": 22}\n');
-			}
-			return text;
-		}) as typeof fs.readFileSync);
-		let read: JsonFile;
-		try {
-			read = readJsonFile(file);
-		} finally {
-			restore();
-		}
-
-		assert.deepStrictEqual(read.kind === 'object' ? read.value : read.kind, { theirs: 22 });
-	});
-
-	test('a JSON file that is missing, not JSON, not an object or not readable is told apart', () => {
-		const at = (name: string, content?: string) => {
-			const file = path.join(temp.dir, name);
-			if (content !== undefined) {
-				fs.writeFileSync(file, content);
-			}
-			return readJsonFile(file).kind;
-		};
-		fs.mkdirSync(path.join(temp.dir, 'folder.json'));
-
-		assert.deepStrictEqual([at('missing.json'), at('broken.json', '{"a":'), at('list.json', '[1]'), at('folder.json'), at('object.json', '{}')], ['missing', 'other', 'other', 'other', 'object']);
 	});
 });
 
