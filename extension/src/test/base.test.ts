@@ -13,7 +13,7 @@ import { codeOf, messageOf } from '../base/errors';
 import { canonicalFolder, compactPath, FileChangedError, folderKeyOf, formatJson, homeRelative, isEqualPath, JsonFile, jsonLayoutOf, readJsonFile, realFolderOf, replaceFile, updateJsonFile, writeJsonFile } from '../base/files';
 import { isJsonObject } from '../base/json';
 import { disposeAll } from '../base/lifecycle';
-import { removeLockIfUnchanged, withFileLock, withLongFileLock } from '../base/lock';
+import { LockTimeout, removeLockIfUnchanged, withFileLock, withLongFileLock } from '../base/lock';
 import { isProcessRunning, processStartTime } from '../base/system';
 
 /** The id of a process that ran and ended: no process has it now, unless one was given it since. */
@@ -474,7 +474,11 @@ suite('Base: a lock windows take turns at', () => {
 		const leftOver = withFileLock(file, () => 'taken', { keepLive: true, waitMs: 200 });
 		const held = await withLongFileLock(file, async () => {
 			fs.utimesSync(lock, longAgo, longAgo);
-			return withLongFileLock(file, async () => 'taken from its holder', 300).catch((err: Error) => err.message);
+			return withLongFileLock(file, async () => 'taken from its holder', 300).catch((err: unknown) => {
+				assert.ok(err instanceof LockTimeout);
+				assert.strictEqual(err.file, file);
+				return err.message;
+			});
 		}, 1_000);
 
 		assert.deepStrictEqual({ leftOver, held, left: fs.readdirSync(temp.dir) }, {
@@ -551,7 +555,9 @@ suite('Base: a lock windows take turns at', () => {
 			try {
 				slow = withFileLock(file, () => 'took');
 			} catch (err) {
-				slow = messageOf(err);
+				assert.ok(err instanceof LockTimeout);
+				assert.strictEqual(err.file, file);
+				slow = err.message;
 			}
 			left = fs.readFileSync(lock, 'utf8');
 			fs.utimesSync(lock, secondsAgo(40), secondsAgo(40));

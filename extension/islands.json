@@ -104,7 +104,7 @@
 		"base/lock.ts": {
 			"Git worktrees": ["withLongFileLock"],
 			"Legacy migration": ["withLongFileLock"],
-			"Roster and Pins": ["withFileLock", "withLongFileLock"],
+			"Roster and Pins": ["LockTimeout", "withFileLock", "withLongFileLock"],
 			"Stale tab cleanup": ["withFileLock"],
 			"Window identity": ["withFileLock"]
 		},

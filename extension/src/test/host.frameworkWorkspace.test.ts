@@ -24,7 +24,9 @@ async function bringsBackFolderlessWorkspace(home: string, withPin: boolean): Pr
 	const token = randomUUID();
 	const previousUri = `untitled:old-${withPin}`;
 	const previous = workspaceRecord(previousUri, home, undefined, { token, folders: [] });
-	keepWindowKey(token, previous.key, [], home, Date.now(), previousUri);
+	const identityFile = path.join(previous.dir, 'identity.json');
+	const originalIdentity = fs.readFileSync(identityFile, 'utf8');
+	if (!withPin) { keepWindowKey(token, previous.key, [], home, Date.now(), previousUri); }
 	const agent = { machine_id: local, agent_id: 'a7' };
 	const pin = {
 		id: 'stored-pin', machine_id: gpu, agent: 'a7', location: 'folder', cwd: '/work',
@@ -64,7 +66,7 @@ async function bringsBackFolderlessWorkspace(home: string, withPin: boolean): Pr
 			unrelated.dispose();
 		}
 	}
-	const opened = open(`new-${withPin}`);
+	const opened = open(`new-${withPin}`, !withPin);
 	try {
 		// The editor saved this member before completing its workspace import.
 		opened.show(agent);
@@ -76,7 +78,10 @@ async function bringsBackFolderlessWorkspace(home: string, withPin: boolean): Pr
 		assert.strictEqual(await opened.loadLocalPins(), false);
 		opened.reconcile([], [agent]);
 		assert.deepStrictEqual(opened.snapshot(), expected);
-		if (withPin) { opened.removePin(pin.id); }
+		if (withPin) {
+			opened.removePin(pin.id);
+			assert.strictEqual(fs.readFileSync(identityFile, 'utf8'), originalIdentity);
+		}
 	} finally {
 		opened.dispose();
 	}
@@ -199,6 +204,11 @@ suite('Facade Framework workspace roster (RULES-6.1)', () => {
 			try {
 				await workspace.loadLocalPins();
 				assert.deepStrictEqual(workspace.pendingLegacyPins(), expected ? [pin] : []);
+				if (expected) {
+					assert.deepStrictEqual(workspace.snapshot().pins, []);
+					workspace.removePin(pin.id);
+					assert.deepStrictEqual(workspace.pendingLegacyPins(), []);
+				}
 			} finally {
 				workspace.dispose();
 			}
@@ -327,7 +337,7 @@ suite('Facade Framework workspace roster (RULES-6.1)', () => {
 			const { FrameworkWorkspace } = withModules({ vscode: {
 				EventEmitter: TestEmitter,
 				l10n: { t: (text: string, file: string) => text.replace('{0}', file) },
-				window: { showWarningMessage: (message: string) => { messages.push(message); } }
+				window: { showWarningMessage: assert.fail }
 			} })<typeof import('../host/framework/workspace')>(require.resolve('../host/framework/workspace'));
 			const previous = path.join(temp.dir, '0123456789abcdef');
 			fs.mkdirSync(previous);
@@ -337,7 +347,7 @@ suite('Facade Framework workspace roster (RULES-6.1)', () => {
 				conversation: { environment: 'local', cli: 'codex', sessionId: 'old-session' }
 			}] });
 			fs.writeFileSync(legacyFile, legacyState);
-			const workspace = new FrameworkWorkspace(temp.dir, { file: legacyFile }, { event: () => undefined });
+			const workspace = new FrameworkWorkspace(temp.dir, { file: legacyFile }, { event: message => messages.push(message) });
 			try {
 				const pin = {
 					id: 'current-pin', machine_id: local, agent: 'a7', location: 'folder', cwd: '/work', name: 'Fixture',
@@ -353,8 +363,7 @@ suite('Facade Framework workspace roster (RULES-6.1)', () => {
 				assert.deepStrictEqual(workspace.snapshot().pins, []);
 				assert.strictEqual(fs.readFileSync(file, 'utf8'), original);
 				assert.strictEqual(fs.readFileSync(legacyFile, 'utf8'), legacyState);
-				assert.strictEqual(messages.length, 1);
-				assert.ok(messages[0].includes(file));
+				assert.deepStrictEqual(messages, [`Could not read workspace Pins: ${file} is corrupted.`]);
 			} finally {
 				workspace.dispose();
 				temp.remove();

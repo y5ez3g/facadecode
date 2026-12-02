@@ -49,6 +49,12 @@ export interface FileLockOptions {
 	readonly waitMs?: number;
 }
 
+export class LockTimeout extends Error {
+	constructor(readonly file: string, waitMs: number) {
+		super(`Timed out after ${secondsOf(waitMs)} waiting for another window to release the lock on '${file}'.`);
+	}
+}
+
 /**
  * The marks of the locks this process holds now. One of this process's marks found on a lock it does not hold was left as
  * it could not let go of it - the system refused the removal - and is taken over, whatever `keepLive` says.
@@ -67,7 +73,7 @@ export function withFileLock<T>(file: string, fn: () => T, options: FileLockOpti
 	const deadline = Date.now() + waitMs;
 	while (!tryAcquire(lock, mark, options)) {
 		if (Date.now() > deadline) {
-			throw new Error(`Timed out after ${secondsOf(waitMs)} waiting for another window to release the lock on '${file}'.`);
+			throw new LockTimeout(file, waitMs);
 		}
 		sleepSync(RETRY_MS);
 	}
@@ -278,7 +284,7 @@ export async function withLongFileLock<T>(file: string, fn: () => Promise<T>, wa
 			break;
 		}
 		if (Date.now() > deadline) {
-			throw new Error(`Timed out after ${secondsOf(waitMs)} waiting for another window to release the lock on '${file}'.`);
+			throw new LockTimeout(file, waitMs);
 		}
 		await new Promise(resolve => setTimeout(resolve, LONG_RETRY_MS));
 	}
