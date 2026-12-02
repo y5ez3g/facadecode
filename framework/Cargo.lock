@@ -491,6 +491,7 @@ dependencies = [
  "libc",
  "nix",
  "rusqlite",
+ "serde",
  "serde_json",
  "sha2",
  "tokio",

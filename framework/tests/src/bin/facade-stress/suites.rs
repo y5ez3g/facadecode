@@ -27,6 +27,8 @@ mod quick;
 mod ramp;
 #[path = "real.rs"]
 mod real;
+#[path = "relay.rs"]
+pub(crate) mod relay;
 #[path = "stress.rs"]
 mod stress;
 
@@ -81,6 +83,7 @@ pub struct SuiteOptions {
     pub cooldown_seconds: u64,
     /// `--suite ramp --real`: real CLIs, from the operator's own environment.
     pub real: Option<RealOptions>,
+    pub relay: Option<relay::Options>,
     pub ready_timeout_seconds: u64,
     pub busy_timeout_seconds: u64,
     /// `--suite ramp --real`: hold the first level this long instead (0: the ramp), and leave it
@@ -135,7 +138,8 @@ pub fn run(options: SuiteOptions) {
         "quick" => quick::quick(&options, &mut recorder),
         "ramp" if options.real.is_some() => real::ramp(&options, &mut recorder),
         "ramp" => ramp::ramp(&options, &mut recorder),
-        other => panic!("unknown suite {other}: core, scale, stress, quick or ramp"),
+        "relay" => relay::run(&options, &mut recorder),
+        other => panic!("unknown suite {other}: core, scale, stress, quick, ramp or relay"),
     }
     let summary = recorder.finish().expect("the summary is written");
     print!("\n{}", perf::table(&summary));
