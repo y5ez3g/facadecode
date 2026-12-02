@@ -366,6 +366,10 @@ impl LifecycleActivity for Daemon {
         agent::screen_writes()
     }
 
+    fn stop_optional_checkpoints(&self) {
+        agent::stop_optional_checkpoints();
+    }
+
     fn running_managed_agents(&self) -> Vec<wire::AgentLabel> {
         self.agents()
             .into_iter()
