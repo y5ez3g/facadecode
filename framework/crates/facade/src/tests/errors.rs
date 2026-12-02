@@ -1,6 +1,7 @@
 //! The error catalog's lines, and how a service's failure becomes a catalog row or keeps the
 //! service's words.
 
+use std::io;
 use std::path::PathBuf;
 
 use facade_base::api_v1::daemon::{AgentLabel, SendWait};
@@ -281,6 +282,40 @@ fn a_send_to_an_ended_agent_names_the_agent_the_service_gives() {
          Resume it with 'facade resume a2@gpu'."
     );
     assert_eq!(exit_code(&error), 1);
+}
+
+/// SHELL-17. A timed-out local wait has no receipt, even when the transport carries errno text.
+#[test]
+fn a_local_send_timeout_reports_an_unknown_outcome() {
+    let timeout = || {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Resource temporarily unavailable (os error 11)",
+        )
+        .into()
+    };
+    let inbox = send_failed(SendWait::Inbox, "ada", 4, timeout());
+    assert_eq!(
+        words(&inbox),
+        "error: Could not confirm that Facade saved the message in ada's inbox."
+    );
+    assert_eq!(exit_code(&inbox), 1);
+    for (mode, awaited) in [
+        (SendWait::Delivery, "delivery confirmation"),
+        (SendWait::Result, "a reply"),
+    ] {
+        let error = send_failed(mode, "ada", 4, timeout());
+        assert_eq!(
+            words(&error),
+            format!(
+                "error: The send to ada timed out while waiting for {awaited}.\n\
+                 The message may never have been saved to the inbox, may still be queued, or may already have been delivered.\n\
+                 For a managed agent, check the terminal with 'facade screen -- ada'. \
+                 Confirm with the recipient before resending."
+            )
+        );
+        assert_eq!(exit_code(&error), 1);
+    }
 }
 
 #[test]

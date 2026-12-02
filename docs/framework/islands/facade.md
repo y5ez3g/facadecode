@@ -97,7 +97,8 @@ the first linked reply from the original recipient, preserving the reply's text 
 without a final line break gets one, as does `screen`'s text, so the shell's prompt starts on its own line.
 `-t` or `--timeout` sets the total wait from 1 to 300 seconds, with a default of 30. The budget starts
 after argument validation and applies to connection startup, target resolution, delivery, reply, and receipt
-as applicable to the selected wait.
+as applicable to the selected wait. When the local transport reaches that deadline with no receipt for `-w` or
+`-r`, `send_failed` reports unknown delivery and suggests `facade screen` for a managed recipient (SHELL-17).
 
 During a planned takeover, `send` retries a pre-admission refusal with the same request ID and the remaining
 time. After the retiring daemon announces closing, an unanswered inbox or delivery call can replay once by
