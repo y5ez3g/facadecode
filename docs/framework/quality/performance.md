@@ -58,6 +58,38 @@ signed packages. Facade's own time counts Grok Build's measured 80 ms wait befor
 | R3 100 printing agents, 12 minutes, send p95 range across three runs | Windows | 125.1–126.2 ms | 124.4–124.6 ms |
 | R4 Accelerated load | three systems | not measured | TBD |
 
+### Saved Unix cold connect in 0.0.4
+
+The released Linux x64 musl 0.0.3 package (`05c12ec94`) and the CI candidate from run `46962183480`
+(`67a0a8468`) were checked against their package checksums and build stamps. Each pair compares a cold
+`facade list --machine` with awake daemons and an empty roster against a fresh system SSH login using the
+same options and login profile. The runs alternate which command starts first and compare the builds in the
+same period. The extra time is the difference between commands within a pair.
+
+The fixed-delay route ran between namespaces on a two-vCPU Linux host. Each build completed 24 pairs at each
+delay. The measurement build used the candidate's source and musl target with `facade/perf,facade-relay/perf`.
+
+| RTT setting | 0.0.3 extra p50 / p95 | Candidate extra p50 / p95 | Measurement build extra p50 / p95 | Candidate extra less TCP RTT, p50 |
+| ---: | ---: | ---: | ---: | ---: |
+| 30 ms | 54.9 / 60.0 ms | 50.6 / 57.3 ms | 53.0 / 56.7 ms | 20.6 ms |
+| 120 ms | 191.3 / 195.6 ms | 131.1 / 134.8 ms | 133.0 / 137.0 ms | 11.0 ms |
+| 150 ms | 220.5 / 227.4 ms | 161.3 / 166.2 ms | 162.7 / 168.9 ms | 11.1 ms |
+
+The median savings across interleaved rounds were 3.7, 59.7 and 59.0 ms. Their 95% intervals were −1.1 to
+6.7 ms, 57.9 to 61.3 ms and 57.4 to 62.5 ms. The shorter route gives the profile and version probe less time
+to run before stdin arrives. In the measurement build, the bootstrap reported its version about 22 ms and
+51 ms ahead of `ready` at 120 and 150 ms. At 30 ms, the version report and `ready` arrived together.
+
+The public route completed 32 pairs per build in each direction at a ping median of 104–105 ms.
+
+| Direction | 0.0.3 extra p50 / p95 | Candidate extra p50 / p95 | Candidate extra less TCP RTT p50 |
+| --- | ---: | ---: | ---: |
+| Toward the two-vCPU host | 169.9 / 282.2 ms | 115.3 / 220.2 ms | 13.9 ms |
+| Reverse | 132.7 / 432.7 ms | 114.1 / 406.3 ms | 12.4 ms |
+
+Wall-clock list medians were 1,591.7 and 1,573.1 ms in the first direction and 1,600.2 and 1,614.2 ms in
+reverse. The 95% intervals for the median paired savings spanned zero in both directions.
+
 ### Real-CLI ramps and soaks
 
 The macOS, Windows and Asia ramps on 2026-12-02 used build `6013b95b7` in isolated Facade homes. The Windows
@@ -121,9 +153,13 @@ flood. In the three pairs above, send p95 fell by 1.3, 0.5 and 1.6 ms.
   and one Enter per message required, on quiet and on busy machines: Claude Code, Codex, OpenCode, Pi, Antigravity,
   Devin, Kiro and Oh My Pi need no wait; Qoder 80 ms; Muse 120 ms (Windows needs more than 80); Grok Build keeps
   80 ms (its stable build on Windows swallowed or repeated a submission at 40 ms or less).
-- **Cold connect.** The bootstrap and the first machine-protocol frames go with the first SSH input; a peer
-  running the same build serves at once; the remote login reader is remembered, so a machine added without
-  `--home` no longer needs a separate SSH connection to identify its system.
+- **Cold connect.** The first SSH stdin carries the machine hello and initial table, and an exact-build peer
+  serves immediately. The remembered login reader lets a saved machine added without `--home` use one SSH
+  login. In 0.0.4 the saved Unix bootstrap goes in the SSH exec command. The remote login profile and
+  version probe can run while OpenSSH waits for the channel window to allow stdin. In the 150 ms baseline,
+  Facade queued stdin 0.64 ms after spawning SSH. OpenSSH started with a zero send window and received its
+  update 151.5 ms after sending exec. The remote reader began the login profile after 152.0 ms, followed by
+  14.7 ms in the profile and 7.2 ms from bootstrap start to the `machine serve` exec.
 - **Agent start.** A CLI whose state is read from its screen is Idle as soon as its rule sees a usable input,
   instead of 200 ms later.
 - **Local send.** Four commits per message instead of six: a draft's revocation joins the next paste grant, and a
@@ -178,8 +214,11 @@ waiting for the Store connection mutex took at most 0.7 µs at p95 across the fo
 
 ### Known limits
 
-- A cold connect is still about 0.3 round trips over the target of ssh + one round trip, spread over the remote
-  shell's start and process starts.
+- An exact-build saved Unix cold connect includes a round trip for the first forwarded query after both peers
+  confirm their initial tables (NET-53). At 150 ms, the measurement build spent 4.6 ms from local command start
+  to SSH spawn, 3.7 ms from bootstrap `ready` to the machine hello answer, and 0.3 ms confirming the tables and
+  activating the route. The list returned 154.3 ms after activation, including the query round trip and the work
+  to handle and return it.
 - The first Unix CLI inventory lookup in a daemon waits for the login shell. Warm lookups check executable files
   and settings using the saved environment, triggering a background refresh on demand at most once per second per
   daemon. An install or removal on the current search path appears on the next lookup. Changes to the login
@@ -213,8 +252,8 @@ waiting for the Store connection mutex took at most 0.7 µs at p95 across the fo
 | Role | Machine |
 | --- | --- |
 | Linux reference | Cloud VM, 4 vCPU (shared-core family), 16 GB, Ubuntu 24.04 |
-| Remote initiator and fixed-delay routes | Cloud VM, 6 vCPU, 32 GB, Ubuntu 24.04; a network namespace with its own sshd and netem delays of 30, 120 and 150 ms round trip |
-| Remote target, real network | Cloud VM, 2 vCPU, 8 GB, CentOS Stream 10, about 100 ms from the initiator |
+| Remote initiator and PR4 fixed-delay routes | Cloud VM, 6 vCPU, 32 GB, Ubuntu 24.04; a network namespace with its own sshd and netem delays of 30, 120 and 150 ms round trip |
+| Remote target and 0.0.4 S4 fixed-delay comparison | Cloud VM, 2 vCPU, 8 GB, CentOS Stream 10, about 100 ms from the initiator; a separate sshd and netem in the local fixed-delay test |
 | Windows | Windows 11, 8 cores and 16 threads, 40 GB, on the LAN, signed packages |
 | macOS | Apple M5, 32 GB |
 
