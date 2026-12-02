@@ -4,10 +4,14 @@
 mod audit;
 #[path = "relay/capture.rs"]
 mod capture;
+#[path = "relay/fleet.rs"]
+mod fleet;
 #[path = "relay/host.rs"]
 mod host;
 #[path = "relay/ledger.rs"]
 mod ledger;
+#[path = "relay/stations.rs"]
+mod stations;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
@@ -22,9 +26,11 @@ use facade_scenarios::perf::{EchoProbe, Recorder, Sample};
 use facade_scenarios::serde_json::{self, json};
 
 use super::SuiteOptions;
-use capture::Observer;
-use host::{Agent, Host};
+use capture::{Capture, Observer};
+use fleet::Fleet;
+use host::{Agent, Host, TargetWall};
 use ledger::{AgentId, Baton, Delivery, Ledger};
+use stations::RemoteObserver;
 
 pub(crate) struct Options {
     pub home: PathBuf,
@@ -36,6 +42,7 @@ pub(crate) struct Options {
     pub batons: Option<usize>,
     pub fresh_sessions: bool,
     pub step_ms: u64,
+    pub zigzag: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -52,12 +59,45 @@ impl Default for Options {
             batons: None,
             fresh_sessions: false,
             step_ms: 0,
+            zigzag: None,
         }
     }
 }
 
+pub(crate) fn station_entry() -> Option<Result<()>> {
+    let flag = std::env::args_os().nth(1)?;
+    match flag.to_str()? {
+        "--relay-station" => Some(stations::cli(std::env::args_os().skip(2))),
+        "--relay-ssh-echo" => Some(stations::ssh_echo()),
+        _ => None,
+    }
+}
+
+#[derive(Debug)]
+struct SiteWall {
+    role: String,
+    detail: String,
+}
+
+impl SiteWall {
+    fn new(role: &str, detail: String) -> Self {
+        Self {
+            role: role.into(),
+            detail,
+        }
+    }
+}
+
+impl std::fmt::Display for SiteWall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.role, self.detail)
+    }
+}
+
+impl std::error::Error for SiteWall {}
+
 pub(super) fn run(options: &SuiteOptions, recorder: &mut Recorder) {
-    if let Err(error) = local(options, recorder) {
+    if let Err(error) = drive(options, recorder) {
         let reason = format!("{error:#}");
         eprintln!("relay stopped: {reason}");
         recorder
@@ -66,13 +106,14 @@ pub(super) fn run(options: &SuiteOptions, recorder: &mut Recorder) {
     }
 }
 
-fn local(suite: &SuiteOptions, recorder: &mut Recorder) -> Result<()> {
+fn drive(suite: &SuiteOptions, recorder: &mut Recorder) -> Result<()> {
     let options = suite.relay.as_ref().context("relay options")?;
     ensure!(
         options.seconds > 0 && options.stall_seconds > 0,
         "relay times must be positive"
     );
     ensure!(options.batons != Some(0), "--relay-batons must be positive");
+    ensure!(stations::role_name(&suite.role), "invalid relay role");
     let profiles: HashSet<_> = options.profiles.iter().collect();
     ensure!(
         profiles.len() == 4
@@ -97,6 +138,8 @@ fn local(suite: &SuiteOptions, recorder: &mut Recorder) -> Result<()> {
         std::process::id()
     );
     let mut host = Host::open(&options.home, &options.workdir)?;
+    let mut fleet = Fleet::open(&mut host, options, &suite.role)?;
+    fleet.note(recorder)?;
     recorder.note("relay", json!({
         "run": run_id, "profiles": options.profiles, "duration_s": options.seconds,
         "stall_s": options.stall_seconds, "idle_s": options.idle_seconds, "baton_limit": options.batons,
@@ -104,9 +147,10 @@ fn local(suite: &SuiteOptions, recorder: &mut Recorder) -> Result<()> {
         "probe_outside_ring": true, "daemon_pid": host.pid("daemon"), "keeper_pid": host.pid("keeper"),
         "delivery_clock": "recipient admission to confirmed submission",
         "step_clock": "local confirmed submission to same agent's onward send_routes.at",
+        "mcp_sender_confirmation": "MCP acknowledges inbox admission (MCP-11). Recipient clocks measure terminal confirmation.",
     }))?;
-    let mut agents = Vec::new();
-    let mut probe = None;
+    let mut completed = Vec::new();
+    let mut walls = Vec::new();
     let ready = Duration::from_secs(suite.ready_timeout_seconds);
     let wave = if suite.start_wave == 0 {
         10
@@ -115,56 +159,72 @@ fn local(suite: &SuiteOptions, recorder: &mut Recorder) -> Result<()> {
     };
     for level in levels {
         println!("== relay level {level}");
-        if options.fresh_sessions && !agents.is_empty() {
-            host.stop()?;
-            agents.clear();
-            probe = None;
+        if options.fresh_sessions {
+            fleet.stop(&mut host, &run_id)?;
+            fleet.clear();
         }
-        if probe.is_none() {
-            let mut echo = host.start(
-                &format!("{run_id}-{level}-echo"),
-                &options.profiles[3],
-                None,
-                options
-                    .workdir
-                    .to_str()
-                    .context("relay workdir must be UTF-8")?,
+        let result = (|| {
+            let agents = fleet.prepare(&mut host, options, level, &run_id, wave, ready)?;
+            fleet.calibrate(&mut host, ready, recorder.out())?;
+            let tag = format!("{run_id}-{level}");
+            host.send(
+                control(&agents, &tag, "setup", |i| {
+                    setup(&tag, &agents, i, options.step_ms)
+                }),
+                "delivery",
             )?;
-            host.ready(std::slice::from_mut(&mut echo), ready)?;
-            probe = Some(echo);
-        }
-        while agents.len() < level {
-            let from = agents.len();
-            let until = level.min(from.saturating_add(wave));
-            for i in from..until {
-                agents.push(
-                    host.start(
-                        &format!("{run_id}-{level}-{i}"),
-                        &options.profiles[i % options.profiles.len()],
-                        None,
-                        options
-                            .workdir
-                            .to_str()
-                            .context("relay workdir must be UTF-8")?,
-                    )?,
-                );
+            host.ready(&mut agents.clone(), ready)?;
+            let observer = fleet
+                .local_probe()
+                .map(|_| Observer::open(&host.home, &suite.role, level, &tag, &run_id))
+                .transpose()?;
+            let mut round = Round::new(observer, fleet.roles(), &agents, level, &tag, recorder)?;
+            round.remotes = fleet.observers(options, level, &tag, &run_id)?;
+            run_level(&mut host, options, &agents, &fleet, round, ready)
+        })();
+        let mut roles: Vec<_> = fleet.roles().into_values().collect();
+        roles.sort_unstable();
+        match result {
+            Ok(()) => {
+                completed.push(json!({"agents_per_site": level, "roles": roles}));
+                recorder.note("relay_clean_levels", json!(completed))?;
+                if options.zigzag.is_none() {
+                    recorder.note("relay_highest_clean_level", json!(level))?;
+                }
             }
-            host.ready(&mut agents[from..], ready)?;
+            Err(error) => {
+                let role = error
+                    .downcast_ref::<SiteWall>()
+                    .map(|wall| wall.role.clone())
+                    .or_else(|| {
+                        let wall = error.downcast_ref::<TargetWall>()?;
+                        fleet.roles().remove(&wall.machine)
+                    });
+                walls.push(json!({
+                    "agents_per_site": level, "roles": roles,
+                    "wall_role": role, "reason": format!("{error:#}"),
+                }));
+                recorder.note("relay_walls", json!(walls))?;
+                fleet
+                    .stop(&mut host, &run_id)
+                    .context("clean up the failed relay level")?;
+                if let Some(role) = role
+                    && fleet.retire(&role)
+                {
+                    eprintln!(
+                        "relay level {level} {role}: {error:#}. Continuing with the remaining sites."
+                    );
+                    recorder.add(
+                        &Sample::new("relay", &format!("relay.L{level}.wall.{role}"), 1, 0)
+                            .failed(format!("{error:#}")),
+                    )?;
+                    continue;
+                }
+                return Err(error);
+            }
         }
-        let tag = format!("{run_id}-{level}");
-        let roles = HashMap::from([(host.reader.machine.clone(), suite.role.clone())]);
-        let observer = Observer::open(&host.home, &suite.role, level, &tag, &run_id)?;
-        run_level(
-            &mut host,
-            options,
-            &agents,
-            probe.as_ref().expect("probe"),
-            Round::new(observer, roles, &agents, level, &tag, recorder)?,
-            ready,
-        )?;
-        recorder.note("relay_highest_clean_level", json!(level))?;
     }
-    host.stop()
+    fleet.stop(&mut host, &run_id)
 }
 
 fn setup(tag: &str, peers: &[Agent], route_index: usize, step_ms: u64) -> String {
@@ -213,6 +273,8 @@ struct Slot {
 struct Batons {
     slots: Vec<Slot>,
     live: HashMap<String, usize>,
+    retired: HashSet<String>,
+    late_hops: usize,
     serial: usize,
 }
 
@@ -221,6 +283,8 @@ impl Batons {
         Self {
             slots: Vec::new(),
             live: HashMap::new(),
+            retired: HashSet::new(),
+            late_hops: 0,
             serial: 0,
         }
     }
@@ -241,7 +305,9 @@ impl Batons {
         if slot == self.slots.len() {
             self.slots.push(next);
         } else {
-            self.live.remove(&self.slots[slot].baton.id);
+            let old = &self.slots[slot].baton.id;
+            self.live.remove(old);
+            self.retired.insert(old.clone());
             self.slots[slot] = next;
         }
         self.live.insert(baton.id.clone(), slot);
@@ -249,9 +315,8 @@ impl Batons {
     }
 
     fn observe(&mut self, row: &Delivery, fresh: bool, now: Instant) {
-        if let Some(baton) = &row.baton
-            && let Some(slot) = self.live.get(&baton.id)
-        {
+        let Some(baton) = &row.baton else { return };
+        if let Some(slot) = self.live.get(&baton.id) {
             let slot = &mut self.slots[*slot];
             if fresh && !row.settled() {
                 slot.pending += 1;
@@ -259,6 +324,8 @@ impl Batons {
                 slot.pending = slot.pending.saturating_sub(1);
             }
             slot.progress = now;
+        } else if fresh && self.retired.contains(&baton.id) {
+            self.late_hops += 1;
         }
     }
 }
@@ -273,7 +340,8 @@ fn seed_request(tag: &str, agent: &Agent, baton: &Baton) -> (AgentId, String, St
 
 struct Round<'a> {
     recorder: &'a mut Recorder,
-    observer: Observer,
+    observer: Option<Observer>,
+    remotes: Vec<RemoteObserver>,
     level: usize,
     tag: &'a str,
     raw: BufWriter<File>,
@@ -284,7 +352,7 @@ struct Round<'a> {
 
 impl<'a> Round<'a> {
     fn new(
-        observer: Observer,
+        observer: Option<Observer>,
         roles: HashMap<String, String>,
         agents: &[Agent],
         level: usize,
@@ -300,6 +368,7 @@ impl<'a> Round<'a> {
         Ok(Self {
             recorder,
             observer,
+            remotes: Vec::new(),
             level,
             tag,
             raw,
@@ -310,12 +379,50 @@ impl<'a> Round<'a> {
     }
 
     fn poll(&mut self, phase: &str) -> Result<()> {
-        let capture = self.observer.poll(phase)?;
+        let mut result = Ok(());
+        if let Some(observer) = &mut self.observer {
+            let local = observer.reader.machine.clone();
+            result = observer
+                .poll(phase)
+                .and_then(|capture| self.add_capture(&local, phase, capture, &[]));
+        }
+        for index in 0..self.remotes.len() {
+            let remote = &mut self.remotes[index];
+            let machine = remote.machine.clone();
+            let role = remote.role.clone();
+            match remote.poll() {
+                Ok(frames) => {
+                    for frame in frames {
+                        let observed =
+                            self.add_capture(&machine, &frame.phase, frame.capture, &frame.echoes);
+                        result = result.and(observed);
+                    }
+                }
+                Err(error) => {
+                    result = result.and(Err(SiteWall::new(&role, format!("{error:#}")).into()));
+                }
+            }
+        }
+        result
+    }
+
+    fn add_capture(
+        &mut self,
+        machine: &str,
+        phase: &str,
+        capture: Capture,
+        echoes: &[facade_scenarios::serde_json::Value],
+    ) -> Result<()> {
         if let Some(value) = &capture.resource {
             let sample = Sample::from_json(value).map_err(anyhow::Error::msg)?;
             self.recorder.add(&sample)?;
         }
-        let machine = &self.observer.reader.machine;
+        let mut echo_failed = false;
+        for value in echoes {
+            let sample = Sample::from_json(value).map_err(anyhow::Error::msg)?;
+            echo_failed |= !sample.ok;
+            self.recorder.add(&sample)?;
+        }
         if !capture.batch.deliveries.is_empty() || !capture.batch.routes.is_empty() {
             serde_json::to_writer(
                 &mut self.raw,
@@ -339,19 +446,38 @@ impl<'a> Round<'a> {
         if let Some(row) = failed {
             return Err(delivery_error(&self.ledger, self.level, &row));
         }
+        let role = self.ledger.machine_role(machine);
         if let Some(ended) = capture.ended {
-            anyhow::bail!(
-                "level {} {}: {ended}",
-                self.level,
-                self.ledger.machine_role(machine)
+            return Err(SiteWall::new(role, format!("agent ended: {ended}")).into());
+        }
+        if late {
+            return Err(
+                SiteWall::new(role, "the ring forwarded after the stop control".into()).into(),
             );
         }
-        ensure!(
-            !late,
-            "level {}: the ring forwarded after the stop control",
-            self.level
-        );
+        if echo_failed {
+            return Err(SiteWall::new(role, "attach echo failed".into()).into());
+        }
         Ok(())
+    }
+
+    fn settle(&mut self) -> Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut result = Ok(());
+        loop {
+            result = result.and(self.poll("drain"));
+            if self.remotes.iter().all(|observer| observer.drained)
+                && self.ledger.deliveries.iter().all(Delivery::settled)
+            {
+                return result;
+            }
+            if Instant::now() >= deadline {
+                return result.and(Err(anyhow::anyhow!(
+                    "unsettled receipts after draining the relay"
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
     }
 }
 
@@ -359,53 +485,50 @@ fn run_level(
     host: &mut Host,
     options: &Options,
     agents: &[Agent],
-    probe: &Agent,
+    fleet: &Fleet,
     mut round: Round<'_>,
     ready: Duration,
 ) -> Result<()> {
     let tag = round.tag;
     let level = round.level;
-    host.send(
-        control(agents, tag, "setup", |i| {
-            setup(tag, agents, i, options.step_ms)
-        }),
-        "delivery",
-    )?;
-    host.ready(&mut agents.to_vec(), ready)?;
-    round.observer.reader.checkpoint()?;
     round.poll("baseline")?;
     let begun = Instant::now();
     let count = options.batons.unwrap_or(agents.len()).min(agents.len());
     let seeds = (0..count)
         .map(|slot| {
             let seat = slot * agents.len() / count;
-            let baton = round.batons.seed(tag, slot, seat, false, begun);
+            let reverse = options.zigzag.is_some() && slot % 2 == 1;
+            let baton = round.batons.seed(tag, slot, seat, reverse, begun);
             seed_request(tag, &agents[seat], &baton)
         })
         .collect::<Vec<_>>();
     let running = AtomicBool::new(true);
     let echo_failed = AtomicBool::new(false);
-    let probe_command = host.command(&["attach", &probe.address]);
-    let probe_rule = round.observer.reader.rule(&probe.id.agent)?;
-    let echo_cell = format!("relay.L{level}.echo.{}", round.ledger.role(&probe.id));
+    let probe = fleet
+        .local_probe()
+        .map(|probe| {
+            let command = host.command(&["attach", &probe.address]);
+            let rule = host.reader.rule(&probe.id.agent)?;
+            Ok::<_, anyhow::Error>((command, rule))
+        })
+        .transpose()?;
+    let echo_cell = format!(
+        "relay.L{level}.echo.{}",
+        round.ledger.machine_role(&host.reader.machine)
+    );
     let (result, load_seconds, echoes) = std::thread::scope(|scope| {
-        let echo = scope.spawn(|| {
-            echo(
-                probe_command,
-                &probe_rule,
-                &echo_cell,
-                &running,
-                &echo_failed,
-            )
+        let (running, echo_failed, cell) = (&running, &echo_failed, &echo_cell);
+        let echo = probe.map(|(command, rule)| {
+            scope.spawn(move || echo(command, &rule, cell, running, echo_failed))
         });
         let result = host
             .send(seeds, "inbox")
-            .and_then(|_| load(host, options, agents, &mut round, begun, &echo_failed));
+            .and_then(|_| load(host, options, agents, &mut round, begun, echo_failed));
         let seconds = begun.elapsed().as_secs_f64();
         running.store(false, Ordering::Release);
-        (result, seconds, echo.join())
+        (result, seconds, echo.map(|probe| probe.join()).transpose())
     });
-    let echoes = echoes.unwrap_or_else(|_| {
+    let echoes = echoes.map(Option::unwrap_or_default).unwrap_or_else(|_| {
         vec![Sample::new("relay", &echo_cell, 1, 0).failed("attach probe exited")]
     });
     for sample in &echoes {
@@ -419,23 +542,34 @@ fn run_level(
             "delivery",
         )
         .and_then(|()| host.ready(&mut agents.to_vec(), ready));
-    let final_read = round.poll("drain");
-    let audit = report_level(&round, agents, load_seconds, begun)?;
+    let final_read = if result.is_ok() && drain.is_ok() {
+        round.settle()
+    } else {
+        round.poll("drain")
+    };
+    let audit = report_level(&round, agents, fleet, load_seconds, begun)?;
     round.ledger.record(level, round.recorder)?;
     result?;
     drain.context("relay did not reach the idle phase")?;
     final_read.context("reconcile relay receipts after draining")?;
     ensure!(
-        round.ledger.deliveries.iter().all(Delivery::settled),
-        "relay level {level}: unsettled receipts after draining"
-    );
-    ensure!(
         echoes.iter().all(|sample| sample.ok),
         "relay level {level}: attach echo failure"
     );
+    if let Some(machine) = audit {
+        return Err(SiteWall::new(
+            round.ledger.machine_role(&machine),
+            "repeated terminal delivery confirmed in the native session".into(),
+        )
+        .into());
+    }
     ensure!(
-        !audit,
-        "level {level}: repeated terminal delivery confirmed in the native session"
+        round
+            .ledger
+            .deliveries
+            .iter()
+            .any(|row| { row.confirmed_baton() && round.ledger.is_ring_member(&row.sender) }),
+        "relay level {level}: no confirmed agent-to-agent hops"
     );
     let idle = Instant::now() + Duration::from_secs(options.idle_seconds);
     while Instant::now() < idle {
@@ -460,11 +594,10 @@ fn load(
     loop {
         let now = Instant::now();
         round.poll("load")?;
-        ensure!(
-            !echo_failed.load(Ordering::Acquire),
-            "level {}: attach echo failed",
-            round.level
-        );
+        if echo_failed.load(Ordering::Acquire) {
+            let site = round.ledger.machine_role(&host.reader.machine);
+            return Err(SiteWall::new(site, "attach echo failed".into()).into());
+        }
         if now >= deadline {
             return Ok(());
         }
@@ -499,15 +632,20 @@ fn load(
 }
 
 fn delivery_error(ledger: &Ledger, level: usize, row: &Delivery) -> anyhow::Error {
-    anyhow::anyhow!(
-        "level {level} {} m{} to {} status={} withdrawn={} reason={}",
+    SiteWall::new(
         ledger.role(&row.recipient),
-        row.number,
-        row.recipient.agent,
-        row.status,
-        row.withdrawn,
-        row.reason.as_deref().unwrap_or("unreported")
+        format!(
+            "level {level} m{} to {} status={} withdrawn={} reason={} text_written={} enter_written={:?}",
+            row.number,
+            row.recipient.agent,
+            row.status,
+            row.withdrawn,
+            row.reason.as_deref().unwrap_or("unreported"),
+            row.text_written,
+            row.enter_written,
+        ),
     )
+    .into()
 }
 
 fn echo(
@@ -547,34 +685,70 @@ fn echo(
 fn report_level(
     round: &Round<'_>,
     agents: &[Agent],
+    fleet: &Fleet,
     load_seconds: f64,
     began: Instant,
-) -> Result<bool> {
+) -> Result<Option<String>> {
     let ledger = &round.ledger;
     let level = round.level;
-    let mut numbers = Vec::new();
+    let mut numbers: HashMap<&str, Vec<i64>> = HashMap::new();
     for &(a, b) in &ledger.duplicate_candidates {
-        numbers.extend([ledger.deliveries[a].number, ledger.deliveries[b].number]);
+        for index in [a, b] {
+            let receipt = &ledger.deliveries[index];
+            numbers
+                .entry(receipt.recipient.machine.as_str())
+                .or_default()
+                .push(receipt.number);
+        }
     }
     let mut audits = BTreeMap::new();
-    for audit in audit::turns(
-        &round.observer.home,
-        &round.observer.reader,
-        round.tag,
-        &numbers,
-    ) {
-        audits.insert((round.observer.reader.machine.clone(), audit.number), audit);
+    if let Some(observer) = &round.observer {
+        let local = &observer.reader.machine;
+        for audit in audit::turns(
+            &observer.home,
+            &observer.reader,
+            round.tag,
+            numbers.get(local.as_str()).map_or(&[], Vec::as_slice),
+        ) {
+            audits.insert((local.clone(), audit.number), audit);
+        }
+    }
+    for (machine, remote) in fleet.workers() {
+        let Some(numbers) = numbers.get_mut(machine) else {
+            continue;
+        };
+        numbers.sort_unstable();
+        numbers.dedup();
+        for chunk in numbers.chunks(32) {
+            let remote_audits = remote.audit(round.tag, chunk).unwrap_or_else(|error| {
+                chunk
+                    .iter()
+                    .map(|&number| audit::Audit {
+                        number,
+                        native_turns: None,
+                        unavailable: Some(format!("{error:#}")),
+                    })
+                    .collect()
+            });
+            audits.extend(
+                remote_audits
+                    .into_iter()
+                    .map(|audit| ((machine.to_owned(), audit.number), audit)),
+            );
+        }
     }
     let mut candidates = Vec::new();
-    let mut repeated = false;
+    let mut repeated = None;
     for &(a, b) in &ledger.duplicate_candidates {
         let a = &ledger.deliveries[a];
         let b = &ledger.deliveries[b];
         let result = audit::classify(a, b, &audits);
-        repeated |= matches!(
+        if matches!(
             result,
             "repeated_terminal_submission" | "repeated_request_delivery"
-        );
+        ) {
+            repeated.get_or_insert_with(|| a.recipient.machine.clone());
+        }
         candidates.push(json!({
             "receipts": [a, b],
             "native": [
@@ -598,7 +772,11 @@ fn report_level(
         "load_with_drain_seconds": began.elapsed().as_secs_f64(),
         "admitted": ledger.deliveries.len(),
         "confirmed_batons": ledger.deliveries.iter().filter(|d| d.confirmed_baton()).count(),
+        "confirmed_forwards": ledger.deliveries.iter().filter(|d| {
+            d.confirmed_baton() && ledger.is_ring_member(&d.sender)
+        }).count(),
         "model_stalls": round.model_stalls,
+        "late_retired_hops": round.batons.late_hops,
         "failed_or_withdrawn": ledger.deliveries.iter().filter(|d| d.failed()).count(),
         "unsettled": ledger.deliveries.iter().filter(|d| !d.settled()).count(),
         "duplicate_candidates": candidates, "steps": steps,

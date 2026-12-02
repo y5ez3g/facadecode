@@ -44,6 +44,8 @@
 //! uses four configured built-in CLI entries. Use `--levels`, `--relay-seconds`,
 //! `--relay-stall-seconds`, `--relay-idle-seconds`, `--relay-batons`,
 //! `--relay-fresh-sessions`, or `--relay-step-ms` to change the workload.
+//! `--relay-zigzag <plan.json>` adds one or two stations to the ring. Each station
+//! runs the same tool with `--relay-station <site.json>` as its observer command.
 
 #[path = "facade-stress/suites.rs"]
 mod suites;
@@ -189,6 +191,9 @@ fn options() -> Options {
             "--relay-batons" => relay.batons = Some(number("--relay-batons")),
             "--relay-fresh-sessions" => relay.fresh_sessions = true,
             "--relay-step-ms" => relay.step_ms = number("--relay-step-ms") as u64,
+            "--relay-zigzag" => {
+                relay.zigzag = Some(args.next().expect("--relay-zigzag takes a plan").into())
+            }
             "--relay-profiles" => {
                 relay.profiles = args
                     .next()
@@ -630,6 +635,13 @@ fn compare(report: &Value, baseline: &Value) -> Result<Vec<String>, String> {
 }
 
 fn main() {
+    if let Some(result) = suites::relay::station_entry() {
+        if let Err(error) = result {
+            eprintln!("relay station: {error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let mut options = options();
     if let Some(folder) = &options.summarize {
         let folder = std::path::Path::new(folder);

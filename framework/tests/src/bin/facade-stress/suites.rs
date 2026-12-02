@@ -510,6 +510,7 @@ struct Wire {
     input: facade_base::paths::ClientSocket,
     output: BufReader<facade_base::paths::ClientSocket>,
     next: u64,
+    hello: Value,
 }
 
 impl Wire {
@@ -539,12 +540,14 @@ impl Wire {
             input,
             output,
             next: 0,
+            hello: Value::Null,
         };
         let hello = wire.request(
             "hello",
             json!({ "api_versions": DAEMON_API_VERSIONS, "build": "test", "kind": "terminal" }),
         );
         assert!(hello["result"].is_object(), "the daemon's hello: {hello}");
+        wire.hello = hello["result"].clone();
         Ok(wire)
     }
 
