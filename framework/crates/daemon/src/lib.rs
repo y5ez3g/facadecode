@@ -26,6 +26,8 @@
 )]
 
 mod agent;
+#[doc(hidden)]
+pub mod grok_editor;
 mod guests;
 mod lifecycle;
 mod mcp;

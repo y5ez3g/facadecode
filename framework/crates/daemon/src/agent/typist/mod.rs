@@ -1,6 +1,7 @@
 //! Serializes program input and submits messages over the CLI's own draft.
 //! The actor owns terminal I/O; byte receipts anchor every delay to actual writes.
 
+mod editor;
 mod probe;
 
 use std::collections::{HashMap, VecDeque};
@@ -23,6 +24,7 @@ use tokio::time::Instant;
 use self::probe::{Next, PROBE_READ, Probe};
 use super::{ESCAPE_DELAY, SLOWEST_DRAW, Submission};
 use crate::Sender;
+use crate::grok_editor::{Editor, Operation as EditorOperation};
 use crate::messages::{DeliveryHandle, Outcome, RESPONSE_GRACE};
 use crate::store::{CleanupProgress, DraftDigest, DraftProof};
 
@@ -43,6 +45,7 @@ pub(crate) struct Modes {
     /// The CLI drew after earlier writes, with no person input waiting, earlier submissions
     /// confirmed and room for Tab.
     pub(crate) reveal_ready: bool,
+    pub(super) grok_palette: editor::Palette,
 }
 
 /// Whether a step may write into the input by itself, as messages and their probes do. Calls are
@@ -88,6 +91,7 @@ pub(crate) struct InputObservation<'a> {
 pub(super) enum DeliveryWrite {
     Paste,
     Reveal,
+    GrokEditor(editor::Key),
     Submit,
     Erase { until: Instant, earlier: u32 },
 }
@@ -466,6 +470,9 @@ struct Batch {
     /// The batch already tried to erase a changed draft and paste the original again.
     replaced: bool,
     erase: Option<EraseTail>,
+    editor_attempt: Option<editor::Attempt>,
+    tried_editor: bool,
+    written_by_editor: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -554,6 +561,7 @@ struct DraftCheck {
     /// How long keys wait for the paste at most.
     hold_until: Instant,
     reveal: PasteReveal,
+    verified_by_editor: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -646,6 +654,7 @@ impl DraftCheck {
             stable: None,
             shown: None,
             first_enter_at_text_end: false,
+            verified_by_editor: false,
             hold_until,
             reveal: if can_reveal {
                 PasteReveal::Available
@@ -912,6 +921,7 @@ pub(crate) struct Typist {
     rule: Option<&'static Rule>,
     /// How the CLI takes typing where it reads console input records.
     console: Option<ConsoleTyping>,
+    grok_editor: Option<Editor>,
     calls: VecDeque<Typing>,
     current: Option<Typing>,
     inbox: VecDeque<MessageTyping>,
@@ -953,6 +963,7 @@ impl Typist {
             deliveries,
             rule,
             console,
+            grok_editor: None,
             calls: VecDeque::new(),
             current: None,
             inbox: VecDeque::new(),
@@ -1354,6 +1365,9 @@ impl Typist {
                     evidence: DeliveryEvidence::Pending,
                     replaced: false,
                     erase: None,
+                    editor_attempt: None,
+                    tried_editor: false,
+                    written_by_editor: false,
                 });
             }
             _ => {
@@ -1846,6 +1860,9 @@ impl Typist {
     /// locks.
     pub(crate) fn paste_hold_until(&self) -> Option<Instant> {
         let batch = self.batch.as_ref()?;
+        if batch.editor_attempt.is_some() {
+            return None;
+        }
         match batch.phase {
             DeliveryPhase::AwaitingPaste | DeliveryPhase::Draft | DeliveryPhase::Submitting => {
                 Some(batch.draft.hold_until)
@@ -2029,6 +2046,19 @@ impl Typist {
         written: u64,
         observe: &dyn Fn() -> InputObservation<'a>,
     ) -> Step {
+        if let Some(batch) = self
+            .batch
+            .as_ref()
+            .filter(|batch| batch.editor_attempt.is_some())
+        {
+            let deadline = Self::editor_deadline(batch);
+            if now < deadline {
+                return Step::wait(Some(deadline));
+            }
+            let batch = self.batch.take().expect("the stalled editor");
+            let attempt = batch.editor_attempt.as_ref().expect("the editor attempt");
+            return self.fail_editor(&batch, attempt, DeliveryFailure::Timeout);
+        }
         if let Some(Batch {
             phase: DeliveryPhase::Clearing(cleanup),
             messages,
@@ -2173,18 +2203,22 @@ impl Typist {
             {
                 batch.draft.recognize_live_tail(&mut seen);
             }
-            let step = match batch.phase {
-                DeliveryPhase::AwaitingPaste => {
-                    self.await_paste(batch, rule, now, may_write && paused.is_none(), seen)
-                }
-                DeliveryPhase::Draft => {
-                    self.check_draft(batch, rule, now, offset, modes, may_write, paused, seen)
-                }
-                DeliveryPhase::Submitting => {
-                    self.check_submitted(batch, rule, now, may_write, seen)
-                }
-                DeliveryPhase::Clearing(cleanup) => {
-                    self.check_cleanup(batch, cleanup, rule, seen, now, may_write)
+            let step = if batch.editor_attempt.is_some() {
+                self.check_grok_editor(batch, now, modes, may_write, paused, seen)
+            } else {
+                match batch.phase {
+                    DeliveryPhase::AwaitingPaste => {
+                        self.await_paste(batch, rule, now, may_write && paused.is_none(), seen)
+                    }
+                    DeliveryPhase::Draft => {
+                        self.check_draft(batch, rule, now, offset, modes, may_write, paused, seen)
+                    }
+                    DeliveryPhase::Submitting => {
+                        self.check_submitted(batch, rule, now, may_write, seen)
+                    }
+                    DeliveryPhase::Clearing(cleanup) => {
+                        self.check_cleanup(batch, cleanup, rule, seen, now, may_write)
+                    }
                 }
             };
             if !ended || !step.write.is_empty() {
@@ -2214,6 +2248,7 @@ impl Typist {
             return self.begin_probe(&reading, now, offset);
         }
         if may_write
+            && modes.grok_palette == editor::Palette::Closed
             && info.state == InputState::Usable
             && !(reading.cursor_inferred && self.checks_paste_end(rule))
         {
@@ -2252,6 +2287,9 @@ impl Typist {
                     evidence: DeliveryEvidence::Pending,
                     replaced: false,
                     erase: None,
+                    editor_attempt: None,
+                    tried_editor: false,
+                    written_by_editor: false,
                 };
                 return self.write_delivery_paste(batch, rule, now);
             }
@@ -2336,7 +2374,16 @@ impl Typist {
         }
     }
 
-    fn write_delivery_paste(&mut self, batch: Batch, rule: &PasteRule, now: Instant) -> Step {
+    fn write_delivery_paste(&mut self, mut batch: Batch, rule: &PasteRule, now: Instant) -> Step {
+        let text = &batch.draft.paste.text;
+        if let Some(editor) = &self.grok_editor
+            && !batch.tried_editor
+            && (text.len() >= 1024 || text.encode_utf16().count() >= 512 || text.contains('\t'))
+        {
+            batch.tried_editor = true;
+            batch.editor_attempt = Some(editor::Attempt::new(editor, EditorOperation::Import));
+            return self.editor_key(batch, editor::Key::Open, now);
+        }
         let mut write = Vec::new();
         write_paste(
             &batch.draft.paste.text,
@@ -2357,6 +2404,9 @@ impl Typist {
             .batch
             .as_ref()
             .expect("the batch owns its delivery write");
+        if matches!(kind, DeliveryWrite::GrokEditor(_)) {
+            return Self::editor_deadline(batch);
+        }
         let deadline = batch
             .deadline()
             .expect("the write is for a pending delivery");
@@ -2390,6 +2440,19 @@ impl Typist {
                 batch.phase = DeliveryPhase::Draft;
             }
             DeliveryWrite::Reveal => batch.draft.reveal = PasteReveal::Attempted,
+            DeliveryWrite::GrokEditor(key) => {
+                let attempt = batch.editor_attempt.as_mut().expect("the editor write");
+                if key == editor::Key::Select
+                    && attempt.operation == EditorOperation::Import
+                    && let Some(message) = batch.messages.first()
+                {
+                    facade_base::perf_mark!(
+                        "c1.typist.paste",
+                        facade_base::perf::MessageKey(message.number)
+                    );
+                }
+                attempt.issued(key);
+            }
             DeliveryWrite::Submit => batch.phase = DeliveryPhase::Submitting,
             DeliveryWrite::Erase { earlier, .. } => {
                 batch
@@ -2498,17 +2561,45 @@ impl Typist {
                         )
                     })
             } else if owns_box {
-                !self.checks_paste_end(rule) || draft.sees_paste_end(rule, reading)
+                !self.checks_paste_end(rule)
+                    || draft.verified_by_editor
+                    || draft.sees_paste_end(rule, reading)
             } else {
                 self.draft_proof.is_some_and(|(number, proof)| {
                     number == batch.messages[0].number
                         && draft.paste.proves_recovered(reading, proof.digest)
                 })
             };
+        if let Some(editor) = &self.grok_editor
+            && !own
+            && owned
+            && owns_box
+            && !batch.tried_editor
+            && may_write
+            && paused.is_none()
+            && now < deadline
+            && reading.draft_hidden().is_some()
+            && self
+                .receipt
+                .as_ref()
+                .is_some_and(|receipt| receipt.arrived.is_some() && receipt.end() == queued)
+        {
+            batch.tried_editor = true;
+            batch.editor_attempt = Some(editor::Attempt::new(editor, EditorOperation::ReadBack));
+            return self.editor_key(batch, editor::Key::Open, now);
+        }
         if own && may_write && owns_box {
             self.observe_live_draft(batch.messages[0].number, reading, &draft.paste.text);
         }
         if now >= deadline {
+            if own
+                && may_write
+                && draft.verified_by_editor
+                && modes.grok_palette == editor::Palette::Closed
+                && let Some(editor) = self.grok_editor.clone()
+            {
+                return self.erase_editor_draft(batch, &editor, now);
+            }
             if draft.edited
                 || collapsed
                 || matches!(draft.reveal, PasteReveal::Offered | PasteReveal::Attempted)
@@ -3268,6 +3359,7 @@ mod tests {
         bracketed_paste: true,
         application_cursor_keys: false,
         reveal_ready: true,
+        grok_palette: editor::Palette::Closed,
     };
     const ALIASES: [&str; 6] = [
         "Return",
@@ -3698,6 +3790,75 @@ mod tests {
     /// without, for a CLI that reads console input records or not: line breaks alone, of each
     /// kind and together, blank lines, characters above U+FFFF alone and among the rest. Where a
     /// key breaks the lines, the count is what a bracketed paste writes.
+    /// MSG-33, MSG-34: the same clipped tail can come from a whole or a shorter repeating draft.
+    #[test]
+    fn grok_editor_submits_only_after_the_complete_draft_reads_back() {
+        for complete in [true, false] {
+            let home = crate::test_folder::TestFolder::new("grok-editor-readback");
+            let editor = Editor::test_editor(&home);
+            let post = test_messages();
+            let start = Instant::now();
+            let text = "word ".repeat(240);
+            let (typing, _) = message(&post, &text, start + Duration::from_secs(30));
+            let mut typist = Typist::new(
+                "a1",
+                Some(facade_rules::find("grok").unwrap().unwrap()),
+                Some(GROK_CONSOLE),
+                post.delivery_handle(),
+            );
+            typist.set_grok_editor(Some(editor.clone()));
+            let mut terminal = Terminal {
+                reading: input(InputState::Usable, None),
+                ..Terminal::default()
+            };
+            typist.deliver(typing);
+            let mut at = start;
+            let mut send =
+                |typist: &mut Typist, terminal: &mut Terminal, palette, written: &[u8]| {
+                    at += Duration::from_millis(200);
+                    terminal.step(
+                        typist,
+                        at,
+                        Modes {
+                            grok_palette: palette,
+                            ..ANY
+                        },
+                    );
+                    assert_eq!(terminal.write_all(), written);
+                };
+            let open = editor::Palette::Closed;
+            let empty = editor::Palette::Empty;
+            let selected = editor::Palette::Editor;
+            send(&mut typist, &mut terminal, open, b"\x10");
+            send(&mut typist, &mut terminal, empty, b"edit-prompt");
+            send(&mut typist, &mut terminal, selected, b"\r");
+            let imported = editor.test_invocation("");
+            assert_eq!(imported, text);
+            let tail = "word ".repeat(40);
+            terminal.reading = input(InputState::Draft, Some(tail.trim_end()));
+            terminal.reading.info.hidden = Some(HiddenRows { above: 1, below: 0 });
+            assert!(!facade_rules::shows_paste_end(&terminal.reading, &text));
+            send(&mut typist, &mut terminal, open, b"");
+            send(&mut typist, &mut terminal, open, b"\x10");
+            send(&mut typist, &mut terminal, empty, b"edit-prompt");
+            send(&mut typist, &mut terminal, selected, b"\r");
+            let actual = if complete {
+                &text
+            } else {
+                &text[..text.len() - 5]
+            };
+            assert_eq!(editor.test_invocation(actual), actual);
+            send(&mut typist, &mut terminal, open, b"");
+            send(&mut typist, &mut terminal, open, b"");
+            send(
+                &mut typist,
+                &mut terminal,
+                open,
+                if complete { b"\r" } else { b"" },
+            );
+        }
+    }
+
     #[test]
     fn a_paste_is_counted_as_its_bytes_in_the_terminal_at_most() {
         let records_only = ConsoleTyping {

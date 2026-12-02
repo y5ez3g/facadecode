@@ -207,6 +207,7 @@ impl Harness {
         let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
         let state = StateStart {
             trust_note: None,
+            grok_editor: None,
             tools_config: None,
             file: super::state::state_file(&dir),
             kept,
@@ -1007,6 +1008,7 @@ impl Harness {
             colors: Default::default(),
             allow_auto_trust: false,
             trust_note: None,
+            grok_editor: None,
             reply,
         })
         .await;
@@ -1617,6 +1619,7 @@ async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_avai
     let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
     let state = StateStart {
         trust_note: None,
+        grok_editor: None,
         tools_config: None,
         file: super::state::state_file(&dir),
         kept: Kept::new_run(ToolsGiven::Injected),
@@ -1666,6 +1669,7 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
     let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
     let state = StateStart {
         trust_note: None,
+        grok_editor: None,
         tools_config: None,
         file: super::state::state_file(&dir),
         kept: Kept::new_run(ToolsGiven::Injected),
@@ -1806,6 +1810,7 @@ async fn a_recovered_run_waits_for_its_server_from_the_recovery() {
         .expect("a clock that has run two minutes");
     let state = StateStart {
         trust_note: None,
+        grok_editor: None,
         tools_config: None,
         file: super::state::state_file(&dir),
         kept: Kept::new_run(ToolsGiven::Injected),
@@ -3913,6 +3918,7 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
         bracketed_paste: true,
         application_cursor_keys: false,
         reveal_ready: false,
+        ..Modes::default()
     };
     let step = |old: &mut Typist, now, terminal: &mut Terminal, screen: &Screen| {
         let written = terminal.written();
@@ -4032,6 +4038,7 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
         deliveries: post.delivery_handle(),
         state: StateStart {
             trust_note: None,
+            grok_editor: None,
             tools_config: None,
             file: super::state::state_file(&dir),
             kept: Kept::default(),

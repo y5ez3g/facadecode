@@ -6,6 +6,7 @@
 //! A reading comes from the screen alone and never means that input may be typed.
 
 mod composer;
+mod grok_editor;
 mod paste;
 mod probe;
 
@@ -25,6 +26,7 @@ use crate::{
     Frame, FrameSides, InputRule, Menu, MenuLinePattern, PasteRule, Prompt, Question, Scrolled,
 };
 
+pub use grok_editor::GrokEditorPalette;
 pub use paste::{
     could_be_paste_prefix, draft_backspace_count, is_full_draft, is_legacy_split_paste,
     is_own_draft, is_own_paste_tail, is_own_recovered_draft, is_paste_placeholder, is_same_draft,

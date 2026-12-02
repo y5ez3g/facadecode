@@ -1678,7 +1678,13 @@ fn messages_of_every_size_arrive(provider: &'static Provider) {
         lines.join("\n")
     };
     let words = |characters: usize| {
-        // MSG-34: A clipped Windows console paste needs a unique visible ending.
+        // MSG-34: Windows Grok's editor reads a repeating draft whose ending is ambiguous.
+        if cfg!(windows) && provider.native == Native::Grok {
+            return "words of a message "
+                .repeat(characters.div_ceil(19))
+                .trim_end()
+                .to_owned();
+        }
         let words: String = (1..=characters.div_ceil(19))
             .map(|part| format!("words in part {part:04} "))
             .collect();

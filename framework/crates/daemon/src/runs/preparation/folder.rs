@@ -30,6 +30,17 @@ impl RunFiles {
         }
     }
 
+    pub(crate) fn grok_editor(&self) -> Option<crate::grok_editor::Editor> {
+        if !self.contents.iter().any(|(name, _)| {
+            name.split_once('/') == Some((crate::grok_editor::DIRECTORY, crate::grok_editor::CONFIG))
+        }) {
+            return None;
+        }
+        self.folder
+            .as_deref()
+            .and_then(crate::grok_editor::Editor::for_run)
+    }
+
     pub(crate) fn trust_note(&self) -> Option<PathBuf> {
         self.folder
             .as_ref()
@@ -93,6 +104,17 @@ pub(super) fn retire_run_files(run: &Path) {
                 "could not retire the workspace file of {}: {error}",
                 run.display()
             ),
+        );
+    }
+    let editor = run.join(crate::grok_editor::DIRECTORY);
+    if cfg!(windows)
+        && let Err(error) = std::fs::remove_dir_all(&editor)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        facade_base::log::write(
+            "daemon",
+            "warn",
+            &format!("could not remove Grok's private editor files: {error}"),
         );
     }
     let plugin = run.join(facade_rules::AGY_PLUGIN_ROOT);

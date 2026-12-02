@@ -304,7 +304,13 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     tail when a changed last glyph needs a following space or line break. For live Windows console
     submission from a prompt composer, a complete unstyled draft with its caret at the end can
     supply the evidence when its entire literal text matches and the completed paste is still
-    the terminal's last input (MSG-34). Recovery matches the text or paste placeholder.
+    the terminal's last input (MSG-34). In a Windows Grok run configured with the prompt editor, long or tabbed
+    messages use Grok's external editor. The typist selects the editor only on its verified command palette.
+    The current Facade executable uses the run's private temporary files to import an empty draft and read it
+    back without writing. Full-text proof covers clipped drafts with repeated endings, including short drafts put
+    in with keys. The same check can guard an erase (MSG-37). A person's keys revoke the current editor request.
+    Their editor invocation uses the original command and environment (MSG-39). Recovery matches the text or paste
+    placeholder and revokes outstanding editor intents from the previous daemon.
     An external edit ends automatic submission and cleanup authority.
     A person's Enter can still prove that they submitted the whole message. If the draft disappears
     while the actor checks that Enter, the delivery stays pending (MSG-35, MSG-39). Unread frames keep

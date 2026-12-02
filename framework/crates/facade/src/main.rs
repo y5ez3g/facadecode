@@ -105,6 +105,9 @@ fn perf_process(command: &Command) -> Option<&'static str> {
 }
 
 fn main() {
+    if let Some(status) = facade_daemon::grok_editor::entry() {
+        std::process::exit(status);
+    }
     facade_base::take_test_build();
     if std::env::var_os("FACADE_HOME").is_none_or(|home| home.is_empty()) {
         select_home(facade_base::paths::installed_facade_home());

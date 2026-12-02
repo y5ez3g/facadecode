@@ -186,8 +186,8 @@ impl Preparation {
             .then(|| credential_digest(credential));
         let CommandLine {
             command,
-            env: added,
-            launch_env,
+            env: mut added,
+            mut launch_env,
             captures,
             new_session,
             files: mut contents,
@@ -199,6 +199,16 @@ impl Preparation {
             ..
         } = command_line;
         notes.extend(launch_notes);
+        if facade_base::system::SYSTEM == facade_base::system::System::Windows && rule.cli == "grok"
+        {
+            crate::grok_editor::configure(
+                &env,
+                files.path(),
+                &mut added,
+                &mut launch_env,
+                &mut contents,
+            );
+        }
         notes.extend(environment::apply(
             &mut env,
             added,
@@ -421,6 +431,13 @@ impl Preparation {
     }
 
     /// Reads the current run's reported session once, logging an unreadable file once per read.
+    pub(crate) fn recovered_grok_editor(&self, id: &str) -> Option<crate::grok_editor::Editor> {
+        let run = facade_rules::run_folder(&self.folders, id)?;
+        let editor = crate::grok_editor::Editor::for_run(&run)?;
+        editor.recover();
+        Some(editor)
+    }
+
     pub(crate) async fn read_session(&self, id: &str) -> Option<Option<String>> {
         let folder = folder::find(&self.folders, id)?;
         session::read(id, folder::session_file(&folder), &mut false).await

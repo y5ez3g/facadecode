@@ -784,6 +784,7 @@ impl Daemon {
             observed_loss: false,
             state: StateStart {
                 trust_note: prepared.files.trust_note(),
+                grok_editor: prepared.files.grok_editor(),
                 tools_config: prepared.tools_config.take(),
                 file: agent::state_file(&screen),
                 kept: Kept::new_run(prepared.tools),
@@ -1439,6 +1440,7 @@ impl Daemon {
             colors: args.colors,
             allow_auto_trust: args.unattended && yolo,
             trust_note: prepared.files.trust_note(),
+            grok_editor: prepared.files.grok_editor(),
             reply,
         };
         if !agent.send(install).await {

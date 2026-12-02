@@ -328,6 +328,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       against the literal paste in a complete frame. Its cells through the real terminal caret
       must be unstyled. The caret's position includes the paste's final ASCII spaces. The typist
       uses this evidence for live Windows console submission (MSG-34).
+    - The Windows Grok editor action uses the framed command palette. Its search and single edit command must be
+      inside the same frame as its navigation row. This identifies the editor selection. Proof of the whole draft
+      comes from the editor's readback, followed by a complete normal input frame (MSG-33, MSG-34).
     - `draft_backspace_count(&PasteRule, &BoxReading)` gives the observed size of a complete
       plain draft with the cursor at the end, including trailing cells. The caller establishes ownership.
     - `shows_whole(draft, text, hidden) -> bool`: a draft shows all of a message, alone or among other text. A placeholder or a scrolled draft does not.

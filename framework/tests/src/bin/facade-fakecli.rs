@@ -327,6 +327,9 @@ struct FakeCli {
     grok_trust: bool,
     /// Grok Build starts its session until then.
     grok_starting: Option<Instant>,
+    /// The search box for Grok's external prompt editor, where this run has one.
+    grok_editor_palette: Option<String>,
+    grok_editor_enabled: bool,
     /// How long Grok Build starts its session.
     grok_start: Duration,
     /// When the panel starts the plugin's server: `FAKECLI_PANEL_DELAY_MS` after it opened.
@@ -929,6 +932,7 @@ impl FakeCli {
         if let Some(native) = self.native {
             if native == Native::Grok {
                 self.draw_grok_input(&mut frame, cols, rows);
+                self.draw_grok_editor(&mut frame, cols, rows);
             } else if self.omp_band {
                 self.draw_omp_band(&mut frame, cols, rows);
             } else {
@@ -1034,6 +1038,87 @@ impl FakeCli {
             let gutter = if index == 0 { "╰─ " } else { "   " };
             frame.push_str(&format!("\x1b[{row};1H\x1b[38;5;75m{gutter}\x1b[39m{line}"));
         }
+    }
+
+    fn draw_grok_editor(&self, frame: &mut String, cols: usize, rows: usize) {
+        let Some(search) = &self.grok_editor_palette else {
+            return;
+        };
+        let top = rows.saturating_sub(6).max(1);
+        let width = cols.saturating_sub(8).max(1);
+        let command = if search == facade_rules::GrokEditorPalette::QUERY {
+            "♦ Edit Prompt in External Editor                  /edit-prompt"
+        } else {
+            "♦ New Session"
+        };
+        for (index, field) in [
+            format!("search: {search}"),
+            command.to_owned(),
+            "↑/↓ nav  |  Enter select  |  Esc close".to_owned(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let field = truncate_columns(&field, width);
+            frame.push_str(&format!("\x1b[{};4H│{field:<width$}│", top + index));
+        }
+    }
+
+    fn grok_editor_key(&mut self, byte: u8) -> anyhow::Result<bool> {
+        if !self.grok_editor_enabled {
+            return Ok(false);
+        }
+        if byte == 0x10 {
+            self.grok_editor_palette = Some(String::new());
+            return Ok(true);
+        }
+        let Some(search) = self.grok_editor_palette.as_mut() else {
+            return Ok(false);
+        };
+        match byte {
+            b'\r' => {
+                let selected = search == facade_rules::GrokEditorPalette::QUERY;
+                self.grok_editor_palette = None;
+                if selected {
+                    self.grok_edit()?;
+                }
+            }
+            0x1b => self.grok_editor_palette = None,
+            byte if byte.is_ascii_lowercase() || byte == b'-' => search.push(char::from(byte)),
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    fn grok_edit(&mut self) -> anyhow::Result<()> {
+        let visual = std::env::var("VISUAL")?;
+        let words = shlex::split(&visual).context("Grok's test editor command")?;
+        let current = self.draft_text();
+        let path = std::env::temp_dir().join(format!("grok-prompt-{}.md", std::process::id()));
+        std::fs::write(&path, &current)?;
+        let edit = || -> anyhow::Result<Option<String>> {
+            let status = Command::new(&words[0])
+                .args(&words[1..])
+                .arg(&path)
+                .status()?;
+            Ok(status
+                .success()
+                .then(|| std::fs::read_to_string(&path))
+                .transpose()?)
+        };
+        let edited = edit();
+        std::fs::remove_file(path)?;
+        if let Some(mut text) = edited? {
+            if !current.ends_with('\n') && text.ends_with('\n') {
+                text.pop();
+                if text.ends_with('\r') {
+                    text.pop();
+                }
+            }
+            self.draft.clear();
+            self.push_text(&text.replace('\t', "    "));
+        }
+        Ok(())
     }
 
     /// Grok Build 2.0.6's rounded box: a side at each end of every row, the prompt on the first, a
@@ -1979,6 +2064,9 @@ fn run() -> anyhow::Result<()> {
         grok_trust: native == Some(Native::Grok)
             && std::env::var_os("FAKECLI_GROK_TRUST").is_some(),
         grok_starting: None,
+        grok_editor_palette: None,
+        grok_editor_enabled: native == Some(Native::Grok)
+            && std::env::var_os("FACADE_GROK_EDITOR").is_some(),
         grok_start: milliseconds("FAKECLI_GROK_START_MS").unwrap_or(Duration::from_millis(500)),
         server_due: None,
         delayed_server,
@@ -2187,6 +2275,11 @@ fn run() -> anyhow::Result<()> {
                 && !(quiet && pending.len() == i + 1)
             {
                 break;
+            }
+            if app.grok_editor_key(pending[i])? {
+                dirty = true;
+                i += 1;
+                continue;
             }
             match pending[i] {
                 b'y' | b'\r' if app.grok_trust => {

@@ -475,6 +475,10 @@ impl Runs {
     }
 
     /// none.
+    pub(crate) fn recovered_grok_editor(&self, id: &str) -> Option<crate::grok_editor::Editor> {
+        crate::blocking_in_place(|| self.preparation.recovered_grok_editor(id))
+    }
+
     pub(crate) async fn read_session(&self, id: &str) -> Option<Option<String>> {
         self.preparation.read_session(id).await
     }

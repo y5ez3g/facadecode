@@ -46,6 +46,7 @@ const FACADE_VARIABLES: &[&str] = &[
     "FACADE_CODE_TITLE_COMMAND",
     "FACADE_RUN",
     "FACADE_RUN_TOKEN",
+    crate::grok_editor::ENVIRONMENT,
     "FACADE_PTYD",
     facade_base::start::LAUNCH_CONTEXT,
     "FACADE_ELECTRON_RUN_AS_NODE",
@@ -205,6 +206,8 @@ fn restore_from(env: &mut BTreeMap<String, String>, source: Option<&Rule>, runs:
         .and_then(|text| serde_json::from_str::<BTreeMap<String, LaunchValue>>(text).ok())
         .unwrap_or_default();
     remove(env, LAUNCH_ENV);
+    let editor = env_var(env, crate::grok_editor::ENVIRONMENT).map(PathBuf::from);
+    remove(env, crate::grok_editor::ENVIRONMENT);
     // Hold tracked wiring aside so a legacy cleanup cannot strip the restored user's entry.
     let wiring: Vec<_> = changed
         .extract_if(.., |_, value| matches!(value, LaunchValue::Wiring(_)))
@@ -223,7 +226,10 @@ fn restore_from(env: &mut BTreeMap<String, String>, source: Option<&Rule>, runs:
             continue;
         };
         if env_var(env, &name) == Some(&value.generated)
-            && facade_rules::is_launch_env_value(&name, &value.generated)
+            && (facade_rules::is_launch_env_value(&name, &value.generated)
+                || editor.as_ref().is_some_and(|directory| {
+                    crate::grok_editor::generated_setting(directory, &name, &value.generated)
+                }))
         {
             remove(env, &name);
             if let Some(previous) = value.previous {

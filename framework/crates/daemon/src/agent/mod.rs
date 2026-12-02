@@ -266,6 +266,7 @@ pub(crate) enum AgentCommand {
         colors: Option<TerminalColors>,
         allow_auto_trust: bool,
         trust_note: Option<PathBuf>,
+        grok_editor: Option<crate::grok_editor::Editor>,
         reply: oneshot::Sender<ManagedAgent>,
     },
     /// Tells viewers the agent is removed, waits for a checkpoint being written, replies and ends
@@ -333,6 +334,7 @@ pub(crate) struct ActorStart {
 pub(crate) struct StateStart {
     /// The marker for a confirmed startup trust answer in this run's private folder.
     pub(crate) trust_note: Option<PathBuf>,
+    pub(crate) grok_editor: Option<crate::grok_editor::Editor>,
     /// A configuration file that names a Facade server, for connection diagnostics.
     pub(crate) tools_config: Option<PathBuf>,
     /// The file beside the screen that keeps the state's facts.

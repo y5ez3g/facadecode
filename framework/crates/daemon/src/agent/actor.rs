@@ -188,6 +188,13 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         input_gate.recover(tracker.uses_native_reports(), tracker.answers_ask());
     }
     let terminal = Terminal::new(master)?;
+    let mut typist = Typist::new(
+        &info.agent_id,
+        rule,
+        rule.and_then(facade_rules::console_typing),
+        deliveries.clone(),
+    );
+    typist.set_grok_editor(state.grok_editor);
     Ok(Actor {
         id: info.agent_id.clone(),
         links,
@@ -212,12 +219,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         prompt_result: None,
         deliveries: deliveries.clone(),
         screen_status_at: None,
-        typist: Typist::new(
-            &info.agent_id,
-            rule,
-            rule.and_then(facade_rules::console_typing),
-            deliveries,
-        ),
+        typist,
         viewers: Viewers::new(),
         readiness: Readiness::new(rule, &info.agent_id),
         ready_at: None,
@@ -494,7 +496,12 @@ struct PendingDelivery {
 
 impl PendingDelivery {
     fn matches(&self, kind: DeliveryWrite) -> bool {
-        std::mem::discriminant(&self.kind) == std::mem::discriminant(&kind)
+        match (self.kind, kind) {
+            (DeliveryWrite::GrokEditor(before), DeliveryWrite::GrokEditor(after)) => {
+                before == after
+            }
+            _ => std::mem::discriminant(&self.kind) == std::mem::discriminant(&kind),
+        }
     }
 
     fn terminal_input(&mut self) -> DeliveryInput<'_> {
@@ -1007,6 +1014,7 @@ impl Actor {
                 colors,
                 allow_auto_trust,
                 trust_note,
+                grok_editor,
                 reply,
             } => {
                 let Some((_, Size { cols, rows })) =
@@ -1044,6 +1052,7 @@ impl Actor {
                 self.state.restarted(Instant::now(), tools);
                 self.tools_config = tools_config;
                 self.trust_note = trust_note;
+                self.typist.set_grok_editor(grok_editor);
                 self.input_gate = InputGate::default();
                 self.glyph.restart();
                 self.glyph_at = None;
@@ -1175,6 +1184,15 @@ impl Actor {
                     self.key_echo.0 += 1;
                     self.key_echo.1 = Some(KeyEcho::Queued);
                     facade_base::perf_mark!("c3.daemon.key", self.id, self.key_echo.0);
+                }
+                let person_input = match &external {
+                    Input::Raw(keys) => self.person.edits(keys),
+                    Input::Typed(_) => true,
+                    _ => false,
+                };
+                if person_input && self.typist.interrupt_editor() {
+                    self.pending_delivery
+                        .take_if(|pending| matches!(pending.kind, DeliveryWrite::GrokEditor(_)));
                 }
                 let came = Instant::now();
                 self.ordered_input |= external.is_sequence();
@@ -1423,7 +1441,10 @@ impl Actor {
                     self.screen_mut().observe_paint(false);
                     self.escape_may_edit = false;
                 }
-                if matches!(pending.kind, DeliveryWrite::Reveal | DeliveryWrite::Submit) {
+                if matches!(
+                    pending.kind,
+                    DeliveryWrite::Reveal | DeliveryWrite::Submit | DeliveryWrite::GrokEditor(_)
+                ) {
                     self.input_drawn_at = None;
                     self.screen_mut().mark_pending_frame_earlier();
                 }
@@ -2498,6 +2519,7 @@ impl Actor {
             bracketed_paste: screen.screen().bracketed_paste(),
             application_cursor_keys: screen.screen().application_cursor_keys(),
             reveal_ready,
+            grok_palette: self.typist.grok_palette(screen.screen()),
         };
         let probing = self.typist.probing();
         let pasting = self.typist.pasting();
@@ -3917,6 +3939,7 @@ mod tests {
             observed_loss: false,
             state: StateStart {
                 trust_note: None,
+                grok_editor: None,
                 tools_config: None,
                 file: super::super::state::state_file(folder),
                 kept: Kept::default(),
@@ -4212,6 +4235,85 @@ mod tests {
         assert!(actor.screen_status_at.is_none());
     }
 
+    /// MSG-33, MSG-34: the terminal admits the palette selection separately from submission.
+    #[tokio::test]
+    async fn grok_editor_reads_back_a_tabbed_draft_through_the_terminal_gate() {
+        let home = crate::test_folder::TestFolder::new("actor-grok-editor");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_sized(&home, &messages, "grok", 120, 40).await;
+        let editor = crate::grok_editor::Editor::test_editor(&home);
+        actor.typist.set_grok_editor(Some(editor.clone()));
+        let composer = |draft: &str| {
+            let empty = grok_startup_frame("");
+            let frame = format!(
+                "\x1b[2J{empty}\x1b[36;7H{draft}\x1b[36;{}H",
+                7 + draft.len()
+            );
+            synchronized(&frame)
+        };
+        let palette = |query: &str| {
+            let field = |row, text: &str| format!("\x1b[{row};18H│{text:<80}│");
+            synchronized(
+                &[
+                    field(15, &format!("search: {query}")),
+                    field(16, "♦ Edit Prompt in External Editor    /edit-prompt"),
+                    field(17, "↑/↓ nav  |  Enter select  |  Esc close"),
+                ]
+                .concat(),
+            )
+        };
+        read_output(&mut actor, &mut cli, composer("").as_bytes()).await;
+        let text = "left\tright";
+        let (kept, settled) = post_new(&messages, message(0, "a1"));
+        actor.typist.deliver(MessageTyping::new(
+            text.into(),
+            crate::messages::number(&kept),
+            Instant::now() + Duration::from_secs(20),
+            Submission {
+                text: text.into(),
+                sender: Sender::person(),
+            },
+        ));
+        actor.type_next();
+        for imported in [false, true] {
+            issue_delivery(&mut actor).await;
+            expect_cli_input(&mut cli, b"\x10");
+            read_output(&mut actor, &mut cli, palette("").as_bytes()).await;
+            actor.type_next();
+            issue_delivery(&mut actor).await;
+            expect_cli_input(&mut cli, b"edit-prompt");
+            read_output(&mut actor, &mut cli, palette("edit-prompt").as_bytes()).await;
+            actor.type_next();
+            issue_delivery(&mut actor).await;
+            expect_cli_input(&mut cli, b"\r");
+            assert!(settled.borrow().is_none());
+            let draft = if imported { "left    right " } else { "" };
+            let returned = editor.test_invocation(draft);
+            assert_eq!(
+                returned,
+                if imported {
+                    "left    right "
+                } else {
+                    "left\tright "
+                }
+            );
+            read_output(&mut actor, &mut cli, composer("left    right ").as_bytes()).await;
+            actor.type_next();
+        }
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_millis(81)).await;
+        tokio::time::resume();
+        actor.type_next();
+        assert!(matches!(
+            actor.pending_delivery.as_ref().map(|offer| offer.kind),
+            Some(DeliveryWrite::Submit)
+        ));
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\r");
+        read_output(&mut actor, &mut cli, composer("").as_bytes()).await;
+        assert!(was_delivered(&settled));
+    }
+
     /// Grok Build 2.0.6 at 120x40, as recorded: its rounded box with a side at each end of the
     /// prompt row and the terminal's own cursor where the input ends. A submission settles once a
     /// complete frame shows the box empty again, not on the working row drawn over the draft.
@@ -4499,6 +4601,7 @@ mod tests {
             observed_loss: false,
             state: StateStart {
                 trust_note: None,
+                grok_editor: None,
                 tools_config: None,
                 file: super::super::state::state_file(folder),
                 kept: Kept::default(),

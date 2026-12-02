@@ -148,9 +148,10 @@ flood. In the three pairs above, send p95 fell by 1.3, 0.5 and 1.6 ms.
   shell's start and process starts.
 - `list_agents` from MCP takes about 18 ms on Linux: each call reads the CLI inventory through a login shell. It is
   not on a core flow and stays as it is.
-- Grok Build 1.0.97 on Windows reads typed keys about 50 ms apart on a fully loaded machine, so a message longer
-  than about 500 characters cannot be typed within the 29.5-second delivery limit there; the delivery fails clearly
-  and Facade clears its own unsent text.
+- Windows Grok Build runs started without Facade's prompt editor still read typed keys about 50 ms apart under
+  full load. A run with the prompt editor uses two native editor operations for a long draft, importing and reading
+  back the buffer. The terminal navigation and helper starts are independent of draft length. The draft is read
+  once per operation. Import writes the entire draft in one operation. Resume an older run to install the editor.
 - Under heavy load Facade sometimes cannot read a recipient's input line (one Oh My Pi agent of 100 on a busy
   6 vCPU machine). It then types nothing and withdraws the message at its deadline, so the sender is told it was
   not delivered and nothing is duplicated; the sender is not told why.

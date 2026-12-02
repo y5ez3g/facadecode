@@ -89,10 +89,17 @@ flowchart TD
 31. **MSG-31** When the box shows text that may be a hint or a draft, the typist types one space and one Backspace,
     once per row and run, to tell them apart.
 32. **MSG-32** A probe space that the CLI draws late (after 2 seconds) where the input started is still taken back.
-33. **MSG-33** The message goes in as one bracketed paste with line breaks as carriage returns (on Windows, CLIs
-    with a console rule get key presses instead), plus one trailing space when it ends in a visible character.
+33. **MSG-33** The message goes in as one bracketed paste with line breaks as carriage returns, plus one trailing
+    space when it ends in a visible character. Windows console rules use key presses. On Windows, a Grok Build run
+    with the Facade prompt editor uses that editor for an ordinary draft of at least 1 KiB or 512 UTF-16 units,
+    or a draft with a Tab. Its command palette must show the external prompt editor as the only choice before the typist selects it.
+    The editor imports into an empty draft. Grok Build applies its configured fixed tab width, four spaces by
+    default, and preserves Tab when that width is zero.
 34. **MSG-34** Enter is pressed once the paste has shown unchanged for the CLI's settle time.
     With a zero settle time, the typist can press Enter as soon as it sees the message's own draft.
+    After a Grok editor import, or a clipped Windows Grok draft that cannot prove its ending from paint, the
+    editor reads back the whole draft without changing it. The typist requires an exact match after Grok's
+    tab expansion and a complete ordinary frame. A repeated visible ending cannot prove or disprove that match.
 35. **MSG-35** A message counts as typed only when the CLI visibly takes it: an empty box after the Enter, the CLI's
     submission hint after Facade Framework's own Enter, or the person's Enter over the whole paste.
 36. **MSG-36** Where the CLI's rule allows, Enter is pressed again while the draft stays, up to three Enters for
@@ -102,10 +109,12 @@ flowchart TD
     after its Enter counts as its own. A message whose Enter is recorded as written is reported as not
     confirmed, never withdrawn; a crash before the write's receipt is kept can leave its Enter unknown. Once its
     deadline passed, such a delivery lets go of an input that a complete reading shows empty, without waiting for a
-    new frame, so the next message goes in.
+    new frame, so the next message goes in. The Grok editor can erase a checked draft only while the whole
+    text still matches and a person has left it untouched.
 38. **MSG-38** Working does not hold delivery; the input box alone decides.
 39. **MSG-39** A person typing in an attached terminal goes first, and a paste the person edits is no longer the
-    message's own: no Enter, no erase.
+    message's own: no Enter, no erase. A person's keys revoke an outstanding Grok editor request before the
+    keys go on. Their own editor actions still use the original VISUAL or EDITOR.
 40. **MSG-40** Kiro's collapsed paste gets one Tab to reveal it, and Enter waits for the whole draft.
 41. **MSG-41** After a daemon restart, each waiting message is taken up with only the time it had left; a paste in
     progress is finished, not typed again.
@@ -344,8 +353,8 @@ proved unwrapped trailing blank rows when their total fits the number of Enters 
 | MSG-30 | WHILE a menu replaces the input, or after a native `blocked` report until it is withdrawn and an ordinary frame follows, THE daemon MUST hold delivery. | `framework/crates/daemon/src/agent/input_gate.rs` `InputGate::frame()`, `framework/crates/daemon/src/agent/input_gate.rs` `InputGate::report()` | `framework/crates/daemon/src/agent/input_gate.rs` `withdrawal_needs_an_ordinary_frame_in_that_order` | implemented |
 | MSG-31 | WHEN the input reading is unsure and its row is unprobed, THE typist SHOULD type a space, read, and type a Backspace, and MUST keep the verdict for that row for the run. | `framework/crates/daemon/src/agent/typist/mod.rs` `begin_probe()`, `framework/crates/rules/src/input/probe.rs` `verdict_of()` | `framework/crates/rules/tests/input.rs` `claude_plain_hint_and_same_text_draft_need_the_probe` | implemented |
 | MSG-32 | IF a probe's space shows after its 2 s echo budget where the input started, THEN THE typist MUST take it back before delivery. | `framework/crates/daemon/src/agent/typist/probe.rs` `echoed_late()` | `framework/crates/daemon/src/agent/typist/mod.rs` `a_probe_takes_back_a_space_that_shows_after_its_deadline_and_delivers` | implemented |
-| MSG-33 | THE typist MUST write the message as one bracketed paste with `\r` line breaks (console key records WHERE a Windows console rule applies), adding one space after an ordinary message that ends in a non-whitespace character. | `framework/crates/daemon/src/agent/typist/mod.rs` `write_delivery_paste()`, `framework/crates/daemon/src/agent/typist/mod.rs` `needs_paste_space()` | `framework/crates/daemon/src/agent/typist/mod.rs` `native_delivery_frames_each_first_and_regular_multiline_paste` | implemented |
-| MSG-34 | WHEN the message's own draft has shown unchanged for `enter_ms` plus `line_ms` per line, THE typist MUST press Enter. | `framework/crates/daemon/src/agent/typist/mod.rs` `check_draft()`, `framework/crates/rules/src/input/paste.rs` `settle_time()` | `framework/crates/daemon/src/agent/typist/mod.rs` `a_message_gets_its_enter_once_its_draft_showed_for_the_settle_time` | implemented |
+| MSG-33 | THE typist MUST use bracketed paste with carriage-return line breaks or console key records WHERE a Windows console rule applies, adding one space after an ordinary visible final character. A configured Windows Grok run MUST use the native editor for long or tabbed drafts and select it only from its recognized palette. | `framework/crates/daemon/src/agent/typist/mod.rs` `write_delivery_paste()`, `framework/crates/daemon/src/agent/typist/mod.rs` `needs_paste_space()` | `framework/crates/daemon/src/agent/typist/mod.rs` `native_delivery_frames_each_first_and_regular_multiline_paste` | implemented |
+| MSG-34 | WHEN the message's own draft has shown unchanged for the rule's settle time, THE typist MUST press Enter. IF the typist used the Windows Grok prompt editor, it MUST first match the whole draft through a read-only editor invocation. | `framework/crates/daemon/src/agent/typist/mod.rs` `check_draft()`, `framework/crates/rules/src/input/paste.rs` `settle_time()` | `framework/crates/daemon/src/agent/typist/mod.rs` `a_message_gets_its_enter_once_its_draft_showed_for_the_settle_time` | implemented |
 | MSG-35 | THE daemon MUST settle a message as typed only on a complete empty frame after the write and before any edit, the rule's `submission_hint` after its own Enter, or the person's Enter over the whole paste. | `framework/crates/daemon/src/agent/typist/mod.rs` `confirmed_submission()` | `framework/tests/tests/messages.rs` `a_send_fails_when_its_cli_keeps_the_draft_after_enter` | implemented |
 | MSG-36 | WHERE the rule sets `retry_submit_ms`, IF the draft is unchanged that long after an Enter, THEN THE typist MUST press Enter again, at most three Enters per live delivery. | `framework/crates/daemon/src/agent/typist/mod.rs` `check_submitted()` | `framework/tests/tests/messages.rs` `a_send_repeats_enter_when_its_cli_keeps_the_same_draft`; `framework/crates/daemon/src/agent/typist/mod.rs` `grok_presses_enter_again_over_the_draft_a_swallowed_enter_left`; [Muse actor replay](../../../framework/crates/daemon/src/agent/actor.rs) `muse_retries_once_and_clears_both_added_blank_rows` | implemented |
 | MSG-37 | WHEN the deadline passes with the message's own unedited draft in the input, THE typist MUST erase it; IF the draft was edited, collapsed or revealed, or its cursor was inferred, THEN THE typist MUST leave it. | `framework/crates/daemon/src/agent/typist/mod.rs` `offer_cleanup()` | `framework/crates/daemon/src/agent/typist/mod.rs` `codex_clears_an_expired_combining_draft_before_the_next_delivery`, `grok_clears_its_own_draft_that_no_enter_took_and_delivers_the_next_message`, `an_empty_composer_releases_a_failed_delivery_for_the_next_message`; [Muse actor replay](../../../framework/crates/daemon/src/agent/actor.rs) `muse_retries_once_and_clears_both_added_blank_rows` | implemented |

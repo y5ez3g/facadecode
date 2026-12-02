@@ -476,6 +476,11 @@ impl Daemon {
             .map_or_else(Instant::now, agent::instant_of);
         Ok(StateStart {
             trust_note: None,
+            grok_editor: if cfg!(windows) && info.cli == "grok" && run.is_some() {
+                self.runs.recovered_grok_editor(id)
+            } else {
+                None
+            },
             tools_config: None,
             file,
             kept,
