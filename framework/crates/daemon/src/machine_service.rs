@@ -352,9 +352,20 @@ impl Daemon {
     }
 
     pub(crate) fn public_machines(&self) -> Result<Vec<wire::MachineInfo>, ErrorBody> {
+        self.machine_roster(false)
+    }
+
+    pub(crate) fn machine_roster(
+        &self,
+        disclose_ssh: bool,
+    ) -> Result<Vec<wire::MachineInfo>, ErrorBody> {
         let last_contact =
             blocking_in_place(|| self.store.machine_last_seen()).map_err(ErrorBody::internal)?;
-        let mut rows = self.network.machines();
+        let mut rows = if disclose_ssh {
+            self.network.machines_for_person()
+        } else {
+            self.network.machines()
+        };
         let visible = identities(&rows);
         for row in &mut rows {
             row.selector = machine_address_part(&row.machine_id, &visible)?;

@@ -375,10 +375,10 @@ for more than a failed attempt retries with the strongest attempt still waiting.
 
 A saved connection without a live session or an observed failure is `Disconnected`. Exit 3 from a
 no-start probe or an authenticated idle-exit notice records `Sleeping` in memory. SSH login and
-transport failures have distinct states. A saved SSH setup failure records the destination and what the login
-was waiting for. The same diagnostic goes to waiting requests and the local machine list. A forwarded failure
-also identifies the saved hop (NET-4, NET-15). An idle session can close while its saved connection remains
-available for a later call.
+transport failures have distinct states. The SSH reader classifies native diagnostics into fixed causes. Saved
+attempts give each waiter the cause. A local person's waiter and machine list can also show the saved destination,
+the stage and repair guidance. A forwarded failure also identifies the saved hop (NET-4, NET-15, SEC-13).
+An idle session can close while its saved connection remains available for a later call.
 
 Explicit temporary SSH connect keeps work on both daemons. Calls and live terminal watches hold each
 participating session, including the forwarding hops. Machine table sync over an open session

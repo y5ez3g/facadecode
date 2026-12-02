@@ -208,6 +208,8 @@ For a changed saved SSH address, first connect through the saved hop to a machin
 home to a new SSH address and make the old address stop answering. Compare the address and waiting stage in a
 direct call, a call through the saved hop and the local machine list. Add the same test home at its new address,
 then confirm that the machine IDs and saved routes still work after a local service restart (NET-15, NET-33).
+Trigger each documented SSH cause with OpenSSH. Compare the person's diagnostics with the agent's cause, and check
+that paths supplied by private SSH options stay out of failure output and the daemon log (SEC-13).
 
 ### R5 Performance and stability
 

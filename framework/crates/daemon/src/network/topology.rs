@@ -12,10 +12,11 @@ use facade_base::api_v1::daemon::{
 };
 use facade_base::api_v1::{ApiVersion, ErrorBody, Notification};
 use facade_base::model::machine::MachineIdentity;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use super::routes::{self, Conflict, LiveIdentities, is_uuid_v4};
+use super::saved::Waiter;
 use super::session::Peer;
 use super::ssh::FailedAttempt;
 use super::{Event, FrontConnection, MachineGreeting, SessionId, advertise, wire};
@@ -39,11 +40,8 @@ pub(super) struct Saved {
     pub(super) reader: Option<SavedReader>,
     pub(super) generation: u64,
     pub(super) stop: watch::Sender<bool>,
-    pub(super) passive_waiters: Vec<oneshot::Sender<Result<ConnectedMachine, ErrorBody>>>,
-    pub(super) wake_waiters: Vec<(
-        super::wake::RouteAttempt,
-        oneshot::Sender<Result<ConnectedMachine, ErrorBody>>,
-    )>,
+    pub(super) passive_waiters: Vec<Waiter>,
+    pub(super) wake_waiters: Vec<(super::wake::RouteAttempt, Waiter)>,
     pub(super) connecting: bool,
     /// The attempt under way can install or upgrade, for a start or resume that needs it.
     pub(super) installing: bool,

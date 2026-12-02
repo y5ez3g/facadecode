@@ -1079,9 +1079,13 @@ pub(crate) fn about_machine(machine: &str, error: anyhow::Error) -> anyhow::Erro
             }
         }
         "ssh_interaction_required" => {
-            let Some(repair) = detail(body, "command") else {
+            let Some(repair) = detail::<Vec<String>>(body, "command") else {
                 return error;
             };
+            // NET-14, SEC-13. A saved login can name the repair command without replaying its options.
+            if repair == ["facade", "machine", "add"] {
+                return Problem::Operation(body.message.clone()).into();
+            }
             Problem::SshLogin {
                 machine: machine.to_owned(),
                 repair,

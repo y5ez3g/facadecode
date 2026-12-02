@@ -86,6 +86,7 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
         )
         .unwrap();
         let offline = shell_path(&home.folder().join("ssh-offline"));
+        let stderr_fixture = shell_path(&home.folder().join("ssh-offline-stderr"));
         let login = shell_path(&home.folder().join("ssh-needs-login"));
         let password_only = shell_path(&home.folder().join("ssh-password-only"));
         let hold = shell_path(&home.folder().join("ssh-hold"));
@@ -161,11 +162,18 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
       denied
     fi
     if [ -e {offline} ]; then
+      if [ -f {stderr_fixture} ]; then
+        while IFS= read -r line; do printf '%s\\n' \"$line\" >&2; done < {stderr_fixture}
+      fi
       printf '%s\\n' {disconnected} >&2
       exit 255
     fi
     if [ \"$entrypoint\" = cold ] && [ -e {legacy_login} ]; then
-      printf '%s\\n' 'The login changed its shell.' >&2
+      if [ -s {legacy_login} ]; then
+        cat {legacy_login} >&2
+      else
+        printf '%s\\n' 'The login changed its shell.' >&2
+      fi
       exit 255
     fi
     encoded_home={encoded_home}

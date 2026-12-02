@@ -22,7 +22,7 @@ use std::time::{Duration, SystemTime};
 use facade_base::api_v1::daemon::{
     self, AdvertiseParams, AgentRef, AgentTarget, AttachBinding, Caller, ClientKind,
     ConnectFailedParams, ConnectedMachine, ConnectedParams, ConnectionKind, DaemonCall,
-    DaemonWatch, ForwardParams, ForwardRequest, MachineInfo, MachineSleepingParams,
+    DaemonWatch, ForwardParams, ForwardRequest, MachineInfo, MachineSleepingParams, MachineState,
     MachineTransport, ResumeTarget, StopSelection, methods,
 };
 use facade_base::api_v1::{
@@ -259,6 +259,26 @@ impl Network {
     /// The live table with local SSH details for caller-specific filtering.
     pub(crate) fn machines(&self) -> Vec<MachineInfo> {
         self.0.state.lock().unwrap().machines()
+    }
+
+    /// SEC-13. The local person's roster includes saved destinations and repair guidance.
+    pub(crate) fn machines_for_person(&self) -> Vec<MachineInfo> {
+        let state = self.0.state.lock().unwrap();
+        let mut machines = state.machines();
+        for row in &mut machines {
+            if matches!(
+                row.state,
+                MachineState::Unreachable | MachineState::SshInteractionRequired
+            ) && let Some(message) = state
+                .saved
+                .get(&row.machine_id)
+                .and_then(|saved| saved.failure.as_ref())
+                .and_then(ssh::FailedAttempt::person_diagnostic)
+            {
+                row.ssh_error = Some(message);
+            }
+        }
+        machines
     }
 
     pub(crate) fn rename_local(&self, name: String) {
@@ -542,7 +562,7 @@ impl Network {
             let next = &forward.route[0];
             if let Some(attempt) = route_attempt {
                 tokio::select! {
-                    result = self.open_saved_hop(next, attempt.passing_through()) => result?,
+                    result = self.open_saved_hop(next, attempt.passing_through(), &forward.caller) => result?,
                     () = session::expires(deadline) => return Err(wire::unavailable(
                         identity, ExecutionOutcome::NotExecuted, wire::TIMEOUT_BEFORE_TARGET,
                     )),
