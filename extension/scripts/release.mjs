@@ -19,7 +19,7 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { frameworkArchive, frameworkInstallers, frameworkVersionFile } from '../../framework/scripts/package-framework.mjs';
-import { FRAMEWORK, compareFrameworkBuilds, declaredFrameworkVersion, parseFrameworkBuild, sourceBuild, withWorkspaceVersion, workspaceVersion } from './framework.mjs';
+import { FRAMEWORK, compareFrameworkBuilds, declaredFrameworkVersion, parseFrameworkBuild, releasedFrameworkBuild, sourceBuild, withWorkspaceVersion, workspaceVersion } from './framework.mjs';
 import { signingRecord, validateSource, verifyArchivePrograms, verifyNativePackages, verifyVsixPrograms } from './native-package-evidence.mjs';
 import { verifyMacSigningRecord } from './sign-macos.mjs';
 import {
@@ -340,7 +340,9 @@ function nativeReleaseAssets(inputDir, { product, version }, build, packages) {
 	return { artifacts, archives };
 }
 
-function taggedBuild({ product, frameworkVersion, declaredFramework, revision }) {
+/** The Framework build a tag's packages carry: an Extension's declared Framework release (ARCHITECTURE-4.3), else its tagged source's. */
+async function taggedBuild({ product, frameworkVersion, declaredFramework, revision }) {
+	if (product === 'extension' && declaredFramework) return releasedFrameworkBuild(declaredFramework);
 	return sourceBuild(frameworkVersion, revision, { legacy: product === 'extension' && !declaredFramework });
 }
 
@@ -351,7 +353,7 @@ async function releaseRun(tag, inputDir, work, packageAttempt = process.env.GITH
 	// The VSIX carries the tagged changelog, so it needs this version's section.
 	if (product === 'extension') releaseNotes(releaseSource(revision, 'extension/CHANGELOG.md').toString(), version);
 	const source = { revision, tree, run: process.env.GITHUB_RUN_ID, attempt: packageAttempt };
-	const build = taggedBuild(release);
+	const build = await taggedBuild(release);
 	const packages = verifyNativePackages(inputDir, version, source, { product, frameworkVersion: declaredFramework, requireSigning: true });
 	const { artifacts, archives } = nativeReleaseAssets(inputDir, release, build, packages);
 	const assets = standalone ? [...artifacts, ...archives, ...taggedInstallers(build, work, revision)] : artifacts;
@@ -377,13 +379,13 @@ export function requireReleaseNotes(tag, release) {
 	console.log(`${tag}: release notes are written.`);
 }
 
-function verifyCandidate(release, build, assets, candidate, requireMacSigning) {
+async function verifyCandidate(release, build, assets, candidate, requireMacSigning) {
 	const { tag, product, version, standalone, revision, tree } = release;
 	assert.equal(candidate?.schemaVersion, 1, 'Unsupported release candidate record');
 	assert.equal(candidate.tag, tag, 'Release candidate record names another version');
 	validateSource(candidate.source ?? {});
 	assert.ok(candidate.source.revision === revision && candidate.source.tree === tree, `${tag} has a stale candidate source`);
-	assert.equal(build, taggedBuild(release), `${tag} BUILD marker differs from the tag commit`);
+	assert.equal(build, await taggedBuild(release), `${tag} BUILD marker differs from ${release.declaredFramework ? 'its Framework release' : 'the tag commit'}`);
 	const recorded = assets.filter(asset => asset.file !== candidateFile);
 	assert.deepStrictEqual(candidate.assets, candidateAssets(recorded), `${tag} files differ from the accepted candidate record`);
 	const byName = new Map(recorded.map(asset => [asset.file, asset]));
@@ -425,7 +427,7 @@ export function verifyReleaseBuild(tag, marker) {
 	return build;
 }
 
-function verifyRelease(tag, work, {
+async function verifyRelease(tag, work, {
 	prepare = false, requireCandidate = false, requireMacSigning = prepare || requireCandidate, archiveDir, manifestDigest,
 } = {}) {
 	const spec = taggedRelease(tag);
@@ -448,14 +450,14 @@ function verifyRelease(tag, work, {
 	}
 	const assets = stageRelease(spec, work, files, { archiveDir, manifestDigest });
 	const build = standalone ? verifyReleaseBuild(tag, fs.readFileSync(path.join(work, frameworkVersionFile), 'utf8'))
-		: frameworkVersion && taggedBuild(spec);
+		: frameworkVersion && await taggedBuild(spec);
 	const sums = path.join(work, SUMS);
 	let candidate;
 	if (hasCandidate) {
 		const digests = parseChecksums(fs.readFileSync(sums, 'utf8'));
 		assert.deepStrictEqual([...digests.keys()].sort(), assets.map(asset => asset.file).sort(), `${tag} has an unexpected ${SUMS} file set`);
 		candidate = JSON.parse(fs.readFileSync(path.join(work, candidateFile), 'utf8'));
-		verifyCandidate(spec, build, assets, candidate, requireMacSigning || product === 'framework' || declaredFramework !== undefined);
+		await verifyCandidate(spec, build, assets, candidate, requireMacSigning || product === 'framework' || declaredFramework !== undefined);
 	} else if (build && build !== version) {
 		for (const target of nativeTargets) {
 			const vsix = assets.find(asset => asset.target === target);
@@ -469,7 +471,7 @@ function verifyRelease(tag, work, {
 	return { spec, build, assets, candidate };
 }
 
-function verifyRun(args, work) {
+async function verifyRun(args, work) {
 	const { values } = parseArgs({ args, options: {
 		tag: { type: 'string' }, prepare: { type: 'boolean' }, 'release-dir': { type: 'string' },
 		'evidence-dir': { type: 'string' }, 'evidence-digest': { type: 'string' },
@@ -478,14 +480,14 @@ function verifyRun(args, work) {
 	assert.ok(archiveDir === undefined || archiveDir, 'Supply the archived release directory');
 	if (evidenceDir === undefined && evidenceDigest === undefined) {
 		assert.ok(!(archiveDir && prepare), 'An archived release is read-only');
-		verifyRelease(tag, work, { prepare, archiveDir });
+		await verifyRelease(tag, work, { prepare, archiveDir });
 		return;
 	}
 	assert.ok(!prepare, 'Native evidence replay cannot prepare a draft');
 	assert.ok(evidenceDir, 'Supply the native test evidence directory');
 	const evidence = readNativeTestEvidence(evidenceDir, evidenceDigest);
 	// Archived pre-split Extension candidates can carry Windows signing evidence alone.
-	const { spec, build, assets, candidate } = verifyRelease(tag, work, {
+	const { spec, build, assets, candidate } = await verifyRelease(tag, work, {
 		archiveDir, manifestDigest: evidence.manifestSha256, requireCandidate: true, requireMacSigning: false,
 	});
 	assert.equal(spec.product, 'extension', 'Editor native evidence requires an Extension tag');
@@ -540,7 +542,7 @@ async function checkPromotion({ product, version, standalone }, build) {
 }
 
 async function mirrorRun(tag, work) {
-	const { spec, build, assets } = verifyRelease(tag, work, { requireCandidate: true });
+	const { spec, build, assets } = await verifyRelease(tag, work, { requireCandidate: true });
 	await checkPromotion(spec, build);
 	await publishMirror(spec.version, assets, false, { product: spec.standalone ? 'framework' : 'extension' });
 	const digest = assets.find(asset => asset.file === SUMS).sha256;
@@ -553,7 +555,7 @@ function requireMirroredManifest(actual, expected) {
 }
 
 async function promoteRun(tag, work, manifest, resume) {
-	const { spec, build, assets } = verifyRelease(tag, work, { requireCandidate: true });
+	const { spec, build, assets } = await verifyRelease(tag, work, { requireCandidate: true });
 	const { version, product, standalone } = spec;
 	requireMirroredManifest(assets.find(asset => asset.file === SUMS).sha256, manifest);
 	const stable = await checkPromotion(spec, build);
@@ -604,7 +606,7 @@ export const storeOrder = artifacts => [...artifacts].sort((a, b) => (b.target =
 
 async function stores(tag, work, manifest) {
 	assert.ok(tag?.startsWith('extension/'), 'Only an Extension release is published to the editor stores');
-	const { spec: { version }, assets } = verifyRelease(tag, work, { requireCandidate: true });
+	const { spec: { version }, assets } = await verifyRelease(tag, work, { requireCandidate: true });
 	const artifacts = storeOrder(assets.filter(asset => asset.target));
 	requireMirroredManifest(assets.find(asset => asset.file === SUMS).sha256, manifest);
 	console.log(`${tag}: ${artifacts.length} VSIX files downloaded from the Release and checked against ${SUMS}.`);
@@ -684,7 +686,7 @@ async function main() {
 			const tag = option('--tag');
 			console.log(candidateNeedsBuild(taggedRelease(tag), existingRelease(tag)));
 		}
-		else if (command === 'verify') verifyRun(args, work);
+		else if (command === 'verify') await verifyRun(args, work);
 		else if (command === 'check-notes') requireReleaseNotes(option('--tag'), existingRelease(option('--tag')));
 		else if (command === 'mirror') await mirrorRun(option('--tag'), work);
 		else if (command === 'promote') await promoteRun(option('--tag'), work, option('--manifest-digest'), args.includes('--resume'));

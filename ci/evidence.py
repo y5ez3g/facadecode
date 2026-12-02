@@ -323,6 +323,8 @@ def download_prior_vsix(directory):
 def build_extension(root, env, output_dir, package_update=False):
     build = (['npm', 'run', 'package', '--', '--target', PLATFORM] if package_update
              else ['npm', 'run', 'bundle'])
+    # CI tests the checkout's own Framework unless the caller chose other programs (ARCHITECTURE-4.3)
+    env = {'FACADE_FRAMEWORK_PROGRAMS': 'source', **env}
     with (output_dir / 'editor-build.log').open('w') as log:
         for args in (
             ['npm', 'ci'], ['npm', 'run', 'compile'], build, ['node', 'scripts/build-it.mjs'],

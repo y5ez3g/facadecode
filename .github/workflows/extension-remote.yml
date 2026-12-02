@@ -46,6 +46,7 @@ jobs:
     env:
       CARGO_BUILD_JOBS: '2'
       CARGO_INCREMENTAL: '0'
+      FACADE_FRAMEWORK_PROGRAMS: source
       CC_x86_64_unknown_linux_musl: musl-gcc
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

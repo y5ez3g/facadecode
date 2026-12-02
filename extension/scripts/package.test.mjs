@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { test } from 'node:test';
-import { checkSources, declaredFrameworkVersion, frameworkTriple, namesDynamicLinker, programProblems, protocolProblems, versionProblems, withWorkspaceVersion, workspaceVersion, zipModes } from './framework.mjs';
+import { checkSources, declaredFrameworkVersion, frameworkTriple, namesDynamicLinker, parseFrameworkBuild, programProblems, protocolProblems, versionProblems, withWorkspaceVersion, workspaceVersion, zipModes } from './framework.mjs';
 import { binaryTarget, filesOfZip, hostTarget, nativeProblems, packageTarget } from './native.mjs';
 import { packageReadme } from './readme.mjs';
 
@@ -409,11 +408,12 @@ test('the packaged workspace extension carries its declared Framework build for 
 	assert.deepEqual(programs.map(each => each.name).sort(), target.startsWith('win32-')
 		? ['extension/bin/VERSION', 'extension/bin/conpty/OpenConsole.exe', 'extension/bin/conpty/conpty.dll', 'extension/bin/facade-mcp.exe', 'extension/bin/facade.exe']
 		: ['extension/bin/VERSION', 'extension/bin/facade', 'extension/bin/facade-mcp']);
-	const revision = spawnSync('git', ['show', '-s', '--format=%ct.%H', 'HEAD'], { cwd: root, encoding: 'utf8' });
-	assert.equal(revision.status, 0, revision.stderr);
-	assert.match(revision.stdout.trim(), /^\d+\.[0-9a-f]{40}$/);
-	assert.equal(programs.find(each => each.name === 'extension/bin/VERSION').bytes.toString('utf8'),
-		`${facadeFrameworkVersion}+framework.${revision.stdout.trim()}\n`);
+	// Whichever programs packaging took (ARCHITECTURE-4.3), it records their build, of the declared Framework version
+	const marker = programs.find(each => each.name === 'extension/bin/VERSION').bytes.toString('utf8');
+	const build = parseFrameworkBuild(marker.trimEnd());
+	assert.ok(build?.framework && build.time && build.revision, `bin/VERSION names no dated Framework build: ${marker}`);
+	assert.equal(build.version, facadeFrameworkVersion);
+	assert.equal(marker, fs.readFileSync(path.join(root, 'bin', 'VERSION'), 'utf8'));
 	assert.deepEqual(nativeProblems(files, target), []);
 	const manifest = JSON.parse(files.find(each => each.name === 'extension/package.json').bytes.toString('utf8'));
 	assert.equal(declaredFrameworkVersion(manifest), facadeFrameworkVersion);

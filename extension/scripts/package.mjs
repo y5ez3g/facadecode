@@ -5,7 +5,8 @@
 // starts a PTY with - and its VSIX names it. The VSIX is read back as it was written: one whose manifest names another target,
 // or which carries a binary not of its target, is removed and refused.
 //
-// Facade Framework's programs go in every package (scripts/framework.mjs). Packaging checks the companion version
+// Facade Framework's programs go in every package, from where FACADE_FRAMEWORK_PROGRAMS says (scripts/framework.mjs): by default
+// the signed programs of the release the manifest's facadeFrameworkVersion names. Packaging checks the companion version
 // declared by the extension and its copy of the Framework protocol. `--sign`, which the release run gives a Windows
 // package, signs its programs (scripts/sign.mjs) and packages none that still has no trusted signature.
 // `--sign-macos <receipt>` signs and notarizes the macOS release pair (scripts/sign-macos.mjs).
@@ -14,7 +15,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
-import { BIN, FRAMEWORK_BUILD_FILE, buildFramework, checkSources, frameworkTriple, executableBuild, parseFrameworkBuild, programProblems, zipModes } from './framework.mjs';
+import { BIN, FRAMEWORK_BUILD_FILE, checkSources, frameworkTriple, executableBuild, parseFrameworkBuild, programProblems, stageFramework, zipModes } from './framework.mjs';
 import { filesOfZip, nativeProblems, packageTarget } from './native.mjs';
 import { createSigner, signFolder } from './sign.mjs';
 import { signMacFramework, takeMacSigningCredentials } from './sign-macos.mjs';
@@ -40,7 +41,7 @@ if (macSigningReceipt !== undefined) {
 execFileSync(process.execPath, [path.join(root, 'scripts', 'build.mjs'), '--production'], { stdio: 'inherit' });
 let build;
 if (frameworkTriple()) {
-	build = buildFramework();
+	build = await stageFramework();
 	if (signer) {
 		signFolder(signer, BIN);
 	}
@@ -48,7 +49,7 @@ if (frameworkTriple()) {
 		signMacFramework(BIN, macSigningReceipt, macCredentials);
 	}
 	const program = target.startsWith('win32-') ? 'facade.exe' : 'facade';
-	assert.equal(executableBuild(path.join(BIN, program)), build, 'The built executable reports a different BUILD');
+	assert.equal(executableBuild(path.join(BIN, program)), build, 'The packaged executable reports a different BUILD');
 	fs.cpSync(BIN, path.join(root, 'build', 'extension', 'bin'), { recursive: true });
 }
 fs.rmSync(out, { recursive: true, force: true });

@@ -94,6 +94,7 @@ jobs:
       FACADE_RELEASE_PRODUCT: ${{ inputs.framework_only && 'framework' || 'extension' }}
       FACADE_SIGN: ${{ inputs.sign && startsWith(matrix.target, 'win32-') && '--sign' || '' }}
       FACADE_MAC_SIGN: ${{ inputs.mac_sign && startsWith(matrix.target, 'darwin-') && 'true' || '' }}
+      FACADE_FRAMEWORK_PROGRAMS: ${{ inputs.sign && !inputs.framework_only && 'release' || 'source' }}
       CARGO_INCREMENTAL: '0'
     defaults:
       run:

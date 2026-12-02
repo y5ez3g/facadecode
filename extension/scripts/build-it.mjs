@@ -7,7 +7,7 @@ import * as esbuild from 'esbuild';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
-import { BIN, FRAMEWORK_BUILD_FILE, buildFramework, frameworkTriple } from './framework.mjs';
+import { BIN, FRAMEWORK_BUILD_FILE, frameworkTriple, stageFramework } from './framework.mjs';
 
 const { values: { 'framework-package': packageDir, 'framework-package-evidence-sha256': evidenceDigest } } = parseArgs({ options: {
 	'framework-package': { type: 'string' },
@@ -41,7 +41,7 @@ if (packagedFramework) {
 	fs.writeFileSync(path.join(bin, FRAMEWORK_BUILD_FILE), packagedFramework.marker);
 	console.info(`Staged Facade Framework from the verified ${packagedFramework.target} package on tree ${packagedFramework.tree}.`);
 } else if (frameworkTriple()) {
-	buildFramework();
+	await stageFramework();
 	fs.cpSync(BIN, bin, { recursive: true });
 }
 // jsonc-parser's ES modules, as the shipped bundle has them (scripts/build.mjs)
