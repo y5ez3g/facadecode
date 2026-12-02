@@ -8,6 +8,7 @@ import * as fs from 'fs';
 import type * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
+import * as vscode from 'vscode';
 import { connectWithin, type Reached } from '../../base/connect';
 import type { ChangedParams, ErrorBody, WatchEndedParams } from '../../base/frameworkProtocol';
 import { clauseOf, messageOf } from '../../base/errors';
@@ -37,9 +38,9 @@ class ProgramStartError extends Error {
 	}
 }
 
-export class RetryableConnectionError extends DaemonError {
-	constructor(message: string) {
-		super(message, 'unavailable', { reason: 'unavailable' });
+class ConnectionError extends DaemonError {
+	constructor(message: string, english: string, readonly reloadHelps = true) {
+		super(message, 'unavailable', { reason: 'unavailable' }, undefined, undefined, english);
 	}
 }
 
@@ -62,7 +63,7 @@ export function startupFailureOf(error: unknown): StartupFailure {
 		if (error.cause === undefined) { break; }
 		error = error.cause;
 	}
-	return { kind: 'other', reason: clauseOf(messageOf(error).trim()), reloadHelps: error instanceof RetryableConnectionError };
+	return { kind: 'other', reason: clauseOf(messageOf(error).trim()), reloadHelps: error instanceof ConnectionError && error.reloadHelps };
 }
 
 /** The daemon's socket for `home` (PROTOCOL "Connect to the daemon"): the home's path exactly as the program was started with it. */
@@ -111,18 +112,38 @@ export function unavailable(message: string): DaemonError {
 }
 
 export function connectionClosed(): DaemonError {
-	return new RetryableConnectionError('the connection to Facade Framework closed');
+	return new ConnectionError(vscode.l10n.t('the connection to Facade Code closed'), 'the connection to Facade Code closed');
 }
 
-export function responseTimeout(ms: number): DaemonError {
-	return new RetryableConnectionError(`Facade Framework did not respond in ${ms / 1000} seconds`);
+/** Whether a call failed in the connection itself: it closed, or no answer came in time. The call may or may not have run. */
+export function isConnectionError(error: unknown): boolean {
+	return error instanceof ConnectionError;
 }
 
+export function responseTimeout(ms: number, reloadHelps = true): DaemonError {
+	const seconds = Math.max(1, Math.ceil(ms / 1_000));
+	return new ConnectionError(vscode.l10n.t('Facade Code did not respond in {0} seconds', seconds),
+		`Facade Code did not respond in ${seconds} seconds`, reloadHelps);
+}
+
+/**
+ * Facade Framework's refusal in its own words, with the command that repairs it where it gave one - a sign-in's
+ * `facade machine add` (`ssh_interaction_required`, DAPI-38) - so that the person knows what to run (rule 1).
+ */
 export function errorOf(body: ErrorBody | undefined): DaemonError {
 	const data = body?.data && typeof body.data.reason === 'string' ? body.data : { reason: 'internal' as const };
 	const message = body?.message;
-	return new DaemonError(typeof message === 'string' && message.trim() ? message : 'Facade Framework returned an error',
-		data.reason, data, body?.code);
+	if (typeof message !== 'string' || !message.trim()) {
+		return new DaemonError(vscode.l10n.t('Facade Code returned an error'), data.reason, data, body?.code,
+			undefined, 'Facade Code returned an error');
+	}
+	const command = data.details?.command;
+	if (!Array.isArray(command) || !command.length || !command.every(word => typeof word === 'string')) {
+		return new DaemonError(message, data.reason, data, body?.code);
+	}
+	const shown = command.map(word => /[\s'"]/u.test(word) ? JSON.stringify(word) : word).join(' ');
+	return new DaemonError(`${message.trim()} ${vscode.l10n.t("Run '{0}'.", shown)}`, data.reason, data, body?.code,
+		undefined, `${message.trim()} Run '${shown}'.`);
 }
 
 function startupRefusal(stdout: string): DaemonError | undefined {
@@ -185,35 +206,43 @@ export async function waitForStartup(options: DaemonOptions, ticket: StartupTick
 	const program = options.startupObserverProgram ?? options.program;
 	const words = ['--await-startup'];
 	if (ticket) { words.push(ticket.generation, String(ticket.pid), ticket.birth); }
+	const began = process.hrtime.bigint();
 	const stdout = await startupCommand(options, program, words, signal, true);
+	const elapsedMs = Number(process.hrtime.bigint() - began) / 1_000_000;
 	const ready = startupLine<{ pid: number; deadlineNs: string }>(stdout, 'facade-startup-ready ');
 	if (!ready) {
-		throw new RetryableConnectionError('Facade Framework did not report that startup completed');
+		throw responseTimeout(elapsedMs);
 	}
 	if (!Number.isSafeInteger(ready.pid) || ready.pid <= 0
 		|| typeof ready.deadlineNs !== 'string' || !/^[0-9]{1,20}$/.test(ready.deadlineNs)) {
-		throw unavailable('Facade Framework did not identify the daemon that completed startup.');
+		options.log('Facade Framework did not identify the daemon that completed startup.');
+		throw responseTimeout(elapsedMs, false);
 	}
 	const deadlineNs = BigInt(ready.deadlineNs);
 	if (deadlineNs - process.hrtime.bigint() > 180_000_000_000n) {
-		throw unavailable('Facade Framework returned an invalid startup deadline.');
+		options.log('Facade Framework returned an invalid startup deadline.');
+		throw responseTimeout(elapsedMs, false);
 	}
 	return { pid: ready.pid, deadlineNs };
 }
 
-function launcherFailure(stdout: string, stderr: string, code: number | null): Error {
+function launcherFailure(stdout: string, stderr: string, code: number | null, elapsedMs: number): Error {
 	// The native launcher prints its error chain as "facade: step: reason; see log".
 	const diagnostic = stderr.trim().split(/\r?\n/).findLast(line => line.startsWith('facade: '));
 	const reason = diagnostic?.split('; see ', 1)[0].split(': ').at(-1);
-	const deadline = reason?.match(/^(the \d+-second startup limit elapsed|startup made no progress for \d+ seconds|Facade startup deadline elapsed before editor hello)(?: \(|$)/);
-	return deadline ? new RetryableConnectionError(deadline[1])
-		: new Error(reason || stdout.trim() || stderr.trim() || `the program exited with code ${code}`);
+	const deadline = reason?.match(/^(?:the (\d+)-second startup limit elapsed|startup made no progress for (\d+) seconds|Facade startup deadline elapsed before editor hello)(?: \(|$)/);
+	if (deadline) {
+		const seconds = deadline[1] ?? deadline[2];
+		return responseTimeout(seconds === undefined ? elapsedMs : Number(seconds) * 1_000);
+	}
+	return new Error(reason || stdout.trim() || stderr.trim() || `the program exited with code ${code}`);
 }
 
 function startupCommand(
 	options: Pick<DaemonOptions, 'home' | 'log'>, program: string, words: string[], signal: AbortSignal | undefined,
 	report: boolean
 ): Promise<string> {
+	const began = process.hrtime.bigint();
 	return new Promise((resolve, reject) => {
 		const child = spawn(program, ['daemon', ...words], {
 			env: { ...process.env, FACADE_HOME: options.home, FACADE_EDITOR_STARTUP_REPORT: '1',
@@ -238,7 +267,7 @@ function startupCommand(
 			} else {
 				reject(startupRefusal(stdout) ??
 					new Error(`${program} daemon ${words[0]} exited with code ${code}${detail ? `\n${detail}` : ''}`,
-						{ cause: launcherFailure(stdout, stderr, code) }));
+						{ cause: launcherFailure(stdout, stderr, code, Number(process.hrtime.bigint() - began) / 1_000_000) }));
 			}
 		});
 	});

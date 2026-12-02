@@ -7,9 +7,10 @@ import type { ErrorData } from '../../base/frameworkProtocol';
 /** Facade Framework's `facade` program in this extension's package, relative to its folder (ARCHITECTURE-1.4). */
 export const FACADE_PROGRAM = process.platform === 'win32' ? 'bin/facade.exe' : 'bin/facade';
 
-/** A call framework refused: `reason` decides what the person reads, and the message, framework's own words, follows it as the detail. */
+/** A failed call. The message is for the editor, and `english` is for the log. */
 export class DaemonError extends Error {
-	constructor(message: string, readonly reason: string, readonly data: ErrorData, readonly code?: number, options?: ErrorOptions) {
+	constructor(message: string, readonly reason: string, readonly data: ErrorData, readonly code?: number,
+		options?: ErrorOptions, readonly english = message) {
 		super(message, options);
 	}
 }

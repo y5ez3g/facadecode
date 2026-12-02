@@ -13,7 +13,6 @@ import type { ScreenChange, ScreenSnapshot, WatchParams } from '../base/framewor
 import { connectWithin } from '../base/connect';
 import { lineReader } from '../base/lines';
 import type { ResizeAttach } from '../host/framework/types';
-import { daemonSocketPath } from '../host/framework/rpc';
 import { FACADE_PROGRAM } from '../host/framework/daemonTypes';
 import { ptydPlace } from './ptydPlace';
 import { tempDir, waitFor } from './util';
@@ -21,6 +20,14 @@ import { withModules } from './withModules';
 
 const build = '0.1.7';
 const machine = '00000000-0000-4000-8000-000000000001';
+const vscode = {
+	l10n: {
+		t: (text: string, ...args: unknown[]) => {
+			const translated = text === 'Facade Code did not respond in {0} seconds' ? 'No response in {0} seconds (localized)' : text;
+			return translated.replace(/\{(\d+)\}/g, (_, index: string) => String(args[Number(index)]));
+		},
+	},
+};
 type Connect = typeof import('../host/framework/connection').connectFramework;
 type TestRequest = { readonly id?: number; readonly method: string; readonly params: unknown };
 
@@ -50,7 +57,7 @@ async function withDaemon(
 		if (endpoint) { server.listen(endpoint); } else { server.listen(0, '127.0.0.1'); }
 		await once(server, 'listening');
 		const port = (server.address() as net.AddressInfo).port;
-		const modules: Record<string, unknown> = {};
+		const modules: Record<string, unknown> = { vscode };
 		const load = withModules(modules);
 		const rpc = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 		modules['./rpc'] = {
@@ -90,13 +97,26 @@ const welcome = {
 };
 
 suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
+	test('DAPI-38, NET-4: a refusal that gives the command to repair it says that command, quoted where a word needs it; others say Facade Framework\'s message alone', () => {
+		const { errorOf } = withModules({ vscode })<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
+		const signIn = errorOf({ code: -32000, message: 'SSH needs interaction.', data: { reason: 'ssh_interaction_required', details: {
+			message: 'Host key verification failed.', command: ['facade', 'machine', 'add', '--home', '/srv/my facade', 'me@lab']
+		} } });
+		const unreached = errorOf({ code: -32000, message: 'lab is not reachable.', data: { reason: 'unavailable', details: { unreached: ['lab-id'] } } });
+		assert.deepStrictEqual([signIn.message, signIn.english, signIn.reason], [
+			'SSH needs interaction. Run \'facade machine add --home "/srv/my facade" me@lab\'.',
+			'SSH needs interaction. Run \'facade machine add --home "/srv/my facade" me@lab\'.', 'ssh_interaction_required'
+		]);
+		assert.deepStrictEqual([unreached.message, unreached.reason], ['lab is not reachable.', 'unavailable']);
+	});
+
 	test('carries typed startup refusal and planned restart details through the editor adapter', async () => {
 		const home = tempDir('facade-startup-report-');
 		try {
 			const program = path.join(home.dir, FACADE_PROGRAM);
 			for (const reason of ['refused', 'protocol_incompatible'] as const) {
 				const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
-				const load = withModules({ child_process: { spawn: (file: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
+				const load = withModules({ vscode, child_process: { spawn: (file: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
 					assert.deepStrictEqual([file, args], [program, ['daemon', '--takeover']]);
 					assert.deepStrictEqual([options.env.FACADE_HOME, options.env.FACADE_EDITOR_STARTUP_REPORT], [home.dir, '1']);
 					return child;
@@ -111,7 +131,8 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 				child.emit('close', 1);
 				await assert.rejects(result, (error: unknown) => {
 					assert.ok(error instanceof DaemonError);
-					assert.deepStrictEqual([error.code, error.message, error.reason, error.data], [body.code, body.message, reason, data]);
+					assert.deepStrictEqual([error.code, error.message, error.english, error.reason, error.data],
+						[body.code, body.message, body.message, reason, data]);
 					assert.deepStrictEqual(startupFailureOf(new Error('Connecting failed', { cause: error })),
 						reason === 'protocol_incompatible' ? { kind: 'version' } :
 							{ kind: 'other', reason: 'Plan a restart before retrying', reloadHelps: false });
@@ -127,7 +148,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 			const program = path.join(home.dir, FACADE_PROGRAM);
 			for (const [event, detail] of [['error', 'ENOENT'], ['close', 'ordinary startup failure']] as const) {
 				const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
-				const load = withModules({ child_process: { spawn: () => child } });
+				const load = withModules({ vscode, child_process: { spawn: () => child } });
 				const { startDaemon, startupFailureOf } = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 				const { DaemonError } = load<typeof import('../host/framework/daemonTypes')>(require.resolve('../host/framework/daemonTypes'));
 				const result = startDaemon({ home: home.dir, program, log: assert.fail }, '--detach');
@@ -159,6 +180,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 		const hellos: number[] = [];
 		const closed: number[] = [];
 		const modules: Record<string, unknown> = {
+			vscode,
 			'../../base/async': { timeout: async (milliseconds: number) => { now += milliseconds; } },
 		};
 		const load = withModules(modules);
@@ -209,7 +231,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 
 	test('reports the failed accepted startup from the native observer', async () => {
 		const ticket = { generation: '0000000000001020', pid: welcome.pid, birth: 'original-daemon' };
-		const modules: Record<string, unknown> = {};
+		const modules: Record<string, unknown> = { vscode };
 		const load = withModules(modules);
 		const rpc = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 		const failure = new Error('opening the store: file is not a database');
@@ -236,7 +258,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 			{ delta: 3_600_000, elapsed: 500 },
 			{ delta: -3_600_000, elapsed: 1_500 },
 		]) {
-			const modules: Record<string, unknown> = {};
+			const modules: Record<string, unknown> = { vscode };
 			const load = withModules(modules);
 			const rpc = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 			let wall = 10_000_000;
@@ -273,7 +295,10 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 				if (elapsed < 1_000) {
 					(await connection).dispose();
 				} else {
-					await assert.rejects(connection, /startup deadline elapsed/);
+					await assert.rejects(connection, {
+						message: 'No response in 1 seconds (localized)',
+						english: 'Facade Code did not respond in 1 seconds',
+					});
 				}
 			} finally {
 				Date.now = previousWall;
@@ -283,7 +308,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 	});
 
 	test('uses the bundled observer when the installed launcher cannot return a ticket', async () => {
-		const modules: Record<string, unknown> = {};
+		const modules: Record<string, unknown> = { vscode };
 		const load = withModules(modules);
 		const rpc = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 		let observed = false;
@@ -311,6 +336,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 		try { assert.ok(observed); } finally { connected.dispose(); }
 	});
 	test('uses the exact daemon socket name', () => {
+		const { daemonSocketPath } = withModules({ vscode })<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 		const home = 'D:\\Facade home\\\u4f60\u597d';
 		if (process.platform === 'win32') {
 			assert.strictEqual(daemonSocketPath(home), '\\\\.\\pipe\\facade-framework-daemon-3023af2dc8');

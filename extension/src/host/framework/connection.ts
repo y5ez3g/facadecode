@@ -2,6 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as vscode from 'vscode';
 import { timeout } from '../../base/async';
 import {
 	DAEMON_API_VERSIONS, type ChangedParams, type DaemonHelloParams, type DaemonHelloResult,
@@ -10,7 +11,7 @@ import {
 import { messageOf } from '../../base/errors';
 import type { Disposable, Event } from '../../core/ports';
 import {
-	Connection, RetryableConnectionError, connectDaemonSocket, connectionClosed, errorOf, responseTimeout, startDaemon,
+	Connection, connectDaemonSocket, connectionClosed, errorOf, responseTimeout, startDaemon,
 	unavailable, waitForStartup, type DaemonOptions, type StartupTicket
 } from './rpc';
 import {
@@ -57,7 +58,9 @@ function verifyHello(result: unknown, offered: readonly number[]): DaemonHelloRe
 }
 
 function unsupported(): DaemonError {
-	return new DaemonError('not supported by this version of Facade Framework. Update Facade Extension', 'unsupported', { reason: 'unsupported' });
+	return new DaemonError(vscode.l10n.t('not supported by this version of Facade Framework. Update Facade Extension'),
+		'unsupported', { reason: 'unsupported' }, undefined, undefined,
+		'not supported by this version of Facade Framework. Update Facade Extension');
 }
 
 type Attempt =
@@ -134,7 +137,8 @@ class Link implements FrameworkLink {
 		for (; ;) {
 			await this.until(() => this.connected && this.generation > afterGeneration);
 			if (this.machine !== machine) {
-				throw unavailable('Facade Framework restarted. Try again');
+				throw new DaemonError(vscode.l10n.t('Facade Code restarted. Try again'),
+					'unavailable', { reason: 'unavailable' }, undefined, undefined, 'Facade Code restarted. Try again');
 			}
 			const connection = this.connection;
 			if (!connection?.active) {
@@ -206,7 +210,9 @@ class Link implements FrameworkLink {
 		let started = false;
 		let ticket: StartupTicket | undefined;
 		let expectedPid: number | undefined;
-		let deadline = monotonicMs() + waitMs;
+		let startedAt = monotonicMs();
+		let deadline = startedAt + waitMs;
+		const noResponse = () => responseTimeout(deadline - startedAt);
 		const follow = async (startup: StartupTicket | undefined) => {
 			const found = await waitForStartup(this.options, startup, this.stop.signal);
 			deadline = Number(found.deadlineNs) / 1_000_000;
@@ -214,7 +220,7 @@ class Link implements FrameworkLink {
 		};
 		while (!this.lost) {
 			if (expectedPid !== undefined && monotonicMs() >= deadline) {
-				throw new RetryableConnectionError('Facade Framework startup deadline elapsed');
+				throw noResponse();
 			}
 			const attempt = await this.attempt(deadline, expectedPid !== undefined);
 			if (this.lost) {
@@ -225,7 +231,7 @@ class Link implements FrameworkLink {
 				if (attempt.connection.active) {
 					if (expectedPid !== undefined && monotonicMs() >= deadline) {
 						attempt.connection.close();
-						throw new RetryableConnectionError('Facade Framework startup deadline elapsed');
+						throw noResponse();
 					}
 					if (expectedPid !== undefined && attempt.hello.pid !== expectedPid) {
 						attempt.connection.close();
@@ -240,11 +246,12 @@ class Link implements FrameworkLink {
 				// The launcher waits for a live keeper and starts one if it exited without CLIs.
 				started = true;
 				ticket = await startDaemon(this.options, '--detach', this.stop.signal);
+				startedAt = monotonicMs();
 				if (this.options.startupObserverProgram) {
 					expectedPid = await follow(ticket);
 					continue;
 				}
-				deadline = monotonicMs() + waitMs;
+				deadline = startedAt + waitMs;
 			} else if (expectedPid !== undefined && attempt.absent) {
 				expectedPid = await follow(ticket);
 				continue;
@@ -253,9 +260,7 @@ class Link implements FrameworkLink {
 			if (remaining <= 0) {
 				const reason = attempt.kind === 'wait' ? attempt.reason : 'the socket closed during hello';
 				this.options.log(`Facade Framework connection attempt failed: ${reason}`);
-				throw expectedPid === undefined
-					? responseTimeout(waitMs)
-					: new RetryableConnectionError('Facade Framework startup deadline elapsed');
+				throw noResponse();
 			}
 			await timeout(Math.min(RETRY_MS, remaining), this.stop.signal).catch(() => undefined);
 		}
@@ -287,10 +292,10 @@ class Link implements FrameworkLink {
 			return { kind: 'ready', connection, hello };
 		} catch (error) {
 			if (error instanceof DaemonError && (error.reason === 'unavailable' || error.reason === 'upgrading')) {
-				return { kind: 'wait', reason: error.message };
+				return { kind: 'wait', reason: error.english };
 			}
 			if (error instanceof DaemonError && error.reason === 'invalid_argument' && error.code === -32602) {
-				throw incompatible('The running Facade Framework did not accept daemon API v1. Use compatible Facade Framework builds for the editor, Shell and participating SSH endpoints. ' + error.message, error);
+				throw incompatible('The running Facade Framework did not accept daemon API v1. Use compatible Facade Framework builds for the editor, Shell and participating SSH endpoints. ' + error.english, error);
 			}
 			throw error;
 		} finally {
@@ -359,7 +364,7 @@ class Link implements FrameworkLink {
 			// The next connection asks again
 			return;
 		}
-		this.options.log(`Facade Framework refused to watch ${topic}: ${err.message}`);
+		this.options.log(`Facade Framework refused to watch ${topic}: ${err.english}`);
 		this.watching.delete(watching);
 		this.tell(() => watching.on.ended?.(err));
 	}
@@ -433,7 +438,7 @@ class Link implements FrameworkLink {
 			await this.reach();
 		} catch (err) {
 			if (!this.lost) {
-				this.options.log(`Facade Framework cannot be reached again: ${messageOf(err)}`);
+				this.options.log(`Facade Framework cannot be reached again: ${err instanceof DaemonError ? err.english : messageOf(err)}`);
 				this.lost = err instanceof DaemonError ? err : unavailable(messageOf(err));
 				this.wake();
 			}
