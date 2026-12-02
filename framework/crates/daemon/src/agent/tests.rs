@@ -3700,15 +3700,6 @@ async fn a_redrawn_literal_draft_gets_only_the_confirmed_cleanup_difference() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_confirmed_partial_cleanup_survives_the_receipt_grace() {
-    recover_after_cleanup_write(CleanupRecovery {
-        redraw_after_ms: 420,
-        ..CleanupRecovery::default()
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_draw_outside_the_input_box_cannot_authorize_more_backspaces() {
     recover_after_cleanup_write(CleanupRecovery {
         outside_draw: true,
@@ -3744,7 +3735,6 @@ async fn a_confirmed_unicode_short_write_keeps_its_character_count() {
     recover_after_cleanup_write(CleanupRecovery {
         text: "héllo",
         redraw: "hél",
-        redraw_after_ms: 420,
         ..CleanupRecovery::default()
     })
     .await;
@@ -3772,7 +3762,6 @@ async fn pi_recovery_uses_the_editors_grapheme_boundaries() {
             cli_rule: "pi",
             text,
             redraw: "hello",
-            redraw_after_ms: 420,
             confirm_write,
             initial_keys: Some(7),
             expected_keys,
@@ -3792,7 +3781,6 @@ async fn pi_recovery_matches_a_canonically_equivalent_redrawn_prefix() {
             cli_rule: "pi",
             text,
             redraw,
-            redraw_after_ms: 420,
             initial_keys: Some(6),
             expected_keys: 4,
             ..CleanupRecovery::default()
@@ -3808,7 +3796,6 @@ async fn an_unknown_editor_finishes_a_combining_remainder_after_redraw() {
             text,
             written,
             redraw: "helloe\u{301}",
-            redraw_after_ms: 420,
             expected_keys: 6,
             after_redraw: Some(("h", 1)),
             ..CleanupRecovery::default()
@@ -3823,7 +3810,6 @@ struct CleanupRecovery<'a> {
     initial_keys: Option<usize>,
     written: usize,
     confirm_write: bool,
-    redraw_after_ms: u64,
     outside_draw: bool,
     unfinished_title: Option<bool>,
     redraw: &'a str,
@@ -3839,7 +3825,6 @@ impl Default for CleanupRecovery<'_> {
             initial_keys: None,
             written: 2,
             confirm_write: true,
-            redraw_after_ms: 100,
             outside_draw: false,
             unfinished_title: None,
             redraw: "hel",
@@ -3860,7 +3845,6 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
         initial_keys,
         written,
         confirm_write,
-        redraw_after_ms,
         outside_draw,
         unfinished_title,
         redraw,
@@ -4013,6 +3997,7 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
         assert!(screen.has_unfinished_unit());
     }
     let dir = home.join("screens").join("a1");
+    std::fs::create_dir_all(&dir).unwrap();
     let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
     let start = ActorStart {
         colors: TerminalColors::default(),
@@ -4059,20 +4044,16 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
         Some(false) => cli.write_all(b"\x07").unwrap(),
         Some(true) => {}
     }
+    // MSG-37. The cleanup outlives the receipt. Wait for that receipt before sending new paint.
+    tokio::time::timeout(Duration::from_secs(5), settled.wait_for(Option::is_some))
+        .await
+        .expect("the receipt settles before the redraw")
+        .unwrap();
     assert_eq!(
-        cli.reads_within(5, Duration::from_millis(redraw_after_ms)),
+        cli.reads_within(5, Duration::from_millis(100)),
         b"",
         "a title alone cannot show the old backspaces' effect"
     );
-
-    if redraw_after_ms == 100 {
-        assert!(settled.borrow().is_none(), "the receipt still has time");
-    } else {
-        tokio::time::timeout(Duration::from_secs(5), settled.wait_for(Option::is_some))
-            .await
-            .expect("the receipt settles before the redraw")
-            .unwrap();
-    }
     if outside_draw {
         cli.write_all(b"\x1b7\x1b[20;1H*\x1b8").unwrap();
         assert_eq!(
@@ -4090,7 +4071,7 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
     }
     let id = format!("m{number}");
     let delivery = || post.message(&id).unwrap().delivery;
-    let receipt_before_redraw = settled.borrow().is_some().then(delivery);
+    let receipt_before_redraw = delivery();
     let close = if unfinished_title == Some(true) {
         "\x07"
     } else {
@@ -4122,7 +4103,7 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
         );
     }
     let empty = draw("");
-    if cli_rule == "pi" && receipt_before_redraw.is_some() {
+    if cli_rule == "pi" {
         // Split the redraw before it can paint the empty box.
         let prefix = "\x1b[1;";
         let rest = empty.strip_prefix(prefix).unwrap();
@@ -4140,14 +4121,8 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
     })
     .await
     .expect("a complete empty frame retires the saved cleanup");
-    tokio::time::timeout(Duration::from_secs(5), settled.wait_for(Option::is_some))
-        .await
-        .unwrap()
-        .unwrap();
     assert!(cli.reads_within(5, Duration::from_millis(100)).is_empty());
-    if let Some(before) = receipt_before_redraw {
-        assert_eq!(before, delivery());
-    }
+    assert_eq!(receipt_before_redraw, delivery());
     Harness {
         handle,
         cli,

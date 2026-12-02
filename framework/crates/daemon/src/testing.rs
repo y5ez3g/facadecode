@@ -3,20 +3,29 @@
 #[cfg(test)]
 pub(crate) mod test_folder {
     use std::ffi::OsStr;
+    use std::io::ErrorKind;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// A folder for one test, `facade-<name>-<process ID>` in the system's temporary folder. It is
-    /// empty when made, and it is removed with everything in it when the test ends, so that test
-    /// runs leave nothing behind.
+    /// An empty folder in the system's temporary directory, removed with its contents on drop.
+    /// Tests using the same label receive separate folders.
     pub(crate) struct TestFolder(PathBuf);
 
     impl TestFolder {
         pub(crate) fn new(name: &str) -> TestFolder {
             facade_base::test_support::require_isolated_home();
-            let path = std::env::temp_dir().join(format!("facade-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&path);
-            std::fs::create_dir_all(&path).unwrap();
-            TestFolder(path)
+            static NEXT_FOLDER: AtomicUsize = AtomicUsize::new(0);
+            let temp = std::env::temp_dir();
+            let pid = std::process::id();
+            loop {
+                let id = NEXT_FOLDER.fetch_add(1, Ordering::Relaxed);
+                let path = temp.join(format!("facade-{name}-{pid}-{id}"));
+                match std::fs::create_dir(&path) {
+                    Ok(()) => return TestFolder(path),
+                    Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                    Err(error) => panic!("could not create a temporary test folder: {error}"),
+                }
+            }
         }
     }
 
@@ -44,5 +53,14 @@ pub(crate) mod test_folder {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn test_folders_with_the_same_label_are_independent() {
+        let first = TestFolder::new("same-label");
+        let second = TestFolder::new("same-label");
+        assert_ne!(&*first, &*second);
+        drop(second);
+        assert!(first.is_dir());
     }
 }

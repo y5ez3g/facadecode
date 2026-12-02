@@ -8605,13 +8605,18 @@ mod tests {
 
     #[test]
     fn an_expired_draft_can_be_erased_after_an_unissued_cleanup_crashes() {
-        recover_interrupted_cleanup(0);
+        recover_interrupted_cleanup(0, false);
     }
 
     #[test]
     fn recovery_does_not_repeat_backspaces_already_written() {
-        recover_interrupted_cleanup(2);
-        recover_interrupted_cleanup(5);
+        recover_interrupted_cleanup(2, false);
+        recover_interrupted_cleanup(5, false);
+    }
+
+    #[test]
+    fn a_confirmed_partial_cleanup_survives_the_receipt_grace() {
+        recover_interrupted_cleanup(2, true);
     }
 
     fn fake_draft(row: usize, text: &str) -> BoxReading {
@@ -8702,7 +8707,7 @@ mod tests {
         assert_eq!(terminal.write_all(), vec![0x7f; text.len()]);
     }
 
-    fn recover_interrupted_cleanup(written: usize) {
+    fn recover_interrupted_cleanup(written: usize, redraw_after_grace: bool) {
         let post = test_messages();
         let text = "hello";
         let deadline = Instant::now();
@@ -8727,7 +8732,7 @@ mod tests {
             first.wrote(written as u64);
         }
         terminal.written = written;
-        terminal.reading = if written == text.len() {
+        let redrawn = if written == text.len() {
             input(InputState::Usable, None)
         } else {
             fake_draft(4, &text[..text.len() - written])
@@ -8752,11 +8757,36 @@ mod tests {
             None,
             post.paste_messages(number).unwrap().draft,
         );
-        terminal.step(&mut second, deadline, ANY);
+        let receipt_at = deadline + RESPONSE_GRACE;
+        let redraw_at = if redraw_after_grace {
+            // MSG-37. Without a new composer frame, the receipt can settle while cleanup waits.
+            terminal.reading = input(InputState::Unknown, None);
+            let before_receipt = receipt_at - Duration::from_millis(1);
+            assert_eq!(
+                terminal.step(&mut second, before_receipt, ANY),
+                Some(receipt_at)
+            );
+            assert_eq!(became(&post, number), PENDING);
+            assert!(terminal.write_all().is_empty());
+
+            terminal.step(&mut second, receipt_at, ANY);
+            assert_eq!(became(&post, number), NOT_KNOWN);
+            assert!(terminal.write_all().is_empty());
+            receipt_at
+        } else {
+            deadline
+        };
+        terminal.reading = redrawn;
+        terminal.step(&mut second, redraw_at, ANY);
         assert_eq!(terminal.write_all(), vec![0x7f; text.len() - written]);
         terminal.reading = input(InputState::Usable, None);
-        terminal.step(&mut second, deadline + RESPONSE_GRACE, ANY);
-        assert!(post.message(&format!("m{number}")).is_none());
+        terminal.step(&mut second, receipt_at, ANY);
+        assert!(post.paste_messages(number).unwrap().draft.is_none());
+        if redraw_after_grace {
+            assert_eq!(became(&post, number), NOT_KNOWN);
+        } else {
+            assert!(post.message(&format!("m{number}")).is_none());
+        }
         assert!(!second.busy());
     }
 
