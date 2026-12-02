@@ -156,8 +156,9 @@ function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, pro
 			rows.push(settingsProblemRow(vscode.l10n.t("Invalid Configuration"), result.settings_problem));
 		}
 	}
+	// PICK-18: the cursor on the last CLI used; with none used yet, VS Code's first row keeps it, never a row without a CLI
 	const last = deps.preferences.preferences().cli;
-	return { items: [...rows, ...options], active: rows.find(row => row.cli?.cli === last) };
+	return { items: [...rows, ...options], active: last === undefined ? undefined : rows.find(row => row.cli?.cli === last) };
 }
 
 /** Opens this host's facade.json to fix a problem with an entry or the file (PICK-18, PICK-20, SET-9). */

@@ -873,6 +873,30 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			}
 		});
 
+		test('PICK-18: in a window where no CLI was used yet, New Agent\'s cursor stays on the first CLI, never on a settings problem row, and Enter starts that CLI - its list drawn fresh or kept', async () => {
+			const starts: StartArgs[] = [];
+			const { newAgent } = frameworkPickers({
+				locations: launchCatalog(() => [SHOP]),
+				listClis: async () => ({
+					clis: [codex, { ...codex, available: false, cli: 'Staging', display_name: 'Staging', problem: 'clis.Staging.program was not found on PATH' }],
+					settings_problem: 'facade.json line 3: unexpected token'
+				}),
+				preferences: { preferences: () => ({}) },
+				start: async args => { starts.push(args); return 'run'; },
+				select: () => undefined
+			});
+			for (const drawn of ['fresh', 'kept']) {
+				const done = newAgent();
+				await settle();
+				const picker = ui.current!;
+				assert.deepStrictEqual(picker.labels(), ['Codex', 'Staging', 'Invalid Configuration', 'Options', 'Location', 'Name'], drawn);
+				assert.ok(!picker.activeItems.length || picker.activeItems[0]?.label === 'Codex', `${drawn}: the cursor is on ${picker.activeItems[0]?.label}`);
+				picker.accept();
+				await done;
+				assert.deepStrictEqual([ui.commands, starts.splice(0).map(start => start.cli)], [[], ['codex']], drawn);
+			}
+		});
+
 		test('PICK-19, PICK-20: New Agent\'s rows show $(…) in a CLI\'s name, a machine\'s, a folder\'s, a typed name and a settings problem as text, never as an icon', async () => {
 			const folder: WorkspaceFolderInfo = { ...SHOP, name: '$(rocket) shop', path: '/$(rocket) shop' };
 			const { newAgent } = frameworkPickers({
