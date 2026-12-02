@@ -17,7 +17,6 @@ pub(super) struct Agent {
     pub id: AgentId,
     pub address: String,
     pub profile: String,
-    pub pid: Option<i32>,
     pub model: Option<String>,
 }
 
@@ -105,15 +104,15 @@ impl Host {
             "start the test daemon: {}",
             stderr(&daemon).trim()
         );
+        let socket_home =
+            facade_base::paths::active_installation_home(&home).unwrap_or_else(|| home.clone());
+        let wire = Wire::open_socket(&facade_base::paths::daemon_socket_for(&socket_home)?)
+            .context("connect to the prepared test daemon")?;
         let reader = Reader::open(&home)?;
         ensure!(
             !reader.has_active_agents()?,
             "start with no active agents in the relay test home"
         );
-        let socket_home =
-            facade_base::paths::active_installation_home(&home).unwrap_or_else(|| home.clone());
-        let wire = Wire::open_socket(&facade_base::paths::daemon_socket_for(&socket_home)?)
-            .context("connect to the prepared test daemon")?;
         ensure!(
             wire.hello["machine_id"] == reader.machine,
             "the daemon and the inbox disagree on the test machine identity"
@@ -181,9 +180,6 @@ impl Host {
             },
             address,
             profile: profile.into(),
-            pid: agent["pid"]
-                .as_i64()
-                .and_then(|pid| i32::try_from(pid).ok()),
             model: agent["model"].as_str().map(str::to_owned),
         })
     }
@@ -221,9 +217,9 @@ impl Host {
             .to_owned())
     }
 
-    pub fn ready(&mut self, agents: &mut [Agent], wait: Duration) -> Result<()> {
+    pub fn ready(&mut self, agents: &[Agent], wait: Duration) -> Result<()> {
         let by = Instant::now() + wait;
-        let mut pending: Vec<_> = agents.iter_mut().collect();
+        let mut pending: Vec<_> = agents.iter().collect();
         while !pending.is_empty() {
             let mut starting = Vec::new();
             for agent in pending {
@@ -240,7 +236,6 @@ impl Host {
                             agent.profile,
                             agent.address
                         );
-                        agent.pid = info["pid"].as_i64().and_then(|v| i32::try_from(v).ok());
                     }
                     "ended" | "waiting_for_you" => {
                         return Err(agent_wall(agent, state, &info).into());
