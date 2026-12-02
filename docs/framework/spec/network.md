@@ -73,13 +73,15 @@ flowchart TD
     stronger request takes a weaker attempt's success, unless a start or resume would get an older build
     (NET-50); a failed weaker attempt is retried once for the strongest request still waiting.
 14. **NET-14** Once a saved login needs a person (a password, a key or a host key), every wake fails at once with
-    that error, which carries the `facade machine add` command to repeat, until a session opens again. Probes
-    still try.
+    that error until a session opens again. The local person gets guidance to repeat `facade machine add` with
+    the saved SSH options and remote Facade home. Probes still try.
 15. **NET-15** Opening a route has no overall time limit. Each login, serve and handshake step has 10 seconds; the
     install step has none. An attempt keeps running when the request that started it stops waiting. A saved SSH
-    setup failure names the destination and what it was waiting for. A failure before the remote login responds
-    explains how to update the saved address if it changed. A direct query, a failed saved hop and the local
-    machine list show the same diagnostic.
+    setup failure reports a fixed cause. At the dialing machine, the person's direct query, failed saved hop and
+    machine list also name the saved destination and what the attempt was waiting for. A Facade deadline reports
+    the time it allowed for that step. A failure before the login responds explains how to update a changed address.
+    Agents, forwarded requests and the daemon log get the safe cause. An incoming saved-route failure from an
+    older peer is classified at the reply boundary before it can reach a query or another hop (SEC-13).
 16. **NET-16** A session stays open while a request is in flight on it, an Attach watch is open, a
     `machine connect` holds it, or a machine table update crosses it. These count as work on both daemons, and the
     open session itself keeps them awake until it closes (NET-51).
@@ -194,6 +196,26 @@ flowchart TD
     the writer queue. Without a first reply, the watch starts at the grace limit, unless a foreground request
     is still in flight then: the watch waits for its reply, or until it is abandoned, but no longer than 3 s
     from activation. The snapshot includes all visible agent records, including ended ones (DAPI-19).
+
+### Saved SSH failure causes
+
+OpenSSH diagnostics are classified inside the dialing process. Published causes use the fixed sentences below.
+The person on the dialing machine also sees the saved SSH host and relevant repair guidance (NET-14, NET-15, SEC-13).
+When an older peer returns a route-opening error, the receiving daemon derives its cause and keeps only structured
+route information, such as a sleeping machine's identity. An unrecognized SSH failure uses the final row.
+A route reply for a missing installation or a dialing machine that needs an upgrade carries the fixed
+Facade Framework reason and recovery guidance (NET-11, NET-12).
+
+| Cause | Diagnostic |
+| --- | --- |
+| Timeout | The SSH connection timed out. |
+| Refused connection | The SSH connection was refused. |
+| Missing server identification | The SSH server did not send valid identification. |
+| Host key verification | The SSH host key could not be verified. |
+| Authentication | SSH authentication failed. |
+| Host name resolution | The SSH host name could not be resolved. |
+| Configuration | OpenSSH could not read its configuration. |
+| Other SSH failure | The SSH connection failed. |
 
 ### Ways to open a route
 
@@ -385,8 +407,8 @@ Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framewo
 | NET-11 | IF Facade Framework is missing and the request may not install, THEN THE daemon MUST answer `not_found` with `unreached: not_installed` and the sentence that names what installs it. | `framework/crates/daemon/src/network/ssh.rs` `Pipes::open()` | `framework/tests/tests/machines.rs` `a_query_that_names_a_machine_installs_nothing`; `framework/crates/facade/src/tests/errors.rs` `a_query_without_an_installation_says_what_installs_it` | implemented |
 | NET-12 | IF the machine being dialed runs a newer build, THEN THE dialing side MUST refuse the session for every way of opening, saying to upgrade local Facade Framework. | `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framework/crates/daemon/src/network/ssh.rs` `Pipes::open()` | `framework/tests/tests/machines.rs` `ssh_refuses_a_newer_remote_home_before_serving`; `framework/crates/daemon/src/network_operations.rs` `a_name_not_found_keeps_the_unsearched_machines_on_the_wire` | implemented |
 | NET-13 | WHILE an attempt on a saved connection runs, THE daemon MUST queue other requests on it, answer a stronger waiter with a weaker attempt's success unless a start or resume would get an older build (NET-50), and retry once for the strongest waiter after a weaker attempt fails. | `framework/crates/daemon/src/network/saved.rs` `Network::queue_saved()`, `answer_failed()`, `Saved::seen()` | `framework/crates/daemon/src/network/saved.rs` `a_failed_attempt_answers_weaker_waiters_and_retries_for_the_strongest`; `framework/tests/tests/machines.rs` `a_start_behind_a_query_s_connection_still_upgrades_the_older_machine` | implemented |
-| NET-14 | WHILE a saved connection's last failure needs SSH interaction, THE daemon MUST fail every wake on it at once with that error, which carries the `facade machine add` command; probes MUST still run. | `framework/crates/daemon/src/network/saved.rs` `Network::queue_saved()`, `framework/crates/daemon/src/network/ssh.rs` `ssh_failure()` | `framework/tests/tests/machines.rs` `a_first_hop_that_needs_a_login_names_the_machine_behind_it`; `framework/crates/daemon/src/network/ssh.rs` `a_login_request_gives_the_person_s_own_ssh_arguments` | implemented |
-| NET-15 | WHEN the daemon opens a route, THE daemon MUST bound each login, serve and handshake step by 10 s, MUST NOT bound the whole opening or the install step, and MUST let the attempt finish after its caller stops waiting. WHEN saved SSH setup returns `unavailable`, THE diagnostic MUST identify the destination and the setup stage and give address-update guidance if the login had not responded. | `framework/crates/daemon/src/network/wire.rs` `in_time()`, `framework/crates/daemon/src/network/ssh.rs` `Pipes::open()`, `Pipes::prepare()`, `framework/crates/daemon/src/network/saved.rs` `Network::start_attempt()` | `framework/tests/tests/machines.rs` `three_machines_switch_routes_and_keep_saved_ssh_diagnostics` | implemented |
+| NET-14 | WHILE a saved connection's last failure needs SSH interaction, THE daemon MUST fail every wake on it at once with that error. A local person MUST receive guidance to repeat `facade machine add` with the saved SSH options and remote home. Probes MUST still run. | `framework/crates/daemon/src/network/saved.rs` `Network::queue_saved()`, `framework/crates/daemon/src/network/ssh.rs` `FailedAttempt::for_caller()` | `framework/tests/tests/machines.rs` `a_first_hop_that_needs_a_login_names_the_machine_behind_it`; `framework/crates/daemon/src/network/ssh.rs` `a_saved_login_refusal_exposes_only_its_safe_cause` | implemented |
+| NET-15 | WHEN the daemon opens a route, THE daemon MUST bound each login, serve and handshake step by 10 s, MUST NOT bound the whole opening or the install step, and MUST let the attempt finish after its caller stops waiting. WHEN saved SSH setup fails, THE daemon MUST map SSH diagnostics to fixed causes. THE local person's diagnostic MUST identify the destination and setup stage and give address-update guidance when the login had not responded (SEC-13). | `framework/crates/daemon/src/network/wire.rs` `in_time()`, `framework/crates/daemon/src/network/ssh.rs` `SshCause::classify_native()`, `Pipes::prepare()`, `framework/crates/daemon/src/network/saved.rs` `Network::start_attempt()` | `framework/tests/tests/machines.rs` `three_machines_switch_routes_and_keep_saved_ssh_diagnostics`, `a_failed_first_hop_names_the_machine_and_the_machine_in_between` | implemented |
 | NET-16 | WHILE a request is in flight, an Attach watch is open, `machine connect` holds the session or a table update crosses it, THE daemon MUST keep the session open and count it as work. | `framework/crates/daemon/src/network/session.rs` `Peer::start_request()`, `Incoming::serve()`, `Peer::begin_foreground()`, `Peer::hold_table_sync()` | `framework/tests/tests/machines.rs` `a_saved_watch_keeps_ssh_open_until_detach_and_idle_dials_nothing`, `a_foreground_connection_keeps_both_daemons_awake_until_it_closes`, `a_machine_table_sync_gives_an_idle_machine_and_its_session_30_seconds_again` | implemented |
 | NET-17 | WHILE a `send -r` waits for its reply or a remote start owes its start result, THE daemon MUST keep its session on the route open, up to 300 s on the recipient's side and 60 s for a start result, and MUST NOT count that hold itself as daemon work; the open session counts (NET-51). | `framework/crates/daemon/src/delivery.rs` `Daemon::admit_send()`, `framework/crates/daemon/src/service.rs` `Daemon::start_request()`, `framework/crates/daemon/src/result_waits.rs` `ResultWaits::keep()`, `framework/crates/daemon/src/network/session.rs` `Peer::hold_open()` | `framework/tests/tests/machines.rs` `a_one_way_send_waiting_for_a_late_reply_keeps_its_session`; `framework/crates/daemon/src/result_waits.rs` `a_start_result_is_waited_for_a_start_and_a_send` | implemented |
 | NET-18 | WHEN nothing has held a session for 10 minutes, THE daemon MUST close it. | `framework/crates/daemon/src/network/activity.rs` `IDLE_DELAY`, `idle_delay()`, `Activity::reap()` | `framework/crates/daemon/src/network/activity.rs` `a_session_stays_open_ten_minutes_after_its_last_work` | implemented |

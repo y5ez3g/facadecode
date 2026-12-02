@@ -182,7 +182,7 @@ impl Network {
         } else {
             attempt.passing_through()
         };
-        if let Err(error) = self.open_saved_hop(first, first_attempt).await {
+        if let Err(error) = self.open_saved_hop(first, first_attempt, caller).await {
             return Err(if route.len() > 1 {
                 through_saved_hop(identity, first, error)
             } else {

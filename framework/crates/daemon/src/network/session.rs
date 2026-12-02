@@ -13,8 +13,8 @@ use std::time::{Duration, SystemTime};
 
 use facade_base::api_v1::daemon::{
     AttachBinding, Caller, CancelParams, ChangedParams, ForwardParams, ForwardRequest,
-    ForwardWatchResult, InternalAttachResize, InternalAttachResizeArgs, MachineSleepingParams,
-    UnwatchParams, WatchEndedParams, methods,
+    ForwardWatchResult, InternalAttachResize, InternalAttachResizeArgs, InternalEnsureRoute,
+    MachineSleepingParams, UnwatchParams, WatchEndedParams, methods,
 };
 use facade_base::api_v1::{
     CallParams, EmptyResult, ErrorBody, MAX_LINE_BYTES, MachineMessage, MalformedRequest,
@@ -27,6 +27,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use super::activity::{Activity, SessionActivity};
+use super::ssh::project_route_failure;
 use super::wire::{self, Reader};
 use super::{
     BeginSessionWork, RequestFailure, START_RECEIPT_WAIT, SessionHold, SessionWork, TargetReply,
@@ -210,12 +211,13 @@ pub(super) struct Pending {
     id: u64,
     machine: MachineIdentity,
     route: Vec<String>,
+    opens_route: bool,
     reply: oneshot::Receiver<Answer>,
 }
 
 impl Pending {
     pub(super) async fn answer(&mut self, deadline: Deadline) -> Answer {
-        tokio::select! {
+        let mut answer = tokio::select! {
             biased;
             answer = &mut self.reply => answer.unwrap_or_else(|_| {
                 Err(RequestFailure::Unreachable(wire::unavailable(
@@ -228,15 +230,24 @@ impl Pending {
                 let sent = self.peer.release(self.id);
                 // The writer or disconnect can finish this waiter as its deadline fires.
                 if sent.is_none() && let Ok(answer) = self.reply.try_recv() {
-                    return answer;
+                    answer
+                } else {
+                    Err(RequestFailure::TimedOut(wire::unavailable(
+                        self.machine.clone(),
+                        execution(sent.unwrap_or(true)),
+                        wire::REQUEST_TIMEOUT,
+                    )))
                 }
-                Err(RequestFailure::TimedOut(wire::unavailable(
-                    self.machine.clone(),
-                    execution(sent.unwrap_or(true)),
-                    wire::REQUEST_TIMEOUT,
-                )))
             },
+        };
+        if self.opens_route
+            && let Ok(Reply::Call {
+                result: Err(error), ..
+            }) = &mut answer
+        {
+            project_route_failure(error, &self.machine);
         }
+        answer
     }
 
     fn watch_route(&self) -> WatchRoute {
@@ -553,6 +564,10 @@ impl Peer {
             .is_some()
             .then(|| InFlight::new(&self.foreground_in_flight));
         let wants_watch = matches!(&forward.request, ForwardRequest::Watch(_));
+        let opens_route = matches!(
+            &forward.request,
+            ForwardRequest::Call(call) if call.op == InternalEnsureRoute::NAME
+        );
         let route = if wants_watch {
             forward.route.clone()
         } else {
@@ -583,6 +598,7 @@ impl Peer {
             id,
             machine,
             route,
+            opens_route,
             reply: receiver,
         })
     }

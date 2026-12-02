@@ -135,7 +135,7 @@ the agent checks permissions and runs it.
     temporary connect installs nothing: an older build connects as it is, a newer one is refused, and a home without
     Facade Framework fails with the `facade machine add` command that installs it.
 38. **DAPI-38** `machine.list` and `machine.remove` use no SSH. Saved SSH details go only to the local person. An
-    SSH entry that needs a login gives a message and the command to run.
+    SSH entry that needs a login gives the local person a reason and names the repair command.
 39. **DAPI-39** Every error is `{code, message, data: {reason, details?}}`. Clients branch on reasons they know and
     keep the message and details of others.
 40. **DAPI-40** A failed send can carry `details.message_ref`, `delivered_via` and `message_address`; a failed
@@ -318,7 +318,7 @@ Each detail below belongs to the rule named at its end.
   `machine.ssh_cleans_processes`, the peer's observed logout cleanup, which the Shell uses for its warning. (DAPI-37)
 - `machine.remove` can return the full saved configuration; with `expected_machine_id` it removes only that record
   and answers `not_found` when it is missing. A two-way removal gives the authenticated peer ID on each side.
-  `ssh_interaction.command` is an argument array. (DAPI-38)
+  `ssh_interaction.command` names the repair command without its saved SSH arguments. (DAPI-38)
 
 **Errors, retries and takeover**
 
@@ -436,11 +436,11 @@ Each detail below belongs to the rule named at its end.
 {"jsonrpc":"2.0","method":"connected","params":{"machine":{"machine_id":"22222222-2222-4222-8222-222222222222","boot_id":"55555555-5555-4555-8555-555555555555","name":"devbox","build":"1.0.1+example","ssh_cleans_processes":true},"first_connection":true}}
 ```
 
-- A saved machine needs an interactive login; `machine.list` says so and gives the command.
+- A saved machine needs an interactive login. The local person's `machine.list` names the repair command.
 
 ```jsonl daemon-local
 {"jsonrpc":"2.0","id":32,"method":"call","params":{"op":"machine.list","args":{}}}
-{"jsonrpc":"2.0","id":32,"result":{"machines":[{"machine_id":"22222222-2222-4222-8222-222222222222","short_id":"22222222","name":"devbox","selector":"devbox","state":"ssh_interaction_required","connections":[{"machine_id":"22222222-2222-4222-8222-222222222222","initiator_machine_id":"11111111-1111-4111-8111-111111111111","kind":"saved","state":"ssh_interaction_required","ssh_interaction":{"message":"Host key verification failed.","command":["facade","machine","add","alice@devbox"]}}]}]}}
+{"jsonrpc":"2.0","id":32,"result":{"machines":[{"machine_id":"22222222-2222-4222-8222-222222222222","short_id":"22222222","name":"devbox","selector":"devbox","state":"ssh_interaction_required","connections":[{"machine_id":"22222222-2222-4222-8222-222222222222","initiator_machine_id":"11111111-1111-4111-8111-111111111111","kind":"saved","state":"ssh_interaction_required","ssh_interaction":{"message":"The SSH host key could not be verified.","command":["facade","machine","add"]}}]}]}}
 ```
 
 - You remove a machine. No SSH runs; the result gives the saved connection that was removed.
@@ -632,7 +632,7 @@ Operations available to `call`. Set `op` to the name and `args` to its arguments
 | `protocol_incompatible` | No usable API version. Details include supported_api_versions and may include offered_api_versions and agents. |
 | `machine_id_conflict` | The same machine ID is in use at different paths. Details give machine_id and paths. |
 | `machine_id_mismatch` | The authenticated machine ID differs from the expected one. Details give both IDs. |
-| `ssh_interaction_required` | SSH needs an interactive repair. Details give message and command. |
+| `ssh_interaction_required` | SSH needs an interactive repair. The local person receives the message and the repair command's name. An agent receives the fixed cause (SEC-13). |
 | `capacity_exceeded` | The line or a connection budget was exceeded. |
 | `internal` | The daemon encountered an internal error. |
 | `refused` | The operation was refused. Details may include a settings entry and `agents: AgentLabel[]` for agents already resolved and authorized. Denials outside the caller's creation tree omit agent labels. |
