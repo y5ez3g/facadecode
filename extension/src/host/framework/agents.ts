@@ -78,6 +78,8 @@ interface AgentDeps {
 	readonly log: LogPort;
 	/** PANEL-2.3's Auto, the workspace's agents, for crash notifications (RULES-3.3); without it none shows. */
 	readonly shownInThisWorkspace?: (facts: RunFacts) => boolean;
+	/** The agents watch ended (ARCHITECTURE-6.7): the window words the lost updates; without it, `notifyError` reports it. */
+	readonly updatesLost?: (error: unknown) => void;
 }
 
 /** Joins Facade Framework's records with the workspace's presentation (RULES-6.1). */
@@ -135,7 +137,7 @@ export class FrameworkAgents implements vscode.Disposable {
 					this.watchError = error;
 					this.first.reject(error);
 					this.nextSnapshot?.reject(error);
-					deps.notifyError(error);
+					(deps.updatesLost ?? deps.notifyError)(error);
 				}
 			})
 		];
