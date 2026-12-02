@@ -108,6 +108,13 @@ A pull request that changes `framework/` runs the workflow `Facade Framework che
 each on arm64 and x64, with `test-all.sh`, or `test-all.ps1` on Windows; `cargo fmt --check`, `ssh-check.sh` and
 `check-each-commit.sh` on Linux x64.
 
+The TERM-48 checkpoint tests release a slot with multiple screens waiting, then give the later
+screen repeated output. The earlier request gets the slot and publishes without further output.
+The full-log test verifies that a required checkpoint starts while both optional slots are in use.
+The takeover test stops a screen with a waiting request and releases both occupied slots after the
+quiet acknowledgement. The retry test confirms an already published generation with a full log
+and checks that the next output reaches the new generation.
+
 The stress test is `facade-stress`; [framework/README](../../../framework/README.md) says how to run it.
 
 ### Where tests live
