@@ -277,6 +277,78 @@ Each run writes `samples.jsonl`, `summary.json`, `table.md` and `manifest.json` 
 role, hardware, load, round trips, CLI versions). `--summarize <dir>` and `--compare <summary> <baseline>`
 recompute and compare.
 
+#### Real-CLI relay
+
+Build `facade-stress` and `facade-fakecli` from `facade-scenarios` and keep them together. Supply the
+release package under test and an exclusive prepared test home with YOLO enabled (ENG-23, MSG-6).
+Configure `relay-claude`, `relay-codex`, `relay-opencode` and `relay-pi` as built-in CLI
+entries with their test accounts and models. `--relay-profiles` can select four other configured
+names in the same order. The Pi entry also runs a separate attach probe on the same daemon.
+
+```sh
+facade-stress --suite relay --role local --bin-dir <package> --home <test-home> \
+  --workdir <workspace> --out <new-results-directory> --levels 10,25,50,100
+```
+
+The default ramp starts at 10, 25 and 50 and adds 50 per level after 50. It starts agents in
+waves of ten, distributes the four profiles as evenly as possible and sends one baton per ring
+member. Every forwarding turn increments the carried number and calls MCP `send_message`.
+The default loaded interval is 1,800 seconds and the same processes are sampled idle for
+600 seconds after the stop controls. Set `--relay-seconds`, `--relay-idle-seconds` and
+`--relay-stall-seconds` to change those intervals or the default 120-second model stall period.
+`--relay-batons` caps concurrent baton slots. `--relay-fresh-sessions` starts new agents at each
+level. `--relay-step-ms` adds a pacing instruction to the agents. The timestamps show what the
+agents actually did.
+
+MCP acknowledges admission to the inbox (MCP-11). The receiving daemon's stored `at` and
+`delivered_at` give the interval through confirmed terminal submission. The previous onward
+send is the idle indicator. Samples whose previous onward send preceded admission give the
+idle delivery distribution. When the previous onward send fell between admission and
+confirmation, the time until that send estimates waiting for the agent. The model step runs
+from a confirmed receipt to the same agent's onward `send_routes.at`, joined by the request ID
+on the two sides of the send (MSG-9, MSG-44). Unmatched or unordered times have no step sample.
+The table includes p50, p95, p99 and maximum. Resource cells give median, p95, peak and an idle
+slope when the observation window is long enough.
+
+`relay-L<n>.receipts.jsonl` preserves incremental inbox and route records. The level's JSON
+report gives confirmed, failed, withdrawn and outstanding receipts, stall replacements and
+each agent's observed onward sends. A clean level includes a confirmed forwarding hop.
+A pending receipt keeps its baton slot while Facade is
+delivering it. A stopped model turn can be replaced by a new baton. Duplicate baton numbers
+are checked against user turns for only the affected native sessions. The expected isolated
+stores sit beside the Facade home in `claude/projects`, `codex/sessions`,
+`opencode/data/opencode/opencode.db` and `pi/sessions`. The report separates repeated terminal
+submissions, separate sends and cases with incomplete transcript evidence.
+
+Add `--relay-zigzag <plan.json>` to interleave the local site with one or two remote sites.
+The levels are per site. Half of the batons move in each direction, with one extra forward
+baton for odd counts. Each site's observer reads the test inbox and samples the processes
+locally. A wall records the level, site and reason. With three sites, the two remaining sites
+can continue after scoped cleanup when the coordinator still reaches them.
+
+The coordinator plan has an ordered `sites` array. Each remote entry supplies `role`,
+`machine` (the selector in the coordinator's test roster), `workdir` and `worker`. The
+`worker` array is an executable and its arguments and must invoke
+`facade-stress --relay-station <site.json>` on that station, forwarding the remaining words and
+the station's stdout. The site file supplies `role`, `home`, `workdir` and `bin_dir` with
+paths on that station. The coordinator verifies that the worker's database identity matches
+the selected Facade machine route before starting agents.
+Keep the configured Facade connections open through the measurement.
+
+An `ssh_rtt` map in the plan or site file supplies an SSH command array for each destination
+that site dials. Each command opens a bidirectional stream to the destination's
+`facade-stress --relay-ssh-echo`. Use approved test routes and noninteractive authentication.
+The default measures one physical link per pair, dialed by the earlier site in the plan.
+Both logical directions share that physical RTT. Set the plan's `ssh_links` to explicit
+`[source, destination]` pairs for a routed comparison. A direction through a third site
+reports both physical legs and the sum of their medians.
+
+The first exchange warms the stream. Eight subsequent exchanges provide same-source-clock
+RTT observations. `relay-network.json` gives three source-local and three cross-site Shell
+`send -w` samples per logical direction on the same source clock (SHELL-17). It reports the
+cross-site time above the source-local median plus the measured SSH path. Real baton delivery
+uses the recipient's clock.
+
 ### Measurement records
 
 The breakdowns cited on this page (commits per message, where start and cold-connect time goes, threads under

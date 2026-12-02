@@ -56,12 +56,27 @@ pub(super) fn test_home(path: &Path) -> Result<PathBuf> {
 
 pub(super) struct Host {
     pub home: PathBuf,
+    shell_home: PathBuf,
     workdir: PathBuf,
     _lease: File,
     pub reader: Reader,
     pub wire: Wire,
     owned: Vec<String>,
 }
+
+#[derive(Debug)]
+pub(super) struct TargetWall {
+    pub machine: String,
+    detail: String,
+}
+
+impl std::fmt::Display for TargetWall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+impl std::error::Error for TargetWall {}
 
 impl Host {
     pub fn open(path: &Path, workdir: &Path) -> Result<Self> {
@@ -95,9 +110,28 @@ impl Host {
             !reader.has_active_agents()?,
             "start with no active agents in the relay test home"
         );
-        let wire = Wire::open_socket(&facade_base::paths::daemon_socket_for(&home)?)?;
+        let socket_home =
+            facade_base::paths::active_installation_home(&home).unwrap_or_else(|| home.clone());
+        let wire = Wire::open_socket(&facade_base::paths::daemon_socket_for(&socket_home)?)
+            .context("connect to the prepared test daemon")?;
+        ensure!(
+            wire.hello["machine_id"] == reader.machine,
+            "the daemon and the inbox disagree on the test machine identity"
+        );
+        let selected = command(&home, &workdir, &["--version"]).output()?;
+        ensure!(
+            selected.status.success(),
+            "read the selected Facade package version"
+        );
+        let version = stdout(&selected);
+        let selected = version.trim().strip_prefix("facade ").context("build ID")?;
+        ensure!(
+            wire.hello["build"] == selected,
+            "the prepared daemon's build differs from the selected package"
+        );
         let host = Self {
             home,
+            shell_home: socket_home,
             workdir,
             _lease: lease,
             reader,
@@ -165,13 +199,38 @@ impl Host {
         Ok(agent)
     }
 
+    pub fn remote_selector(&mut self, name: &str, expected_id: &str) -> Result<String> {
+        let response = self.wire.call("machine.list", json!({}));
+        let machines = response["result"]["machines"]
+            .as_array()
+            .context("read the test machine roster")?;
+        let matches: Vec<_> = machines
+            .iter()
+            .filter(|item| item["name"] == name || item["selector"] == name)
+            .collect();
+        let [machine] = matches.as_slice() else {
+            bail!("the configured zigzag machine is not unique in the test roster");
+        };
+        ensure!(
+            machine["machine_id"] == expected_id,
+            "the Facade route points to a different home from the station worker"
+        );
+        Ok(machine["selector"]
+            .as_str()
+            .context("machine selector")?
+            .to_owned())
+    }
+
     pub fn ready(&mut self, agents: &mut [Agent], wait: Duration) -> Result<()> {
         let by = Instant::now() + wait;
         let mut pending: Vec<_> = agents.iter_mut().collect();
         while !pending.is_empty() {
             let mut starting = Vec::new();
             for agent in pending {
-                let info = self.inspect(&agent.address)?;
+                let info = self.inspect(&agent.address).map_err(|error| TargetWall {
+                    machine: agent.id.machine.clone(),
+                    detail: format!("{error:#}"),
+                })?;
                 let state = info["state"].as_str().unwrap_or("unknown");
                 match state {
                     "idle" | "just_done" if info["tools_state"] == "available" => {
@@ -184,21 +243,12 @@ impl Host {
                         agent.pid = info["pid"].as_i64().and_then(|v| i32::try_from(v).ok());
                     }
                     "ended" | "waiting_for_you" => {
-                        bail!(
-                            "{} {}: {state} {}",
-                            agent.profile,
-                            agent.address,
-                            info["state_detail"]
-                        )
+                        return Err(agent_wall(agent, state, &info).into());
                     }
                     _ => {
-                        ensure!(
-                            Instant::now() < by,
-                            "{} {}: {state} {}",
-                            agent.profile,
-                            agent.address,
-                            info["state_detail"]
-                        );
+                        if Instant::now() >= by {
+                            return Err(agent_wall(agent, state, &info).into());
+                        }
                         starting.push(agent);
                     }
                 }
@@ -246,20 +296,23 @@ impl Host {
                 && (status == Some("success")
                     || (wait_for == "inbox" && status == Some("pending")));
             if !accepted && failure.is_none() {
-                failure = Some(format!(
-                    "{} on {}: {}, {}",
-                    to.agent, to.machine, frame["error"], delivery
-                ));
+                failure = Some(TargetWall {
+                    machine: to.machine,
+                    detail: format!(
+                        "relay control send to {}: {}, {}",
+                        to.agent, frame["error"], delivery
+                    ),
+                });
             }
         }
         if let Some(reason) = failure {
-            bail!("relay control send: {reason}")
+            return Err(reason.into());
         }
         Ok(())
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
-        command(&self.home, &self.workdir, args)
+        command_in(&self.shell_home, &self.workdir, args)
     }
 
     pub fn pid(&self, service: &str) -> Option<i32> {
@@ -301,6 +354,25 @@ impl Host {
         );
         Ok(())
     }
+
+    pub fn confirm_cleanup(&mut self, run: &str) -> Result<()> {
+        ensure!(
+            self.reader.processes(run)?.is_empty(),
+            "the coordinator still has active relay agents"
+        );
+        self.owned.clear();
+        Ok(())
+    }
+}
+
+fn agent_wall(agent: &Agent, state: &str, info: &Value) -> TargetWall {
+    TargetWall {
+        machine: agent.id.machine.clone(),
+        detail: format!(
+            "{} {}: {state} {}",
+            agent.profile, agent.address, info["state_detail"]
+        ),
+    }
 }
 
 impl Drop for Host {
@@ -312,6 +384,11 @@ impl Drop for Host {
 }
 
 pub(super) fn command(home: &Path, workdir: &Path, args: &[&str]) -> Command {
+    let active = facade_base::paths::active_installation_home(home);
+    command_in(active.as_deref().unwrap_or(home), workdir, args)
+}
+
+fn command_in(home: &Path, workdir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(&test_binaries().facade);
     command
         .args(args)
