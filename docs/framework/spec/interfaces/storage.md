@@ -30,7 +30,7 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
    rest in `framework/`. Facade Extension's files are under `extension/` and are not part of this contract.
 2. **STORE-2** The store is `framework/facade.db`, SQLite in WAL mode with full synchronization, opened by the
    daemon that holds the home's service lock through one write connection. The Shell may open it read-only to name
-   machines while no daemon runs.
+   machines while no daemon runs. The daemon's connection uses a 2,000 KiB page-cache target on all three platforms.
 3. **STORE-3** The store's format version is SQLite's `user_version`, now 8. It is independent of the daemon and
    keeper API versions.
 4. **STORE-4** An older store migrates in one transaction that also writes the new `user_version`. A failed
