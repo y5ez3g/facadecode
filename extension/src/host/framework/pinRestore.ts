@@ -51,9 +51,12 @@ export async function restoreFrameworkPins(pins: readonly FrameworkPin[], deps: 
 			} else if (pin.restartAttempt) {
 				throw deps.unconfirmedStart(pin);
 			} else if (agent?.session) {
-				record = await deps.resumeExisting(agent);
+				const sessionPin = pin.conversation.sessionId ? pin : {
+					...pin, conversation: { ...pin.conversation, sessionId: agent.session }
+				};
+				record = await resumePin(sessionPin, () => deps.resumeExisting(agent), deps);
 			} else if (pin.conversation.sessionId) {
-				record = await deps.resumeSession(pin);
+				record = await resumePin(pin, () => deps.resumeSession(pin), deps);
 			} else {
 				record = await deps.restart(pin);
 			}
@@ -71,4 +74,17 @@ export async function restoreFrameworkPins(pins: readonly FrameworkPin[], deps: 
 			deps.failed(pin, error);
 		}
 	}
+}
+
+/** Reconcile a lost resume reply against the next agents snapshot (ARCHITECTURE-6.2). */
+async function resumePin(pin: FrameworkPin, resume: () => Promise<AgentInfo>, deps: PinRestoreDeps): Promise<AgentInfo> {
+	const running = deps.runningWithSession(pin);
+	if (running) { return running; }
+	try {
+		return await resume();
+	} catch (error) {
+		if (!deps.isUncertain(error)) { throw error; }
+	}
+	await deps.reconnected();
+	return deps.runningWithSession(pin) ?? resume();
 }

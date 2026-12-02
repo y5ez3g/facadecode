@@ -229,25 +229,25 @@ suite('Facade Framework terminals', () => {
 		colors.dispose();
 	});
 
-	test('Pin recovery opens running agents, tries Resume once and distinguishes removal, expiry and failure (RULES-6.4)', async () => {
+	test('Pin recovery adopts running sessions, reconciles lost Resume replies and distinguishes removal, expiry and failure (RULES-6.4)', async () => {
 		const at = '2026-11-17T00:00:00.000Z';
 		const root = { machine_id: gpu, agent_id: 'a7' };
 		const running: AgentInfo = {
 			reference: root, address: 'a7@gpu', type: 'managed', name: 'Fixture', cli: 'work', args: [], cwd: '/work',
 			process: 'running', created_at: at, started_at: at, root, yolo: true, state: 'idle', tools_state: 'available', session: 'gpu-session'
 		};
-		const crashed: AgentInfo = { ...running, reference: { machine_id: gpu, agent_id: 'a8' }, address: 'a8@gpu', process: 'ended', state: 'ended', exit: { code: 1, at } };
+		const crashed: AgentInfo = { ...running, reference: { machine_id: gpu, agent_id: 'a8' }, address: 'a8@gpu', process: 'ended', state: 'ended', exit: { code: 1, at }, session: 'crashed-session' };
 		const refused: AgentInfo = { ...crashed, reference: { machine_id: server, agent_id: 'a8' }, address: 'a8@server', session: 'server-session' };
-		const restored: AgentInfo = { ...running, reference: { machine_id: gpu, agent_id: 'a9' }, address: 'a9@gpu' };
-		const restoredCrash: AgentInfo = { ...running, reference: crashed.reference, address: crashed.address };
+		const restored: AgentInfo = { ...running, reference: { machine_id: gpu, agent_id: 'a9' }, address: 'a9@gpu', session: 'expired-session' };
+		const restoredCrash: AgentInfo = { ...running, reference: crashed.reference, address: crashed.address, session: crashed.session };
 		const pin = (id: string, agent: AgentInfo): FrameworkPin => ({
 			id, conversation: { environment: 'local', cli: agent.cli, sessionId: agent.session },
 			location: 'folder', cwd: agent.cwd, name: agent.name, machine_id: agent.reference.machine_id, agent: agent.reference.agent_id
 		});
 		const refusedPin = pin('refused', refused);
 		const runningPin = pin('running', running);
-		const crashedPin = pin('crashed', crashed);
-		const expiredRecord = pin('expired-record', { ...running, reference: { machine_id: gpu, agent_id: 'a1' } });
+		const crashedPin = pin('crashed', { ...crashed, session: undefined });
+		const expiredRecord = pin('expired-record', { ...restored, reference: { machine_id: gpu, agent_id: 'a1' } });
 		const missingSession = pin('missing-session', { ...running, reference: { machine_id: gpu, agent_id: 'a2' }, session: 'gone' });
 		const deleted = pin('deleted', { ...running, reference: { machine_id: gpu, agent_id: 'a3' } });
 		const missingRecord = pin('missing-record', { ...running, reference: { machine_id: gpu, agent_id: 'a4' } });
@@ -263,12 +263,15 @@ suite('Facade Framework terminals', () => {
 		const unavailable = new DaemonError('Lost route', 'unavailable', { reason: 'unavailable' });
 		const gone = new DaemonError('Session is gone', 'session_not_found', { reason: 'session_not_found' });
 		const unknown = new DaemonError('Agent is unknown', 'not_found', { reason: 'not_found' });
+		const lostReply = new Error('Lost resume reply');
 		const waiting = new Error('Previous start unconfirmed');
 		const records = new Map([
 			[runningPin, running], [crashedPin, crashed], [refusedPin, refused],
 			[early, beforeSession], [restart, beforeSessionEnd], [pending, beforeSessionEnd],
 		]);
 		const effects: unknown[][] = [];
+		let snapshot = [restored];
+		let missingSessionAttempted = false;
 		await restoreFrameworkPins([refusedPin, runningPin, crashedPin, expiredRecord, missingSession, deleted, missingRecord, offline,
 			early, restart, earlier, pending], {
 			lookup: async pin => {
@@ -283,12 +286,13 @@ suite('Facade Framework terminals', () => {
 			resumeExisting: async agent => {
 				effects.push(['resume record', agent]);
 				if (agent === refused) { throw refusal; }
-				return restoredCrash;
+				throw lostReply;
 			},
 			resumeSession: async pin => {
 				effects.push(['resume session', pin]);
-				if (pin === missingSession) { throw gone; }
-				return restored;
+				if (missingSessionAttempted) { throw gone; }
+				missingSessionAttempted = true;
+				throw lostReply;
 			},
 			restart: async pin => { effects.push(['restart', pin]); return restored; },
 			unconfirmedStart: () => waiting,
@@ -297,16 +301,25 @@ suite('Facade Framework terminals', () => {
 			expired: pin => { effects.push(['expired', pin]); },
 			failed: (pin, error) => { effects.push(['failed', pin, error]); },
 			isMissingSession: error => error instanceof DaemonError && error.reason === 'session_not_found',
-			runningWithSession: () => undefined,
-			reconnected: () => Promise.reject(new Error('not connected')),
-			isUncertain: () => false
+			runningWithSession: pin => {
+				effects.push(['watch', pin.id, pin.conversation.sessionId]);
+				return snapshot.find(agent => agent.reference.machine_id === pin.machine_id
+					&& agent.cli === pin.conversation.cli && agent.session === pin.conversation.sessionId);
+			},
+			reconnected: async () => {
+				effects.push(['reconnected']);
+				snapshot = [restored, restoredCrash];
+			},
+			isUncertain: error => error === lostReply
 		});
 		assert.deepStrictEqual(effects, [
-			['lookup', refusedPin], ['resume record', refused], ['failed', refusedPin, refusal],
+			['lookup', refusedPin], ['watch', refusedPin.id, refused.session], ['resume record', refused], ['failed', refusedPin, refusal],
 			['lookup', runningPin], ['opened', runningPin, running],
-			['lookup', crashedPin], ['resume record', crashed], ['opened', crashedPin, restoredCrash],
-			['lookup', expiredRecord], ['resume session', expiredRecord], ['opened', expiredRecord, restored],
-			['lookup', missingSession], ['resume session', missingSession], ['expired', missingSession],
+			['lookup', crashedPin], ['watch', crashedPin.id, crashed.session], ['resume record', crashed], ['reconnected'],
+			['watch', crashedPin.id, crashed.session], ['opened', crashedPin, restoredCrash],
+			['lookup', expiredRecord], ['watch', expiredRecord.id, restored.session], ['opened', expiredRecord, restored],
+			['lookup', missingSession], ['watch', missingSession.id, 'gone'], ['resume session', missingSession], ['reconnected'],
+			['watch', missingSession.id, 'gone'], ['resume session', missingSession], ['expired', missingSession],
 			['lookup', deleted], ['removed', deleted],
 			['lookup', missingRecord], ['failed', missingRecord, unknown],
 			['lookup', offline], ['failed', offline, unavailable],
