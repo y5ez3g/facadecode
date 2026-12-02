@@ -464,6 +464,12 @@ impl FakeCli {
     }
 
     fn paste(&mut self, text: String) {
+        // MSG-33: ConPTY's byte input reports Grok Build's Alt+Enter as Escape and Return.
+        let text = if cfg!(windows) && self.native == Some(Native::Grok) {
+            text.replace("\x1b\r", "\r")
+        } else {
+            text
+        };
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let placeholder = match self.native {
             Some(native) => native.placeholder(self.pastes + 1, &text).is_some(),

@@ -1300,6 +1300,8 @@ fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
 
         let mut expected = Vec::new();
         let mut expected_keys = String::new();
+        // MSG-33: the Windows byte capture includes the Alt modifier as Escape.
+        let line_break = if cfg!(windows) { "\x1b\r" } else { "\r" };
         for number in 9988..=10001 {
             let id = format!("m{number}");
             let body = if number == 10000 {
@@ -1317,7 +1319,7 @@ fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
             );
             expected_keys.push_str(&format!(
                 "\x1b[200~{}\x1b[201~\r",
-                draft.replace('\n', "\r")
+                draft.replace('\n', line_break)
             ));
             expected.push(draft);
             assert!(
@@ -1672,8 +1674,11 @@ fn messages_of_every_size_arrive(provider: &'static Provider) {
         lines.join("\n")
     };
     let words = |characters: usize| {
-        let words = "words of a message ".repeat(characters.div_ceil(19));
-        words.trim().to_string()
+        // MSG-34: A clipped Windows console paste needs a unique visible ending.
+        let words: String = (1..=characters.div_ceil(19))
+            .map(|part| format!("words in part {part:04} "))
+            .collect();
+        words.trim_end().to_owned()
     };
     let mut failed = Vec::new();
     for (size, (cols, rows)) in [("small", (80, 24)), ("large", (120, 50))] {
