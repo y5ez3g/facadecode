@@ -196,7 +196,6 @@
 	"Enter a path": "パスを入力",
 	"Enter an absolute path": "絶対パスを入力",
 	"Could not read folder {0}": "フォルダー {0} を読み取れませんでした",
-	"The machine for location {0} is disconnected": "作業場所 {0} のマシンは切断されています",
 	"Unavailable: {0}": "使用不可: {0}",
 	"New worktree from {0}": "{0} からの新しい作業ツリー",
 	"Location": "作業場所",

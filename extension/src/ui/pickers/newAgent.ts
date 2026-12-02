@@ -5,6 +5,7 @@
 // New Agent (LIFECYCLE-1.1-1.5, 5.1): the usable CLIs of the location's machine, then where and as whom the agent will work; choosing a
 // CLI sends one `agent.start`.
 
+import { stat } from 'fs/promises';
 import * as os from 'os';
 import * as vscode from 'vscode';
 import { clauseOf, messageOf } from '../../base/errors';
@@ -13,7 +14,7 @@ import { normalizeName } from '../../core/names';
 import type { HumanPort, LaunchPreferences, LocationCatalog, RunId } from '../../core/ports';
 import { COMMANDS } from '../catalog';
 import { cliIcon, plainText } from '../presentation';
-import { chooseLocation, isReachable, machineNameOf, type LaunchTarget } from './launchLocation';
+import { chooseLocation, machineNameOf, type LaunchTarget } from './launchLocation';
 import { placeTextOf } from './location';
 import { BACK, Flow, pickLoaded, type LoadedRows } from './stepping';
 
@@ -21,9 +22,6 @@ type CliListArgs = DaemonOperations['cli.list']['args'];
 type CliListResult = DaemonOperations['cli.list']['result'];
 type CliInfo = CliListResult['clis'][number];
 type StartArgs = DaemonOperations['agent.start']['args'];
-
-/** PANEL-1.2's one checked location: its machine ID and path. */
-export type LaunchStart = { readonly machine: string; readonly folder: string };
 
 export interface LaunchPickerDeps {
 	readonly media: vscode.Uri;
@@ -35,8 +33,8 @@ export interface LaunchPickerDeps {
 	/** One per running agent. */
 	readonly agentFolders: () => readonly { readonly machine: string; readonly folder: string }[];
 	readonly listClis: (args: CliListArgs) => Promise<CliListResult>;
-	/** Selects the card and opens its terminal once Facade Framework accepts the start. */
-	readonly start: (args: StartArgs) => Promise<RunId>;
+	/** The run whose tab opened, or undefined after reporting an open failure for an accepted start. */
+	readonly start: (args: StartArgs) => Promise<RunId | undefined>;
 	/** Whether a failure is this machine's settings file's (configuration_invalid). */
 	readonly isSettingsError: (error: unknown) => boolean;
 	readonly human: Pick<HumanPort, 'error'>;
@@ -53,31 +51,14 @@ function scopeOf(deps: LaunchPickerDeps, machine: string): CliListArgs['scope'] 
 	return { kind: 'machine', machine: deps.machines().find(each => each.machine_id === machine)?.selector ?? machine };
 }
 
-/**
- * Where New Agent starts (LIFECYCLE-1.2), the first that applies: the checked location; the last start on another machine that can be
- * reached; this machine's last folder; the workspace's first folder; the home folder. A remembered folder that cannot be read gives way
- * to the next. The problem, where there is one, is the placeholder.
- */
-async function initialTarget(deps: LaunchPickerDeps, startAt: LaunchStart | undefined): Promise<{ readonly target: LaunchTarget; readonly problem?: string }> {
+/** PICK-16, PICK-17: choose a local folder on disk, then read its kind if memory cannot answer. */
+async function initialTarget(deps: LaunchPickerDeps): Promise<{ readonly target: LaunchTarget; readonly problem?: string }> {
 	const host = deps.hostMachineId();
-	const checked = startAt;
-	if (checked) {
-		const target = { location: deps.locations.placeOf(checked.machine, checked.folder) };
-		return isReachable(deps, checked.machine) ? { target } : { target, problem: vscode.l10n.t("The machine for location {0} is disconnected", checked.folder) };
-	}
-	const { start, localFolder } = deps.preferences.preferences();
-	const remembered = [
-		...start && start.machine !== host && isReachable(deps, start.machine) ? [start] : [],
-		...localFolder !== undefined ? [{ machine: host, folder: localFolder }] : []
-	];
-	for (const { machine, folder } of remembered) {
-		try {
-			return { target: { location: (await deps.locations.readFolder(machine, folder)).location } };
-		} catch {
-			// A remembered folder that is gone gives way to the next (LIFECYCLE-1.2)
-		}
-	}
-	const folder = deps.locations.snapshot().folders[0]?.path ?? os.homedir();
+	const { localFolder } = deps.preferences.preferences();
+	const folder = localFolder && await stat(localFolder).then(info => info.isDirectory(), () => false)
+		? localFolder : deps.locations.snapshot().folders[0]?.path ?? os.homedir();
+	const known = deps.locations.locationAt(host, folder);
+	if (known) { return { target: { location: known } }; }
 	try {
 		return { target: { location: (await deps.locations.readFolder(host, folder)).location } };
 	} catch (error) {
@@ -99,7 +80,7 @@ function whereText(deps: LaunchPickerDeps, target: LaunchTarget): string {
 	return [name, context, machine].filter(Boolean).join(' · ');
 }
 
-/** The usable CLIs, a problem's one row, then Options; or a placeholder problem with Options alone (LIFECYCLE-1.1). */
+/** The usable CLIs, local settings problems, then Options (PICK-18, PICK-20). */
 function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, problem: string | undefined, result: CliListResult | undefined): LoadedRows<CliRow> {
 	const options: CliRow[] = [
 		{ label: vscode.l10n.t("Options"), kind: vscode.QuickPickItemKind.Separator },
@@ -118,39 +99,50 @@ function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, pro
 	if (local && !usable.length) {
 		rows.push({ label: vscode.l10n.t("No Usable CLI"), description: vscode.l10n.t("Open Settings to add a CLI"), iconPath: new vscode.ThemeIcon('gear'), does: 'settings' });
 	}
-	if (local && result.settings_problem) {
-		rows.push({
-			label: vscode.l10n.t("Invalid Configuration"), iconPath: new vscode.ThemeIcon('warning'), does: 'settingsFile',
-			description: vscode.l10n.t("{0} · Edit in facade.json to resolve", plainText(result.settings_problem))
-		});
+	if (local) {
+		for (const cli of result.clis) {
+			if (!cli.available && cli.problem && !cli.not_installed) {
+				rows.push(settingsProblemRow(plainText(cli.display_name), cli.problem));
+			}
+		}
+		if (result.settings_problem) {
+			rows.push(settingsProblemRow(vscode.l10n.t("Invalid Configuration"), result.settings_problem));
+		}
 	}
 	const last = deps.preferences.preferences().cli;
 	return { items: [...rows, ...options], active: rows.find(row => row.cli?.cli === last) };
 }
 
-export async function newAgent(deps: LaunchPickerDeps, flow: Flow, startAt?: LaunchStart): Promise<void> {
+/** Opens this host's facade.json to fix a problem with an entry or the file (PICK-18, PICK-20, SET-9). */
+function settingsProblemRow(label: string, problem: string): CliRow {
+	return {
+		label, iconPath: new vscode.ThemeIcon('warning'), does: 'settingsFile',
+		description: vscode.l10n.t("{0} · Edit in facade.json to resolve", plainText(problem))
+	};
+}
+
+export async function newAgent(deps: LaunchPickerDeps, flow: Flow): Promise<void> {
 	let target: LaunchTarget | undefined;
 	let problem: string | undefined;
 	let name = '';
-	let clis: { readonly key: string; readonly result: CliListResult } | undefined;
+	let clis: CliListResult | undefined;
 	for (;;) {
 		const choice = await pickLoaded<CliRow>(flow, deps, {
 			title: vscode.l10n.t("New Agent"), placeholder: vscode.l10n.t("Select a CLI"), accepts: row => row.does !== undefined,
 			load: async () => {
 				if (!target) {
-					({ target, problem } = await initialTarget(deps, startAt));
+					({ target, problem } = await initialTarget(deps));
 				}
 				const { location } = target;
-				const key = JSON.stringify([location.machine, location.path]);
-				if (problem !== undefined || clis?.key === key) {
-					return cliRows(deps, target, name, problem, clis?.result);
+				// PICK-18: keep the current step's answer while the person edits the name or goes back.
+				if (problem === undefined && !clis) {
+					try {
+						clis = await deps.listClis({ folder: location.path, scope: scopeOf(deps, location.machine) });
+					} catch (error) {
+						problem = unavailable(error);
+					}
 				}
-				try {
-					clis = { key, result: await deps.listClis({ folder: location.path, scope: scopeOf(deps, location.machine) }) };
-				} catch (error) {
-					return cliRows(deps, target, name, unavailable(error), undefined);
-				}
-				return cliRows(deps, target, name, undefined, clis.result);
+				return cliRows(deps, target, name, problem, clis);
 			}
 		});
 		if (!choice || choice === BACK || !target) { return; }
@@ -161,10 +153,11 @@ export async function newAgent(deps: LaunchPickerDeps, flow: Flow, startAt?: Lau
 			const scope = scopeOf(deps, location.machine);
 			flow.close();
 			try {
-				deps.select(await deps.start({
+				const run = await deps.start({
 					cli: cli.cli, folder: location.path, size: { cols: 80, rows: 24 },
 					...scope ? { scope } : {}, ...name ? { name } : {}, ...branch ? { worktree: branch } : {}
-				}));
+				});
+				if (run !== undefined) { deps.select(run); }
 			} catch (error) {
 				deps.human.error(vscode.l10n.t("Could not start {0}: {1}.", cli.display_name, clauseOf(messageOf(error))), { settingsFile: deps.isSettingsError(error) });
 			}
@@ -181,6 +174,7 @@ export async function newAgent(deps: LaunchPickerDeps, flow: Flow, startAt?: Lau
 			if (chosen !== BACK) {
 				target = chosen;
 				problem = undefined;
+				clis = undefined;
 			}
 		} else if (picked.does === 'name') {
 			let draft = name;

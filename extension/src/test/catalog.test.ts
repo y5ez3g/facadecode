@@ -163,7 +163,7 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 
 	suite('what the panel registers', () => {
 		/** The active panel's command registry and the integration-only additions. */
-		const registered = (testMode: boolean): string[] => {
+		const registered = (testMode: boolean, launches?: unknown[][]): string[] => {
 			const ids: string[] = [];
 			const none = { dispose: () => undefined };
 			const api = {
@@ -177,21 +177,37 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 			};
 			(globalThis as { FACADE_TEST_MODE?: boolean }).FACADE_TEST_MODE = testMode;
 			try {
-				const { registerFrameworkUi } = withModules({ vscode: api })<typeof import('../ui/commands/index')>(require.resolve('../ui/commands/index'));
+				let newFromPanel: (() => Promise<unknown>) | undefined;
+				const { registerFrameworkUi } = withModules({ vscode: api, ...launches ? {
+					'../panel': { PanelView: class {
+						constructor(_uri: unknown, _model: unknown, act: (what: 'new') => Promise<unknown>) { newFromPanel = () => act('new'); }
+						dispose() { }
+					} },
+					'../pickers/framework': {
+						createFrameworkPickers: () => ({ newAgent: async (...args: unknown[]) => void launches.push(args) }),
+						createAgentPickers: () => ({})
+					}
+				} : {} })<typeof import('../ui/commands/index')>(require.resolve('../ui/commands/index'));
 				const emitter = new TestEmitter<never>();
 				const disposables = registerFrameworkUi({
 					agents: { list: () => [], get: () => undefined, onDidChange: emitter.event, pins: () => [], reorderPins: () => undefined,
 						open: async () => false, stop: async () => undefined,
 						setPinned: async () => undefined, rename: async () => undefined, title: async () => undefined },
 					locations: { snapshot: () => ({ locations: [], folders: [], pending: false }), resolve: () => undefined,
-						refresh: async () => undefined, onDidChange: emitter.event, onDidRemove: emitter.event, removalOf: () => undefined,
+						refresh: async () => undefined, onDidChange: emitter.event,
 						workspaceLocations: () => [], placeOf: () => assert.fail(), locationAt: () => undefined, readFolder: () => assert.fail() },
-					pickers: {} as never,
+					pickers: { hostMachineId: () => 'local-id' } as never,
 					onDidActivate: emitter.event, onDidChangeSettings: emitter.event, openSettings: async () => undefined,
-					workspaceState: { get: () => undefined, update: async () => undefined },
+					workspaceState: {
+						get: key => key === 'facade.panel.filter' && launches ? ({
+							kind: 'agents', choices: [{ kind: 'directory', machineId: 'gpu-id', folder: '/other', label: 'other' }]
+						} as never) : undefined,
+						update: async () => undefined
+					},
 					extensionUri: { path: '/extension' } as never, log: { event: () => undefined },
 					notifyError: assert.fail, ready: Promise.resolve(), motion: () => undefined
 				});
+				void newFromPanel?.();
 				disposables.disposables.forEach(each => each.dispose());
 			} finally {
 				delete (globalThis as { FACADE_TEST_MODE?: boolean }).FACADE_TEST_MODE;
@@ -202,6 +218,12 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 		test('the Facade Framework panel registers exactly its UI commands from the manifest (UX-3.2, E03)', () => {
 			const expected = [...PUBLIC, ...HIDDEN].map(([id]) => id).filter(id => !OUTSIDE_PANEL.has(id));
 			assert.deepStrictEqual(registered(false).sort(), expected.sort());
+		});
+
+		test('PICK-16: New Agent from the filtered empty panel passes no location to the launch flow', () => {
+			const launches: unknown[][] = [];
+			registered(false, launches);
+			assert.deepStrictEqual(launches, [[]]);
 		});
 
 		test('the integration build adds only state, selectRow, openAgent and probe, which no manifest lists (UX-3.2)', () => {

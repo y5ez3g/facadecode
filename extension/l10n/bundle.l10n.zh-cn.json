@@ -196,7 +196,6 @@
 	"Enter a path": "输入路径",
 	"Enter an absolute path": "输入绝对路径",
 	"Could not read folder {0}": "无法读取文件夹 {0}",
-	"The machine for location {0} is disconnected": "位置 {0} 所在的机器已断开连接",
 	"Unavailable: {0}": "不可用：{0}",
 	"New worktree from {0}": "基于 {0} 新建工作树",
 	"Location": "位置",

@@ -9,7 +9,7 @@ import type { Agents, FacadeShell, HumanPort, LocationCatalog, RunFacts, RunId }
 import { agentActions, type FrameworkCardActions } from '../commands/agent';
 import { agentTarget, ago, cliDisplayName, cliIcon, plainText } from '../presentation';
 import { placeTextOf } from './location';
-import { newAgent, type LaunchPickerDeps, type LaunchStart } from './newAgent';
+import { newAgent, type LaunchPickerDeps } from './newAgent';
 import { matchesCliSearch } from './search';
 import { BACK, Flow, pickLoaded } from './stepping';
 
@@ -28,7 +28,7 @@ export interface AgentPickerDeps {
 	readonly hostMachineId: () => string;
 	/** Root's machines watch. */
 	readonly machines: () => readonly MachineInfo[];
-	readonly locations: Pick<LocationCatalog, 'workspaceLocations' | 'placeOf' | 'refresh'>;
+	readonly locations: Pick<LocationCatalog, 'snapshot' | 'placeOf' | 'locationAt' | 'readFolder' | 'refresh'>;
 	readonly agents: Pick<Agents, 'get' | 'list'> & Pick<FrameworkCardActions, 'open' | 'stop' | 'rename' | 'setPinned'>;
 	/** The watch's first load; its rejection is why Go to Agent cannot list. */
 	readonly ready: Promise<unknown>;
@@ -79,12 +79,12 @@ export interface FrameworkPickerDeps extends LaunchPickerDeps {
 }
 
 /** New Agent, Launch's flow, as the panel opens it. */
-export function createFrameworkPickers(deps: FrameworkPickerDeps): { readonly newAgent: (startAt?: LaunchStart) => Promise<void> } {
+export function createFrameworkPickers(deps: FrameworkPickerDeps): { readonly newAgent: () => Promise<void> } {
 	return {
-		newAgent: async startAt => {
+		newAgent: async () => {
 			const flow = new Flow();
 			try {
-				await newAgent(deps, flow, startAt);
+				await newAgent(deps, flow);
 			} catch (error) {
 				deps.notifyError(error);
 			} finally {
@@ -172,6 +172,13 @@ async function eightAtATime<T, R>(items: readonly T[], work: (item: T) => Promis
 	return results;
 }
 
+/** A batch leaves failed reads out unless every request failed. */
+function answered<T>(results: readonly PromiseSettledResult<T>[]): T[] {
+	const values = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+	if (values.length === 0 && results[0]?.status === 'rejected') { throw results[0].reason; }
+	return values;
+}
+
 interface ResumeRow extends AgentRow {
 	readonly candidate: ResumeCandidate;
 	/** How a failure names it (LIFECYCLE-3.3). */
@@ -180,102 +187,124 @@ interface ResumeRow extends AgentRow {
 
 const SESSION_TITLE_LIMIT = 48;
 
-/**
- * Resume Agent (LIFECYCLE-3.2, 3.3, 5.4): the ended agents of every reachable machine from one call, drawn first, then the saved
- * CLI sessions of this machine's workspace folders and their repositories' worktrees, one call per folder, eight at a time,
- * added together in a second draw.
- */
+/** PICK-30 to PICK-40: reveal the two ended-agent batches and the saved sessions as each is ready. */
 async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
-	const failure = (error: unknown) => new Error(vscode.l10n.t("Could not list agents to resume: {0}.", clauseOf(messageOf(error))));
-	// Nothing is listed twice: one row for a machine, CLI and session, an ended agent's before a saved session's
+	const host = deps.hostMachineId();
 	const keyOf = (candidate: ResumeCandidate) => JSON.stringify([candidate.machine_id, candidate.cli, candidate.session]);
-	const firstIn = (seen: Set<string>) => (candidate: ResumeCandidate) => !seen.has(keyOf(candidate)) && !!seen.add(keyOf(candidate));
-	const endedKeys = new Set<string>();
 	const timeOf = (candidate: ResumeCandidate) => candidate.at === undefined ? -Infinity : Date.parse(candidate.at);
 	const icon = (cli: string) => cliIcon(deps.media, deps.icons(cli));
-	const empty = vscode.l10n.t("No agents or saved sessions available to resume");
+	const machineNames = new Map<string, string>();
+	const nameOf = (machine: string) => machineNames.get(machine) ?? machineNameOf(deps, machine);
+	const seen = new Set<string>();
 
-	const endedRows = async (): Promise<readonly (ResumeRow | vscode.QuickPickItem)[]> => {
-		const { items, machines } = await deps.listResumes({ scope: { kind: 'reachable' }, folder_scope: 'all' });
-		const ended = items.filter(candidate => candidate.target.kind === 'agent').filter(firstIn(endedKeys));
-		const host = deps.hostMachineId();
-		const nameOf = (machine: string) => machineNameOf(deps, machine, machines.find(each => each.machine_id === machine)?.name);
-		await refreshPlaces(deps, ended.map(candidate => ({ machine: candidate.machine_id, folder: candidate.folder })));
+	// PICK-32: wait for unknown folders before drawing. Failed reads leave the plain folder that placeOf supplies.
+	const readPlaces = async (candidates: readonly ResumeCandidate[]): Promise<void> => {
+		const folders = new Map(candidates.filter(candidate => !seen.has(keyOf(candidate)))
+			.map(candidate => [JSON.stringify([candidate.machine_id, candidate.folder]), candidate]));
+		await Promise.allSettled([...folders.values()].filter(({ machine_id, folder }) => !deps.locations.locationAt(machine_id, folder))
+			.map(({ machine_id, folder }) => deps.locations.readFolder(machine_id, folder)));
+	};
+
+	const endedRows = async (args: ResumeListArgs): Promise<ResumeRow[]> => {
+		const { items, machines } = await deps.listResumes(args);
+		const ended = items.flatMap(candidate => candidate.target.kind === 'agent' ? [{ candidate, ref: candidate.target.reference }] : []);
+		await readPlaces(ended.map(({ candidate }) => candidate));
+		const nameKey = (candidate: ResumeCandidate) => JSON.stringify([candidate.machine_id, candidate.name?.trim()]);
 		const names = new Map<string, number>();
-		for (const candidate of ended) {
-			const name = candidate.name?.trim();
-			if (name) { names.set(name, (names.get(name) ?? 0) + 1); }
+		for (const { candidate } of ended) {
+			const key = nameKey(candidate);
+			names.set(key, (names.get(key) ?? 0) + 1);
 		}
-		return byMachineNewest(ended.map(candidate => {
+		return ended.map(({ candidate, ref }) => {
 			const name = candidate.name?.trim() ?? '';
-			const title = candidate.title?.trim();
-			const ref = candidate.target.kind === 'agent' ? candidate.target.reference : { machine_id: candidate.machine_id, agent_id: '' };
-			const selector = machines.find(each => each.machine_id === candidate.machine_id)?.selector ?? nameOf(candidate.machine_id);
+			// DAPI-17: IDE replies omit native session names for ended records. Their title is a terminal title.
+			const sessionName = candidate.session_name?.trim();
+			const machine = candidate.machine_id;
+			const info = machines.find(each => each.machine_id === machine);
+			if (!machineNames.has(machine)) { machineNames.set(machine, machineNameOf(deps, machine, info?.name)); }
+			const selector = info?.selector ?? deps.machines().find(each => each.machine_id === machine)?.selector ?? nameOf(machine);
 			const reference = `${ref.agent_id}@${selector}`;
-			const repeated = (names.get(name) ?? 0) > 1;
-			const [folder, context] = placeParts(deps, candidate.machine_id, candidate.folder);
-			const row: ResumeRow = {
-				label: rowText(name ? (repeated ? `${name} · ${reference}` : name) : title || '-'),
-				description: rowText(agoText(timeOf(candidate)), folder, context, title),
+			const repeated = (names.get(nameKey(candidate)) ?? 0) > 1;
+			const [folder, context] = placeParts(deps, machine, candidate.folder);
+			return {
+				label: rowText(name ? (repeated ? `${name} · ${reference}` : name) : '-'),
+				description: rowText(agoText(timeOf(candidate)), folder, context, sessionName),
 				iconPath: icon(candidate.cli),
 				cli: candidate.cli,
-				searchText: [candidate.folder, reference, candidate.session, title, nameOf(candidate.machine_id)].join(' '),
+				searchText: [candidate.folder, reference, candidate.session, sessionName, candidate.title, nameOf(machine)].join(' '),
 				candidate,
 				target: agentTarget({ name, cli: candidate.cli, reference, repeated })
 			};
-			return { machine: candidate.machine_id, at: timeOf(candidate), row };
-		}), host, nameOf);
+		});
 	};
 
-	const sessionRows = async (): Promise<readonly ResumeRow[]> => {
-		const folders = deps.locations.workspaceLocations().map(location => location.path);
-		// With no workspace folder, Facade Framework lists the home folder's
-		const queries: ResumeListArgs[] = folders.length ? folders.map(folder => ({ folder })) : [{}];
+	const sessionRows = async (): Promise<ResumeRow[]> => {
+		const folders = deps.locations.snapshot().folders;
+		// When no folder is open, the local daemon defaults to its login home.
+		const queries: ResumeListArgs[] = folders.length ? folders.map(({ path }) => ({ folder: path })) : [{}];
 		const results = await eightAtATime(queries, query => deps.listResumes({ ...query, scope: { kind: 'local' }, folder_scope: 'cwd' }));
-		const rejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
-		if (rejected && results.every(result => result.status === 'rejected')) { throw rejected.reason; }
-		const host = deps.hostMachineId();
-		return results.flatMap(result => result.status === 'fulfilled' ? result.value.items : [])
-			.filter(candidate => candidate.target.kind === 'session').filter(firstIn(new Set()))
-			.sort((a, b) => timeOf(b) - timeOf(a))
-			.map(candidate => {
-				const title = candidate.title?.trim();
-				const [folder, context] = placeParts(deps, host, candidate.folder);
-				return {
-					label: rowText(title ? ([...title].length > SESSION_TITLE_LIMIT ? `${[...title].slice(0, SESSION_TITLE_LIMIT).join('')}…` : title) : '-'),
-					description: rowText(agoText(timeOf(candidate)), folder, context),
-					iconPath: icon(candidate.cli),
-					cli: candidate.cli,
-					searchText: [candidate.folder, candidate.session, title, machineNameOf(deps, host)].join(' '),
-					candidate,
-					target: title || cliDisplayName(candidate.cli)
-				};
-			});
+		const sessions = answered(results).flatMap(result => result.items)
+			.filter(candidate => candidate.target.kind === 'session');
+		await readPlaces(sessions);
+		return sessions.sort((a, b) => timeOf(b) - timeOf(a)).map(candidate => {
+			// A saved-session record carries its native name in title even for an IDE caller (DAPI-22).
+			const title = candidate.session_name?.trim() || candidate.title?.trim();
+			const characters = [...title ?? ''];
+			const [folder, context] = placeParts(deps, candidate.machine_id, candidate.folder);
+			return {
+				label: rowText(characters.length > SESSION_TITLE_LIMIT ? `${characters.slice(0, SESSION_TITLE_LIMIT).join('')}…` : title || '-'),
+				description: rowText(agoText(timeOf(candidate)), folder, context),
+				iconPath: icon(candidate.cli),
+				cli: candidate.cli,
+				searchText: [candidate.folder, candidate.session, title, nameOf(candidate.machine_id)].join(' '),
+				candidate,
+				target: title || cliDisplayName(candidate.cli)
+			};
+		});
 	};
 
 	const picked = await pickLoaded<ResumeRow | vscode.QuickPickItem>(flow, notifier(deps), {
 		title: vscode.l10n.t("Resume Agent"),
 		placeholder: vscode.l10n.t("Select an agent to resume"),
+		accepts: row => 'candidate' in row,
 		matchesHidden: (row, query) => 'candidate' in row && matchesAgentRow(row as ResumeRow, query),
-		load: async () => {
-			const sessions = sessionRows();
-			// Both parts are asked for at once; the saved sessions are drawn once all of them have answered
-			sessions.catch(() => undefined);
-			let endedFailure: unknown;
-			const ended = await endedRows().catch(error => {
-				endedFailure = error;
-				return [];
-			});
-			const more = sessions.then(rows => {
-				const saved = rows.filter(row => !endedKeys.has(keyOf(row.candidate)));
-				const items = [...ended, ...saved.length ? [{ kind: vscode.QuickPickItemKind.Separator, label: vscode.l10n.t("Saved CLI Sessions") }, ...saved] : []];
-				return { items, placeholder: items.length ? undefined : empty };
-			}, () => {
-				// A part that cannot be read is left out; where neither can be, the picker closes and says why
-				if (endedFailure !== undefined) { throw failure(endedFailure); }
-				return { items: ended, placeholder: ended.length ? undefined : empty };
-			});
-			return { items: ended, more };
+		load: async draw => {
+			const ended: ResumeRow[] = [];
+			const saved: ResumeRow[] = [];
+			const add = (group: ResumeRow[]) => (rows: ResumeRow[]) => {
+				const count = group.length;
+				for (const row of rows) {
+					const key = keyOf(row.candidate);
+					if (!seen.has(key)) {
+						seen.add(key);
+						group.push(row);
+					}
+				}
+				if (group.length === count) { return; }
+				const groups = byMachineNewest(ended.map(row => ({
+					machine: row.candidate.machine_id, at: timeOf(row.candidate), row
+				})), host, nameOf);
+				draw({ items: [...groups, ...saved.length ? [
+					{ kind: vscode.QuickPickItemKind.Separator, label: vscode.l10n.t("Saved CLI Sessions") }, ...saved
+				] : []] });
+			};
+			// A named machine with no folder lists records alone, even when the selector is this machine's ID.
+			const records = (machine: string) => endedRows({ scope: { kind: 'machine', machine } });
+			const localRows = records(host).then(add(ended));
+			const peers = deps.machines().filter(machine => machine.machine_id !== host
+				&& machine.state !== 'unreachable' && machine.state !== 'ssh_interaction_required');
+			const peerRows = Promise.allSettled(peers.map(machine => records(machine.machine_id)))
+				.then(results => answered(results).flat()).then(add(ended));
+			// Let this machine's ended records draw before its CLI history scan starts.
+			const savedRows = localRows.then(sessionRows, sessionRows).then(add(saved));
+			const [local, reachable, sessions] = await Promise.allSettled([localRows, peerRows, savedRows]);
+			if (local.status === 'rejected' && reachable.status === 'rejected' && sessions.status === 'rejected') {
+				throw new Error(vscode.l10n.t("Could not list agents to resume: {0}.", clauseOf(messageOf(local.reason))));
+			}
+			if (!seen.size) {
+				return { items: [], placeholder: vscode.l10n.t("No agents or saved sessions available to resume") };
+			}
+			return undefined;
 		}
 	});
 	if (picked && picked !== BACK && 'candidate' in picked.item) {

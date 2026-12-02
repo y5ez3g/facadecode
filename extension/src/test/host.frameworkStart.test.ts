@@ -21,7 +21,7 @@ class Memento {
 }
 
 suite('Facade Framework: New Agent\'s start in this window (LIFECYCLE-1.2, 1.5)', () => {
-	test('LIFECYCLE-1.2, 1.5: only a start Facade Framework accepted updates the remembered CLI, location and this machine\'s folder; a refusal by this machine\'s settings file is the settings file\'s', async () => {
+	async function launchHarness() {
 		const disposal = () => ({ dispose: () => undefined });
 		const vscode = {
 			EventEmitter: TestEmitter,
@@ -36,7 +36,10 @@ suite('Facade Framework: New Agent\'s start in this window (LIFECYCLE-1.2, 1.5)'
 		};
 		// What Facade Framework answers the next `agent.start`: its agent, or its refusal
 		let answer: () => AgentInfo = () => assert.fail('no start expected');
+		let tabProblem: Error | undefined;
 		const sent: StartArgs[] = [];
+		const shown: AgentInfo['reference'][] = [];
+		const errors: unknown[][] = [];
 		const link = {
 			machineId: HERE, onDidConnect: disposal, dispose: () => undefined,
 			watch: disposal,
@@ -54,7 +57,8 @@ suite('Facade Framework: New Agent\'s start in this window (LIFECYCLE-1.2, 1.5)'
 			'../implementation': { stopLegacyAgents: async () => undefined },
 			'./workspace': { openFrameworkWorkspace: () => ({
 				onDidChange: disposal, snapshot: () => ({ members: [], pins: [] }), pendingLegacyPins: () => [],
-				loadLocalPins: () => new Promise(() => undefined), reconcile: () => undefined, show: () => undefined, dispose: () => undefined
+				loadLocalPins: () => new Promise(() => undefined), reconcile: () => undefined,
+				show: (reference: AgentInfo['reference']) => shown.push(reference), dispose: () => undefined
 			}) },
 			'../windowComponent': { optionalTerminalOwner: async () => undefined },
 			'../terminal/terminalColours': { WindowColours: class { dispose() { } } },
@@ -71,12 +75,15 @@ suite('Facade Framework: New Agent\'s start in this window (LIFECYCLE-1.2, 1.5)'
 					setReachable() { }
 					rename() { }
 					spin() { }
-					async reveal() { return true; }
+					async reveal() {
+						if (tabProblem) { throw tabProblem; }
+						return true;
+					}
 					async attached() { }
 					dispose() { }
 				}
 			},
-			'../human': { WindowHuman: class { error() { } dispose() { } } },
+			'../human': { WindowHuman: class { error(...args: unknown[]) { errors.push(args); } dispose() { } } },
 			'../notify': { showNotification: async () => undefined },
 			'./settings': { frameworkSettings: () => ({ register: disposal }), openSettingsOf: async () => undefined },
 			'./machines': { facadeShell: () => ({}) },
@@ -110,9 +117,18 @@ suite('Facade Framework: New Agent\'s start in this window (LIFECYCLE-1.2, 1.5)'
 			return pickers.start(args).then(() => assert.fail('the start was refused'), (thrown: unknown) => thrown);
 		};
 		const refusal = (message: string, reason: string) => new DaemonError(message, reason, { reason });
+		return {
+			pickers, state, sent, shown, errors, record, refused, refusal, stop,
+			answerNext: (agent: AgentInfo) => { answer = () => agent; },
+			failTab: (error: Error) => { tabProblem = error; }
+		};
+	}
+
+	test('PICK-23, LIFECYCLE-1.5: only an accepted start updates the last CLI and, for a local start, the last folder', async () => {
+		const { pickers, state, sent, record, refused, refusal, stop, answerNext } = await launchHarness();
 		const size = { cols: 80, rows: 24 };
 		try {
-			const nothing = { cli: undefined, start: undefined, localFolder: undefined };
+			const nothing = { cli: undefined, localFolder: undefined };
 			assert.deepStrictEqual(pickers.preferences.preferences(), nothing);
 
 			// A refused start remembers nothing; one this machine's settings file refused is the settings file's, another machine's is not
@@ -125,16 +141,17 @@ suite('Facade Framework: New Agent\'s start in this window (LIFECYCLE-1.2, 1.5)'
 			]);
 			assert.deepStrictEqual([pickers.preferences.preferences(), state.writes], [nothing, []]);
 
-			// An accepted start on another machine: the CLI and the location Facade Framework reports, this machine's folder untouched
-			answer = () => record(GPU, '/gpu/work', 'a2');
+			// An accepted start on another machine remembers the CLI alone.
+			answerNext(record(GPU, '/gpu/work', 'a2'));
 			assert.strictEqual(await pickers.start({ cli: 'muse', folder: '/gpu/work', scope: { kind: 'machine', machine: 'gpu' }, size }), `${GPU}/a2`);
-			assert.deepStrictEqual(pickers.preferences.preferences(), { cli: 'muse', start: { machine: GPU, folder: '/gpu/work' }, localFolder: undefined });
+			assert.deepStrictEqual(pickers.preferences.preferences(), { cli: 'muse', localFolder: undefined });
+			assert.deepStrictEqual(state.writes.filter(key => key.startsWith('facade.launch.')), ['facade.launch.cli']);
 
 			// An accepted start here: this machine's folder too, where the agent works
-			answer = () => record(HERE, '/shop/sub', 'a3');
+			answerNext(record(HERE, '/shop/sub', 'a3'));
 			await pickers.start({ cli: 'codex', folder: '/shop/sub', size });
 			const accepted = pickers.preferences.preferences();
-			assert.deepStrictEqual(accepted, { cli: 'codex', start: { machine: HERE, folder: '/shop/sub' }, localFolder: '/shop/sub' });
+			assert.deepStrictEqual(accepted, { cli: 'codex', localFolder: '/shop/sub' });
 
 			// A later refusal changes none of them
 			await refused({ cli: 'claude', folder: '/docs', size }, new Error('claude is not installed.'));
@@ -142,6 +159,22 @@ suite('Facade Framework: New Agent\'s start in this window (LIFECYCLE-1.2, 1.5)'
 			assert.deepStrictEqual(sent.map(args => [args.cli, args.folder]), [
 				['codex', '/shop'], ['codex', '/shop'], ['codex', '/gpu'], ['muse', '/gpu/work'], ['codex', '/shop/sub'], ['claude', '/docs']
 			]);
+		} finally {
+			await stop();
+		}
+	});
+
+	test('AGENT-8: an accepted start whose tab fails reports only the open failure', async () => {
+		const { pickers, shown, errors, record, stop, answerNext, failTab } = await launchHarness();
+		try {
+			const agent = record(HERE, '/shop', 'a4');
+			answerNext(agent);
+			failTab(new Error('the terminal did not open in time'));
+			const selected = await pickers.start({ cli: 'codex', folder: '/shop', size: { cols: 80, rows: 24 } });
+			assert.strictEqual(selected, undefined);
+			assert.deepStrictEqual(shown, [agent.reference]);
+			assert.deepStrictEqual(pickers.preferences.preferences(), { cli: 'codex', localFolder: '/shop' });
+			assert.deepStrictEqual(errors, [['Could not open Ada: the terminal did not open in time.', { settingsFile: false }]]);
 		} finally {
 			await stop();
 		}

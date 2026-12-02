@@ -70,11 +70,6 @@ export interface Catalog {
 	readonly pending: boolean;
 }
 
-export interface LocationRemoval {
-	readonly ids: readonly LocationId[];
-	readonly cause: 'folder' | 'deleted';
-}
-
 export interface LocationPort {
 	/** Validates a conversation cwd inside this window, without changing successful-launch history. */
 	conversationLocation?(cwd: string): Location | undefined;
@@ -85,15 +80,13 @@ export interface LocationPort {
 	/** Re-reads Git where needed; errors stay with the caller (WORKTREES-1.1, 1.3). */
 	refresh(): Promise<void>;
 	readonly onDidChange: Event<void>;
-	/** Confirmed removal only: a workspace folder removed or a worktree confirmed deleted (RULES-2.4, S11). */
-	readonly onDidRemove: Event<LocationRemoval>;
-	/** Whether this session reported `id` removed: removals found as the host restarts can precede reattachment (RULES-2.4). */
-	removalOf(id: LocationId): LocationRemoval['cause'] | undefined;
 }
 
 /** A location from location.list, identified by its machine and path (WORKTREES-1.2). */
 export interface MachineLocation extends PlaceFacts {
 	readonly machine: string;
+	/** A worktree's repository's main folder, or a bare repository's own, on the same machine (PANEL-2.3). */
+	readonly mainPath?: string;
 }
 
 /** A folder's location and, inside a repository, the name of its main checkout or bare repository. */
@@ -107,7 +100,7 @@ export interface LocationCatalog extends LocationPort {
 	workspaceLocations(): readonly MachineLocation[];
 	/** The exact reported location, or the folder itself as kind 'folder' and labeled with its name. */
 	placeOf(machine: string, folder: string): MachineLocation;
-	/** The reported location at exactly this path. The first lookup reads an unknown folder and fires onDidChange on success. */
+	/** The reported location at exactly this path, from memory. */
 	locationAt(machine: string, folder: string): MachineLocation | undefined;
 	/** Reads the workspace and given folders again, sharing in-flight folder reads. Resolves after publishing. A workspace
 	 * failure rejects with Facade Framework's reason. Other failures keep the previous report and go to the log. */
@@ -118,7 +111,6 @@ export interface LocationCatalog extends LocationPort {
 
 export interface LaunchPreferences {
 	readonly cli?: string;
-	readonly start?: { readonly machine: string; readonly folder: string };
 	readonly localFolder?: string;
 }
 

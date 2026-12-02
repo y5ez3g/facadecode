@@ -32,6 +32,8 @@ class Ui {
 	/** `updateWorkspaceFolders` as it was called; `folders` applies a change the way the editor does, after it was asked. */
 	readonly updates: unknown[][] = [];
 	folders: ((start: number, deleteCount: number, added: readonly { readonly uri: { readonly path: string } }[]) => void) | undefined;
+	/** Whether a Quick Pick has the extension host's internal `update`, as VS Code's has (ARCHITECTURE-1.2), or one that throws. */
+	native: boolean | 'throws' = false;
 }
 
 type Item = { label: string; description?: string; detail?: string; kind?: number; alwaysShow?: boolean; buttons?: readonly unknown[] } & Record<string, unknown>;
@@ -45,8 +47,11 @@ class Input {
 	validationMessage: string | undefined;
 	busy = false;
 	buttons: readonly unknown[] = [];
-	items: readonly Item[] = [];
+	readonly draws: (readonly Item[])[] = [];
+	get items(): readonly Item[] { return this.draws.at(-1) ?? []; }
+	set items(items: readonly Item[]) { this.draws.push(items); this.activeItems = []; }
 	activeItems: readonly Item[] = [];
+	keepScrollPosition = false;
 	matchOnDescription = false;
 	matchOnDetail = false;
 	canSelectMany = false;
@@ -105,11 +110,30 @@ class Input {
 	press(at: number, button: unknown): void { this.itemButton.fire({ item: this.items[at], button }); }
 }
 
+/** A Quick Pick with the internal `update` of VS Code's extension host, recording what it is given for the workbench. */
+class NativeInput extends Input {
+	readonly updates: unknown[] = [];
+	update(properties: unknown): void { this.updates.push(properties); }
+}
+
+/** A Quick Pick whose internal `update` refuses what it is given, as one of another editor's might. */
+class BrokenInput extends Input {
+	update(): void { throw new Error('unknown property hideCheckAll'); }
+}
+
+/** A row's badge button: its tooltip and the SVG of its dark and light images. */
+function badgeOf(item: Item): { readonly tooltip: string; readonly dark: string; readonly light: string } | undefined {
+	const [button] = (item.buttons ?? []) as readonly { readonly tooltip: string; readonly iconPath: { readonly dark: { readonly path: string }; readonly light: { readonly path: string } } }[];
+	const svg = (uri: { readonly path: string }) => Buffer.from(uri.path.replace(/^data:image\/svg\+xml;base64,/u, ''), 'base64').toString('utf8');
+	return button && { tooltip: button.tooltip, dark: svg(button.iconPath.dark), light: svg(button.iconPath.light) };
+}
+
 function vscodeFor(ui: Ui) {
 	return {
+		env: { language: 'en' },
 		EventEmitter: TestEmitter,
 		window: {
-			createQuickPick: () => new Input('pick', ui),
+			createQuickPick: () => ui.native === 'throws' ? new BrokenInput('pick', ui) : ui.native ? new NativeInput('pick', ui) : new Input('pick', ui),
 			createInputBox: () => new Input('text', ui),
 			showWarningMessage: async (...args: unknown[]) => { ui.dialogs.push({ kind: 'warning', args, over: ui.current?.placeholder }); return ui.answer; },
 			createTerminal: (options: Ui['terminals'][number]) => {
@@ -171,8 +195,8 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			media: { path: '/extension/media' } as never,
 			locations: {
 				snapshot: () => ({ locations: [], folders: ui.workspaceFolders, pending: false }),
-				resolve: unexpected, refresh: unexpected, removalOf: unexpected,
-				onDidChange: unexpected, onDidRemove: unexpected,
+				resolve: unexpected, refresh: unexpected,
+				onDidChange: unexpected,
 				workspaceLocations: unexpected, placeOf: unexpected, locationAt: unexpected, readFolder: unexpected
 			},
 			preferences: { preferences: () => ({}) }, agentFolders: () => [], isSettingsError: () => false, human: { error: unexpected },
@@ -188,7 +212,11 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 		const unexpected = () => assert.fail('unexpected picker operation');
 		return createAgentPickers({
 			media: { path: '/extension/media' } as never,
-			locations: { workspaceLocations: () => [], placeOf: (machine, path) => ({ machine, path, kind: 'folder', label: path }), refresh: async () => undefined },
+			locations: {
+				snapshot: () => ({ folders: ui.workspaceFolders, locations: [], pending: false }),
+				placeOf: (machine, path) => ({ machine, path, kind: 'folder', label: path }),
+				locationAt: () => undefined, readFolder: unexpected, refresh: unexpected
+			},
 			agents: { get: unexpected, list: unexpected, open: unexpected, stop: unexpected, rename: unexpected, setPinned: unexpected },
 			hostMachineId: () => 'local-id', machines: () => [], listResumes: unexpected, resume: unexpected, ready: Promise.resolve(),
 			select: unexpected, repeated: () => false, notifyError: unexpected, icons: cli => cli, facade: { terminal: unexpected }, renameMachine: unexpected, removeMachine: unexpected,
@@ -244,7 +272,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 	});
 
 	suite('New Agent', () => {
-		test('LIFECYCLE-1.1-1.3: New Agent starts at the checked location; a name, then New Location on a sleeping machine with a branch, go into one start', async () => {
+		test('PICK-15, PICK-17 to PICK-22, PICK-25 to PICK-28: New Agent opens busy at the known workspace folder and starts once with the name and remote worktree chosen', async () => {
 			const { FrameworkLocations } = load<typeof import('../host/framework/catalog')>(require.resolve('../host/framework/catalog'));
 			const calls: unknown[][] = [];
 			const starts: StartArgs[] = [];
@@ -291,13 +319,15 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 					start: async args => { starts.push(args); return 'remote-run'; },
 					select: run => selected.push(run)
 				});
-				const done = pickers.newAgent({ machine: 'local-id', folder: LOGIN.path });
+				const done = pickers.newAgent();
 				assert.strictEqual(ui.current!.busy, true);
+				assert.strictEqual(ui.current!.items.length, 0);
+				ui.current!.accept();
 				await settle();
 				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Agent', 'Select a CLI']);
 				assert.deepStrictEqual(ui.current!.labels(), ['Codex', 'Options', 'Location', 'Name']);
-				assert.deepStrictEqual([ui.current!.item('Location').description, ui.current!.item('Name').description], ['login-fix · shop · mbp', 'Auto-assign']);
-				assert.deepStrictEqual(calls, [['clis', { folder: LOGIN.path, scope: undefined }]]);
+				assert.deepStrictEqual([ui.current!.item('Location').description, ui.current!.item('Name').description], ['shop · / · mbp', 'Auto-assign']);
+				assert.deepStrictEqual(calls, [['clis', { folder: SHOP.path, scope: undefined }]]);
 				ui.current!.accept('Name');
 				await settle();
 				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Agent · Name', 'Enter a name, or leave blank to auto-assign']);
@@ -307,8 +337,8 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				ui.current!.accept('Location');
 				await settle();
 				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Agent · Location', 'Select a location']);
-				assert.deepStrictEqual(ui.current!.labels(), ['mbp · Local', 'docs', 'shop', 'login-fix', 'Options', 'New Location...']);
-				assert.strictEqual(ui.current!.activeItems[0]?.label, 'login-fix');
+				assert.deepStrictEqual(ui.current!.labels(), ['mbp · Local', 'shop', 'login-fix', 'docs', 'Options', 'New Location...']);
+				assert.strictEqual(ui.current!.activeItems[0]?.label, 'shop');
 				ui.current!.accept('New Location...');
 				await settle();
 				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Location · Machine', 'Select a machine']);
@@ -462,76 +492,242 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			}
 		});
 
-		/** A catalog whose folders are read as they are asked, but those in `gone`, as the machine's catalog does. */
-		function launchCatalog(folders: () => readonly WorkspaceFolderInfo[], gone: ReadonlySet<string> = new Set()): FrameworkPickerDeps['locations'] {
+		/** A catalog whose workspace folders are already known. */
+		function launchCatalog(folders: () => readonly WorkspaceFolderInfo[]): FrameworkPickerDeps['locations'] {
 			const unexpected = () => assert.fail('unexpected catalog operation');
 			const placeOf = (machine: string, path: string): MachineLocation => ({ machine, path, kind: 'folder', label: path.split('/').pop()! });
 			return {
 				snapshot: () => ({ locations: [], folders: folders(), pending: false }),
 				placeOf,
-				readFolder: async (machine, folder) => {
-					if (gone.has(folder)) { throw new Error(`${folder} does not exist.`); }
-					return { location: placeOf(machine, folder) };
-				},
+				readFolder: async (machine, folder) => ({ location: placeOf(machine, folder) }),
 				workspaceLocations: () => folders().map(folder => placeOf('local-id', folder.path)),
 				refresh: async () => undefined,
 				onDidChange: () => ({ dispose: () => undefined }),
-				resolve: unexpected, removalOf: unexpected, onDidRemove: unexpected, locationAt: unexpected
+				resolve: unexpected, locationAt: placeOf
 			};
 		}
 		const online = (machine_id: string, name: string, state: MachineInfo['state'] = 'online'): MachineInfo => ({ machine_id, short_id: machine_id.slice(0, 8), name, selector: name, state, connections: [] });
 		const codex = { cli: 'codex', display_name: 'Codex', available: true, overrides: { model: false, effort: false } };
 
-		test('LIFECYCLE-1.2: New Agent starts at the location checked in the filter; else the last start on another machine, unless that machine cannot be reached; else this machine\'s last folder; else the workspace\'s first folder; else home', async () => {
+		test('PICK-16 to PICK-18: New Agent checks the saved local folder on disk, reads only unknown kinds and lists CLIs once per open', async () => {
+			const root = fs.mkdtempSync(path.join(os.tmpdir(), 'facade-picker-'));
+			const last = path.join(root, 'last');
+			const file = path.join(root, 'file');
+			fs.mkdirSync(last);
+			fs.writeFileSync(file, '');
 			let folders: readonly WorkspaceFolderInfo[] = [SHOP, DOCS];
-			let preferences: LaunchPreferences = { start: { machine: 'gpu-id', folder: '/gpu/work' }, localFolder: '/shop/sub' };
-			const machines = [online('local-id', 'mbp'), online('gpu-id', 'gpu')];
-			const gone = new Set<string>();
-			const asked: string[] = [];
+			let preferences: LaunchPreferences = { cli: 'claude', localFolder: last };
+			const legacy = { start: { machine: 'gpu-id', folder: '/gpu/work' } };
+			const base = launchCatalog(() => folders);
+			const asked: unknown[] = [];
 			const { newAgent } = frameworkPickers({
-				locations: launchCatalog(() => folders, gone),
-				preferences: { preferences: () => preferences },
-				machines: () => machines,
+				locations: {
+					...base,
+					locationAt: (machine, folder) => folder !== last ? base.placeOf(machine, folder) : undefined,
+					readFolder: async (machine, folder) => {
+						asked.push(['locations', machine, folder]);
+						return { location: { ...base.placeOf(machine, folder), kind: 'worktree', repository: 'repo' } };
+					}
+				},
+				preferences: { preferences: () => ({ ...preferences, ...legacy }) },
+				machines: () => [online('local-id', 'mbp'), online('gpu-id', 'gpu')],
 				listClis: async args => {
-					asked.push(`${args.scope?.kind === 'machine' ? args.scope.machine : 'here'} ${args.folder}`);
-					return { clis: [codex] };
+					asked.push(['clis', args.scope, args.folder]);
+					return { clis: [codex, { ...codex, cli: 'claude', display_name: 'Claude Code' }] };
 				}
 			});
-			/** Where New Agent opens: the machine and folder its CLIs are listed for, then the person leaves it. */
-			const opensAt = async (checked?: { machine: string; folder: string }) => {
-				const done = newAgent(checked);
-				await settle();
-				assert.deepStrictEqual(ui.current!.labels(), ['Codex', 'Options', 'Location', 'Name']);
-				ui.current!.hide();
+			const opensAt = async (folder: string, known: boolean) => {
+				const done = newAgent();
+				assert.deepStrictEqual([ui.current!.busy, ui.current!.labels()], [true, []]);
+				await waitFor(() => !!ui.current && !ui.current.busy);
+				const picker = ui.current!;
+				assert.deepStrictEqual(picker.labels(), ['Codex', 'Claude Code', 'Options', 'Location', 'Name']);
+				assert.strictEqual(picker.activeItems[0]?.label, 'Claude Code');
+				assert.strictEqual(picker.draws.filter(items => items.length).length, 1);
+				picker.hide();
 				await done;
-				return asked.splice(0);
+				assert.deepStrictEqual(asked.splice(0), [...known ? [] : [['locations', 'local-id', folder]], ['clis', undefined, folder]]);
 			};
-			// 1. The location checked in the filter, before every remembered one
-			assert.deepStrictEqual(await opensAt({ machine: 'local-id', folder: DOCS.path }), [`here ${DOCS.path}`]);
-			// 2. The last start on another machine that can be reached
-			assert.deepStrictEqual(await opensAt(), ['gpu /gpu/work']);
-			// 3. This machine's last folder: the other machine cannot be reached, or its folder is gone
-			machines[1] = online('gpu-id', 'gpu', 'unreachable');
-			assert.deepStrictEqual(await opensAt(), ['here /shop/sub']);
-			machines.pop();
-			assert.deepStrictEqual(await opensAt(), ['here /shop/sub']);
-			// A saved machine that is only disconnected can still be reached
-			machines.push(online('gpu-id', 'gpu', 'disconnected'));
-			assert.deepStrictEqual(await opensAt(), ['gpu /gpu/work']);
-			machines[1] = online('gpu-id', 'gpu');
-			gone.add('/gpu/work');
-			assert.deepStrictEqual(await opensAt(), ['here /shop/sub']);
-			// A last start on this machine is this machine's last folder
-			preferences = { start: { machine: 'local-id', folder: '/shop/sub' }, localFolder: '/shop/sub' };
-			assert.deepStrictEqual(await opensAt(), ['here /shop/sub']);
-			// 4. The workspace's first folder, with none remembered or the one remembered gone
-			gone.add('/shop/sub');
-			assert.deepStrictEqual(await opensAt(), [`here ${SHOP.path}`]);
-			preferences = {};
-			assert.deepStrictEqual(await opensAt(), [`here ${SHOP.path}`]);
-			// 5. Home, with no folder open and none used
-			folders = [];
-			assert.deepStrictEqual(await opensAt(), [`here ${os.homedir()}`]);
+			try {
+				await opensAt(last, false);
+				await opensAt(last, false);
+				preferences = { ...preferences, localFolder: path.join(root, 'missing') };
+				await opensAt(SHOP.path, true);
+				preferences = { ...preferences, localFolder: file };
+				await opensAt(SHOP.path, true);
+				folders = [];
+				await opensAt(os.homedir(), true);
+			} finally {
+				fs.rmSync(root, { recursive: true, force: true });
+			}
+		});
+
+		test('PICK-25: Location draws local memory first, adds complete peer and new workspace rows, and keeps its cursor', async () => {
+			ui.native = true;
+			let answer = Promise.resolve();
+			let workspaceReads = 0;
+			let agents = [
+				{ machine: 'local-id', folder: '/work/local' },
+				{ machine: 'remote', folder: '/work.wt/api' }, { machine: 'remote', folder: '/work.wt/api' },
+				{ machine: 'remote', folder: '/work/notes' }
+			];
+			const changed = new TestEmitter<void>();
+			const catalog = launchCatalog(() => [SHOP, DOCS]);
+			const shop = { ...catalog.placeOf('local-id', SHOP.path), kind: 'main' as const };
+			let workspaceRows = [shop, catalog.placeOf('local-id', DOCS.path)];
+			const peerFolder = Promise.withResolvers<void>();
+			const peerReads: string[][] = [];
+			const api = { machine: 'remote', path: '/work.wt/api', kind: 'worktree' as const, label: 'api', repository: 'work', mainPath: '/work' };
+			let apiKnown = false;
+			const errors: string[] = [];
+			const cliFolders: (string | undefined)[] = [];
+			const { newAgent } = frameworkPickers({
+				locations: {
+					...catalog,
+					workspaceLocations: () => workspaceRows,
+					locationAt: (machine, folder) => folder === api.path && !apiKnown ? undefined : catalog.placeOf(machine, folder),
+					placeOf: (machine, folder) => folder === api.path && apiKnown ? api : catalog.placeOf(machine, folder),
+					readFolder: async (machine, folder) => {
+						peerReads.push([machine, folder]);
+						await peerFolder.promise;
+						apiKnown = true;
+						return { location: api };
+					},
+					onDidChange: changed.event,
+					refresh: (...args) => { assert.deepStrictEqual(args, []); workspaceReads++; return answer; }
+				},
+				agentFolders: () => agents,
+				listClis: async args => { cliFolders.push(args.folder); return { clis: [codex] }; },
+				human: { error: text => errors.push(text) }
+			});
+			const done = newAgent();
+			await settle();
+			const pending = Promise.withResolvers<void>();
+			answer = pending.promise;
+			ui.current!.accept('Location');
+			await settle();
+			const picker = ui.current!;
+			assert.strictEqual(picker.title, 'New Agent · Location');
+			assert.strictEqual(picker.busy, true);
+			assert.deepStrictEqual(picker.labels(), ['This machine', 'shop', 'docs', 'local', 'Options', 'New Location...']);
+			assert.strictEqual(picker.draws.length, 1);
+			assert.deepStrictEqual(peerReads, [['remote', api.path]]);
+			const initial = picker.items;
+			picker.activate(2);
+			const active = picker.activeItems[0];
+			peerFolder.resolve();
+			await settle();
+			assert.deepStrictEqual(picker.labels(), ['This machine', 'shop', 'docs', 'local', 'remote', 'work', 'api', 'notes', 'Options', 'New Location...']);
+			assert.strictEqual(picker.item('api').description, 'work');
+			assert.strictEqual(badgeOf(picker.item('api'))?.tooltip, '2 agents');
+			assert.strictEqual(picker.activeItems[0], active);
+			workspaceRows = [
+				{ ...shop, kind: 'folder' },
+				{ machine: 'local-id', path: '/shop.wt/fix', kind: 'worktree', label: 'fix', mainPath: SHOP.path, repository: 'shop' }
+			];
+			pending.resolve();
+			await settle();
+			assert.deepStrictEqual(picker.labels(), ['This machine', 'shop', 'fix', 'docs', 'local', 'remote', 'work', 'api', 'notes', 'Options', 'New Location...']);
+			for (const row of initial) { assert.strictEqual(picker.item(row.label), row); }
+			assert.strictEqual(picker.activeItems[0], active);
+			assert.strictEqual(picker.keepScrollPosition, true);
+			assert.strictEqual(picker.busy, false);
+			agents = [{ machine: 'remote', folder: '/work/changed' }];
+			changed.fire();
+			assert.strictEqual(picker.draws.length, 3);
+			picker.back();
+			await settle();
+			answer = Promise.reject(new Error('workspace unavailable'));
+			ui.current!.accept('Location');
+			await settle();
+			assert.deepStrictEqual(ui.current!.labels(), ['Codex', 'Options', 'Location', 'Name']);
+			assert.deepStrictEqual(errors, ['Could not read locations: workspace unavailable.']);
+			assert.deepStrictEqual([workspaceReads, cliFolders], [2, [SHOP.path]]);
+			ui.current!.hide();
+			await done;
+		});
+
+		test('PICK-25, PICK-55: Location lists the readable workspace folder when the other folder is missing', async () => {
+			const { FrameworkLocations } = load<typeof import('../host/framework/catalog')>(require.resolve('../host/framework/catalog'));
+			const calls: LocationListArgs[] = [];
+			const errors: string[] = [];
+			ui.workspaceFolders = [SHOP, DOCS];
+			const locations = new FrameworkLocations({
+				hostMachineId: () => 'local-id',
+				folders: () => ui.workspaceFolders,
+				onDidChangeFolders: new TestEmitter<void>().event,
+				list: async args => {
+					calls.push(args);
+					if (args.folders?.includes(DOCS.path)) { throw new Error('the folder /docs does not exist'); }
+					return { locations: [{ location_id: MAIN.id, path: SHOP.path, label: SHOP.name, kind: 'main', source_folder: SHOP.path }] };
+				},
+				log: { event: () => undefined }
+			});
+			const { newAgent } = frameworkPickers({ locations, listClis: async () => ({ clis: [codex] }), human: { error: text => errors.push(text) } });
+			try {
+				await locations.readFolder('local-id', SHOP.path);
+				calls.length = 0;
+				const done = newAgent();
+				try {
+					await settle();
+					ui.current!.accept('Location');
+					await settle();
+					assert.deepStrictEqual(errors, []);
+					assert.deepStrictEqual(ui.current!.labels(), ['This machine', 'shop', 'Options', 'New Location...']);
+					assert.deepStrictEqual(calls, [{ folders: [SHOP.path, DOCS.path] }, { folders: [SHOP.path] }, { folders: [DOCS.path] }]);
+				} finally {
+					ui.current?.hide();
+					await done;
+				}
+			} finally {
+				locations.dispose();
+			}
+		});
+
+		test('LIFECYCLE-1.3, ARCHITECTURE-1.2: with the editor\'s update, the Location step\'s rows end with a badge of the agents running there, where any run, and a click on it chooses the row', async () => {
+			ui.native = true;
+			const asked: string[] = [];
+			const { newAgent } = frameworkPickers({
+				locations: launchCatalog(() => [DOCS, SHOP]),
+				agentFolders: () => [{ machine: 'local-id', folder: SHOP.path }, { machine: 'local-id', folder: SHOP.path }],
+				listClis: async args => { asked.push(args.folder ?? ''); return { clis: [codex] }; }
+			});
+			const done = newAgent();
+			await settle();
+			ui.current!.accept('Location');
+			await settle();
+			const picker = ui.current as NativeInput;
+			const rows = picker.items.map(item => [item.label, item.description, badgeOf(item)?.tooltip]);
+			const updates = [...picker.updates];
+			picker.press(picker.items.findIndex(item => item.label === 'shop'), picker.item('shop').buttons![0]);
+			await settle();
+			assert.deepStrictEqual([ui.current!.title, ui.current!.item('Location').description], ['New Agent', 'shop · / · This machine']);
+			ui.current!.hide();
+			await done;
+			assert.deepStrictEqual(updates, [{ hideCheckAll: true }]);
+			assert.deepStrictEqual(rows, [
+				['This machine', undefined, undefined], ['docs', '/', undefined], ['shop', '/', '2 agents'],
+				['Options', undefined, undefined], ['New Location...', undefined, undefined]
+			]);
+			assert.deepStrictEqual(asked, [DOCS.path, SHOP.path]);
+		});
+
+		test('LIFECYCLE-1.3, PANEL-2.3: the Location step orders its rows as Filter Agents does - a worktree where an agent runs led by its repository\'s row, plain folders after, the home folder last as ~', async () => {
+			const fix: MachineLocation = { machine: 'local-id', path: '/x/app.wt/fix', kind: 'worktree', label: 'fix', repository: 'app', mainPath: '/x/app' };
+			const catalog = launchCatalog(() => [DOCS]);
+			const { newAgent } = frameworkPickers({
+				locations: { ...catalog, placeOf: (machine, folder) => folder === fix.path ? fix : catalog.placeOf(machine, folder) },
+				agentFolders: () => [{ machine: 'local-id', folder: os.homedir() }, { machine: 'local-id', folder: fix.path }],
+				listClis: async () => ({ clis: [codex] })
+			});
+			const done = newAgent();
+			await settle();
+			ui.current!.accept('Location');
+			await settle();
+			const labels = ui.current!.labels();
+			ui.current!.hide();
+			await done;
+			assert.deepStrictEqual(labels, ['This machine', 'app', 'fix', 'docs', '~', 'Options', 'New Location...']);
 		});
 
 		test('LIFECYCLE-1.5: a start Facade Framework refuses selects no card and says Could not start {0}: {1}., with Edit in facade.json where the settings file caused it', async () => {
@@ -558,6 +754,41 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				['Could not start Codex CLI: branch feat/x already exists.', { settingsFile: false }],
 				['Could not start Codex CLI: facade.json line 3: unexpected token.', { settingsFile: true }]
 			]);
+		});
+
+		test('PICK-18, SET-9: New Agent shows each local entry problem and opens facade.json when chosen', async () => {
+			const starts: StartArgs[] = [];
+			const invalid = 'clis["Work $(wrench)"].args[2] must be a string; received true';
+			const missing = 'clis.Staging.program was not found on PATH';
+			const { newAgent } = frameworkPickers({
+				locations: launchCatalog(() => [SHOP]),
+				listClis: async () => ({
+					clis: [
+						{ ...codex, available: false, cli: 'Work $(wrench)', display_name: 'Work $(wrench)', problem: invalid },
+						codex,
+						{ ...codex, available: false, cli: 'claude', display_name: 'Claude Code', problem: 'claude was not found', not_installed: true },
+						{ ...codex, cli: 'muse', display_name: 'Muse Code' },
+						{ ...codex, available: false, cli: 'Staging', display_name: 'Staging', problem: missing }
+					]
+				}),
+				preferences: { preferences: () => ({ cli: 'muse' }) },
+				start: async args => { starts.push(args); return 'run'; }
+			});
+			const done = newAgent();
+			try {
+				await settle();
+				const picker = ui.current!;
+				assert.deepStrictEqual(picker.labels(), ['Codex', 'Muse Code', 'Work \\$(wrench)', 'Staging', 'Options', 'Location', 'Name']);
+				assert.strictEqual(picker.activeItems[0]?.label, 'Muse Code');
+				assert.strictEqual(picker.item('Work \\$(wrench)').description, 'clis["Work \\$(wrench)"].args[2] must be a string; received true · Edit in facade.json to resolve');
+				assert.strictEqual(picker.item('Staging').description, `${missing} · Edit in facade.json to resolve`);
+				picker.accept('Work \\$(wrench)');
+				await done;
+				assert.deepStrictEqual([ui.current, ui.commands, starts], [undefined, [['facade.openSettingsFile']], []]);
+			} finally {
+				ui.current?.hide();
+				await done;
+			}
 		});
 
 		test('ARCHITECTURE-3.2: New Agent\'s rows show $(…) in a CLI\'s name, a machine\'s, a folder\'s, a typed name and a settings problem as text, never as an icon', async () => {
@@ -591,54 +822,187 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 	});
 
 	suite('Resume Agent', () => {
+		type Batch = Awaited<ReturnType<AgentPickerDeps['listResumes']>>;
+		const host = 'local-id';
+		const remote = 'gpu-id';
+		const machines = [
+			{ machine_id: host, short_id: '11111111', name: 'mbp', selector: 'mbp', state: 'online', status: 'answered' },
+			{ machine_id: remote, short_id: '1234abcd', name: 'gpu', selector: 'gpu.lab', state: 'online', status: 'answered' }
+		] as const;
+		const watched = () => machines.map(machine => ({ ...machine, connections: [] }));
+		const batch = (...items: ResumeCandidate[]): Batch => ({ items, machines: [...machines] });
+		const ended = (machine_id: string, agent_id: string, session: string, name: string, folder = SHOP.path): ResumeCandidate => ({
+			cli: 'claude', folder, machine_id, session, title: 'Agent title', name,
+			target: { kind: 'agent', reference: { machine_id, agent_id } }
+		});
+		const saved = (session: string, title: string): ResumeCandidate => ({
+			cli: 'claude', folder: DOCS.path, machine_id: host, session, title,
+			target: { kind: 'session', machine_id: host, cli: 'claude', session, folder: DOCS.path }
+		});
 
-		test('LIFECYCLE-3.2, 5.4: Resume lists ended agents from one reachable call, then one saved-session call per workspace location, one row per machine, CLI and session', async () => {
-			const candidate = { cli: 'claude', folder: MAIN.path, machine_id: 'local-id', session: 'shared', title: 'Saved title', name: 'Ada' };
-			const firstRef = { machine_id: candidate.machine_id, agent_id: 'a1' };
-			const secondRef = { machine_id: candidate.machine_id, agent_id: 'a2' };
-			const first: ResumeCandidate = { ...candidate, target: { kind: 'agent', reference: firstRef }, agent: firstRef };
-			const second: ResumeCandidate = { ...candidate, session: 'other', target: { kind: 'agent', reference: secondRef }, agent: secondRef };
-			const history: ResumeCandidate = {
-				...candidate, name: undefined, session: 'session', title: 'CLI history',
-				target: { kind: 'session', machine_id: candidate.machine_id, cli: candidate.cli, session: 'session', folder: MAIN.path }
-			};
+		test('PICK-30 to PICK-39: named ended-record reads precede the saved scan and batches preserve rows and cursor', async () => {
+			const local = Promise.withResolvers<Batch>();
+			const reachable = Promise.withResolvers<Batch>();
+			const sessions = Promise.withResolvers<Batch>();
+			const folderRead = Promise.withResolvers<void>();
+			const worktree = '/worktrees/fix';
+			const missing = '/work/missing';
+			const older = { ...ended(host, 'a1', 'shared', 'Ada'), at: new Date(0).toISOString() };
+			const newer = { ...ended(host, 'a2', 'other', 'Ada'), at: new Date(1000).toISOString() };
+			const onGpu = { ...ended(remote, 'a3', 'shared', 'Ada', worktree), session_name: 'Native session name' };
+			const couldNotRead = ended(remote, 'a4', 'fallback', 'Hal', missing);
+			const nativeName = 'A very long saved CLI session name for this work folder';
+			const history = { ...saved('saved', 'Earlier title'), session_name: nativeName };
+			const fallback = saved('fallback', 'Native name from the IDE title field');
 			const queries: ResumeListArgs[] = [];
+			const reads: [string, string][] = [];
 			const picked: ResumeCandidate[] = [];
 			const selected: string[] = [];
+			const plain = (machine: string, path: string): MachineLocation => ({ machine, path, kind: 'folder', label: path });
+			let known = false;
+			const worktreePlace: MachineLocation = { ...plain(remote, worktree), kind: 'worktree', mainPath: '/work/shop', repository: 'shop' };
 			const { resumeAgent } = agentPickers({
+				machines: watched,
 				locations: {
-					workspaceLocations: () => [SHOP, DOCS].map(folder => ({ machine: 'local-id', path: folder.path, kind: 'folder', label: folder.name })),
-					placeOf: (machine, path) => ({ machine, path, kind: 'folder', label: path }), refresh: async () => undefined
+					snapshot: () => ({ folders: [SHOP, DOCS], locations: [MAIN, LOGIN, GUIDE], pending: false }),
+					locationAt: (machine, folder) => folder === worktree ? (known ? worktreePlace : undefined)
+						: folder === missing ? undefined : plain(machine, folder),
+					placeOf: (machine, folder) => known && folder === worktree ? worktreePlace : plain(machine, folder),
+					refresh: () => assert.fail('Resume must not refresh the workspace'),
+					readFolder: async (machine, folder) => {
+						reads.push([machine, folder]);
+						if (folder === missing) { throw new Error('folder unavailable'); }
+						await folderRead.promise;
+						known = true;
+						return { location: worktreePlace };
+					}
 				},
 				listResumes: async args => {
 					queries.push(args);
-					return {
-						items: args.scope?.kind === 'reachable' ? [first, second, first, history] : args.folder === SHOP.path ? [second, history] : [history],
-						machines: [{ machine_id: candidate.machine_id, short_id: '11111111', name: 'mbp', selector: 'mbp', state: 'online', status: 'answered' }]
-					};
+					if (args.scope?.kind === 'machine') { return args.scope.machine === host ? local.promise : reachable.promise; }
+					return args.folder === SHOP.path ? sessions.promise : batch(history);
 				},
 				resume: async entry => { picked.push(entry); return 'resumed'; },
 				select: run => selected.push(run)
 			});
 			const done = resumeAgent();
-			await settle();
 			const picker = ui.current!;
-			assert.strictEqual(picker.title, 'Resume Agent');
-			assert.strictEqual(picker.placeholder, 'Select an agent to resume');
+			assert.deepStrictEqual([picker.title, picker.placeholder, picker.busy, picker.labels()], ['Resume Agent', 'Select an agent to resume', true, []]);
+			await settle();
 			assert.deepStrictEqual(queries, [
-				...[SHOP.path, DOCS.path].map(folder => ({ folder, scope: { kind: 'local' }, folder_scope: 'cwd' })),
-				{ scope: { kind: 'reachable' }, folder_scope: 'all' }
+				{ scope: { kind: 'machine', machine: host } }, { scope: { kind: 'machine', machine: remote } }
 			]);
+			local.resolve(batch(older, newer));
+			await settle();
+			const endedLabels = ['mbp · Local', 'Ada · a2@mbp', 'Ada · a1@mbp'];
+			assert.deepStrictEqual(picker.labels(), endedLabels);
+			assert.deepStrictEqual(queries.slice(2), [
+				...[SHOP.path, DOCS.path].map(folder => ({ folder, scope: { kind: 'local' }, folder_scope: 'cwd' }))
+			]);
+			sessions.resolve(batch(history, fallback, saved('shared', 'Duplicate ended session')));
+			await settle();
+			const title = nativeName.slice(0, 48) + '…';
+			const savedLabels = ['Saved CLI Sessions', title, fallback.title!];
+			assert.deepStrictEqual(picker.labels(), [...endedLabels, ...savedLabels]);
+			picker.type('saved claude');
+			const original = picker.item(title);
+			assert.strictEqual(original.alwaysShow, true);
+			picker.activate(picker.items.indexOf(original));
+			reachable.resolve(batch(older, newer, onGpu, couldNotRead));
+			await settle();
+			assert.deepStrictEqual(reads, [[remote, worktree], [remote, missing]]);
+			assert.deepStrictEqual(picker.labels(), [...endedLabels, ...savedLabels], 'waiting for the worktree kind');
+			folderRead.resolve();
+			await settle();
+			assert.deepStrictEqual(picker.labels(), [...endedLabels, 'gpu', 'Ada', 'Hal', ...savedLabels]);
+			assert.strictEqual(picker.item('Ada').description, 'fix · shop · Native session name');
+			assert.strictEqual(picker.item('Hal').description, 'missing · /work');
+			assert.strictEqual(picker.activeItems[0], original);
 			assert.strictEqual(picker.busy, false);
-			assert.deepStrictEqual(picker.labels(), ['mbp · Local', 'Ada · a1@mbp', 'Ada · a2@mbp', 'Saved CLI Sessions', 'CLI history']);
-			// Each row says its folder and context; an ended agent adds the title its CLI set
-			assert.deepStrictEqual(picker.items.map(item => item.description), [undefined, 'main · / · Saved title', 'main · / · Saved title', undefined, 'main · /']);
-			picker.activate(2);
+			assert.strictEqual(picker.keepScrollPosition, true);
 			picker.accept();
 			await done;
-			assert.deepStrictEqual(picked, [second]);
-			assert.strictEqual(picked[0], second);
+			assert.strictEqual(picked[0], history);
 			assert.deepStrictEqual(selected, ['resumed']);
+		});
+
+		test('PICK-31, PICK-40: saved-session reads use at most eight workspace folders at once and the local batch can be accepted while they load', async () => {
+			ui.workspaceFolders = Array.from({ length: 10 }, (_, index) => ({ ...SHOP, index, path: `/folder-${index}` }));
+			const reads: ReturnType<typeof Promise.withResolvers<Batch>>[] = [];
+			const remoteBatch = Promise.withResolvers<Batch>();
+			const candidate = ended(host, 'a1', 'local', 'Ada');
+			const picked: ResumeCandidate[] = [];
+			const { resumeAgent } = agentPickers({
+				machines: watched,
+				locations: {
+					snapshot: () => ({ folders: ui.workspaceFolders, locations: [], pending: false }),
+					locationAt: (machine, path) => ({ machine, path, kind: 'folder', label: path }),
+					placeOf: (machine, path) => ({ machine, path, kind: 'folder', label: path }),
+					readFolder: () => assert.fail(), refresh: () => assert.fail()
+				},
+				listResumes: async args => {
+					if (args.scope?.kind === 'machine') { return args.scope.machine === host ? batch(candidate) : remoteBatch.promise; }
+					const read = Promise.withResolvers<Batch>();
+					reads.push(read);
+					return read.promise;
+				},
+				resume: async row => { picked.push(row); return 'resumed'; },
+				select: () => undefined
+			});
+			const done = resumeAgent();
+			await settle();
+			assert.strictEqual(reads.length, 8);
+			reads[2].resolve(batch());
+			await settle();
+			assert.strictEqual(reads.length, 9);
+			const picker = ui.current!;
+			assert.deepStrictEqual([picker.busy, picker.labels()], [true, ['mbp · Local', 'Ada']]);
+			picker.accept('Ada');
+			await done;
+			assert.deepStrictEqual(picked, [candidate]);
+			assert.strictEqual(ui.current, undefined);
+			for (const read of reads) { read.resolve(batch()); }
+			remoteBatch.resolve(batch());
+			await settle();
+			reads[9]?.resolve(batch());
+		});
+
+		test('PICK-31, PICK-38: home is the only saved-session query with no workspace, and the empty placeholder waits for every batch', async () => {
+			const remoteBatch = Promise.withResolvers<Batch>();
+			const { resumeAgent } = agentPickers({
+				machines: watched,
+				listResumes: async args => {
+					if (args.scope?.kind === 'machine') {
+						if (args.scope.machine === host) { throw new Error('local failure'); }
+						return remoteBatch.promise;
+					}
+					assert.deepStrictEqual(args, { scope: { kind: 'local' }, folder_scope: 'cwd' });
+					return batch();
+				}
+			});
+			const done = resumeAgent();
+			const picker = ui.current!;
+			await settle();
+			assert.deepStrictEqual([picker.busy, picker.placeholder, picker.labels()], [true, 'Select an agent to resume', []]);
+			remoteBatch.reject(new Error('remote failure'));
+			await settle();
+			assert.deepStrictEqual([picker.busy, picker.placeholder, picker.labels()], [false, 'No agents or saved sessions available to resume', []]);
+			picker.hide();
+			await done;
+		});
+
+		test('PICK-38: all failed batches close the picker and report the local ended-agent error', async () => {
+			const errors: string[] = [];
+			const { resumeAgent } = agentPickers({
+				machines: watched,
+				listResumes: async args => {
+					throw new Error(args.scope?.kind === 'machine' && args.scope.machine === host ? 'local list unavailable.' : 'another failure.');
+				},
+				notifyError: text => errors.push(text)
+			});
+			await resumeAgent();
+			assert.strictEqual(ui.current, undefined);
+			assert.deepStrictEqual(errors, ['Could not list agents to resume: local list unavailable.']);
 		});
 	});
 
@@ -649,7 +1013,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 		const NAMES: Record<string, string> = { here: 'm910q', devbox: 'devbox' };
 
 		/** Filter Agents over a model whose numbers and rows are given, and what it set. */
-		const open = (filter: Setting, loading = false, numbers = { workspace: 3, all: 7 }) => {
+		const open = (filter: Setting, loading = false, numbers = { workspace: 3, all: 7 }, rows: readonly { readonly location: MachineLocation; readonly count: number }[] = [{ location: HERE, count: 2 }, { location: API, count: 1 }]) => {
 			const { pickFilter } = load<typeof import('../ui/pickers/filter')>(require.resolve('../ui/pickers/filter'));
 			const set: Setting[] = [];
 			const changed = new TestEmitter<{ loading: boolean }>();
@@ -657,7 +1021,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			const model = {
 				count: (each: Setting) => each.kind === 'workspace' ? numbers.workspace : each.kind === 'all' ? numbers.all : 0,
 				currentFilter: () => filter,
-				filterRows: () => [{ location: HERE, count: 2 }, { location: API, count: 1 }],
+				filterRows: () => rows,
 				setFilter: (each: Setting) => void set.push(each),
 				state: () => ({ loading: isLoading }),
 				onDidChange: changed.event
@@ -668,7 +1032,46 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 		};
 		const checked = (input: Input) => input.selectedItems.map(item => item.label);
 
-		test('PANEL-2.3: one multi-select titled Filter Agents - All, then Auto, each saying what it shows and its number, then the locations where agents run by machine, this machine first as Local - opening with the current filter checked', async () => {
+		test('PICK-7: All and Auto show no zero count with or without badges', async () => {
+			for (const native of [false, true]) {
+				ui.native = native;
+				const { input, done } = open({ kind: 'workspace' }, false, { workspace: 0, all: 0 }, []);
+				assert.deepStrictEqual(input.items.map(item => [item.description, badgeOf(item)]), [
+					['All machines', undefined], ['This workspace', undefined]
+				]);
+				input.hide();
+				await done;
+			}
+		});
+
+		test('PICK-12: a locally equivalent saved path opens checked', async () => {
+			const folder = process.platform === 'win32' || process.platform === 'darwin' ? '/SHOP' : '/shop/';
+			const { input, done } = open({ kind: 'locations', places: [{ machine: 'here', folder }] });
+			assert.deepStrictEqual(checked(input), ['shop']);
+			input.hide();
+			await done;
+		});
+
+		test('PICK-3, PICK-6, PICK-7, PICK-10: machine names and counts stay as they were when Filter Agents opened', async () => {
+			const original = NAMES.here;
+			delete NAMES.here;
+			const numbers = { workspace: 3, all: 7 };
+			const { input, done } = open({ kind: 'workspace' }, false, numbers);
+			try {
+				assert.strictEqual(input.items[2]?.label, 'This machine');
+				NAMES.here = original;
+				numbers.workspace = 4;
+				input.type('this machine');
+				assert.deepStrictEqual(input.items.filter(item => item.alwaysShow).map(item => item.label), ['shop']);
+				assert.strictEqual(input.item('Auto').description, 'This workspace · 3 agents');
+			} finally {
+				NAMES.here = original;
+				input.hide();
+				await done;
+			}
+		});
+
+		test('PANEL-2.3: one multi-select titled Filter Agents - All, then Auto, each saying what it shows and its number, then the locations where agents run by machine, this machine first as Local - opening with the current filter checked; without the editor\'s update, each number is in the row\'s description', async () => {
 			const { input, done } = open({ kind: 'locations', places: [{ machine: 'devbox', folder: '/work/api' }] });
 			const shown = [input.title, input.placeholder, input.canSelectMany, input.matchOnDescription,
 				input.items.map(item => [item.label, item.kind === -1 ? 'separator' : item.description]), checked(input)];
@@ -684,9 +1087,87 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			one.input.hide();
 			await one.done;
 			assert.deepStrictEqual(singular, ['All machines · 1 agent', 'This workspace · 1 agent']);
+			assert.ok(one.input.items.every(item => !item.buttons?.length), 'no badges without the editor\'s update');
+			// An update that throws is as none
+			ui.native = 'throws';
+			const broken = open({ kind: 'workspace' });
+			const fallback = broken.input.items.map(item => [item.description, item.buttons?.length ?? 0]);
+			broken.input.hide();
+			await broken.done;
+			assert.deepStrictEqual(fallback, [['All machines · 7 agents', 0], ['This workspace · 3 agents', 0], [undefined, 0], ['/ · 2 agents', 0], [undefined, 0], ['/work · 1 agent', 0]]);
 		});
 
-		test('PANEL-2.3: checking All or Auto unchecks every other row, a location unchecks those two, none checked is Auto, all at once (Ctrl+A) is All; Enter applies, Escape changes nothing', async () => {
+		test('PANEL-2.3, ARCHITECTURE-1.2: with the editor\'s update, Filter Agents has no select-all box and each number is a round badge ending its row, every row button always visible', async () => {
+			ui.native = true;
+			const { input, done } = open({ kind: 'workspace' });
+			const picker = input as NativeInput;
+			const rows = picker.items.map(item => [item.label, item.kind === -1 ? 'separator' : item.description, badgeOf(item)?.tooltip]);
+			const all = badgeOf(picker.item('All'))!;
+			const shop = badgeOf(picker.item('shop'))!;
+			// What the extension host sends through its update afterwards keeps every row button shown
+			picker.update({ items: [{ handle: 0, buttons: [{ handle: 0 }] }, { type: 'separator' }], visible: true });
+			input.hide();
+			await done;
+			assert.deepStrictEqual(picker.updates, [
+				{ hideCheckAll: true },
+				{ items: [{ handle: 0, buttons: [{ handle: 0, alwaysVisible: true }] }, { type: 'separator' }], visible: true }
+			]);
+			assert.deepStrictEqual(rows, [
+				['All', 'All machines', '7 agents'], ['Auto', 'This workspace', '3 agents'],
+				['m910q · Local', 'separator', undefined], ['shop', '/', '2 agents'],
+				['devbox', 'separator', undefined], ['api', '/work', '1 agent']
+			]);
+			assert.match(all.dark, /<rect [^>]*fill="#616161"\/>.*fill="#FFFFFF">7<\/text>/u);
+			assert.match(all.light, /<rect [^>]*fill="#CCCCCC"\/>.*fill="#333333">7<\/text>/u);
+			assert.match(shop.dark, />2<\/text>/u);
+		});
+
+		test('PANEL-2.3: each machine lists its repositories by name, each followed at once by its own worktrees by name, then its plain folders by name - a folder inside a repository among them, equal names by their parent folders - and the home folder last, as ~; a row\'s badge is its own count, none for none', async () => {
+			ui.native = true;
+			const home = os.homedir();
+			const at = (...parts: string[]) => path.join(home, ...parts);
+			const here = (place: string, kind: MachineLocation['kind'], more: Partial<MachineLocation> = {}): MachineLocation =>
+				({ machine: 'here', path: place, kind, label: path.basename(place), ...more });
+			const app = { repository: 'app', mainPath: at('code', 'app') };
+			const { input, done } = open({ kind: 'workspace' }, false, undefined, [
+				{ location: here(at('code', 'zoo'), 'main'), count: 1 },
+				{ location: here(at('code', 'app.wt', 'zeta'), 'worktree', app), count: 2 },
+				{ location: here(at('code', 'app', 'extension'), 'folder'), count: 1 },
+				{ location: here(home, 'folder'), count: 1 },
+				{ location: here(at('b', 'notes'), 'folder'), count: 1 },
+				{ location: { machine: 'devbox', path: '/work/api', kind: 'folder', label: 'api' }, count: 1 },
+				{ location: here(at('a', 'notes'), 'folder'), count: 1 },
+				{ location: here(at('code', 'app.wt', 'alpha'), 'worktree', app), count: 1 },
+				{ location: here(at('code', 'app'), 'main'), count: 0 }
+			]);
+			const rows = input.items.slice(2).map(item => [item.label, badgeOf(item)?.tooltip]);
+			const notes = input.items.filter(item => item.label === 'notes').map(item => item.description);
+			input.hide();
+			await done;
+			assert.deepStrictEqual(rows, [
+				['m910q · Local', undefined], ['app', undefined], ['alpha', '1 agent'], ['zeta', '2 agents'], ['zoo', '1 agent'],
+				['extension', '1 agent'], ['notes', '1 agent'], ['notes', '1 agent'], ['~', '1 agent'],
+				['devbox', undefined], ['api', '1 agent']
+			]);
+			assert.deepStrictEqual(notes, [process.platform === 'win32' ? at('a') : '~/a', process.platform === 'win32' ? at('b') : '~/b']);
+		});
+
+		test('PANEL-2.3: a click on a row\'s badge checks or unchecks that row, as a click on its box does', async () => {
+			ui.native = true;
+			const { input, done, set } = open({ kind: 'workspace' });
+			const badge = (label: string) => {
+				const at = input.items.findIndex(item => item.label === label);
+				input.press(at, input.items[at].buttons![0]);
+				return checked(input);
+			};
+			const steps = [badge('shop'), badge('api'), badge('shop'), badge('api'), badge('All'), badge('Auto'), badge('api')];
+			input.accept();
+			await done;
+			assert.deepStrictEqual(steps, [['shop'], ['shop', 'api'], ['api'], ['Auto'], ['All'], ['Auto'], ['api']]);
+			assert.deepStrictEqual(set, [{ kind: 'locations', places: [{ machine: 'devbox', folder: '/work/api' }] }]);
+		});
+
+		test('PICK-9: All and Auto uncheck the other rows, locations uncheck All and Auto, Enter applies, and Escape cancels', async () => {
 			const first = open({ kind: 'workspace' });
 			const { input } = first;
 			const steps: string[][] = [checked(input)];
@@ -698,8 +1179,6 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			steps.push(checked(input));
 			input.check();
 			steps.push(checked(input));
-			input.check('All', 'Auto', 'shop', 'api');
-			steps.push(checked(input));
 			input.check('shop', 'api');
 			input.accept();
 			await first.done;
@@ -708,7 +1187,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			second.input.hide();
 			await second.done;
 			assert.deepStrictEqual([steps, first.set, second.set], [
-				[['Auto'], ['shop'], ['shop', 'api'], ['All'], ['Auto'], ['All']],
+				[['Auto'], ['shop'], ['shop', 'api'], ['All'], ['Auto']],
 				[{ kind: 'locations', places: [{ machine: 'here', folder: '/shop' }, { machine: 'devbox', folder: '/work/api' }] }],
 				[]
 			]);
@@ -756,7 +1235,8 @@ suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.
 			media: { path: '/extension/media' } as never,
 			// Every agent works in a worktree of `shop`: its row says the worktree's folder, then its repository (WORKTREES-1.2)
 			locations: {
-				workspaceLocations: () => [],
+				snapshot: () => ({ folders: [], locations: [], pending: false }),
+				locationAt: unexpected, readFolder: unexpected,
 				placeOf: (machine, folder) => ({ machine, path: folder, kind: 'worktree', label: 'login-fix', repository: 'shop' }),
 				refresh: async () => undefined
 			},

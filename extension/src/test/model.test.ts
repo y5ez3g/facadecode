@@ -233,20 +233,19 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		]);
 	});
 
-	test('PANEL-2.3, 4.3: checked locations show the agents working there; Filter Agents lists where agents run and the checked ones, with their numbers; New Agent starts at the one location checked', async () => {
+	test('PICK-2, PICK-6, PICK-11, PICK-12: checked locations show their agents and stay listed with their opening counts', async () => {
 		const model = make();
 		agents.add(run(1));
 		agents.add(run(2, { cwd: LOGIN.path }));
 		agents.add(run(3, { cwd: LOGIN.path }));
 		await tick();
-		model.setFilter({ kind: 'locations', places: [{ machine: HERE, folder: LOGIN.path }] });
+		model.setFilter({ kind: 'locations', places: [{ machine: HERE, folder: `${LOGIN.path}/` }] });
 		await tick();
-		const one = [names(model.state()), model.startOfFilter()];
+		const one = names(model.state());
 		model.setFilter({ kind: 'locations', places: [{ machine: HERE, folder: LOGIN.path }, { machine: HERE, folder: '/gone' }] });
 		await tick();
-		assert.deepStrictEqual([one, model.startOfFilter(), model.filterRows().map(row => [row.location.path, row.count])], [
-			[['Agent 2', 'Agent 3'], { machineId: HERE, folder: LOGIN.path }],
-			undefined,
+		assert.deepStrictEqual([one, model.filterRows().map(row => [row.location.path, row.count])], [
+			['Agent 2', 'Agent 3'],
 			[[MAIN.path, 1], [LOGIN.path, 2], ['/gone', 0]]
 		]);
 	});
@@ -343,6 +342,23 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		agents.remove(key(2));
 		await tick();
 		assert.deepStrictEqual([kept, model.selectedAgent(), model.state().exited], [key(2), undefined, [key(2)]]);
+	});
+
+	test('PANEL-2.3: a worktree listed in Filter Agents brings its repository\'s row, which counts the main folder\'s agents alone; checking it shows those agents, not its worktrees\'', async () => {
+		const fix: MachineLocation = { ...LOGIN, path: '/shop.worktrees/fix', label: 'fix', mainPath: MAIN.path };
+		locations.known.push(fix);
+		agents.add(run(1, { cwd: fix.path }));
+		const model = make();
+		await tick();
+		const listed = model.filterRows().map(row => [row.location.path, row.location.kind, row.count]);
+		agents.add(run(2));
+		model.setFilter({ kind: 'locations', places: [{ machine: HERE, folder: MAIN.path }] });
+		await tick();
+		assert.deepStrictEqual([listed, names(model.state()), model.filterRows().map(row => [row.location.path, row.count])], [
+			[[fix.path, 'worktree', 1], [MAIN.path, 'main', 0]],
+			['Agent 2'],
+			[[fix.path, 1], [MAIN.path, 1]]
+		]);
 	});
 
 	test('PANEL-2.1: a reload keeps the selected card by its agent reference, telling apart the same agent number on two machines', async () => {

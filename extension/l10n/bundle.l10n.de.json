@@ -196,7 +196,6 @@
 	"Enter a path": "Pfad eingeben",
 	"Enter an absolute path": "Absoluten Pfad eingeben",
 	"Could not read folder {0}": "Ordner {0} konnte nicht gelesen werden",
-	"The machine for location {0} is disconnected": "Die Maschine des Arbeitsorts {0} ist getrennt",
 	"Unavailable: {0}": "Nicht verfügbar: {0}",
 	"New worktree from {0}": "Neuer Worktree basierend auf {0}",
 	"Location": "Arbeitsort",

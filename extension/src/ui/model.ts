@@ -2,9 +2,10 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as path from 'path';
 import { isEqualPath, isInsideFolder } from '../base/files';
 import type { AgentState } from '../base/frameworkProtocol';
-import { repeatedNames } from '../core/names';
+import { leadingRepository, repeatedNames } from '../core/names';
 import type { Agents, Disposable, Event, LocationCatalog, MachineLocation, RunChange, RunFacts, RunId } from '../core/ports';
 import type { DetailFacts, PanelState } from '../webview/protocol';
 import { cardOf, CardWords } from './cardView';
@@ -225,13 +226,6 @@ export class PanelModel implements Disposable {
 		this.schedule();
 	}
 
-	/** Where New Agent starts from the filtered empty panel (PANEL-1.2, 4.3): the filter's location where it checks exactly one. */
-	startOfFilter(): { readonly machineId: string; readonly folder: string } | undefined {
-		const filter = this.resolved();
-		return filter.kind === 'locations' && filter.places.length === 1 && !filter.legacy?.length
-			? { machineId: filter.places[0].machine, folder: filter.places[0].folder } : undefined;
-	}
-
 	/** How many running agents `filter` shows (PANEL-2.3), from the records already held. */
 	count(filter: PanelFilterSetting): number {
 		const matches = this.matching(filter);
@@ -255,6 +249,14 @@ export class PanelModel implements Disposable {
 			const key = this.placeKey(place.machine, place.folder);
 			if (!rows.has(key)) {
 				rows.set(key, { location: this.deps.locations.placeOf(place.machine, place.folder), count: 0 });
+			}
+		}
+		// Each worktree listed brings its repository's row, which counts the agents of the main folder alone (PANEL-2.3)
+		for (const { location } of [...rows.values()]) {
+			const main = leadingRepository(location, (machine, folder) => this.deps.locations.placeOf(machine, folder));
+			const key = main && this.placeKey(main.machine, main.path);
+			if (main && key && !rows.has(key)) {
+				rows.set(key, { location: main, count: 0 });
 			}
 		}
 		return [...rows.values()];
@@ -550,7 +552,9 @@ export class PanelModel implements Disposable {
 
 	/** One key for a folder on a machine: this machine's in its file system's letter case. */
 	private placeKey(machine: string, folder: string): string {
-		return JSON.stringify([machine, machine === this.deps.hostMachineId() && (process.platform === 'win32' || process.platform === 'darwin') ? folder.toLowerCase() : folder]);
+		const local = machine === this.deps.hostMachineId();
+		const key = local ? path.resolve(folder) : folder;
+		return JSON.stringify([machine, local && (process.platform === 'win32' || process.platform === 'darwin') ? key.toLowerCase() : key]);
 	}
 }
 

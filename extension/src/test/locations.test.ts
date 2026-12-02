@@ -21,26 +21,63 @@ suite('Workspace locations (WORKTREES-1.3)', () => {
 	};
 	const { FrameworkLocations } = withModules({ vscode })<typeof import('../host/framework/catalog')>(require.resolve('../host/framework/catalog'));
 
-	test('PANEL-2.3, WORKTREES-1.3: an agent appearing outside every workspace location reads them again, so a worktree that Shell or another window made is shown under Auto; one inside them or on another machine reads nothing', async () => {
+	test('PICK-13, WORKTREES-1.3: the watch learns new folders and refreshes the workspace for local arrivals outside it', async () => {
 		const worktree = '/shop.worktrees/handoff';
 		const main: LocationListResult['locations'][number] = { location_id: 'loc-main', path: SHOP.path, label: 'shop', kind: 'main', source_folder: SHOP.path };
 		let rows = [main];
-		let reads = 0;
+		const sub = path.join(SHOP.path, 'src');
+		const reads: unknown[] = [];
 		const locations = new FrameworkLocations({
 			hostMachineId: () => HOST,
 			folders: () => [SHOP],
 			onDidChangeFolders: new TestEmitter<void>().event,
-			list: async () => { reads++; return { locations: rows }; },
+			list: async args => {
+				reads.push(args);
+				const folder = args.folders?.[0] ?? assert.fail('expected folder');
+				return { locations: folder === SHOP.path ? rows : [{ location_id: 'other', path: folder, label: folder, kind: 'folder' }] };
+			},
 			log: { event: assert.fail }
 		});
 		try {
 			await locations.refresh();
 			rows = [main, { location_id: 'loc-handoff', path: worktree, label: 'handoff', kind: 'worktree', source_folder: SHOP.path }];
-			await locations.agentAt(HOST, path.join(SHOP.path, 'src'));
+			await Promise.all([locations.agentAt(HOST, sub), locations.agentAt(HOST, sub), locations.agentAt('gpu-id', worktree)]);
 			await locations.agentAt('gpu-id', worktree);
-			assert.strictEqual(reads, 1);
+			assert.equal(locations.locationAt('gpu-id', worktree)?.kind, 'folder');
+			assert.equal(locations.locationAt(HOST, sub)?.kind, 'folder');
+			assert.equal(locations.placeOf('gpu-id', '/checked-but-unknown').kind, 'folder');
 			await locations.agentAt(HOST, worktree);
-			assert.deepStrictEqual([reads, locations.workspaceLocations().map(location => location.path)], [2, [SHOP.path, worktree]]);
+			assert.deepStrictEqual(locations.workspaceLocations().map(location => location.path), [SHOP.path, worktree]);
+			assert.deepStrictEqual(reads, [
+				{ folders: [SHOP.path] }, { folders: [sub] }, { folders: [worktree], scope: { kind: 'machine', machine: 'gpu-id' } }, { folders: [SHOP.path] }
+			]);
+		} finally {
+			locations.dispose();
+		}
+	});
+
+	test('PANEL-2.3: a worktree\'s location names its repository\'s main folder, which leads it in the pickers - from the workspace\'s read and from a folder read on another machine', async () => {
+		const main: LocationListResult['locations'][number] = { location_id: 'loc-main', path: SHOP.path, label: 'shop', kind: 'main', source_folder: SHOP.path };
+		const worktree: LocationListResult['locations'][number] = { location_id: 'loc-fix', path: '/shop.worktrees/fix', label: 'fix', kind: 'worktree', source_folder: SHOP.path };
+		const locations = new FrameworkLocations({
+			hostMachineId: () => HOST,
+			folders: () => [SHOP],
+			onDidChangeFolders: new TestEmitter<void>().event,
+			list: async args => args.scope?.kind === 'machine'
+				? { locations: [{ location_id: 'r-main', path: '/home/ada/app', label: 'app', kind: 'main' }, { location_id: 'r-wt', path: '/home/ada/app.wt/ui', label: 'ui', kind: 'worktree' }] }
+				: { locations: [main, worktree] },
+			log: { event: assert.fail }
+		});
+		try {
+			await locations.refresh();
+			const remote = await locations.readFolder('gpu-id', '/home/ada/app.wt/ui');
+			assert.deepStrictEqual([
+				locations.workspaceLocations().map(each => [each.path, each.kind, each.repository, each.mainPath]),
+				[remote.location.path, remote.location.repository, remote.location.mainPath, remote.repository]
+			], [
+				[[SHOP.path, 'main', undefined, undefined], [worktree.path, 'worktree', 'shop', SHOP.path]],
+				['/home/ada/app.wt/ui', 'app', '/home/ada/app', 'app']
+			]);
 		} finally {
 			locations.dispose();
 		}
@@ -55,7 +92,10 @@ suite('Workspace locations (WORKTREES-1.3)', () => {
 			hostMachineId: () => HOST,
 			folders: () => [SHOP],
 			onDidChangeFolders: new TestEmitter<void>().event,
-			list: async () => { if (++reads === 1) { await first; } return { locations: [main] }; },
+			list: async args => {
+				if (args.folders?.[0] === SHOP.path && ++reads === 1) { await first; }
+				return { locations: [main] };
+			},
 			log: { event: assert.fail }
 		});
 		try {
@@ -67,6 +107,28 @@ suite('Workspace locations (WORKTREES-1.3)', () => {
 			answerFirst();
 			await Promise.all([firstRead, ...arrivals]);
 			assert.strictEqual(reads, 2);
+		} finally {
+			locations.dispose();
+		}
+	});
+
+	test('PICK-25, PICK-55: a failed workspace read tries each folder and reports the original error if all fail', async () => {
+		const guide: WorkspaceFolderInfo = { index: 1, name: 'guide', uri: 'file:///guide', path: '/guide' };
+		const calls: unknown[] = [];
+		const unavailable = new Error('workspace unavailable');
+		const locations = new FrameworkLocations({
+			hostMachineId: () => HOST,
+			folders: () => [SHOP, guide],
+			onDidChangeFolders: new TestEmitter<void>().event,
+			list: async args => {
+				calls.push(args);
+				throw args.folders?.length === 2 ? unavailable : new Error('folder unavailable');
+			},
+			log: { event: assert.fail }
+		});
+		try {
+			await assert.rejects(locations.refresh(), { message: unavailable.message });
+			assert.deepStrictEqual(calls, [{ folders: [SHOP.path, guide.path] }, { folders: [SHOP.path] }, { folders: [guide.path] }]);
 		} finally {
 			locations.dispose();
 		}

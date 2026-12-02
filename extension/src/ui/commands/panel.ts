@@ -95,9 +95,7 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 					return opened ? undefined : 'failed';
 				}
 				case 'new':
-					// At the filter's location where it checks exactly one (PANEL-1.2)
-					const at = model.startOfFilter();
-					await launch.newAgent(at && { machine: at.machineId, folder: at.folder });
+					await launch.newAgent();
 					return undefined;
 				case 'resume':
 					await pickers.resumeAgent();

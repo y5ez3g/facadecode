@@ -69,7 +69,7 @@ suite('Entry icons (CONFIGURATION-2.4)', () => {
 					reorderPins: () => undefined, open: async () => false, stop: async () => undefined,
 					setPinned: async () => undefined, rename: async () => undefined, title: async () => undefined },
 				locations: { snapshot: () => ({ locations: [], folders: [], pending: false }), resolve: () => undefined,
-					refresh: async () => undefined, onDidChange: emitter.event, onDidRemove: emitter.event, removalOf: () => undefined,
+					refresh: async () => undefined, onDidChange: emitter.event,
 					workspaceLocations: () => [], placeOf: () => assert.fail(), locationAt: () => undefined, readFolder: () => assert.fail() },
 				pickers: { hostMachineId: () => 'here', machines: () => [], icons: () => icon } as never,
 				onDidActivate: emitter.event, onDidChangeSettings: settings.event, openSettings: async () => undefined,

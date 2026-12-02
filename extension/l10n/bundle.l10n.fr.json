@@ -196,7 +196,6 @@
 	"Enter a path": "Entrez un chemin",
 	"Enter an absolute path": "Entrez un chemin absolu",
 	"Could not read folder {0}": "Impossible de lire le dossier {0}",
-	"The machine for location {0} is disconnected": "La machine de l'emplacement {0} est déconnectée",
 	"Unavailable: {0}": "Non disponible : {0}",
 	"New worktree from {0}": "Nouvelle arborescence de travail à partir de {0}",
 	"Location": "Emplacement",

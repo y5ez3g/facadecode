@@ -36,6 +36,7 @@ const AGENT_OUTPUT_SCHEME = 'facade-agent-output';
 declare const FACADE_TEST_MODE: boolean;
 
 class PinResumeError extends Error {}
+class AgentOpenError extends Error {}
 
 function unconfirmedPinStart(): Error {
 	return new PinResumeError(vscode.l10n.t('its previous start did not complete'));
@@ -56,13 +57,13 @@ function pinTarget(pin: Pin): string {
 	return agentTarget({ name: pin.name, cli: pin.conversation.cli, reference: '', repeated: false });
 }
 
-function openFailure(target: string, error: unknown): Error {
+function openFailure(target: string, error: unknown): AgentOpenError {
 	let reason = messageOf(error);
 	if (error instanceof TerminalAgentError) {
 		reason = error.reason === 'ended' ? vscode.l10n.t('the agent has ended. Use Resume Agent to continue')
 			: vscode.l10n.t('the agent is no longer running');
 	}
-	return new Error(vscode.l10n.t('Could not open {0}: {1}.', target, reason), { cause: error });
+	return new AgentOpenError(vscode.l10n.t('Could not open {0}: {1}.', target, reason), { cause: error });
 }
 
 function tracePinRestore(phase: string, detail: unknown): void {
@@ -188,7 +189,7 @@ export class FrameworkAgents implements vscode.Disposable {
 		this.deps.workspace.reorderPins(ids);
 	}
 
-	async start(input: StartArgs, onStarted: (agent: Pick<AgentInfo, 'reference' | 'cwd'>) => void): Promise<RunId> {
+	async start(input: StartArgs, onStarted: (agent: Pick<AgentInfo, 'reference' | 'cwd'>) => void): Promise<RunId | undefined> {
 		const record = await this.startRecord(input, `start-${randomBytes(16).toString('hex')}`);
 		const model = record.model ?? input.model;
 		const effort = record.effort ?? input.effort;
@@ -203,7 +204,14 @@ export class FrameworkAgents implements vscode.Disposable {
 		const pin = this.pins().find(each => agentKey(referenceOfPin(each)) === run);
 		if (pin) { this.deps.workspace.replacePin(pin, { ...pin, launch }); }
 		onStarted(record);
-		return this.show(record);
+		try {
+			return await this.show(record);
+		} catch (error) {
+			if (!(error instanceof AgentOpenError)) { throw error; }
+			// AGENT-8: the start succeeded. Report the tab failure and leave the card unselected.
+			this.deps.notifyError(error);
+			return undefined;
+		}
 	}
 
 	private async startRecord(input: StartArgs, requestId: string): Promise<AgentInfo> {

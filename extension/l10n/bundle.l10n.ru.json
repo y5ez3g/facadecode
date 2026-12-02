@@ -196,7 +196,6 @@
 	"Enter a path": "Введите путь",
 	"Enter an absolute path": "Введите абсолютный путь",
 	"Could not read folder {0}": "Не удалось прочитать папку {0}",
-	"The machine for location {0} is disconnected": "Машина расположения {0} отключена",
 	"Unavailable: {0}": "Недоступно: {0}",
 	"New worktree from {0}": "Новое рабочее дерево из {0}",
 	"Location": "Расположение",

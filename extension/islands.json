@@ -59,6 +59,7 @@
 			"Card model and filtering": ["isEqualPath", "isInsideFolder"],
 			"Directory catalog and history": ["folderKeyOf", "isEqualPath", "isInsideFolder"],
 			"Legacy migration": ["isSameFolder", "realFolderOf", "replaceFile"],
+			"Location rows": ["isEqualPath"],
 			"New Agent flow": ["isEqualPath"],
 			"Pin recovery": ["isSameFolder"],
 			"Roster and Pins": ["isSameFolder", "replaceFile"],
@@ -130,17 +131,17 @@
 		},
 		"core/names.ts": {
 			"Agent pickers": ["normalizeName"],
-			"Card model and filtering": ["repeatedNames"],
+			"Card model and filtering": ["leadingRepository", "repeatedNames"],
 			"Editor tabs": ["repeatedNames"],
 			"Location rows": ["PlaceText", "placeText"],
-			"New Agent flow": ["normalizeName"]
+			"New Agent flow": ["leadingRepository", "normalizeName"]
 		},
 		"core/ports.ts": {
 			"Agent operations": ["FacadeResult", "FrameworkPin", "LocationPort", "LogPort", "Pin", "PinLaunch", "RunChange", "RunFacts", "RunId", "SaidSource"],
 			"Agent pickers": ["Agents", "FacadeShell", "HumanPort", "LocationCatalog", "LogPort", "RunFacts", "RunId"],
 			"Card model and filtering": ["Agents", "Disposable", "Event", "FacadeResult", "LocationCatalog", "LogPort", "MachineLocation", "RunChange", "RunFacts", "RunId"],
 			"Connection and reconnect": ["Disposable", "Event"],
-			"Directory catalog and history": ["Catalog", "Disposable", "Event", "FolderRead", "LaunchPreferences", "Location", "LocationCatalog", "LocationId", "LocationRemoval", "LogPort", "MachineLocation", "WorkspaceFolderInfo"],
+			"Directory catalog and history": ["Catalog", "Disposable", "Event", "FolderRead", "LaunchPreferences", "Location", "LocationCatalog", "LocationId", "LogPort", "MachineLocation", "WorkspaceFolderInfo"],
 			"Editor tabs": ["Disposable", "PairFacts", "RunId"],
 			"Legacy migration": ["FrameworkPin", "Pin"],
 			"Location rows": ["MachineLocation"],
@@ -290,12 +291,12 @@
 		},
 		"ui/pickers/location.ts": {
 			"Agent pickers": ["placeTextOf"],
-			"Card model and filtering": ["byMachine", "locationItem"],
-			"New Agent flow": ["byMachine", "locationItem", "placeTextOf"],
+			"Card model and filtering": ["badgeButton", "byMachine", "locationItem", "nativeLook"],
+			"New Agent flow": ["byMachine", "locationItem", "nativeLook", "placeTextOf"],
 			"Webview": ["placeTextOf"]
 		},
 		"ui/pickers/newAgent.ts": {
-			"Agent pickers": ["LaunchPickerDeps", "LaunchStart", "newAgent"]
+			"Agent pickers": ["LaunchPickerDeps", "newAgent"]
 		},
 		"ui/pickers/search.ts": {
 			"Agent pickers": ["matchesCliSearch"]

@@ -196,7 +196,6 @@
 	"Enter a path": "Bir yol girin",
 	"Enter an absolute path": "Mutlak bir yol girin",
 	"Could not read folder {0}": "{0} klasörü okunamadı",
-	"The machine for location {0} is disconnected": "{0} konumunun makinesiyle bağlantı kesik",
 	"Unavailable: {0}": "Kullanılamıyor: {0}",
 	"New worktree from {0}": "{0} kaynağından yeni çalışma ağacı",
 	"Location": "Konum",

@@ -196,7 +196,6 @@
 	"Enter a path": "輸入路徑",
 	"Enter an absolute path": "輸入絕對路徑",
 	"Could not read folder {0}": "無法讀取資料夾 {0}",
-	"The machine for location {0} is disconnected": "位置 {0} 所在的機器已中斷連線",
 	"Unavailable: {0}": "無法使用：{0}",
 	"New worktree from {0}": "從 {0} 新增工作樹",
 	"Location": "位置",

@@ -196,7 +196,6 @@
 	"Enter a path": "경로 입력",
 	"Enter an absolute path": "절대 경로 입력",
 	"Could not read folder {0}": "폴더 {0}을(를) 읽을 수 없습니다",
-	"The machine for location {0} is disconnected": "작업 위치 {0}의 머신 연결이 끊겼습니다",
 	"Unavailable: {0}": "사용할 수 없음: {0}",
 	"New worktree from {0}": "{0}에서 만드는 새 작업 트리",
 	"Location": "작업 위치",

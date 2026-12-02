@@ -196,7 +196,6 @@
 	"Enter a path": "Wprowadź ścieżkę",
 	"Enter an absolute path": "Wprowadź ścieżkę bezwzględną",
 	"Could not read folder {0}": "Nie można odczytać folderu {0}",
-	"The machine for location {0} is disconnected": "Maszyna lokalizacji {0} jest rozłączona",
 	"Unavailable: {0}": "Niedostępne: {0}",
 	"New worktree from {0}": "Nowe drzewo robocze z {0}",
 	"Location": "Lokalizacja",

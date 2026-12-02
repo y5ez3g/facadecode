@@ -2,16 +2,17 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// New Agent's Location step and New Location's steps (LIFECYCLE-1.3): every location shown is one Facade Framework read.
+// New Agent's Location and New Location steps (PICK-24 to PICK-28).
 
 import * as vscode from 'vscode';
 import { clauseOf, messageOf } from '../../base/errors';
 import { isEqualPath } from '../../base/files';
 import type { MachineInfo } from '../../base/frameworkProtocol';
+import { leadingRepository } from '../../core/names';
 import type { FolderRead, HumanPort, LocationCatalog, MachineLocation } from '../../core/ports';
 import { plainText } from '../presentation';
-import { byMachine, locationItem } from './location';
-import { BACK, Flow } from './stepping';
+import { byMachine, locationItem, nativeLook } from './location';
+import { BACK, Flow, pickLoaded } from './stepping';
 
 /** Where New Agent starts its agent: a location, or a worktree to make from it on `branch` (WORKTREES-5.1). */
 export interface LaunchTarget {
@@ -32,11 +33,6 @@ export interface LaunchLocationDeps {
 /** The states of a remote machine Facade Framework can connect to or wake (LIFECYCLE-1.3). */
 const REACHABLE: readonly MachineInfo['state'][] = ['online', 'connecting', 'disconnected', 'sleeping'];
 
-/** Whether a start can reach `machine`: this one, or one Facade Framework can connect to or wake. */
-export function isReachable(deps: Pick<LaunchLocationDeps, 'hostMachineId' | 'machines'>, machine: string): boolean {
-	return machine === deps.hostMachineId() || deps.machines().some(each => each.machine_id === machine && REACHABLE.includes(each.state));
-}
-
 /** A machine's name; this one's `This machine` where Facade Framework reports none. */
 export function machineNameOf(deps: Pick<LaunchLocationDeps, 'hostMachineId' | 'machines'>, machine: string): string {
 	const name = deps.machines().find(each => each.machine_id === machine)?.name;
@@ -53,6 +49,7 @@ function stateText(state: MachineInfo['state']): string {
 }
 
 type LocationRow = vscode.QuickPickItem & { readonly location?: MachineLocation; readonly does?: 'new' };
+type PlaceRow = LocationRow & { readonly location: MachineLocation };
 
 /** Drafts kept while the person goes back and forth: a path per machine, a branch per folder. */
 interface Drafts {
@@ -61,64 +58,86 @@ interface Drafts {
 }
 
 /**
- * `New Agent · Location` (LIFECYCLE-1.3), after the workspace's folders and the agents' folders have been read again: a failed read says
- * so and leaves New Agent as it was. Answers the location chosen, `BACK`, or none where the person ended the flow.
+ * PICK-24, PICK-25, PICK-55: show known locations while the shared workspace read finds new ones.
  */
 export async function chooseLocation(deps: LaunchLocationDeps, flow: Flow, current: LaunchTarget): Promise<LaunchTarget | typeof BACK | undefined> {
-	try {
-		const read = await flow.checking(async () => {
-			await deps.locations.refresh(deps.agentFolders());
-			return true;
-		});
-		if (!read) { return undefined; }
-	} catch (error) {
-		deps.human.error(vscode.l10n.t("Could not read locations: {0}.", clauseOf(messageOf(error))), {});
-		return BACK;
-	}
 	const host = deps.hostMachineId();
 	const same = (a: MachineLocation, machine: string, folder: string) =>
 		a.machine === machine && (machine === host ? isEqualPath(a.path, folder) : a.path === folder);
-	const rows = (): LocationRow[] => {
+	const notifyError = (error: unknown) => deps.human.error(vscode.l10n.t("Could not read locations: {0}.", clauseOf(messageOf(error))), {});
+	const drafts: Drafts = { paths: new Map(), branches: new Map() };
+	let atNewLocation = false;
+	let workspaceRead: Promise<void> | undefined;
+	let peerRead: Promise<MachineLocation[]> | undefined;
+	for (;;) {
 		const agents = deps.agentFolders();
-		const listed: MachineLocation[] = [];
+		const machines = deps.machines();
+		const places: PlaceRow[] = [];
+		const separators = new Map<string, vscode.QuickPickItem>();
+		let badges = false;
 		const add = (location: MachineLocation) => {
-			if (!listed.some(each => same(each, location.machine, location.path))) { listed.push(location); }
+			if (!places.some(each => same(each.location, location.machine, location.path))) {
+				const count = agents.filter(agent => same(location, agent.machine, agent.folder)).length;
+				places.push({ ...locationItem(location, count, host, badges), location });
+			}
 		};
-		deps.locations.workspaceLocations().forEach(add);
-		agents.forEach(({ machine, folder }) => add(deps.locations.placeOf(machine, folder)));
-		add(current.location);
-		const items = listed.map(location => ({
-			...locationItem(location, agents.filter(agent => same(location, agent.machine, agent.folder)).length, host), location
-		}));
-		return [
-			...byMachine(items, host, machine => deps.machines().find(each => each.machine_id === machine)?.name),
+		const addRepositories = () => {
+			for (const { location } of [...places]) {
+				const main = leadingRepository(location, (machine, folder) => deps.locations.placeOf(machine, folder));
+				if (main) { add(main); }
+			}
+		};
+		const options: LocationRow[] = [
 			{ label: vscode.l10n.t("Options"), kind: vscode.QuickPickItemKind.Separator },
 			{ label: vscode.l10n.t("New Location..."), iconPath: new vscode.ThemeIcon('add'), does: 'new' }
 		];
-	};
-	const drafts: Drafts = { paths: new Map(), branches: new Map() };
-	let at: MachineLocation | 'new' = current.location;
-	const activeOf = (items: readonly LocationRow[]) => at === 'new'
-		? items.find(item => item.does === 'new')
-		: items.find(item => item.location && same(item.location, (at as MachineLocation).machine, (at as MachineLocation).path));
-	for (;;) {
-		const items = rows();
-		const picked = await flow.pick<LocationRow>({
-			title: vscode.l10n.t("New Agent · Location"), placeholder: vscode.l10n.t("Select a location"), items, active: activeOf(items),
-			back: true, matchOnDescription: true, accepts: row => row.location !== undefined || row.does !== undefined,
-			// The rows follow the catalog as it is read again, the cursor staying on its row (LIFECYCLE-1.3)
-			live: picker => deps.locations.onDidChange(() => {
-				const focused = picker.activeItems[0];
-				if (focused) { at = focused.location ?? 'new'; }
-				const next = rows();
-				picker.items = next;
-				const active = activeOf(next);
-				if (active) { picker.activeItems = [active]; }
-			})
+		const ordered = (): LocationRow[] => [
+			...byMachine(places, host, machine => machines.find(each => each.machine_id === machine)?.name, separators), ...options
+		];
+		const readPeers = async (): Promise<MachineLocation[]> => {
+			const folders = new Map(agents.filter(agent => agent.machine !== host)
+				.map(agent => [JSON.stringify([agent.machine, agent.folder]), agent]));
+			const remote = await Promise.all([...folders.values()].map(async ({ machine, folder }) => {
+				const known = deps.locations.locationAt(machine, folder);
+				if (known) { return known; }
+				try {
+					await deps.locations.readFolder(machine, folder);
+				} catch {
+					// A peer folder that cannot be read can still be selected by its path.
+				}
+				return deps.locations.placeOf(machine, folder);
+			}));
+			if (current.location.machine !== host) { remote.push(current.location); }
+			return remote;
+		};
+		const picked = await pickLoaded<LocationRow>(flow, { notifyError }, {
+			title: vscode.l10n.t("New Agent · Location"), placeholder: vscode.l10n.t("Select a location"),
+			back: true, accepts: row => row.location !== undefined || row.does !== undefined,
+			initial: picker => {
+				badges = nativeLook(picker);
+				deps.locations.workspaceLocations().forEach(add);
+				agents.filter(agent => agent.machine === host).forEach(({ machine, folder }) => add(deps.locations.placeOf(machine, folder)));
+				if (current.location.machine === host) { add(current.location); }
+				addRepositories();
+				const active = atNewLocation ? options[1] : places.find(row => same(row.location, current.location.machine, current.location.path));
+				return { items: ordered(), active };
+			},
+			load: async draw => {
+				const addBatch = (locations: readonly MachineLocation[]) => {
+					const before = places.length;
+					locations.forEach(add);
+					addRepositories();
+					if (places.length > before) { draw({ items: ordered() }); }
+				};
+				await Promise.all([
+					(workspaceRead ??= deps.locations.refresh()).then(() => addBatch(deps.locations.workspaceLocations())),
+					(peerRead ??= readPeers()).then(addBatch)
+				]);
+			}
 		});
 		if (!picked || picked === BACK) { return picked; }
 		if (picked.item.location) { return { location: picked.item.location }; }
-		at = 'new';
+		atNewLocation = true;
 		const made = await newLocation(deps, flow, current, drafts);
 		if (made !== BACK) { return made; }
 	}

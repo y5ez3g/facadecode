@@ -7,12 +7,14 @@ import * as vscode from 'vscode';
 import type { DaemonOperations } from '../../base/frameworkProtocol';
 import { messageOf } from '../../base/errors';
 import { folderKeyOf, isEqualPath, isInsideFolder } from '../../base/files';
-import type { Catalog, Disposable, Event, FolderRead, LaunchPreferences, Location, LocationCatalog, LocationId, LocationRemoval, LogPort, MachineLocation, WorkspaceFolderInfo } from '../../core/ports';
+import type { Catalog, Disposable, Event, FolderRead, LaunchPreferences, Location, LocationCatalog, LocationId, LogPort, MachineLocation, WorkspaceFolderInfo } from '../../core/ports';
 
 type LocationListArgs = DaemonOperations['location.list']['args'];
 type LocationListResult = DaemonOperations['location.list']['result'];
 type LocationRows = LocationListResult['locations'];
 type FolderRequest = { readonly machine: string; readonly folder: string };
+/** A repository: its name and its main folder, or a bare repository's own. */
+type Repository = { readonly name: string; readonly path: string };
 
 interface FolderReport {
 	read?: { readonly exact?: MachineLocation };
@@ -30,11 +32,8 @@ interface LocationOptions {
 /** Facade Framework's locations for this workspace, associated with their source roots (RULES-6.5). */
 export class FrameworkLocations implements LocationCatalog, Disposable {
 	private readonly changed = new vscode.EventEmitter<void>();
-	private readonly removed = new vscode.EventEmitter<LocationRemoval>();
 	readonly onDidChange = this.changed.event;
-	readonly onDidRemove = this.removed.event;
 	private readonly subscription: Disposable;
-	private readonly removals = new Map<LocationId, LocationRemoval['cause']>();
 	private rows: LocationRows = [];
 	private workspaceRows: LocationRows = [];
 	private workspacePlaces = new Map<string, MachineLocation>();
@@ -66,18 +65,7 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 			return this.catalog.locations.find(location => isEqualPath(location.path, key));
 		}
 		const key = this.folderKey(machine, folder);
-		const report = this.folderReports.get(key);
-		if (report?.read) {
-			return report.read.exact;
-		}
-		const workspacePlace = this.workspacePlaces.get(key);
-		if (workspacePlace) {
-			return workspacePlace;
-		}
-		if (!report) {
-			void this.readForCatalog(machine, folder);
-		}
-		return undefined;
+		return this.workspacePlaces.get(key) ?? this.folderReports.get(key)?.read?.exact;
 	}
 
 	workspaceLocations(): readonly MachineLocation[] {
@@ -104,7 +92,7 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 				const row = exact ?? (locations[0]?.kind === 'main' ? locations[1] : undefined) ?? locations[0];
 				const repository = this.repositoryOf(machine, locations);
 				const location = row ? machineLocation(machine, row, repository) : this.plainFolder(machine, folder);
-				const selected: FolderRead = repository === undefined ? { location } : { location, repository };
+				const selected: FolderRead = repository === undefined ? { location } : { location, repository: repository.name };
 				report.read = { exact: exact ? location : undefined };
 				this.changed.fire();
 				return selected;
@@ -139,14 +127,14 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 		return { machine, path: folder, kind: 'folder', label: this.folderName(machine, folder) };
 	}
 
-	private repositoryOf(machine: string, rows: LocationRows): string | undefined {
+	private repositoryOf(machine: string, rows: LocationRows): Repository | undefined {
 		const main = rows.find(row => row.kind === 'main');
 		if (main) {
-			return this.folderName(machine, main.path);
+			return { name: this.folderName(machine, main.path), path: main.path };
 		}
 		// The first row of a bare repository is the repository's own folder.
 		if (rows[0]?.kind === 'folder' && rows.some(row => row.kind === 'worktree')) {
-			return this.folderName(machine, rows[0].path);
+			return { name: this.folderName(machine, rows[0].path), path: rows[0].path };
 		}
 		return undefined;
 	}
@@ -156,11 +144,21 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 	 * since the workspace's locations were read, by Shell or another window: they are read again (WORKTREES-1.3, PANEL-2.3). With a
 	 * read in flight, such as the window's first one while its first agents arrive, one more read follows it for all of them.
 	 */
-	agentAt(machine: string, folder: string): Promise<void> {
-		if (machine !== this.options.hostMachineId()
-			|| [...this.workspacePlaces.values()].some(place => isEqualPath(folder, place.path) || isInsideFolder(folder, place.path))) {
-			return Promise.resolve();
+	async agentAt(machine: string, folder: string): Promise<void> {
+		try {
+			if (machine === this.options.hostMachineId()
+				&& ![...this.workspacePlaces.values()].some(place => isEqualPath(folder, place.path) || isInsideFolder(folder, place.path))) {
+				await this.refreshAfterPending();
+			}
+		} finally {
+			// PICK-13: learn unknown running folders from the watch, so opening a picker needs no read.
+			if (!this.locationAt(machine, folder) && !this.folderReports.has(this.folderKey(machine, folder))) {
+				await this.readForCatalog(machine, folder);
+			}
 		}
+	}
+
+	private refreshAfterPending(): Promise<void> {
 		if (!this.pending) {
 			return this.refreshWorkspace();
 		}
@@ -168,10 +166,6 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 			this.queued = undefined;
 			return this.refreshWorkspace();
 		});
-	}
-
-	removalOf(id: LocationId): LocationRemoval['cause'] | undefined {
-		return this.removals.get(id);
 	}
 
 	refresh(requested: readonly FolderRequest[] = []): Promise<void> {
@@ -260,36 +254,16 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 		this.pending = undefined;
 		this.subscription.dispose();
 		this.changed.dispose();
-		this.removed.dispose();
 	}
 
 	private publish(folders: readonly WorkspaceFolderInfo[], pending: boolean): void {
 		const locations = locationsOf(folders, this.rows);
-		const before = this.catalog.locations;
 		this.catalog = { folders, locations, pending };
-		const present = new Set(locations.map(location => location.id));
-		for (const id of present) {
-			this.removals.delete(id);
-		}
-		const folderUris = new Set(folders.map(folder => folder.uri));
-		const gone: Record<LocationRemoval['cause'], LocationId[]> = { folder: [], deleted: [] };
-		for (const location of before) {
-			if (!present.has(location.id)) {
-				const cause = location.folders.some(folder => folderUris.has(folder.uri)) ? 'deleted' : 'folder';
-				gone[cause].push(location.id);
-				this.removals.set(location.id, cause);
-			}
-		}
-		for (const cause of ['folder', 'deleted'] as const) {
-			if (gone[cause].length) {
-				this.removed.fire({ ids: gone[cause], cause });
-			}
-		}
 		this.changed.fire();
 	}
 }
 
-/** Recent successful New Agent destinations in this workspace, independently keyed by machine identity (LIFECYCLE-5.1). */
+/** PICK-23: the last CLI and this machine's last folder in this workspace. */
 export class LaunchLocationHistory {
 	constructor(
 		private readonly state: Pick<vscode.Memento, 'get' | 'update'>,
@@ -300,7 +274,6 @@ export class LaunchLocationHistory {
 	preferences(): LaunchPreferences {
 		return {
 			cli: this.state.get<string>('facade.launch.cli'),
-			start: this.state.get<LaunchPreferences['start']>('facade.launch.start'),
 			localFolder: this.localFolder()
 		};
 	}
@@ -308,7 +281,6 @@ export class LaunchLocationHistory {
 	/** Remembers a person's accepted start (LIFECYCLE-1.2). */
 	rememberStart({ cli, machine, folder }: { readonly cli: string; readonly machine: string; readonly folder: string }): void {
 		this.save('facade.launch.cli', cli);
-		this.save('facade.launch.start', { machine, folder });
 		if (machine === this.hostMachineId()) {
 			this.save(this.key(machine), [folder]);
 		}
@@ -334,9 +306,12 @@ export class LaunchLocationHistory {
 	}
 }
 
-function machineLocation(machine: string, row: LocationRows[number], repository: string | undefined): MachineLocation {
+/** A row as a location; a worktree's carries its repository's name and main folder, which leads it in the pickers (PANEL-2.3). */
+function machineLocation(machine: string, row: LocationRows[number], repository: Repository | undefined): MachineLocation {
 	const { path, kind, label } = row;
-	return kind === 'worktree' && repository !== undefined ? { machine, path, kind, label, repository } : { machine, path, kind, label };
+	return kind === 'worktree' && repository !== undefined
+		? { machine, path, kind, label, repository: repository.name, mainPath: repository.path }
+		: { machine, path, kind, label };
 }
 
 /** Keeps the workspace folder URI's scheme and authority. */

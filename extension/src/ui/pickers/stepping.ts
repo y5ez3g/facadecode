@@ -24,7 +24,7 @@ interface TextCheckResult {
 interface PickOptions<T extends vscode.QuickPickItem> {
 	readonly title: string;
 	readonly placeholder?: string;
-	readonly items: readonly T[];
+	readonly items: readonly T[] | ((picker: vscode.QuickPick<T>) => Pick<LoadedRows<T>, 'items' | 'active'>);
 	readonly active?: T;
 	/** Whether the step has Back: it returns to the one before, which keeps what was chosen there (UX-1.1). */
 	readonly back?: boolean;
@@ -34,7 +34,7 @@ interface PickOptions<T extends vscode.QuickPickItem> {
 	/** Whether choosing an item takes it; one that cannot be taken - its reason shown - leaves the step up. */
 	readonly accepts?: (item: T) => boolean;
 	/** Keeps the step current while it is up - items that load or change - until the disposable it answers goes with the step. */
-	readonly live?: (picker: vscode.QuickPick<T>) => vscode.Disposable | undefined;
+	readonly live?: (picker: vscode.QuickPick<T>, goBack: () => void) => vscode.Disposable | undefined;
 }
 
 interface TextOptions {
@@ -81,9 +81,10 @@ export class Flow {
 		picker.matchOnDescription = options.matchOnDescription ?? false;
 		picker.buttons = [...options.back ? [vscode.QuickInputButtons.Back] : [], ...options.actions?.map(action => action.button) ?? []];
 		picker.busy = options.busy ?? false;
-		picker.items = options.items;
-		if (options.active) {
-			picker.activeItems = [options.active];
+		const { items, active } = typeof options.items === 'function' ? options.items(picker) : { items: options.items, active: options.active };
+		picker.items = items;
+		if (active) {
+			picker.activeItems = [active];
 		}
 		return this.show<{ readonly item: T; readonly button?: vscode.QuickInputButton } | typeof BACK>(picker, finish => {
 			const subscriptions = [
@@ -101,7 +102,7 @@ export class Flow {
 					}
 				}),
 				picker.onDidTriggerItemButton(({ item, button }) => finish({ item, button })),
-				...[options.live?.(picker)].filter((each): each is vscode.Disposable => each !== undefined)
+				...[options.live?.(picker, () => finish(BACK))].filter((each): each is vscode.Disposable => each !== undefined)
 			];
 			return () => subscriptions.forEach(each => each.dispose());
 		});
@@ -284,63 +285,66 @@ export interface LoadedRows<T> {
 	readonly active?: T;
 	readonly title?: string;
 	readonly placeholder?: string;
-	/**
-	 * The second and last draw, where rows arrive in two parts (LIFECYCLE-3.2): the step stays busy until it answers, and its rows
-	 * replace these without moving the scroll position or the row the person is on.
-	 */
-	readonly more?: Promise<LoadedRows<T>>;
 }
 
 /** Shows the native picker while its request is pending, and ignores answers after it is dismissed. */
 export function pickLoaded<T extends vscode.QuickPickItem>(flow: Flow, deps: { readonly notifyError: (error: unknown) => void }, options: {
 	readonly title: string;
 	readonly placeholder: string;
-	readonly load: () => Promise<LoadedRows<T>>;
+	readonly initial?: PickOptions<T>['items'];
+	readonly load: (draw: (found: LoadedRows<T>) => void) => Promise<LoadedRows<T> | void>;
 	readonly accepts?: (row: T) => boolean;
 	readonly back?: boolean;
 	readonly matchesHidden?: (row: T, query: string) => boolean;
 }) {
 	return flow.pick<T>({
-		title: options.title, placeholder: options.placeholder, items: [], busy: true,
+		title: options.title, placeholder: options.placeholder, items: options.initial ?? [], busy: true,
 		matchOnDescription: true, accepts: options.accepts, back: options.back,
-		live: picker => {
+		live: (picker, goBack) => {
 			let open = true;
-			let rows: readonly T[] = [];
-			let shown: readonly T[] = [];
+			let rows = picker.items;
+			let shown = new Map<T, T>();
 			const matchesHidden = options.matchesHidden;
 			const showRows = (query: string) => {
-				shown = matchesHidden ? rows.map(row => matchesHidden(row, query) ? { ...row, alwaysShow: true } : row) : rows;
-				picker.items = shown;
+				if (!matchesHidden) {
+					picker.items = rows;
+					return;
+				}
+				shown = new Map(rows.map(row => {
+					const keep = matchesHidden(row, query);
+					const previous = shown.get(row);
+					return [row, keep ? (previous?.alwaysShow ? previous : { ...row, alwaysShow: true }) : row];
+				}));
+				picker.items = [...shown.values()];
 			};
 			const search = matchesHidden && picker.onDidChangeValue(showRows);
 			const failed = (error: unknown) => {
 				if (open) {
-					if (options.back) { picker.busy = false; } else { flow.close(); }
+					if (options.back) { goBack(); } else { flow.close(); }
 					deps.notifyError(error);
 				}
 			};
-			const draw = (found: LoadedRows<T> | undefined, again: boolean): void => {
-				if (!open || !found) { return; }
-				// The row the person is on stays theirs: the same row of the new draw, kept in view
-				const on = again ? rows[shown.indexOf(picker.activeItems[0])] : undefined;
+			const draw = (found: LoadedRows<T>): void => {
+				if (!open) { return; }
+				// PICK-33: later batches add rows in place without moving the cursor or resetting scroll.
+				const on = picker.activeItems[0];
+				picker.keepScrollPosition = rows.length > 0;
 				rows = found.items;
-				showRows(picker.value);
-				const kept = on && shown[rows.indexOf(on)];
-				if (kept) {
-					picker.activeItems = [kept];
+				if (rows.length || picker.items.length) {
+					showRows(picker.value);
+				}
+				if (on && picker.items.includes(on)) {
+					picker.activeItems = [on];
 				} else if (found.active) {
-					picker.activeItems = [found.active];
+					picker.activeItems = [shown.get(found.active) ?? found.active];
 				}
 				picker.title = found.title ?? options.title;
 				picker.placeholder = found.placeholder ?? options.placeholder;
-				if (found.more) {
-					picker.keepScrollPosition = true;
-					found.more.then(more => draw(more, true), failed);
-				} else {
-					picker.busy = false;
-				}
 			};
-			void Promise.resolve().then(() => open ? options.load() : undefined).then(found => draw(found, false), failed);
+			void Promise.resolve().then(() => open ? options.load(draw) : undefined).then(found => {
+				if (found) { draw(found); }
+				if (open) { picker.busy = false; }
+			}, failed);
 			return { dispose: () => { open = false; search?.dispose(); } };
 		}
 	});
