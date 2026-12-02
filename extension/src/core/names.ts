@@ -3,6 +3,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as path from 'path';
+import type { LocationKind } from '../base/frameworkProtocol';
 import { BUILT_IN_NAMES } from '../base/names';
 
 /**
@@ -50,11 +51,9 @@ export function repeatedNames(runs: readonly { readonly name: string }[]): Reado
 	return repeated;
 }
 
-export type PlaceKind = 'main' | 'worktree' | 'folder';
-
 export interface PlaceFacts {
 	readonly path: string;
-	readonly kind: PlaceKind;
+	readonly kind: LocationKind;
 	readonly label: string;
 	readonly repository?: string;
 }

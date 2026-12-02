@@ -79,7 +79,7 @@
 			"Pin recovery": ["AgentInfo", "DaemonOperations", "DaemonTopics", "ResumeCandidateTarget"],
 			"Root": ["DaemonTopics"],
 			"Roster and Pins": ["AgentRef", "DaemonTopics"],
-			"Shared contracts": ["AgentRef", "AgentState"]
+			"Shared contracts": ["AgentRef", "AgentState", "LocationKind"]
 		},
 		"base/json.ts": {
 			"Directory catalog and history": ["isJsonObject"],
