@@ -36,6 +36,9 @@
 //! none), waiting for each hook to end before going on, as a CLI runs its hooks. On Windows it runs
 //! the hook as Muse Code does (`stand_in_shell`). The screen shows `session <id>` for each.
 //! `FAKECLI_LOOK=claude` uses Claude Code's prompt gap and reads its SessionStart hook from `--settings` JSON.
+//! `FAKECLI_RELAY=1` forwards numbered batons through the managed run's MCP connection.
+//! `FAKECLI_RELAY=timed` adds deterministic work before and after the tool call and writes the
+//! fake CLI's own wall-clock times to `relay-fake-turns.jsonl` in its test home.
 //! `FAKECLI_FIRST_HOOK_DELAY_MS` delays the first hook's command by that many milliseconds. With `FAKECLI_TRANSCRIPTS`, a folder, the hook names `<folder>/<id>.jsonl` as
 //! the file the session is saved in, which it writes once the session takes its first message, as a
 //! CLI saves a session.
@@ -318,11 +321,43 @@ struct Relay {
     tag: String,
     forward: String,
     reverse: String,
+    timing: Option<std::fs::File>,
+    turn: Option<RelayTurn>,
+}
+
+struct RelayForward {
+    baton: String,
+    value: u64,
+    to: String,
+}
+
+impl RelayForward {
+    fn arguments(&self) -> serde_json::Value {
+        serde_json::json!({"to": self.to, "text": format!("Baton {} number {}", self.baton, self.value + 1)})
+    }
+}
+
+struct RelayTurn {
+    forwards: Vec<RelayForward>,
+    started: SystemTime,
+    send_at: Instant,
+    sent: Option<SystemTime>,
+    before_ms: u64,
+    tail_ms: u64,
+    close_composer_at: Option<Instant>,
 }
 
 impl Relay {
-    fn receive(&mut self, text: &str) -> Option<serde_json::Value> {
-        let text = text.strip_prefix("📨 Message ")?.split_once('\n')?.1.trim();
+    fn receive(&mut self, text: &str) -> Vec<RelayForward> {
+        if !text.starts_with("📨 Message ") {
+            return Vec::new();
+        }
+        text.lines()
+            .filter_map(|line| self.forward(line.trim()))
+            .collect()
+    }
+
+    fn forward(&mut self, text: &str) -> Option<RelayForward> {
         if let Some(setup) = text.strip_prefix("Relay setup ") {
             self.tag = setup.split_once('.')?.0.into();
             self.forward = setup
@@ -354,8 +389,51 @@ impl Relay {
         } else {
             return None;
         };
-        let value = value.parse::<u64>().ok()?.checked_add(1)?;
-        Some(serde_json::json!({ "to": peer, "text": format!("Baton {baton} number {value}") }))
+        let value = value.parse::<u64>().ok()?;
+        value.checked_add(1)?;
+        Some(RelayForward {
+            baton: baton.into(),
+            value,
+            to: peer.clone(),
+        })
+    }
+
+    fn schedule(&mut self, forwards: Vec<RelayForward>) -> Instant {
+        // Fixed variation makes the requested turn lengths repeatable across reruns.
+        let slot = (forwards[0].value % 6) as usize;
+        let before_ms = [600, 980, 1900, 750, 1600, 1100][slot];
+        let tail_ms = [500, 2050, 500, 3000, 1350, 740][slot];
+        let send_at = Instant::now() + Duration::from_millis(before_ms);
+        self.turn = Some(RelayTurn {
+            forwards,
+            started: SystemTime::now(),
+            send_at,
+            sent: None,
+            before_ms,
+            tail_ms,
+            // Draw the cleared draft first so the recipient can confirm this submission.
+            close_composer_at: Some(Instant::now() + Duration::from_millis(50)),
+        });
+        send_at + Duration::from_millis(tail_ms)
+    }
+
+    fn end(&mut self) {
+        let Some(turn) = self.turn.take() else { return };
+        let (Some(sent), Some(timing)) = (turn.sent, self.timing.as_mut()) else {
+            return;
+        };
+        let idle = facade_base::time::iso_now();
+        for forward in turn.forwards {
+            let row = serde_json::json!({
+                "pid": std::process::id(), "baton": {"id": forward.baton, "value": forward.value},
+                "received_at": facade_base::time::iso_time(turn.started),
+                "tool_called_at": facade_base::time::iso_time(sent), "idle_at": idle,
+                "before_ms": turn.before_ms, "tail_ms": turn.tail_ms,
+            });
+            timing
+                .write_all(format!("{row}\n").as_bytes())
+                .expect("write the synthetic turn times");
+        }
     }
 }
 
@@ -674,10 +752,20 @@ impl FakeCli {
             let _ = log.write_all(format!("{}\n", encode_log_entry(at, &text)).as_bytes());
         }
         self.auto_reply(&text);
-        if let Some(relay) = &mut self.relay
-            && let Some(arguments) = relay.receive(&text)
-        {
-            self.send_message(arguments);
+        let mut timed_end = None;
+        if let Some(relay) = &mut self.relay {
+            let forwards = relay.receive(&text);
+            if relay.timing.is_some() && !forwards.is_empty() {
+                assert!(
+                    relay.turn.is_none(),
+                    "the synthetic CLI got another input with its composer closed"
+                );
+                timed_end = Some(relay.schedule(forwards));
+            } else {
+                for forward in forwards {
+                    self.send_message(forward.arguments());
+                }
+            }
         }
         if self.agy {
             if first.trim() == "/mcp" {
@@ -755,7 +843,7 @@ impl FakeCli {
                 if status.progress {
                     status.reports.push("\x1b]9;4;1;37\x07".into());
                 }
-                status.turn_ends = Some(Instant::now() + status.turn);
+                status.turn_ends = Some(timed_end.unwrap_or_else(|| Instant::now() + status.turn));
             }
         }
     }
@@ -882,10 +970,31 @@ impl FakeCli {
             self.hint_after = None;
             return true;
         }
-        let Some(status) = self.status.as_mut() else {
-            return false;
-        };
         let now = Instant::now();
+        let mut redraw = false;
+        if let Some(turn) = self.relay.as_mut().and_then(|relay| relay.turn.as_mut())
+            && turn.close_composer_at.is_some_and(|at| at <= now)
+        {
+            turn.close_composer_at = None;
+            redraw = true;
+        }
+        if let Some(turn) = self.relay.as_mut().and_then(|relay| relay.turn.as_mut())
+            && turn.sent.is_none()
+            && now >= turn.send_at
+        {
+            turn.sent = Some(SystemTime::now());
+            let arguments: Vec<_> = turn.forwards.iter().map(RelayForward::arguments).collect();
+            let tail = Duration::from_millis(turn.tail_ms);
+            for argument in arguments {
+                self.send_message(argument);
+            }
+            if let Some(status) = self.status.as_mut() {
+                status.turn_ends = Some(Instant::now() + tail);
+            }
+        }
+        let Some(status) = self.status.as_mut() else {
+            return redraw;
+        };
         let ready = status.ready_at.is_some_and(|at| at <= now);
         let turn_ended = status.turn_ends.is_some_and(|at| at <= now);
         if ready {
@@ -893,6 +1002,9 @@ impl FakeCli {
         }
         if turn_ended {
             status.turn_ends = None;
+            if let Some(relay) = self.relay.as_mut() {
+                relay.end();
+            }
             if status.progress {
                 status.reports.push("\x1b]9;4;0;37\x07".into());
             }
@@ -906,7 +1018,7 @@ impl FakeCli {
             }
             return true;
         }
-        false
+        redraw
     }
 
     fn draw(&mut self, out: &mut impl Write) {
@@ -943,8 +1055,17 @@ impl FakeCli {
             let _ = out.flush();
             return;
         }
-        if self.composer_gate.is_some() {
-            frame.push_str("Starting up\r\n\x1b[?25l");
+        let busy = self
+            .relay
+            .as_ref()
+            .and_then(|relay| relay.turn.as_ref())
+            .is_some_and(|turn| turn.close_composer_at.is_none());
+        if self.composer_gate.is_some() || busy {
+            frame.push_str(if busy {
+                "Working\r\n\x1b[?25l"
+            } else {
+                "Starting up\r\n\x1b[?25l"
+            });
             self.cursor_hidden = true;
             if self.sync {
                 frame.push_str("\x1b[?2026l");
@@ -2078,6 +2199,18 @@ fn run() -> anyhow::Result<()> {
         None => (None, None),
     };
     let agy = std::env::var("FAKECLI_LOOK").is_ok_and(|look| look == "agy");
+    let relay_mode = std::env::var("FAKECLI_RELAY").unwrap_or_default();
+    let relay_timing = if relay_mode == "timed" {
+        anyhow::ensure!(status.is_some(), "timed relay needs FAKECLI_STATUS=1");
+        Some(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(isolated_home()?.join("relay-fake-turns.jsonl"))?,
+        )
+    } else {
+        None
+    };
     let mut app = FakeCli {
         codex_input,
         console_keys: std::env::var("FAKECLI_CONSOLE_KEYS").is_ok_and(|v| v == "1"),
@@ -2097,12 +2230,11 @@ fn run() -> anyhow::Result<()> {
         exit: None,
         server,
         replies: 0,
-        relay: std::env::var("FAKECLI_RELAY")
-            .is_ok_and(|v| v == "1")
-            .then(|| Relay {
-                look: RelayLook::from_profile(&std::env::var("FAKECLI_LOOK").unwrap_or_default()),
-                ..Relay::default()
-            }),
+        relay: matches!(relay_mode.as_str(), "1" | "timed").then(|| Relay {
+            look: RelayLook::from_profile(&std::env::var("FAKECLI_LOOK").unwrap_or_default()),
+            timing: relay_timing,
+            ..Relay::default()
+        }),
         session: None,
         agy,
         muse: std::env::var("FAKECLI_LOOK").is_ok_and(|look| look == "muse"),
