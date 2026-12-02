@@ -330,9 +330,8 @@ impl Site {
         ready: Duration,
     ) -> Result<()> {
         if self.probe.is_none() {
-            let mut echo =
-                self.start(host, &format!("{run}-{level}-echo"), &options.profiles[3])?;
-            host.ready(std::slice::from_mut(&mut echo), ready)?;
+            let echo = self.start(host, &format!("{run}-{level}-echo"), &options.profiles[3])?;
+            host.ready(std::slice::from_ref(&echo), ready)?;
             self.probe = Some(echo);
         }
         while self.agents.len() < level {
@@ -343,7 +342,7 @@ impl Site {
                 let agent = self.start(host, &format!("{run}-{level}-{i}"), profile)?;
                 self.agents.push(agent);
             }
-            host.ready(&mut self.agents[from..], ready)?;
+            host.ready(&self.agents[from..], ready)?;
         }
         Ok(())
     }
@@ -368,7 +367,7 @@ impl Site {
         );
         let mut times = Vec::new();
         for _ in 0..3 {
-            host.ready(&mut [probe.clone()], ready)?;
+            host.ready(std::slice::from_ref(probe), ready)?;
             let time = match &self.worker {
                 Some(worker) => worker.call(&["send-w", address]),
                 None => stations::send_w(&host.home, Path::new(&self.workdir), address),
@@ -378,7 +377,7 @@ impl Site {
             })?;
             times.push(time);
         }
-        host.ready(&mut [probe.clone()], ready)?;
+        host.ready(std::slice::from_ref(probe), ready)?;
         Ok(times)
     }
 }
