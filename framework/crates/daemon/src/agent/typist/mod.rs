@@ -2744,6 +2744,7 @@ impl Typist {
             .draft_proof
             .filter(|(owner, _)| Some(*owner) == number)
             .map(|(_, proof)| proof);
+        let expired = batch.deadline().is_some_and(|deadline| now >= deadline);
         let draft = &mut batch.draft;
         // After Enter, recovered ownership needs a new frame to authorize cleanup. Where the rule
         // says the CLI can swallow the key without drawing, a live paste it never redrew still
@@ -2765,6 +2766,26 @@ impl Typist {
             cleanup.replace_until = None;
         }
 
+        // MSG-37. A failed delivery whose Enter reached the terminal lets go of an input that a
+        // complete reading shows empty, even when the CLI drew nothing after the last write: it
+        // writes nothing on this reading, and its receipt stays unconfirmed.
+        if !fresh
+            && !seen.waits_for_frame
+            && !reading.is_unread()
+            && state == InputState::Usable
+            && batch.submissions > 0
+            && expired
+            && cleanup.queued_after.is_none()
+            && cleanup.replace_until.is_none()
+            // A replacement paste still unseen can follow the empty reading.
+            && (!batch.replaced || draft.observed)
+        {
+            let outcome = batch.outcome(Self::uncleared(true));
+            if self.complete_cleanup(&numbers(&batch.messages), outcome) {
+                return self.after_batch();
+            }
+            return self.wait_for_cleanup(batch, cleanup, state, now);
+        }
         // The first empty reading can predate a still-unseen paste.
         if fresh
             && state == InputState::Usable
@@ -4963,6 +4984,82 @@ mod tests {
         terminal.reading = input(InputState::Usable, None);
         terminal.step(&mut typist, second + Duration::from_millis(10), ANY);
         assert_eq!(became(&post, number), TYPED);
+    }
+
+    /// MSG-37. A replacement paste the CLI has not drawn yet is not released at the deadline by an
+    /// empty reading from before it, and a waiting message stays pending. Once the replacement
+    /// showed and got its Enter, an empty box releases the failed delivery as before.
+    #[test]
+    fn an_undrawn_replacement_paste_is_not_released_as_an_empty_box() {
+        for drawn in [false, true] {
+            let post = test_messages();
+            let mut terminal = Terminal::default();
+            let start = Instant::now();
+            let deadline = start + Duration::from_secs(30);
+            let (mut typist, number, _) =
+                pasted(&post, &mut terminal, "hello @file", (start, deadline));
+            terminal.reading = input(InputState::Draft, Some("hello @file"));
+            terminal.step(&mut typist, start + Duration::from_millis(200), ANY);
+            let first = start + Duration::from_millis(280);
+            terminal.step(&mut typist, first, ANY);
+            assert_eq!(terminal.write_all(), b"\r");
+            terminal.step(&mut typist, first, ANY);
+            let changed = "hello src/longer-file";
+            terminal.reading = BoxReading {
+                line: row(changed, 2 + changed.len(), false).line,
+                ..input(InputState::Draft, Some(changed))
+            };
+            let erase = first + Duration::from_millis(600);
+            terminal.step(&mut typist, erase, ANY);
+            assert_eq!(terminal.write_all(), vec![b'\x7f'; changed.len()]);
+            terminal.after_write = false;
+            terminal.reading = input(InputState::Usable, None);
+            terminal.step(&mut typist, erase + Duration::from_millis(5), ANY);
+            terminal.after_write = true;
+            terminal.step(&mut typist, erase + Duration::from_millis(10), ANY);
+            assert_eq!(terminal.write_all(), b"\x1b[200~hello @file \x1b[201~");
+            let (next, next_number) = message(&post, "next", deadline + Duration::from_secs(30));
+            typist.deliver(next);
+            let mut at = erase + Duration::from_millis(10);
+            if drawn {
+                terminal.reading = input(InputState::Draft, Some("hello @file"));
+                terminal.step(&mut typist, erase + Duration::from_millis(20), ANY);
+                let second = erase + Duration::from_millis(100);
+                terminal.step(&mut typist, second, ANY);
+                assert_eq!(terminal.write_all(), b"\r");
+                terminal.step(&mut typist, second, ANY);
+                at = second;
+            }
+            // From here the CLI draws nothing, and the box reads empty as it did before.
+            terminal.after_write = false;
+            terminal.reading = input(InputState::Usable, None);
+            while at < deadline + Duration::from_secs(1) {
+                at += Duration::from_millis(100);
+                terminal.step(&mut typist, at, ANY);
+            }
+            let written = terminal.write_all();
+            if drawn {
+                assert_eq!(
+                    became(&post, number),
+                    failed(
+                        DeliveryFailure::SubmissionUnconfirmed,
+                        TextWritten::Full,
+                        true
+                    )
+                );
+                assert!(
+                    written.starts_with(b"\x1b[200~next "),
+                    "the drawn replacement is released: {written:?}"
+                );
+            } else {
+                assert!(
+                    written.is_empty(),
+                    "nothing over the replacement: {written:?}"
+                );
+                assert!(typist.occupies_input());
+                assert_eq!(became(&post, next_number), PENDING);
+            }
+        }
     }
 
     #[test]
@@ -8477,8 +8574,14 @@ mod tests {
 
     /// A recorded Grok Build screen with the first `from` in its rows changed to `to`.
     fn grok_recorded_as(label: &str, from: &str, to: &str) -> BoxReading {
-        let frames: Vec<serde_json::Value> =
-            serde_json::from_str(include_str!("../../../../rules/tests/input/grok.json")).unwrap();
+        let frames = include_str!("../../../../rules/tests/input/grok.json");
+        recorded_reading("grok", frames, label, from, to)
+    }
+
+    /// A screen recorded in the rules' tests for `cli`, from `frames`, with the first `from` in its
+    /// rows changed to `to`, as the typist reads it.
+    fn recorded_reading(cli: &str, frames: &str, label: &str, from: &str, to: &str) -> BoxReading {
+        let frames: Vec<serde_json::Value> = serde_json::from_str(frames).unwrap();
         let frame = frames.iter().find(|frame| frame["label"] == label).unwrap();
         let rows = frame["rows"].as_array().unwrap();
         let cols = frame["cols"].as_u64().unwrap() as u16;
@@ -8497,8 +8600,14 @@ mod tests {
         let (x, y) = (frame["cursor"]["x"].as_u64(), frame["cursor"]["y"].as_u64());
         drawn.push_str(&format!("\x1b[{};{}H", y.unwrap() + 1, x.unwrap() + 1));
         screen.feed(drawn.as_bytes());
-        let rule = facade_rules::find("grok").unwrap().unwrap();
+        let rule = facade_rules::find(cli).unwrap().unwrap();
         facade_rules::read_box(&rule.input, &screen.view())
+    }
+
+    /// An OpenCode 2.1.4 screen recorded in the rules' tests, as the typist reads it.
+    fn opencode_recorded(label: &str) -> BoxReading {
+        let frames = include_str!("../../../../rules/tests/input/opencode.json");
+        recorded_reading("opencode", frames, label, "", "")
     }
 
     /// A Grok Build typist that pasted m24 into its empty box and pressed Enter over the draft the
@@ -8763,5 +8872,162 @@ mod tests {
             &mut typist,
             deadline + Duration::from_millis(40),
         );
+    }
+
+    /// W OpenCode m129: the message got its Enter, OpenCode took it and cleared its composer, and
+    /// the typist could not tie that empty frame to the Enter, so the deadline found the box empty
+    /// with no frame drawn after the last write. Returns the typist past that deadline, the
+    /// message's number and when the deadline passed. With `waiting`, another message was queued
+    /// while the first was pending; its number comes back too.
+    fn opencode_m129_past_its_deadline(
+        post: &Arc<Messages>,
+        terminal: &mut Terminal,
+        waiting: bool,
+        left: BoxReading,
+    ) -> (Typist, u64, Instant, Option<u64>) {
+        let mut typist = typist_for("opencode", post);
+        let start = Instant::now();
+        let text = "perf-busy-50-30\ncount from 1 to 300, one number per line, no tools";
+        let (typing, number) = message(post, text, start + Duration::from_secs(300));
+        typist.deliver(typing);
+        terminal.reading = opencode_recorded("opencode-2.1.4/empty");
+        assert_eq!(terminal.reading.info.state, InputState::Usable);
+        terminal.step(&mut typist, start, ANY);
+        assert!(terminal.write_all().starts_with(b"\x1b[200~"));
+        terminal.step(&mut typist, start, ANY);
+        terminal.reading = input(InputState::Draft, Some(text));
+        let pressed = terminal.submit_draft(&mut typist, start + Duration::from_millis(20));
+        terminal.step(&mut typist, pressed, ANY);
+        let next = waiting.then(|| {
+            let (typing, next) = message(
+                post,
+                "perf-fan-50-30: reply ok",
+                start + Duration::from_secs(600),
+            );
+            typist.deliver(typing);
+            next
+        });
+        // No frame after the Enter is seen as its own from here on.
+        terminal.after_write = false;
+        terminal.reading = left;
+        let mut at = pressed;
+        while at < start + Duration::from_secs(300) {
+            at += Duration::from_secs(1);
+            terminal.step(&mut typist, at, ANY);
+            if at < start + Duration::from_secs(300) {
+                assert!(
+                    terminal.write_all().is_empty(),
+                    "nothing typed at {:?}",
+                    at - start
+                );
+            }
+        }
+        assert_eq!(
+            became(post, number),
+            failed(
+                DeliveryFailure::SubmissionUnconfirmed,
+                TextWritten::Full,
+                true
+            ),
+            "never confirmed"
+        );
+        (typist, number, at, next)
+    }
+
+    /// The next message goes into OpenCode's empty box and is submitted as usual.
+    fn opencode_delivers(
+        post: &Messages,
+        terminal: &mut Terminal,
+        typist: &mut Typist,
+        number: u64,
+        text: &str,
+        at: Instant,
+    ) {
+        terminal.after_write = true;
+        terminal.reading = opencode_recorded("opencode-2.1.4/empty");
+        terminal.step(typist, at, ANY);
+        assert_eq!(
+            terminal.write_all(),
+            format!("\x1b[200~{text} \x1b[201~").as_bytes()
+        );
+        terminal.step(typist, at, ANY);
+        terminal.reading = input(InputState::Draft, Some(text));
+        let pressed = terminal.submit_draft(typist, at + Duration::from_millis(20));
+        terminal.step(typist, pressed, ANY);
+        terminal.reading = opencode_recorded("opencode-2.1.4/empty");
+        terminal.step(typist, pressed + Duration::from_millis(20), ANY);
+        assert_eq!(became(post, number), TYPED);
+    }
+
+    /// MSG-37. After the deadline, a complete empty composer releases the failed delivery even
+    /// though the CLI drew nothing after its Enter; the receipt stays unconfirmed, and a message
+    /// sent afterwards is pasted, submitted and delivered.
+    #[test]
+    fn an_empty_composer_releases_a_failed_delivery_for_the_next_message() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let empty = opencode_recorded("opencode-2.1.4/empty");
+        let (mut typist, number, at, _) =
+            opencode_m129_past_its_deadline(&post, &mut terminal, false, empty);
+        assert!(
+            !typist.occupies_input(),
+            "the failed delivery let go of the input"
+        );
+        let next = "perf-many-50-30: reply ok";
+        let (typing, next_number) = message(&post, next, at + Duration::from_secs(300));
+        typist.deliver(typing);
+        opencode_delivers(&post, &mut terminal, &mut typist, next_number, next, at);
+        assert_eq!(
+            became(&post, number),
+            failed(
+                DeliveryFailure::SubmissionUnconfirmed,
+                TextWritten::Full,
+                true
+            )
+        );
+    }
+
+    /// MSG-37. A message queued while the failed delivery was pending goes in once it lets go.
+    #[test]
+    fn an_empty_composer_releases_a_failed_delivery_for_a_message_that_waited() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let empty = opencode_recorded("opencode-2.1.4/empty");
+        let (mut typist, _, at, next) =
+            opencode_m129_past_its_deadline(&post, &mut terminal, true, empty);
+        terminal.step(&mut typist, at + Duration::from_millis(1), ANY);
+        assert!(
+            terminal.queued[terminal.written..].starts_with(b"\x1b[200~perf-fan-50-30"),
+            "the waiting message is pasted on the same empty reading, without a new frame"
+        );
+        opencode_delivers(
+            &post,
+            &mut terminal,
+            &mut typist,
+            next.unwrap(),
+            "perf-fan-50-30: reply ok",
+            at,
+        );
+    }
+
+    /// MSG-37. A composer that still shows the draft, or shows a person's text, keeps the failed
+    /// delivery waiting for a frame drawn after its write: nothing is erased or typed.
+    #[test]
+    fn a_composer_with_text_does_not_release_a_failed_delivery() {
+        let draft = input(
+            InputState::Draft,
+            Some("perf-busy-50-30\ncount from 1 to 300, one number per line, no tools"),
+        );
+        for left in [draft, opencode_recorded("opencode-2.1.4/typed")] {
+            assert_eq!(left.info.state, InputState::Draft);
+            let post = test_messages();
+            let mut terminal = Terminal::default();
+            let (mut typist, _, at, next) =
+                opencode_m129_past_its_deadline(&post, &mut terminal, true, left);
+            assert!(typist.occupies_input());
+            terminal.step(&mut typist, at + Duration::from_secs(1), ANY);
+            assert!(terminal.write_all().is_empty());
+            assert_eq!(became(&post, next.unwrap()), PENDING);
+        }
     }
 }
