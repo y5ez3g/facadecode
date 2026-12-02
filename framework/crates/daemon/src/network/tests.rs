@@ -63,6 +63,42 @@ fn direct(local: &Network, remote: &Network) -> Option<Arc<Peer>> {
     local.0.state.lock().unwrap().direct(&remote_id).cloned()
 }
 
+/// NET-4. Delayed consumers must get the name and saved path from the same publication.
+#[tokio::test]
+async fn a_route_event_keeps_its_own_names_and_remembered_paths() {
+    let (local, mut events) = machine("local", 1);
+    let (peer, _) = machine("old-name", 2);
+    let (old_hop, _) = machine("old-hop", 3);
+    let (new_hop, _) = machine("new-hop", 4);
+    let peer_id = peer.local_hello().machine_id;
+    let old_path = vec![old_hop.local_hello().machine_id, peer_id.clone()];
+    let new_path = vec![new_hop.local_hello().machine_id, peer_id.clone()];
+    local.remember_route(peer_id.clone(), old_path.clone());
+    let (link, _output) = activate(&local, &peer, Origin::Incoming);
+
+    local.remember_route(peer_id.clone(), new_path.clone());
+    peer.rename_local("new-name".into());
+    mirror(&link, &peer);
+
+    let versions: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| {
+            let Event::RoutesChanged {
+                machines,
+                remembered_routes,
+            } = event
+            else {
+                return None;
+            };
+            let peer = machines.into_iter().find(|row| row.machine_id == peer_id)?;
+            Some((peer.name, remembered_routes[&peer_id].clone()))
+        })
+        .collect();
+    assert_eq!(
+        versions,
+        [("old-name".into(), old_path), ("new-name".into(), new_path)]
+    );
+}
+
 /// NET-55: the cold send's reply crosses the link before the initial agents watch is sent.
 #[tokio::test(start_paused = true)]
 async fn the_first_send_answers_before_the_agents_watch() {
