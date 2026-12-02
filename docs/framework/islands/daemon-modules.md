@@ -279,10 +279,9 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   saved without the entry while a run used it; a changed one loses only Facade's entry, and an entry
   someone changed stays. Only a file that did not exist just before Facade's latest write goes, and
   any empty parent folders Facade made. The daemon logs an unreadable file at release.
-  Recovery reads the write records (STORE-16), keeping a running agent's entry until it ends.
-  An entry whose last run ended while no daemon ran stays until a later run in that folder ends;
-  it holds no identity, and its launcher starts no relay without a run's credential. A workspace
-  plugin Facade Framework 0.0.1
+  Recovery reads the write records (STORE-16). After recovering the active runs, startup restores the
+  project files whose last participating run ended during downtime. Active runs keep their entries
+  until they end. A workspace plugin Facade Framework 0.0.1
   placed goes only after the last recovered run using it ends, and only when its ownership record
   and current files still match.
   A run-owned workspace file has

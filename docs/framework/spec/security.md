@@ -397,30 +397,26 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
    `private_options` and `make_private` do nothing on Windows, and `is_private` is always true there. Run files and
    the store inherit the Facade home's access list. Options: set an owner-only access list, as the SSH files already
    get.
-7. **One log line is not redacted.** `framework/crates/daemon/src/runs/preparation/mod.rs` `Preparation::compose`
-    redacts the token in the tools-not-given launch note, but logs the same reason unredacted in "#<id>'s CLI was not
-    given Facade's tools: …". No current reason is known to contain the token. Options: redact the log line too; keep
-    it.
-8. **Tokens in the environment reach child processes.** Antigravity, Devin, Grok Build and Kiro runs carry the token in
+7. **Tokens in the environment reach child processes.** Antigravity, Devin, Grok Build and Kiro runs carry the token in
    `FACADE_RUN_TOKEN` (`framework/crates/rules/src/wiring/servers.rs` `RUN_TOKEN`), and OpenCode runs carry it in
    `OPENCODE_CONFIG_CONTENT`, so every process the CLI starts inherits it. A Devin or Grok Build session that an agent
    starts itself in its folder reads the same project entry and passes the parent's token on, so it acts as the
    parent run instead of joining as a Guest. This is read from the code, not tested. Options: keep the environment
    route; remove the variable from what the CLI's own commands inherit, where the CLI allows it; check that a relay
    with a token descends from its run's process.
-9. **The installed key allows a full login (known issue).**
+8. **The installed key allows a full login (known issue).**
    `framework/crates/base/src/platform/ssh/authorization.rs` `AuthorizationFile::authorize` appends
    `<key> # facade:<name>:<ID>` with no `restrict`, `command=` or `from=` option. Until a remove revokes it, the other
    machine can open a shell here with that key. Restricting it is a separate change: a forced command would have to
    allow installs, upgrades, login probes, `machine serve`, `ssh-admin` and the Windows bootstrap, and existing lines
    would need migrating. Options: keep it; or restrict the line with a command gate.
-10. **A removal through the daemon alone cannot revoke on Windows Administrators accounts (known issue).**
+9. **A removal through the daemon alone cannot revoke on Windows Administrators accounts (known issue).**
     `framework/crates/daemon/src/machine_service.rs` `Daemon::revoke_ssh_authorization` runs in the daemon, which is
     usually not elevated, so it cannot write `administrators_authorized_keys`. A remove from Facade Extension or another
     protocol client then only logs it, and the removed machine keeps its key there. The Shell's remove tries again and
     prints the elevation note. Options: report the outcome in `machine.remove`'s result for the client to show; keep
     it.
-11. **Rules with no test:** SEC-14 (Unix socket folder),
+10. **Rules with no test:** SEC-14 (Unix socket folder),
     SEC-15 (the relay's peer process check), SEC-17 (an unreadable relay process), SEC-20 (restoring a digest after a
     restart), SEC-23 (redaction), SEC-33 and the Windows elevation path of SEC-36 (`administrators_authorized_keys`;
     scenario tests run SSH on Unix only, so a real Windows device checks it) and SEC-39 (checks on forwarded

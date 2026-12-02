@@ -38,7 +38,7 @@ to speak of, so every other crate can depend on it and it depends on none of the
   lasts through process creation. If the launcher is unavailable or cannot start, Base tries
   the pinned versioned image.
 - The process-wide `FORK_LOCK`, under which children start.
-- Reading `facade.json`. Nothing in framework writes it.
+- Reading `facade.json` and atomically creating its initial template when it is missing (SET-2).
 - The instructions and tool definitions a model reads.
 
 ### Boundaries
@@ -50,7 +50,7 @@ It never does these:
 - Starts a thread, opens the store, or keeps runtime state beyond `FORK_LOCK`, the build a test
   plays, on Linux whether process descriptors work, found once, and on Windows the terminal I/O
   thread with its completion port, started on first use.
-- Writes `facade.json`.
+- Edits the person's existing `facade.json`.
 
 ### Who it talks to
 
@@ -420,12 +420,13 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
 #### settings
 
 `facade.json`, read strictly. `framework/crates/base/src/settings.rs`.
-- **Owns:** reading `<home>/facade.json`: JSON with comments and trailing commas. It keeps `yolo`
+- **Owns:** reading `<home>/facade.json`, JSON with comments and trailing commas. It keeps `yolo`
   (true unless the file says false), `names`, and the members of `clis` in the file's order.
-- **Keeps:** a file that is missing, or holds only spaces and comments, holds every default.
+  The first read of a missing file attempts to publish the complete template atomically (SET-2).
+- **Keeps:** defaults apply when the file is missing or holds only spaces and comments.
   Anything else Facade Framework cannot read stops every start, each problem said with the file's path, line
   and column; nothing is guessed and no default stands in.
-- **Never does:** writes the file; interprets a CLI entry (rules reads them from `clis`).
+- **CLI entries:** Rules interprets the entries in `clis`.
 - **Interface:** `read() -> Result<Settings, String>`, `read_file`, `parse(text, shown)`,
   `settings_file()`, `shown(file)`, `is_space(char)`, `Settings`, and the parsed JSON (`Json`,
   `Node`, `Member`) that rules reads entries from. `Settings::source_location(at)` gives rules

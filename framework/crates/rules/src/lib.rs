@@ -32,7 +32,7 @@ use serde::{Deserialize, Deserializer};
 
 pub use command_line::{Choices, TrustQuestion, YoloRule, entries};
 pub use compose::{
-    CommandLine, LaunchOrigin, LaunchPolicy, resume_managed_launch_command,
+    CommandLine, LaunchChecks, LaunchOrigin, LaunchPolicy, resume_managed_launch_command,
     start_managed_launch_command,
 };
 pub use formats::shell_word;
