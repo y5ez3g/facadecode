@@ -55,14 +55,14 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 		assert.strictEqual(english('%icon.newAgent%'), 'New Agent icon');
 		assert.deepStrictEqual(contributes.viewsContainers, { activitybar: [{ id: 'facade', title: '%view.container%', icon: 'media/facade.svg' }] });
 		assert.deepStrictEqual(contributes.views, { facade: [{ type: 'webview', id: 'facade.agents', name: '%view.container%' }] });
-		assert.strictEqual(english('%view.container%'), 'Facade Extension');
+		assert.strictEqual(english('%view.container%'), 'Facade Code');
 	});
 
-	test('every command has one catalog ID and its title in the Facade Extension category (UX-3.1, UX-6.1)', () => {
+	test('every command has one catalog ID and its title in the Facade Code category (UX-3.1, UX-6.1)', () => {
 		const commands = contributes.commands.map((each: { command: string; title: string; category: string; icon?: string }) => [each.command, english(each.title), ...each.icon ? [each.icon] : []]);
 		assert.deepStrictEqual(commands, [...PUBLIC, ...HIDDEN].map(([id, title, icon]) => [id, title, ...icon ? [icon] : []]));
 		assert.deepStrictEqual(commands.map(([id]: string[]) => id).sort(), Object.values(COMMANDS).sort());
-		assert.ok(contributes.commands.every((each: { category: string }) => english(each.category) === 'Facade Extension'));
+		assert.ok(contributes.commands.every((each: { category: string }) => english(each.category) === 'Facade Code'));
 		const text = JSON.stringify(manifest);
 		// Gone in this step too: Refresh, New Agent Here, the working-location commands and their context keys
 		for (const retired of ['facade.openTerminal', 'facade.deleteAgent', 'facade.copyAgentReference', 'facade.revealAgent', 'facade.newWorktree', 'facade.continueSession', 'facade.dismissAgent', 'facade.showAgentLaunch', 'facade.showAgentsLog', 'facade.filterOn', 'addRootFolder', 'facadeDots', 'facade.closeAgent', 'facade.history', 'facade.showActiveAgents', 'facade.nextAgent', 'facade.startAgent', 'ChatRoom', 'deleteWorktree', 'facade.refresh', 'facade.newAgentHere', 'webviewHere',
@@ -119,7 +119,7 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 	});
 
 	test('settings retain Facade Home, link to facade.json, and keep its schema (CONFIGURATION-7.1, UX-6.2)', () => {
-		assert.deepStrictEqual(contributes.configuration.map((section: { id: string; title: string; order: number }) => [section.id, english(section.title), section.order]), [['facade.agents', 'Facade Extension', 2]]);
+		assert.deepStrictEqual(contributes.configuration.map((section: { id: string; title: string; order: number }) => [section.id, english(section.title), section.order]), [['facade.agents', 'Facade Code', 2]]);
 		const settings: Record<string, { type: string; default: unknown; scope: string; order?: number; pattern?: string; patternErrorMessage?: string; markdownDescription: string }> = contributes.configuration[0].properties;
 		// A real setting, a path: the box VS Code draws for it has no Edit in settings.json button; a workspace cannot set it
 		assert.deepStrictEqual(settings['facade.home'], { type: 'string', default: '~/.facade', scope: 'machine', order: 0, pattern: '^$|^(~[\\\\/]|/|[A-Za-z]:[\\\\/]|\\\\\\\\)', patternErrorMessage: '%config.home.pattern%', markdownDescription: '%config.home%' });
