@@ -1,0 +1,799 @@
+# Pickers
+
+## Guide
+
+Facade Extension has five pickers for the agents a person works with and the machines they run on. **Filter Agents**
+chooses which running agents the panel shows. **New Agent** starts a CLI as an agent at a location. **Resume Agent**
+brings back an ended agent, or starts one from a session a CLI saved itself. **Go to Agent** opens any running
+agent's terminal. **Manage Machines** adds and signs in to machines through Shell's own command, and renames and
+removes them through Facade Framework. Each is VS Code's own Quick Pick, so it looks, searches and answers keys as
+the editor's pickers do.
+
+Filter Agents, New Agent and Resume Agent follow one principle: draw each row once, complete, from what Facade
+Extension already holds, and ask Facade Framework only for what memory cannot answer. Filter Agents asks nothing as
+it opens: the agents watch ([DAPI-19](../../framework/spec/interfaces/daemon-api.md)) keeps the running agents in
+memory, and each folder's location is read once, when an agent is first seen working there. New Agent asks this
+machine alone before it draws: one `location.list` when the start folder's kind is not known yet, and one `cli.list`
+unless the window keeps that list (PICK-18). Only its Location step makes it ask another machine. Resume Agent opens
+at once and fills in three batches: this machine's ended agents, each other machine's, and, once this machine has
+answered, the sessions the CLIs saved in the workspace's folders. In every picker, a row once drawn never changes.
+
+This page owns every picker: what it lists, in what order, what each row says, when each part is drawn and which
+Facade Framework call answers it, and how the locations the pickers show are named and read. The start and the
+resume that a choice sends are AGENT-4 and AGENT-6. The controls and words every picker shares are EXT-7 and EXT-12,
+and the panel the filter acts on is VIEW-9. The calls are those of the
+[Daemon API](../../framework/spec/interfaces/daemon-api.md), and the words those of the
+[glossary](../../framework/glossary.md).
+
+Filter Agents draws from memory alone:
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant X as Facade Extension
+    participant F as Facade Framework
+    F->>X: the agents watch - a snapshot, then each change
+    X->>F: location.list, once per folder, when an agent is first seen working there
+    F-->>X: the folder's location - a repository, a worktree or a folder
+    P->>X: Filter Agents...
+    Note over X: every row from memory, nothing asked
+    X-->>P: All and Auto, then each machine's locations, with their counts
+    P->>X: checks rows, then Enter
+    X-->>P: the panel shows the agents the filter selects
+```
+
+New Agent asks this machine before it draws, and another machine only from its Location step:
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant X as Facade Extension
+    participant F as Facade Framework
+    P->>X: New Agent...
+    X-->>P: the picker, busy, with no rows
+    Note over X: start folder - this machine's last folder if it is on disk,<br/>else the workspace's first folder, else home
+    opt the folder's kind is not in memory
+        X->>F: location.list for that folder, on this machine
+        F-->>X: a repository, a worktree or a folder
+    end
+    Note over X: a CLI list this window kept is drawn at once instead,<br/>and this answer kept for the next New Agent
+    X->>F: cli.list for that folder, on this machine
+    F-->>X: its CLIs and any settings problem
+    X-->>P: the CLIs, Location and Name, drawn once
+    opt the person chooses Location
+        X-->>P: this machine's locations from memory, at once, busy
+        X->>F: location.list: the workspace's folders here, other machines' unknown agent folders there
+        F-->>X: their locations, a worktree made meanwhile included
+        X-->>P: the new rows, in their places, as each read answers
+        P->>X: a location on another machine
+        X->>F: cli.list on that machine
+        F-->>X: that machine's CLIs
+        X-->>P: its CLIs, Location and Name
+    end
+    P->>X: a CLI
+    X->>F: agent.start
+    X-->>P: the picker closes, the new card is selected and its terminal opens
+```
+
+Resume Agent opens at once and adds each batch as it answers:
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant X as Facade Extension
+    participant F as Facade Framework
+    P->>X: Resume Agent...
+    X-->>P: the picker at once, busy, with no rows
+    par 1, then 3. this machine
+        X->>F: agent.resume_list, scope machine, this machine
+        F-->>X: this machine's ended agents
+        X-->>P: this machine's group
+        X->>F: agent.resume_list, scope local, one workspace folder each, at most eight at once
+        F-->>X: the sessions the CLIs saved there
+        X-->>P: Saved CLI Sessions
+    and 2. each other machine, unless unavailable or requiring sign-in
+        X->>F: agent.resume_list, scope machine, one call per machine
+        F-->>X: each machine's ended agents
+        X-->>P: the other machines' groups, once all have answered
+    end
+    Note over P,X: before a batch is drawn, its folders not in memory are read with location.list
+    X-->>P: busy ends - the placeholder says nothing was found only if none of the three found a row
+    P->>X: a row
+    X->>F: agent.resume with the row's target
+    X-->>P: the picker closes, the card is selected and its terminal opens
+```
+
+Go to Agent lists the running agents of the agents watch, once their folders have been read again:
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant X as Facade Extension
+    participant F as Facade Framework
+    P->>X: Go to Agent...
+    X-->>P: the picker, busy, with no rows
+    Note over X: the running agents from the agents watch
+    X->>F: location.list for every running agent's folder and the workspace's folders, each on its machine
+    F-->>X: their locations
+    X-->>P: the running agents by machine, the newest first, drawn once
+    P->>X: an agent
+    X->>F: attach to its terminal
+    X-->>P: the picker closes, its terminal opens and its card is selected
+```
+
+Manage Machines draws the machines watch, renames and removes a machine through Facade Framework, and adds one
+through Shell's own command:
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant X as Facade Extension
+    participant F as Facade Framework
+    participant S as Shell, facade machine add
+    P->>X: Manage Machines...
+    X-->>P: this machine, then the others with their states, from the machines watch
+    P->>X: a machine, Rename..., a new name
+    X->>F: machine.rename with the machine's selector, the step busy
+    F-->>X: done, or Facade Framework's reason
+    X-->>P: the machines again
+    P->>X: Add Machine..., an SSH destination
+    X->>S: facade machine add, in a terminal of its own
+    S-->>P: SSH's questions and Shell's words, in that terminal
+```
+
+### Rules
+
+**Filter Agents**
+
+1. **PICK-1** Filter Agents is one native multi-select Quick Pick titled `Filter Agents`, its placeholder
+   `Select locations to show in the panel, type to filter`. It opens with the current filter's rows checked. Until
+   the agents watch has delivered its first snapshot, it is busy and lists no rows.
+2. **PICK-2** Its rows are `All`, described `Agents on every machine`; `Auto`, described `Agents in this workspace, started from it or pinned in it`; then the locations:
+   each where an agent runs now, each the filter checks, and the main folder of each listed worktree's repository.
+3. **PICK-3** The locations are grouped by machine under a separator naming it: this machine first, as
+   `{name} · Local` (`This machine · Local` where Facade Framework reports no name), then the other machines by name.
+4. **PICK-4** Within a machine come the repositories by folder name, each followed at once by its own worktrees by
+   name; then the plain folders by name, a folder inside a repository among them; then the home folder. Equal names
+   go by their parent folders.
+5. **PICK-5** A location row is one line: the location's icon - `repo` for a repository, `worktree` for a worktree,
+   `folder` for a plain folder - its folder's name and, in the quieter description, its context: a worktree's
+   repository's name, else its parent folder. This machine's home folder is `~`, without a context, and a parent
+   folder inside it is written from `~`, such as `~/code`, except on Windows. Another machine's folders keep their
+   parent's full path, as Facade Framework gives no home folder for it
+   ([`MachineInfo`](../../framework/spec/interfaces/daemon-api-types.md#machineinfo)).
+6. **PICK-6** A location row counts the running agents in that very folder; a repository's row counts its main folder
+   alone. The count is taken as the picker opens and does not change while it shows. A row that counts none shows no
+   count.
+7. **PICK-7** `All` counts every running agent and `Auto` the agents Auto shows, taken as the picker opens. They show
+   their counts as the location rows do, and no count at 0.
+8. **PICK-8** A count is a round badge at the row's end, in VS Code's default badge colors, its tooltip `1 agent` or
+   `{0} agents`, and the picker has no select-all box, as Source Control Graph's reference picker has none. Both need
+   the editor's internal Quick Pick update, the one exception to DEV-1's rule against VS Code's internals, and so does
+   the badge of New Agent's Location step (PICK-24). Where the editor has none, or it fails,
+   the box shows and each count follows the description instead: `Agents on every machine · 7 agents`, `/work · 1 agent`.
+9. **PICK-9** Checking All or Auto unchecks every other row. Checking a location unchecks All and Auto, and several
+   locations can be checked. Unchecking every row checks Auto. A click on a row's badge checks or unchecks that row.
+   Enter or OK applies the checked rows; Escape leaves the filter as it was.
+10. **PICK-10** Typing matches a location's name and context, and a machine's name keeps every location of that
+    machine. While text is typed, VS Code hides the separators and orders the matching rows as it does by default.
+11. **PICK-11** All shows every running agent of the agents watch. Auto, the default, shows this workspace's
+    agents: each that ① works in one of the workspace's folders or a folder inside one, including every worktree of a
+    repository there and the folders inside it; ② this workspace started or resumed, or that descends from one it
+    did; or ③ is pinned in this workspace. Checked locations show the agents working in any of them, a checked
+    repository the agents in its main folder alone. An agent runs on when its folder leaves the workspace or its
+    worktree is deleted; Auto then shows it only where ② or ③ holds.
+12. **PICK-12** Each workspace keeps its filter across reloads. A folder or location that an earlier version saved is
+    read as that location checked; the machine, CLI, state and Pin choices it saved are dropped. A checked location
+    where no agent runs any more stays checked. The filter changes only what the panel shows and grants no access. No
+    start changes it, even one it then hides, and opening an agent through Go to Agent adds nothing to Auto.
+13. **PICK-13** Filter Agents draws from memory alone: the agents watch
+    ([DAPI-19](../../framework/spec/interfaces/daemon-api.md)) and the locations already read (PICK-54). Opening it
+    asks Facade Framework nothing, and its counts always match the cards.
+14. **PICK-14** Its rows appear within 0.1 s of the command, Nielsen's limit within which a response feels instant.
+
+**New Agent**
+
+15. **PICK-15** New Agent is one native Quick Pick titled `New Agent`, its placeholder
+    `Select a CLI to start a new agent, type to filter`, the same flow from the panel's title, its empty states and
+    the Command Palette. It is busy with no rows until it draws them once, complete, so an Enter meanwhile starts
+    nothing. Opening never asks another machine and never redraws a row. Every later step has Back to the step
+    before, keeping what was entered; Escape ends New Agent and starts nothing.
+16. **PICK-16** New Agent starts at this machine's last folder where that folder still exists on disk; else at the
+    workspace's first folder; else at the home folder. Facade Extension checks the folder on disk itself, and this
+    choice shows no error. The panel's filter never chooses where New Agent starts.
+17. **PICK-17** The start folder's kind - repository, worktree or folder - comes from memory where it is known;
+    otherwise one `location.list` on this machine reads it before anything is drawn.
+18. **PICK-18** The CLI rows come from `cli.list` for the location's folder on its machine. The window keeps its last
+    answer for each machine and folder, in memory, and forgets it when an ask fails. A New Agent that finds one, as it
+    opens or as a location is chosen, draws it at once and asks again, the answer kept for the next New Agent and
+    never drawn into the open picker; one that finds none asks before it draws. The window also asks once for the
+    start folder's list when the workspace has loaded, and again for this machine's lists when facade.json is saved,
+    created or removed. Naming the agent or going Back keeps the step's answer. The rows are the usable CLIs in the
+    settings file's order ([SET-6](../../framework/spec/interfaces/settings.md)), each with its icon (VIEW-16) and
+    name, the cursor on the last CLI used, which never starts without being chosen. On this machine, each entry with a
+    problem of its own ([SET-9](../../framework/spec/interfaces/settings.md)) follows them as a row that opens
+    facade.json, as the table below says; a built-in that Facade Framework reports not installed is left out. On
+    another machine such an entry is left out, as Edit in facade.json opens this machine's file alone (CMD-11).
+19. **PICK-19** Under a separator `Options` come two rows. `Location` is described with where the agent will work,
+    `{folder} · {context} · {machine}`, or `{branch} · New worktree from {repository} · {machine}` for a worktree to
+    make. `Name` is described with the name typed, or `Auto-assign`. Both stay listed whatever is typed. A name New
+    Agent did not write - a CLI's, a machine's, a folder's, a typed name, a settings problem - shows as plain text,
+    never as a `$(…)` icon, in every step.
+20. **PICK-20** A problem takes one row or the placeholder, as the table below says, so every row listed does
+    something. With a placeholder problem only the Options rows remain, and the person can change the location.
+21. **PICK-21** Choosing a CLI sends one `agent.start` - the CLI, the location's machine and folder, the branch of a
+    worktree to make, and a name where one was typed - and closes the picker at once. AGENT-4 owns the card, the
+    terminal and a refusal.
+22. **PICK-22** `Name` opens `New Agent · Name`, an Input Box holding the current name, its placeholder
+    `Enter a name, or leave blank to auto-assign`. Enter or Back returns to New Agent with that name, trimmed; a
+    blank name is left to Facade Framework, which picks one ([LIFE-9](../../framework/spec/lifecycle.md)).
+23. **PICK-23** New Agent remembers two things in the workspace's state: the last CLI used and this machine's last
+    folder. Only a person's start that Facade Framework accepted updates them, and this machine's last folder only
+    for a start on this machine. Cancelling, choosing without starting, a refused start and Pin restoration change
+    nothing.
+24. **PICK-24** `Location` opens `New Agent · Location`, its placeholder
+    `Select a location to start the agent in, type to filter`. It lists this machine's workspace locations, the
+    folders where agents run on every machine, the current location and each listed worktree's repository, grouped,
+    ordered and drawn as Filter Agents' locations are (PICK-3 to PICK-8); a badge counts the running agents in that
+    very folder. Another machine appears only with the folders where its agents run, and the current location where
+    that is on it. The cursor starts on the current location where that is on this machine, else on the first row; a
+    click on a row's badge chooses that row.
+25. **PICK-25** The Location step shows at once, busy, with what memory holds of this machine: its workspace
+    locations as last read, its agents' folders (PICK-54) and the current location where it is here. Two reads then
+    add rows in their places, moving neither the cursor nor the scroll position. One reads the workspace's folders
+    again with one `location.list` on this machine, so that a worktree made since, by Shell or another window, is
+    listed; where that fails, each folder is read on its own, one that cannot be read keeping what it last reported
+    (PICK-56). The other gives the other machines' agents' folders and a current location there, from memory or,
+    where memory does not know one, read on its machine, a plain folder where that fails. The step stays busy until
+    both have answered, and a location can be chosen meanwhile. Only where none of the workspace's folders can be
+    read does it say `Could not read locations: {0}.` and return to New Agent as it was. Choosing a location returns
+    to New Agent, which asks that location's machine for its CLIs; a repository is used as itself.
+26. **PICK-26** `New Location...` first asks for the machine, where the machines watch lists another one: this
+    machine as `{name} · Local`, without a state, then every other machine with its state, one that is unavailable or
+    requires sign-in too. Where Facade Framework cannot read a folder there, the path step says why (PICK-27).
+27. **PICK-27** On this machine the folder comes from VS Code's folder dialog, opening at the current location. On
+    another machine it comes from a typed absolute path, which Facade Framework reads on that machine before New
+    Agent goes on. A path it cannot read stays in the box, with Facade Framework's reason under it, and the command
+    to run where it gives one, such as a sign-in's ([DAPI-38](../../framework/spec/interfaces/daemon-api.md)),
+    worded as CALL-13 says.
+28. **PICK-28** A folder in a Git repository then asks for a branch. With a branch, the agent starts in a new
+    worktree on it; a blank one keeps the folder itself. Facade Framework makes the worktree at the start
+    ([LIFE-34](../../framework/spec/lifecycle.md)), so nothing is made before a CLI is chosen, and Facade Extension
+    checks no branch name.
+29. **PICK-29** New Agent's rows appear within 1 s of the command, Nielsen's limit within which the person's flow of
+    thought stays unbroken, its busy state showing meanwhile.
+
+**Resume Agent**
+
+30. **PICK-30** Resume Agent is one native Quick Pick titled `Resume Agent`, its placeholder
+    `Select an agent or session to resume, type to filter`, opened from the panel's title, the empty panel and the
+    Command Palette. It opens at once, busy and empty, and stays busy until every batch has answered or failed.
+31. **PICK-31** It asks at once for ① this machine's ended agents and ② each other machine's, one call per machine,
+    leaving out a machine that is unavailable or requires sign-in; once ① has answered or failed, it asks for ③ the
+    sessions the CLIs saved themselves in each of the workspace's folders - not in their worktrees - or in the home
+    folder when no folder is open, at most eight folders at a time. A call that fails is left out of its batch.
+32. **PICK-32** Before a batch is drawn, each folder of its rows that memory does not know is read on its machine, so
+    every row is drawn complete.
+33. **PICK-33** Each batch is drawn as it answers, in its place: the ended agents grouped by machine, this machine
+    first as `{name} · Local` (`This machine · Local` where it has no name) and the others by name, the newest first
+    within each; then, under `Saved CLI Sessions`, the saved sessions, newest first. A row once drawn never changes,
+    and rows added later move neither the cursor nor the scroll position.
+34. **PICK-34** Nothing is listed twice. Which ended agents and saved sessions the resume list offers is Facade
+    Framework's ([LIFE-23](../../framework/spec/lifecycle.md)); Facade Extension keeps one row for a machine, CLI and
+    session: the one drawn first.
+35. **PICK-35** A row shows its CLI by its icon, who or what it is in its label, and when and where in its description,
+    as the table below says. No row shows its complete path or session ID, and only a repeated name's target
+    (PICK-36) shows its machine, which its group already names. How long ago is said in VS Code's short words, in the
+    editor's language: `just now` under 30 rounded seconds, then `{0} secs ago`, `{0} min ago` and on to years; a
+    time ahead of the clock shows its date and time.
+36. **PICK-36** An ended agent's label adds its agent ID, as `{name} · {agent_id}`, where another ended agent of the
+    same machine has the same name (while typing and the card target keep its full reference).
+37. **PICK-37** Typing matches the name, the CLI's name, the folder's name and complete path, the reference, the
+    session ID, name and title, and the machine's name; a match in a field the row does not show still lists it.
+38. **PICK-38** The placeholder says `No agents or saved sessions available to resume` only once all three batches are
+    done and none found a row. A batch that fails is left out; where all three fail, the picker closes and says
+    `Could not list agents to resume: {0}.`, with this machine's batch's reason.
+39. **PICK-39** Choosing a row sends `agent.resume` with the row's exact target and closes the picker; AGENT-6 owns
+    what follows.
+40. **PICK-40** Resume Agent appears within 0.1 s and draws this machine's batch within 1 s, within Nielsen's first two
+    limits; the rows drawn stay usable while other machines answer.
+
+**Go to Agent**
+
+41. **PICK-41** Go to Agent is one native Quick Pick titled `Go to Agent`, its placeholder
+    `Select a running agent to open, type to filter`, opened from the Command Palette (CMD-5). It is busy with no rows
+    until the agents watch has loaded and every running agent's folder has been read again on its machine, then draws
+    its rows once.
+42. **PICK-42** Its rows are the running agents of the agents watch, grouped by machine as Resume Agent's ended agents
+    are, this machine first as `{name} · Local` and the others by name, the newest start first within each. With no
+    agent running, its placeholder says `No running agents available to open`.
+43. **PICK-43** A row shows its CLI by its icon; its name in its label, with its reference where the name repeats
+    among this window's cards (VIEW-13), else its title, else `-`; and in its description how long since its run
+    started (PICK-35's words), its folder, its context and its title. No row says its machine or its state.
+44. **PICK-44** Typing also matches the CLI's ID and name, the complete path, the reference, the title and the
+    machine's name.
+45. **PICK-45** Choosing a row closes the picker, opens the agent's terminal (TAB-4, TAB-20) and selects its card
+    (VIEW-43). Going to an agent adds nothing to Auto.
+46. **PICK-46** Where the agents cannot be read, the picker closes and says `Could not list running agents: {0}.`.
+
+**Manage Machines**
+
+47. **PICK-47** Manage Machines, opened from the panel's `…` menu and the Command Palette (VIEW-3, CMD-5), lists this
+    machine first as `{name} · Local`, without a state, then the other machines by name with their states, then
+    `Add Machine...` under `Options`. The cursor starts on the machine last chosen, else this machine.
+48. **PICK-48** Choosing a machine opens its step, `Manage Machines · {name}`, which says its state and any SSH error,
+    and offers only what applies to it: Open SSH Terminal and Remove... for another machine with this machine's saved
+    SSH connection, Sign In... first where that connection carries Facade Framework's command to sign in
+    ([DAPI-38](../../framework/spec/interfaces/daemon-api.md)), and Rename... for every machine.
+49. **PICK-49** `Add Machine...` asks for an SSH destination and its options, then closes the picker and opens a
+    terminal running Shell's `facade machine add` with them ([SHELL-19](../../framework/spec/interfaces/shell.md)),
+    where SSH's questions are answered.
+50. **PICK-50** `Sign In...` opens a terminal running that command, where the person signs in; `Open SSH Terminal`
+    opens a terminal running `ssh` with the connection's saved SSH arguments.
+51. **PICK-51** `Rename...` asks for the new name and sends it, with the machine's selector, in Facade Framework's
+    `machine.rename`, then returns to the machines. It checks no name itself: Facade Framework judges it
+    ([SHELL-20](../../framework/spec/interfaces/shell.md)), and a failure says `Could not rename {0}: {1}.` with
+    Facade Framework's reason.
+52. **PICK-52** `Remove...` asks first, in a modal dialog, then sends Facade Framework's `machine.remove` with the
+    machine's selector ([SEC-36](../../framework/spec/security.md) says what it removes and revokes) and returns to
+    the machines. A failure says `Could not remove {0}: {1}.` with Facade Framework's reason.
+53. **PICK-53** Add Machine's and Sign In's terminals run Shell's `facade machine add` with the window's Facade home.
+    A rename's or a removal's reason is Facade Framework's, worded as CALL-13 says. The editor changes no machine
+    itself: it opens Shell's terminals, sends these two calls and draws its pickers.
+
+**Reading locations**
+
+54. **PICK-54** Every folder is a location, with or without Git, as `location.list` reports it on its machine
+    ([`LocationKind`](../../framework/spec/interfaces/daemon-api-types.md#locationkind)), and nothing is said of a
+    missing Git. Each running agent's folder is read once, when the agents watch first reports an agent working
+    there.
+55. **PICK-55** The workspace's folders are read as the window starts and again when they change, when an agent
+    appears on this machine outside all of them, as in a worktree that Shell or another window made, as the Location
+    step (PICK-25) and Go to Agent (PICK-41) open, and as a card's details open without a location for its agent's
+    folder (VIEW-33); agents that appear while a read of them runs share one more read after it.
+56. **PICK-56** A folder whose read fails - read in the background, or a workspace folder read on its own - keeps
+    what memory had, and the failure goes to the `Facade Code` log. Where none of the workspace's folders can be
+    read as the window starts or as an agent appears, an error notification says why; as the folders change, the log
+    does.
+
+### Filter Agents
+
+A window whose workspace holds the repository `facadecode`, with agents in its worktree `fix-login`, in its subfolder
+`extension` and in the home folder, and one on the machine `gpu`:
+
+```text
+Filter Agents             Select locations to show in the panel, type to filter
+[ ] All          Agents on every machine                                    (5)
+[x] Auto         Agents in this workspace, started from it or pinned in it  (3)
+    m910q · Local
+[ ] facadecode   ~/code
+[ ] fix-login    facadecode                      (2)
+[ ] extension    ~/code/facadecode               (1)
+[ ] ~                                            (1)
+    gpu
+[ ] api          /work                           (1)
+```
+
+`facadecode` has no badge: no agent works in its main folder, and it is listed because its worktree is. Auto counts
+`fix-login` and `extension`, which are in the workspace, and not the agent in the home folder, unless this workspace
+started it or it is pinned here.
+
+| Part | Comes from | Read when |
+| --- | --- | --- |
+| Running agents, their folders and machines | The `agents` watch | Its snapshot as the window starts, then each change |
+| A folder's location: kind, repository and main folder | `location.list` on the folder's machine | Once, when an agent is first seen working there (PICK-54); the workspace's folders also as PICK-55 says |
+| Machine names | The `machines` watch | Its snapshot, then each change |
+| The current filter | The workspace's state | As the window starts |
+
+| Action | Result |
+| --- | --- |
+| Check All or Auto | Every other row is unchecked |
+| Check a location | All and Auto are unchecked; several locations can be checked |
+| Click a row's badge | Checks or unchecks that row |
+| Uncheck every row | Auto is checked |
+| Enter or OK | The checked rows apply |
+| Escape | The filter stays as it was |
+
+### New Agent
+
+New Agent as it opens in the same window, where the last agent started in `extension`:
+
+```text
+New Agent                        Select a CLI to start a new agent, type to filter
+  Claude Code
+  Codex                                           <- the cursor: the last CLI used
+  Muse Code
+  ── Options ──
+  Location      extension · ~/code/facadecode · m910q
+  Name          Auto-assign
+```
+
+| Part | Comes from | Asks another machine |
+| --- | --- | --- |
+| The start folder | The workspace's state and a check on this machine's disk | No |
+| Its kind and context | Memory, else one `location.list` on this machine | No |
+| The CLI rows | The list this window keeps for the folder, drawn at once and asked again for the next New Agent; else one `cli.list` on this machine, before drawing | No |
+| The Location step | Memory at once; then one `location.list` on this machine for the workspace's folders, one per folder where that fails, and one on its machine for each other machine's agent folder that memory does not know | Only for such a folder |
+| The CLI rows of a location on another machine | The list this window keeps for it, asked again; else `cli.list` on that machine | Yes: the person chose it |
+
+| Problem | Row or placeholder | Choosing it |
+| --- | --- | --- |
+| This machine has no usable CLI | Row `No Usable CLI`, described `Open Settings to add a CLI` | Opens Settings (CMD-10) |
+| A CLI entry on this machine has a problem of its own (PICK-18) | A row with the CLI's name, after the usable CLIs, described `{0} · Edit in facade.json to resolve` with Facade Framework's words for the problem ([SET-9](../../framework/spec/interfaces/settings.md)) | Opens facade.json (CMD-11) |
+| This machine's settings file has a problem as a whole | Row `Invalid Configuration`, after the usable CLIs, described `{0} · Edit in facade.json to resolve` with Facade Framework's words for the problem ([SET-5](../../framework/spec/interfaces/settings.md)) | Opens facade.json (CMD-11) |
+| The location or its CLIs cannot be read | Placeholder `Unavailable: {0}`, the reason | - |
+| The location's machine is another one and has no usable CLI | Placeholder `No usable CLI found on {0}. Install or configure a CLI there` | - |
+
+| Step | Title | Placeholder |
+| --- | --- | --- |
+| The CLIs | `New Agent` | `Select a CLI to start a new agent, type to filter` |
+| Name | `New Agent · Name` | `Enter a name, or leave blank to auto-assign` |
+| Location | `New Agent · Location` | `Select a location to start the agent in, type to filter` |
+| The machine, where the machines watch lists another | `New Location · Machine` | `Select a machine to choose a folder on, type to filter`; rows such as `m910q · Local`, `gpu` described `Sleeping`, or `gpu.lab · Sleeping` where its selector differs from its name, and `lab` described `Sign-in required` |
+| A folder on this machine | VS Code's folder dialog `New Location`, button `Select Folder` | - |
+| A folder on another machine | `New Location · Path · {machine}` | `Enter an absolute folder path on {0}`, the machine's name; under the box, `Enter a path` for an empty path, `Enter an absolute path` for a relative one, and Facade Framework's reason for a path it cannot read there, ending `Run '{0}'.` with the command where it gives one |
+| A branch, in a Git repository | `New Location · Worktree` | `Leave blank to use {0} directly, or enter a branch`, the repository's name |
+
+A machine's state is `Online`, `Connecting`, `Disconnected`, `Sleeping`, `Unavailable` or `Sign-in required`, the
+words for the `machines` watch's states
+([`MachineState`](../../framework/spec/interfaces/daemon-api-types.md#machinestate)), as Manage Machines says them.
+Choosing one leads to its folder, which Facade Framework reads on that machine
+([NET-24](../../framework/spec/network.md) says when it wakes one). Where Facade Framework reports no name for this
+machine, `This machine` stands for it in every step and in the Location row.
+
+### Resume Agent
+
+| Batch | Call | Keeps | Drawn |
+| --- | --- | --- | --- |
+| ① This machine | `agent.resume_list`, `scope` `machine` naming this machine | Its ended agents | In this machine's group |
+| ② Each other machine | One `agent.resume_list` per machine of the `machines` watch, `scope` `machine`, all at once, none for a machine that is unavailable or requires sign-in; a call that fails is left out | Their ended agents | In each machine's group, once every call has answered |
+| ③ Saved sessions, once ① has answered or failed | One `agent.resume_list` per workspace folder, `scope` `local`, `folder_scope` `cwd`, at most eight at a time; one for the home folder with no folder open; a call that fails is left out | Their saved sessions | Under `Saved CLI Sessions` |
+
+| Part | Ended agent | Saved CLI session |
+| --- | --- | --- |
+| Icon | Its CLI's | Its CLI's |
+| Label | Its name, `{name} · {agent_id}` where PICK-36 says; else its session name, else its title, cut after 36 characters with `…`; else `-` | Its session name, else its title, cut after 36 characters with `…`; `-` without either |
+| Description | `{ago} · {folder} · {context} · {session}`, `{session}` being its session name, else its title, cut after 36 characters with `…` | `{ago} · {folder} · {context}` |
+
+`{ago}` is how long ago, from the time Facade Framework gives the item, in PICK-35's words; `{context}` is a
+worktree's repository, else the folder's parent (PICK-5). A stopped agent and a crashed one look alike. A session
+name is the row's `session_name`, and a title its `title`, an ended agent's being the one its CLI set; when a row
+carries a session name is Facade Framework's ([DAPI-22](../../framework/spec/interfaces/daemon-api.md)). Typing
+matches both, whichever shows.
+
+### Go to Agent
+
+The picker is titled `Go to Agent`, its placeholder `Select a running agent to open, type to filter`. Its rows are
+grouped by machine, this machine first as `{name} · Local` (`This machine · Local` where it has no name), the others
+by name, the newest start first within each:
+
+| Part | A running agent |
+| --- | --- |
+| Icon | Its CLI's |
+| Label | Its name, `{name} · {agent_id}` where its name repeats among this window's cards (VIEW-13); else the title its CLI set; else `-` |
+| Description | `{ago} · {folder} · {context} · {title}`: how long since its run started, a resumed agent counting from its resume, in PICK-35's words; its folder's name; a worktree's repository, else the folder's parent; the title its CLI set, where there is one |
+
+No row says its machine, which its group names, or its state, which its card shows. Typing also matches the CLI's ID
+and name, the complete path, the reference, the title and the machine's name. Choosing a row opens the agent's
+terminal and selects its card; going to an agent adds nothing to Auto (PICK-12).
+
+### Manage Machines
+
+| Step | Title | Placeholder | Rows |
+| --- | --- | --- | --- |
+| The machines | `Manage Machines` | `Select a machine to manage, type to filter` | This machine as `{name} · Local` (`This machine · Local` if unnamed), with no state; the others by name, each described with its state; under `Options`, `Add Machine...`. The cursor starts on the machine last chosen, else this machine |
+| A machine | `Manage Machines · {name} (Local)` or `Manage Machines · {name} ({state})` | `Select an action to run, type to filter`, or its SSH error where another machine has one, such as `ssh: connect to host gpu.lab port 22: No route to host` | As the next table says |
+| Add Machine... | `Manage Machines · Add` | `Enter SSH target and options, e.g. user@host -p 22` | An Input Box: an empty value says `Enter an SSH destination` |
+| Rename... | `Manage Machines · Rename` | `New machine name, used in addresses like a3@{0}` with the name, or `New machine name, used after @ in addresses` where the machine has none | An Input Box holding the name; it checks no name, which Facade Framework judges ([SHELL-20](../../framework/spec/interfaces/shell.md)) |
+
+A machine's state is `Online`, `Connecting`, `Disconnected`, `Sleeping`, `Unavailable` or `Sign-in required`, the
+words for the `machines` watch's states
+([`MachineState`](../../framework/spec/interfaces/daemon-api-types.md#machinestate)); this machine says none.
+
+| Row | Offered for | Does |
+| --- | --- | --- |
+| `Sign In...` | Another machine whose saved SSH connection from this machine carries Facade Framework's command to sign in ([DAPI-38](../../framework/spec/interfaces/daemon-api.md)) | Opens a terminal `Sign In to {0}` running that command, where the person signs in |
+| `Open SSH Terminal` | Another machine with this machine's saved SSH connection | Opens a terminal `SSH · {0}` running `ssh` with the connection's saved SSH arguments, or its destination alone where it saved none |
+| `Rename...` | Every machine | Opens `Manage Machines · Rename`; Enter sends `machine.rename` with the machine's selector and the name, trimmed, nothing for an unchanged name, and returns to the machines |
+| `Remove...` | Another machine with this machine's saved SSH connection | Asks in a modal dialog `Remove the connection to {0}?`, with `This machine will disconnect from {0} and revoke its SSH access here. Active agents on {0} will continue running.` and the button `Remove`; then sends `machine.remove` with its selector ([SEC-36](../../framework/spec/security.md)) and returns to the machines |
+
+`Add Machine...` closes the picker and opens a terminal `Add Machine` running `facade machine add` with what was typed,
+where SSH's questions, such as a fingerprint or a password, are answered and Shell's and SSH's own errors appear.
+Shell's terminals run with the window's Facade home. A rename or a removal that fails says
+`Could not rename {0}: {1}.` or `Could not remove {0}: {1}.`, the reason being Facade Framework's (CALL-13).
+
+### Scenarios
+
+- You open Filter Agents in the window above. You see `All` with 5, `Auto` with 3, then `m910q · Local` with
+  `facadecode`, `fix-login` with 2, `extension` with 1 and `~` with 1, then `gpu` with `api` and 1, at once.
+- You check `fix-login` and press Enter. The panel shows its two agents; the filter icon looks as it did.
+- You type `gpu` in Filter Agents. You see every location on `gpu`, whatever its name.
+- Your editor has no internal Quick Pick update. You see the select-all box, `All` described
+  `Agents on every machine · 5 agents` and `fix-login` described `facadecode · 2 agents`.
+- You open New Agent. You see its CLIs, the cursor on the one you used last, and `Location` says
+  `extension · ~/code/facadecode · m910q`, without another machine being asked.
+- You deleted `extension` since. New Agent opens at the workspace's first folder, `facadecode`, and says nothing of
+  it.
+- Shell made the worktree `fix-ui` in `facadecode` after the window opened. You choose `Location`: the step shows at
+  once, and `fix-ui` appears under `facadecode` as the workspace's folders are read again, the row under the cursor
+  staying where it was.
+- The read of the workspace's folders fails. You choose `Location`: each folder is read on its own, and the step
+  adds those that can be read as they are now, keeping one that cannot as last read. You see no error.
+- You choose `Location`, then `api` on `gpu`. New Agent asks `gpu` for its CLIs; you see them, and Enter on `Codex`
+  starts the agent there.
+- You choose `New Location...`, then `gpu`, type `/srv/app` and the branch `feat/ui`. You see `Location` say
+  `feat/ui · New worktree from app · gpu`; choosing a CLI sends the start with that branch (PICK-21).
+- `lab` requires sign-in. You choose `New Location...` and see `lab` described `Sign-in required`. You choose it and
+  type `/srv/work`: under the box you see Facade Framework's reason, then `Run '{0}'.` with the command it gives to
+  sign in, and the path stays in the box.
+- You open Resume Agent. You see this machine's ended agents within a second, newest first; `gpu`'s group appears
+  below them as `gpu` answers, then `Saved CLI Sessions` at the end; the row under the cursor stays where it was.
+- `gpu` is slow to answer. You choose one of this machine's rows meanwhile, and it resumes without waiting for
+  `gpu`.
+- Two ended agents on this machine are named `Ada`. You see `Ada · a1` and `Ada · a2`.
+- No machine has an ended agent and no CLI saved a session in the workspace's folders. Once all three batches have
+  answered, you see `No agents or saved sessions available to resume`.
+- You run Go to Agent. You see `m910q · Local` with this machine's running agents, the newest first, then `gpu`'s.
+  Choosing one opens its terminal and selects its card.
+- Two of this window's agents are named `Sensor`. Go to Agent lists `Sensor · a2` and `Sensor · a1`.
+- You open Manage Machines. You see `m910q · Local`, then `gpu` described `Online`, then `Add Machine...`. You choose
+  `gpu`, then `Rename...`, and type `gpu-lab`: Facade Framework renames it, and you are back at the machines.
+- You rename `gpu` to `-box`. Facade Framework refuses the name, and you see `Could not rename gpu: …` with its
+  reason; you are back at the machines.
+- You choose `Add Machine...` and type `me@gpu.lab -p 2222`. A terminal `Add Machine` runs
+  `facade machine add me@gpu.lab -p 2222`, and you answer SSH's questions there.
+- `lab`, which this machine saved, requires sign-in. You choose `lab` and see `Sign In...` first; choosing it opens a
+  terminal `Sign In to lab` running the command Facade Framework gives, where you sign in.
+- You choose `Remove...` on `gpu` and confirm. Facade Framework refuses, and you see `Could not remove gpu: …` with
+  its reason; you are back at the machines.
+
+### Why it works this way
+
+- Memory first. The agents watch ([DAPI-19](../../framework/spec/interfaces/daemon-api.md)) already holds the running
+  agents, so a question at opening would only add a wait. Under 0.1 s a response feels instant and needs no feedback
+  but the result
+  ([Nielsen, *Response Times: The 3 Important Limits*](https://www.nngroup.com/articles/response-times-3-important-limits/)).
+- Each folder is read once, when an agent is first seen there, because a folder's kind rarely changes, and a picker
+  that reads as it opens is a picker that waits.
+- A person usually runs one main agent per folder and leaves further agents to agents. So starting where they are
+  takes one choice. Starting at another listed location takes three - Location, the location, then Enter on the CLI
+  under the cursor - and a new folder, machine or worktree a few more.
+- New Agent asks only this machine before it draws. Another machine may be slow or asleep, and a call to it waits as
+  Facade Framework's [DAPI-14 and DAPI-16](../../framework/spec/interfaces/daemon-api.md) say, so the most common
+  action would wait on a rare one. The last folder is checked on this machine's disk, so a deleted folder costs no
+  call and no error. The Location step shows what memory holds at once and adds what the reads bring: a worktree made
+  meanwhile by Shell or another window, and another machine's folder that memory did not know yet. Each agent's
+  folder was read when its agent was first seen (PICK-54), so another machine is asked only for a folder that read
+  left unknown.
+- Rows are drawn once, complete. A row that changes after it is drawn can be chosen in its old form: an Enter on a
+  CLI list redrawn a moment later starts another CLI, or another machine's. So a kept CLI list is drawn as kept, its
+  fresh answer waiting for the next New Agent: no wait for `cli.list`, and no row that moves.
+- Resume Agent fills in batches so that this machine's rows never wait for another machine's answer
+  ([DAPI-16](../../framework/spec/interfaces/daemon-api.md) says how long that may take). Past 1 s the busy state
+  shows that the picker is still working, and rows that arrive well
+  within 10 s keep the person's attention on the task (Nielsen). A drawn row never changes, so the cursor never lands
+  on a row other than the one the person aimed at. The saved sessions are asked once this machine's ended agents have
+  answered, so that the CLIs' saved sessions are never scanned before those are drawn.
+- Saved sessions are listed per folder, one call each. All at once would send Facade Framework a burst of calls for
+  a large workspace, and one at a time would be slow, so eight at a time. The workspace's folders alone are asked,
+  as a repository's worktrees can be many, each a call of its own.
+- The badges and the missing select-all box follow Source Control Graph's reference picker: a count reads at a
+  glance at each row's end, and a select-all box would check All, Auto and every location at once, which means
+  nothing.
+- A repository's row is its main folder alone, so each row means one folder; its worktrees have rows of their own.
+- `~` is how a shell prompt writes the home folder. Another machine's paths stay whole rather than guessed, as
+  Facade Framework gives no home folder for it (PICK-5).
+- Auto's ② keeps what this workspace started elsewhere. An agent started at another location or machine works
+  outside the workspace's folders, and without ② the card just started would be hidden by the default filter.
+- Manage Machines renames and removes through Facade Framework's own calls, which say their own reason, and a
+  removal there is the one [SEC-36](../../framework/spec/security.md) gives Shell and the editor alike. Facade
+  Framework judges a name ([SHELL-20](../../framework/spec/interfaces/shell.md)); a check of the editor's own had
+  drifted from it. Adding and signing in run Shell's own command in a terminal because SSH asks its questions there:
+  a host's fingerprint, a password.
+- New Location lists every machine with its state, as Manage Machines does. Whether a machine can be reached is
+  Facade Framework's to know ([NET-4](../../framework/spec/network.md)), and where it cannot read a folder there, its
+  reason and the command to run tell the person more than a machine left out.
+- The pickers follow VS Code's [Quick Pick guidelines](https://code.visualstudio.com/api/ux-guidelines/quick-picks):
+  a title for each step of a multi-step flow, a placeholder for every input, separators for obvious groups, a
+  multi-select for closely related choices made in one step, and an option to create a new item, `New Location...`.
+
+### Not done
+
+- No filter by CLI, state or Pin, and no machine as a filter of its own: a machine's name typed in the search keeps
+  its locations.
+- No count that changes while Filter Agents shows it, and no refresh button.
+- No key checks every row; All shows every agent.
+- No question to another machine when New Agent opens, and none from its Location step but for a folder of that
+  machine's agents that memory does not know; no CLI list kept beyond the window, none fetched ahead but the start
+  folder's, no remembered folder of another machine, and no list of recent folders but this machine's last one.
+- No branch check, worktree creation or deletion in a picker: worktrees are Facade Framework's
+  ([LIFE-34, LIFE-35](../../framework/spec/lifecycle.md)), and Facade Extension runs no Git (EXT-17).
+- No saved sessions of worktrees, of other folders or of other machines in Resume Agent, no age limit of the
+  extension's own (ended agents expire as [LIFE-20](../../framework/spec/lifecycle.md) says), and no preview of a
+  session.
+- No machine change and no name check of the editor's own: Facade Framework's `machine.rename` and `machine.remove`
+  and Shell's `facade machine add` make every change.
+- No webview: each picker is VS Code's own Quick Pick (EXT-7).
+
+## Reference
+
+### Rules
+
+| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
+| --- | --- | --- | --- | --- |
+| PICK-1 | WHEN the person runs Filter Agents, THE extension MUST show one native multi-select Quick Pick titled `Filter Agents`, with the placeholder `Select locations to show in the panel, type to filter` and the current filter's rows checked; WHILE the agents watch has not delivered its first snapshot, THE picker MUST be busy and list no rows. | `extension/src/ui/pickers/filter.ts` `pickFilter`; `extension/src/ui/commands/panel.ts` `registerPanelUi` | `extension/src/test/pickers.test.ts` `…one multi-select titled Filter Agents…`, `…while the agent list loads the picker is busy with no rows, then opens with the current filter checked` | implemented |
+| PICK-2 | WHEN Filter Agents draws its rows, THE extension MUST list `All`, described `Agents on every machine`, then `Auto`, described `Agents in this workspace, started from it or pinned in it`, then once each the location of every running agent's folder, every location the filter checks and the main folder of every listed worktree's repository. | `extension/src/ui/pickers/filter.ts` `itemsOf`; `extension/src/ui/model.ts` `PanelModel.filterRows`; `extension/src/core/names.ts` `leadingRepository` | `extension/src/test/pickers.test.ts` `…one multi-select titled Filter Agents…`; `extension/src/test/model.test.ts` `…checked locations show their agents and stay listed with their opening counts`, `…a worktree listed in Filter Agents brings its repository's row…` | implemented |
+| PICK-3 | WHEN a picker lists locations, THE extension MUST group them under one separator per machine, this machine's first as `{0} · Local` with its name, `This machine · Local` where Facade Framework reports none, and the others after it by name. | `extension/src/ui/pickers/location.ts` `byMachine` | `extension/src/test/pickers.test.ts` `…one multi-select titled Filter Agents…`, `…machine names and counts stay as they were when Filter Agents opened`, `…with the editor's update, the Location step's rows end with a badge…` | implemented |
+| PICK-4 | WHEN a picker orders one machine's locations, THE extension MUST list the repositories by folder name, each followed at once by its own worktrees by folder name, then the plain folders by name, a folder inside a repository among them, then the home folder, and MUST order equal names by their paths. | `extension/src/ui/pickers/location.ts` `inPickerOrder` | `extension/src/test/pickers.test.ts` `…each machine lists its repositories by name…`, `…the Location step orders its rows as Filter Agents does…` | implemented |
+| PICK-5 | WHEN a picker draws a location, THE extension MUST draw one row with its icon (`repo` for a repository's main folder, `worktree` for a worktree, `folder` for a plain folder), its folder's name and, in the description, its context (a worktree's repository's name, else its parent folder), MUST name this machine's home folder `~` without a context, MUST write a context inside it from `~` except on Windows, and MUST write another machine's parent folder in full. | `extension/src/ui/pickers/location.ts` `locationItem`, `placeTextOf`; `extension/src/core/names.ts` `placeText` | `extension/src/test/pickers.test.ts` `…each machine lists its repositories by name…`, `…one multi-select titled Filter Agents…` | implemented |
+| PICK-6 | WHEN Filter Agents opens, THE extension MUST count for each location row the running agents whose folder is that location, a repository's row its main folder alone, MUST NOT change the counts while the picker shows, and MUST show no count on a row that counts none. | `extension/src/ui/model.ts` `PanelModel.filterRows`; `extension/src/ui/pickers/filter.ts` `pickFilter`; `extension/src/ui/pickers/location.ts` `locationItem` | `extension/src/test/pickers.test.ts` `…each machine lists its repositories by name…`, `…machine names and counts stay as they were when Filter Agents opened`; `extension/src/test/model.test.ts` `…checked locations show their agents and stay listed with their opening counts`, `…a worktree listed in Filter Agents brings its repository's row…` | implemented |
+| PICK-7 | WHEN Filter Agents opens, THE extension MUST count every running agent for `All` and the agents Auto shows for `Auto`, MUST show those counts as PICK-8 shows a location's, and MUST show no count where it is 0. | `extension/src/ui/pickers/filter.ts` `itemsOf`, `counted`; `extension/src/ui/model.ts` `PanelModel.count` | `extension/src/test/pickers.test.ts` `…All and Auto show no zero count with or without badges`, `…machine names and counts stay as they were when Filter Agents opened`, `…one multi-select titled Filter Agents…`, `…with the editor's update, Filter Agents has no select-all box…` | implemented |
+| PICK-8 | WHERE the editor's Quick Pick has its internal `update`, THE extension MUST send it `hideCheckAll: true` before the picker shows, MUST mark every row button it sends afterwards `alwaysVisible`, and MUST draw each count as a round badge button at the row's end in VS Code's default badge colors (`#616161` with white text in dark themes, `#CCCCCC` with `#333333` text in light ones), `99+` above 99, its tooltip `1 agent` or `{0} agents`; IF `update` is missing or throws, THEN THE extension MUST append ` · 1 agent` or ` · {0} agents` to the row's description instead. | `extension/src/ui/pickers/location.ts` `nativeLook`, `badgeButton`, `locationItem`; `extension/src/ui/pickers/filter.ts` `counted`; `extension/src/ui/pickers/launchLocation.ts` `chooseLocation` | `extension/src/test/pickers.test.ts` `…with the editor's update, Filter Agents has no select-all box…`, `…one multi-select titled Filter Agents…`, `…with the editor's update, the Location step's rows end with a badge…` | implemented |
+| PICK-9 | WHEN the person checks All or Auto, THE extension MUST uncheck every other row; WHEN the person checks a location, it MUST uncheck All and Auto; WHEN the person unchecks every row, it MUST check Auto; WHEN the person clicks a row's badge, it MUST check or uncheck that row by these rules; WHEN the person presses Enter or OK, it MUST apply the checked rows; WHEN the picker closes otherwise, it MUST NOT change the filter. | `extension/src/ui/pickers/filter.ts` `pickFilter`, `filterOf` | `extension/src/test/pickers.test.ts` `…All and Auto uncheck the other rows, locations uncheck All and Auto, Enter applies, and Escape cancels`, `…a click on a row's badge checks or unchecks that row, as a click on its box does` | implemented |
+| PICK-10 | WHILE the person types in Filter Agents, THE picker MUST match each location's name and description, MUST keep every location of a machine whose name contains the text, its checked rows staying checked, and MUST NOT set an order of its own. | `extension/src/ui/pickers/filter.ts` `pickFilter` | `extension/src/test/pickers.test.ts` `…a search that matches a machine's name keeps every location of that machine…`, `…machine names and counts stay as they were when Filter Agents opened` | implemented |
+| PICK-11 | THE extension MUST show under All every running agent of the agents watch; under Auto each running agent that works in a location of the workspace's catalog, which holds its repositories' worktrees, or in a folder inside one, that this workspace's roster lists or whose creators lead to one it lists, or that is pinned in this workspace; and under checked locations each running agent whose folder is one of them. An agent whose folder left the workspace or whose worktree was deleted MUST stay under Auto only by its roster entry or its Pin. | `extension/src/ui/model.ts` `PanelModel.matching`, `PanelModel.shownInThisWorkspace` | `extension/src/test/model.test.ts` `…Auto shows ① an agent in a workspace location…`, `…checked locations show their agents and stay listed with their opening counts`, `…a worktree listed in Filter Agents brings its repository's row…` | implemented |
+| PICK-12 | THE extension MUST keep each workspace's filter in the workspace's state, nothing for Auto and no choice for All; MUST read a folder or location an earlier version saved as that location checked once the catalog names its folder, and drop the machine, CLI, state and Pin choices it saved, Auto where none is left; MUST keep a checked location without agents checked; and MUST NOT let the filter change access. A start MUST NOT change the filter, even where the filter then hides its agent, and opening an agent, from its card or Go to Agent, MUST NOT add it to Auto. | `extension/src/ui/order.ts` `PanelPrefs.filter`, `PanelPrefs.setFilter`; `extension/src/ui/model.ts` `PanelModel.setFilter`; `extension/src/ui/pickers/filter.ts` `checkedOf` | `extension/src/test/model.test.ts` `…the filter persists per workspace…`, `…checked locations show their agents and stay listed with their opening counts`, `…Auto shows ① an agent in a workspace location…`; `extension/src/test/pickers.test.ts` `…a locally equivalent saved path opens checked` | implemented |
+| PICK-13 | THE extension MUST draw Filter Agents from memory alone, the agents watch and the locations already read (PICK-54); WHEN Filter Agents opens, THE extension MUST NOT call Facade Framework. | `extension/src/ui/pickers/filter.ts` `pickFilter`; `extension/src/ui/model.ts` `PanelModel.filterRows`, `PanelModel.count`; `extension/src/host/framework/catalog.ts` `FrameworkLocations.placeOf`, `FrameworkLocations.locationAt`, which answer from memory | `extension/src/test/locations.test.ts` `…the watch learns new folders and refreshes the workspace for local arrivals outside it` (a folder not read answers as a plain folder, with no read) | implemented |
+| PICK-14 | WHEN the person runs Filter Agents after the agents watch has loaded, THE picker SHOULD show its rows within 0.1 s. | `extension/src/ui/pickers/filter.ts` `pickFilter` draws at once from `PanelModel` | none; to be measured on release fixtures (`docs/extension/quality/acceptance.md`) | planned |
+| PICK-15 | WHEN the person runs New Agent from the panel's title, an empty state or the Command Palette, THE extension MUST show one native Quick Pick titled `New Agent` with the placeholder `Select a CLI to start a new agent, type to filter`, busy and with no rows until it draws its rows once, complete, and MUST NOT ask another machine or redraw a row before the person opens the Location step; each later step MUST have Back to the step before, keeping what was entered, and Escape MUST end New Agent without a start. | `extension/src/ui/pickers/newAgent.ts` `newAgent`, `initialTarget`; `extension/src/ui/pickers/stepping.ts` `pickLoaded`, `Flow`; `extension/src/ui/commands/panel.ts` `registerPanelUi` | `extension/src/test/pickers.test.ts` `…New Agent opens busy at the known workspace folder…`, `…New Agent checks the saved local folder on disk, reads only unknown kinds and lists CLIs once per open` | implemented |
+| PICK-16 | WHEN New Agent opens, THE extension MUST start at this machine's last folder IF that folder still exists on this machine's disk, ELSE at the workspace's first folder, ELSE at the home folder, MUST check that folder on disk itself, without Facade Framework, MUST NOT show an error for this choice, and MUST NOT take a location from the panel's filter. | `extension/src/ui/pickers/newAgent.ts` `initialTarget`; `extension/src/host/framework/catalog.ts` `LaunchLocationHistory.preferences`; `extension/src/ui/commands/panel.ts` `registerPanelUi`, which passes New Agent no location | `extension/src/test/pickers.test.ts` `…New Agent checks the saved local folder on disk, reads only unknown kinds and lists CLIs once per open`; `extension/src/test/catalog.test.ts` `…New Agent from the filtered empty panel passes no location to the launch flow` | implemented |
+| PICK-17 | WHEN New Agent has its start folder, THE extension MUST take its kind, repository and context from the locations in memory and, IF memory does not know the folder, THEN read it with one `location.list` on this machine before drawing. | `extension/src/ui/pickers/newAgent.ts` `initialTarget`; `extension/src/host/framework/catalog.ts` `FrameworkLocations.locationAt`, `FrameworkLocations.readFolder` | `extension/src/test/pickers.test.ts` `…New Agent checks the saved local folder on disk, reads only unknown kinds and lists CLIs once per open`, `…New Agent opens busy at the known workspace folder…` | implemented |
+| PICK-18 | WHEN New Agent draws the CLI rows of a location, as it opens or as a location is chosen, THE extension MUST draw at once the `cli.list` answer this window keeps for the location's machine and folder and then ask `cli.list` again, the answer replacing the kept one for the next New Agent without redrawing the open picker, and WHERE none is kept MUST ask `cli.list` for the location's folder on its machine before drawing; THE extension MUST keep the last answer for each machine and folder in the window's memory, IF an ask fails, THEN forgetting it; WHEN the workspace has loaded, it MUST ask once for the list of the folder New Agent would open at, unless one is kept; WHEN this machine's facade.json is saved, created or removed, it MUST ask again for every list kept for this machine; it MUST keep a step's answer while the person names the agent or goes Back, MUST list the usable CLIs in the settings file's order with their icons and names, and MUST put the cursor on the last CLI used without starting it; WHERE the location is on this machine, THE extension MUST list after the usable CLIs each entry `cli.list` reports with a problem of its own (SET-9), except a built-in it reports not installed, as a row with the CLI's name, described `{0} · Edit in facade.json to resolve` with the problem, that opens facade.json (CMD-11); WHERE the location is on another machine, it MUST leave such an entry out. | `extension/src/ui/pickers/newAgent.ts` `newAgent`, `CliLists`, `prefetchClis`, `cliRows`, `settingsProblemRow`; `extension/src/ui/pickers/framework.ts` `createFrameworkPickers`; `extension/src/ui/commands/panel.ts` `registerPanelUi`; `extension/src/host/framework/index.ts` `activateFramework` | `extension/src/test/pickers.test.ts` `…New Agent opens busy at the known workspace folder…`, `…New Agent checks the saved local folder on disk, reads only unknown kinds and lists CLIs once per open`, `…same-name machines keep their canonical selectors…`, `…New Agent shows each local entry problem and opens facade.json when chosen`, `…New Agent draws the kept CLI list at once, asks again only after drawing, never redraws…`, `…the window's prefetch keeps the list of the folder New Agent opens at…`; `extension/src/test/catalog.test.ts` `…the panel prefetches New Agent's CLI list once the workspace is loaded and asks again when facade.json changes` | implemented |
+| PICK-19 | WHEN New Agent draws its rows, THE extension MUST add under a separator `Options` the row `Location`, described `{folder} · {context} · {machine}` with this machine's name too (`This machine` where none is reported) or `{branch} · New worktree from {repository} · {machine}` for a worktree to make, and the row `Name`, described with the typed name or `Auto-assign`, both shown whatever is typed; in every step it MUST show a CLI's, a machine's or a folder's name, a typed name and a settings problem as plain text, never as a `$(…)` icon. | `extension/src/ui/pickers/newAgent.ts` `cliRows`, `whereText`; `extension/src/ui/pickers/launchLocation.ts` `machineNameOf`; `extension/src/ui/presentation.ts` `plainText` | `extension/src/test/pickers.test.ts` `…New Agent opens busy at the known workspace folder…`, `…New Agent's rows show $(…)…` | implemented |
+| PICK-20 | IF this machine has no usable CLI, THEN New Agent MUST list `No Usable CLI`, described `Open Settings to add a CLI`, which opens Settings; IF this machine's settings file has a problem as a whole (SET-5), THEN it MUST list `Invalid Configuration` after the CLIs, described `{0} · Edit in facade.json to resolve`, which opens facade.json; IF the location or its CLIs cannot be read, THEN its placeholder MUST say `Unavailable: {0}`; IF the location's machine is another one with no usable CLI, THEN its placeholder MUST say `No usable CLI found on {0}. Install or configure a CLI there`; with a placeholder problem it MUST list only the Options rows. | `extension/src/ui/pickers/newAgent.ts` `cliRows`, `unavailable`, `newAgent` | `extension/src/test/pickers.test.ts` `…New Agent's rows show $(…)…` (`Invalid Configuration`); the other three: none | implemented |
+| PICK-21 | WHEN the person chooses a CLI, THE extension MUST close the picker and send one `agent.start` with the CLI, the location's folder, the machine's selector for another machine, `worktree` for a worktree to make and `name` only where one was typed; AGENT-4 owns its result. | `extension/src/ui/pickers/newAgent.ts` `newAgent`, `scopeOf` | `extension/src/test/pickers.test.ts` `…New Agent opens busy at the known workspace folder…`, `…a start Facade Framework refuses selects no card…` | implemented |
+| PICK-22 | WHEN the person chooses `Name`, THE extension MUST open the Input Box `New Agent · Name` holding the current name, with the placeholder `Enter a name, or leave blank to auto-assign` and no prompt, and WHEN Enter or Back is pressed, MUST return to New Agent with the text trimmed as the name, a blank one leaving it to Facade Framework. | `extension/src/ui/pickers/newAgent.ts` `newAgent`; `extension/src/core/names.ts` `normalizeName` | `extension/src/test/pickers.test.ts` `…New Agent opens busy at the known workspace folder…` | implemented |
+| PICK-23 | WHEN Facade Framework accepts a person's New Agent start, THE extension MUST save its CLI as the last CLI used and, for a start on this machine, the folder the agent reports as this machine's last folder; THE extension MUST NOT save either for a cancelled flow, a choice without a start, a refused start or Pin restoration, and MUST keep no other New Agent preference. | `extension/src/host/framework/catalog.ts` `LaunchLocationHistory.rememberStart`, `LaunchLocationHistory.preferences`; `extension/src/host/framework/index.ts` `activateFramework` | `extension/src/test/host.frameworkStart.test.ts` `…only an accepted start updates the last CLI and, for a local start, the last folder` | implemented |
+| PICK-24 | WHEN the person chooses `Location`, THE extension MUST show `New Agent · Location` with the placeholder `Select a location to start the agent in, type to filter`, listing once each this machine's workspace locations, every running agent's folder on every machine, the current location and every listed worktree's repository, grouped, ordered and drawn as PICK-3 to PICK-8 say, a badge counting the running agents in that very folder, the cursor on the current location where that is on this machine, else on the first row, and on `New Location...` when the person comes Back from it; WHEN the person clicks a row's badge, THE extension MUST choose that row. | `extension/src/ui/pickers/launchLocation.ts` `chooseLocation` | `extension/src/test/pickers.test.ts` `…New Agent opens busy at the known workspace folder…`, `…Location draws local memory first, adds complete peer and new workspace rows, and keeps its cursor`, `…with the editor's update, the Location step's rows end with a badge…`, `…the Location step orders its rows as Filter Agents does…` | implemented |
+| PICK-25 | WHEN the Location step opens, THE extension MUST show it at once, busy, with this machine's workspace locations as last read, its running agents' folders and the current location where it is on this machine, each from memory (PICK-54); it MUST then read this machine's workspace folders again with one `location.list` on this machine, IF that read fails, THEN reading each folder with a `location.list` of its own and keeping for one that cannot be read what memory has (PICK-56), and at the same time take each other machine's running agent's folder, and the current location where it is on another machine, from memory, IF memory does not know a folder, THEN reading it with `location.list` on its machine and listing it as a plain folder where that fails; THE extension MUST add the rows each of the two brings in their places, MUST NOT change a row drawn or move the cursor or the scroll position, MUST accept a choice meanwhile and MUST stay busy until both have answered; IF none of the workspace's folders can be read, THEN it MUST return to New Agent unchanged and say `Could not read locations: {0}.`; WHEN a location is chosen, THE extension MUST return to New Agent with that location as it is and ask its machine's `cli.list`. | `extension/src/ui/pickers/launchLocation.ts` `chooseLocation`; `extension/src/ui/pickers/stepping.ts` `pickLoaded`, `Flow.pick`; `extension/src/ui/pickers/location.ts` `byMachine`; `extension/src/host/framework/catalog.ts` `FrameworkLocations.refresh`, `FrameworkLocations.readLocations`, `FrameworkLocations.readFolder`; `extension/src/ui/pickers/newAgent.ts` `newAgent` | `extension/src/test/pickers.test.ts` `…Location draws local memory first, adds complete peer and new workspace rows, and keeps its cursor`, `…Location lists the readable workspace folder when the other folder is missing`, `…New Agent opens busy at the known workspace folder…` (the chosen machine's `cli.list`); `extension/src/test/locations.test.ts` `…a failed workspace read tries each folder and reports the original error if all fail`; a folder that cannot be read keeping what memory has: none | implemented |
+| PICK-26 | WHEN the person chooses `New Location...` WHILE the machines watch lists another machine, THE extension MUST ask `New Location · Machine` with the placeholder `Select a machine to choose a folder on, type to filter`, this machine first as `{0} · Local` with no state, then every other machine of the machines watch, labeled with its name and described with its selector where that differs and its state (`Online`, `Connecting`, `Disconnected`, `Sleeping`, `Unavailable` or `Sign-in required`); WHILE it lists none, THE extension MUST use this machine without asking. | `extension/src/ui/pickers/launchLocation.ts` `newLocation`, `pickMachine`, `stateText` | `extension/src/test/pickers.test.ts` `…New Agent opens busy at the known workspace folder…`, `…same-name machines keep their canonical selectors…`, `…New Location lists every other machine with its state…` | implemented |
+| PICK-27 | WHEN the folder is to be on this machine, THE extension MUST hide the picker and show VS Code's folder dialog titled `New Location` with the button `Select Folder`, opened at the current location where it is on this machine, going back on Cancel; WHEN it is to be on another machine, it MUST ask `New Location · Path · {machine}` with the placeholder `Enter an absolute folder path on {0}` naming the machine and no prompt, MUST say `Enter a path` for an empty text and `Enter an absolute path` for a relative one, and MUST have Facade Framework read an absolute one on that machine, IF it cannot, THEN keeping the path in the box and saying under it Facade Framework's reason as CALL-13 words it; a folder MUST be read with `location.list` on its machine before it is used, a failure on this machine saying `Could not read locations: {0}.`. | `extension/src/ui/pickers/launchLocation.ts` `folderOn`, `localFolder`, `remoteFolder`; `extension/src/ui/pickers/stepping.ts` `Flow.aside`, `Flow.text` | `extension/src/test/pickers.test.ts` `…New Agent opens busy at the known workspace folder…`, `…same-name machines keep their canonical selectors…`, `…an Enter while the check of the same text is under way waits for that check…`, `…New Location lists every other machine with its state…`; the folder dialog: none | implemented |
+| PICK-28 | WHEN the folder read is in a Git repository, THE extension MUST ask `New Location · Worktree` with the placeholder `Leave blank to use {0} directly, or enter a branch`, the repository's name, and no prompt, and return to New Agent with the trimmed branch as a worktree to make, or the folder itself for a blank text; WHEN it is not, it MUST return without this step; it MUST NOT check the branch or make anything before a CLI is chosen. | `extension/src/ui/pickers/launchLocation.ts` `folderOn` | `extension/src/test/pickers.test.ts` `…New Agent opens busy at the known workspace folder…` | implemented |
+| PICK-29 | WHEN the person runs New Agent, THE picker SHOULD draw its rows within 1 s, busy meanwhile. | `extension/src/ui/pickers/newAgent.ts` `newAgent`; `extension/src/ui/pickers/stepping.ts` `pickLoaded` | none; to be measured on release fixtures (`docs/extension/quality/acceptance.md`) | planned |
+| PICK-30 | WHEN the person runs Resume Agent, THE extension MUST show at once one native Quick Pick titled `Resume Agent` with the placeholder `Select an agent or session to resume, type to filter`, busy and with no rows, and MUST keep it busy until every batch has been drawn or has failed. | `extension/src/ui/pickers/framework.ts` `resumeAgent`; `extension/src/ui/pickers/stepping.ts` `pickLoaded` | `extension/src/test/pickers.test.ts` `…named ended-record reads precede the saved scan and batches preserve rows and cursor`, `…home is the only saved-session query with no workspace, and the empty placeholder waits for every batch` | implemented |
+| PICK-31 | WHEN Resume Agent opens, THE extension MUST ask at once for ① `agent.resume_list` with `scope` `machine` naming this machine and ② one `agent.resume_list` with `scope` `machine` for each other machine of the machines watch whose state is neither `unreachable` nor `ssh_interaction_required`, keeping the ended agents of both; WHEN ① has answered or failed, it MUST ask for ③ one `agent.resume_list` with `scope` `local`, `folder_scope` `cwd` and `folder` for each of the workspace's folders, not their worktrees, or one without `folder` when no folder is open, at most eight at a time, keeping their saved sessions; a batch of several calls MUST leave out each call that fails, and fail only where all of them do. | `extension/src/ui/pickers/framework.ts` `resumeAgent`, `eightAtATime`, `answered` | `extension/src/test/pickers.test.ts` `…named ended-record reads precede the saved scan and batches preserve rows and cursor`, `…saved-session reads use at most eight workspace folders at once…`, `…home is the only saved-session query with no workspace…` | implemented |
+| PICK-32 | WHEN a batch answers, THE extension MUST read with `location.list` on its machine each folder of its rows that the locations in memory do not know, and MUST draw the batch only once those reads have answered or failed, a folder that cannot be read drawn as a plain folder. | `extension/src/ui/pickers/framework.ts` `resumeAgent`, its `readPlaces`; `extension/src/host/framework/catalog.ts` `FrameworkLocations.locationAt`, `FrameworkLocations.readFolder`, `FrameworkLocations.placeOf` | `extension/src/test/pickers.test.ts` `…named ended-record reads precede the saved scan and batches preserve rows and cursor` | implemented |
+| PICK-33 | WHEN a batch's rows are ready, THE extension MUST add them in their places - the ended agents grouped by machine, this machine's first as `{0} · Local` (`This machine · Local` where it has no name) and the others by name, the newest first within each; the saved sessions after them under `Saved CLI Sessions`, the newest first - and MUST NOT change a row already drawn or move the cursor or the scroll position. | `extension/src/ui/pickers/framework.ts` `resumeAgent`, `byMachineNewest`, `machineNameOf`; `extension/src/ui/pickers/stepping.ts` `pickLoaded` | `extension/src/test/pickers.test.ts` `…named ended-record reads precede the saved scan and batches preserve rows and cursor`; an unnamed machine's group: none | implemented |
+| PICK-34 | THE extension MUST list one row for each machine, CLI and session, the one drawn first. | `extension/src/ui/pickers/framework.ts` `resumeAgent` | `extension/src/test/pickers.test.ts` `…named ended-record reads precede the saved scan and batches preserve rows and cursor` | implemented |
+| PICK-35 | WHEN Resume Agent draws a row, THE extension MUST show its CLI's icon; for an ended agent it MUST label it with its name as PICK-36 says, else its session name, else its title, else `-`, and describe it `{ago} · {folder} · {context} · {session}`, `{session}` being its session name where its row carries one, else its title; for a saved session it MUST label it with its session name, else its title, else `-`, and describe it `{ago} · {folder} · {context}`; it MUST cut each session name or title it shows after 36 characters with `…`; it MUST NOT show the complete path or the session ID, nor the machine or the reference outside PICK-36's label. `{ago}` MUST follow VS Code's short `fromNow` words in the editor's language: `just now` under 30 rounded seconds, then `{0} secs ago`, `{0} min ago`, `{0} hr ago`, `{0} day ago`, `{0} wk ago`, `{0} mo ago` and `{0} yr ago` with their plurals, the unit changing at 60 seconds, 60 minutes, 24 hours, 7 days, 30 days and 365 days and rounded as VS Code rounds; a time ahead of the clock MUST show the language's date and time. | `extension/src/ui/pickers/framework.ts` `resumeAgent`, `placeParts`, `rowText`, `agoText`, `sessionText`, `SESSION_TITLE_LIMIT`; `extension/src/ui/presentation.ts` `ago` | `extension/src/test/pickers.test.ts` `…named ended-record reads precede the saved scan and batches preserve rows and cursor`, `…rows show the native session name where Framework gives it, else the title the CLI set`, `…an ended agent's session is cut to its first 36 characters and an ellipsis…`, `…list ages follow VS Code's short words…`, `…time phrases use the shipped editor-language translations` | implemented |
+| PICK-36 | WHERE two ended agents of one machine have the same trimmed name, THE extension MUST label each `{name} · {agent_id}` while keeping its full reference for typing and targeting. | `extension/src/ui/pickers/framework.ts` `resumeAgent`, which counts a name within its machine | `extension/src/test/pickers.test.ts` `…named ended-record reads precede the saved scan and batches preserve rows and cursor` (`Ada` twice on one machine, once on another) | implemented |
+| PICK-37 | WHILE the person types in Resume Agent, THE picker MUST list, besides the rows VS Code's own matching finds, each row that holds every word of the text in its label, its description or its other fields - its CLI's ID and name, complete path, reference, session ID, session name, title and machine name - one word at least in those other fields. | `extension/src/ui/pickers/framework.ts` `matchesAgentRow`; `extension/src/ui/pickers/search.ts` `matchesCliSearch`; `extension/src/ui/pickers/stepping.ts` `pickLoaded` | `extension/src/test/pickers.test.ts` `…named ended-record reads precede the saved scan and batches preserve rows and cursor` (a session ID and a CLI's ID typed), `…rows show the native session name where Framework gives it, else the title the CLI set` (a saved session's title typed) | implemented |
+| PICK-38 | IF a batch fails, THEN THE extension MUST leave it out; IF all three fail, THEN it MUST close the picker and say `Could not list agents to resume: {0}.` with batch ①'s reason; WHEN every batch is done and none found a row, THE placeholder MUST say `No agents or saved sessions available to resume`, and MUST NOT say it before. | `extension/src/ui/pickers/framework.ts` `resumeAgent`; `extension/src/ui/pickers/stepping.ts` `pickLoaded` | `extension/src/test/pickers.test.ts` `…all failed batches close the picker and report the local ended-agent error`, `…home is the only saved-session query with no workspace, and the empty placeholder waits for every batch` | implemented |
+| PICK-39 | WHEN the person chooses a row, THE extension MUST close the picker and send `agent.resume` with the row's `target` unchanged; AGENT-6 owns its result. | `extension/src/ui/pickers/framework.ts` `resumeAgent`; `extension/src/host/framework/index.ts` `activateFramework` | `extension/src/test/pickers.test.ts` `…named ended-record reads precede the saved scan and batches preserve rows and cursor` | implemented |
+| PICK-40 | WHEN the person runs Resume Agent, THE picker SHOULD appear within 0.1 s and draw this machine's batch within 1 s, and MUST accept a choice among the rows drawn while other batches are awaited. | `extension/src/ui/pickers/stepping.ts` `pickLoaded`; `extension/src/ui/pickers/framework.ts` `resumeAgent`; batches are PICK-31 | `extension/src/test/pickers.test.ts` `…saved-session reads use at most eight workspace folders at once and the local batch can be accepted while they load` (a choice among the rows drawn); the times: none, to be measured on release fixtures (`docs/extension/quality/acceptance.md`) | planned |
+| PICK-41 | WHEN the person runs Go to Agent, THE extension MUST show one native Quick Pick titled `Go to Agent` with the placeholder `Select a running agent to open, type to filter`, busy and with no rows until the agents watch has loaded and every running agent's folder has been read again with `location.list` on its machine, and MUST then draw its rows once. | `extension/src/ui/pickers/framework.ts` `goToAgent`, `refreshPlaces`; `extension/src/ui/pickers/stepping.ts` `pickLoaded`; `extension/src/ui/commands/panel.ts` `registerPanelUi` | `extension/src/test/pickers.test.ts` `…Go to Agent lists every running agent by machine…` | implemented |
+| PICK-42 | THE extension MUST list in Go to Agent each running managed agent of the agents watch once, grouped by machine, this machine first as `{0} · Local` (`This machine · Local` where it has no name) and the others by name, the newest start first within each; WHILE none runs, its placeholder MUST say `No running agents available to open`. | `extension/src/ui/pickers/framework.ts` `goToAgent`, `byMachineNewest`, `machineNameOf` | `extension/src/test/pickers.test.ts` `…Go to Agent lists every running agent by machine…`, `…with no agent running, Go to Agent says so in its placeholder…` (an unnamed machine) | implemented |
+| PICK-43 | WHEN Go to Agent draws a row, THE extension MUST show its CLI's icon, label it with its name, `{name} · {agent_id}` where the name repeats among this window's cards, else its title, else `-`, and describe it `{ago} · {folder} · {context} · {title}`, `{ago}` counted from its run's start in PICK-35's words; it MUST NOT show the agent's machine or state. | `extension/src/ui/pickers/framework.ts` `goToAgent`, `placeParts`, `rowText`, `agoText`; `extension/src/ui/model.ts` `PanelModel.repeated` | `extension/src/test/pickers.test.ts` `…Go to Agent lists every running agent by machine…` | implemented |
+| PICK-44 | WHILE the person types in Go to Agent, THE picker MUST match rows as PICK-37 does, the other fields being the CLI's ID and name, the complete path, the reference, the title and the machine's name. | `extension/src/ui/pickers/framework.ts` `goToAgent`, `matchesAgentRow`; `extension/src/ui/pickers/search.ts` `matchesCliSearch` | none | implemented |
+| PICK-45 | WHEN the person chooses a row of Go to Agent, THE extension MUST close the picker, open that agent's terminal as TAB-4 and TAB-20 say and select its card, and MUST NOT add the agent to the workspace's roster. | `extension/src/ui/pickers/framework.ts` `goToAgent`; `extension/src/host/framework/agents.ts` `FrameworkAgents.open` | `extension/src/test/pickers.test.ts` `…Go to Agent lists every running agent by machine…` | implemented |
+| PICK-46 | IF the agents watch cannot be read, THEN THE extension MUST close Go to Agent and say `Could not list running agents: {0}.`. | `extension/src/ui/pickers/framework.ts` `goToAgent`; `extension/src/ui/pickers/stepping.ts` `pickLoaded` | `extension/src/test/pickers.test.ts` `…where the running agents cannot be read, Go to Agent closes and says why` | implemented |
+| PICK-47 | WHEN the person runs Manage Machines, THE extension MUST show `Manage Machines` with the placeholder `Select a machine to manage, type to filter`: this machine first as `{0} · Local` (`This machine · Local` where it has no name) with no state, then the other machines of the machines watch by name, each described with its state (`Online`, `Connecting`, `Disconnected`, `Sleeping`, `Unavailable` or `Sign-in required`), then under `Options` the row `Add Machine...`, the cursor on the machine last chosen, else this machine. | `extension/src/ui/pickers/framework.ts` `manageMachines`, `machineNameOf`, `machineStateText` | `extension/src/test/pickers.test.ts` `…Manage Machines lists this machine first as Local…`, `…Add Machine... opens a terminal running Shell's own add…` (an unnamed machine); the cursor: none | implemented |
+| PICK-48 | WHEN a machine is chosen, THE extension MUST show `Manage Machines · {name} (Local)` (with `This machine` if unnamed) or `Manage Machines · {name} ({state})` with Back, its placeholder `Select an action to run, type to filter` (or the machine's SSH error where another machine has one), offering `Sign In...` first where this machine's saved SSH connection to it carries a command to sign in (DAPI-38), `Open SSH Terminal` and `Remove...` where that connection exists, and `Rename...` for every machine; THE extension MUST take that connection from this machine's own row of the machines watch. | `extension/src/ui/pickers/framework.ts` `manageMachine` | `extension/src/test/pickers.test.ts` `…Manage Machines lists this machine first as Local…`, `…Add Machine... opens a terminal running Shell's own add…`, `…a machine this one saved offers its SSH steps…`; an SSH error: none | implemented |
+| PICK-49 | WHEN the person chooses `Add Machine...`, THE extension MUST ask `Manage Machines · Add` with the placeholder `Enter SSH target and options, e.g. user@host -p 22` and no prompt, saying `Enter an SSH destination` for an empty text, and WHEN Enter is pressed MUST close the picker and open a terminal `Add Machine` running Shell's `facade machine add` with the words typed. | `extension/src/ui/pickers/framework.ts` `manageMachines`; `extension/src/host/framework/machines.ts` `facadeShell` | `extension/src/test/pickers.test.ts` `…Add Machine... opens a terminal running Shell's own add…` | implemented |
+| PICK-50 | WHEN the person chooses `Sign In...`, THE extension MUST close the picker and open a terminal `Sign In to {0}` running the window's `facade machine` with the words that follow `facade machine` in the connection's command to sign in; WHEN the person chooses `Open SSH Terminal`, it MUST close the picker and open a terminal `SSH · {0}` running `ssh` with the connection's saved SSH arguments, or with its destination alone where it saved none. | `extension/src/ui/pickers/framework.ts` `manageMachine`; `extension/src/host/framework/machines.ts` `facadeShell` | `extension/src/test/pickers.test.ts` `…a machine this one saved offers its SSH steps…` | implemented |
+| PICK-51 | WHEN the person chooses `Rename...`, THE extension MUST ask `Manage Machines · Rename` holding the machine's name, with the placeholder `New machine name, used in addresses like a3@{0}` with its trimmed name, or `New machine name, used after @ in addresses` WHERE it has none, and no prompt, MUST NOT check the name itself, leaving it to Facade Framework (SHELL-20), and WHEN Enter is pressed on a changed name, trimmed, MUST send `machine.rename` with the machine's selector and that name, the step busy; IF it fails, THEN it MUST say `Could not rename {0}: {1}.` with Facade Framework's reason; it MUST then return to the machines. | `extension/src/ui/pickers/framework.ts` `manageMachine`, `step`; `extension/src/host/framework/index.ts` `activateFramework` | `extension/src/test/pickers.test.ts` `…Manage Machines lists this machine first as Local…`, `…Add Machine... opens a terminal running Shell's own add…` (an unnamed machine's placeholder) | implemented |
+| PICK-52 | WHEN the person chooses `Remove...`, THE extension MUST ask in a modal dialog `Remove the connection to {0}?`, with the detail `This machine will disconnect from {0} and revoke its SSH access here. Active agents on {0} will continue running.` and the button `Remove`, and WHEN `Remove` is chosen MUST send `machine.remove` with the machine's selector, the step busy (SEC-36); IF it fails, THEN it MUST say `Could not remove {0}: {1}.` with Facade Framework's reason; it MUST then return to the machines. | `extension/src/ui/pickers/framework.ts` `manageMachine`, `step`; `extension/src/host/framework/index.ts` `activateFramework` | `extension/src/test/pickers.test.ts` `…removing a machine asks first, then removes it through Facade Framework…` | implemented |
+| PICK-53 | THE extension MUST run Shell's own `facade machine add` for Add Machine and Sign In in a terminal, with the window's Facade home as `FACADE_HOME`; MUST rename and remove a machine only with Facade Framework's `machine.rename` and `machine.remove`, naming it by its selector, a failure's reason being Facade Framework's as CALL-13 words it; and MUST NOT change a machine any other way. | `extension/src/host/framework/machines.ts` `facadeShell`; `extension/src/host/framework/index.ts` `activateFramework`; `extension/src/ui/pickers/framework.ts` `manageMachine`, `step` | `extension/src/test/pickers.test.ts` `…removing a machine asks first, then removes it through Facade Framework…`, `…Add Machine... opens a terminal running Shell's own add…`; the Facade home: none | implemented |
+| PICK-54 | THE extension MUST take every folder as a location, with or without Git, as `location.list` reports it on its machine, and MUST say nothing of a missing Git; WHEN the agents watch first reports an agent working in a folder, THE extension MUST read that folder's location once with `location.list` on its machine. | `extension/src/host/framework/catalog.ts` `FrameworkLocations.agentAt`, `FrameworkLocations.readFolder`; `extension/src/host/framework/index.ts` `activateFramework` | `extension/src/test/locations.test.ts` `…the watch learns new folders and refreshes the workspace for local arrivals outside it`, `…a worktree's location names its repository's main folder…` | implemented |
+| PICK-55 | WHEN the window starts, the workspace's folders change, an agent appears on this machine outside every workspace location, or the Location step (PICK-25) or Go to Agent (PICK-41) opens, or a card's details open without a location for its agent's folder (VIEW-33), THE extension MUST read the workspace's folders with one `location.list` on this machine, one per folder where that fails for several; agents that appear while such a read runs MUST share one more read after it. | `extension/src/host/framework/catalog.ts` `FrameworkLocations.refresh`, `FrameworkLocations.agentAt`, `FrameworkLocations.readLocations`; `extension/src/host/framework/index.ts` `activateFramework` | `extension/src/test/locations.test.ts` `…the watch learns new folders and refreshes the workspace for local arrivals outside it`, `…agents arriving while a read runs…`, `…a failed workspace read tries each folder and reports the original error if all fail`; `extension/src/test/pickers.test.ts` `…Location lists the readable workspace folder when the other folder is missing` | implemented |
+| PICK-56 | IF a folder's read fails, whether read in the background or as a workspace folder read on its own, THEN THE extension MUST keep what memory has for it and write the failure to the `Facade Code` log; IF none of the workspace's folders can be read as the window starts or as an agent appears, THEN it MUST show an error notification, and IF none can be read as the workspace's folders change, THEN it MUST log it. | `extension/src/host/framework/catalog.ts` `FrameworkLocations.readForCatalog`, `FrameworkLocations.readLocations`, `FrameworkLocations`; `extension/src/host/framework/index.ts` `activateFramework` | none | implemented |
+
+### Invariants
+
+- A row a picker drew never changes while the picker shows: Filter Agents, Go to Agent, Manage Machines and each step
+  of New Agent but Location draw once, and Resume Agent and the Location step only add rows.
+- Opening Filter Agents asks Facade Framework nothing. New Agent asks another machine only from its Location step:
+  for a folder of that machine's agents that memory does not know, and for a location the person chose or typed
+  there.
+- A location is its machine and path, this machine's paths compared in its file system's letter case, never its
+  label; a picker lists a location once.
+- The filter changes what the panel shows and nothing else: no access, no launch location, no roster.
+- Only a start Facade Framework accepted changes New Agent's two preferences.
+- Resume Agent lists each machine, CLI and session once, and sends the chosen row's target as Facade Framework gave it.
+- Manage Machines changes a machine only through Facade Framework's `machine.rename` and `machine.remove`, naming it
+  by its selector, and Shell's `facade machine add` in a terminal.
+- Every word a picker shows from elsewhere, a CLI's, a folder's, a machine's or a person's, is plain text, never a
+  `$(…)` icon.
+
+### Change guide
+
+| To change | Touch | Run | Update |
+| --- | --- | --- | --- |
+| Filter Agents' rows, counts and selection | `extension/src/ui/pickers/filter.ts` `pickFilter`, `itemsOf`; `extension/src/ui/model.ts` `PanelModel.filterRows`, `PanelModel.count`, `PanelModel.matching`, `PanelModel.shownInThisWorkspace`; `extension/src/ui/order.ts` `PanelPrefs` | `npm run compile`, `npm test` (`pickers.test.ts`, `model.test.ts`) | This file; the l10n bundles for a word |
+| Location rows in both pickers: groups, order, names, badges | `extension/src/ui/pickers/location.ts` `byMachine`, `inPickerOrder`, `locationItem`, `nativeLook`, `badgeButton`; `extension/src/core/names.ts` `placeText`, `leadingRepository` | The same | This file; DEV-2 for the internal update |
+| When locations are read | `extension/src/host/framework/catalog.ts` `FrameworkLocations`; `extension/src/host/framework/index.ts` `activateFramework` | `npm test` (`locations.test.ts`, `model.test.ts`, `pickers.test.ts`) | This file; VIEW-33 for a card's details |
+| New Agent's start, CLIs, steps and preferences | `extension/src/ui/pickers/newAgent.ts`; `extension/src/ui/pickers/launchLocation.ts`; `extension/src/ui/pickers/stepping.ts` `Flow`, `pickLoaded`; `extension/src/host/framework/catalog.ts` `LaunchLocationHistory`; for the kept CLI lists, `extension/src/ui/pickers/framework.ts` `createFrameworkPickers` and `extension/src/ui/commands/panel.ts` `registerPanelUi` | `npm test` (`pickers.test.ts`, `catalog.test.ts`, `host.frameworkStart.test.ts`) | This file; AGENT-4 for the start; DATA-7 for the workspace's state |
+| Resume Agent's batches and rows | `extension/src/ui/pickers/framework.ts` `resumeAgent`; `extension/src/ui/pickers/stepping.ts` `pickLoaded`, `LoadedRows` | `npm test` (`pickers.test.ts`) | This file; AGENT-6 for the resume |
+| Go to Agent | `extension/src/ui/pickers/framework.ts` `goToAgent`, `byMachineNewest`, `refreshPlaces` | `npm test` (`pickers.test.ts`) | This file; TAB-20 for the opening |
+| Manage Machines | `extension/src/ui/pickers/framework.ts` `manageMachines`, `manageMachine`, `step`; `extension/src/host/framework/index.ts` `activateFramework`, for `machine.rename` and `machine.remove`; `extension/src/host/framework/machines.ts` `facadeShell` | `npm test` (`pickers.test.ts`) | This file; the [Facade Framework interface](interfaces/framework.md) for a call; [SHELL-19](../../framework/spec/interfaces/shell.md) where Shell's add changes |
+| A word a person sees | The code above; `extension/l10n/` | `node scripts/l10n.mjs export`, then `node scripts/l10n.mjs check` | EXT-12; the words this file quotes |
+
+Run the commands from `extension/`. A change to a rule's behavior renames the tests that cover it to cite its PICK-n.
+
+### Pitfalls
+
+- `FrameworkLocations.readFolder` (`extension/src/host/framework/catalog.ts`) asks `location.list` again for a folder
+  memory knows, unless the same read is under way. What memory knows is `FrameworkLocations.locationAt`.
+- `FrameworkLocations.locationAt` and `placeOf` answer from memory and never read: `placeOf` gives a folder memory
+  does not know as a plain folder. Filter Agents calls them as it opens, so a read there would make it ask Facade
+  Framework (PICK-13); a running agent's folder is read when the watch first reports it (`FrameworkLocations.agentAt`,
+  PICK-54).
+- `FrameworkLocations.refresh` with folders reads the workspace's folders again too, so it is no way to read a few
+  unknown folders: Resume Agent reads them with `readFolder` (PICK-32). Without folders it is the workspace's own
+  read, the one the Location step makes (PICK-25).
+- `nativeLook` (`extension/src/ui/pickers/location.ts`) must run before a picker's rows are set: it wraps the
+  internal `update` so that later item updates carry `alwaysVisible`. The Location step passes `pickLoaded`
+  (`extension/src/ui/pickers/stepping.ts`) an `initial` function that calls `nativeLook` and then builds the first
+  rows, which `Flow.pick` sets. The rows it adds later pass `byMachine` the step's `separators`, so that a separator
+  already drawn stays the same row.
+- The badges are fixed SVG images in VS Code's default badge colors, one for dark themes and one for light; a theme's
+  own badge colors do not reach them.
+- Each batch keeps one kind of row, whatever its answer holds: ① and ② their ended agents, ③ its saved sessions,
+  one call per folder ([LIFE-23](../../framework/spec/lifecycle.md) says what each scope lists). Batch ① names this
+  machine by its ID with `scope` `machine`, as ② names the others, and PICK-34 still keeps the row drawn first.
+- On Windows a folder in the home folder keeps its full parent path; only the home folder itself is `~`
+  (`extension/src/core/names.ts` `placeText`).
+- Equal names sort by their paths with `localeCompare`, so letter case and the editor's language can decide a tie.
+- The pickers' unit tests drive fakes (`extension/src/test/pickers.test.ts`): `NativeInput` records `update` and
+  `BrokenInput` throws.
+- Where the select-all box shows (PICK-8's fallback), it checks every row at once, and `pickFilter`
+  (`extension/src/ui/pickers/filter.ts`) keeps only the first of All and Auto among the rows newly checked, as when
+  one of them is checked by itself (PICK-9).
+- `facadeShell` (`extension/src/host/framework/machines.ts`) only opens terminals. Rename and remove are Facade
+  Framework's calls, given to the pickers as `renameMachine` and `removeMachine` (`index.ts` `activateFramework`),
+  and their failure is Facade Framework's error, not a line Shell wrote. Rename and Remove name a machine by its
+  selector, not its name, so machines that share a name stay apart.
+- Look for this machine's connection to a machine on this machine's own row of the machines watch, as `manageMachine`
+  (`extension/src/ui/pickers/framework.ts`) does: the other machine's row holds the connections it saved itself.
+- The Reference quotes a test by its title without the rule IDs that open it, so that the quote holds while the
+  titles move to new IDs.
+
+### Inconsistencies and open questions
+
+1. **All's and Auto's counts (to confirm).** One wording of the decision gives All the description
+   `Agents on every machine · {n} agents` and Auto `Agents in this workspace, started from it or pinned in it · {n} agents`. PICK-7 and the code (`filter.ts` `counted`)
+   give them `Agents on every machine` and `Agents in this workspace, started from it or pinned in it` with the count as a badge, ` · {n} agents` only without the internal
+   update, and no count at 0. Options: (a) PICK-7; (b) the count always in the description and no badge on these two
+   rows.
+2. **New Agent's failures (to confirm).** "No error on this path": PICK-16 shows no error while choosing the start
+   folder, and PICK-20 keeps `Unavailable: {0}` where this machine's `location.list` or `cli.list` fails. Option:
+   draw a folder that cannot be read as a plain folder, with no placeholder.
+3. **Saved sessions with no folder open (to confirm).** PICK-31 asks for the home folder's, as before.
+4. **Repeated names in Resume Agent (to confirm).** A drawn row never changes and each machine's group comes from one
+   answer, so PICK-36 counts a repeated name within its machine. Effect: `Ada` on two machines shows no reference,
+   the separators naming the machines. Options: PICK-36; always show the reference.
+5. **A failed read of the workspace's folders notifies (for the owner).** As the window starts or as an agent
+   appears, a failed `location.list` of the workspace's folders shows an error notification (PICK-56); the earlier
+   specification had every failed location read go to the log alone. Options: keep the notification; log it, as a
+   failed read as the folders change already is.
+6. **The order of other machines.** `New Location · Machine` lists them in the machines watch's order
+   (`launchLocation.ts` `pickMachine`), where every other list orders machines by name. Options: by name; keep.
+7. **The reason when all of Resume Agent fails.** PICK-38 says batch ①'s reason, so the message is the same however
+   the batches race. Options: keep; the first failure's.
+8. **A folder first seen just before Filter Agents opens**, or one of this machine's just before the Location step
+   opens, may not be read yet under PICK-54. It shows as a plain folder for that opening, and a worktree without its
+   repository's row. Accepted as rare; the next opening shows it.
+9. **The internal update.** The look depends on VS Code applying an unknown Quick Pick property as given, read in
+   VS Code 1.148's code but not yet seen in a real editor on Windows.
+10. **A preference left behind.** Earlier builds saved the last start's location under `facade.launch.start`; after
+    PICK-23 nothing reads it. Options: leave it; clear it with the next accepted start.
+11. **Go to Agent reads before it draws.** It reads every running agent's folder and the workspace's folders again,
+    each on its machine, before drawing (PICK-41, `framework.ts` `refreshPlaces`), though each running agent's folder
+    was read when the watch first reported it (PICK-54), Filter Agents draws from memory (PICK-13) and the Location
+    step draws memory's rows first (PICK-25). Options: keep; draw from memory as they do.
+12. **Go to Agent lists agents it cannot reach.** Its rows are the agents watch's, as the cards are (PICK-42), so an
+    agent whose machine cannot be reached is listed, and opening it says `unable to reach {0}` (TAB-20). The earlier
+    specification left such a machine out. Options: keep, as the cards do; leave them out.
+13. **A workspace folder that cannot be read stays listed.** Where the whole read fails and each folder is read on its
+    own, a folder that cannot be read keeps the locations it last reported, so a deleted folder is still listed in the
+    Location step as last read, its failure in the log (PICK-25, PICK-56; `catalog.ts` `readLocations`). A start there
+    then fails with Facade Framework's reason (AGENT-5). Options: keep, as memory keeps every other folder; leave
+    such a folder out of the step.
+14. **Response targets.** PICK-14, PICK-29 and PICK-40 stay planned until their times are recorded on release
+    fixtures (`docs/extension/quality/acceptance.md`).
+15. **Rules without a test:** PICK-44 and PICK-56, and the times of PICK-14, PICK-29 and PICK-40. Parts
+    without a test: `No Usable CLI`, `Unavailable: {0}` and `No usable CLI found on {0}…` (PICK-20); a workspace
+    folder that cannot be read keeping what memory has (PICK-25); the folder dialog (PICK-27); the cursor (PICK-47);
+    an SSH error (PICK-48); the Facade home (PICK-53).
+16. **The cursor misses a current location on another machine:** it starts on the first row and stays there as that
+    machine's rows arrive (PICK-24, PICK-25; `launchLocation.ts` `chooseLocation`). Options: move it there; keep.
