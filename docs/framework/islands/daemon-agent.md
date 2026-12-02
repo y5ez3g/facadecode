@@ -432,7 +432,11 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
 
 - **Owns:** the viewers and those waiting for their first snapshot, each shared viewer's capacity,
   the bytes queued for each, the redraws and exits they are owed, and the signal that drops a viewer too far behind.
-- **Keeps:** At most 1 MiB of output waits for a viewer; past that it is marked behind and later gets one redraw instead. Snapshots and redraws wait for a synchronized update to end. A viewer behind gets its redraw before the exit. When the new terminal is installed on resume, a viewer still over 1 MiB is dropped and its client told to reconnect. `Removed` comes last.
+- **Keeps:** A viewer is marked behind when adding an incremental update would push its queue past 1 MiB. It later gets one
+  complete redraw, which can exceed that threshold (TERM-34). Parsed output is packaged for delivery while there are admitted
+  viewers. Waiting viewers start with a snapshot (TERM-33). Snapshots and redraws wait for a synchronized update to end. A viewer
+  behind gets its redraw before the exit. When the new terminal is installed on resume, a viewer still behind with more than
+  1 MiB queued is disconnected so its client can reconnect (TERM-35). `Removed` comes last.
 - **Never does:** change the screen; read the terminal; decide when the exit goes out.
 - **Interface:** the actor: `new()`, `request(ViewerRequest)`, `admit(&Screen, exit, process)`, `remove(viewer)`, `show(&ParsedOutput)`, `redraw_all()`, `catch_up(&Screen, exit) -> bool`, `send_exit(&Screen, exit)`, `finish_run(&Screen, exit)`, `finish(&Screen, exit)`, `is_watched()`, `is_behind()`. The server's screen watches: `viewer_channel()`, `ViewerReceiver::{recv, stalled}`, `ViewerSnapshot`, `ViewerChange`.
 
