@@ -1,0 +1,518 @@
+//! Process snapshots for the real-agent performance suites.
+
+use std::collections::HashMap;
+use std::io;
+
+use super::{Machine, Map, Value, json, now_ns};
+
+#[cfg(target_os = "linux")]
+pub(super) mod linux;
+#[cfg(target_os = "macos")]
+pub(super) mod macos;
+#[cfg(windows)]
+pub(super) mod windows;
+
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(target_os = "macos")]
+use macos as platform;
+#[cfg(windows)]
+use windows as platform;
+
+const DAEMON: usize = 0;
+const KEEPER: usize = 1;
+const RELAYS: usize = 2;
+const CONSOLES: usize = 3;
+const OTHER: usize = 4;
+const SERVICES: [&str; 5] = ["daemon", "keeper", "relays", "consoles", "other"];
+
+#[derive(Clone, Copy, Debug, Default)]
+enum Role {
+    #[default]
+    Ordinary,
+    Relay,
+    Console,
+}
+
+impl Role {
+    fn from_name(name: &[u8]) -> Self {
+        if name.eq_ignore_ascii_case(b"facade-mcp") || name.eq_ignore_ascii_case(b"facade-mcp.exe")
+        {
+            Self::Relay
+        } else if cfg!(windows) && name.eq_ignore_ascii_case(b"OpenConsole.exe") {
+            Self::Console
+        } else {
+            Self::Ordinary
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Process {
+    parent: i32,
+    started: Option<u64>,
+    role: Role,
+    memory_mb: Option<f64>,
+    cpu_seconds: Option<f64>,
+    commit_mb: Option<f64>,
+    threads: Option<usize>,
+}
+
+type Processes = HashMap<i32, Process>;
+
+struct Snapshot {
+    at_ns: u64,
+    host: Machine,
+    paging: Map<String, Value>,
+    processes: Processes,
+}
+
+/// One sampler per machine and run. Keep the same instance across load and idle to preserve the
+/// interval for CPU. The PIDs must come from that run's isolated home on that machine (ENG-23).
+#[derive(Default)]
+pub struct ProcessSampler {
+    previous: Option<Snapshot>,
+    roots: HashMap<i32, u64>,
+}
+
+impl ProcessSampler {
+    /// Returns the monotonic start time of the sample and its resource fields. The first sample
+    /// establishes the CPU baseline. An unreadable process table returns an error and resets it.
+    /// Named groups with failed reads report null for the affected metric. `other` includes the
+    /// readable processes and reports its coverage alongside the totals.
+    pub fn sample(
+        &mut self,
+        daemon: Option<i32>,
+        keeper: Option<i32>,
+        agents: &[(String, i32)],
+    ) -> io::Result<(u64, Map<String, Value>)> {
+        let at_ns = now_ns();
+        let processes = platform::snapshot().and_then(|processes| {
+            if processes
+                .get(&(std::process::id() as i32))
+                .is_some_and(|process| process.started.is_some() && process.cpu_seconds.is_some())
+            {
+                Ok(processes)
+            } else {
+                Err(io::Error::other(
+                    "could not read the sampler's own process table entry",
+                ))
+            }
+        });
+        let processes = match processes {
+            Ok(processes) => processes,
+            Err(error) => {
+                self.previous = None;
+                return Err(error);
+            }
+        };
+        #[cfg(target_os = "macos")]
+        let (host, paging) = platform::host();
+        #[cfg(not(target_os = "macos"))]
+        let (host, paging) = (super::machine(), super::paging());
+        let current = Snapshot {
+            at_ns,
+            host,
+            paging,
+            processes,
+        };
+        Ok((at_ns, self.record(current, daemon, keeper, agents)))
+    }
+
+    fn record(
+        &mut self,
+        current: Snapshot,
+        daemon: Option<i32>,
+        keeper: Option<i32>,
+        agents: &[(String, i32)],
+    ) -> Map<String, Value> {
+        let mut names = SERVICES.map(str::to_owned).to_vec();
+        let mut by_cli = HashMap::new();
+        let mut roots = HashMap::with_capacity(agents.len() + 2);
+        for (cli, pid) in agents {
+            let group = *by_cli.entry(cli.as_str()).or_insert_with(|| {
+                names.push(format!("cli_{cli}"));
+                names.len() - 1
+            });
+            roots.insert(*pid, group);
+        }
+        roots.extend(daemon.map(|pid| (pid, DAEMON)));
+        roots.extend(keeper.map(|pid| (pid, KEEPER)));
+
+        let mut groups = vec![Totals::default(); names.len()];
+        self.roots.retain(|pid, _| roots.contains_key(pid));
+        roots.retain(|pid, group| {
+            let Some(process) = current.processes.get(pid) else {
+                groups[*group].missing_roots += 1;
+                return false;
+            };
+            if let Some(started) = process.started
+                && *self.roots.entry(*pid).or_insert(started) != started
+            {
+                groups[*group].missing_roots += 1;
+                return false;
+            }
+            true
+        });
+        let owners = process_owners(&current.processes, &roots);
+        let mut by_agent: HashMap<i32, Totals> = HashMap::new();
+        for (pid, process) in &current.processes {
+            let (group, root) = owners.get(pid).copied().unwrap_or((OTHER, 0));
+            let before = self
+                .previous
+                .as_ref()
+                .map(|snapshot| snapshot.processes.get(pid));
+            groups[group].add(process, before);
+            if group >= SERVICES.len() {
+                by_agent.entry(root).or_default().add(process, None);
+            }
+        }
+
+        let mut parts = host_parts(&current, self.previous.as_ref());
+        let interval = self.previous.as_ref().and_then(|before| {
+            let seconds = current.at_ns.checked_sub(before.at_ns)? as f64 / 1e9;
+            (seconds > 0.0).then_some(Interval {
+                seconds,
+                core_seconds: current.host.cpu_total_s - before.host.cpu_total_s,
+            })
+        });
+        for (index, (name, group)) in names.iter().zip(&groups).enumerate() {
+            if index != CONSOLES || cfg!(windows) {
+                group.write(&mut parts, name, interval, index == OTHER);
+            }
+        }
+        let facade = groups[DAEMON]
+            .combine(groups[KEEPER])
+            .combine(groups[RELAYS]);
+        facade.write(&mut parts, "facade", interval, false);
+        let agents_total = groups[SERVICES.len()..]
+            .iter()
+            .copied()
+            .fold(Totals::default(), Totals::combine);
+        parts.insert("agents_mb".into(), json!(agents_total.memory(false)));
+        let mut memory_by_cli = vec![Vec::new(); names.len()];
+        for (pid, totals) in by_agent {
+            if let Some(mb) = totals.memory(false) {
+                memory_by_cli[roots[&pid]].push(mb);
+            }
+        }
+        for (&cli, &group) in &by_cli {
+            let values = &mut memory_by_cli[group];
+            values.sort_by(f64::total_cmp);
+            parts.insert(
+                format!("agent_{cli}_mb"),
+                json!(super::nearest_rank(values, 0.5)),
+            );
+        }
+        for (name, pid) in [("daemon", daemon), ("keeper", keeper)] {
+            if let Some(pid) = pid.filter(|pid| roots.contains_key(pid)) {
+                let process = &current.processes[&pid];
+                let threads = process
+                    .threads
+                    .unwrap_or_else(|| super::platform::threads(pid));
+                parts.insert(format!("{name}_threads"), json!(threads));
+                parts.insert(
+                    format!("{name}_handles"),
+                    json!(super::platform::handles(pid)),
+                );
+                parts.insert(format!("{name}_cpu_s"), json!(process.cpu_seconds));
+            }
+        }
+        self.previous = Some(current);
+        parts
+    }
+}
+
+/// Visit each subtree once. Explicit roots take precedence over inherited ownership, so the CLI
+/// roots under the keeper and a console's children do not get counted twice.
+fn process_owners(
+    processes: &Processes,
+    roots: &HashMap<i32, usize>,
+) -> HashMap<i32, (usize, i32)> {
+    let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
+    for (&pid, process) in processes {
+        if pid == process.parent || roots.contains_key(&pid) {
+            continue;
+        }
+        if let Some(parent) = processes.get(&process.parent)
+            && !matches!((parent.started, process.started), (Some(a), Some(b)) if a > b)
+        {
+            children.entry(process.parent).or_default().push(pid);
+        }
+    }
+    let mut owners = HashMap::new();
+    let mut visit: Vec<_> = roots.keys().map(|&pid| (pid, pid)).collect();
+    while let Some((pid, root_pid)) = visit.pop() {
+        let root = roots[&root_pid];
+        let process = &processes[&pid];
+        let group = roots
+            .get(&pid)
+            .copied()
+            .unwrap_or_else(|| match process.role {
+                Role::Relay => RELAYS,
+                Role::Console => CONSOLES,
+                Role::Ordinary if root >= SERVICES.len() => root,
+                Role::Ordinary => OTHER,
+            });
+        owners.insert(pid, (group, root_pid));
+        if let Some(below) = children.get(&pid) {
+            visit.extend(below.iter().map(|&child| (child, root_pid)));
+        }
+    }
+    owners
+}
+
+#[derive(Clone, Copy, Default)]
+struct Totals {
+    processes: usize,
+    missing_roots: usize,
+    memory_processes: usize,
+    memory_mb: f64,
+    cpu_processes: usize,
+    cpu_unreadable: usize,
+    cpu_seconds: f64,
+    commit_processes: usize,
+    commit_mb: f64,
+}
+
+#[derive(Clone, Copy)]
+struct Interval {
+    seconds: f64,
+    core_seconds: f64,
+}
+
+impl Totals {
+    fn add(&mut self, process: &Process, before: Option<Option<&Process>>) {
+        self.processes += 1;
+        if let Some(mb) = process.memory_mb {
+            self.memory_processes += 1;
+            self.memory_mb += mb;
+        }
+        if let Some(mb) = process.commit_mb {
+            self.commit_processes += 1;
+            self.commit_mb += mb;
+        }
+        let Some(before) = before else { return };
+        let (Some(started), Some(cpu)) = (process.started, process.cpu_seconds) else {
+            self.cpu_unreadable += 1;
+            return;
+        };
+        let Some(before) = before else { return };
+        match (before.started, before.cpu_seconds) {
+            (Some(same), Some(previous)) if same == started && cpu >= previous => {
+                self.cpu_processes += 1;
+                self.cpu_seconds += cpu - previous;
+            }
+            (Some(other), _) if other != started => {}
+            _ => self.cpu_unreadable += 1,
+        }
+    }
+
+    fn combine(self, other: Self) -> Self {
+        Self {
+            processes: self.processes + other.processes,
+            missing_roots: self.missing_roots + other.missing_roots,
+            memory_processes: self.memory_processes + other.memory_processes,
+            memory_mb: self.memory_mb + other.memory_mb,
+            cpu_processes: self.cpu_processes + other.cpu_processes,
+            cpu_unreadable: self.cpu_unreadable + other.cpu_unreadable,
+            cpu_seconds: self.cpu_seconds + other.cpu_seconds,
+            commit_processes: self.commit_processes + other.commit_processes,
+            commit_mb: self.commit_mb + other.commit_mb,
+        }
+    }
+
+    fn write(
+        self,
+        parts: &mut Map<String, Value>,
+        prefix: &str,
+        window: Option<Interval>,
+        partial: bool,
+    ) {
+        let mut field = |key: &str, value: Value| parts.insert(format!("{prefix}_{key}"), value);
+        field("processes", json!(self.processes));
+        if self.missing_roots > 0 {
+            field("missing_roots", json!(self.missing_roots));
+        }
+        if partial || self.memory_processes != self.processes {
+            field("memory_processes", json!(self.memory_processes));
+        }
+        field("mb", json!(self.memory(partial)));
+        if cfg!(windows) {
+            field(
+                "commit_mb",
+                json!(
+                    self.readable(self.commit_processes, partial)
+                        .then_some(self.commit_mb)
+                ),
+            );
+        }
+        if let Some(window) = window {
+            if partial || self.cpu_processes != self.processes {
+                field("cpu_processes", json!(self.cpu_processes));
+            }
+            // CPU needs both ends of the window. A new PID starts its own baseline and an exited
+            // PID does not subtract its lifetime from the group.
+            let usable = (self.processes == 0 && self.missing_roots == 0)
+                || (self.cpu_processes > 0 && (partial || self.cpu_unreadable == 0));
+            field(
+                "cpu_percent",
+                json!(usable.then(|| 100.0 * self.cpu_seconds / window.seconds)),
+            );
+            field(
+                "cpu_host_percent",
+                json!(
+                    (usable && window.core_seconds > 0.0)
+                        .then(|| 100.0 * self.cpu_seconds / window.core_seconds)
+                ),
+            );
+        }
+    }
+
+    fn memory(self, partial: bool) -> Option<f64> {
+        self.readable(self.memory_processes, partial)
+            .then_some(self.memory_mb)
+    }
+
+    fn readable(self, n: usize, partial: bool) -> bool {
+        match n {
+            0 => self.processes == 0 && self.missing_roots == 0,
+            _ => n == self.processes || partial,
+        }
+    }
+}
+
+fn host_parts(current: &Snapshot, previous: Option<&Snapshot>) -> Map<String, Value> {
+    let mut parts = Map::new();
+    let host = &current.host;
+    parts.insert(
+        "host_mem_used_mb".into(),
+        json!((host.mem_total_mb > 0.0).then_some(host.mem_used_mb)),
+    );
+    parts.insert(
+        "host_mem_total_mb".into(),
+        json!((host.mem_total_mb > 0.0).then_some(host.mem_total_mb)),
+    );
+    if let Some(before) = previous {
+        parts.insert(
+            "host_cpu_percent".into(),
+            json!(host.cpu_percent_since(&before.host)),
+        );
+    }
+    for (key, value) in &current.paging {
+        if key.ends_with("_mb") {
+            parts.insert(key.clone(), value.clone());
+        } else if let Some(before) = previous
+            && let (Some(a), Some(b)) = (
+                value.as_f64(),
+                before.paging.get(key).and_then(Value::as_f64),
+            )
+            && current.at_ns > before.at_ns
+            && a >= b
+        {
+            let seconds = (current.at_ns - before.at_ns) as f64 / 1e9;
+            parts.insert(format!("{key}_per_s"), json!((a - b) / seconds));
+        }
+    }
+    parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn process(parent: i32, started: u64, cpu: f64, mb: f64) -> Process {
+        Process {
+            parent,
+            started: Some(started),
+            memory_mb: Some(mb),
+            cpu_seconds: Some(cpu),
+            ..Process::default()
+        }
+    }
+
+    fn snapshot(second: u64, processes: impl IntoIterator<Item = (i32, Process)>) -> Snapshot {
+        Snapshot {
+            at_ns: second * 1_000_000_000,
+            host: Machine {
+                cpu_total_s: second as f64 * 4.0,
+                cpu_busy_s: second as f64,
+                ..Machine::default()
+            },
+            paging: Map::new(),
+            processes: processes.into_iter().collect(),
+        }
+    }
+
+    #[test]
+    fn cpu_deltas_survive_exits_and_ignore_reused_pids() {
+        let mut sampler = ProcessSampler::default();
+        let agents = [("example".to_owned(), 10)];
+        let relay = Process {
+            role: Role::Relay,
+            ..process(10, 2, 52.0, 3.0)
+        };
+        let first = sampler.record(
+            snapshot(
+                1,
+                [
+                    (10, process(1, 1, 4.0, 6.0)),
+                    (11, process(10, 2, 80.0, 4.0)),
+                    (12, relay),
+                ],
+            ),
+            None,
+            None,
+            &agents,
+        );
+        assert_eq!(first["cli_example_mb"], 10.0);
+        assert_eq!(first["facade_mb"], 3.0);
+        assert!(!first.contains_key("cli_example_cpu_percent"));
+
+        let second = sampler.record(
+            snapshot(
+                2,
+                [
+                    (10, process(1, 1, 4.5, 7.0)),
+                    (12, process(10, 3, 20.0, 4.0)),
+                ],
+            ),
+            None,
+            None,
+            &agents,
+        );
+        assert_eq!(second["cli_example_cpu_percent"], 50.0);
+        assert_eq!(second["cli_example_cpu_host_percent"], 12.5);
+        assert_eq!(second["cli_example_cpu_processes"], 1);
+        assert_eq!(second["cli_example_mb"], 11.0);
+
+        let reused_root = sampler.record(
+            snapshot(3, [(10, process(1, 4, 1.0, 9.0))]),
+            None,
+            None,
+            &agents,
+        );
+        assert_eq!(reused_root["cli_example_missing_roots"], 1);
+        assert!(reused_root["cli_example_mb"].is_null());
+        assert_eq!(reused_root["other_mb"], 9.0);
+    }
+
+    #[test]
+    fn unreadable_resources_do_not_become_idle_processes() {
+        let mut sampler = ProcessSampler::default();
+        let agents = [("example".to_owned(), 10)];
+        let root = process(1, 1, 0.0, 6.0);
+        let unreadable = Process {
+            memory_mb: None,
+            cpu_seconds: None,
+            ..root
+        };
+        sampler.record(snapshot(1, [(10, root)]), None, None, &agents);
+        let sample = sampler.record(snapshot(2, [(10, unreadable)]), None, None, &agents);
+        assert!(sample["cli_example_mb"].is_null());
+        assert!(sample["cli_example_cpu_percent"].is_null());
+        assert_eq!(sample["cli_example_processes"], 1);
+        assert_eq!(sample["cli_example_memory_processes"], 0);
+        assert_eq!(sample["cli_example_cpu_processes"], 0);
+    }
+}
