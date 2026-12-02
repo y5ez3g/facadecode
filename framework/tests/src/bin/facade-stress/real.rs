@@ -1071,11 +1071,13 @@ fn receipt_problem(answer: &Value) -> Option<String> {
     if result["repeated"] == true {
         return Some("repeated".into());
     }
-    if result["withdrawn"] == true {
-        return Some("withdrawn".into());
-    }
     let delivery = &result["message"]["delivery"];
-    match delivery["status"].as_str() {
+    let status = if result["withdrawn"] == true {
+        Some("withdrawn")
+    } else {
+        delivery["status"].as_str()
+    };
+    match status {
         Some("success") => None,
         status => Some(format!(
             "delivery {} ({}), text_written {}, enter_written {}",
@@ -1604,7 +1606,29 @@ fn write_rows(out: &Path, rows: &[Row], stop: Option<&str>, clis: &[Cli]) {
 
 #[cfg(test)]
 mod tests {
-    use super::classify;
+    use super::{classify, json, receipt_problem};
+
+    /// MSG-19 and MSG-23. A stress sample retains the reason and write facts of a withdrawn send.
+    #[test]
+    fn a_withdrawn_send_sample_keeps_the_reason_and_write_facts() {
+        let answer = json!({
+            "result": {
+                "withdrawn": true,
+                "message": {
+                    "delivery": {
+                        "status": "failure",
+                        "reason": "input_unknown",
+                        "text_written": "none",
+                        "enter_written": false,
+                    },
+                },
+            },
+        });
+        assert_eq!(
+            receipt_problem(&answer).as_deref(),
+            Some("delivery withdrawn (input_unknown), text_written \"none\", enter_written false")
+        );
+    }
 
     #[test]
     fn a_limit_tip_is_not_a_limit() {
