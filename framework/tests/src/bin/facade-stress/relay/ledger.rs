@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
+use facade_base::process::ProcessIdentity;
 use facade_base::time::{iso_time, parse_iso_time};
 use facade_scenarios::perf::{Recorder, Sample};
 use facade_scenarios::serde_json::json;
@@ -179,18 +180,21 @@ impl Reader {
         Ok(members.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn registered_pid(&self, run: &str, agent: &str) -> Result<i32> {
+    pub fn registered_identity(&self, run: &str, agent: &str) -> Result<ProcessIdentity> {
         let mut find = self.db.prepare_cached(
-            "SELECT pid, exit_at FROM agents WHERE agent_id = ?1 AND name GLOB ?2",
+            "SELECT pid, run_auth_birth, exit_at FROM agents WHERE agent_id = ?1 AND name GLOB ?2",
         )?;
         let pattern = format!("{run}-*");
-        let (pid, exit): (i32, Option<String>) = find
+        let (pid, birth, exit): (u32, Option<String>, Option<String>) = find
             .query_row([agent, pattern.as_str()], |row| {
-                Ok((row.get(0)?, row.get(1)?))
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })
             .context("read the relay agent's process record")?;
         anyhow::ensure!(exit.is_none(), "agent exited before the resource baseline");
-        Ok(pid)
+        let birth = birth
+            .filter(|birth| !birth.is_empty())
+            .context("no recorded birth for the relay process")?;
+        Ok(ProcessIdentity { pid, birth })
     }
 
     pub fn first_exit(&self, agents: &[AgentRoot]) -> Result<Option<String>> {
@@ -642,14 +646,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_planned_root_reports_an_exit_or_missing_scope_when_its_pid_cannot_be_registered()
-    -> Result<()> {
+    fn a_planned_root_reports_an_exit_missing_identity_or_wrong_scope() -> Result<()> {
         let db = Connection::open_in_memory()?;
         db.execute_batch(
-            "CREATE TABLE agents (agent_id TEXT PRIMARY KEY, name TEXT, pid INTEGER, exit_at TEXT);
-             INSERT INTO agents VALUES ('a1', 'relay-demo-10-0', 21, NULL);
-             INSERT INTO agents VALUES ('a2', 'relay-demo-10-1', 22, '2026-01-01T00:00:00Z');
-             INSERT INTO agents VALUES ('a3', 'relay-other-10-0', 23, NULL);",
+            "CREATE TABLE agents (agent_id TEXT PRIMARY KEY, name TEXT, pid INTEGER,
+                 run_auth_birth TEXT, exit_at TEXT);
+             INSERT INTO agents VALUES ('a1', 'relay-demo-10-0', 21, 'saved-birth', NULL);
+             INSERT INTO agents VALUES ('a2', 'relay-demo-10-1', 22, NULL, '2026-01-01T00:00:00Z');
+             INSERT INTO agents VALUES ('a3', 'relay-other-10-0', 23, 'other-birth', NULL);
+             INSERT INTO agents VALUES ('a4', 'relay-unrecorded-10-0', 24, NULL, NULL);",
         )?;
         let reader = Reader {
             db,
@@ -658,15 +663,28 @@ mod tests {
             route: 0,
             pending: HashMap::new(),
         };
-        assert_eq!(reader.registered_pid("relay-demo", "a1")?, 21);
+        assert_eq!(
+            reader.registered_identity("relay-demo", "a1")?,
+            ProcessIdentity {
+                pid: 21,
+                birth: "saved-birth".into()
+            }
+        );
         assert_eq!(
             reader
-                .registered_pid("relay-demo", "a2")
+                .registered_identity("relay-demo", "a2")
                 .unwrap_err()
                 .to_string(),
             "agent exited before the resource baseline"
         );
-        assert!(reader.registered_pid("relay-demo", "a3").is_err());
+        assert!(reader.registered_identity("relay-demo", "a3").is_err());
+        assert_eq!(
+            reader
+                .registered_identity("relay-unrecorded", "a4")
+                .unwrap_err()
+                .to_string(),
+            "no recorded birth for the relay process"
+        );
         assert_eq!(reader.active_run_ids("relay-demo")?, ["a1"]);
         Ok(())
     }

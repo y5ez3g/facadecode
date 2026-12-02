@@ -8,7 +8,6 @@ use facade_scenarios::perf::{ProcessRoots, ProcessSampler, Sample};
 use facade_scenarios::serde_json::Value;
 use serde::{Deserialize, Serialize};
 
-use super::host::service_pid;
 use super::ledger::{AgentRoot, Batch, Reader};
 use super::turns::Watch;
 
@@ -44,14 +43,12 @@ impl Observer {
         agents: Vec<AgentRoot>,
     ) -> Result<Self> {
         let reader = Reader::open(home)?;
-        let mut roots = ProcessRoots::default();
-        roots.daemon(service_pid(home, "daemon").map_err(|error| format!("{error:#}")));
-        roots.keeper(service_pid(home, "keeper").map_err(|error| format!("{error:#}")));
+        let mut roots = ProcessRoots::services(home);
         for agent in &agents {
-            let pid = reader
-                .registered_pid(run, &agent.id)
+            let identity = reader
+                .registered_identity(run, &agent.id)
                 .map_err(|error| format!("{}: {error:#}", agent.id));
-            roots.agent(&agent.profile, pid);
+            roots.agent_identity(&agent.profile, identity);
         }
         let (watch, watch_issue) = match Watch::start(home, &reader.machine, &agents, tag) {
             Ok(watch) => (Some(watch), None),
