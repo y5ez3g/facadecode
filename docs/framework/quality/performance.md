@@ -9,10 +9,10 @@ layers are in [testing](testing.md).
 
 ### What is measured
 
-Facade's own time is what a measurement takes minus what Facade cannot avoid: the network's round trips, the CLI's
-own work, starting a process, the wait before Enter that a CLI is measured to need, and the commits that Facade's
-delivery guarantees require. Each sample is paired with a control that measures that floor on the same machine at
-the same time.
+The S-series measures ordinary send, attach, connect and start operations. Facade's own time subtracts the network
+round trips, the CLI's own work, process start, the measured wait before Enter, and the commits that delivery
+guarantees require. A paired control measures that floor on the same machine at the same time. The R-series floods
+and the real-CLI ramps and soaks below report elapsed time and resources under sustained load.
 
 | Metric | What | Reported as |
 | --- | --- | --- |
@@ -31,7 +31,8 @@ was delivered exactly once with the right text.
 
 ### Results
 
-Medians unless stated; p95 where the metric says so. 0.0.2 is the released package; the candidate is this version.
+Values are medians unless the metric specifies a different percentile. The 0.0.2 column uses the released package.
+The candidate column reports the measured PR4 packages.
 
 <!-- RESULTS: filled from the acceptance run -->
 
@@ -54,8 +55,64 @@ signed packages. Facade's own time counts Grok Build's measured 80 ms wait befor
 | R2 Per agent | Linux reference / Windows | daemon +0.3 MB, relay 0.2-0.8 MB / daemon +0.3, relay 0.8, OpenConsole 1.6 MB | unchanged |
 | R3 100 printing agents, 12 minutes: message p95 / p99 / max | Linux reference | 173.5 / 1,516 / 3,602 ms | 159.7 / 167.6 / 186.8 ms |
 | R3 peak memory / threads; 30 s after the flood | Linux reference | 365.8 MB / 302; 34.5 MB | 206.4 MB / 71; 37.1 MB |
-| R3 message p95 / max; peak / after | Windows | 145.5 / 300.2 ms; 224 / 15 MB | 178.1 / 326.9 ms; 197 / 14.5 MB |
+| R3 100 printing agents, 12 minutes, send p95 range across three runs | Windows | 125.1–126.2 ms | 124.4–124.6 ms |
 | R4 Accelerated load | three systems | not measured | TBD |
+
+### Real-CLI ramps and soaks
+
+The macOS, Windows and Asia ramps on 2026-12-02 used build `6013b95b7` in isolated Facade homes. The Windows
+package was signed and came from CI run `46808347083`. The Windows mix was Claude Code and Codex, capped at five
+each per level, plus Devin and Muse Code. The Asia retry used Devin and Muse Code. The counts below describe the
+measured machines and CLI mixes.
+
+MCP `send_message` returns when queued, so admission to confirmation measures user-facing delivery, and the
+driver's burst timings also include waiting for one of 16 in-flight delivery calls on its single connection.
+[Daemon API](../spec/interfaces/daemon-api.md)
+
+| Machine and level | Initial sends confirmed | Admission-to-confirmation p95 s | Driver burst p95 s | Attach echo p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| macOS 50 | 48 | 2.37 | 2.96 | 12.5 |
+| macOS 100, 102 started | 97 | 1.24 | 2.73 | 44.7 |
+| macOS 150 | 141 | 5.96 | 8.78 | 79.1 |
+| Windows 50 | 50 | 11.69 | 13.38 | 301 |
+| Windows 100 | 100 | 20.60 | 45.94 | 83 |
+| Windows 150 | 150 | 32.93 | 118.86 | 311 |
+
+- **macOS.** The highest clean level was 102 load agents. At 150, the later simultaneous-sender phase failed to open
+  14 connections at the test driver's 256-descriptor ceiling. The initial sends and one-to-all fanout settled.
+  Facade used 321 MiB idle and peaked at 356 MiB, with 14 daemon threads at that level. The machine peaked at
+  24.1 of 32 GiB with zero swap. The 30-minute hold at 102 recorded 36 account quota findings, five Qoder startup
+  exits after refused connections to its model-list service, and one Facade delivery that remained unconfirmed
+  after writing the Qoder draft and Enter.
+- **Windows.** The highest clean level was 100. At 150, the driver's attach observer missed one of 2,613 echoes.
+  The native screen journal shows the key rendered, and the attached redraw time is unknown. CPU reached 100%,
+  the lowest available memory was 11.7 GiB, and Facade peaked at 248 MiB. The prior L50 run reached 63.9 of
+  67.9 GiB committed. In this run, the 150-message burst filled the 16 call slots and took 112 s to admit the
+  last send. The macOS run hit the same 16-call limit and admitted 141 messages in 8.4 s.
+- **Asia Linux.** The 2-vCPU, 8 GB VM cleared 50 load agents. One Devin was waiting at its native approval prompt,
+  and all 147 sends across the three phases for the other 49 agents succeeded. The initial burst p95 was 4.43 s,
+  echo p95 was 62 ms, and Facade peaked at 74 MiB. The ramp stopped during the 100-agent startup after 90 load
+  agents and the probe had started, with about 96–128 MiB available and zero swap.
+- **EU Linux.** The 25-agent soak confirmed 6,882 sends. The 813 records the driver missed all appeared once in
+  OpenCode's native SQLite store. All 2,695 Codex prompts were present, including those from the 11 agents that
+  later hit account limits. One separate Oh My Pi send was withdrawn.
+
+### Windows paired floods
+
+Three pairs alternated the released `0.0.2` package with signed CI `46808347083` (`6013b95b7`). Each arm ran
+100 synthetic flooders for 720 seconds with a quiet synthetic CLI using the Grok Build input rule, followed by
+60 seconds of cooldown. The six arms recorded 10,162 sends and 50,810 echo samples with zero failures.
+
+| Pair | 0.0.2 send p50 / p95 / p99 ms | 6013b95b7 send p50 / p95 / p99 ms | 0.0.2 echo p50 / p95 / p99 ms | 6013b95b7 echo p50 / p95 / p99 ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 115.4 / 125.7 / 128.3 | 113.3 / 124.4 / 127.6 | 2.6 / 4.2 / 4.8 | 2.7 / 4.3 / 5.0 |
+| 2 | 115.2 / 125.1 / 128.3 | 113.7 / 124.6 / 128.0 | 2.6 / 4.2 / 4.9 | 2.9 / 4.5 / 5.1 |
+| 3 | 116.3 / 126.2 / 129.4 | 113.0 / 124.6 / 127.2 | 2.7 / 4.3 / 5.0 | 2.7 / 4.4 / 5.0 |
+| Range | 115.2–116.3 / 125.1–126.2 / 128.3–129.4 | 113.0–113.7 / 124.4–124.6 / 127.2–128.0 | 2.6–2.7 / 4.2–4.3 / 4.8–5.0 | 2.7–2.9 / 4.3–4.5 / 5.0–5.1 |
+
+An earlier comparison of two signed revisions recorded send p95 and maximum of 145.5 and 300.2 ms in the first
+run and 178.1 and 326.9 ms in the second. Their memory peaks were 224 and 197 MB, with 15 and 14.5 MB after the
+flood. In the three pairs above, send p95 fell by 1.3, 0.5 and 1.6 ms.
 
 ### What changed in this version
 
@@ -91,8 +148,6 @@ signed packages. Facade's own time counts Grok Build's measured 80 ms wait befor
   shell's start and process starts.
 - `list_agents` from MCP takes about 18 ms on Linux: each call reads the CLI inventory through a login shell. It is
   not on a core flow and stays as it is.
-- On Windows the candidate's R3 message p95 was 178 ms against 0.0.2's 145 ms in one run each, with no spike at the
-  checkpoints; repeated alternating runs decide whether the shared thread limit costs anything there.
 - Grok Build 1.0.97 on Windows reads typed keys about 50 ms apart on a fully loaded machine, so a message longer
   than about 500 characters cannot be typed within the 29.5-second delivery limit there; the delivery fails clearly
   and Facade clears its own unsent text.
@@ -141,8 +196,10 @@ the SSH session uses can be several ms faster than ping, so both are recorded.
   route's round trip.
 - **Samples.** 100-200 per cell where the spread is small, more where p95 is noisy; three interleaved batches;
   failures and timeouts kept. Percentiles are nearest rank with exact order-statistic 95% intervals.
-- **Real CLIs.** Each CLI's cheapest model, one-word prompts, in isolated Facade homes; configuration files are
-  compared before and after, and only what the run added is removed.
+- **Real CLIs.** Normal-path cells send one-word prompts to the cheapest available models in isolated Facade
+  homes. The stress ramp starts agents in waves of ten, sends counting prompts to make them busy, then measures
+  one-to-all fanout and simultaneous senders. Configuration files are compared before and after, and only what
+  the run added is removed.
 
 ### Running them
 
