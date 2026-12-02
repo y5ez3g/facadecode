@@ -305,7 +305,10 @@ installs a dedicated Facade Framework SSH key when needed for passwordless recon
 and installs or upgrades Facade Framework on the remote machine. Put Facade Framework options
 before SSH options and destination; everything after is passed to ssh. Pass
 '--bidirectional' to also authorize and save a return connection from that
-machine back to this machine."#,
+machine back to this machine.
+
+To update a saved SSH address, add the same remote Facade home again with the
+new SSH destination. Reuse '--home' if you specified it."#,
         usage: r#"Usage: facade machine add [OPTIONS] <SSH_ARGS>..."#,
         examples: r#"  facade machine add devbox
   facade machine add user@10.0.0.5

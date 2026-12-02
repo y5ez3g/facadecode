@@ -76,6 +76,33 @@ impl FailedAttempt {
             ssh_error,
         }
     }
+
+    fn describe_saved_login(&mut self, destination: &str, recognized: bool) {
+        let destination = destination.strip_prefix("ssh://").unwrap_or(destination);
+        let address = destination
+            .rsplit_once('@')
+            .map_or(destination, |(_, host)| host);
+        let waiting_for = if recognized {
+            "the remote Facade bootstrap to report its home and build"
+        } else {
+            "the remote login to respond"
+        };
+        let cause = self.error.message.trim_end();
+        let mut message = format!(
+            "SSH to saved destination {address:?} failed while waiting for {waiting_for}. {cause}"
+        );
+        if !recognized {
+            // NET-33. Adding the same verified machine again updates its saved connection.
+            if !cause.ends_with(['.', '!', '?']) {
+                message.push('.');
+            }
+            message.push_str(
+                " If the SSH address changed, run 'facade machine add' again with the new destination and the same remote Facade home.",
+            );
+        }
+        self.ssh_error = Some(message.clone());
+        self.error.message = message;
+    }
 }
 
 pub(super) struct Pipes {
@@ -302,7 +329,8 @@ impl Pipes {
             wire::error(reason, format!("Could not start SSH: {error}"))
         })?;
         let mut recognized = false;
-        let setup = wire::in_time(async {
+        // NET-15. The SSH setup and the machine protocol use the same deadline, with separate causes.
+        let setup = tokio::time::timeout(wire::INTRODUCTION_TIMEOUT, async {
             if let Some(bytes) = early {
                 let using_command = pipes.begin_unix(machine, bytes).await?;
                 recognized = true;
@@ -340,7 +368,16 @@ impl Pipes {
                 early: false,
             })
         })
-        .await;
+        .await
+        .unwrap_or_else(|_| {
+            Err(wire::error(
+                "unavailable",
+                format!(
+                    "The SSH attempt timed out after {} seconds.",
+                    wire::INTRODUCTION_TIMEOUT.as_secs()
+                ),
+            ))
+        });
         match setup {
             Ok(report) => Ok((pipes, report)),
             Err(error) => {
@@ -349,11 +386,8 @@ impl Pipes {
                     && !diagnostics.login_failed()
                     && error.data.reason == "unavailable";
                 let mut attempt = FailedAttempt::from_ssh(ssh, diagnostics, error, false);
-                if identified.is_none() {
-                    attempt.error.message = format!(
-                        "OpenSSH could not identify the remote server before starting its login: {}",
-                        attempt.error.message
-                    );
+                if attempt.error.data.reason == "unavailable" {
+                    attempt.describe_saved_login(&ssh.config.ssh_destination, recognized);
                 }
                 Err(FailedLogin {
                     attempt,
