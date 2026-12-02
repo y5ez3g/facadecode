@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="../../../extension/media/icon.png" alt="Facade Extension" width="112">
+<img src="../../../extension/media/icon.png" alt="Facade Code" width="112">
 
-# Facade Extension
+# Facade Code
 
 **VS Code için çoklu aracı orkestratörü.**
 
-Yerel aracı CLI'larını çalıştırın, kod düzenleyin ve değişiklikleri aynı IDE penceresinde inceleyin. Kendi hesaplarınızı ve aboneliklerinizi kullanın, aracıların pencereler ve makineler arasında iş birliği yapmasını sağlayın.
+Aracıların kendi CLI'larını çalıştırın, kod düzenleyin ve değişiklikleri aynı IDE penceresinde inceleyin. Kendi hesaplarınızı ve aboneliklerinizi kullanın, aracıların pencereler ve makineler arasında iş birliği yapmasını sağlayın.
 
 [![Web Sitesi: facadecode.com](https://img.shields.io/badge/Web%20Sitesi-facadecode.com-335e78?style=flat)](https://facadecode.com)
 [![VS Code Marketplace: yükle](https://img.shields.io/badge/VS%20Code%20Marketplace-y%C3%BCkle-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -35,41 +35,41 @@ Yerel aracı CLI'larını çalıştırın, kod düzenleyin ve değişiklikleri a
 code --install-extension facade.facadecode
 ```
 
-Veya **Facade Extension**'u [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) ya da [Open VSX](https://open-vsx.org/extension/facade/facadecode) üzerinden yükleyin. macOS (Apple silicon), Linux (x64) ve Windows (x64) üzerinde çalışır.
+**Facade Code**'u [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) veya [Open VSX](https://open-vsx.org/extension/facade/facadecode) üzerinden de yükleyebilirsiniz. VS Code'un masaüstü sürümünü kullanın. macOS, Linux ve Windows için x64 ve arm64 paketleri sunulur.
 
-Ardından, kullanmayı planladığınız desteklenen aracı CLI'larını yükleyin ve oturum açın: Claude Code, Codex, Antigravity, Muse Code, OpenCode veya Pi. Facade Extension her CLI'yı kendi oturum açma bilgilerini ve aboneliklerini kullanarak başlatır.
+Uzantı Facade Framework'ü içerir. Kullanacağınız CLI'yı aracının çalışacağı makineye yükleyin ve gerekiyorsa o makinede oturum açın. [Desteklenen CLI türlerine](../../../extension/README.md#supported-agent-clis) bakın.
 
-> **Aracılar varsayılan olarak onay istemi olmadan çalışır.** `yolo` varsayılan olarak etkinken aracılar komutları çalıştırabilir ve dosyaları önceden sormadan değiştirebilir. Her CLI'nın standart onay istemlerini geri getirmek için bunu kapatın. [Uzantı README](../../../extension/README.md#install) dosyasına bakın.
+> **CLI izin verdiğinde aracılar varsayılan olarak onay istemi olmadan çalışır.** CLI'nın kendi onay istemlerini ve korumalı alanını kullanmak için aracının çalıştığı makinede `yolo` ayarını kapatın. Her başlatma ve devam ettirme işlemi geçerli ayarı okur. [Uzantıyı yükleme](../../../extension/README.md#install) bölümüne bakın.
 
 ## Agent Panel
 
-**Aracılarınız ve IDE'niz aynı pencerede.**
+**Kodunuz ve aracılarınız aynı pencerede.**
 
-Facade Extension, yerel aracı CLI'larını (Claude Code, Codex, Antigravity, Muse Code, OpenCode ve Pi) dosyalarınızın yanında düzenleyici terminal sekmelerinde çalıştırır; her CLI'nın kendi komutlarını, araçlarını, hesaplarını ve aboneliklerini kullanır. Paneldeki bir kart her aracının durumunu izler.
+Facade Code her aracının CLI'sını dosyalarınızın yanında bir terminal sekmesinde çalıştırır. Aracı CLI'nın kendi araçlarını ve hesabını kullanır. Panel, Facade Code'un yönettiği ve geçerli filtreye uyan çalışan aracıları gösterir.
 
-- **Kodunuzun yanında çalışın.** Her aracı, düzenleyici alanında kendi terminal sekmesinde çalışır. Bir sekmeyi kapatmak, aracı çalışmaya devam ederken onu gizler; kartına tıklamak sekmeyi yeniden açar.
-- **Aracıların durumunu takip edin.** Kartlar her aracıya son olarak ne gönderildiğini ve çalışıyor mu, izin mi bekliyor yoksa bir hatayla mı karşılaştı gösterir; ayrıntılar ise başlığını, klasörünü ve onu kimin başlattığını gösterir. Aracılar pencere yeniden yüklemeleri ve uzantı yeniden başlatmaları boyunca çalışmaya devam eder.
-- **Klasörler ve çalışma ağaçları.** Aracıları herhangi bir çalışma alanı klasöründe çalıştırın veya kod değişikliklerini ayrı tutmak için anında bir Git çalışma ağacı (worktree) oluşturun. Çalışma alanını tekrar açtığınızda geri yüklemek için bir konuşmayı sabitleyin (Pin) veya geçmişten önceki oturumları devam ettirin.
+- **Terminali aracı kartından açın.** Terminal sekmesini kapattığınızda aracı çalışmaya devam eder. Pin uygulanmış bir sekmeyi kapatmak aracının o çalışma alanındaki Pin'ini de kaldırır. Terminali yeniden açmak için kartı seçin.
+- **Aracı durumunu izleyin.** Kartlar etkinliği, müdahale gerektiren durumları, hataları veya son girdiyi gösterir. Ayrıntılarda oturum adı veya terminal başlığı, aracı başvurusu, başlangıç zamanı ve konum yer alır. Pencere yeniden yüklendiğinde aracılar çalışmaya devam eder.
+- **Klasör veya çalışma ağacı seçin.** Aracıyı seçtiğiniz klasörde çalıştırın veya değişiklikleri ayrı tutmak için bir Git çalışma ağacı oluşturun. Çalışma alanını yeniden açtığınızda terminali yeniden açmak veya oturumu geri yüklemeyi denemek için **Pin** kullanın. Kayıtlı oturumu olmayan bir Pin, geçerli CLI girdisiyle yeni bir aracı başlatabilir. Kayıtlı bir oturuma devam etmek için **Resume Agent...** komutunu seçin. [Pin ve Resume davranışına](../../../extension/GUIDE.md#resume-and-pin) bakın.
 
 ## Agent Use
 
-**Tıpkı sizin gibi, aracıların diğer aracıları yönetmesine izin verin.**
+**Görevleri devredin ve aracıların birlikte çalışmasını sağlayın.**
 
-MCP ve bir terminal protokolü aracılığıyla aracılar diğer aracıları başlatabilir, durdurabilir, bulabilir, onlara mesaj gönderebilir, terminal ekranlarını okuyabilir, metin yazabilir ve tuşlara basabilir.
+Desteklenen bir CLI Facade'ın MCP araçlarına bağlandığında, aracı yeni aracılar başlatabilir. Erişim sınırları içinde diğer aracıları bulabilir, durdurabilir, onlarla mesaj alışverişi yapabilir, terminali okuyabilir, metin yazabilir ve tuşlara basabilir.
 
-- **Aracıları başlatın ve durdurun.** Bir aracı, bu bilgisayardaki Facade Extension pencerelerinizin herhangi bir klasöründe veya yeni çalışma ağacında altı CLI'dan herhangi biriyle başka aracılar başlatabilir ve onlara ilk görevlerini verebilir. Aynı istek kimliğiyle (request ID) yinelenen bir istek asla ikinci bir aracı başlatmaz.
-- **Mesaj gönderin.** Aracılar birbiriyle mesajlaşır ve size mesaj gönderebilir. Facade Extension tüm mesajı tek seferde yapıştırır ve gönderir. Gönderilmemiş bir metin veya bir komut istemi sorusu aradaysa, teslimat girdi alanı temizlenene kadar bekler.
-- **Terminal kontrolü.** Bir aracı, istemleri yanıtlamak veya takılan bir çalışma arkadaşına yardımcı olmak için başka bir aracının ekranını okuyabilir, komutlar yazabilir ve tuşlara basabilir. Bir alt aracı izin, yanıt veya oturum açma için 20 saniye beklediğinde, onu başlatan aracıya bildirim gönderilir.
+- **Aracı başlatın.** Bir aracıdan başka bir aracı için yapılandırılmış bir CLI, erişilebilir bir makine ve bir klasör veya yeni çalışma ağacı seçmesini ve ilk görevi vermesini isteyin.
+- **Mesaj gönderin.** Facade Code mesajın tamamını tek seferde yapıştırır. Gönderilmemiş metin veya yanıt bekleyen bir istem varsa giriş alanının boşalmasını bekler. Mesajı gönderemezse hatayı bildirir. Terminalde `facade send` ile mesaj gönderebilir ve gerekirse o mesaja verilen yanıtı bekleyebilirsiniz.
+- **Bekleyen aracıya yardımcı olun.** Terminali okuyabilir veya bir yanıt yazabilirsiniz. Alt aracı tanınan bir girdi türünü 30 saniye beklerse ya da 30 saniye hata durumunda kalırsa, Facade Code onu başlatan aracıya bildirim gönderir.
 
 ## Agent Mesh
 
-**Aracıları pencereler, makineler ve konumlar arasında bağlayın.**
+**Pencereler ve makineler arasında iş birliği yapın.**
 
-Facade Extension, bu bilgisayardaki Facade Extension pencerelerinizdeki aracıları tek bir ağda birleştirir. Bu iş birliğini başka bir makineye genişletmek için bir [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) penceresi açın.
+Aynı Facade dizinini kullanan pencereler, Framework'teki aynı aracı kayıtlarını okur. Başka bir makinedeki aracılarla çalışmak için **Makineleri Yönet...** ile o makineye bağlanın.
 
-- **Pencereler arasında.** `yolo` açıkken bir aracı, bu bilgisayardaki Facade Extension pencerelerinizdeki yerel ve Remote - SSH dahil tüm aracılara ulaşır. Kapalıyken yalnızca kendi grubuna ulaşır: başlattığınız aracı ve ondan başlatılanlar.
-- **SSH üzerinden genişletin.** Bir [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) penceresinde aracılar doğrudan uzak makinede oradaki araçlar, dosyalar ve hesaplarla çalışır. Yerel aracılar, Remote - SSH pencerelerindeki aracıları doğrudan başlatabilir ve onlara mesaj gönderebilir.
-- **Telefonunuzdan koordine edin.** [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) kullanarak Claude mobil uygulamasını bilgisayarınızdaki bir Claude Code oturumuna bağlayın. Bu oturum diğer aracıları Facade Extension üzerinden koordine edebilir ve ilerlemeyi telefonunuza bildirebilir.
+- **Birden çok pencerede çalışın.** Varsayılan **Otomatik** filtresi geçerli çalışma alanıyla ilişkili aracıları gösterir. **Tümü**, erişilebilen makinelerde Facade Code'un yönettiği çalışan aracıları gösterir. `yolo` açıkken aracı, Framework'ünün erişebildiği tüm aracılar üzerinde işlem yapabilir. Kapalıyken yalnızca kendi oluşturma ağacındaki aracılara erişebilir.
+- **Uzak çalışma alanı kullanın.** [VS Code Remote - SSH](https://code.visualstudio.com/docs/remote/ssh) penceresinde çalışma alanı uzantısı SSH ana bilgisayarında çalışır ve onun dosyalarını, araçlarını ve hesaplarını kullanır. Başka bir makineye erişmek için çalışma alanının ana bilgisayarından Facade bağlantısı kurun. Hedef makine, Facade Framework'ü ve seçilen CLI'yı VS Code olmadan çalıştırabilir. [Makineye bağlanma](../../../extension/GUIDE.md#machines-and-remote-windows) adımlarına bakın.
+- **Telefonunuzdan koordine edin.** [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) kullanarak Claude mobil uygulamasını bilgisayarınızdaki bir Claude Code oturumuna bağlayın. Bu oturum diğer aracıları Facade Code üzerinden koordine edebilir ve ilerlemeyi telefonunuza bildirebilir.
 
 <sub>Remote Control desteklenen bir Claude Code sürümü, uygun bir abonelik ve tam kapsamlı oturum açma gerektirir. [Kurulum gereksinimlerine](https://code.claude.com/docs/en/remote-control#requirements) bakın.</sub>
 
@@ -88,15 +88,15 @@ IDE, mevcut düzenleyicinizin yanına yüklenen ve onunla hiçbir şey paylaşma
 - **Uzantı:** Paketi derlemesi için kodlama aracınıza [`extension/AGENTS.md`](../../../extension/AGENTS.md) dosyasını verin.
 - **IDE:** Uygulamayı derlemesi için kodlama aracınıza [`docs/ide/RELEASE.md`](../../ide/release.md) dosyasını verin.
 
-Katkıda bulunma yönergeleri ve dal disiplini için [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) ve [`docs/ide/ENGINEERING.md`](../../ide/engineering.md) dosyalarına bakın.
+Katkıda bulunma yönergeleri ve dal disiplini için [`CONTRIBUTING.md`](CONTRIBUTING.md) ve [`docs/ide/ENGINEERING.md`](../../ide/engineering.md) dosyalarına bakın.
 
 ## Geri Bildirim
 
 - **Hatalar ve fikirler:** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues) veya IDE içinde **Yardım > Sorun Bildir**.
-- **Güvenlik açıkları:** Lütfen [`SECURITY.md`](../../../SECURITY.md) dosyasına göre gizli olarak bildirin.
+- **Güvenlik açıkları:** Lütfen [`SECURITY.md`](SECURITY.md) dosyasına göre gizli olarak bildirin.
 
 ## Lisans
 
-Yukarı akış VS Code ile eşleşen MIT. Microsoft'un telif hakkı bildirimi ve Facade Code katkıda bulunanların bildirimleri için [`LICENSE.txt`](../../../LICENSE.txt) dosyasına bakın.
+MIT lisansı. [`LICENSE.txt`](../../../LICENSE.txt) dosyasına bakın. IDE, VS Code'un bir fork'udur ve VS Code'un MIT bildirimini [`ide/LICENSE.txt`](../../../ide/LICENSE.txt) dosyasında korur.
 
-<sub>Facade Extension bağımsız bir üründür ve gösterilen üçüncü taraf araçların sağlayıcılarına bağlı değildir, onlar tarafından onaylanmamıştır veya desteklenmemektedir. Tüm üçüncü taraf ticari markaları ve logoları ilgili sahiplerine aittir.</sub>
+<sub>Facade Code bağımsız bir üründür ve gösterilen üçüncü taraf araçların sağlayıcılarına bağlı değildir, onlar tarafından onaylanmamıştır veya desteklenmemektedir. Tüm üçüncü taraf ticari markaları ve logoları ilgili sahiplerine aittir.</sub>

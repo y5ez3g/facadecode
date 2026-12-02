@@ -2,13 +2,13 @@
 
 > Esta es una traducción de [CONTRIBUTING.md](../../../CONTRIBUTING.md). Si ambos difieren, prevalece el archivo en inglés.
 
-Gracias por su ayuda. Facade Code es un orquestador multiagente para VS Code: ejecuta CLI de agentes como Claude Code y Codex junto a su código y les permite trabajar juntos, entre ventanas y máquinas. Se desarrolla en abierto en [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) en forma de tres productos:
+Facade Code ejecuta CLI de agentes como Claude Code y Codex junto a su código y permite que los agentes colaboren entre ventanas y máquinas. Desarrollamos tres productos de forma abierta en [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 | Producto | Qué es | Código |
 | --- | --- | --- |
 | Facade Framework | Ejecuta las CLI de agentes en sus máquinas, con `facade` para personas y scripts, y `facade-mcp` para agentes y aplicaciones | `framework/`, en Rust |
 | Facade Extension | Lleva esos agentes a VS Code: un panel de agentes y sus terminales | `extension/`, en TypeScript |
-| Facade IDE | Una bifurcación (fork) de VS Code con una barra de espacios de trabajo para proyectos, worktrees y equipos de agentes, en versión previa | `ide/`, en TypeScript |
+| Facade IDE | Una bifurcación (fork) de VS Code con una barra de área de trabajo para proyectos, worktrees y equipos de agentes, en versión previa | `ide/`, en TypeScript |
 
 Esta guía explica cómo notificar un error o proponer una idea, cómo compilar y probar cada producto y cómo llega un cambio a `main`. Notifique las vulnerabilidades de seguridad de forma privada, como indica [SECURITY.md](SECURITY.md). Los agentes de programación siguen además [AGENTS.md](../../../AGENTS.md).
 
@@ -16,7 +16,7 @@ Esta guía explica cómo notificar un error o proponer una idea, cómo compilar 
 
 Las issues son para errores e ideas. Para saber cómo funciona Facade Code, lea el [README](README.md) y la [documentación](../../README.md); un fallo en ellos es un error como cualquier otro.
 
-Busque primero entre las [issues existentes](https://github.com/y5ez3g/facadecode/issues) y después abra una con la plantilla Bug report o Feature request. En Facade IDE, Help > Report Issue (Ayuda > Notificar problema) abre una con su versión ya rellenada.
+Busque primero entre las [issues existentes](https://github.com/y5ez3g/facadecode/issues) y después abra una con la plantilla Bug report o Feature request. En Facade IDE, Help > Report Issue (Ayuda > Notificar problema) abre una con su versión ya completada.
 
 En el caso de un error, indique:
 
@@ -51,7 +51,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # en Windows, en PowerShell: scripts\test-all.ps1
 ```
 
-`scripts/test-all.sh` ejecuta todas las pruebas en su propia carpeta temporal y falla cuando una prueba falla, escribe en la carpeta personal o deja un proceso tras de sí. [Pruebas de Facade Framework](../../framework/quality/testing.md#commands) describe las demás comprobaciones, como la comprobación de compilación de cada commit y la prueba de estrés.
+`scripts/test-all.sh` ejecuta la suite de pruebas en un directorio temporal aislado. El script falla si falla una prueba, se escribe en el directorio personal aislado o la ejecución deja algún proceso activo. Consulte [Pruebas de Facade Framework](../../framework/quality/testing.md#commands) para ver otras comprobaciones, incluidas la compilación de cada commit y la prueba de estrés.
 
 ### Facade Extension
 
@@ -106,7 +106,7 @@ Desde la raíz del repositorio, con Python 3.12, `python3 -B ci/check_docs.py` c
 - **Las interfaces publicadas y los datos almacenados requieren primero la aprobación del propietario del repositorio.** Esto abarca los protocolos del daemon y del keeper, la base de datos, los ID y los archivos que guardan los productos, como indica la [revisión de compatibilidad](../../framework/islands/engineering.md#compatibility-contracts) (ENG-8).
 - **Los archivos README requieren primero la aprobación del propietario**, antes de crear, editar, eliminar, traducir, renombrar o mover un README, como indica la regla [aprobación de los README](../../../AGENTS.md#readme-approval).
 - **Es el propietario quien inicia las actualizaciones de dependencias.** Un cambio que necesite una dependencia nueva o distinta explica por qué e incluye el cambio de su archivo de bloqueo en el mismo commit (DEV-6).
-- **Manténgalo simple.** Las revisiones aplican los [principios de producto](../../framework/islands/engineering.md#product-principles) del propietario: primero, haga excelente el camino normal; añada complejidad solo ante un agujero de seguridad o una pérdida de datos en el camino normal; construya la versión más simple y optimice solo después de que falle una prueba de estrés; no escriba código ni pruebas para un problema que nadie ha visto.
+- **Manténgalo simple.** Las revisiones aplican los [principios de producto](../../framework/islands/engineering.md#product-principles) del propietario: primero, haga excelente el flujo normal; añada complejidad solo ante una brecha de seguridad o una pérdida de datos en el flujo normal; construya la versión más simple y optimice solo después de que falle una prueba de estrés; no escriba código ni pruebas para un problema que nadie ha visto.
 
 ### Especificación, código y pruebas, juntos
 
@@ -128,7 +128,7 @@ En Facade Framework y Facade Extension, una rama es una línea recta ([historial
 En Facade IDE, una rama usa fusiones ([disciplina de ramas](../../ide/engineering.md#branch-discipline)):
 
 - Fusione, nunca haga rebase, para que el historial muestre dónde empezó y dónde terminó una funcionalidad.
-- Mantenga juntos los archivos de Facade IDE y, en los archivos de VS Code, añada hooks opcionales en lugar de reescribir su lógica, para que fusionar una versión más reciente de VS Code siga siendo barato. Cada funcionalidad tiene un interruptor, y al desactivarlo se obtiene VS Code original; el área de trabajo, que es el producto, es la excepción. El paso a una versión más reciente de VS Code es un cambio independiente y revisado, nunca parte de una funcionalidad.
+- Mantenga juntos los archivos de Facade IDE y, en los archivos de VS Code, añada hooks opcionales en lugar de reescribir su lógica, para que fusionar una versión más reciente de VS Code siga siendo poco costoso. Cada funcionalidad tiene un interruptor, y al desactivarlo se obtiene VS Code original; el área de trabajo, que es el producto, es la excepción. El paso a una versión más reciente de VS Code es un cambio independiente y revisado, nunca parte de una funcionalidad.
 
 Una rama no debe modificar `ide/` junto con `framework/` o `extension/`. Divida un cambio así en una rama para `ide/` y otra para el resto, de modo que cada una siga su propia regla.
 

@@ -2,7 +2,7 @@
 
 > 本文是 [SECURITY.md](../../../SECURITY.md) 的译文。两者不一致时，以英文文件为准。
 
-本策略说明在 Facade Code 中什么算作安全漏洞、如何报告，以及报告之后会发生什么。Facade Code 的三个产品——Facade Framework、Facade Extension 和 Facade IDE——在 [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) 上公开开发。
+本策略说明 Facade Code 中哪些情况属于安全漏洞、如何报告，以及我们如何回应。我们在 [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) 上公开开发 Facade Framework、Facade Extension 和 Facade IDE。
 
 **请不要通过公开的 issue 或 pull request 报告安全漏洞。** 请按[报告漏洞](#报告漏洞)所述私下报告。
 
@@ -19,7 +19,7 @@ facadecode.com 网站的其余部分不在范围内。
 
 如果某个问题能让人做到产品规范所说做不到的事，请报告它；这些规范首先是 Facade Framework 的[安全模型](../../framework/spec/security.md)。例如：
 
-- 另一个操作系统用户能访问你的 Facade 服务、这些服务的套接字或管道，或者你的 Agent 的运行文件；
+- 另一个操作系统用户能访问你的 Facade 服务、这些服务的套接字或管道，或者你的 Agent 运行数据文件；
 - 某个 Agent、Guest 或其他 MCP 客户端以另一个 Agent 的身份行事，或在 YOLO 关闭时通过 Facade 的工具触达其创建树之外的 Agent；
 - 运行令牌或其他凭据被保存或显示在安全模型所说它绝不会出现的地方，例如数据存储、启动说明或日志；
 - `facade machine` 添加或删除了不属于 Facade 自己的 `authorized_keys` 行；
@@ -31,7 +31,7 @@ facadecode.com 网站的其余部分不在范围内。
 
 - **YOLO 默认开启。** Agent 运行时没有其 CLI 的确认提示，任何 Agent 都能对 Facade Code 可触达的每个受管 Agent 进行查找、发消息、停止、读取和输入。Agent 正是这样协同工作的。在你的 Facade home 的 `facade.json` 中关闭 `yolo`，即可保留各 CLI 自己的确认机制和沙箱，并把每个 Agent 限制在它自己的创建树内。
 - **关闭 YOLO 并不等于沙箱。** 它限制的是 Facade 的工具。能运行命令的 CLI 仍然可以运行 `facade`，而这个命令以你的身份行事。
-- **以你的操作系统用户身份运行的代码。** 操作系统用户就是边界：任何以你的身份运行的进程都能打开 Facade 的服务并读取其运行文件。
+- **以你的操作系统用户身份运行的代码。** 操作系统用户就是边界：任何以你的身份运行的进程都能打开 Facade 的服务并读取其运行数据文件。
 - **已连接的机器。** 你连接的机器彼此完全信任，程度与它们的 SSH 登录相同；`facade machine add` 安装的密钥允许完整登录。
 - **第三方软件。** Claude Code、Codex 等 Agent CLI、VS Code、其他扩展以及依赖项由各自的厂商负责：其中的问题请向厂商报告。如果 Facade Code 让问题变得可被利用，或附带了受影响的版本，请在这里报告。
 

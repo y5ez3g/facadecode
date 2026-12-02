@@ -1,9 +1,8 @@
 # Facade Code guide
 
-Facade Code runs coding CLIs as agents. It starts each CLI in a terminal it keeps, so the agents keep running when a
-window reloads or closes. In VS Code, Facade Code shows them in a panel, starts and resumes them from VS Code's own
-pickers, and opens their terminals in editor tabs. The [product documentation](../docs/product.md) covers its other
-ways in: the `facade` command and MCP.
+Facade Code lets you start and resume coding agents from VS Code and open their terminals in editor tabs. Agents
+keep running when you reload or close the window. You can also work with agents through the `facade` command and
+MCP. See the [product documentation](../docs/product.md) for those entry points.
 
 ## Install for your workspace host
 
@@ -13,32 +12,33 @@ release, and use
 [Extensions: Install from VSIX](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#_install-from-a-vsix)
 in the workspace's window.
 
-The Facade Code extension runs where the workspace runs: on your computer for a local folder, on the remote machine
-in a Remote-SSH, WSL or dev container window. Its package carries everything Facade Code needs on that platform; there
-is nothing else to install. The Window Component always runs on your own computer, even for a remote window. It
-keeps the window's identity across reloads and closes agent tabs an earlier extension host left behind. Facade Code
-works without it, leaving such tabs open.
+The extension runs on the workspace host. That's your computer for a local folder, the remote machine for
+Remote-SSH, the distribution for WSL, or the container for Dev Containers. The extension includes Facade Framework.
+Install and sign in to the agent CLIs you want to use on the machine where you plan to run them. The Window
+Component runs on your computer, even in a remote window. It preserves the window's identity across reloads and
+closes agent tabs left behind by an earlier extension host. Without the Window Component, Facade Code leaves those
+tabs open.
 
-A window uses the folder **Facade Code: Home** (`facade.home`) names as its Facade home, where you set it; else the
-folder `FACADE_HOME` names; else `~/.facade`. With the same Facade home, Shell's `facade list` and the window's
-panel show the same agents. To use `facade` in the window's terminals, choose
-**Install 'facade' Command in PATH** in the panel's `...` menu; it is offered while `facade` is missing.
+A window uses **Facade Code: Home** (`facade.home`) first, then `FACADE_HOME`, then `~/.facade`. The panel and
+`facade list` use the same source of agent records when they share a Facade home. If `facade` is missing from the
+window's terminals, choose **Install 'facade' Command in PATH** from the panel's `...` menu.
 
 ## One panel for every agent
 
-The **Facade Code** panel shows a card for each running agent its filter selects, whoever started it: you, Shell,
-another window or another agent. A card leaves the panel as soon as its agent ends. While an agent's machine cannot be
-reached, its card stays and says `Reconnecting…`.
+The **Facade Code** panel shows a card for each running managed agent that matches the filter. The agent can come
+from this window, Shell, another window, or another agent. Its card leaves the panel when it ends. While Facade Code
+tries to reconnect to the agent's machine, the card shows `Reconnecting…`.
 
-A card shows the agent's name and its CLI's icon. Where two agents share a name, the card adds the agent's reference,
-such as `a3@devbox`. The dot lights only for what you may need to act on: green while the agent starts or works,
-yellow while it requires your attention, red for an error. The second line says what the agent requires, an error,
-or the last thing sent to it: 🧑‍💻 from you, 📨 from another agent, 🔔 for a result Facade Code sends. A card
-whose turn ended while you were not looking says Done until you look at its tab. The activity bar's badge counts the
-shown cards whose dot is yellow or red.
+A card shows the agent's name and its CLI's icon. If agents share a name, their cards include their references, such
+as `a3@devbox`. The dot is green while an agent starts or works, yellow when it needs your attention, and red when it
+encounters an error. The second line shows what the agent needs, an error, or its most recent input. The icon marks
+input from you (🧑‍💻), a message from another agent (📨), or a result from Facade Code (🔔). If a turn finishes
+while the window is out of focus or the agent tab is in the background, Facade Code marks the agent Done until you
+focus its tab or a new turn starts. The card may still show the previous input. The activity bar badge counts
+visible cards with a yellow or red dot.
 
-Hover over a card for its buttons: ⓘ opens its details (the terminal title its CLI set, its reference, when it
-started and where it works), the gear opens its menu, and the pin button pins or unpins it. The menu has
+Hover over a card for its buttons. Select ⓘ to see the session name or terminal title, the agent reference, its
+start time, and its location. The gear opens the card menu, and the pin button pins or unpins the agent. The menu has
 **Rename Agent...**, **Move Up**, **Move Down** and **Stop Agent**. Pinned cards come first, in their own order.
 From the keyboard, Shift+F10 opens a card's menu, F2 renames it, and **Show Agent Details** opens its details.
 
@@ -55,13 +55,14 @@ one you choose. Opening an agent does not add it to Auto.
 
 ## Start an agent
 
-**New Agent...** lists the CLIs you can start, the one you used last under the cursor. It starts where you last
-started an agent on this machine, else in the workspace's first folder, else in your home folder. Below the CLIs:
+**New Agent...** lists the CLIs you can start and highlights the one you used most recently. By default, it starts
+in the last folder you used on this machine if that folder still exists. Otherwise, it uses the workspace's first
+folder or, if no folder is open, your home folder. Use the controls below the list to change these details.
 
 - **Location** lists the workspace's folders and the folders where agents run, on every machine. **New Location...**
-  takes a folder on this machine or a path on another machine. In a Git repository, it then asks for a branch: give
-  one, and the agent starts in a new worktree on it; leave it blank to use the repository itself.
-- **Name** names the agent. Leave it blank, and Facade Code names it.
+  takes a folder on this machine or a path on another machine. In a Git repository, enter a branch name to start in
+  a new worktree or leave it blank to start in the repository itself.
+- **Name** sets the agent's name. Leave it blank to let Facade Code choose a name.
 
 Choosing a CLI starts the agent, selects its card and opens its terminal. If the CLI asks whether to trust the
 folder, answer it in that terminal. A start that is refused says why, with **Edit in facade.json** where
@@ -80,7 +81,7 @@ at the same time.
 | --- | --- |
 | Close the tab | The tab hides. The agent keeps running, and its card opens the tab again. Closing a tab that shows its pin also unpins the agent. |
 | Rename the tab, or choose **Rename Agent...** | The agent is renamed. Names may repeat; the reference stays. |
-| **Stop Agent** | The agent stops at once and its Pin goes. Its session, folder and worktree stay, so Resume Agent can bring it back. |
+| **Stop Agent** | The agent stops immediately and its Pin is removed. Its folder and worktree remain. If the CLI saved a session, you can continue it with **Resume Agent...**. |
 | Reload or close the window | No agent stops. The next window shows them, and reopens the pinned agents' tabs. |
 
 If an agent of this workspace crashes, a notification says so, with **Resume** where it has a session and
@@ -88,13 +89,14 @@ If an agent of this workspace crashes, a notification says so, with **Resume** w
 
 ## Resume and Pin
 
-**Resume Agent...** lists this machine's ended agents first, then those of your other machines, then the sessions
-your CLIs saved themselves in the workspace's folders. Choosing an ended agent brings it back with its reference and
-session. Choosing a saved session starts a new agent in it.
+**Resume Agent...** lists ended agents on this machine first, followed by ended agents on other machines and CLI
+sessions saved in the workspace's folders. When you resume an ended agent, it keeps its reference and session.
+Selecting a saved CLI session starts a new agent in that session.
 
-A Pin keeps an agent on the workspace's list: when the workspace opens again, a pinned agent that still runs is
-opened, one that ended is resumed, and its tab comes back where it was. Pin an agent with **Pin Agent**, the card's
-pin button or the tab's own pin, from the moment its card shows. The tab's pin and the agent's Pin follow each other.
+A Pin keeps an agent on the workspace's list. When you reopen the workspace, a pinned agent that is still running
+gets its tab back. If it ended and has a saved session, Facade Code tries to resume it. A Pin for an agent without
+a saved session can start a new agent using the current CLI entry. Pin an agent with **Pin Agent**, the card's pin
+button, or the tab's own pin. The tab's pin and the agent's Pin follow each other.
 
 | Removes a Pin | Keeps a Pin |
 | --- | --- |
@@ -104,16 +106,18 @@ pin button or the tab's own pin, from the moment its card shows. The tab's pin a
 | A saved session its CLI no longer has | A reload or close of the window |
 | The agent's record removed | The agent's record expiring |
 
-A Pin that cannot be resumed says why, with **Unpin**; the next opening tries it again. A Pin whose saved session is
-gone is removed, and a notification says so. The windows of one workspace share its list of agents and its Pins.
+If restoring a Pin fails, the notification explains why and offers **Unpin**. For a new restoration attempt, close
+all windows for that workspace and reopen it after fixing the problem. Some failures, such as an unconfirmed start
+whose retry window expired, require you to remove the Pin. Facade Code removes a Pin if its saved session is gone
+and tells you. All windows for a workspace share its list of agents and Pins.
 
 ## A team that works together
 
-Facade Code gives every agent tools to find, start and stop agents, send messages, read another agent's screen
-and type into it. You do not need special commands: ask an agent in your own words to start a helper and to report
-back.
+Supported agent CLIs can use Facade tools to find, start, and stop agents, exchange messages, and read or type into
+the terminals they can reach. Ask an agent in your own words to start a helper and report back.
 
-- An agent's helpers appear as cards in your window, without tabs, and Auto keeps them in view.
+- The helpers of your workspace's agents appear as cards when the filter includes them. Open a helper's tab when
+  you want to see its terminal.
 - A message arrives in the recipient's terminal, marked 📨 with the sender's name.
 - Facade Code sends an agent a 🔔 notice when a message it sent could not be delivered, when an agent it started
   has waited for an answer or been in error for 30 seconds, and when such an agent ends without being stopped by it.
@@ -124,8 +128,8 @@ No notification shows a message: you follow the work in the agents' terminals an
 
 ## Machines and remote windows
 
-In a Remote-SSH window, Facade Code runs on the remote host, with that host's agents. A window
-opened in WSL or in a dev container does the same there. Each is a machine of its own.
+In a Remote-SSH, WSL or Dev Containers window, Facade Code runs on the workspace host and sees its agents. Facade
+Code treats that host, distribution or container as a separate machine.
 
 To reach agents on other machines from your window, choose **Manage Machines...** in the panel's `...` menu:
 
@@ -137,10 +141,10 @@ To reach agents on other machines from your window, choose **Manage Machines...*
 | **Rename...** | Renames the machine |
 | **Remove...** | Asks first, then removes the saved connection |
 
-A machine you add needs no VS Code: Facade Framework, the part of Facade Code that runs agents, is installed there when
-needed. The agents of connected machines appear in the panel (All shows them), New Agent's **Location** and
-**New Location...** start agents there, and their terminals open in your window as local ones do. To reach a WSL
-distribution or a dev container from outside, configure SSH inside it and add it the same way.
+When you add a machine, Facade Code installs Facade Framework there as needed. Select the **All** filter to see
+agents from connected machines. In **New Agent...**, use **Location** or **New Location...** to start an agent on
+one of those machines. You can open its terminal in your window. To connect to a WSL distribution or a dev
+container over SSH, configure SSH inside it first, then add it in **Manage Machines...**.
 
 ## Settings and CLI behavior
 
@@ -158,10 +162,9 @@ of the window's machine. See the [settings in the README](README.md#settings) fo
 
 ## Upgrading from 0.1.5
 
-The first time a window opens Facade Extension 0.1.6, Facade Code moves that workspace's agents over by itself. It
-stops the agents 0.1.5 ran for this workspace, resumes each one that has a session, and keeps their Pins. One
-notification says how many it resumed, such as `Facade Extension updated. 3 agents resumed.`, and how many it could
-not. Other workspaces' agents keep running until a window of theirs opens 0.1.6.
+Facade Code upgrades a workspace the first time you open it with Facade Extension 0.1.6. It stops the workspace's
+0.1.5 agents, resumes those with a session, and keeps their Pins. A notification reports how many agents resumed
+and how many failed to resume. Agents in other workspaces keep running until you open their workspaces in 0.1.6.
 
 ## When something goes wrong
 
@@ -169,12 +172,13 @@ not. Other workspaces' agents keep running until a window of theirs opens 0.1.6.
   **Reload Window** where a reload can help. On Windows, a program Windows Security blocked says so, with
   **Learn More**.
 - The `Facade Code` log in the Output panel records connections, the upgrade from 0.1.5 and failed starts.
-- A failure of something you did says `Could not {action} {agent}: {reason}.`, with **Edit in facade.json** where
-  your settings file caused it.
-- When a window loses its connection to the agents, cards say `Reconnecting…` and open terminals say so on their last
-  row. Keys typed meanwhile are not sent. The window reconnects by itself.
+- If an action fails, the notification explains what failed and why. If your settings caused the failure, select
+  **Edit in facade.json**.
+- When a window loses its connection to the agents, cards say `Reconnecting…` and open terminals show a message on
+  the last line. The window tries to reconnect automatically. Anything you type in an agent terminal before it
+  reconnects is discarded. If the connection stays down, run **Reload Window** to retry.
 
 ## Status and Known Limitations
 
-[Acceptance](../docs/extension/quality/acceptance.md) records the tested editor versions, platforms and journeys, and
-what has not been run. Each result covers only the build it names.
+[Acceptance](../docs/extension/quality/acceptance.md) lists the test scenarios, supported platforms, and requirements
+for recording results. Each recorded result applies to the build, editor version, and platform it names.

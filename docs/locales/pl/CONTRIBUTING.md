@@ -2,15 +2,15 @@
 
 > To jest tłumaczenie pliku [CONTRIBUTING.md](../../../CONTRIBUTING.md). Tam, gdzie oba pliki się różnią, pierwszeństwo ma plik angielski.
 
-Dziękujemy za pomoc. Facade Code to orkiestrator wielu agentów dla VS Code: uruchamia CLI agentów, takie jak Claude Code i Codex, obok Twojego kodu i pozwala im współpracować między oknami i maszynami. Jest rozwijany otwarcie na [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) jako trzy produkty:
+Facade Code uruchamia CLI agentów, takie jak Claude Code i Codex, obok Twojego kodu i umożliwia agentom współpracę między oknami i maszynami. Publicznie rozwijamy trzy produkty w repozytorium [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 | Produkt | Czym jest | Kod |
 | --- | --- | --- |
-| Facade Framework | Uruchamia CLI agentów na Twoich maszynach, z `facade` dla ludzi i skryptów oraz `facade-mcp` dla agentów i aplikacji | `framework/`, w języku Rust |
+| Facade Framework | Uruchamia CLI agentów na Twoich maszynach, z `facade` dla użytkowników i skryptów oraz `facade-mcp` dla agentów i aplikacji | `framework/`, w języku Rust |
 | Facade Extension | Wprowadza tych agentów do VS Code: panel agentów i ich terminali | `extension/`, w języku TypeScript |
 | Facade IDE | Fork VS Code z paskiem obszarów roboczych dla projektów, drzew roboczych i zespołów agentów, w wersji zapoznawczej | `ide/`, w języku TypeScript |
 
-Ten przewodnik opisuje, jak zgłosić błąd lub zaproponować pomysł, jak zbudować i przetestować każdy produkt oraz jak zmiana trafia do `main`. Luki bezpieczeństwa zgłaszaj poufnie, zgodnie z [SECURITY.md](SECURITY.md). Agenci kodujący stosują się także do [AGENTS.md](../../../AGENTS.md).
+Ten przewodnik opisuje, jak zgłosić błąd lub zaproponować pomysł, jak zbudować i przetestować każdy produkt oraz jak zmiana trafia do `main`. Luki bezpieczeństwa zgłaszaj poufnie, zgodnie z [SECURITY.md](SECURITY.md). Agenci programistyczni stosują się także do [AGENTS.md](../../../AGENTS.md).
 
 ## Błędy i pomysły
 
@@ -27,21 +27,21 @@ W przypadku błędu podaj:
 
 | Produkt | Gdzie znaleźć jego wersję |
 | --- | --- |
-| Facade Framework | `facade --version` wypisuje `facade <build>`. Facade IDE instaluje polecenie o tej samej nazwie; jeśli w Twoim PATH występuje ono jako pierwsze, zamiast tego otrzymasz wersję wydania IDE, a obok niej wersję jego VS Code. |
+| Facade Framework | `facade --version` wypisuje `facade <build>`. Facade IDE instaluje polecenie o tej samej nazwie; jeśli w Twoim PATH występuje ono jako pierwsze, zamiast tego otrzymasz wersję wydania IDE, a obok niej odpowiadającą mu wersję VS Code. |
 | Facade Extension | Wersja Facade Code w widoku Extensions (Rozszerzenia) w VS Code |
 | Facade IDE | Help > About (Pomoc > Informacje) |
 
 W przypadku pomysłu napisz, co chcesz osiągnąć, a nie tylko jaką zmianę masz na myśli.
 
-Problem w samym CLI agenta, takim jak Claude Code czy Codex, leży w gestii dostawcy tego CLI. Zgłoś go tutaj, jeśli Facade Code nieprawidłowo uruchamia CLI, odczytuje je lub wpisuje do niego tekst.
+Problem w samym CLI agenta, takim jak Claude Code czy Codex, leży w gestii dostawcy tego CLI. Zgłoś go tutaj, jeśli Facade Code nieprawidłowo uruchamia CLI, odczytuje z niego dane lub wpisuje do niego tekst.
 
 ## Budowanie i testowanie
 
-Każdy produkt buduje się osobno, ze swojego folderu. Testy Facade Framework i Facade Extension są izolowane: używają tymczasowych katalogów Facade home i profili edytora oraz atrap CLI agentów, więc nigdy nie dotykają Twoich własnych agentów, edytora ani kont CLI. Postępuj tak samo, gdy ręcznie wypróbowujesz zbudowaną wersję: użyj tymczasowego katalogu Facade home, jak pokazuje [framework/README.md](../../../framework/README.md#try-it-in-a-temporary-facade-home), i nowych folderów edytora.
+Każdy produkt buduje się osobno, ze swojego folderu. Testy Facade Framework i Facade Extension są izolowane: używają tymczasowych katalogów Facade home i profili edytora oraz atrap CLI agentów, więc nigdy nie ingerują w Twoich własnych agentów, edytor ani konta CLI. Postępuj tak samo, gdy ręcznie wypróbowujesz zbudowaną wersję: użyj tymczasowego katalogu Facade home, jak pokazuje [framework/README.md](../../../framework/README.md#try-it-in-a-temporary-facade-home), i nowych folderów edytora.
 
 ### Facade Framework
 
-Zainstaluj Rust za pomocą [rustup](https://rustup.rs). W `framework/` polecenie `rustup toolchain install` instaluje wersję ustaloną w `rust-toolchain.toml`. W systemie Windows Rust kompiluje za pomocą toolchaina MSVC.
+Zainstaluj Rust za pomocą [rustup](https://rustup.rs). W `framework/` polecenie `rustup toolchain install` instaluje wersję ustaloną w `rust-toolchain.toml`. W systemie Windows Rust kompiluje przy użyciu toolchaina MSVC.
 
 ```sh
 cd framework
@@ -51,7 +51,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # w systemie Windows, w PowerShell: scripts\test-all.ps1
 ```
 
-`scripts/test-all.sh` uruchamia wszystkie testy we własnym folderze tymczasowym i kończy się niepowodzeniem, gdy test nie przejdzie, zapisze coś w katalogu domowym lub pozostawi po sobie proces. [Testowanie Framework](../../framework/quality/testing.md#commands) opisuje pozostałe kontrole, takie jak sprawdzenie, czy każdy commit się buduje, oraz test przeciążeniowy.
+`scripts/test-all.sh` uruchamia zestaw testów w jednym odizolowanym katalogu tymczasowym. Skrypt kończy się niepowodzeniem, jeśli test nie przejdzie, nastąpi zapis w odizolowanym katalogu domowym lub po zakończeniu testów pozostanie uruchomiony proces. Pozostałe kontrole, w tym sprawdzanie kompilacji każdego commita i test przeciążeniowy, opisuje [Testowanie Facade Framework](../../framework/quality/testing.md#commands).
 
 ### Facade Extension
 
@@ -68,7 +68,7 @@ npm run test:package
 npm run test:integration          # w systemie Linux: xvfb-run -a npm run test:integration
 ```
 
-`npm run package` pobiera programy Facade Framework z wydania wskazanego przez `facadeFrameworkVersion` w `extension/package.json`; jeśli Twoja zmiana obejmuje `framework/`, ustaw `FACADE_FRAMEWORK_PROGRAMS=source`, aby zbudować je z tego folderu. Zestaw testów integracyjnych uruchamia oficjalny VS Code wskazany przez `VSCODE_EXECUTABLE`, z własnym profilem i atrapami CLI. Ustaw tę zmienną w systemach Linux i Windows; w systemie macOS domyślna jest standardowa instalacja. Szczegóły zawiera [Testowanie Extension](../../extension/quality/testing.md#commands).
+`npm run package` pobiera programy Facade Framework z wydania wskazanego przez `facadeFrameworkVersion` w `extension/package.json`; jeśli Twoja zmiana obejmuje `framework/`, ustaw `FACADE_FRAMEWORK_PROGRAMS=source`, aby zbudować je z tego folderu. Zestaw testów integracyjnych uruchamia oficjalny VS Code wskazany przez `VSCODE_EXECUTABLE`, z własnym profilem i atrapami CLI. Ustaw tę zmienną w systemach Linux i Windows; w systemie macOS domyślna jest standardowa instalacja. Szczegóły zawiera [Testowanie Facade Extension](../../extension/quality/testing.md#commands).
 
 ### Facade IDE
 
@@ -83,7 +83,7 @@ npm run transpile-client
 ./scripts/code.sh --user-data-dir=<new folder> --extensions-dir=<new folder>
 ```
 
-Kroki `cp` i `compile-extensions` są potrzebne jednorazowo po instalacji: bez nich każda ikona jest pustym kwadratem, a wbudowane rozszerzenia nie dają się aktywować. Zanim otworzysz pull request, uruchom kontrole i testy obejmujące Twoją zmianę:
+Kroki `cp` i `compile-extensions` są potrzebne jednorazowo po instalacji: bez nich każda ikona jest pustym kwadratem, a wbudowane rozszerzenia nie aktywują się. Zanim otworzysz pull request, uruchom kontrole i testy obejmujące Twoją zmianę:
 
 ```sh
 npm run valid-layers-check
@@ -112,16 +112,16 @@ Polecenie `python3 -B ci/check_docs.py`, uruchomione z katalogu głównego repoz
 
 - Najpierw zmień regułę, która odpowiada za dane zachowanie, potem strony, które ją cytują, a na końcu kod. Dokumenty zmieniają się w tej samej zmianie co kod (ENG-10).
 - Identyfikatory reguł, które zmiana realizuje lub zmienia, cytuj w komentarzach w kodzie, nazwach testów i opisach commitów. Identyfikator, który trafił do wydania, nigdy nie jest używany ponownie.
-- Testy jednostkowe zmieniają się razem z kodem, który obejmują, a poprawka błędu, który wystąpił, przychodzi z testem, który bez niej nie przechodzi (ENG-17, DEV-21). W Facade IDE każda zmiana trafia razem z testami ([zasady inżynierskie](../../ide/engineering.md#engineering-rules)). Zanim wyciągniesz wnioski, uruchom ponownie sam niezaliczony test (ENG-22).
+- Testy jednostkowe zmieniają się razem z kodem, który obejmują, a poprawka ujawnionego błędu zawiera test, który bez niej nie przechodzi (ENG-17, DEV-21). W Facade IDE każda zmiana musi zawierać testy ([zasady inżynierskie](../../ide/engineering.md#engineering-rules)). Zanim wyciągniesz wnioski, uruchom ponownie sam niezaliczony test (ENG-22).
 - Facade Extension tłumaczy każdy tekst czytany przez człowieka w tej samej zmianie, a pakiety językowe Facade IDE nie budują się, gdy jakiś tekst nie jest przetłumaczony; zob. [Lokalizacja](#lokalizacja).
 
 ### Gałęzie i historia
 
-Twórz gałąź od `main` jako `feature/<number>-<name>`, z kolejnym numerem, którego nie używa żadna lokalna ani zdalna gałąź. `main` przyjmuje wyłącznie scalenia `--no-ff`, po przeglądzie, więc każdy pull request trafia tam jako commit scalający ([dyscyplina gałęzi](../../ide/engineering.md#branch-discipline)). Produkty różnią się tym, jak wyglądają własne commity gałęzi.
+Twórz gałąź od `main` jako `feature/<number>-<name>`, z kolejnym numerem, którego nie używa żadna lokalna ani zdalna gałąź. `main` przyjmuje wyłącznie scalenia `--no-ff`, po przeglądzie, więc każdy pull request trafia tam jako commit scalający ([dyscyplina gałęzi](../../ide/engineering.md#branch-discipline)). Produkty różnią się strukturą commitów wewnątrz gałęzi.
 
 W Facade Framework i Facade Extension gałąź jest linią prostą ([historia](../../framework/islands/engineering.md#history)):
 
-- Gałąź to `main`, a za nim po jednym commicie na każdą wyspę, którą zmienia: bez commitów scalających, bez commitów z niedokończoną pracą i bez pozostawionych `fixup!` w chwili scalenia (ENG-2). Wyspa (island) to część kodu z własnym interfejsem, wymieniona w architekturze każdego produktu ([Framework](../../framework/islands/architecture.md#islands), [Extension](../../extension/islands/architecture.md#islands)); zmiana jednej wyspy to jeden commit.
+- Gałąź to `main`, a dalej po jednym commicie na każdą wyspę, którą zmienia: bez commitów scalających, bez commitów z niedokończoną pracą i bez pozostawionych `fixup!` w chwili scalenia (ENG-2). Wyspa (island) to część kodu z własnym interfejsem, wymieniona w architekturze każdego produktu ([Framework](../../framework/islands/architecture.md#islands), [Extension](../../extension/islands/architecture.md#islands)); zmiana jednej wyspy to jeden commit.
 - W `framework/` każdy commit się buduje, a Cargo pozostawia `Cargo.lock` bez zmian (ENG-3). Gdy pull request zmienia `framework/`, CI buduje każdy jego commit.
 - W odpowiedzi na przegląd dodaj commit `fixup! <title of the commit it fixes>`, a przed scaleniem połącz commity fixup poleceniem `git rebase --autosquash <base>`.
 
@@ -155,8 +155,8 @@ Ten przykład pokazuje tylko formę; nie jest to prawdziwa zmiana.
 ## Lokalizacja
 
 - **Facade Extension** dostarcza każdy tekst czytany przez człowieka po angielsku i w jedenastu językach (`zh-cn`, `zh-tw`, `pt-br`, `es`, `ru`, `de`, `ja`, `fr`, `ko`, `tr` i `pl`), w tej samej zmianie co kod, który go wyświetla (DEV-18). Tekst przekazuj przez `vscode.l10n.t` lub `%key%` w manifeście, uruchom `node scripts/l10n.mjs export`, przetłumacz nowe teksty w `extension/l10n/` i uruchom `node scripts/l10n.mjs check` (DEV-19). Facade Framework, Facade Extension, CLI, YOLO i nazwy CLI pozostają nieprzetłumaczone (DEV-20).
-- **Facade IDE** mówi w tych samych jedenastu językach dzięki wbudowanym pakietom językowym. Angielskie teksty Facade są w `ide/locales/facade.i18n.en.json`, a tłumaczenie każdego języka w `ide/locales/<folder>/facade.i18n.json`; sprawdza je `node build/lib/facade/checkTranslations.ts` uruchomione w `ide/`, jak opisuje [Lokalizacja IDE](../../ide/localization.md).
-- **Dokumenty repozytorium:** [docs/locales/](../README.md) zawiera tłumaczenia README, tego przewodnika i polityki bezpieczeństwa. Podążają one za plikami angielskimi, które mają pierwszeństwo tam, gdzie oba się różnią.
+- **Facade IDE** obsługuje te same jedenaście języków dzięki wbudowanym pakietom językowym. Angielskie teksty Facade są w `ide/locales/facade.i18n.en.json`, a tłumaczenie każdego języka w `ide/locales/<folder>/facade.i18n.json`; sprawdza je `node build/lib/facade/checkTranslations.ts` uruchomione w `ide/`, jak opisuje [Lokalizacja IDE](../../ide/localization.md).
+- **Dokumenty repozytorium:** [docs/locales/](../README.md) zawiera tłumaczenia README, tego przewodnika i polityki bezpieczeństwa. Odzwierciedlają one pliki angielskie, które mają pierwszeństwo w razie rozbieżności.
 
 ## Licencja
 

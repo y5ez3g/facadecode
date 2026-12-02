@@ -120,7 +120,8 @@ Each menu groups its items as the editor draws groups, with a line between group
 
 A card's menu gives its command the card it was opened on, as `{ "run_id": "<machine ID>/<agent number>" }`. The same
 argument works from a key binding of the person's own. Without an argument, a command on one agent acts on the selected
-card. A `run_id` that names no running card does nothing; any other argument is refused with
+card. That selection can remain when a filter hides the card or another editor tab has focus. A `run_id` that names
+no running card does nothing; any other argument is refused with
 `Expected { "run_id": "<run ID>" }.` (CMD-7). Stop Agent stops at once, with no confirmation
 ([AGENT-12](../workspace-agents.md)).
 
@@ -219,8 +220,8 @@ alone does; the page's probe is compiled out of the shipped page too.
 
 - You open the panel before Facade Framework is ready. The title bar shows New Agent... alone, and the Command
   Palette offers New Agent... and Open Settings; the rest appear as soon as it is ready.
-- You right-click a card. You see Rename Agent..., Move Up only where the card can move up, Move Down only where it
-  can move down, and Stop Agent, in three groups; Stop Agent stops that card's agent at once.
+- You select a card and press Shift+F10, or click its gear. The menu shows Rename Agent..., Move Up or Move Down
+  when the card can move in that direction, and Stop Agent. Stop Agent stops that card's agent immediately.
 - You select a card, then run Pin Agent from the Command Palette while your focus is in a terminal. The selected
   card's agent is pinned.
 - You bind a key to `facade.stopAgent` with the argument `{ "run_id": "<machine ID>/a3" }`. The key stops that agent
@@ -237,7 +238,7 @@ alone does; the page's probe is compiled out of the shipped page too.
 - **One command, one title, everywhere.** A person who learns a name in a menu finds the same name in the palette and
   in a key binding's list ([EXT-12](../overview.md)).
 - **The palette acts on the selected card** because the focus is often in a terminal when a command is run; a card's
-  menu names its card so that a right-click never acts on another.
+  menu identifies its own card so that each menu action targets that agent.
 - **Only New Agent... and Open Settings before Facade Framework is ready**: the others need its agents, and these two
   are what a person needs to start or to fix a setting.
 - **No key bindings**: any key the extension took could take a key the person or another extension uses; VS Code's

@@ -2,7 +2,7 @@
 
 > To jest tłumaczenie pliku [SECURITY.md](../../../SECURITY.md). Tam, gdzie oba pliki się różnią, pierwszeństwo ma plik angielski.
 
-Ta polityka określa, co w Facade Code uznaje się za lukę bezpieczeństwa, jak ją zgłosić i co się dzieje, gdy już ją zgłosisz. Trzy produkty Facade Code, czyli Facade Framework, Facade Extension i Facade IDE, są rozwijane otwarcie na [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
+Ta polityka wyjaśnia, co w Facade Code uznaje się za lukę bezpieczeństwa, jak ją zgłosić i jak na nią reagujemy. Facade Framework, Facade Extension i Facade IDE rozwijamy publicznie w repozytorium [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 **Prosimy nie zgłaszać luk bezpieczeństwa przez publiczne zgłoszenia (issues) ani pull requesty.** Zgłaszaj je poufnie, jak opisuje sekcja [Zgłaszanie luki](#zgłaszanie-luki).
 
@@ -23,23 +23,23 @@ Zgłaszaj wszystko, co pozwala komuś zrobić to, czego według specyfikacji pro
 - agent, Guest lub inny klient MCP działa jako inny agent albo przy wyłączonym YOLO dociera przez narzędzia Facade do agentów spoza swojego drzewa utworzenia;
 - token uruchomienia lub inne dane uwierzytelniające są przechowywane lub pokazywane tam, gdzie według modelu bezpieczeństwa nigdy ich nie ma, na przykład w magazynie danych, komunikatach startowych lub logach;
 - `facade machine` dodaje lub usuwa wiersz w `authorized_keys`, który nie należy do Facade;
-- panel Facade Extension wyświetla słowa pochodzące z CLI, od agenta lub z folderu jako HTML lub link polecenia, a nie jako zwykły tekst, albo ładuje cokolwiek poza własnymi dołączonymi plikami;
+- panel Facade Extension wyświetla tekst pochodzący z CLI, od agenta lub z nazwy folderu jako HTML lub link polecenia, a nie jako zwykły tekst, albo ładuje cokolwiek poza własnymi dołączonymi plikami;
 - Facade Extension wysyła dane poza Twoją maszynę inaczej niż przez Facade Framework;
 - wydany plik różni się od tego, który zbudował i sprawdził workflow wydania.
 
 Poniższe elementy to udokumentowane założenia projektowe, a nie luki, co wyjaśniają sekcje [Czego nie zrobiono](../../framework/spec/security.md#not-done) i [Dlaczego to tak działa](../../framework/spec/security.md#why-it-works-this-way) modelu bezpieczeństwa:
 
-- **YOLO, domyślnie włączone.** Agenci działają bez monitów o zatwierdzenie swoich CLI, a każdy agent może znajdować każdego zarządzanego agenta, do którego dociera Facade Code, wysyłać mu wiadomości, zatrzymywać go, odczytywać go i wpisywać do niego tekst. Tak agenci współpracują. Wyłącz `yolo` w `facade.json` swojego katalogu Facade home, aby zachować własne monity o zatwierdzenie i piaskownicę każdego CLI oraz ograniczyć każdego agenta do jego własnego drzewa utworzenia.
+- **YOLO, domyślnie włączone.** Agenci działają bez monitów o zatwierdzenie ze strony swoich CLI, a każdy agent może znajdować każdego zarządzanego agenta, do którego dociera Facade Code, wysyłać mu wiadomości, zatrzymywać go, odczytywać jego ekran i wpisywać do niego tekst. Tak agenci współpracują. Wyłącz `yolo` w `facade.json` swojego katalogu Facade home, aby zachować własne monity o zatwierdzenie i piaskownicę każdego CLI oraz ograniczyć każdego agenta do jego własnego drzewa utworzenia.
 - **Wyłączone YOLO nie jest piaskownicą.** Ogranicza ono narzędzia Facade. CLI, które może uruchamiać polecenia, nadal może uruchomić `facade`, które działa jako Ty.
 - **Kod działający jako Twój użytkownik systemu operacyjnego.** Granicą jest użytkownik systemu operacyjnego: każdy proces działający jako Ty może otworzyć usługi Facade i czytać pliki uruchomień Facade.
-- **Połączone maszyny.** Maszyny, które połączysz, ufają sobie nawzajem w takim samym pełnym zakresie jak ich logowania SSH, a klucz, który instaluje `facade machine add`, pozwala na pełne logowanie.
+- **Połączone maszyny.** Maszyny, które połączysz, ufają sobie nawzajem w takim samym stopniu, w jakim pozwalają na to ich logowania SSH, a klucz, który instaluje `facade machine add`, pozwala na pełne logowanie.
 - **Oprogramowanie innych firm.** Za CLI agentów, takie jak Claude Code i Codex, a także za VS Code, inne rozszerzenia i zależności odpowiadają ich dostawcy: problem w nich zgłoś dostawcy. Zgłoś go tutaj, jeśli Facade Code umożliwia jego wykorzystanie lub dostarcza wersję, której ten problem dotyczy.
 
 Słabości, które są znane, ale jeszcze nierozstrzygnięte, wymienia sekcja [Niespójności i otwarte pytania](../../framework/spec/security.md#inconsistencies-and-open-questions) modelu bezpieczeństwa, na przykład tokeny uruchomień w wierszach poleceń. Zgłoś którąś z nich, jeśli możesz wykazać więcej, niż tam opisano.
 
 ## Obsługiwane wersje
 
-Poprawki bezpieczeństwa ukazują się w nowym wydaniu każdego produktu, którego dotyczą. Obsługiwane jest tylko najnowsze stabilne wydanie; Pre-release na GitHubie jest kandydatem do testowania.
+Poprawki bezpieczeństwa ukazują się w nowym wydaniu każdego produktu, którego dotyczą. Obsługiwane jest tylko najnowsze stabilne wydanie; wersja wstępna (Pre-release) na GitHubie służy jako kandydat do testów.
 
 | Produkt | Obsługiwane | Gdzie jest wydawany |
 | --- | --- | --- |
@@ -87,4 +87,4 @@ Jeśli w dobrej wierze badasz i zgłaszasz lukę zgodnie z tą polityką, właś
 
 ## Uznanie autorstwa
 
-Biuletyn bezpieczeństwa wymienia Cię jako osobę zgłaszającą, chyba że poprosisz, by nie podawać Twojego nazwiska.
+Biuletyn bezpieczeństwa wymienia Cię jako osobę zgłaszającą, chyba że poprosisz o zachowanie anonimowości.

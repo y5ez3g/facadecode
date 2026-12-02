@@ -2,7 +2,7 @@
 
 > Esta é uma tradução de [CONTRIBUTING.md](../../../CONTRIBUTING.md). Onde os dois diferirem, prevalece o arquivo em inglês.
 
-Obrigado por ajudar. O Facade Code é um orquestrador multiagente para o VS Code: ele executa CLIs de agentes, como o Claude Code e o Codex, ao lado do seu código e permite que elas trabalhem juntas, entre janelas e máquinas. Ele é desenvolvido abertamente em [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) como três produtos:
+O Facade Code executa CLIs de agentes, como Claude Code e Codex, ao lado do seu código e permite que os agentes trabalhem juntos entre janelas e máquinas. Desenvolvemos três produtos de forma aberta em [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 | Produto | O que é | Código |
 | --- | --- | --- |
@@ -10,30 +10,30 @@ Obrigado por ajudar. O Facade Code é um orquestrador multiagente para o VS Code
 | Facade Extension | Traz esses agentes para o VS Code: um painel de agentes e os terminais deles | `extension/`, em TypeScript |
 | Facade IDE | Um fork do VS Code com uma barra de workspaces para projetos, worktrees e equipes de agentes, em versão prévia | `ide/`, em TypeScript |
 
-Este guia explica como relatar um bug ou sugerir uma ideia, como compilar e testar cada produto e como uma alteração chega ao `main`. Relate vulnerabilidades de segurança de forma privada, como explica o [SECURITY.md](SECURITY.md). Os agentes de codificação também seguem o [AGENTS.md](../../../AGENTS.md).
+Este guia explica como relatar um bug ou sugerir uma ideia, como compilar e testar cada produto e como uma alteração chega ao `main`. Relate vulnerabilidades de segurança de forma privada, como explica o [SECURITY.md](SECURITY.md). Os agentes de programação também seguem o [AGENTS.md](../../../AGENTS.md).
 
 ## Bugs e ideias
 
 As issues são para bugs e ideias. Para entender como o Facade Code funciona, leia o [README](README.md) e a [documentação](../../README.md); um erro neles é um bug como outro qualquer.
 
-Pesquise primeiro nas [issues existentes](https://github.com/y5ez3g/facadecode/issues) e depois abra uma com o modelo Bug report ou Feature request. No Facade IDE, Help > Report Issue (Ajuda > Relatar Problema) abre uma com a sua versão já preenchida.
+Pesquise primeiro nas [issues existentes](https://github.com/y5ez3g/facadecode/issues) e depois abra uma com o modelo Bug report ou Feature request. No Facade IDE, Help > Report Issue (Ajuda > Relatar problema) abre uma com a sua versão já preenchida.
 
 Para um bug, informe:
 
 - o que você fez, o que esperava e o que aconteceu em vez disso;
 - qual produto e qual versão, como mostra a tabela abaixo, e o seu sistema operacional;
 - para um problema com um agente, qual CLI de agente e qual versão;
-- quaisquer linhas de log que mostrem o problema, com tokens, chaves e outras informações privadas removidos. O Facade Framework guarda os logs dele em `framework/logs/` dentro do seu Facade home, que é `~/.facade`, a menos que `FACADE_HOME` indique outra pasta.
+- quaisquer linhas de log que mostrem o problema, com tokens, chaves e outros dados privados removidos. O Facade Framework armazena seus logs em `framework/logs/` dentro do seu Facade home, que é `~/.facade`, a menos que `FACADE_HOME` indique outra pasta.
 
 | Produto | Onde encontrar a versão |
 | --- | --- |
-| Facade Framework | `facade --version`, que imprime `facade <build>`. O Facade IDE instala um comando com o mesmo nome; quando ele vem primeiro no seu PATH, você obtém, em vez disso, a versão de lançamento da IDE, com a versão do VS Code dela ao lado. |
-| Facade Extension | A versão do Facade Code no Extensions view (modo de exibição Extensões) do VS Code |
+| Facade Framework | `facade --version`, que imprime `facade <build>`. O Facade IDE instala um comando com o mesmo nome; quando ele aparece primeiro no seu PATH, você obtém a versão de lançamento da IDE, com a versão do VS Code ao lado. |
+| Facade Extension | A versão do Facade Code no modo de exibição Extensões (Extensions) do VS Code |
 | Facade IDE | Help > About (Ajuda > Sobre) |
 
 Para uma ideia, diga o que você quer realizar, e não apenas a alteração que tem em mente.
 
-Um problema na própria CLI de agente, como o Claude Code ou o Codex, cabe ao fornecedor dessa CLI. Relate-o aqui quando o Facade Code erra ao iniciar uma CLI, ao lê-la ou ao digitar nela.
+Um problema na própria CLI de agente, como o Claude Code ou o Codex, cabe ao fornecedor dessa CLI. Relate-o aqui quando o Facade Code inicia, lê ou digita em uma CLI de forma incorreta.
 
 ## Compilar e testar
 
@@ -51,7 +51,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # no Windows, no PowerShell: scripts\test-all.ps1
 ```
 
-O `scripts/test-all.sh` executa todos os testes em uma pasta temporária própria e falha quando um teste falha, escreve na pasta home ou deixa um processo para trás. [Testes do Framework](../../framework/quality/testing.md#commands) traz as outras verificações, como a verificação de build de cada commit e o teste de estresse.
+O `scripts/test-all.sh` executa a suíte de testes em um diretório temporário isolado. O script falha se um teste falhar, se houver gravação no diretório pessoal isolado ou se restar algum processo após a execução. Consulte [Testes do Framework](../../framework/quality/testing.md#commands) para ver outras verificações, incluindo a compilação de cada commit e o teste de estresse.
 
 ### Facade Extension
 
@@ -68,7 +68,7 @@ npm run test:package
 npm run test:integration          # no Linux: xvfb-run -a npm run test:integration
 ```
 
-O `npm run package` obtém os programas do Facade Framework da versão publicada que `facadeFrameworkVersion` em `extension/package.json` indica; quando a sua alteração envolve `framework/`, defina `FACADE_FRAMEWORK_PROGRAMS=source` para compilá-los a partir dele. A suíte de integração executa o VS Code oficial que `VSCODE_EXECUTABLE` indica, com um perfil próprio e CLIs falsas. Defina essa variável no Linux e no Windows; no macOS, o padrão é a instalação convencional. [Testes da extensão](../../extension/quality/testing.md#commands) traz os detalhes.
+O `npm run package` obtém os programas do Facade Framework da versão publicada que `facadeFrameworkVersion` em `extension/package.json` indica; quando a sua alteração envolve `framework/`, defina `FACADE_FRAMEWORK_PROGRAMS=source` para compilá-los a partir dele. A suíte de integração executa o VS Code oficial que `VSCODE_EXECUTABLE` indica, com um perfil próprio e CLIs falsas. Defina essa variável no Linux e no Windows; no macOS, usa-se a instalação padrão. [Testes da extensão](../../extension/quality/testing.md#commands) traz os detalhes.
 
 ### Facade IDE
 
@@ -117,7 +117,7 @@ A partir da raiz do repositório, com o Python 3.12, `python3 -B ci/check_docs.p
 
 ### Branches e histórico
 
-Crie o branch a partir do `main` como `feature/<number>-<name>`, com o próximo número que nenhum branch local ou remoto usa. O `main` só recebe merges `--no-ff`, depois da revisão, de modo que todo pull request entra como um commit de merge ([disciplina de branches](../../ide/engineering.md#branch-discipline)). Os produtos diferem quanto à forma dos commits próprios de um branch.
+Crie o branch a partir do `main` como `feature/<number>-<name>`, com o próximo número que nenhum branch local ou remoto usa. O `main` só recebe merges `--no-ff`, depois da revisão, de modo que todo pull request entra como um commit de merge ([disciplina de branches](../../ide/engineering.md#branch-discipline)). Os produtos diferem no formato dos commits dentro de um branch.
 
 No Facade Framework e no Facade Extension, um branch é uma linha reta ([histórico](../../framework/islands/engineering.md#history)):
 

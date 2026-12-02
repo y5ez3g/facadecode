@@ -50,7 +50,7 @@ The full rules are in [engineering](../docs/extension/islands/engineering.md). I
 - Preserve unrelated edits; no reset/clean, staging, commits, push, publishing or release without an owner request.
 - Never drive/reload/close the owner's existing editor windows/agents as tests. Every test editor has isolated temporary
   `--user-data-dir` and `--extensions-dir`; even version probes must not launch the owner's editor profile.
-- Tests point Facade's root at a temporary folder with `FACADE_HOME`; the extension keeps its data in its `extension`
+- Tests point `FACADE_HOME` at a temporary Facade home. The extension keeps its data in its `extension`
   subfolder (`~/.facade/extension` by default), beside the Facade Code IDE's own data. Do not override `HOME` for an editor
   process.
 - Run a real CLI only when asked, and only in isolated state; never run a real Qwen probe (ENG-24, DEV-31).
@@ -73,9 +73,10 @@ npm run test:package
 npm run test:integration
 ```
 
-`npm run test:package` checks the VSIX `npm run package` made. The integration suite runs the official VS Code with its own
-profile, a temporary Facade root and fake CLIs only; `FACADE_IT_ONLY=journeys`, `cross`, `conversion`, `reopen`, `expiry`, `pins` or `probe` runs one part of
-it, and `FACADE_IT_KEEP=1` keeps what a run left. Linux runs it under `xvfb-run -a`; Windows runs it in the desktop session.
+`npm run test:package` checks the VSIX `npm run package` made. The integration suite runs the official VS Code with
+its own profile, a temporary Facade home, and fake CLIs only. Set `FACADE_IT_ONLY` to `journeys`, `cross`,
+`conversion`, `reopen`, `expiry`, `pins`, or `probe` to run one part of it. `FACADE_IT_KEEP=1` keeps the run's
+temporary files. Linux runs the suite under `xvfb-run -a`. Windows runs it in the desktop session.
 
 `npm run test:remote` runs the journeys over Remote-SSH to a host: `FACADE_IT_SSH_CONFIG` and `FACADE_IT_SSH_HOST` name
 it, and `FACADE_IT_REMOTE_EXTENSION` the extension's folder there, built with `npm run compile`, `npm run bundle` and

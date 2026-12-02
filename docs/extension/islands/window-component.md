@@ -76,8 +76,9 @@ It never does these:
 | Roster and Pins | `facade.window.legacyInstance` through `legacyWindowInstance` | [DATA-9](../spec/interfaces/storage.md) |
 | The root | `useFacadeHome`, `UnusableHome`, `unusableHomeText`, `homeReloadText`, `optionalTerminalOwner` | [window](../spec/window.md) |
 
-Commands between the two components cross extension hosts as plain JSON, so a request carries no object but the one a
-same-host caller passes; each is checked by shape before use (`isTerminalRegistration`, `isWindowIdentity`).
+Commands between the two components cross extension hosts as plain JSON. Requests use the same object shape on the
+same host and across hosts. The receiving component checks each object's shape before using it
+(`isTerminalRegistration`, `isWindowIdentity`).
 
 ### How it works
 

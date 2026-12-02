@@ -106,8 +106,8 @@ its workspace key, process, folder and session.
    but not confirmed is unconfirmed, its session fenced.
 
 **The resume** (`resumeStopped`), once the workspace's Pins are restored: an agent without a session fails; a pinned
-one counts as resumed where its Pin now holds an agent; any other is resumed as a saved session of this machine. Then
-one information notification, its words chosen by the counts.
+one counts as resumed where its Pin now holds an agent; any other is resumed as a saved session of this machine.
+The extension then shows one informational notification with the results.
 
 **A carried Pin** (`legacyPinMigration`). Pin restoration asks `recover` for each 0.1.5 Pin. The Pin's key is its
 session, or, without one, its legacy agent. Where the record already holds the key's Facade Framework agent, the Pin

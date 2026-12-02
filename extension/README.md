@@ -17,17 +17,21 @@ Run native agent CLIs, edit code, and review changes in the same IDE window. Use
 
 [![Watch the 2-minute demo on facadecode.com](https://raw.githubusercontent.com/y5ez3g/facadecode/main/docs/assets/readme/demo-poster.jpg)](https://facadecode.com)
 
-> Works with Claude Code, Codex, Antigravity, Muse Code, OpenCode, Pi, Devin, Grok Build, Kiro, Qoder, Oh My Pi, and GitHub Copilot CLI, and runs any other terminal program you add. For tested configurations and known limitations, see [Status and Known Limitations](https://github.com/y5ez3g/facadecode/blob/main/extension/GUIDE.md#status-and-known-limitations).
+> Works with [built-in agent CLI types](#supported-agent-clis) and runs other terminal programs you configure. See [tested configurations and known limitations](#status-and-known-limitations).
 
 ## Install
 
 Install the **Facade Code** extension from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) or [Open VSX](https://open-vsx.org/extension/facade/facadecode). VS Code installs the companion **Facade Code Window Component** with it. The Window Component always runs on your own computer, even for a remote window: it keeps each window's identity across reloads and closes agent tabs that an earlier extension host left behind.
 
-Each package carries everything Facade Code needs; there is nothing else to install. Packages are available for macOS (Intel x64 and Apple silicon), Linux (x64 and ARM64), and Windows (x64 and ARM64). Facade Code needs VS Code 1.105 or later.
+The extension includes Facade Framework and requires desktop VS Code 1.105 or later. Packages are available for macOS, Linux, and Windows on both x64 and arm64. See [editor and platform requirements](https://github.com/y5ez3g/facadecode/blob/main/docs/extension/spec/overview.md#supported-editors).
 
-**Prerequisites**: Install and sign in to at least one supported CLI where your workspace runs: on your own computer for a local folder, or on the remote host for Remote - SSH. Git is needed only to start agents in new worktrees.
+Install the CLI you want to use on the machine where it will run, and sign in there if the CLI requires it. This can be your computer, the workspace host of a remote window, or another machine connected through Facade. Creating a worktree requires Git on that machine.
 
-**Agents run without approval prompts by default.** `yolo` is on by default in Facade Code's [settings](#settings): agents run commands and change files without asking first, where their CLI allows it. Turn it off to restore each CLI's own approval prompts and sandbox; the change applies to agents started afterwards. A CLI that asks whether to trust a folder still asks in the terminal of an agent you start from VS Code: answer it there. With `yolo` on, agents can also find, message, stop, and type into every agent Facade Code can reach; with it off, only the agents of their own creation tree. `custom` programs start exactly as you wrote them, whatever `yolo` says.
+**Agents run without approval prompts by default where the CLI allows it.** Turn off `yolo` in the [settings](#settings) of the machine that runs the agent to use the CLI's own approvals and sandbox. Each start or resume reads the current setting. If a CLI you start from VS Code asks whether to trust the folder, answer in its terminal. With `yolo` on, agents can find and act on every agent their Framework can reach. With it off, they reach only their own creation tree.
+
+### Supported agent CLIs
+
+The built-in CLI types are Claude Code, Codex, Antigravity, Muse Code, OpenCode, Pi, Devin, Grok Build, Kiro, Qoder, Oh My Pi, and GitHub Copilot CLI. You can also configure a `custom` terminal program in [Settings](#settings). Custom programs run as configured, without Facade MCP tools or saved-session resume.
 
 ## Quick Start
 
@@ -40,13 +44,13 @@ Each package carries everything Facade Code needs; there is nothing else to inst
 
 **Your agents and your IDE, in the same window.**
 
-The **Facade Code** panel in the Activity Bar shows the running agents. By default it shows this workspace's agents: those working in its folders, those it started and the helpers they started, and its pinned agents. Each card shows the agent's name, its CLI's icon, a dot that lights only when you may need to act, and a line saying what the agent is doing. Its ⓘ shows the agent's terminal title, its reference such as `a3@devbox`, when it started, and where it works.
+The **Facade Code** panel in the Activity Bar shows running managed agents that match its filter. By default it shows this workspace's agents, including those working in its folders or their worktrees, agents it started or resumed, their helpers, and its pinned agents. Each card shows the agent's name, its CLI's icon, and a line with its state or most recent input. The dot is green while the agent starts or works, yellow when it needs attention, and red on error. Its ⓘ shows the session name or terminal title, the reference such as `a3@devbox`, the start time, and the location.
 
 - **Start where you want.** **New Agent...** lists the CLIs you can start. Choose **Location** to start in another folder, on another machine, or in a new Git worktree, and **Name** to name the agent.
-- **Open and hide.** Click a card to open its terminal in an editor tab, or run **Go to Agent...** to search the running agents. Closing the tab only hides it: the agent keeps running, and its card opens the tab again. A card leaves the panel when its agent ends.
-- **Rename, reorder, and stop.** A card's gear menu has **Rename Agent...**, **Move Up**, **Move Down**, and **Stop Agent**, which stops the agent at once and keeps its session for later.
-- **Filter.** **Filter Agents...** shows **Auto**, the default; **All**, every running agent on every machine; or the locations you check.
-- **Pin and resume.** **Pin Agent**, the card's pin button, or the tab's own pin keeps an agent on the workspace's list: when the workspace opens again, the agent is running again. **Resume Agent...** brings back an ended agent, or starts one from a session a CLI saved in your folders.
+- **Open and hide.** Click a card to open its terminal or run **Go to Agent...** to find a running agent. Closing a terminal tab leaves its agent running. Closing a pinned tab also removes its Pin from the workspace. A card leaves when its agent ends.
+- **Rename, reorder, and stop.** Use the card menu to rename or move the card. **Stop Agent** stops the agent and removes its Pin from the current workspace. You can resume later if the CLI saved a usable session.
+- **Filter.** With **Filter Agents...**, choose **Auto** for the current workspace, **All** for running managed agents on reachable machines, or the locations you want to see.
+- **Pin and resume.** Use **Pin Agent**, the card's pin button, or the tab's pin to keep the agent on the workspace's list. On reopen, Facade Code reconnects the tab if the agent is running, or tries to restore the saved session. A Pin without a saved session can start a new agent using the current CLI entry. **Resume Agent...** also lets you choose a recoverable ended agent or a saved CLI session.
 - **Keyboard shortcuts.** Every command can be bound in **Keyboard Shortcuts**. If your `keybindings.json` names commands of earlier versions, use `facade.stopAgent` for `facade.closeAgent`, `facade.resumeAgent` for `facade.history` and `facade.continueSession`, and `facade.goToAgent` for `facade.showActiveAgents`.
 
 For details on cards, starting, pinning, resuming, and window reloads, see the [feature guide](https://github.com/y5ez3g/facadecode/blob/main/extension/GUIDE.md#one-panel-for-every-agent).
@@ -55,11 +59,11 @@ For details on cards, starting, pinning, resuming, and window reloads, see the [
 
 **Let agents operate other agents, just like you.**
 
-You do not need special commands to have agents collaborate: simply ask any agent in your own words. Facade Code gives every agent tools to find, start, and stop agents, send messages, read screens, and type.
+Ask an agent in your own words. When a supported CLI connects to Facade's MCP tools, its agent can start other agents. Within its reach, it can also find or stop agents, exchange messages, read their screens, and type in their terminals.
 
-- **Delegate tasks.** Tell an agent to start another agent for a specific task, for example: "Start a Codex agent in a new worktree to write tests, and message me when finished." The new agent appears in the panel without taking focus.
+- **Delegate tasks.** Tell an agent to start a helper for a specific task. Ask it to start Codex in a new worktree to write tests and report back when finished. Helpers appear as cards in their creator's workspace when the panel filter includes them, without taking focus.
 - **Work as a team.** Have one agent write code and another review the changes. When agents message each other, the text appears in the recipient's terminal marked with a 📨 icon.
-- **Help stuck agents.** When an agent has waited for an answer for 30 seconds, the agent that started it gets a 🔔 notice. It can read the waiting agent's screen and type the answer, as you would.
+- **Help a waiting agent.** When a child agent spends 30 seconds waiting for a recognized kind of input or 30 seconds in an error state, its creator gets a 🔔 notice. It can read the child's screen and respond.
 
 For details on messages, notices, and helpers, see the [feature guide](https://github.com/y5ez3g/facadecode/blob/main/extension/GUIDE.md#a-team-that-works-together).
 
@@ -67,11 +71,11 @@ For details on messages, notices, and helpers, see the [feature guide](https://g
 
 **Connect agents across windows and machines.**
 
-Every VS Code window on your computer that uses the same Facade home works with the same agents. Facade Code connects your machines over SSH, so the agents of other machines appear in the panel too, and you can start new ones there.
+Windows that share a Facade home query the same Framework agent records. Panels show running managed agents that match their filters. The Shell can also list online Guests, and an agent's MCP results depend on its reach.
 
-- **Work across windows.** Open project folders in separate VS Code windows. Each panel shows its own workspace's agents by default, and **All** shows every agent. With `yolo` on, agents in one window can see, message, and direct agents of any other; with it off, agents reach only their own creation tree.
-- **Add machines.** Choose **Manage Machines...** in the panel's `...` menu to add a machine over SSH, sign in to it, rename it, or remove it. The machine needs no VS Code: Facade Framework, the part of Facade Code that runs agents, is installed there when needed. **New Agent...** can then start agents there, and their cards and terminals work as local ones do.
-- **Connect over SSH.** In a [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) window, Facade Code runs on the remote machine: agents run there, with its tools, files, and accounts.
+- **Work across windows.** Open project folders in separate VS Code windows. Each panel shows its own workspace's agents by default. Select **All** to see running managed agents on reachable machines.
+- **Add machines.** Use **Manage Machines...** in the panel's `...` menu to connect a machine over SSH from your workspace host. Facade Code installs Framework there as needed. The linked machine can run Framework and your chosen CLI without VS Code. Select it under **Location** in **New Agent...** to start an agent there.
+- **Use a remote workspace.** In a [VS Code Remote - SSH](https://code.visualstudio.com/docs/remote/ssh) window, the workspace extension runs on the SSH host with its tools, files, and accounts. To collaborate with agents on a different machine, add a Facade connection from that workspace host.
 - **Check in from your phone.** In a Claude Code terminal, type `/remote-control` to enable [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control), then connect using the Claude app on iOS or Android. From your phone, ask for progress updates and let that session coordinate other agents with Facade Code's tools.
 
 <sub>Remote Control requires a supported Claude Code version, an eligible plan, and full-scope sign-in. See its [setup requirements](https://code.claude.com/docs/en/remote-control#requirements).</sub>
@@ -80,7 +84,7 @@ Every VS Code window on your computer that uses the same Facade home works with 
 
 Facade Code's settings are in `facade.json` in the Facade home, by default `~/.facade/facade.json`. Choose **Open Settings** in the panel's `...` menu or the Command Palette, then **Edit in facade.json** under **Facade Code: Home**. In a remote window whose Settings open as JSON, **Open Settings** opens `facade.json` directly. A remote window opens the remote machine's file. **Facade Code: Home** (`facade.home`) overrides `FACADE_HOME`, which overrides `~/.facade`; a change applies after the window reloads. Windows that use the same Facade home share its agents.
 
-Saved changes apply to agents started afterwards; running agents keep their settings. The file is JSON with comments, and every top-level field is optional:
+Each start and resume reads the settings of the machine that runs the agent. Running agents keep the settings they started with. The file is JSON with comments, and every top-level field is optional.
 
 ```jsonc
 {
@@ -99,7 +103,7 @@ Saved changes apply to agents started afterwards; running agents keep their sett
 
 | Setting | Default | What it does |
 |---|---|---|
-| `yolo` | `true` | Runs agents without approval prompts where their CLI allows it, and lets agents reach every agent. Turn off to use each CLI's own approvals and sandbox, with agents reaching only their own creation tree. Applies to new agents only. |
+| `yolo` | `true` | Runs agents without approval prompts where the CLI allows it, and lets them reach all agents their Framework can reach. Turn it off to use the CLI's own approvals and sandbox and limit each agent to its creation tree. Each start and resume reads this setting. |
 | `names` | 140 built-in names | Names for agents started without one. An agent gets a name no running agent uses, while one is left. |
 | `clis.<name>.type` | The built-in's own | A built-in CLI's ID (`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`, or `copilot`) to run that CLI under settings of its own, or `custom` for any other program. Required for a name of your own. |
 | `clis.<name>.icon` | The type's icon; `facade-pearl` for `custom` | A built-in CLI's ID for its logo, or one of the 16 `facade-` robots listed in the file. Cards, tabs, and pickers show it. |
@@ -134,7 +138,9 @@ For Codex, the **Codex · Other** example defines its provider through `-c` opti
 
 ## Status and Known Limitations
 
-For tested configurations and known limitations, see the [feature guide](https://github.com/y5ez3g/facadecode/blob/main/extension/GUIDE.md#status-and-known-limitations).
+CI records packaging and editor results for the native build matrix, selected acceptance journeys, and the Remote - SSH fixture. The editor tests use fake CLIs. [Extension checks](https://github.com/y5ez3g/facadecode/actions/workflows/extension-check.yml) · [Acceptance results](https://github.com/y5ez3g/facadecode/actions/workflows/ci-acceptance.yml) · [Remote - SSH results](https://github.com/y5ez3g/facadecode/actions/workflows/extension-remote.yml)
+
+See the [acceptance scenarios and evidence requirements](https://github.com/y5ez3g/facadecode/blob/main/docs/extension/quality/acceptance.md) and the [feature guide](https://github.com/y5ez3g/facadecode/blob/main/extension/GUIDE.md#status-and-known-limitations).
 
 ## Building from Source
 

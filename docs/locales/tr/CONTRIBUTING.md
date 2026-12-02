@@ -2,7 +2,7 @@
 
 > Bu, [CONTRIBUTING.md](../../../CONTRIBUTING.md) dosyasının çevirisidir. İkisi arasında fark olduğunda İngilizce dosya geçerlidir.
 
-Yardımınız için teşekkürler. Facade Code, VS Code için çoklu aracı orkestratörüdür: Claude Code ve Codex gibi aracı CLI'larını kodunuzun yanında çalıştırır ve bu CLI'ların pencereler ile makineler arasında birlikte çalışmasını sağlar. [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) üzerinde üç ürün olarak açık şekilde geliştirilir:
+Facade Code, Claude Code ve Codex gibi aracı CLI’larını kodunuzun yanında çalıştırır ve aracıların pencereler ve makineler arasında birlikte çalışmasını sağlar. Üç ürünümüzü [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) adresinde herkese açık olarak geliştiriyoruz.
 
 | Ürün | Nedir | Kod |
 | --- | --- | --- |
@@ -23,11 +23,11 @@ Bir hata için şunları belirtin:
 - ne yaptığınızı, ne beklediğinizi ve bunun yerine ne olduğunu;
 - aşağıdaki tabloda gösterildiği gibi ürünü ve sürümünü, ayrıca işletim sisteminizi;
 - bir aracı sorununda hangi aracı CLI'nın ve hangi sürümünün söz konusu olduğunu;
-- varsa sorunu gösteren günlük satırlarını, içlerinden token'ları, anahtarları ve diğer özel bilgileri çıkararak. Facade Framework günlüklerini Facade home'unuzun içindeki `framework/logs/` klasöründe tutar; Facade home'unuz, `FACADE_HOME` başka bir klasörü belirtmedikçe `~/.facade` klasörüdür.
+- sorunu gösteren tüm günlük satırlarını (token'ları, anahtarları ve diğer özel bilgileri çıkararak). Facade Framework, günlüklerini Facade home klasörünüzün içindeki `framework/logs/` klasöründe tutar; `FACADE_HOME` başka bir klasörü belirtmedikçe Facade home klasörünüz `~/.facade` olur.
 
 | Ürün | Sürümü nerede bulunur |
 | --- | --- |
-| Facade Framework | `facade <build>` yazdıran `facade --version` komutu. Facade IDE aynı adda bir komut yükler; PATH'inizde bu komut önce geliyorsa bunun yerine IDE'nin yayın sürümünü ve yanında da IDE'nin VS Code sürümünü alırsınız. |
+| Facade Framework | `facade <build>` çıktısını veren `facade --version` komutu. Facade IDE aynı adda bir komut yükler; PATH'inizde bu komut önce geliyorsa bunun yerine IDE'nin sürümünü ve yanında VS Code sürümünü görürsünüz. |
 | Facade Extension | VS Code'un Extensions (Uzantılar) görünümünde Facade Code'un sürümü |
 | Facade IDE | Help > About (Yardım > Hakkında) |
 
@@ -37,11 +37,11 @@ Claude Code veya Codex gibi bir aracı CLI'nın kendisindeki bir sorun, o CLI'n�
 
 ## Derleme ve test
 
-Her ürün kendi klasöründen, bağımsız olarak derlenir. Facade Framework ve Facade Extension testleri yalıtılmıştır: geçici Facade home'lar ve geçici düzenleyici profilleriyle, sahte aracı CLI'larıyla çalışırlar; böylece kendi aracılarınıza, düzenleyicinize veya CLI hesaplarınıza asla dokunmazlar. Bir derlemeyi elle denerken de aynısını yapın: [framework/README.md](../../../framework/README.md#try-it-in-a-temporary-facade-home) dosyasında gösterildiği gibi geçici bir Facade home ve yeni düzenleyici klasörleri kullanın.
+Her ürün kendi klasöründen, bağımsız olarak derlenir. Facade Framework ve Facade Extension testleri yalıtılmıştır: geçici Facade home klasörleri ve geçici düzenleyici profilleriyle, sahte aracı CLI'larıyla çalışırlar; böylece kendi aracılarınıza, düzenleyicinize veya CLI hesaplarınıza asla dokunmazlar. Bir derlemeyi elle denerken de aynısını yapın: [framework/README.md](../../../framework/README.md#try-it-in-a-temporary-facade-home) dosyasında gösterildiği gibi geçici bir Facade home klasörü ve yeni düzenleyici klasörleri kullanın.
 
 ### Facade Framework
 
-Rust'ı [rustup](https://rustup.rs) ile kurun. `framework/` içinde `rustup toolchain install`, `rust-toolchain.toml` dosyasının sabitlediği sürümü kurar. Windows'ta Rust, MSVC araç zinciriyle derler.
+Rust'ı [rustup](https://rustup.rs) ile kurun. `framework/` içinde `rustup toolchain install`, `rust-toolchain.toml` dosyasının sabitlediği sürümü kurar. Windows'ta Rust, MSVC araç zinciriyle derlenir.
 
 ```sh
 cd framework
@@ -51,7 +51,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # Windows'ta, PowerShell'de: scripts\test-all.ps1
 ```
 
-`scripts/test-all.sh` tüm testleri kendi geçici klasöründe çalıştırır; bir test başarısız olduğunda, ev klasörüne yazdığında veya geride bir süreç bıraktığında başarısız olur. Commit başına derleme kontrolü ve stres testi gibi diğer kontroller [Framework testleri](../../framework/quality/testing.md#commands) sayfasındadır.
+`scripts/test-all.sh`, test paketini tek bir yalıtılmış geçici klasörde çalıştırır. Bir test başarısız olursa, yalıtılmış kullanıcı ana klasörüne yazılırsa veya çalıştırma sonunda bir süreç çalışmaya devam ederse betik hata verir. Commit başına derleme kontrolü ve stres testi gibi diğer kontroller için [Framework testleri](../../framework/quality/testing.md#commands) sayfasına bakın.
 
 ### Facade Extension
 
@@ -68,7 +68,7 @@ npm run test:package
 npm run test:integration          # Linux'ta: xvfb-run -a npm run test:integration
 ```
 
-`npm run package`, Facade Framework'ün programlarını `extension/package.json` içindeki `facadeFrameworkVersion` değerinin belirttiği sürümden alır; değişikliğiniz `framework/` klasörüne dokunuyorsa programları oradan derlemek için `FACADE_FRAMEWORK_PROGRAMS=source` değerini ayarlayın. Entegrasyon test paketi, `VSCODE_EXECUTABLE` değişkeninin belirttiği resmi VS Code'u kendi profili ve sahte CLI'larla çalıştırır. Bu değişkeni Linux ve Windows'ta ayarlayın; macOS üzerinde varsayılan, standart kurulumdur. Ayrıntılar [Extension testleri](../../extension/quality/testing.md#commands) sayfasındadır.
+`npm run package`, Facade Framework'ün programlarını `extension/package.json` içindeki `facadeFrameworkVersion` değerinin belirttiği sürümden alır; değişikliğiniz `framework/` klasörünü değiştiriyorsa programları oradan derlemek için `FACADE_FRAMEWORK_PROGRAMS=source` değerini ayarlayın. Entegrasyon test paketi, `VSCODE_EXECUTABLE` değişkeninin belirttiği resmi VS Code'u kendi profili ve sahte CLI'larla çalıştırır. Bu değişkeni Linux ve Windows'ta ayarlayın; macOS'ta standart kurulum varsayılan olarak kullanılır. Ayrıntılar [Extension testleri](../../extension/quality/testing.md#commands) sayfasındadır.
 
 ### Facade IDE
 
@@ -96,7 +96,7 @@ Windows'ta aynı bayraklarla `scripts\code.bat`, ayrıca `scripts\test.bat` kull
 
 ### Belgeler
 
-Deponun kökünden, Python 3.12 ile `python3 -B ci/check_docs.py`, belgelerdeki her göreli bağlantının bir dosyaya gittiğini ve kodun atıf yaptığı her kural kimliğinin tanımlı olduğunu kontrol eder. Yalnızca belgeleri değiştiren bir değişiklik, kodun okuduğu bir sayfayı değiştirmediği sürece kod test paketlerini değil, bu kontrolü çalıştırır. Kodun okuduğu sayfalar şunlardır: `docs/framework/spec/interfaces/` içindeki, Facade Framework'ün protokol testlerinin kontrol ettiği daemon ve keeper API sayfaları ile `python3 -B ci/acceptance.py table` komutunun yazdırdığıyla aynı olması gereken `docs/process/ci-acceptance.md`. Windows'ta `python3` yerine Python 3.12'nin `python` komutunu çalıştırın ve tabloyu `python -X utf8 -B ci/acceptance.py table` olarak çalıştırın.
+Deponun kök klasöründen Python 3.12 ile çalıştırılan `python3 -B ci/check_docs.py` komutu, belgelerdeki her göreli bağlantının bir dosyaya gittiğini ve kodun atıf yaptığı her kural kimliğinin tanımlı olduğunu kontrol eder. Yalnızca belgeleri değiştiren bir değişiklik, kodun okuduğu bir sayfayı değiştirmediği sürece kod test paketlerini değil, bu kontrolü çalıştırır. Kodun okuduğu sayfalar şunlardır: `docs/framework/spec/interfaces/` içindeki, Facade Framework'ün protokol testlerinin kontrol ettiği daemon ve keeper API sayfaları ile `python3 -B ci/acceptance.py table` komutunun yazdırdığıyla aynı olması gereken `docs/process/ci-acceptance.md`. Windows'ta `python3` yerine Python 3.12'nin `python` komutunu kullanın ve tablo komutunu `python -X utf8 -B ci/acceptance.py table` biçiminde çalıştırın.
 
 ## Değişiklik yapmak
 
@@ -105,14 +105,14 @@ Deponun kökünden, Python 3.12 ile `python3 -B ci/check_docs.py`, belgelerdeki 
 - **Davranış, spesifikasyonundan başlar.** Bir davranış değişikliğini önce tartışmak için bir issue açın ya da değişikliğin uyguladığı kurala işaret edin. Facade Framework ve Facade Extension davranışlarını [docs/framework/](../../framework/README.md) ve [docs/extension/](../../extension/README.md) içinde `NET-12` veya `PICK-3` gibi numaralı kurallar olarak tanımlar. Facade IDE'nin özellikleri [docs/ide/](../../ide/) içinde tanımlanır.
 - **Yayımlanmış arayüzler ve saklanan veriler önce depo sahibinin onayını gerektirir.** Bu, [uyumluluk incelemesinde](../../framework/islands/engineering.md#compatibility-contracts) belirtildiği gibi daemon ve keeper protokollerini, veritabanını, kimlikleri ve ürünlerin kaydettiği dosyaları kapsar (ENG-8).
 - **README dosyaları önce depo sahibinin onayını gerektirir**: [README onayı](../../../AGENTS.md#readme-approval) kuralında belirtildiği gibi, bir README dosyasını oluşturmadan, düzenlemeden, silmeden, çevirmeden, yeniden adlandırmadan veya taşımadan önce bu onayı alın.
-- **Bağımlılık yükseltmelerini depo sahibi başlatır.** Yeni veya farklı bir bağımlılık gerektiren bir değişiklik bunun nedenini belirtir ve lock dosyası değişikliğini aynı commit'te getirir (DEV-6).
-- **Basit tutun.** İncelemeler depo sahibinin [ürün ilkelerini](../../framework/islands/engineering.md#product-principles) uygular: önce olağan yolu mükemmel hale getirin; karmaşıklığı yalnızca bir güvenlik açığı veya olağan yolda kaybolan veri için ekleyin; en basit sürümü yapın ve ancak bir stres testi başarısız olduktan sonra optimize edin; kimsenin görmediği bir sorun için ne kod ne de test yazın.
+- **Bağımlılık yükseltmelerini depo sahibi başlatır.** Yeni veya farklı bir bağımlılık gerektiren bir değişiklik bunun nedenini belirtir ve lock dosyası değişikliğini aynı commit'te içerir (DEV-6).
+- **Basit tutun.** İncelemeler depo sahibinin [ürün ilkelerini](../../framework/islands/engineering.md#product-principles) uygular: önce olağan yolu mükemmel hâle getirin; karmaşıklığı yalnızca bir güvenlik açığı veya olağan yolda veri kaybı için ekleyin; en basit sürümü yapın ve ancak bir stres testi başarısız olduktan sonra optimize edin; kimsenin görmediği bir sorun için ne kod ne de test yazın.
 
 ### Spesifikasyon, kod ve testler birlikte
 
 - Önce davranışın sahibi olan kuralı, sonra ona atıf yapan sayfaları, sonra da kodu değiştirin. Belgeler kodla aynı değişiklikte değişir (ENG-10).
 - Bir değişikliğin uyguladığı veya değiştirdiği kuralların kimliklerini kod yorumlarında, test adlarında ve commit mesajlarında belirtin. Yayımlanmış bir kimlik asla yeniden kullanılmaz.
-- Birim testleri kapsadıkları kodla birlikte değişir; ortaya çıkmış bir hatanın düzeltmesi, o düzeltme olmadan başarısız olan bir testle birlikte gelir (ENG-17, DEV-21). Facade IDE'de her değişiklik testlerle birlikte girer ([mühendislik kuralları](../../ide/engineering.md#engineering-rules)). Bir sonuca varmadan önce başarısız olan bir testi tek başına yeniden çalıştırın (ENG-22).
+- Birim testleri kapsadıkları kodla birlikte değişir; ortaya çıkmış bir hatanın düzeltmesi, o düzeltme olmadan başarısız olan bir testle birlikte gelir (ENG-17, DEV-21). Facade IDE'de her değişiklik testlerle birlikte birleştirilir ([mühendislik kuralları](../../ide/engineering.md#engineering-rules)). Bir sonuca varmadan önce başarısız olan bir testi tek başına yeniden çalıştırın (ENG-22).
 - Facade Extension, bir kişinin okuduğu her metni aynı değişiklikte çevirir; Facade IDE'nin dil paketleri ise çevrilmemiş bir metin olduğunda derlenmez; bkz. [Yerelleştirme](#yerelleştirme).
 
 ### Dallar ve geçmiş
@@ -128,13 +128,13 @@ Facade Framework ve Facade Extension'da dal düz bir çizgidir ([geçmiş](../..
 Facade IDE'de dallarda merge kullanılır ([dal disiplini](../../ide/engineering.md#branch-discipline)):
 
 - Merge edin, asla rebase etmeyin; böylece geçmiş, bir özelliğin nerede başlayıp nerede bittiğini gösterir.
-- Facade IDE'nin dosyalarını bir arada tutun; VS Code'un dosyalarında ise mantıklarını yeniden yazmak yerine isteğe bağlı hook'lar ekleyin; böylece daha yeni bir VS Code'u merge etmek ucuz kalır. Her özelliğin bir açma/kapama anahtarı vardır ve kapalı olması standart VS Code demektir; ürünün kendisi olan çalışma alanı bunun istisnasıdır. Daha yeni bir VS Code'a geçiş, kendi başına incelenen ayrı bir değişikliktir, asla bir özelliğin parçası değildir.
+- Facade IDE'nin dosyalarını bir arada tutun; VS Code'un dosyalarında ise mantıklarını yeniden yazmak yerine isteğe bağlı hook'lar ekleyin; böylece daha yeni bir VS Code'u merge etmek kolay kalır. Her özelliğin bir açma/kapama anahtarı vardır ve kapalı olması standart VS Code demektir; ürünün kendisi olan çalışma alanı bunun istisnasıdır. Daha yeni bir VS Code'a geçiş, kendi başına incelenen ayrı bir değişikliktir, asla bir özelliğin parçası değildir.
 
 Bir dal, `ide/` klasörünü `framework/` veya `extension/` ile birlikte değiştirmemelidir. Böyle bir değişikliği `ide/` için bir dala ve geri kalanı için bir dala bölün; böylece her biri kendi kuralına uyar.
 
 ### Commit mesajları
 
-Commit mesajları İngilizce yazılır. Facade Framework ve Facade Extension için başlık `<crate or module>: <what it does>` biçimindedir; örneğin `daemon: …`, `panel: …`, `extension tests: …` veya `docs/extension: …`. Gövde, değişen parçanın neden sorumlu olduğunu, nasıl bölündüğünü ve hangi davranışın değiştiğini söyler ve kural kimliklerini belirtir. Kod ve yorumları gibi bir mesaj da kodun ne yaptığını söyler: island, freeze, spec veya step gibi süreç sözcükleri ve planlama dosyalarına bağlantılar içermez (ENG-4).
+Commit mesajları İngilizce yazılır. Facade Framework ve Facade Extension için başlık `<crate or module>: <what it does>` biçimindedir; örneğin `daemon: …`, `panel: …`, `extension tests: …` veya `docs/extension: …`. Gövde, değişen parçanın neyi üstlendiğini, nasıl bölündüğünü ve hangi davranışın değiştiğini söyler ve kural kimliklerini belirtir. Kod ve yorumları gibi bir mesaj da kodun ne yaptığını söyler: island, freeze, spec veya step gibi süreç sözcükleri ve planlama dosyalarına bağlantılar içermez (ENG-4).
 
 ```text
 daemon: keep a Guest's YOLO through a daemon restart
@@ -155,7 +155,7 @@ Bu örnek yalnızca biçimi gösterir; gerçek bir değişiklik değildir.
 ## Yerelleştirme
 
 - **Facade Extension**, bir kişinin okuduğu her metni İngilizce ve on bir dilde (`zh-cn`, `zh-tw`, `pt-br`, `es`, `ru`, `de`, `ja`, `fr`, `ko`, `tr` ve `pl`), o metni gösteren kodla aynı değişiklikte sunar (DEV-18). Bir metni `vscode.l10n.t` veya bir manifest `%key%` üzerinden gösterin, `node scripts/l10n.mjs export` komutunu çalıştırın, `extension/l10n/` içindeki yeni metinleri çevirin ve `node scripts/l10n.mjs check` komutunu çalıştırın (DEV-19). Facade Framework, Facade Extension, CLI, YOLO ve CLI'ların adları çevrilmez (DEV-20).
-- **Facade IDE**, yerleşik dil paketleri aracılığıyla aynı on bir dili konuşur. Facade'ın İngilizce metinleri `ide/locales/facade.i18n.en.json` içinde, her dilin çevirisi ise `ide/locales/<folder>/facade.i18n.json` içindedir; [IDE yerelleştirmesi](../../ide/localization.md) sayfasında belirtildiği gibi, bunları `ide/` içinde çalıştırılan `node build/lib/facade/checkTranslations.ts` kontrol eder.
+- **Facade IDE**, yerleşik dil paketleri aracılığıyla aynı on bir dili destekler. Facade'ın İngilizce metinleri `ide/locales/facade.i18n.en.json` içinde, her dilin çevirisi ise `ide/locales/<folder>/facade.i18n.json` içindedir; [IDE yerelleştirmesi](../../ide/localization.md) sayfasında belirtildiği gibi, bunları `ide/` içinde çalıştırılan `node build/lib/facade/checkTranslations.ts` kontrol eder.
 - **Depo belgeleri:** [docs/locales/](../README.md), README'nin, bu kılavuzun ve güvenlik politikasının çevirilerini barındırır. Bunlar İngilizce dosyaları izler; ikisi arasında fark olduğunda İngilizce dosyalar geçerlidir.
 
 ## Lisans

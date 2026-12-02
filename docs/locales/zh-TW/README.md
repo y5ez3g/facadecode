@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="../../../extension/media/icon.png" alt="Facade Extension" width="112">
+<img src="../../../extension/media/icon.png" alt="Facade Code" width="112">
 
-# Facade Extension
+# Facade Code
 
 **VS Code 的多 Agent 編排器。**
 
-在同一個 IDE 視窗中執行各家原生 Agent CLI、編輯程式碼並審查變更。使用你自己的帳戶與訂閱，讓 Agent 跨視窗和跨機器共同協作。
+在同一個 IDE 視窗中執行各 Agent 本身的 CLI、編輯程式碼並審查變更。使用你自己的帳戶與訂閱，讓 Agent 跨視窗和跨機器共同協作。
 
 [![官網: facadecode.com](https://img.shields.io/badge/%E5%AE%98%E7%B6%B2-facadecode.com-335e78?style=flat)](https://facadecode.com)
 [![VS Code Marketplace: 安裝](https://img.shields.io/badge/VS%20Code%20Marketplace-%E5%AE%89%E8%A3%9D-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -35,41 +35,41 @@
 code --install-extension facade.facadecode
 ```
 
-或從 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) 或 [Open VSX](https://open-vsx.org/extension/facade/facadecode) 安裝 **Facade Extension**。支援 macOS（Apple 晶片）、Linux (x64) 與 Windows (x64)。
+也可以從 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) 或 [Open VSX](https://open-vsx.org/extension/facade/facadecode) 安裝 **Facade Code**。請使用桌面版 VS Code。macOS、Linux 和 Windows 都提供 x64 和 arm64 安裝套件。
 
-接下來，安裝並登入你打算使用的任何受支援 Agent CLI：Claude Code、Codex、Antigravity、Muse Code、OpenCode 或 Pi。Facade Extension 會使用各 CLI 本身的登入狀態與訂閱啟動它們。
+擴充套件隨附 Facade Framework。請在實際執行 Agent 的機器上安裝所需的 CLI，並依 CLI 的要求登入。請參閱[支援的 CLI 類型](../../../extension/README.md#supported-agent-clis)。
 
-> **Agent 預設不經確認即可執行命令。** 在預設啟用 `yolo` 的情況下，Agent 無需事先詢問即可執行命令與修改檔案。將其關閉即可還原各 CLI 標準的確認提示。詳見[擴充套件 README](../../../extension/README.md#install)。
+> **在 CLI 允許的情況下，Agent 預設無須確認即可執行。** 在執行 Agent 的機器上關閉 `yolo`，就能使用 CLI 本身的確認提示和沙箱。每次啟動或繼續執行時都會讀取目前的設定。請參閱[擴充套件安裝說明](../../../extension/README.md#install)。
 
 ## Agent Panel
 
-**你的 Agent 與你的 IDE，身處同一個視窗。**
+**在同一個視窗編輯程式碼和操作 Agent。**
 
-Facade Extension 在你的檔案旁邊的編輯器終端機分頁中直接執行原生 Agent CLI（Claude Code、Codex、Antigravity、Muse Code、OpenCode 與 Pi），使用各 CLI 自己的命令、工具、帳戶與訂閱。面板中的資訊卡可即時追蹤每個 Agent 的狀態。
+Facade Code 在編輯器的終端機分頁中執行各 Agent 本身的 CLI，沿用該 CLI 的工具與帳戶。面板會依目前的篩選條件顯示 Facade Code 所管理且正在執行的 Agent。
 
-- **與你的程式碼並肩工作。** 每個 Agent 都在編輯器區域的專屬終端機分頁中執行。關閉分頁只會將其隱藏，Agent 會在背景繼續運作；點擊其資訊卡即可再次開啟。
-- **跨 Agent 追蹤狀態。** 資訊卡顯示最後傳送給每個 Agent 的內容，以及它是否正在工作、需要權限或遇到了錯誤，詳情中則顯示其標題、資料夾以及是誰啟動了它。Agent 會在視窗重新載入與擴充套件重啟期間持續運作。
-- **資料夾與 worktree。** 在任何工作區資料夾中執行 Agent，或動態建立 Git worktree 以保持程式碼變更相互獨立。固定對话可在重新開啟工作區時將其還原，或從歷程記錄中還原過往的對話工作階段。
+- **從資訊卡開啟終端機。** 關閉終端機分頁後，Agent 會繼續運作。關閉已 Pin 的分頁也會取消該 Agent 在工作區中的 Pin。按一下資訊卡即可重新開啟終端機。
+- **查看 Agent 狀態。** 資訊卡顯示運作狀態、需要處理的事項或錯誤，也可能顯示最近一次輸入。開啟詳細資料可查看工作階段名稱或終端機標題、Agent 位址、啟動時間和位置。重新載入視窗時，Agent 會繼續運作。
+- **選擇資料夾和工作樹。** 在選定的資料夾執行 Agent，或建立 Git 工作樹來隔離變更。使用 **Pin** 記住要還原的 Agent，重新開啟工作區時即可開啟終端機或嘗試還原工作階段。沒有已儲存工作階段的 Pin 可能會依目前的 CLI 項目啟動新的 Agent。若要繼續已儲存的工作階段，請選取 **Resume Agent...**。請參閱 [Pin 和 Resume 的運作方式](../../../extension/GUIDE.md#resume-and-pin)。
 
 ## Agent Use
 
-**讓 Agent 像你一樣操作其他 Agent。**
+**讓 Agent 分派工作並彼此協作。**
 
-透過 MCP 與終端機通訊協定，Agent 可以啟動、停止、尋找其他 Agent 並與其收發訊息，還能讀取對方的終端機螢幕、輸入文字並按鍵。
+支援的 CLI 連接到 Facade 的 MCP 工具後，Agent 就能啟動其他 Agent。對於可存取的 Agent，也能尋找、停止、收發訊息，以及讀取或操作它們的終端機。
 
-- **啟動和停止 Agent。** 任何 Agent 都可以使用六款 CLI 中的任意一款，在目前電腦上各 Facade Extension 視窗的任何資料夾或新 worktree 中啟動其他 Agent，並為其指派第一個工作。帶有相同請求 ID 的重試請求絕不會啟動重複的 Agent。
-- **傳送訊息。** Agent 之間可以相互收發訊息，也能向你傳送訊息。Facade Extension 會一次性貼上整則訊息並傳送。如果有未傳送的文字或提示問題阻擋，傳送將會等待，直到輸入區域空閒。
-- **終端機控制。** Agent 可以讀取其他 Agent 的螢幕、輸入命令並按鍵，以回答提示或協助受阻的同伴。當子 Agent 等待權限、回答或登入達到 20 秒時，啟動它的 Agent 會收到通知。
+- **啟動 Agent。** 讓一個 Agent 為另一個 Agent 選擇已設定的 CLI、可連線的機器、資料夾或新建工作樹，並交代第一項工作。
+- **傳送訊息。** Facade Code 會一次貼上整則訊息。若有尚未傳送的文字或待回應的提示，會等輸入區清空後再傳送。如果最後無法傳送，會回報失敗。你可以在終端機使用 `facade send` 傳送訊息，也可以等候對應的回覆。
+- **協助等候中的 Agent。** 你可以查看它的終端機，或輸入答案。當子 Agent 在登入等 Facade Code 可辨識的提示上等候回應達 30 秒，或持續處於錯誤狀態達 30 秒時，Facade Code 會通知啟動它的 Agent。
 
 ## Agent Mesh
 
-**跨視窗、跨機器、跨位置連接 Agent。**
+**讓不同視窗和機器上的 Agent 一起工作。**
 
-Facade Extension 將你在這台電腦上開啟的各 Facade Extension 視窗中的 Agent 連接成一個網路。開啟 [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) 視窗即可將協作擴展到另一台機器。
+共用同一個 Facade home 資料夾的視窗會讀取同一份 Framework Agent 記錄。若要與其他機器上的 Agent 協作，請透過 **管理機器...** 建立連線。
 
-- **跨視窗。** 啟用 `yolo` 時，Agent 可以觸及你在這台電腦上各 Facade Extension 視窗中的每一個 Agent，無論是本機還是 Remote - SSH 視窗。將其關閉時，Agent 只能觸及它自己的群組：即由你啟動的 Agent 及其衍生啟動的 Agent。
-- **透過 SSH 擴展。** 在 [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) 視窗中，Agent 直接在遠端機器上執行，使用該機器上的工具、檔案與帳戶。本機 Agent 可以直接啟動並控制 Remote - SSH 視窗中的 Agent。
-- **透過手機協調。** 使用 [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) 將 Claude 行動端 App 連接到電腦上的 Claude Code 工作階段。該工作階段可以透過 Facade Extension 協調其他 Agent，並將進度回報到你的手機。
+- **跨視窗協作。** 預設的 **自動** 篩選會顯示與目前工作區相關的 Agent。**全部** 會顯示可連線的機器上由 Facade Code 管理且正在執行的 Agent。開啟 `yolo` 時，Agent 可以操作其 Framework 可存取的 Agent。關閉後，Agent 只能存取同一個啟動樹中的 Agent。
+- **使用遠端工作區。** 在 [VS Code Remote - SSH](https://code.visualstudio.com/docs/remote/ssh) 視窗中，工作區擴充套件會在 SSH 主機上執行，並使用該主機的檔案、工具和帳戶。若要存取另一台機器，請從工作區主機建立 Facade 連線。連線的機器可以執行 Facade Framework 和你選用的 CLI，無須安裝 VS Code。請參閱[連線至機器的步驟](../../../extension/GUIDE.md#machines-and-remote-windows)。
+- **透過手機協調。** 使用 [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) 將 Claude 行動端 App 連接到電腦上的 Claude Code 工作階段。該工作階段可以透過 Facade Code 協調其他 Agent，並將進度回報到你的手機。
 
 <sub>Remote Control 需要受支援的 Claude Code 版本、符合資格的訂閱以及完整範圍的登入。詳見其[設定需求](https://code.claude.com/docs/en/remote-control#requirements)。</sub>
 
@@ -77,7 +77,7 @@ Facade Extension 將你在這台電腦上開啟的各 Facade Extension 視窗中
 
 **多專案。單視窗。**
 
-在專屬工作區列中組織專案、功能 worktree 與 Agent 團隊。在帶有各自相關檔案與終端機的專案之間切換，同時 Agent 在背景繼續運作。
+在專屬工作區列中整理專案、功能分支的工作樹和 Agent 團隊。在專案之間切換時，相關檔案與終端機會隨之切換，Agent 在背景繼續運作。
 
 下載 IDE 預覽版：[macOS (Apple 晶片, .dmg)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-darwin-arm64.dmg) · [Windows (x64, .exe)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-win32-x64-user-setup.exe) · [Linux (Ubuntu x64, .deb)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-linux-x64.deb) · [所有版本](https://github.com/y5ez3g/facadecode/releases)
 
@@ -88,15 +88,15 @@ Facade Extension 將你在這台電腦上開啟的各 Facade Extension 視窗中
 - **擴充套件：**將 [`extension/AGENTS.md`](../../../extension/AGENTS.md) 提供給你的程式設計 Agent 即可建置封裝套件。
 - **IDE：**將 [`docs/ide/RELEASE.md`](../../ide/release.md) 提供給你的程式設計 Agent 即可建置應用程式。
 
-關於貢獻指南與分支規範，請參閱 [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) 與 [`docs/ide/ENGINEERING.md`](../../ide/engineering.md)。
+關於貢獻指南與分支規範，請參閱 [`CONTRIBUTING.md`](CONTRIBUTING.md) 與 [`docs/ide/ENGINEERING.md`](../../ide/engineering.md)。
 
 ## 回饋
 
-- **問題與建議：**[GitHub Issues](https://github.com/y5ez3g/facadecode/issues)，或在 IDE 中選取 **說明 > 回報問題**。
-- **安全性弱點：**請根據 [`SECURITY.md`](../../../SECURITY.md) 進行私密回報。
+- **問題與建議：**[GitHub Issues](https://github.com/y5ez3g/facadecode/issues)，或在 IDE 中選取 **Help > Report Issue（說明 > 回報問題）**。
+- **安全性漏洞：**請根據 [`SECURITY.md`](SECURITY.md) 進行私密回報。
 
 ## 授權條款
 
-採用 MIT 授權條款，與上游 VS Code 保持一致。有關 Microsoft 的著作權聲明與 Facade Code 貢獻者聲明，請參閱 [`LICENSE.txt`](../../../LICENSE.txt)。
+採用 MIT 授權條款，見 [`LICENSE.txt`](../../../LICENSE.txt)。IDE 是 VS Code 的分支，VS Code 的 MIT 聲明保留在 [`ide/LICENSE.txt`](../../../ide/LICENSE.txt) 中。
 
-<sub>Facade Extension 為獨立產品，與所展示的第三方工具提供商沒有關聯、贊助或背書關係。所有第三方商標與標誌均屬其各自擁有者所有。</sub>
+<sub>Facade Code 為獨立產品，與所展示的第三方工具提供商沒有關聯、贊助或背書關係。所有第三方商標與標誌均屬其各自擁有者所有。</sub>

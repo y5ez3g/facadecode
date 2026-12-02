@@ -105,26 +105,26 @@ The eight tools agents and external applications use through `facade-mcp`, with 
 
 ## VS Code extension
 
-Running managed agents of every reachable machine appear in the panel, including starts from Shell and other windows;
-Auto, the default filter, shows the workspace's. A workspace remembers agents started or resumed there and
-shares its Pins across its windows.
+The panel lists running agents from reachable machines, including agents started from Shell and other windows.
+**Auto**, the default filter, shows the agents associated with the workspace. The workspace remembers agents you
+start or resume there and shares its Pins across its windows.
 
 - **Panel.** A card shows the agent's name and CLI, a dot - yellow when it requires attention, red on an error - and
-  what it is doing. Open details to see the title its CLI set, its reference, start time and location. Click the card
+  what it is doing. Open details to see the title its CLI set, its reference, start time, and location. Click the card
   to open the terminal. Its tab can close while the agent runs. **Filter Agents...** shows All, Auto (this
   workspace's agents) or the locations you choose.
-- **Card actions.** Pin a card with its Pin button, or use its menu to rename, move or stop it. **Stop Agent** ends a
-  process at once, and its card leaves the panel.
+- **Card actions.** Use a card's Pin button to pin its agent or its menu to rename, move, or stop the agent.
+  **Stop Agent** stops the agent immediately, and its card leaves the panel.
 - **Find an agent.** Click a running agent's card, or use **Go to Agent...** for any running agent. **Resume Agent...**
   lists ended agents from every reachable machine and the CLIs' saved sessions in this workspace.
 - **Start.** **New Agent...** starts the chosen CLI at once at the location it shows. Its Location lists the
   workspace's locations and the folders where agents run, by machine; New Location reaches any other folder and, in a
   Git repository, can make a worktree as the agent starts.
-- **Reopen.** The extension resumes pinned agents that are stopped, including after a crash. It tries once
-  per reopen and says why in a notification when it fails. Stop Agent removes the agent's Pin, so an agent you
-  stop stays stopped. If the saved session is gone, it removes the Pin and tells you.
-- **Machines.** **Manage Machines...** adds, signs in to, renames and removes machines through Shell's own
-  `facade machine` commands. In a Remote SSH window, the extension uses Facade Framework on its extension host.
+- **Reopen.** The extension restores pinned agent tabs. It can resume an ended agent with a saved session or start a
+  new agent for a Pin without a session. A notification explains a failure and reports Pins removed because their
+  saved sessions are gone. **Stop Agent** removes that agent's Pin from the current workspace.
+- **Machines.** **Manage Machines...** lets you add machines over SSH, sign in to them, rename them, and remove saved
+  connections. In a Remote - SSH window, the extension uses Facade Framework on its workspace host.
 - **Terminal command.** **Install 'facade' Command in PATH** adds `facade` to your terminals when they cannot find it.
 - **Window Component.** The component supplied with the extension cleans up terminal tabs left by a previous
   extension host after a reconnect or restart.
@@ -138,7 +138,7 @@ The extension's [overview](extension/spec/overview.md) explains the editor entry
 ## Common workflows
 
 1. **Start in Shell and open in VS Code.** Run `facade start -d --name Ada codex` on your laptop. Copy the
-   returned reference, also shown by `facade list --local`. Click Ada's card in VS Code to open its terminal.
+   returned reference, also shown by `facade list --local`. In VS Code, use **Go to Agent...** to open Ada's terminal.
    Closing the editor leaves it running. From Shell, use `facade attach <REFERENCE>`, Ctrl+] to detach, and
    `facade stop <REFERENCE>` when you want to end the run.
 2. **Run on another machine.** Save devbox with `facade machine add -p 2222 user@devbox.lan`. Then run

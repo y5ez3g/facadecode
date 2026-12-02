@@ -6,7 +6,7 @@
 
 **The multi-agent orchestrator for VS Code.**
 
-Run native agent CLIs, edit code, and review changes in the same IDE window. Use your own accounts and coding plans, and let agents collaborate across windows and machines.
+Run each agent's own CLI, edit code, and review changes in the same IDE window. Use your existing accounts and coding plans, and let agents collaborate across windows and machines.
 
 [![Website: facadecode.com](https://img.shields.io/badge/Website-facadecode.com-335e78?style=flat)](https://facadecode.com)
 [![VS Code Marketplace: install](https://img.shields.io/badge/VS%20Code%20Marketplace-install-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -35,40 +35,40 @@ Run native agent CLIs, edit code, and review changes in the same IDE window. Use
 code --install-extension facade.facadecode
 ```
 
-Or install **Facade Code** from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) or [Open VSX](https://open-vsx.org/extension/facade/facadecode). It runs on macOS (Apple silicon), Linux (x64), and Windows (x64).
+Or install **Facade Code** from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) or [Open VSX](https://open-vsx.org/extension/facade/facadecode). Use desktop VS Code. Packages are available for macOS, Linux, and Windows on both x64 and arm64.
 
-Next, install and sign in to any supported agent CLIs you plan to use: Claude Code, Codex, Antigravity, Muse Code, OpenCode, or Pi. Facade Code starts each CLI using its own sign-in and account plans.
+The extension includes Facade Framework. Install the agent CLI you want to use on the machine where it will run, and sign in there if the CLI requires it. See the [supported CLI types](extension/README.md#supported-agent-clis).
 
-> **Agents run without approval prompts by default.** With `yolo` enabled by default, agents can run commands and change files without asking first. Turn it off to restore each CLI's standard approval prompts. See the [extension README](extension/README.md#install).
+> **Agents run without approval prompts by default where the CLI allows it.** Turn off `yolo` on the machine that runs the agent to use the CLI's own approvals and sandbox. Each start or resume reads the current setting. See the [extension README](extension/README.md#install).
 
 ## Agent Panel
 
-**Your agents and your IDE, in the same window.**
+**Work with code and agents in the same window.**
 
-Facade Code runs native agent CLIs (Claude Code, Codex, Antigravity, Muse Code, OpenCode, and Pi) in editor terminal tabs beside your files, using each CLI's own commands, tools, accounts, and coding plans. A card in the panel tracks each agent's status.
+Facade Code runs each agent's own CLI in an editor terminal beside your files, using the CLI's tools and account. The panel shows running managed agents that match its current filter.
 
-- **Work beside your code.** Each agent runs in its own terminal tab in the editor area. Closing a tab hides it while the agent keeps running; clicking its card opens it again.
-- **Track status across agents.** Cards show what was last sent to each agent and whether it is working, needs permission, or encountered an error, with details showing its title, folder, and who started it. Agents keep running through window reloads and extension restarts.
-- **Folders and worktrees.** Run agents in any workspace folder or create a Git worktree on the fly to keep code changes separate. Pin a conversation to restore it when you open the workspace again, or resume past sessions from history.
+- **Open the terminal from the agent's card.** Closing a terminal tab leaves the agent running. Closing a pinned tab also removes its Pin from the workspace. Click the card to reopen the terminal.
+- **Track each agent's status.** Cards show activity, requests for attention, or errors, and can show the most recent input. Open a card's details for the session name or terminal title, agent reference, start time, and location. Agents keep running through window reloads.
+- **Choose a folder or worktree.** Run agents in a chosen folder or create a Git worktree to keep changes separate. Pin an agent to reopen its tab or try to restore it when the workspace reopens. A Pin without a saved session can start a new agent using the current CLI entry. Use **Resume Agent...** to continue a saved session. See [how Pin and Resume work](extension/GUIDE.md#resume-and-pin).
 
 ## Agent Use
 
-**Let agents operate other agents, just like you.**
+**Delegate tasks and let agents work together.**
 
-Through MCP and a terminal protocol, agents can start, stop, find, and message other agents, read their terminal screens, type text, and press keys.
+Once a supported CLI connects to Facade's MCP tools, its agent can start other agents. Within its reach, it can also find or stop agents, exchange messages, read their screens, and type or press keys in their terminals.
 
-- **Start and stop agents.** An agent can start other agents with any of the six CLIs, in any folder or new worktree of your Facade Code windows on this computer, and give them their first task. A retried request with the same request ID never starts a second agent.
-- **Send messages.** Agents exchange messages with each other and can message you. Facade Code pastes the whole message once and sends it. If unsent text or a prompt question is in the way, delivery waits until the input is clear.
-- **Terminal control.** An agent can read another agent's screen, type commands, and press keys to answer prompts or help a stuck peer. When a child agent waits 20 seconds for permission, an answer, or sign-in, the agent that started it is notified.
+- **Start agents.** Have an agent choose a configured CLI, a reachable machine, and a folder or new worktree for another agent, then give it its first task.
+- **Send messages.** Facade Code pastes a message as a single block. If pending input or a prompt blocks it, delivery waits for the input to clear and reports a failure if it cannot send. From a terminal, use `facade send` to send a message and optionally wait for the linked reply.
+- **Help a waiting agent.** Read its terminal or type an answer. When a child agent spends 30 seconds waiting for a recognized kind of input or 30 seconds in an error state, Facade Code notifies the agent that started it.
 
 ## Agent Mesh
 
-**Connect agents across windows, machines, and locations.**
+**Connect agents across windows and machines.**
 
-Facade Code connects agents across your Facade Code windows on this computer into one network. Open a [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) window to extend that collaboration to another machine.
+Windows that share a Facade home use the same Framework agent records. To work with agents on another machine, connect it through **Manage Machines...**.
 
-- **Across windows.** With `yolo` on, an agent reaches every agent across your Facade Code windows on this computer, local and Remote - SSH alike. With it off, an agent reaches only its own group: the agent you started and those started from it.
-- **Extend over SSH.** In a [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) window, agents run directly on the remote machine with the tools, files, and accounts there. Local agents can start and message agents in Remote - SSH windows directly.
+- **Work across windows.** The default **Auto** filter shows agents associated with the workspace. **All** shows running managed agents on reachable machines. With `yolo` on, an agent can act on agents its Framework can reach. With it off, the agent reaches only its own creation tree.
+- **Remote workspaces.** In a [VS Code Remote - SSH](https://code.visualstudio.com/docs/remote/ssh) window, the workspace extension runs on the SSH host and uses its files, tools, and accounts. To reach another machine, add a Facade connection from that host. The linked machine can run Facade Framework and your chosen CLI without VS Code. See [how to connect a machine](extension/GUIDE.md#machines-and-remote-windows).
 - **Coordinate from your phone.** Connect the Claude mobile app to a Claude Code session on your computer using [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control). That session can coordinate other agents through Facade Code and report progress back to your phone.
 
 <sub>Remote Control requires a supported Claude Code version, an eligible plan, and full-scope sign-in. See its [setup requirements](https://code.claude.com/docs/en/remote-control#requirements).</sub>

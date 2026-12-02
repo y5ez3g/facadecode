@@ -2,15 +2,15 @@
 
 > 이 문서는 [CONTRIBUTING.md](../../../CONTRIBUTING.md)의 번역입니다. 두 파일의 내용이 다르면 영어 파일이 우선합니다.
 
-도와주셔서 고맙습니다. Facade Code는 VS Code를 위한 멀티 에이전트 오케스트레이터입니다. Claude Code, Codex 같은 에이전트 CLI를 코드 옆에서 실행하고, 창과 머신을 넘어 서로 협업하게 합니다. Facade Code는 [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode)에서 다음 세 제품으로 공개 개발됩니다.
+Facade Code는 Claude Code, Codex 등의 에이전트 CLI를 코드와 함께 실행하고, 여러 창과 머신에서 에이전트가 협업할 수 있도록 합니다. [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode)에서 다음 세 제품을 공개적으로 개발합니다.
 
 | 제품 | 설명 | 코드 |
 | --- | --- | --- |
-| Facade Framework | 본인의 여러 머신에서 에이전트 CLI를 실행합니다. 사람과 스크립트용 `facade`, 에이전트와 앱용 `facade-mcp`를 제공합니다 | `framework/`, Rust로 작성 |
+| Facade Framework | 여러 머신에서 에이전트 CLI를 실행합니다. 사람과 스크립트용 `facade`, 에이전트와 앱용 `facade-mcp`를 제공합니다 | `framework/`, Rust로 작성 |
 | Facade Extension | 이 에이전트들을 VS Code로 가져옵니다. 에이전트 패널과 각 에이전트의 터미널을 제공합니다 | `extension/`, TypeScript로 작성 |
-| Facade IDE | 프로젝트, worktree, 에이전트 팀을 위한 워크스페이스 바를 갖춘 VS Code 포크로, 미리 보기 단계입니다 | `ide/`, TypeScript로 작성 |
+| Facade IDE | 프로젝트, 작업 트리, 에이전트 팀을 위한 워크스페이스 바를 갖춘 VS Code 포크로, 미리 보기 단계입니다 | `ide/`, TypeScript로 작성 |
 
-이 가이드는 버그를 신고하거나 아이디어를 제안하는 방법, 각 제품을 빌드하고 테스트하는 방법, 그리고 변경 사항이 `main`에 들어가는 과정을 설명합니다. 보안 취약점은 [SECURITY.md](SECURITY.md)에 안내된 대로 비공개로 신고해 주세요. 코딩 에이전트는 [AGENTS.md](../../../AGENTS.md)도 따릅니다.
+이 가이드는 버그 신고, 개선 제안, 각 제품의 빌드와 테스트 방법, 그리고 `main`에 변경 사항을 제출하는 과정을 설명합니다. 취약점은 [보안 정책](SECURITY.md)에 따라 비공개로 신고해 주세요. 코딩 에이전트는 [AGENTS.md](../../../AGENTS.md)도 따릅니다.
 
 ## 버그와 아이디어
 
@@ -23,7 +23,7 @@
 - 무엇을 했는지, 무엇을 기대했는지, 실제로는 무슨 일이 일어났는지
 - 어떤 제품의 어떤 버전인지(확인 방법은 아래 표 참고), 그리고 운영 체제
 - 에이전트 문제라면 어떤 에이전트 CLI의 어떤 버전인지
-- 문제를 보여 주는 로그 줄(토큰, 키, 기타 비공개 정보는 제거한 것). Facade Framework는 Facade home 안의 `framework/logs/`에 로그를 보관합니다. Facade home은 `FACADE_HOME`이 다른 폴더를 지정하지 않는 한 `~/.facade`입니다.
+- 문제를 보여 주는 로그 줄(토큰, 키, 기타 비공개 정보는 제거한 것). Facade Framework는 Facade 홈 안의 `framework/logs/`에 로그를 보관합니다. Facade 홈은 `FACADE_HOME`이 다른 폴더를 지정하지 않는 한 `~/.facade`입니다.
 
 | 제품 | 버전 확인 방법 |
 | --- | --- |
@@ -37,7 +37,7 @@ Claude Code나 Codex 같은 에이전트 CLI 자체의 문제는 해당 CLI 제�
 
 ## 빌드와 테스트
 
-각 제품은 자기 폴더에서 독립적으로 빌드됩니다. Facade Framework와 Facade Extension의 테스트는 격리되어 있습니다. 임시 Facade home과 편집기 프로필, 가짜 에이전트 CLI를 사용하므로 본인의 에이전트, 편집기, CLI 계정을 절대 건드리지 않습니다. 직접 빌드를 시험해 볼 때도 똑같이 하세요. [framework/README.md](../../../framework/README.md#try-it-in-a-temporary-facade-home)에 나온 대로 임시 Facade home을 사용하고, 편집기에는 새 폴더를 사용하세요.
+각 제품은 자기 폴더에서 독립적으로 빌드됩니다. Facade Framework와 Facade Extension의 테스트는 격리되어 있습니다. 임시 Facade 홈과 편집기 프로필, 가짜 에이전트 CLI를 사용하므로 본인의 에이전트, 편집기, CLI 계정을 절대 건드리지 않습니다. 직접 빌드를 시험해 볼 때도 똑같이 하세요. [framework/README.md](../../../framework/README.md#try-it-in-a-temporary-facade-home)에 나온 대로 임시 Facade 홈을 사용하고, 편집기에는 새 폴더를 사용하세요.
 
 ### Facade Framework
 
@@ -51,7 +51,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # Windows의 PowerShell에서: scripts\test-all.ps1
 ```
 
-`scripts/test-all.sh`는 모든 테스트를 자체 임시 폴더에서 실행하며, 테스트가 실패하거나 홈 폴더에 쓰거나 프로세스를 남기면 실패합니다. 커밋별 빌드 검사와 스트레스 테스트 같은 다른 검사는 [Framework 테스트](../../framework/quality/testing.md#commands)에 있습니다.
+`scripts/test-all.sh`는 격리된 임시 디렉터리에서 테스트 모음을 실행합니다. 테스트가 실패하거나, 격리된 홈 디렉터리에 쓰기가 발생하거나, 실행이 끝난 뒤 프로세스가 남으면 스크립트가 실패로 종료됩니다. 커밋별 빌드 확인과 스트레스 테스트를 비롯한 다른 검사는 [Framework 테스트](../../framework/quality/testing.md#commands)를 참조하세요.
 
 ### Facade Extension
 
@@ -68,7 +68,7 @@ npm run test:package
 npm run test:integration          # Linux에서: xvfb-run -a npm run test:integration
 ```
 
-`npm run package`는 `extension/package.json`의 `facadeFrameworkVersion`이 지정하는 릴리스에서 Facade Framework의 프로그램을 가져옵니다. 변경 사항이 `framework/`를 건드리면 `FACADE_FRAMEWORK_PROGRAMS=source`를 설정해 프로그램을 거기서 빌드하세요. 통합 테스트 스위트는 `VSCODE_EXECUTABLE`이 지정하는 공식 VS Code를 자체 프로필과 가짜 CLI로 실행합니다. Linux와 Windows에서는 이 변수를 설정하세요. macOS에서는 표준 설치가 기본값입니다. 자세한 내용은 [Extension 테스트](../../extension/quality/testing.md#commands)에 있습니다.
+`npm run package`는 `extension/package.json`의 `facadeFrameworkVersion`이 지정하는 릴리스에서 Facade Framework의 프로그램을 가져옵니다. 변경 사항에 `framework/`가 포함되면 `FACADE_FRAMEWORK_PROGRAMS=source`를 설정해 소스에서 직접 빌드하세요. 통합 테스트 스위트는 `VSCODE_EXECUTABLE`이 지정하는 공식 VS Code를 자체 프로필과 가짜 CLI로 실행합니다. Linux와 Windows에서는 이 변수를 설정하세요. macOS에서는 표준 설치가 기본값입니다. 자세한 내용은 [Extension 테스트](../../extension/quality/testing.md#commands)에 있습니다.
 
 ### Facade IDE
 
