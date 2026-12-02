@@ -121,9 +121,11 @@ flood. In the three pairs above, send p95 fell by 1.3, 0.5 and 1.6 ms.
   and one Enter per message required, on quiet and on busy machines: Claude Code, Codex, OpenCode, Pi, Antigravity,
   Devin, Kiro and Oh My Pi need no wait; Qoder 80 ms; Muse 120 ms (Windows needs more than 80); Grok Build keeps
   80 ms (its stable build on Windows swallowed or repeated a submission at 40 ms or less).
-- **Cold connect.** The bootstrap and the first machine-protocol frames go with the first SSH input; a peer
-  running the same build serves at once; the remote login reader is remembered, so a machine added without
-  `--home` no longer needs a separate SSH connection to identify its system.
+- **Cold connect.** The first SSH stdin carries the machine hello and initial table, and an exact-build peer
+  serves immediately. The remembered login reader lets a saved machine added without `--home` use one SSH
+  login. In 0.0.4 the saved Unix bootstrap goes in the SSH exec command. The remote login profile and
+  version probe can run while OpenSSH waits for the channel window to allow stdin. In the 150 ms trace,
+  OpenSSH initially reported a zero send window and received a window update 151.5 ms after sending exec.
 - **Agent start.** A CLI whose state is read from its screen is Idle as soon as its rule sees a usable input,
   instead of 200 ms later.
 - **Local send.** Four commits per message instead of six: a draft's revocation joins the next paste grant, and a
@@ -178,8 +180,9 @@ waiting for the Store connection mutex took at most 0.7 µs at p95 across the fo
 
 ### Known limits
 
-- A cold connect is still about 0.3 round trips over the target of ssh + one round trip, spread over the remote
-  shell's start and process starts.
+- A saved cold connect includes one round trip for the first forwarded query after both peers confirm their
+  initial tables. The rest includes local command startup and work on the answering daemon. The 0.0.3 fixed-delay
+  baseline spent a further 37–40 ms, including login profile and bootstrap work that began after SSH stdin arrived.
 - The first Unix CLI inventory lookup in a daemon waits for the login shell. Warm lookups check executable files
   and settings using the saved environment, triggering a background refresh on demand at most once per second per
   daemon. An install or removal on the current search path appears on the next lookup. Changes to the login
