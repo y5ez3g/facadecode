@@ -8,8 +8,9 @@
 //
 //   exited       the legacy agents' processes ended before the update: the saved Pin is recovered once, by its exact session,
 //                the unpinned session is not resumed, and nothing is said
-//   live         with the supervisor's registry entry removed, the reload finds its released listener, stops both agents, confirms
-//                their exits, resumes both sessions with the Pin kept and says so once
+//   live         with the supervisor's registry entry removed and a third agent whose CLI never named its session, the reload finds
+//                the released listener, stops all three, confirms their exits, resumes both sessions with the Pin kept and says once
+//                that one failed to resume
 //   uncertain    the legacy supervisor cannot answer: Facade Framework serves the window, nothing is stopped and the Pin stays pending
 //   two-windows  as `live`, with a second candidate window of the same workspace in its own profile: still exactly one recovery
 //   prior-owner  a candidate window of the same workspace opens while the released window still shows its agents: it stops them and
@@ -58,6 +59,8 @@ type LegacyStart = Line & {
 	readonly agents: readonly LegacyAgent[];
 	readonly saved: { readonly key: string; readonly pins: readonly { readonly id: string; readonly name: string; readonly cwd: string }[] };
 	readonly uri: string;
+	/** An agent whose CLI never named its session, where the runner asked for one. */
+	readonly sessionless?: { readonly alias: string; readonly run: string; readonly name: string };
 };
 type LegacyWorkspace = LegacyStart & { readonly pids: readonly number[] };
 type TestWindow = {
@@ -77,6 +80,8 @@ const alive = (pid: number) => {
 };
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const canonical = (folder: string) => normalizeDriveLetter(fs.realpathSync(folder));
+/** Every legacy agent a released window started, in their order: the two with sessions, then any without. */
+const everyAgent = (workspace: LegacyStart) => [...workspace.agents, ...workspace.sessionless ? [workspace.sessionless] : []];
 
 /** The released or candidate pair in `dir`: exactly a window VSIX and this platform's facadecode VSIX of one version. */
 function pair(dir: string, label: string): { files: string[]; version: string } {
@@ -277,12 +282,12 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		const [pinned, unpinned] = started.agents;
 		assert.ok(pinned && unpinned && pinned.session !== unpinned.session, 'two distinct legacy sessions');
 		const initialLaunches = launches();
-		const startedPids = started.agents.map(agent => {
+		const startedPids = everyAgent(started).map(agent => {
 			const matching = initialLaunches.filter(launch => launch.agent === agent.alias && canonical(launch.cwd) === canonical(win.folder));
 			assert.strictEqual(matching.length, 1, 'the published alias has one fake CLI launch in this fixture folder');
 			return matching[0].pid;
 		});
-		assert.ok(startedPids.every(pid => Number.isSafeInteger(pid) && pid > 0 && alive(pid)), 'both legacy fake CLIs run');
+		assert.ok(startedPids.every(pid => Number.isSafeInteger(pid) && pid > 0 && alive(pid)), 'every legacy fake CLI runs');
 		assert.ok(startedPids.every(pid => !pids.includes(pid)), 'the original processes belong to one fixture each');
 		pids.push(...startedPids);
 		const result = { ...started, pids: startedPids };
@@ -318,7 +323,7 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		snapshot?.runs.filter(row => row.owner === workspace.saved.key) ?? [];
 	const assertStoppedRows = (workspace: LegacyWorkspace, rows: ReturnType<typeof scoped>) => {
 		assert.deepStrictEqual(rows.map(row => [row.run, row.pid, row.approved, row.stop]).sort(),
-			workspace.agents.map((agent, i) => [agent.run, workspace.pids[i], true, 'confirmed']).sort(),
+			everyAgent(workspace).map((agent, i) => [agent.run, workspace.pids[i], true, 'confirmed']).sort(),
 			`the journal names only the exact ${workspace.role} processes the upgrade stopped, each exit confirmed`);
 	};
 	const assertSnapshot = (workspace: LegacyWorkspace, snapshot: Journal | undefined) => {
@@ -412,7 +417,7 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		{ stillAlive = [], shown = [win] }: { readonly stillAlive?: readonly number[]; readonly shown?: readonly TestWindow[] } = {}) => {
 		await waitExited(workspace);
 		const log = fs.readFileSync(path.join(extensionHome, 'ptyd', 'ptyd.log'), 'utf8');
-		for (const agent of workspace.agents) {
+		for (const agent of everyAgent(workspace)) {
 			assert.ok(!log.includes(`Ending run ${agent.run}: its owner connection was absent past its grace period.`),
 				`the upgrade stopped ${agent.run}, not the released supervisor's grace period`);
 		}
@@ -420,7 +425,8 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		const snapshot = journal(facade);
 		assertStoppedRows(workspace, scoped(workspace, snapshot));
 		assertSnapshot(workspace, snapshot);
-		await said(shown, 'Facade Extension updated. 2 agents resumed.');
+		// The agent without a session is stopped and not resumed: the one launch per session above leaves none for it (VERIFICATION-5.2)
+		await said(shown, workspace.sessionless ? 'Facade Extension updated. 2 agents resumed, 1 failed to resume.' : 'Facade Extension updated. 2 agents resumed.');
 		await verifySettings(win);
 		return recovered;
 	};
@@ -438,6 +444,7 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 			assert.strictEqual((await runEditorCli(executable, win.profile, ['--list-extensions'], envFor(win), 30_000)).trim(), '', 'the profile has no installed extensions');
 		}
 		await install(primary, prior.files);
+		if (variant === 'live') { request(primary, 'sessionless'); }
 		const original = await launchedLegacy(primary);
 		let other: LegacyWorkspace | undefined;
 		if (separated && second) {

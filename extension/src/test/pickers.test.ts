@@ -4,10 +4,13 @@
 
 import * as assert from 'assert';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import type { CliListArgs, LocationListArgs, MachineInfo, ResumeCandidate, ResumeListArgs, StartArgs } from '../base/frameworkProtocol';
-import type { Location, MachineLocation, WorkspaceFolderInfo } from '../core/ports';
+import type { LaunchPreferences, Location, MachineLocation, WorkspaceFolderInfo } from '../core/ports';
 import type { AgentPickerDeps, FrameworkPickerDeps } from '../ui/pickers/framework';
+import type { LaunchLocationDeps } from '../ui/pickers/launchLocation';
+import { waitFor } from './util';
 import { TestEmitter, withModules } from './withModules';
 
 const BACK_BUTTON = { id: 'back' };
@@ -18,6 +21,8 @@ class Ui {
 	readonly commands: unknown[][] = [];
 	/** The editor's dialogs as they were asked, with the step up at the time: none, as a dialog hides it. */
 	readonly dialogs: { readonly kind: 'warning' | 'addFolder'; readonly args: unknown[]; readonly over: string | undefined }[] = [];
+	/** The terminals the editor was asked to open: their name, program and arguments. */
+	readonly terminals: { readonly name: string; readonly shellPath: string; readonly shellArgs: readonly string[] }[] = [];
 	/** What a modal warning answers: the action chosen, or none for Cancel. */
 	answer: string | undefined;
 	/** The workspace folders as the editor has them. */
@@ -106,7 +111,11 @@ function vscodeFor(ui: Ui) {
 		window: {
 			createQuickPick: () => new Input('pick', ui),
 			createInputBox: () => new Input('text', ui),
-			showWarningMessage: async (...args: unknown[]) => { ui.dialogs.push({ kind: 'warning', args, over: ui.current?.placeholder }); return ui.answer; }
+			showWarningMessage: async (...args: unknown[]) => { ui.dialogs.push({ kind: 'warning', args, over: ui.current?.placeholder }); return ui.answer; },
+			createTerminal: (options: Ui['terminals'][number]) => {
+				ui.terminals.push({ name: options.name, shellPath: options.shellPath, shellArgs: options.shellArgs });
+				return { show: () => undefined };
+			}
 		},
 		QuickInputButtons: { Back: BACK_BUTTON },
 		QuickPickItemKind: { Separator: -1, Default: 0 },
@@ -333,6 +342,45 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			}
 		});
 
+		test('PICK-26, PICK-27: New Location lists every other machine with its state, one needing a sign-in or unavailable too, and a path Facade Framework cannot read there says its reason', async () => {
+			const { chooseLocation } = load<typeof import('../ui/pickers/launchLocation')>(require.resolve('../ui/pickers/launchLocation'));
+			const { Flow } = load<typeof import('../ui/pickers/stepping')>(require.resolve('../ui/pickers/stepping'));
+			const here = { machine: 'local-id', path: '/work/shop', kind: 'folder', label: 'shop' } as const;
+			const refusal = "SSH needs interaction. Run 'facade machine add me@lab.lab'.";
+			const reads: [string, string][] = [];
+			const deps: LaunchLocationDeps = {
+				hostMachineId: () => 'local-id',
+				machines: () => [
+					{ machine_id: 'local-id', short_id: '11111111', name: 'mbp', selector: 'mbp', state: 'online', connections: [] },
+					{ machine_id: 'lab-id', short_id: '22222222', name: 'lab', selector: 'lab', state: 'ssh_interaction_required', connections: [] },
+					{ machine_id: 'edge-id', short_id: '33333333', name: 'edge', selector: 'edge', state: 'unreachable', connections: [] }
+				],
+				agentFolders: () => [],
+				human: { error: () => assert.fail('no notification') },
+				locations: {
+					snapshot: () => ({ locations: [], folders: [], pending: false }),
+					workspaceLocations: () => [here], refresh: async () => undefined, locationAt: () => undefined,
+					placeOf: (machine: string, path: string) => ({ machine, path, kind: 'folder', label: path }),
+					// Facade Framework's refusal of a read on a machine that needs a sign-in, as errorOf words it
+					readFolder: async (machine: string, folder: string) => { reads.push([machine, folder]); throw new Error(refusal); }
+				} as never
+			};
+			const flow = new Flow();
+			const choosing = chooseLocation(deps, flow, { location: here });
+			await waitFor(() => ui.current?.title === 'New Agent · Location' && !ui.current.busy);
+			ui.current!.accept('New Location...');
+			await waitFor(() => ui.current?.title === 'New Location · Machine');
+			assert.deepStrictEqual(ui.current!.items.map(item => [item.label, item.description]),
+				[['mbp · Local', undefined], ['lab', 'Sign-in required'], ['edge', 'Unavailable']]);
+			ui.current!.accept('lab');
+			await waitFor(() => ui.current?.title === 'New Location · Path · lab');
+			ui.current!.type('/srv/work');
+			await waitFor(() => !!ui.current?.validationMessage);
+			assert.deepStrictEqual([ui.current!.validationMessage, reads], [refusal, [['lab-id', '/srv/work']]]);
+			flow.close();
+			await choosing;
+		});
+
 		test('RULES-6.5: same-name machines keep their canonical selectors, including a saved sleeping machine', async () => {
 			const { FrameworkLocations } = load<typeof import('../host/framework/catalog')>(require.resolve('../host/framework/catalog'));
 			const localId = '11111111-0000-4000-8000-000000000000';
@@ -412,6 +460,133 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			} finally {
 				locations.dispose();
 			}
+		});
+
+		/** A catalog whose folders are read as they are asked, but those in `gone`, as the machine's catalog does. */
+		function launchCatalog(folders: () => readonly WorkspaceFolderInfo[], gone: ReadonlySet<string> = new Set()): FrameworkPickerDeps['locations'] {
+			const unexpected = () => assert.fail('unexpected catalog operation');
+			const placeOf = (machine: string, path: string): MachineLocation => ({ machine, path, kind: 'folder', label: path.split('/').pop()! });
+			return {
+				snapshot: () => ({ locations: [], folders: folders(), pending: false }),
+				placeOf,
+				readFolder: async (machine, folder) => {
+					if (gone.has(folder)) { throw new Error(`${folder} does not exist.`); }
+					return { location: placeOf(machine, folder) };
+				},
+				workspaceLocations: () => folders().map(folder => placeOf('local-id', folder.path)),
+				refresh: async () => undefined,
+				onDidChange: () => ({ dispose: () => undefined }),
+				resolve: unexpected, removalOf: unexpected, onDidRemove: unexpected, locationAt: unexpected
+			};
+		}
+		const online = (machine_id: string, name: string, state: MachineInfo['state'] = 'online'): MachineInfo => ({ machine_id, short_id: machine_id.slice(0, 8), name, selector: name, state, connections: [] });
+		const codex = { cli: 'codex', display_name: 'Codex', available: true, overrides: { model: false, effort: false } };
+
+		test('LIFECYCLE-1.2: New Agent starts at the location checked in the filter; else the last start on another machine, unless that machine cannot be reached; else this machine\'s last folder; else the workspace\'s first folder; else home', async () => {
+			let folders: readonly WorkspaceFolderInfo[] = [SHOP, DOCS];
+			let preferences: LaunchPreferences = { start: { machine: 'gpu-id', folder: '/gpu/work' }, localFolder: '/shop/sub' };
+			const machines = [online('local-id', 'mbp'), online('gpu-id', 'gpu')];
+			const gone = new Set<string>();
+			const asked: string[] = [];
+			const { newAgent } = frameworkPickers({
+				locations: launchCatalog(() => folders, gone),
+				preferences: { preferences: () => preferences },
+				machines: () => machines,
+				listClis: async args => {
+					asked.push(`${args.scope?.kind === 'machine' ? args.scope.machine : 'here'} ${args.folder}`);
+					return { clis: [codex] };
+				}
+			});
+			/** Where New Agent opens: the machine and folder its CLIs are listed for, then the person leaves it. */
+			const opensAt = async (checked?: { machine: string; folder: string }) => {
+				const done = newAgent(checked);
+				await settle();
+				assert.deepStrictEqual(ui.current!.labels(), ['Codex', 'Options', 'Location', 'Name']);
+				ui.current!.hide();
+				await done;
+				return asked.splice(0);
+			};
+			// 1. The location checked in the filter, before every remembered one
+			assert.deepStrictEqual(await opensAt({ machine: 'local-id', folder: DOCS.path }), [`here ${DOCS.path}`]);
+			// 2. The last start on another machine that can be reached
+			assert.deepStrictEqual(await opensAt(), ['gpu /gpu/work']);
+			// 3. This machine's last folder: the other machine cannot be reached, or its folder is gone
+			machines[1] = online('gpu-id', 'gpu', 'unreachable');
+			assert.deepStrictEqual(await opensAt(), ['here /shop/sub']);
+			machines.pop();
+			assert.deepStrictEqual(await opensAt(), ['here /shop/sub']);
+			// A saved machine that is only disconnected can still be reached
+			machines.push(online('gpu-id', 'gpu', 'disconnected'));
+			assert.deepStrictEqual(await opensAt(), ['gpu /gpu/work']);
+			machines[1] = online('gpu-id', 'gpu');
+			gone.add('/gpu/work');
+			assert.deepStrictEqual(await opensAt(), ['here /shop/sub']);
+			// A last start on this machine is this machine's last folder
+			preferences = { start: { machine: 'local-id', folder: '/shop/sub' }, localFolder: '/shop/sub' };
+			assert.deepStrictEqual(await opensAt(), ['here /shop/sub']);
+			// 4. The workspace's first folder, with none remembered or the one remembered gone
+			gone.add('/shop/sub');
+			assert.deepStrictEqual(await opensAt(), [`here ${SHOP.path}`]);
+			preferences = {};
+			assert.deepStrictEqual(await opensAt(), [`here ${SHOP.path}`]);
+			// 5. Home, with no folder open and none used
+			folders = [];
+			assert.deepStrictEqual(await opensAt(), [`here ${os.homedir()}`]);
+		});
+
+		test('LIFECYCLE-1.5: a start Facade Framework refuses selects no card and says Could not start {0}: {1}., with Edit in facade.json where the settings file caused it', async () => {
+			const said: unknown[][] = [];
+			const sent: StartArgs[] = [];
+			const settingsError = new Error('facade.json line 3: unexpected token.');
+			const refusals = [new Error('branch feat/x already exists.'), settingsError];
+			const { newAgent } = frameworkPickers({
+				locations: launchCatalog(() => [SHOP]),
+				listClis: async () => ({ clis: [{ ...codex, display_name: 'Codex CLI' }] }),
+				start: async args => { sent.push(args); throw refusals.shift(); },
+				isSettingsError: error => error === settingsError,
+				human: { error: (text, options) => said.push([text, options]) }
+			});
+			for (let attempt = 0; attempt < 2; attempt++) {
+				const done = newAgent();
+				await settle();
+				ui.current!.accept('Codex CLI');
+				await done;
+				assert.strictEqual(ui.current, undefined, 'the picker closed as the start was sent');
+			}
+			assert.deepStrictEqual(sent.map(args => [args.cli, args.folder]), [['codex', SHOP.path], ['codex', SHOP.path]]);
+			assert.deepStrictEqual(said, [
+				['Could not start Codex CLI: branch feat/x already exists.', { settingsFile: false }],
+				['Could not start Codex CLI: facade.json line 3: unexpected token.', { settingsFile: true }]
+			]);
+		});
+
+		test('ARCHITECTURE-3.2: New Agent\'s rows show $(…) in a CLI\'s name, a machine\'s, a folder\'s, a typed name and a settings problem as text, never as an icon', async () => {
+			const folder: WorkspaceFolderInfo = { ...SHOP, name: '$(rocket) shop', path: '/$(rocket) shop' };
+			const { newAgent } = frameworkPickers({
+				locations: launchCatalog(() => [folder]),
+				machines: () => [online('local-id', '$(zap) mbp')],
+				listClis: async () => ({ clis: [{ ...codex, display_name: '$(beaker) Codex' }], settings_problem: 'facade.json line 3: $(error) is no CLI' })
+			});
+			const done = newAgent();
+			await settle();
+			assert.deepStrictEqual(ui.current!.items.map(item => [item.label, item.description]), [
+				['\\$(beaker) Codex', undefined],
+				['Invalid Configuration', 'facade.json line 3: \\$(error) is no CLI · Edit in facade.json to resolve'],
+				['Options', undefined],
+				['Location', '\\$(rocket) shop · / · \\$(zap) mbp'],
+				['Name', 'Auto-assign']
+			]);
+			ui.current!.accept('Name');
+			await settle();
+			ui.current!.type('$(bug) Ada');
+			ui.current!.accept();
+			await settle();
+			assert.strictEqual(ui.current!.item('Name').description, '\\$(bug) Ada');
+			ui.current!.accept('Location');
+			await settle();
+			assert.deepStrictEqual(ui.current!.labels(), ['\\$(zap) mbp · Local', '\\$(rocket) shop', 'Options', 'New Location...']);
+			ui.current!.hide();
+			await done;
 		});
 	});
 
@@ -562,3 +737,233 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 	});
 });
 
+suite('Pickers: Go to Agent and Manage Machines (LIFECYCLE-2.3, COLLABORATION-5.3)', () => {
+	const HOST = 'local-id';
+	const GPU = 'gpu-id';
+	let ui: Ui;
+	let load: <T>(file: string) => T;
+	const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
+
+	setup(() => {
+		ui = new Ui();
+		load = withModules({ vscode: { ...vscodeFor(ui), env: { language: 'en' } } });
+	});
+
+	function agentPickers(overrides: Partial<AgentPickerDeps>) {
+		const { createAgentPickers } = load<typeof import('../ui/pickers/framework')>(require.resolve('../ui/pickers/framework'));
+		const unexpected = () => assert.fail('unexpected picker operation');
+		return createAgentPickers({
+			media: { path: '/extension/media' } as never,
+			// Every agent works in a worktree of `shop`: its row says the worktree's folder, then its repository (WORKTREES-1.2)
+			locations: {
+				workspaceLocations: () => [],
+				placeOf: (machine, folder) => ({ machine, path: folder, kind: 'worktree', label: 'login-fix', repository: 'shop' }),
+				refresh: async () => undefined
+			},
+			agents: { get: unexpected, list: unexpected, open: unexpected, stop: unexpected, rename: unexpected, setPinned: unexpected },
+			hostMachineId: () => HOST, machines: () => [], listResumes: unexpected, resume: unexpected, ready: Promise.resolve(),
+			select: unexpected, repeated: () => false, notifyError: unexpected, icons: cli => cli, facade: { terminal: unexpected }, renameMachine: unexpected, removeMachine: unexpected,
+			...overrides
+		});
+	}
+
+	const machine = (machine_id: string, name: string, state: MachineInfo['state'], connections: MachineInfo['connections'] = []): MachineInfo => ({
+		machine_id, short_id: machine_id.slice(0, 4), name, selector: `${name}.lab`, state, connections
+	});
+	/**
+	 * This machine's saved SSH connection to `machine_id`, as Facade Framework lists it on this machine's own row: its SSH arguments
+	 * whole, the destination among them, and the command that signs in where it needs one.
+	 */
+	const savedHere = (machine_id: string, name: string, signIn?: readonly string[]): MachineInfo['connections'][number] => ({
+		machine_id, initiator_machine_id: HOST, kind: 'saved', state: signIn ? 'ssh_interaction_required' : 'connected',
+		transport: { kind: 'ssh', ssh_destination: `me@${name}.lab`, ssh_args: ['-p', '2222', `me@${name}.lab`] },
+		...signIn ? { ssh_interaction: { message: 'Host key verification failed.', command: [...signIn] } } : {}
+	});
+	// gpu's own row holds gpu's saved connections, never this machine's to it
+	const MACHINES = [
+		machine(GPU, 'gpu', 'online', [{ machine_id: 'lab-id', initiator_machine_id: GPU, kind: 'saved', state: 'connected' }]),
+		machine(HOST, 'm910q', 'online', [savedHere(GPU, 'gpu')])
+	];
+
+	const running = (id: string, machineId: string, name: string, startedAt: number, title?: string) => ({
+		id, name, cli: 'claude', cwd: '/work/shop.worktrees/login-fix', startedAt, title, address: `${id.split('/')[1]}@${machineId === HOST ? 'm910q' : 'gpu'}`,
+		framework: { reference: { machine_id: machineId, agent_id: id.split('/')[1] } }
+	});
+
+	test('LIFECYCLE-2.3: Go to Agent lists every running agent by machine - this one first as Local, the newest first - names repeated with their reference, a nameless one by its title; choosing opens and selects it', async () => {
+		const agents = [
+			running(`${HOST}/a1`, HOST, 'Sensor', minutesAgo(10)),
+			running(`${HOST}/a2`, HOST, 'Sensor', minutesAgo(1)),
+			running(`${GPU}/a3`, GPU, '', minutesAgo(2), 'Fix flaky test')
+		];
+		const opened: string[] = [];
+		const selected: string[] = [];
+		const going = agentPickers({
+			machines: () => MACHINES,
+			repeated: run => run.endsWith('/a1') || run.endsWith('/a2'),
+			agents: { list: () => agents as never, get: () => undefined, open: async (run: string) => { opened.push(run); return true; } } as never,
+			select: run => { selected.push(run); }
+		}).goToAgent();
+		await waitFor(() => !!ui.current && !ui.current.busy && ui.current.items.length > 0);
+		const picker = ui.current!;
+		assert.deepStrictEqual([picker.title, picker.placeholder], ['Go to Agent', 'Select a running agent']);
+		assert.deepStrictEqual(picker.items.map(item => [item.kind === -1 ? 'separator' : 'row', item.label, item.description]), [
+			['separator', 'm910q · Local', undefined],
+			['row', 'Sensor · a2@m910q', '1 min ago · login-fix · shop'],
+			['row', 'Sensor · a1@m910q', '10 mins ago · login-fix · shop'],
+			['separator', 'gpu', undefined],
+			['row', 'Fix flaky test', '2 mins ago · login-fix · shop · Fix flaky test']
+		], 'no row says the machine its group names, or a state');
+		picker.accept('Fix flaky test');
+		await going;
+		assert.deepStrictEqual([opened, selected], [[`${GPU}/a3`], [`${GPU}/a3`]]);
+	});
+
+	test('LIFECYCLE-2.3: with no agent running, Go to Agent says so in its placeholder', async () => {
+		const going = agentPickers({ agents: { list: () => [], get: () => undefined } as never }).goToAgent();
+		await waitFor(() => !!ui.current && !ui.current.busy && ui.current.placeholder === 'No running agents');
+		assert.deepStrictEqual(ui.current!.items, []);
+		ui.current!.hide();
+		await going;
+	});
+
+	test('LIFECYCLE-2.3, UX-1.3: where the running agents cannot be read, Go to Agent closes and says why', async () => {
+		const errors: string[] = [];
+		const ready = Promise.reject(new Error('Facade Code did not respond in 10 seconds'));
+		ready.catch(() => undefined);
+		await agentPickers({ ready, notifyError: text => { errors.push(text); } }).goToAgent();
+		await waitFor(() => errors.length > 0);
+		assert.deepStrictEqual(errors, ['Could not list running agents: Facade Code did not respond in 10 seconds.']);
+		assert.ok(!ui.current?.shown, 'the picker is closed');
+	});
+
+	test('COLLABORATION-5.3, PICK-51: Manage Machines lists this machine first as Local, saying no state, the others with theirs, then Add Machine...; a machine\'s step renames it through Facade Framework, which alone judges the name', async () => {
+		const renames: [string, string][] = [];
+		const errors: string[] = [];
+		const refusal = 'a machine name begins with a lowercase letter or digit and uses lowercase letters, digits and hyphens';
+		const renameMachine = async (machine: string, name: string) => {
+			renames.push([machine, name]);
+			if (name.startsWith('-')) { throw new Error(refusal); }
+		};
+		const rename = async (typed: string) => {
+			ui.current!.accept('gpu');
+			await waitFor(() => ui.current?.title === 'Manage Machines · gpu');
+			ui.current!.accept('Rename...');
+			await waitFor(() => ui.current?.title === 'Manage Machines · Rename');
+			const step = ui.current!;
+			assert.deepStrictEqual([step.value, step.prompt], ['gpu', 'Agent references use the machine name, such as a3@gpu.']);
+			step.type(typed);
+			step.accept();
+			await waitFor(() => renames.length > 0 && ui.current?.title === 'Manage Machines');
+		};
+		const managing = agentPickers({ machines: () => MACHINES, renameMachine, notifyError: text => { errors.push(text); } }).manageMachines();
+		await waitFor(() => ui.current?.title === 'Manage Machines');
+		const machines = ui.current!;
+		assert.strictEqual(machines.placeholder, 'Select a machine');
+		assert.deepStrictEqual(machines.items.map(item => [item.label, item.description]),
+			[['m910q · Local', undefined], ['gpu', 'Online'], ['Options', undefined], ['Add Machine...', undefined]]);
+		machines.accept('gpu');
+		await waitFor(() => ui.current?.title === 'Manage Machines · gpu');
+		assert.deepStrictEqual([ui.current!.placeholder, ui.current!.labels()], ['Online', ['Open SSH Terminal', 'Rename...', 'Remove...']]);
+		ui.current!.back();
+		await waitFor(() => ui.current?.title === 'Manage Machines');
+
+		// machine.rename, by its selector
+		await rename('gpu-lab');
+		assert.deepStrictEqual([renames.splice(0), errors], [[['gpu.lab', 'gpu-lab']], []]);
+		// A name SHELL-20 does not allow goes to Facade Framework too, which refuses it and says why
+		await rename('-box');
+		assert.deepStrictEqual(renames, [['gpu.lab', '-box']]);
+		await waitFor(() => errors.length > 0);
+		assert.deepStrictEqual(errors, [`Could not rename gpu: ${refusal}.`]);
+		ui.current!.hide();
+		await managing;
+	});
+
+	test('COLLABORATION-5.3, PICK-52: removing a machine asks first, then removes it through Facade Framework; a failure says Facade Framework\'s reason', async () => {
+		const removed: string[] = [];
+		const errors: string[] = [];
+		ui.answer = 'Remove';
+		const managing = agentPickers({
+			machines: () => MACHINES, notifyError: text => { errors.push(text); },
+			removeMachine: async machine => { removed.push(machine); throw new Error('the machine gpu has running agents of this one.'); }
+		}).manageMachines();
+		await waitFor(() => ui.current?.title === 'Manage Machines');
+		ui.current!.accept('gpu');
+		await waitFor(() => ui.current?.title === 'Manage Machines · gpu');
+		ui.current!.accept('Remove...');
+		await waitFor(() => removed.length > 0);
+		assert.deepStrictEqual(ui.dialogs.map(dialog => dialog.args), [['Remove the connection to gpu?', {
+			modal: true, detail: 'This machine will disconnect from gpu and revoke its SSH access here. Active agents on gpu will continue running.'
+		}, 'Remove']]);
+		assert.deepStrictEqual(removed, ['gpu.lab']);
+		await waitFor(() => errors.length > 0);
+		assert.deepStrictEqual(errors, ['Could not remove gpu: the machine gpu has running agents of this one.']);
+		await waitFor(() => ui.current?.title === 'Manage Machines');
+		ui.current!.hide();
+		await managing;
+	});
+
+	test('COLLABORATION-5.3: Add Machine... opens a terminal running Shell\'s own add with what was typed; this machine\'s step offers Rename... alone', async () => {
+		const terminals: [string, readonly string[]][] = [];
+		const facade = { terminal: (name: string, args: readonly string[]) => { terminals.push([name, args]); } };
+		const adding = agentPickers({ machines: () => MACHINES, facade }).manageMachines();
+		await waitFor(() => ui.current?.title === 'Manage Machines');
+		ui.current!.accept('Add Machine...');
+		await waitFor(() => ui.current?.title === 'Manage Machines · Add');
+		assert.strictEqual(ui.current!.placeholder, "Enter SSH destination and options, as after 'ssh'");
+		ui.current!.type('me@gpu.lab -p 2222');
+		ui.current!.accept();
+		await adding;
+		assert.deepStrictEqual(terminals, [['Add Machine', ['add', 'me@gpu.lab', '-p', '2222']]]);
+
+		const local = agentPickers({ machines: () => MACHINES, facade }).manageMachines();
+		await waitFor(() => ui.current?.title === 'Manage Machines');
+		ui.current!.accept('m910q · Local');
+		await waitFor(() => ui.current?.title === 'Manage Machines · m910q');
+		assert.deepStrictEqual([ui.current!.placeholder, ui.current!.labels()], ['', ['Rename...']], 'this machine is always online: no state');
+		ui.current!.hide();
+		await local;
+	});
+
+	test('PICK-48: a machine this one saved offers its SSH steps - found on this machine\'s own row, as Facade Framework lists it - and one reached through another offers Rename... alone', async () => {
+		const LAB = 'lab-id';
+		const EDGE = 'edge-id';
+		const signIn = ['facade', 'machine', 'add', '--home', '/srv/facade', '-p', '2222', 'me@lab.lab'];
+		const machines = [
+			machine(HOST, 'm910q', 'online', [savedHere(GPU, 'gpu'), savedHere(LAB, 'lab', signIn)]),
+			machine(GPU, 'gpu', 'online', [{ machine_id: EDGE, initiator_machine_id: GPU, kind: 'saved', state: 'connected' }]),
+			machine(LAB, 'lab', 'ssh_interaction_required', [savedHere(LAB, 'lab', signIn)]),
+			machine(EDGE, 'edge', 'online')
+		];
+		const terminals: [string, readonly string[]][] = [];
+		const facade = { terminal: (name: string, args: readonly string[]) => { terminals.push([name, args]); } };
+		const step = async (name: string) => {
+			const managing = agentPickers({ machines: () => machines, facade }).manageMachines();
+			await waitFor(() => ui.current?.title === 'Manage Machines');
+			ui.current!.accept(name);
+			await waitFor(() => ui.current?.title === `Manage Machines · ${name}`);
+			return { labels: ui.current!.labels(), managing };
+		};
+
+		// Saved here, online: its SSH terminal logs in with the saved arguments whole
+		const gpu = await step('gpu');
+		assert.deepStrictEqual(gpu.labels, ['Open SSH Terminal', 'Rename...', 'Remove...']);
+		ui.current!.accept('Open SSH Terminal');
+		await gpu.managing;
+		assert.deepStrictEqual(ui.terminals, [{ name: 'SSH · gpu', shellPath: 'ssh', shellArgs: ['-p', '2222', 'me@gpu.lab'] }]);
+
+		// Saved here, needing sign-in: Sign In... runs the command Facade Framework gives for it
+		const lab = await step('lab');
+		assert.deepStrictEqual(lab.labels, ['Sign In...', 'Open SSH Terminal', 'Rename...', 'Remove...']);
+		ui.current!.accept('Sign In...');
+		await lab.managing;
+		assert.deepStrictEqual(terminals, [['Sign In to lab', ['add', '--home', '/srv/facade', '-p', '2222', 'me@lab.lab']]]);
+
+		// Reached through gpu, which saved it: nothing of this machine's to sign in to, open or remove
+		const edge = await step('edge');
+		assert.deepStrictEqual(edge.labels, ['Rename...']);
+		ui.current!.hide();
+		await edge.managing;
+	});
+});

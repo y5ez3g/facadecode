@@ -10,14 +10,10 @@ import * as vscode from 'vscode';
 import type { Response, DaemonHelloParams, InspectResult, ScreenText } from '../../base/frameworkProtocol';
 import { lineReader } from '../../base/lines';
 import { unspun } from '../../base/tabSpinner';
-import { linesOf as cardLines } from '../detailLines';
 import { frameworkCall, frameworkSocket, normalizeDriveLetter } from './editors';
 import { BUILT_INS } from './builtinFixtures';
 import type { Card, PanelState } from '../../webview/protocol';
-import { observeAcceptanceImplementation } from './acceptanceImplementation';
-
-/** A card's agent ID, `aN`, from its run ID `machine/aN` (PANEL-3.1). */
-const idOf = (card: { readonly runId: string }) => card.runId.slice(card.runId.lastIndexOf('/') + 1);
+import { agentNumber, observeAcceptanceImplementation } from './acceptanceImplementation';
 
 const RECORD = process.env.FACADE_IT_RECORD!;
 const CLI = process.env.FACADE_IT_CLI ?? 'claude';
@@ -126,18 +122,16 @@ async function personAgent(): Promise<{ readonly card: Card; readonly alias: str
 	void vscode.commands.executeCommand('facade.newAgent');
 	// The picker shows once its CLIs are found: accepted as soon as it is there, however long that takes
 	const card = await until('a new card', async () => {
-		const mine = (await state()).cards.find(each => !before.has(each.runId) && !cardLines(each).some(line => line.startsWith('Started by')));
-		if (mine && (idOf(mine))) {
+		const mine = (await state()).cards.find(each => !before.has(each.runId));
+		if (mine) {
 			return mine;
 		}
-		if (!mine) {
-			await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
-		}
+		await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
 		return undefined;
 	});
 	const address = await until(`${card.name} in the shared roster`, async () => {
 		const { agents } = await frameworkCall(process.env.FACADE_HOME!, 'agent.list', {});
-		return agents.find(row => row.type === 'managed' && row.name === card.name && row.reference.agent_id === idOf(card))?.address;
+		return agents.find(row => row.type === 'managed' && row.name === card.name && row.reference.agent_id === agentNumber(card))?.address;
 	});
 	const alias = fakeAlias(address);
 	// Its server answered: the agent's Facade Framework tools are there
@@ -653,11 +647,12 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		assert.deepStrictEqual(listed.filter(each => each.id === child).map(each => [each.name, normalizeDriveLetter(each.folder)]),
 			[['Other folder helper', normalizeDriveLetter(folder)]]);
 		const childId = fakeAlias(child).slice(1);
-		await until('the creator workspace to show the child card', async () => (await state()).cards.find(each => idOf(each) === childId));
+		await until('the creator workspace to show the child card', async () => (await state()).cards.find(each => agentNumber(each) === childId));
 		assert.ok(!vscode.window.terminals.some(terminal => terminal.name === 'Other folder helper'), 'the child has no terminal view before Attach');
 		const stopped = await script(alias, [{ tool: 'stop_agent', arguments: { agent: '$child' } }, { tool: 'list_agents', arguments: {} }]);
 		assert.strictEqual(stopped.content('stop_agent')?.status, 'success');
 		assert.ok(!(stopped.content('list_agents')?.data.agents as { id: string }[]).some(each => each.id === child), 'the stopped child leaves the active roster');
-		await vscode.commands.executeCommand('facade.deleteAgent', { run_id: card.runId });
+		await vscode.commands.executeCommand('facade.stopAgent', { run_id: card.runId });
+		await until('the person\'s card to leave', async () => (await state()).cards.some(each => each.runId === card.runId) ? undefined : true);
 	});
 });

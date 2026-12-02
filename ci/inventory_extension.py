@@ -10,7 +10,7 @@ from inventory_framework import mcp_methods
 MANIFEST = "extension/package.json"
 COMMANDS = "extension/src/ui/catalog.ts"
 UI = "extension/src/ui/commands/index.ts"
-AGENT_UI = "extension/src/ui/commands/agent.ts"
+PANEL_UI = "extension/src/ui/commands/panel.ts"
 WINDOW = "extension/src/host/window.ts"
 WINDOW_IDENTITY = "extension/src/base/windowIdentity.ts"
 LEGACY_SUPERVISOR = "extension/src/host/migration/supervisor.ts"
@@ -106,18 +106,18 @@ def _serving_registrations(path: str, source: str, implementation: str) -> list[
 
     code = re.sub(member + "|" + non_code, normalize, source)
     forwarding = None
-    if path == AGENT_UI:
-        # The local on helper forwards its id parameter. Enumerate its call sites instead.
+    if path == PANEL_UI:
+        # The local onAgent helper forwards its id parameter. Enumerate its call sites instead.
         forwards = list(re.finditer(
-            r"\bconst\s+on\s*=\s*\(\s*id\s*:\s*string\b[^\n]*?=>\s*"
+            r"\bconst\s+onAgent\s*=\s*\(\s*id\s*:\s*string\b[^\n]*?=>\s*"
             r"vscode\s*\.\s*commands\s*\.\s*(?P<callee>registerCommand)\s*\(\s*id\s*,",
             code,
         ))
         if len(forwards) != 1:
-            raise ValueError(f"{path}: cannot resolve {implementation} command helper on")
+            raise ValueError(f"{path}: cannot resolve {implementation} command helper onAgent")
         forwarding = forwards[0].start("callee")
 
-    calls = re.finditer(r"(\bregisterCommand|(?<![\w$.])on)\s*(\(|(?=[<?]))", code)
+    calls = re.finditer(r"(\bregisterCommand|(?<![\w$.])onAgent)\s*(\(|(?=[<?]))", code)
     command = re.compile(r"\s*COMMANDS\s*\.\s*(\w+)\s*,")
     names = []
     for call in calls:
@@ -144,8 +144,7 @@ def _commands(root: Path, rows: dict[str, str]) -> None:
     # Activation-error stubs also live outside the serving scopes listed here.
     handlers = [
         (UI, _function(root, UI, "registerFrameworkUi")),
-        (AGENT_UI, _function(root, AGENT_UI, "registerFrameworkAgentCommands")),
-        ("extension/src/ui/commands/worktree.ts", _read(root, "extension/src/ui/commands/worktree.ts")),
+        (PANEL_UI, _function(root, PANEL_UI, "registerPanelUi")),
         ("extension/src/host/framework/settings.ts", _read(root, "extension/src/host/framework/settings.ts")),
         ("extension/src/host/framework/index.ts", _read(root, "extension/src/host/framework/index.ts")),
     ]
@@ -157,11 +156,10 @@ def _commands(root: Path, rows: dict[str, str]) -> None:
         commands = [symbols[name] for name in names]
         registered.update(commands)
         _add(rows, "vscode-framework", "command", commands, path)
-    retired = declared - registered
-    hidden = {entry["command"] for entry in manifest["menus"]["commandPalette"] if entry.get("when") == "false"}
-    retained_ids = {"facade.continueSession", "facade.dismissAgent", "facade.showAgentLaunch"}
-    if retired - (retained_ids & hidden):
-        raise ValueError(f"{MANIFEST}: commands without a serving handler: {sorted(retired - (retained_ids & hidden))}")
+    # Every contributed command has a serving handler: the catalog is UX-3.1's table and nothing else.
+    unserved = declared - registered
+    if unserved:
+        raise ValueError(f"{MANIFEST}: commands without a serving handler: {sorted(unserved)}")
 
 
 def _window(root: Path, rows: dict[str, str]) -> None:
@@ -187,8 +185,8 @@ def _legacy_migration(root: Path, rows: dict[str, str]) -> None:
     source = _read(root, LEGACY_SUPERVISOR)
     requests = _section(source, r"^interface Requests {\n", r"^}", LEGACY_SUPERVISOR)
     names = _keys(requests, LEGACY_SUPERVISOR, "legacy migration requests")
-    if names != {"hello", "list", "conversations"}:
-        raise ValueError(f"{LEGACY_SUPERVISOR}: expected read-only released supervisor requests")
+    if names != {"hello", "list", "conversations", "claim", "terminate"}:
+        raise ValueError(f"{LEGACY_SUPERVISOR}: expected the released supervisor requests the upgrade makes (ARCHITECTURE-1.4)")
     _add(rows, "legacy-cutover", "request", names, LEGACY_SUPERVISOR)
 
 

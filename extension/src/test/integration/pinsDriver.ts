@@ -16,8 +16,8 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import type { PanelState } from '../../webview/protocol';
 
-/** A card's agent ID, `aN`, from its run ID `machine/aN` (PANEL-3.1). */
-const idOf = (card: { readonly runId: string }) => card.runId.slice(card.runId.lastIndexOf('/') + 1);
+/** The agent number of a card's full reference, `a3` of `a3@devbox`: this driver ships alone, without the suite's modules. */
+const agentNumber = (card: { readonly reference: string }) => card.reference.split('@')[0];
 
 /** A tab title without the spinner's frame a busy agent's tab shows before its name (LIFECYCLE-2.2). */
 const unspun = (title: string) => title.replace(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] /u, '');
@@ -88,7 +88,7 @@ async function seen(): Promise<Seen> {
 	const tabs = agentTabs();
 	const agents = cards.map(card => {
 		const mine = tabs.filter(tab => tab.label === card.name || tab.label.startsWith(`${card.name} `));
-		return { alias: idOf(card), runId: card.runId, name: card.name, pinned: !!card.pinned, tabs: mine.length, ...mine[0] ? { group: mine[0].group, marked: mine[0].pinned } : {} };
+		return { alias: agentNumber(card), runId: card.runId, name: card.name, pinned: !!card.pinned, tabs: mine.length, ...mine[0] ? { group: mine[0].group, marked: mine[0].pinned } : {} };
 	});
 	const active = vscode.window.tabGroups.activeTabGroup.activeTab;
 	return {
@@ -137,7 +137,7 @@ async function newAgent(): Promise<Agent> {
 		await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
 		return undefined;
 	}, 60_000);
-	return await until(`the tab of ${idOf(card)}`, async () => (await seen()).agents.find(agent => agent.runId === card.runId && agent.tabs === 1));
+	return await until(`the tab of ${agentNumber(card)}`, async () => (await seen()).agents.find(agent => agent.runId === card.runId && agent.tabs === 1));
 }
 
 /** Waits until every agent's tab agrees with its card, or `ms` passed: how long it took, or -1. */
@@ -196,7 +196,7 @@ async function afterReload(which: number, reloadedAt: number, expected: readonly
 		// Nothing given back: the last pinned agent's tab in front of its group, that group the active one, the panel's selection on it
 		last: last?.alias ?? null,
 		front: !last || (isAgentLabel(later.active, last) && later.activeGroup === lastNow?.group),
-		selected: !last || (await state()).cards.find(card => card.selected)?.runId === last.runId,
+		selected: !last || (await state()).cards.filter(card => card.selected).map(agentNumber)[0] === last.alias,
 		pinChanged: expected.filter(agent => later.agents.find(each => each.alias === agent.alias)?.pinned !== agent.pinned).map(agent => agent.alias),
 		logged: pinLines(reloadedAt)
 	});
@@ -214,7 +214,7 @@ async function reopenHidden(setup: readonly Agent[]): Promise<void> {
 			continue;
 		}
 		await vscode.commands.executeCommand(focus[agent.group! - 1]);
-		await vscode.commands.executeCommand('facade.revealAgent', { run_id: agent.runId });
+		await vscode.commands.executeCommand('facade.openAgent', { run_id: agent.runId });
 		await until(`${agent.alias}'s tab again`, async () => (await seen()).agents.find(each => each.runId === agent.runId && each.tabs === 1), 10_000).catch(() => undefined);
 	}
 }
@@ -308,7 +308,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			if (cardUnpin) { results.push(await act('card Unpin of a tab behind', () => vscode.commands.executeCommand('facade.unpinAgent', { run_id: cardUnpin.runId }), cardUnpin.alias, false, { name: cardUnpin.name, group: cardUnpin.group! })); }
 			// From the Command Palette, about the selected card: its tab shown as its card's Pin shows it, and marked there
 			const selected = async (agent: Agent, column: number, file: string) => {
-				await vscode.commands.executeCommand('facade.revealAgent', { run_id: agent.runId });
+				await vscode.commands.executeCommand('facade.openAgent', { run_id: agent.runId });
 				await sleep(500);
 				await fileIn(column, file);
 				await fileIn(vscode.ViewColumn.One, 'one.md');
@@ -327,7 +327,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			// A hidden agent pinned from the Command Palette: its tab opens in front of the active group, marked
 			const hiding = (await seen()).agents.find(agent => agent.group === 1 && !agent.pinned && agent.tabs > 0);
 			if (hiding) {
-				await vscode.commands.executeCommand('facade.revealAgent', { run_id: hiding.runId });
+				await vscode.commands.executeCommand('facade.openAgent', { run_id: hiding.runId });
 				await sleep(500);
 				const tab = vscode.window.tabGroups.all.flatMap(group => group.tabs).find(each => each.input instanceof vscode.TabInputTerminal
 					&& (unspun(each.label) === hiding.name || unspun(each.label).startsWith(`${hiding.name} `)));
@@ -340,7 +340,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			const tabPin = (await seen()).agents.find(agent => agent.group === 1 && !agent.pinned);
 			if (tabPin) {
 				results.push(await act('tab Pin', async () => {
-					await vscode.commands.executeCommand('facade.revealAgent', { run_id: tabPin.runId });
+					await vscode.commands.executeCommand('facade.openAgent', { run_id: tabPin.runId });
 					await sleep(500);
 					await vscode.commands.executeCommand('workbench.action.pinEditor');
 				}, tabPin.alias, true));
@@ -348,7 +348,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			const tabUnpin = (await seen()).agents.find(agent => agent.group === 2 && agent.pinned);
 			if (tabUnpin) {
 				results.push(await act('tab Unpin', async () => {
-					await vscode.commands.executeCommand('facade.revealAgent', { run_id: tabUnpin.runId });
+					await vscode.commands.executeCommand('facade.openAgent', { run_id: tabUnpin.runId });
 					await sleep(500);
 					await vscode.commands.executeCommand('workbench.action.unpinEditor');
 				}, tabUnpin.alias, false));

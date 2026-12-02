@@ -11,10 +11,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { PanelState } from '../../webview/protocol';
-import { frameworkCall } from './editors';
-
-/** A card's agent ID, `aN`, from its run ID `machine/aN` (PANEL-3.1). */
-const idOf = (card: { readonly runId: string }) => card.runId.slice(card.runId.lastIndexOf('/') + 1);
+import { agentNumber, frameworkCall } from './editors';
 
 /**
  * A tab title without the spinner's frame a busy agent's tab shows before its name (LIFECYCLE-2.2).
@@ -128,7 +125,7 @@ async function pinState(runId: string, pinned: boolean): Promise<void> {
 		const card = (await state()).cards.find(each => each.runId === runId);
 		return card && !!card.pinned === pinned ? card : undefined;
 	});
-	await vscode.commands.executeCommand('facade.revealAgent', { run_id: runId });
+	await vscode.commands.executeCommand('facade.openAgent', { run_id: runId });
 	await until('its native tab to agree', async () => vscode.window.tabGroups.all.flatMap(group => group.tabs)
 		.some(tab => tab.input instanceof vscode.TabInputTerminal && unspun(tab.label).startsWith(card.name) && (FRAMEWORK || tab.isPinned === pinned)) || undefined);
 }
@@ -150,10 +147,9 @@ export async function activate(): Promise<void> {
 				if (!now.cardCount) {
 					await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
 				}
-				// The Facade Framework shows a pending card before framework assigns its agent ID.
-				return now.cards.find(each => idOf(each));
+				return now.cards[0];
 			});
-			const alias = idOf(card);
+			const alias = agentNumber(card);
 			const pid = await until(`the CLI to start for ${alias}`, async () => pidOf(alias));
 			// Its terminal open, as a person sees it before adding a folder: one the restart beat to opening tells the editor no
 			// process, which leaves its tab beside the new one, as Facade Extension retires no tab it cannot tell from another's (ARCHITECTURE-2.2)
@@ -181,7 +177,7 @@ export async function activate(): Promise<void> {
 					return undefined;
 				});
 			}
-			write({ phase: 'folder', runId: card.runId, name: card.name, pid, session, others: (await state()).cards.filter(each => each.runId !== card.runId).map(each => idOf(each)), at: Date.now() });
+			write({ phase: 'folder', runId: card.runId, name: card.name, pid, session, others: (await state()).cards.filter(each => each.runId !== card.runId).map(agentNumber), at: Date.now() });
 			// Reload tears down this host, which may cancel its command promise after the window accepted the request.
 			void vscode.commands.executeCommand(REOPEN ? 'workbench.action.closeWindow' : 'workbench.action.reloadWindow').then(undefined, () => undefined);
 			return;
@@ -190,12 +186,12 @@ export async function activate(): Promise<void> {
 			const card = await until('the reopened pinned agent', async () => (await state()).cards.find(each => each.pinned));
 			await pinState(card.runId, true);
 			if (NATIVE) { await nativeTurn(card.runId, card.name); }
-			const alias = idOf(card);
+			const alias = agentNumber(card);
 			const pid = await until('the restored CLI process', async () => pidOf(alias));
 			const session = await until('the restored native session identity', async () => sessionOf(card.runId, alias));
 			// The reopened window's cards and terminals, and the Facade Framework records in this Facade home (RULES-4.1).
 			const { cards } = await state();
-			write({ phase: 'reopened', runId: card.runId, pid, session, terminals: vscode.window.terminals.length, cards: cards.map(each => ({ alias: idOf(each), dot: each.dot })), ...FRAMEWORK ? { framework: await frameworkAgents() } : {} });
+			write({ phase: 'reopened', runId: card.runId, pid, session, terminals: vscode.window.terminals.length, cards: cards.map(each => ({ alias: agentNumber(each), dot: each.dot })), ...FRAMEWORK ? { framework: await frameworkAgents() } : {} });
 			return;
 		}
 		const first = steps[0] as unknown as { runId: string; name: string };
@@ -226,8 +222,7 @@ export async function activate(): Promise<void> {
 			// The new workspace already shows the original Managed Agent. Open its exact card to restore the terminal.
 			await until('the original running agent in the new workspace', async () =>
 				(await state()).cards.find(each => each.runId === runId));
-			const opened = await vscode.commands.executeCommand('facade.openTerminal', { run_id: runId });
-			if (opened !== true) { throw new Error('Could not open the original agent in the new workspace.'); }
+			await vscode.commands.executeCommand('facade.openAgent', { run_id: runId });
 			await vscode.commands.executeCommand('facade.pinAgent', { run_id: runId });
 		}
 		await pinState(runId, true);
@@ -238,12 +233,12 @@ export async function activate(): Promise<void> {
 		await until('one live terminal of the agent', async () => terminals().filter(name => name === card?.name).length === 1 || undefined);
 		if (FRAMEWORK && card) {
 			await until('one Facade Framework view of the original agent', async () =>
-				(await frameworkCall(HOME, 'agent.inspect', { target: idOf(card) })).viewers.length === 1 || undefined);
+				(await frameworkCall(HOME, 'agent.inspect', { target: agentNumber(card) })).viewers.length === 1 || undefined);
 		}
 		write({ phase: 'workspace', folders: vscode.workspace.workspaceFolders?.length,
 			card: card ? { runId: card.runId, name: card.name, pinned: card.pinned } : null, terminals: terminals() });
 	} catch (err) {
-		const screens = await Promise.race([state().then(current => Promise.all(current.cards.map(async card => ({ name: card.name, alias: idOf(card),
+		const screens = await Promise.race([state().then(current => Promise.all(current.cards.map(async card => ({ name: card.name, reference: card.reference,
 			text: await Promise.resolve(vscode.commands.executeCommand('facade.screen', card.runId, 500)).catch(() => undefined) }))), () => []), new Promise<never[]>(resolve => setTimeout(() => resolve([]), 5_000))]);
 		write({ phase: 'error', error: String(err), screens });
 	}

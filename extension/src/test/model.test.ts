@@ -345,6 +345,26 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		assert.deepStrictEqual([kept, model.selectedAgent(), model.state().exited], [key(2), undefined, [key(2)]]);
 	});
 
+	test('PANEL-2.1: a reload keeps the selected card by its agent reference, telling apart the same agent number on two machines', async () => {
+		const on = (machine: string, n: number, id: string): RunFacts => ({ ...run(n), id, member: true, framework: { reference: { machine_id: machine, agent_id: `a${n}` }, state: 'idle', local: machine === HERE } });
+		agents.add(on(HERE, 1, 'first-here'));
+		agents.add(on('gpu', 1, 'first-gpu'));
+		let model = make();
+		await tick();
+		model.select('first-here');
+		await tick();
+		assert.strictEqual(storage.values.get('facade.panel.selection'), `${HERE}/a1`);
+		model.dispose();
+		// The reloaded window's runs have new IDs: the same agents, listed in the other order
+		agents = new Agents();
+		agents.add(on('gpu', 1, 'second-gpu'));
+		agents.add(on(HERE, 1, 'second-here'));
+		model = make();
+		await tick();
+		assert.deepStrictEqual(model.state().cards.map(card => [card.runId, card.selected]), [['second-gpu', false], ['second-here', true]]);
+		assert.strictEqual(model.selectedAgent()?.run, 'second-here');
+	});
+
 	test('U05, PANEL-2.1: Pins come first in their kept order; a new Pin goes last among the Pins, an Unpin first below them; Move Up/Down stays within its area; the order survives a new model', async () => {
 		agents.saved = ['pin-a'];
 		agents.add(run(1, { pin: 'pin-a' }));

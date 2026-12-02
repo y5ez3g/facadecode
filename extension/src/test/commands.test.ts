@@ -58,4 +58,26 @@ suite('Facade Framework agent command targets (UX-3.1, PANEL-4.2)', () => {
 			{ title: 'Rename Agent', value: '', placeholder: 'Enter a name, or leave blank to auto-assign' }
 		]);
 	});
+
+	test('LIFECYCLE-3.4, UX-1.3: a Pin or Unpin from a card that fails says Could not pin {0}: {1}. or Could not unpin {0}: {1}.', async () => {
+		const said: string[] = [];
+		const unpinned = { ...FACTS, id: 'workstation/a3', address: 'a3@workstation', pinnable: true };
+		const pinned = { ...FACTS, id: 'workstation/a4', address: 'a4@workstation', pin: 'pin-a4' } satisfies RunFacts;
+		const entries = new Map<string, RunFacts>([[unpinned.id, unpinned], [pinned.id, pinned]]);
+		const api = { l10n: { t: (value: string, ...args: unknown[]) => value.replace(/\{(\d+)\}/g, (_, n) => String(args[Number(n)])) } };
+		const { agentActions } = withModules({ vscode: api })<typeof import('../ui/commands/agent')>(require.resolve('../ui/commands/agent'));
+		const actions = agentActions({
+			agents: {
+				get: id => entries.get(id),
+				stop: async () => assert.fail('no stop'),
+				rename: async () => assert.fail('no rename'),
+				setPinned: async () => { throw new Error('the disk is full.'); }
+			},
+			repeated: () => false,
+			notifyError: text => said.push(text)
+		});
+		await actions.setPinned(unpinned.id, true);
+		await actions.setPinned(pinned.id, false);
+		assert.deepStrictEqual(said, ['Could not pin Ada Lovelace: the disk is full.', 'Could not unpin Ada Lovelace: the disk is full.']);
+	});
 });

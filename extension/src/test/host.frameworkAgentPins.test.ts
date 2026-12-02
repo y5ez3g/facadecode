@@ -12,7 +12,7 @@ const REFERENCE = { machine_id: MACHINE, agent_id: 'a7' };
 const RUN = `${MACHINE}/a7`;
 
 suite('Facade Framework agents: Pins and native tab pins (LIFECYCLE-3.4)', () => {
-	test('a Pin from either surface saves and updates the other; a marked close Unpins; a failed save is undone and said', async () => {
+	test('a Pin from either surface saves and updates the other; a marked close Unpins; a Pin or Unpin that cannot be saved is undone and said', async () => {
 		const record: AgentInfo = {
 			reference: REFERENCE, address: 'a7@here', type: 'managed', name: 'Fixture', cli: 'codex', args: [], cwd: '/work',
 			process: 'running', state: 'idle', created_at: new Date(0).toISOString(), started_at: new Date(0).toISOString(),
@@ -109,7 +109,21 @@ suite('Facade Framework agents: Pins and native tab pins (LIFECYCLE-3.4)', () =>
 			nativePins.fire({ run: RUN, pinned: true });
 			assert.ok(!pinned());
 			assert.deepStrictEqual(effects.splice(0), [['mark', RUN, false]]);
-			assert.deepStrictEqual(errors, ['Could not pin Fixture: the disk is full.']);
+			assert.deepStrictEqual(errors.splice(0), ['Could not pin Fixture: the disk is full.']);
+
+			// An Unpin that cannot be saved keeps the Pin - by the tab's native unpin, its mark put back; by a close of the tab showing
+			// its mark, the tab opened again pinned - and the person is told
+			failSave = undefined;
+			nativePins.fire({ run: RUN, pinned: true });
+			effects.splice(0);
+			failSave = new Error('the disk is full');
+			nativePins.fire({ run: RUN, pinned: false });
+			assert.ok(pinned());
+			assert.deepStrictEqual(effects.splice(0), [['mark', RUN, true]]);
+			markedCloses.fire(RUN);
+			assert.ok(pinned());
+			assert.deepStrictEqual(effects.splice(0), [['mark', RUN, true], ['reveal', RUN]]);
+			assert.deepStrictEqual(errors, ['Could not unpin Fixture: the disk is full.', 'Could not unpin Fixture: the disk is full.']);
 		} finally {
 			agents.dispose();
 		}

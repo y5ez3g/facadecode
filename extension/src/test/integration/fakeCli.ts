@@ -14,7 +14,7 @@
 // `until` repeats a step until its answer holds a text. With FACADE_IT_SCREEN=muse it is Muse Code as it runs on Windows: it
 // reports nothing, and ptyd reads its status from its screen (CLIS-2.3). `<record>.quirks.<agent>`, while there, has it take
 // Enter as a slow or busy CLI does - missing so many Enters, or taking a submission only so long after its Enter - or draw a
-// screen no reader recognizes (RULES-1.6) - or ask its terminal a question, as a CLI does. Everything it is given comes in a JSON line of
+// screen no reader recognizes (RULES-1.6) - or ask its terminal a question, as a CLI does - or exit with a code. Everything it is given comes in a JSON line of
 // `<record>.stdin.<agent>` too, as it came.
 
 import { execFileSync, spawn } from 'child_process';
@@ -73,8 +73,13 @@ fs.appendFileSync(`${record}.starts.${agent}`, `${process.pid}\n`, { mode: 0o600
 fs.appendFileSync(`${record}.launches`, `${JSON.stringify({
 	at: Date.now(), cwd: process.cwd(), agent, pid: process.pid, args: recordedArgs, legacyPidsAlive,
 })}\n`, { mode: 0o600 });
-// Simulate the vendor's identity report explicitly; a launch argument alone no longer enables Pin.
-const sessionFile = process.env.FACADE_CODE_SESSION_FILE;
+// Simulate the vendor's identity report explicitly; a launch argument alone no longer enables Pin. A `<record>.sessionless` marker,
+// taken by the first fixture that finds it, makes that one report nothing: a released build's agent whose CLI never named its session
+const sessionless = (() => {
+	try { fs.renameSync(`${record}.sessionless`, `${record}.sessionless.${process.pid}`); return true; }
+	catch { return false; }
+})();
+const sessionFile = sessionless ? undefined : process.env.FACADE_CODE_SESSION_FILE;
 if (sessionFile) {
 	const args = process.argv.slice(2);
 	const flag = args.findIndex(arg => ['--session-id', '--resume', '--conversation', '--session', 'resume'].includes(arg));
@@ -117,7 +122,7 @@ if (sessionFile) {
 	} catch { /* a file's path, the legacy implementation's */ }
 	// The other five report in the ways framework's rules wire (title command, hooks, a plugin, an extension): where the wiring says the run's
 	// session file is, this fixture writes the file as those reports end up (framework's `sessions`: the ID and a newline), once, as it starts
-	if (!hook && !sessionFile && process.env.FACADE_AGENT) {
+	if (!hook && !sessionFile && !sessionless && process.env.FACADE_AGENT) {
 		const files = args.flatMap((arg, at) => ['-e', '--settings'].includes(args[at - 1] ?? '') && fs.existsSync(arg) ? [fs.readFileSync(arg, 'utf8')] : []);
 		// On Windows a hook may come as PowerShell's `-EncodedCommand`, its script in UTF-16 base64 (Codex's)
 		const encoded = [...[...args, ...files].join('\n').matchAll(/-EncodedCommand\s+([A-Za-z0-9+/=]+)/g)].map(match => Buffer.from(match[1], 'base64').toString('utf16le'));
@@ -137,7 +142,7 @@ if (sessionFile) {
 			fs.renameSync(next, file);
 		}
 	}
-	if (hook && !sessionFile) {
+	if (hook && !sessionFile && !sessionless) {
 		const flag = args.findIndex(arg => arg === '--resume' || arg === '--session-id');
 		const session = flag >= 0 ? args[flag + 1] : randomUUID();
 		// The conversation's file, which framework waits for before it counts the session (PROTOCOL "CLI rules"): where Claude Code keeps it
@@ -230,6 +235,8 @@ interface Quirks {
 	readonly reportedTitle?: string;
 	/** Questions to its terminal - its cursor, the device attributes, its colours - written once, as the quirk is given (ARCHITECTURE-2.3). */
 	readonly ask?: string;
+	/** An exit with this code, as the quirk is given: a CLI that ends by itself, a crash where it is not 0 (RULES-3.3). */
+	readonly exit?: number;
 }
 const QUIRKS = `${record}.quirks.${agent}`;
 function quirks(): Quirks {
@@ -445,7 +452,10 @@ function start(): void {
 		}
 		if (now !== quirked) {
 			quirked = now;
-			const { title, reportedTitle, ask } = quirks();
+			const { title, reportedTitle, ask, exit } = quirks();
+			if (exit !== undefined) {
+				process.exit(exit);
+			}
 			if (ask !== undefined) {
 				process.stdout.write(ask);
 			}

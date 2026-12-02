@@ -2,8 +2,8 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The Facade Framework's acceptance on the extension's side (spec.md "验收"), in one window that runs on it: framework of this Facade Extension root runs the
-// agents, the window's terminal reaches it with `facade`, and Stop keeps the workspace card and record for Resume Agent.
+// The Facade Framework's acceptance on the extension's side, in one window that runs on it: framework of this Facade Extension root runs the
+// agents, the window's terminals get its home but no PATH, the person's Stop removes an agent's Pin while every other ending keeps it,
 // and a program asking its terminal's colours is told the theme's. Fake CLIs only; the window runs
 // `FACADE_IT_ONLY=framework` (or the whole suite with FACADE_IT_IMPLEMENTATION=framework) and no other part of the suite asks for these.
 
@@ -12,11 +12,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { PanelState } from '../../webview/protocol';
+import { agentNumber } from './acceptanceImplementation';
 import { frameworkProgram, normalizeDriveLetter, until } from './editors';
-import { aliasOf, hasAgentTab, inspect, keepConversation, listed, newCard, recordOf, resumeCard, state, stop } from './frameworkWindowDriver';
-
-/** A card's agent ID, `aN`, from its run ID `machine/aN` (PANEL-3.1). */
-const idOf = (card: { readonly runId: string }) => card.runId.slice(card.runId.lastIndexOf('/') + 1);
+import { aliasOf, hasAgentTab, inspect, keepConversation, listed, newCard, pin, pins, recordOf, resumeCard, state, stop, stopFromShell } from './frameworkWindowDriver';
 
 const RECORD = process.env.FACADE_IT_RECORD!;
 /** The Facade Extension root of this run: framework's home, its settings file and its programs' state, as a terminal's `FACADE_HOME` names it. */
@@ -27,6 +25,12 @@ type Card = PanelState['cards'][number];
 
 /** The editor and Node can preserve different drive-letter casing for the same Windows folder. */
 const resolvedFolder = (file: string) => normalizeDriveLetter(fs.realpathSync(file));
+
+/** Two spellings of one folder as this system compares them: Windows ignores case and a trailing separator. */
+const sameFolder = (a: string, b: string) => {
+	const plain = (file: string) => normalizeDriveLetter(path.resolve(file)).replace(/[\\/]+$/u, '');
+	return process.platform === 'win32' ? plain(a).toLowerCase() === plain(b).toLowerCase() : plain(a) === plain(b);
+};
 
 /** A launch's recorded arguments. */
 async function launchOf(alias: string): Promise<{ cwd: string; args: string[] }> {
@@ -48,7 +52,10 @@ async function backgroundOf(alias: string, since: number): Promise<number> {
 	return (channel(reply[1]) + channel(reply[2]) + channel(reply[3])) / 3;
 }
 
-(ON ? suite : suite.skip)('Journey: the Facade Framework in this window (spec 验收)', () => {
+/** Whether the workspace keeps a Pin of this agent's session. */
+const pinnedSession = (session: string) => pins().some(each => each.conversation.sessionId === session);
+
+(ON ? suite : suite.skip)('Journey: the Facade Framework in this window', () => {
 	suiteSetup(async () => {
 		await vscode.extensions.getExtension('facade.facadecode')!.activate();
 		await until('the panel state', async () => (await state())?.loading === false ? true : undefined);
@@ -61,28 +68,32 @@ async function backgroundOf(alias: string, since: number): Promise<number> {
 		assert.deepStrictEqual(await listed(), [], 'no agent runs before this journey starts one');
 	});
 
-	test('`facade list` in the window\'s terminal shows the agent the editor started', async function () {
+	test('ARCHITECTURE-6.6: the window\'s terminal gets FACADE_HOME and the auto-install switch but no PATH, and its `facade list` shows the agent the editor started', async function () {
 		this.timeout(90_000);
 		const card = await newCard();
 		const out = path.join(path.dirname(RECORD), 'terminal-list');
 		const windows = process.platform === 'win32';
+		const programFolder = path.join(HOME, 'framework', 'bin');
+		const program = frameworkProgram(programFolder);
 		const shell = vscode.window.createTerminal({ name: 'implementation-journey shell', ...windows
 			? { shellPath: 'powershell.exe', shellArgs: ['-NoProfile'] }
 			: { shellPath: '/bin/bash', shellArgs: ['--noprofile', '--norc'] } });
 		try {
-			// The terminal's FACADE_HOME is this root's and YOLO is on by default, so the program of this root sees the editor's agents;
-			// the window adds it to no PATH (ARCHITECTURE-6.6), so it runs by its path
-			const program = frameworkProgram(path.join(HOME, 'framework', 'bin'));
+			// The program by its full path: Facade Extension adds its folder to no PATH; Install 'facade' Command in PATH does that on request
 			shell.sendText(windows
-				? `& '${program}' list 2> '${out}.err' | Out-File -Encoding utf8 '${out}.txt'; $LASTEXITCODE | Out-File -Encoding utf8 '${out}.done'`
-				: `'${program}' list > '${out}.txt' 2> '${out}.err'; echo $? > '${out}.done'`);
-			const read = (suffix: string) => fs.existsSync(`${out}.${suffix}`) ? fs.readFileSync(`${out}.${suffix}`, 'utf8').trim() : '';
+				? `$env:PATH | Out-File -Encoding utf8 '${out}.path'; $env:FACADE_HOME | Out-File -Encoding utf8 '${out}.home'; $env:CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL | Out-File -Encoding utf8 '${out}.skip'; & '${program}' list 2> '${out}.err' | Out-File -Encoding utf8 '${out}.txt'; $LASTEXITCODE | Out-File -Encoding utf8 '${out}.done'`
+				: `printf '%s' "$PATH" > '${out}.path'; printf '%s' "$FACADE_HOME" > '${out}.home'; printf '%s' "$CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL" > '${out}.skip'; '${program}' list > '${out}.txt' 2> '${out}.err'; echo $? > '${out}.done'`);
+			const read = (suffix: string) => fs.existsSync(`${out}.${suffix}`) ? fs.readFileSync(`${out}.${suffix}`, 'utf8').replace(/^﻿/u, '').trim() : '';
 			const code = await until('the terminal\'s `facade list`', () => read('done') || undefined, 60_000);
 			const stdout = read('txt');
 			const stderr = read('err');
 			assert.strictEqual(code, '0', `${stdout}\n${stderr}`);
 			assert.strictEqual(stderr, '');
-			const created = await inspect(idOf(card));
+			const entries = read('path').split(path.delimiter).filter(Boolean);
+			assert.ok(!entries.some(entry => sameFolder(entry, programFolder)), `no PATH entry names the program's folder: ${read('path')}`);
+			assert.ok(sameFolder(read('home'), HOME), `the terminal's FACADE_HOME is the window's: ${read('home')}`);
+			assert.strictEqual(read('skip'), '1', 'CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL=1');
+			const created = await inspect(agentNumber(card));
 			assert.deepStrictEqual(created.started_by, { kind: 'vs_code' });
 			assert.strictEqual(resolvedFolder(created.agent.cwd), resolvedFolder(vscode.workspace.workspaceFolders![0].uri.fsPath));
 			const [header, ...rows] = stdout.split(/\r?\n/u);
@@ -94,17 +105,16 @@ async function backgroundOf(alias: string, since: number): Promise<number> {
 			assert.ok(row.split(/ {2,}Managed {2,}/u)[1]?.startsWith(`${created.agent.cwd}  `), row);
 		} finally {
 			shell.dispose();
-			await vscode.commands.executeCommand('facade.deleteAgent', { run_id: card.runId });
-			await until('the agent to go', async () => (await state()).cards.some(each => each.runId === card.runId) ? undefined : true);
+			await stop(card);
 		}
 	});
 
-	test('Resume Agent keeps a stopped agent and its Pin, and a saved session with no agent gets a new identity (RULES-6.2–6.4)', async function () {
+	test('LIFECYCLE-3.1, 3.4: a stop from the command line and a crash keep the Pin, the card leaving each time; Resume Agent brings the agent back at its own number, pinned; the person\'s Stop removes the Pin', async function () {
 		this.timeout(120_000);
 		const first = await newCard();
 		const alias = aliasOf(first);
-		const id = idOf(first);
-		let cleanup = first;
+		const id = agentNumber(first);
+		let running: Card | undefined = first;
 		try {
 			const launch = await launchOf(alias);
 			const session = await until('its session in framework', async () => (await recordOf(id)).session);
@@ -112,53 +122,47 @@ async function backgroundOf(alias: string, since: number): Promise<number> {
 			const screens = path.join(HOME, 'framework', 'screens');
 			await until('its screen log in framework', () => fs.existsSync(path.join(screens, id)) || undefined);
 			await until('its terminal tab to open', () => hasAgentTab(first) || undefined);
-			await until('its session to become pinnable', async () => (await state()).cards.find(card => card.runId === first.runId)?.pinnable || undefined);
-			await vscode.commands.executeCommand('facade.pinAgent', { run_id: first.runId });
-			await until('its Pin to save', async () => (await state()).cards.find(card => card.runId === first.runId)?.pinned || undefined);
-			await stop(first);
+			await pin(first);
+			assert.ok(pinnedSession(session), 'its Pin is saved');
+
+			await stopFromShell(first);
+			running = undefined;
 			const stopped = await recordOf(id);
-			assert.strictEqual(stopped.session, session);
-			assert.strictEqual(stopped.state_detail?.how, 'stopped');
+			assert.deepStrictEqual([stopped.session, stopped.state_detail?.how], [session, 'stopped']);
 			assert.ok(!(await listed()).some(each => each.address === stopped.address), 'the stopped agent leaves the active roster');
 			assert.ok(fs.existsSync(path.join(screens, id)), 'its screen log stays');
+			assert.ok(pinnedSession(session), 'a stop from the command line keeps the Pin');
 
 			const second = await resumeCard(id);
-			cleanup = second;
-			assert.strictEqual(aliasOf(second), alias, 'Resume Agent shows the original number');
-			assert.strictEqual(second.pinned, true, 'Resume Agent preserves the original Pin');
+			running = second;
+			assert.strictEqual(agentNumber(second), id, 'Resume Agent brings the ended agent back at its own number');
+			await until('the resumed card pinned', async () => (await state()).cards.find(each => each.runId === second.runId)?.pinned || undefined);
 			const resumed = await until('the CLI to resume its original session', async () => {
-				const launch = await launchOf(alias);
-				return launch.args[launch.args.indexOf('--resume') + 1] === session ? launch : undefined;
+				const now = await launchOf(alias);
+				return now.args[now.args.indexOf('--resume') + 1] === session ? now : undefined;
 			});
 			assert.strictEqual(resolvedFolder(resumed.cwd), resolvedFolder(launch.cwd), 'in the same folder');
-			const agent = await recordOf(id);
+			const agent = await until('the resumed process', async () => { const now = await recordOf(id); return now.process === 'running' && now.pid ? now : undefined; });
 			assert.strictEqual(agent.session, session);
 			assert.deepStrictEqual((await listed()).map(each => each.address), [stopped.address], 'one running agent keeps the original address');
-			assert.strictEqual(agent.process, 'running');
-			assert.ok(agent.pid, 'the resumed fake CLI has a PID');
 			await until('the resumed tab to open', () => hasAgentTab(second) || undefined);
 
-			process.kill(agent.pid, 'SIGKILL');
-			const ended = await until('the fake CLI to leave an ended card', async () =>
-				(await state()).cards.find(card => idOf(card) === id && false));
-			await vscode.commands.executeCommand('facade.stopAgent', { run_id: ended.runId });
-			assert.ok((await state()).cards.some(card => card.runId === ended.runId), 'a stale Stop leaves an ended card');
+			process.kill(agent.pid!, 'SIGKILL');
+			await until('the crashed agent\'s card to leave', async () =>
+				(await recordOf(id)).process === 'ended' && !(await state()).cards.some(each => each.runId === second.runId) || undefined);
+			running = undefined;
 			assert.strictEqual((await recordOf(id)).session, session);
-			await vscode.commands.executeCommand('facade.deleteAgent', { run_id: ended.runId });
-			await until('Remove to close the ended pair', async () => !(await state()).cards.some(card => idOf(card) === id) && !hasAgentTab(second) || undefined);
+			assert.ok(pinnedSession(session), 'a crash keeps the Pin');
 
-			const continued = await resumeCard();
-			cleanup = continued;
-			assert.notStrictEqual(idOf(continued), id, 'the saved history entry receives a new identity');
-			assert.ok(!continued.pinned, 'Remove cleared the original Pin');
-			const saved = await until('the new agent to hold the saved session', async () => {
-				const record = await recordOf(idOf(continued));
-				return record.session === session ? record : undefined;
-			});
-			assert.strictEqual(resolvedFolder(saved.cwd), resolvedFolder(launch.cwd));
-			assert.deepStrictEqual((await listed()).map(each => each.address), [saved.address]);
+			const third = await resumeCard(id);
+			running = third;
+			await until('the resumed card pinned again', async () => (await state()).cards.find(each => each.runId === third.runId)?.pinned || undefined);
+			await stop(third);
+			running = undefined;
+			await until('the person\'s Stop to remove the Pin', () => !pinnedSession(session) || undefined);
+			assert.strictEqual((await recordOf(id)).process, 'ended');
 		} finally {
-			await vscode.commands.executeCommand('facade.deleteAgent', { run_id: cleanup.runId });
+			if (running) { await stop(running).then(undefined, () => undefined); }
 		}
 	});
 
@@ -194,7 +198,7 @@ async function backgroundOf(alias: string, since: number): Promise<number> {
 		} finally {
 			await theme.update('colorTheme', original, vscode.ConfigurationTarget.Global);
 			for (const card of cards) {
-				await vscode.commands.executeCommand('facade.deleteAgent', { run_id: card.runId });
+				await stop(card);
 			}
 		}
 	});

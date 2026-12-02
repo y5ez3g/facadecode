@@ -22,8 +22,8 @@ import * as vscode from 'vscode';
 import type { PanelState } from '../../webview/protocol';
 import { listTargets, Workbench, whereName, type FocusEntry, type RendererKey, type Where } from './cdpInput';
 
-/** A card's agent ID, `aN`, from its run ID `machine/aN` (PANEL-3.1). */
-const idOf = (card: { readonly runId: string }) => card.runId.slice(card.runId.lastIndexOf('/') + 1);
+/** The agent number of a card's full reference, `a3` of `a3@devbox`: this driver ships alone, without the suite's modules. */
+const agentNumber = (card: { readonly reference: string }) => card.reference.split('@')[0];
 
 const OUT = process.env.FACADE_IT_PROBE!;
 const PHASE = process.env.FACADE_IT_PROBE_PHASE ?? 'native';
@@ -417,7 +417,8 @@ const terminals = new Map<string, vscode.Terminal>();
 async function fakeTerminal(id: string, location: vscode.TerminalEditorLocationOptions | vscode.TerminalLocation): Promise<vscode.Terminal> {
 	const terminal = vscode.window.createTerminal({ name: id, shellPath: FAKE, env: { FACADE_IT_RECORD: RECORD, FACADE_AGENT: id }, location });
 	terminals.set(id, terminal);
-	await until(`${id}'s fake CLI`, () => fs.existsSync(`${RECORD}.${id}`) || undefined, 20_000);
+	// The fake CLI names its records `#<FACADE_AGENT>` (fakeCli.ts)
+	await until(`${id}'s fake CLI`, () => fs.existsSync(`${RECORD}.#${id}`) || undefined, 20_000);
 	await sleep(500);
 	return terminal;
 }
@@ -1043,10 +1044,11 @@ async function newAgent(): Promise<Card> {
 		await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
 		return undefined;
 	}, 60_000, 100);
-	const found = { runId: card.runId, alias: idOf(card), name: card.name };
-	await until(`the tab of ${idOf(card)}`, () => agentTab(found) || undefined, 20_000);
-	await until(`Pin offered for ${idOf(card)}`, async () => (await state()).cards.find(each => each.runId === card.runId)?.pinnable || undefined, 30_000);
-	await until(`${idOf(card)}'s fake CLI`, () => fs.existsSync(`${RECORD}.${idOf(card)}`) || undefined, 20_000);
+	// The fake CLI's records and input traces name an agent `#aN` (fakeCli.ts)
+	const found = { runId: card.runId, alias: `#${agentNumber(card)}`, name: card.name };
+	await until(`the tab of ${found.alias}`, () => agentTab(found) || undefined, 20_000);
+	await until(`Pin offered for ${found.alias}`, async () => (await state()).cards.find(each => each.runId === card.runId)?.pinnable || undefined, 30_000);
+	await until(`${found.alias}'s fake CLI`, () => fs.existsSync(`${RECORD}.${found.alias}`) || undefined, 20_000);
 	return found;
 }
 
@@ -1076,7 +1078,7 @@ function facadeLog(since: number): string[] {
 
 /** When `card`'s tab first shows its pin mark, polled every 10 ms; undefined where it does not within `ms`. */
 async function pinnedAt(card: Card, ms = 6_000): Promise<number | undefined> {
-	return await until(`${idOf(card)}'s mark`, () => agentTab(card)?.isPinned ? Date.now() : undefined, ms, 10).catch(() => undefined);
+	return await until(`${card.alias}'s mark`, () => agentTab(card)?.isPinned ? Date.now() : undefined, ms, 10).catch(() => undefined);
 }
 
 function frontsNow(): { [column: string]: string } {
@@ -1105,7 +1107,7 @@ async function readyToPin(via: Via, card: Card): Promise<void> {
 		return;
 	}
 	await cmd('facade.selectRow', { run_id: card.runId });
-	await until(`${idOf(card)} selected`, async () => (await state()).cards.find(each => each.selected)?.runId === card.runId || undefined, 5_000);
+	await until(`${card.alias} selected`, async () => (await state()).cards.find(each => each.selected)?.runId === card.runId || undefined, 5_000);
 }
 
 /** The Pin as `via` gives it: with its run from the card's menu, with none from the Command Palette or a key. */
@@ -1162,7 +1164,7 @@ function misdirected(key: Placed, agents: readonly Card[]): boolean {
 	const focus = key.focus ?? '';
 	const pty = /^pty:(.+)$/.exec(key.to);
 	if (pty) {
-		const agent = agents.find(each => idOf(each) === pty[1]);
+		const agent = agents.find(each => each.alias === pty[1]);
 		return !agent || !focus.startsWith('terminal ') || !focus.includes(`"${agent.name}`);
 	}
 	const doc = /^doc:(.+)$/.exec(key.to);
@@ -1205,7 +1207,7 @@ async function f1(via: Via, round: number): Promise<CaseResult> {
 	await resetFacade();
 	await showFile('f1.txt', 1);
 	const agent = await newAgent();
-	await cmd('facade.revealAgent', { run_id: agent.runId });
+	await cmd('facade.openAgent', { run_id: agent.runId });
 	await sleep(800);
 	await readyToPin(via, agent);
 	await sleep(1_000);
@@ -1363,7 +1365,7 @@ async function f4(variant: 'cmd1' | 'cmd3' | 'ctrltab', via: Via): Promise<CaseR
 	let markedLater: number | undefined;
 	if (pinned === undefined) {
 		const asked = Date.now();
-		await cmd('facade.revealAgent', { run_id: agent.runId });
+		await cmd('facade.openAgent', { run_id: agent.runId });
 		const at = await pinnedAt(agent, 3_000);
 		markedLater = at === undefined ? undefined : at - asked;
 	}
@@ -1403,7 +1405,7 @@ async function f3Setup(variant: 'quick' | 'settled'): Promise<void> {
 	await sleep(pause);
 	await showFile(`${prefix}-3.txt`, 3);
 	await sleep(pause);
-	await cmd('facade.revealAgent', { run_id: agents[3].runId });
+	await cmd('facade.openAgent', { run_id: agents[3].runId });
 	await sleep(800 + pause);
 	await showFile(`${prefix}-1.txt`, 1);
 	await sleep(1_500 + pause);
@@ -1496,7 +1498,7 @@ async function f7Setup(variant: 'front' | 'pinned-front'): Promise<void> {
 	// The order they were last active in, the front last
 	const order = [2, 0, 3, 4, 1, 5];
 	for (const index of order) {
-		await cmd('facade.revealAgent', { run_id: agents[index].runId });
+		await cmd('facade.openAgent', { run_id: agents[index].runId });
 		await sleep(3_500);
 	}
 	await pull();
@@ -1822,13 +1824,13 @@ async function f6(kind: 'webview' | 'settings'): Promise<CaseResult> {
  * out - Facade Extension opens an agent's tab in the main window's active group, never in a floating one - and `name` opened over it there.
  */
 async function floatingGroup(agent: Card, name: string): Promise<vscode.TabGroup> {
-	await cmd('facade.revealAgent', { run_id: agent.runId });
+	await cmd('facade.openAgent', { run_id: agent.runId });
 	await sleep(500);
 	await cmd('workbench.action.moveEditorToNewWindow');
 	const group = await until(`${agent.alias}'s tab in a floating window`, () => { const tab = agentTab(agent); return tab && tab.group.viewColumn !== 1 ? tab.group : undefined; }, 8_000);
 	await sleep(800);
 	// Active there with its terminal once: Facade Extension knows a moved tab again so (LIFECYCLE-2.2)
-	await cmd('facade.revealAgent', { run_id: agent.runId });
+	await cmd('facade.openAgent', { run_id: agent.runId });
 	await sleep(1_000);
 	revealedIn = { activeTabGroup: vscode.window.tabGroups.activeTabGroup.viewColumn, activeTab: brief(vscode.window.tabGroups.activeTabGroup.activeTab), activeTerminal: vscode.window.activeTerminal ? unspun(vscode.window.activeTerminal.name) : null, agentTabActive: !!agentTab(agent)?.isActive };
 	await vscode.window.showTextDocument(file(name), { viewColumn: group.viewColumn, preview: false });

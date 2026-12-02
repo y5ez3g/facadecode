@@ -15,6 +15,13 @@ import { createInterface } from 'readline';
 import type { DaemonHelloParams, DaemonHelloResult, DaemonOperations, Response } from '../../base/frameworkProtocol';
 
 /** VS Code's fsPath lowercases the drive letter. Compare it like a path from Node or framework. */
+/** The agent number of a card's full reference, `a3` of `a3@devbox` (PANEL-1.3): what Facade Framework and the fake CLI's records name it by. */
+export function agentNumber(card: { readonly reference: string }): string {
+	const [id] = card.reference.split('@');
+	assert.match(id, /^a\d+$/u, `a card's reference names its agent: ${card.reference}`);
+	return id;
+}
+
 export function normalizeDriveLetter(file: string): string {
 	return process.platform === 'win32' ? file.replace(/^[A-Z]:/u, drive => drive.toLowerCase()) : file;
 }
@@ -322,6 +329,24 @@ export async function frameworkCall<O extends keyof DaemonOperations>(home: stri
 	const reply = await callInFramework(home, op, args);
 	if ('error' in reply) { throw new Error(`${op}: ${JSON.stringify(reply.error)}`); }
 	return reply.result as DaemonOperations[O]['result'];
+}
+
+/**
+ * Every CLI Facade Framework's `program` knows, by name: what `cli.list` lists in the empty scratch home `home`, which is each of its
+ * built-ins, installed on this machine or not. A test home's settings turn off every one it does not point at a fake, so no CLI
+ * installed on the machine can start in a test (CONFIGURATION-1.1). With only the six fakes' built-ins off, Framework 0.0.1 started
+ * this machine's own Devin in a test. `deferIdle` takes the wait for the scratch daemon's idle exit.
+ */
+export async function frameworkClis(program: string, home: string, deferIdle?: (waiting: Promise<void>) => void): Promise<readonly string[]> {
+	fs.mkdirSync(home, { recursive: true });
+	execFileSync(program, ['daemon', '--detach'], { env: { ...process.env, FACADE_HOME: home }, encoding: 'utf8', timeout: 60_000, windowsHide: true });
+	try {
+		const { clis, settings_problem: problem } = await frameworkCall(home, 'cli.list', {});
+		assert.ok(clis.length > 0 && problem === undefined, `Facade Framework lists its CLIs: ${JSON.stringify({ clis, problem })}`);
+		return clis.map(each => each.cli);
+	} finally {
+		await endFramework(home, 60_000, deferIdle);
+	}
 }
 
 export class FrameworkConnectionClosed extends Error {

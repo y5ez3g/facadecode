@@ -37,7 +37,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { DatabaseSync } from 'node:sqlite';
 import type { DaemonOperations, InspectResult } from '../../base/frameworkProtocol';
-import { callInFramework, frameworkCall, detachedStartReference, EDITOR_FLAGS, editorBuildCommit, editorProfile, endFramework, endEditors, fakeClis, newRepository, NO_EDITOR_AI, officialEditor, registeredWindow, sanitizedEnvironment, testProcessCleanup, until } from './editors';
+import { callInFramework, frameworkCall, frameworkClis, frameworkProgram, detachedStartReference, EDITOR_FLAGS, editorBuildCommit, editorProfile, endFramework, endEditors, fakeClis, newRepository, NO_EDITOR_AI, officialEditor, registeredWindow, sanitizedEnvironment, testProcessCleanup, until } from './editors';
 import { checkClosedAgent, lifetimeDriverFiles, windowLifetime } from './windowLifetime';
 import { multiWindowDriverFiles, frameworkMultiWindow, withFrameworkWindows } from './frameworkMultiWindow';
 
@@ -215,10 +215,14 @@ async function main(): Promise<void> {
 	const editors: ChildProcess[] = [];
 	const server = (host: Host) => host.at(`${root}/server`);
 
-	// Every built-in points to a fake on every computer, in the Facade Extension settings file of each, written again with each new Facade Extension root:
-	// the run never starts a person's real CLI (CONFIGURATION-1.1)
+	// Every built-in with a fake points to it on every computer, and every other CLI Facade Framework knows is turned off, in the Facade
+	// Extension settings file of each, written again with each new Facade Extension root: the run never starts a person's real CLI
+	// (CONFIGURATION-1.1)
 	const BUILT_INS = ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi'];
-	const facadeSettings = (fake: string) => JSON.stringify({ clis: Object.fromEntries(BUILT_INS.map(id => [id, { command: fake }])) });
+	const knownClis = await frameworkClis(frameworkProgram(path.join(extension, 'bin')), `${root}/cli-catalog`);
+	const facadeSettings = (fake: string) => JSON.stringify({ clis: Object.fromEntries([
+		...knownClis.map(id => [id, { enabled: false }]), ...BUILT_INS.map(id => [id, { command: fake }])
+	]) });
 	const localFake = path.join(root, 'fake-cli');
 	const localSettings = () => fs.writeFileSync(path.join(facade, 'facade.json'), facadeSettings(localFake), { mode: 0o600 });
 	const settings = {
@@ -513,7 +517,7 @@ node=$("\${SHELL:-sh}" -lc 'command -v node' 2>/dev/null || command -v node)
 					assert.strictEqual(guestCwd, place);
 					const starts = host.run(`cat ${quoted(record + '.starts.#' + original.id)}`).trim();
 					assert.strictEqual(starts, String(original.pid), 'one source of fake CLI startup on the SSH host');
-					await window.act({ kind: 'remove', agent: original.id });
+					await window.act({ kind: 'stop', agent: original.id });
 					await window.act({ kind: 'wait-for-exit', pid: original.pid });
 					await window.close();
 					const { remote, folder, home, platform, machineId, hostPid } = window.ready;

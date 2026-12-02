@@ -14,7 +14,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { BUILT_INS } from './builtinFixtures';
-import { frameworkCall, frameworkListens, frameworkProgram, EDITOR_FLAGS, editorProfile, endFramework, endEditors, fakeClis, newRepository, NO_EDITOR_AI, officialEditor, sanitizedEnvironment, testProcessCleanup } from './editors';
+import { frameworkCall, frameworkClis, frameworkListens, frameworkProgram, EDITOR_FLAGS, editorProfile, endFramework, endEditors, fakeClis, newRepository, NO_EDITOR_AI, officialEditor, sanitizedEnvironment, testProcessCleanup } from './editors';
 import { focusProbe } from './focusProbe';
 import { runRemoteWorktree } from './remoteWorktree';
 import { assertTemporaryState, probeEnvironment } from './probeState';
@@ -212,30 +212,37 @@ async function main(): Promise<void> {
 		'extensions.autoCheckUpdates': false
 	};
 	/**
-	 * Facade Extension's settings file in the Facade Extension root `facade` (CONFIGURATION-1.1): every built-in's command a fake - the suite never starts
-	 * a person's real CLI - each entry of `clis` over its built-in's, an added one as it is, and `yolo` where given.
+	 * Facade Extension's settings file in the Facade Extension root `facade` (CONFIGURATION-1.1): the fakes' built-ins each run a fake and
+	 * every other CLI Facade Framework knows is turned off - the suite never starts a person's real CLI - each entry of `clis` over its
+	 * built-in's, an added one as it is, and `yolo` where given.
 	 */
 	const facadeSettings = (facade: string, clis: { readonly [name: string]: Entry } = {}, yolo?: boolean) => {
 		// Resume listing reads the settings entry's effective environment on the Facade Framework machine.
 		const fixtureEnv = implementation === 'framework' && !nativeLifecycle
 			? { HOME: agentsHome, USERPROFILE: agentsHome, ...isolatedStorage }
 			: undefined;
-		const entries: { [name: string]: Entry } = Object.fromEntries(BUILT_INS.map(cli => [cli.id, {
-			command: launchers[cli.id] ?? fake, ...(fixtureEnv ? { env: fixtureEnv } : {})
-		}]));
+		const entries: { [name: string]: Entry } = Object.fromEntries([
+			...knownClis.map(name => [name, { enabled: false }]),
+			...BUILT_INS.map(cli => [cli.id, { command: launchers[cli.id] ?? fake, ...(fixtureEnv ? { env: fixtureEnv } : {}) }])
+		]);
 		for (const [name, entry] of Object.entries(clis)) {
 			entries[name] = { ...entries[name], ...entry };
 		}
 		fs.mkdirSync(facade, { recursive: true });
 		fs.writeFileSync(path.join(facade, 'facade.json'), `${JSON.stringify({ ...yolo !== undefined ? { yolo } : {}, clis: entries }, undefined, '\t')}\n`, { mode: 0o600 });
 	};
-	/** The entries of the built-ins but `cli`, turned off: `cli` is the one New Agent offers. */
-	const alone = (cli: string) => Object.fromEntries(BUILT_INS.filter(each => each.id !== cli).map(each => [each.id, { enabled: false }]));
+	/** Every CLI Facade Framework knows but `cli`, turned off: `cli` is the one New Agent offers. */
+	const alone = (cli: string) => Object.fromEntries([...new Set([...knownClis, ...BUILT_INS.map(each => each.id)])]
+		.filter(name => name !== cli).map(name => [name, { enabled: false }]));
 	const extension = path.resolve(__dirname, '..', '..', '..', 'extension-it');
 	const windowComponent = path.resolve(__dirname, '..', '..', '..', 'window');
 	/** Facade Framework's programs in the stage, and what a run on the Facade Framework leaves of them in the Facade Extension root `facade`: ended as framework's README ends them. */
 	const frameworkPrograms = frameworkProgram(path.join(extension, 'bin'));
 	const idleChecks: Promise<unknown>[] = [];
+	/** Every CLI Facade Framework knows, read once in a scratch home: the settings above turn off each one that does not run a fake. */
+	const knownClis = await frameworkClis(frameworkPrograms, path.join(root, 'cli-catalog'), waiting => {
+		idleChecks.push(waiting.then(() => undefined, error => error));
+	});
 	const cleanUpFramework = async (facade: string, independentHome = false) => {
 		if (implementation === 'framework') {
 			const exact = expectedTest || expectedDriver;
@@ -855,7 +862,7 @@ async function main(): Promise<void> {
 			if (builtIn) {
 				return;
 			}
-			const off = Object.fromEntries(BUILT_INS.map(cli => [cli.id, { enabled: false }]));
+			const off = alone(CUSTOM_CLI);
 			await run('custom', repo, { FACADE_IT_CLI: CUSTOM_CLI, FACADE_IT_AGENTS_HOME: agentsHome }, { ...off, [CUSTOM_CLI]: { type: 'custom', command: fake, args: ['--from-custom', 'two words'] } });
 		}
 		if (!only || only === 'cross') {
