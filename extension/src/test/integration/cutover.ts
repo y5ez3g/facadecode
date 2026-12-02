@@ -7,17 +7,17 @@
 // the fake CLI PIDs, the Facade Framework agent records and workspace Pins. A driver beside the installed packages runs the editor actions.
 //
 //   exited       the legacy agents' processes ended before the update: the saved Pin is recovered once, by its exact session,
-//                without an action, and the unpinned session is not resumed
-//   live         the cutover's one action freezes the Pin, and recovery follows the released supervisor's grace period
-//   uncertain    the legacy supervisor cannot confirm exit: Facade Framework serves the window while its Pin stays pending
-//   two-windows  as `exited`, with a second window of the same workspace in its own profile: still exactly one recovery
-//   prior-owner  a second profile enters Facade Framework after consent while the released window still owns its runs. The Pin recovers
-//                once after the old window ends its own runs
-//   separate-workspaces   two released windows in different workspaces on one Facade home each upgrade and recover their own Pin.
-//                         The second window still sends terminal input to its original process after the first has switched
+//                the unpinned session is not resumed, and nothing is said
+//   live         with the supervisor's registry entry removed, the reload finds its released listener, stops both agents, confirms
+//                their exits, resumes both sessions with the Pin kept and says so once
+//   uncertain    the legacy supervisor cannot answer: Facade Framework serves the window, nothing is stopped and the Pin stays pending
+//   two-windows  as `live`, with a second candidate window of the same workspace in its own profile: still exactly one recovery
+//   prior-owner  a candidate window of the same workspace opens while the released window still shows its agents: it stops them and
+//                resumes them in its own window
+//   separate-workspaces   two released windows in different workspaces on one Facade home upgrade in sequence. The second window
+//                         keeps its original processes and still sends terminal input to them after the first has upgraded
 //
 // FACADE_IT_RELEASED names the folder of the released legacy pair (0.1.5), FACADE_IT_CURRENT the candidate pair's.
-// The runner clicks the native cutover notification's button through the isolated window's DevTools port (ARCHITECTURE-1.4).
 
 import * as assert from 'assert';
 import { spawn, spawnSync } from 'child_process';
@@ -92,8 +92,23 @@ function pair(dir: string, label: string): { files: string[]; version: string } 
 
 /** The legacy execution owner's processes for the Facade Extension root `facade`: its ptyd, by the path its command line names. */
 function legacyOwners(facade: string): number[] {
-	const found = spawnSync('pgrep', ['-f', path.join(facade, 'extension', 'ptyd')], { encoding: 'utf8' });
-	return found.stdout.split('\n').filter(Boolean).map(Number).filter(pid => Number.isSafeInteger(pid) && pid !== process.pid);
+	const needle = path.join(facade, 'extension', 'ptyd');
+	const found = process.platform === 'win32'
+		? spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${needle.replace(/'/g, "''")}') } | ForEach-Object { $_.ProcessId }`], { encoding: 'utf8' })
+		: spawnSync('pgrep', ['-f', needle], { encoding: 'utf8' });
+	return found.stdout.split(/\r?\n/).filter(Boolean).map(Number).filter(pid => Number.isSafeInteger(pid) && pid !== process.pid);
+}
+
+/** Suspends or resumes one process, as SIGSTOP and SIGCONT do. */
+function suspend(pid: number, resume = false): void {
+	if (process.platform !== 'win32') {
+		process.kill(pid, resume ? 'SIGCONT' : 'SIGSTOP');
+		return;
+	}
+	const call = resume ? 'NtResumeProcess' : 'NtSuspendProcess';
+	const script = `Add-Type -Name Process -Namespace FacadeIt -MemberDefinition '[DllImport("ntdll.dll")] public static extern int ${call}(IntPtr handle);'; [FacadeIt.Process]::${call}((Get-Process -Id ${pid}).Handle) | Out-Null`;
+	const done = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' });
+	assert.strictEqual(done.status, 0, `${call} ${pid}: ${done.stderr}`);
 }
 
 /** This Facade Extension root's managed Facade Framework agents, each with its session and process as `agent.inspect` reports them. */
@@ -105,9 +120,8 @@ async function frameworkAgents(facade: string): Promise<AgentInfo[]> {
 	return Promise.all(agents.filter(agent => agent.type === 'managed').map(async agent => (await frameworkCall(facade, 'agent.inspect', { target: agent.reference })).agent));
 }
 
-/** The cutover offer's text and action (ARCHITECTURE-1.4), as the candidate words them in English. */
-const OFFER = /^Switch to Facade Framework\? This authorizes stopping (\d+) legacy agents and recovering (\d+) saved Pins\./u;
-const ACTION = 'Switch and Resume Pins';
+/** The upgrade's one notification (ARCHITECTURE-1.4), as the candidate words it in English. */
+const UPDATED = /^Facade Extension updated\./u;
 
 type Notice = { readonly message: string; readonly buttons: readonly string[] };
 
@@ -124,24 +138,7 @@ async function notices(window: TestWindow): Promise<Notice[]> {
 	}
 }
 
-/** Clicks the offer's own button in the window's DOM, as a person does; answers whether there was one. */
-async function clickOffer(window: TestWindow): Promise<boolean> {
-	const page = await Workbench.connect(window.port, path.basename(window.folder), 30_000);
-	try {
-		return await page.cdp.evaluate<boolean>(`(() => {
-			const item = [...document.querySelectorAll('.notification-list-item')].find(each =>
-				${OFFER.toString()}.test((each.querySelector('.notification-list-item-message')?.textContent ?? '').trim()));
-			const button = item && [...item.querySelectorAll('.monaco-button')].find(each => (each.textContent ?? '').trim() === ${JSON.stringify(ACTION)});
-			if (!button) { return false; }
-			button.click();
-			return true;
-		})()`);
-	} finally {
-		page.cdp.close();
-	}
-}
-
-/** The cutover journal (ARCHITECTURE-1.4) in the Facade Extension root's extension folder: the legacy runs the offer covers and the saved Pins. */
+/** The cutover journal (ARCHITECTURE-1.4) in the Facade Extension root's extension folder: the legacy runs it stopped and the saved Pins. */
 type Journal = {
 	readonly version: number;
 	readonly runs: readonly {
@@ -309,13 +306,6 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		assertInstalledPair(win, loaded, candidate.version);
 		return loaded;
 	};
-	const reloadCandidate = async (win: TestWindow, previous: Line) => {
-		const before = lines().length;
-		request(win, 'reload');
-		const loaded = await candidateLoaded(win, before);
-		assert.notStrictEqual(loaded.hostPid, previous.hostPid, 'the reload started a new candidate extension host');
-		return loaded;
-	};
 	const verifySettings = async (win: TestWindow) => {
 		request(win, 'settings');
 		const result = await phase('settings', win);
@@ -326,17 +316,41 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 	};
 	const scoped = (workspace: LegacyWorkspace, snapshot = journal(facade)) =>
 		snapshot?.runs.filter(row => row.owner === workspace.saved.key) ?? [];
-	const assertExactRows = (workspace: LegacyWorkspace, rows: ReturnType<typeof scoped>, approved: boolean) => {
-		assert.deepStrictEqual(rows.map(row => [row.run, row.pid, row.approved]).sort(),
-			workspace.agents.map((agent, i) => [agent.run, workspace.pids[i], approved]).sort(),
-			`the journal names only the exact ${workspace.role} cutover processes in this scope`);
+	const assertStoppedRows = (workspace: LegacyWorkspace, rows: ReturnType<typeof scoped>) => {
+		assert.deepStrictEqual(rows.map(row => [row.run, row.pid, row.approved, row.stop]).sort(),
+			workspace.agents.map((agent, i) => [agent.run, workspace.pids[i], true, 'confirmed']).sort(),
+			`the journal names only the exact ${workspace.role} processes the upgrade stopped, each exit confirmed`);
 	};
-	const assertSnapshot = (workspace: LegacyWorkspace, snapshot: Journal) => {
-		assert.deepStrictEqual(snapshot.snapshots[workspace.saved.key], workspace.saved.pins, 'approval froze the original Pin');
+	const assertSnapshot = (workspace: LegacyWorkspace, snapshot: Journal | undefined) => {
+		assert.deepStrictEqual(snapshot?.snapshots[workspace.saved.key], workspace.saved.pins, 'the stop froze the original Pin');
+	};
+	/** The upgrade notifications the windows show, each once, after asking each to open its notification list. */
+	const upgradeNotices = async (wins: readonly TestWindow[]) => {
+		const shown = await Promise.all(wins.map(async win => {
+			const seen = await notices(win).catch((): Notice[] => []);
+			evidence[`notices-${win.role}`] = seen;
+			const updated = seen.filter(notice => UPDATED.test(notice.message));
+			return updated.filter((notice, i) => updated.findIndex(each => JSON.stringify(each) === JSON.stringify(notice)) === i);
+		}));
+		return shown.flat();
+	};
+	const said = async (wins: readonly TestWindow[], text: string) => {
+		for (const win of wins) { request(win, 'showlist'); }
+		await until('the upgrade notification', async () => (await upgradeNotices(wins)).length ? true : undefined, 90_000);
+		await pause(2_000);
+		assert.deepStrictEqual(await upgradeNotices(wins), [{ message: text, buttons: ['Learn More'] }],
+			'one window says once what the upgrade did, with Learn More');
+	};
+	const saidNothing = async (wins: readonly TestWindow[]) => {
+		for (const win of wins) { request(win, 'showlist'); }
+		await pause(2_000);
+		assert.deepStrictEqual(await upgradeNotices(wins), [], 'an upgrade that stopped nothing says nothing');
 	};
 	const managed = () => frameworkAgents(facade);
 	const holding = async (session: string) => (await managed()).filter(agent => agent.session === session);
-	const recoveredExactly = async (win: TestWindow, workspace: LegacyWorkspace, since: number, stillAlive: readonly number[] = []) => {
+	/** The Pin recovered once by its exact session; the unpinned session resumed once too where the upgrade stopped it. */
+	const recoveredExactly = async (win: TestWindow, workspace: LegacyWorkspace, since: number,
+		{ unpinned: resumedUnpinned, stillAlive = [] }: { readonly unpinned: boolean; readonly stillAlive?: readonly number[] }) => {
 		const [pinned, unpinned] = workspace.agents;
 		const original = workspace.saved.pins[0];
 		const agent = await until(`Facade Framework to hold ${pinned.session} as ${original.name}`, async () => {
@@ -356,51 +370,28 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		const newLaunches = launches().slice(since);
 		const snapshot = journal(facade);
 		evidence[`recovery-${win.role}`] = { agent, saved, launches: newLaunches, journal: snapshot };
-		assert.deepStrictEqual(newLaunches.map(launch => launch.pid), [agent.pid], 'one new CLI launch across the Facade home');
-		assert.deepStrictEqual(newLaunches[0].args.slice(0, 2), ['--resume', pinned.session], 'the launch resumed the exact pinned session');
-		const livePids = newLaunches[0].legacyPidsAlive;
-		assert.ok(livePids, 'the fixture recorded legacy processes present at recovery');
-		assert.ok(!livePids.includes(workspace.pids[0]), 'the legacy holder of this Pin exited before CLI recovery');
-		assert.deepStrictEqual(livePids.filter(pid => !workspace.pids.includes(pid)), stillAlive,
-			'the other workspace kept its original PIDs during CLI recovery');
-		assert.deepStrictEqual(await holding(unpinned.session), [], 'the unpinned session stayed out of Facade Framework');
+		const sessions = resumedUnpinned ? [pinned.session, unpinned.session] : [pinned.session];
+		assert.deepStrictEqual(newLaunches.map(launch => launch.args.slice(0, 2)).sort(), sessions.map(session => ['--resume', session]).sort(),
+			'one new CLI launch across the Facade home for each resumed session, each its exact session');
+		assert.strictEqual(newLaunches.find(launch => launch.args[1] === pinned.session)?.pid, agent.pid, 'the Pin holds the launch of its session');
+		for (const launch of newLaunches) {
+			const livePids = launch.legacyPidsAlive;
+			assert.ok(livePids, 'the fixture recorded legacy processes present at recovery');
+			assert.deepStrictEqual(livePids.filter(pid => workspace.pids.includes(pid)), [], 'the legacy holders exited before their sessions resumed');
+			assert.deepStrictEqual(livePids.filter(pid => !workspace.pids.includes(pid)), stillAlive,
+				'the other workspace kept its original PIDs during CLI recovery');
+		}
+		const others = await holding(unpinned.session);
+		if (resumedUnpinned) {
+			assert.deepStrictEqual(others.map(each => [each.process, canonical(each.cwd)]), [['running', canonical(win.folder)]],
+				'one Facade Framework agent resumed the unpinned session in its folder');
+			evidence[`unpinned-${win.role}`] = others[0];
+		} else {
+			assert.deepStrictEqual(others, [], 'the unpinned session stayed out of Facade Framework');
+		}
 		const conversions = Object.values(snapshot?.recoveries ?? {}).filter(recovery => recovery.reference?.agent_id === agent.reference.agent_id);
 		assert.deepStrictEqual(conversions.map(recovery => recovery.reference), [agent.reference], 'the journal confirms one shared Facade Framework reference');
 		return agent;
-	};
-	const shownOffer = async (win: TestWindow) => {
-		let listed = false;
-		return until(`the native consent offer in ${win.role}`, async () => {
-			const seen = await notices(win).catch(() => []);
-			const offer = seen.find(notice => OFFER.test(notice.message));
-			if (offer) { return { seen, offer }; }
-			if (!listed) { request(win, 'showlist'); listed = true; }
-			return undefined;
-		}, 90_000);
-	};
-	const consent = async (win: TestWindow, workspace: LegacyWorkspace, since: number) => {
-		const { seen, offer } = await shownOffer(win);
-		evidence[`notices-${win.role}`] = seen;
-		const [, runs, pins] = OFFER.exec(offer.message)!;
-		assert.deepStrictEqual([Number(runs), Number(pins), offer.buttons], [2, 1, [ACTION]], 'the native offer covers two exact runs and one saved Pin');
-		assert.ok(workspace.pids.every(alive), 'both original processes are live before consent');
-		assert.deepStrictEqual(launches().slice(since), [], 'no CLI launched before consent');
-		if (since === pids.length) {
-			assert.strictEqual(frameworkListens(facade), false, 'Facade Framework waited for the first workspace’s consent');
-		}
-		const before = journal(facade);
-		evidence[`journal-before-${win.role}`] = before;
-		assertExactRows(workspace, scoped(workspace, before), false);
-		assert.ok(await clickOffer(win), 'the native cutover button was clicked');
-		evidence[`accepted-${win.role}`] = ACTION;
-		const approved = await until('approval for the current workspace', () => {
-			const current = journal(facade);
-			const rows = scoped(workspace, current);
-			return rows.length === 2 && rows.every(row => row.approved) ? current : undefined;
-		});
-		evidence[`journal-approved-${win.role}`] = approved;
-		assertExactRows(workspace, scoped(workspace, approved), true);
-		assertSnapshot(workspace, approved);
 	};
 	const dropReleasedSupervisorIndex = () => {
 		const registry = path.join(extensionHome, 'ptyd', 'sockets');
@@ -416,41 +407,28 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		for (const { file } of indexed) { fs.unlinkSync(file); }
 		evidence.removedSupervisorIndex = indexed;
 	};
-	const migrateLive = async (win: TestWindow, workspace: LegacyWorkspace, since: number, stillAlive: readonly number[] = []) => {
-		await install(win, candidate.files);
-		request(win, 'reload');
-		const initial = await candidateLoaded(win);
-		let beforeConsent = initial;
-		if (variant === 'live') {
-			await shownOffer(win);
-			beforeConsent = await reloadCandidate(win, initial);
-		}
-		const beforeApproval = lines().length;
-		await consent(win, workspace, since);
-		const approved = journal(facade);
-		let servingHost = await candidateLoaded(win, beforeApproval);
-		assert.notStrictEqual(servingHost.hostPid, beforeConsent.hostPid, 'the editor entered Facade Framework after consent');
-		if (variant === 'live') {
-			servingHost = await reloadCandidate(win, servingHost);
-			evidence.reloads = { initial, beforeConsent, servingHost };
-		}
-		assert.deepStrictEqual(journal(facade)?.snapshots, approved?.snapshots, 'the frozen Pins survive reload');
-		assert.ok(workspace.pids.every(alive), 'original processes survive while Facade Framework starts');
-		assert.ok(scoped(workspace).every(row => row.approved && !row.nativeStop && !row.stop), 'approval did not take supervisor custody');
-		assert.deepStrictEqual(launches().slice(since), [], 'the live session kept the Pin queued');
-		await verifySettings(win);
+	/** After `win` loaded the candidate: the workspace's legacy agents stopped by the upgrade, both sessions resumed, and one notice. */
+	const upgraded = async (win: TestWindow, workspace: LegacyWorkspace, since: number,
+		{ stillAlive = [], shown = [win] }: { readonly stillAlive?: readonly number[]; readonly shown?: readonly TestWindow[] } = {}) => {
 		await waitExited(workspace);
 		const log = fs.readFileSync(path.join(extensionHome, 'ptyd', 'ptyd.log'), 'utf8');
 		for (const agent of workspace.agents) {
-			assert.ok(log.includes(`Ending run ${agent.run}: its owner connection was absent past its grace period.`),
-				`the released supervisor retired ${agent.run} through its grace period`);
+			assert.ok(!log.includes(`Ending run ${agent.run}: its owner connection was absent past its grace period.`),
+				`the upgrade stopped ${agent.run}, not the released supervisor's grace period`);
 		}
-		const recovered = await recoveredExactly(win, workspace, since, stillAlive);
-		const completed = scoped(workspace);
-		assertExactRows(workspace, completed, true);
-		assert.ok(completed.every(row => !row.nativeStop), 'the candidate dispatched no stops');
-		assert.strictEqual(completed.find(row => row.run === workspace.agents[0].run)?.stop, 'confirmed', 'the retired session has a durable exit');
+		const recovered = await recoveredExactly(win, workspace, since, { unpinned: true, stillAlive });
+		const snapshot = journal(facade);
+		assertStoppedRows(workspace, scoped(workspace, snapshot));
+		assertSnapshot(workspace, snapshot);
+		await said(shown, 'Facade Extension updated. 2 agents resumed.');
+		await verifySettings(win);
 		return recovered;
+	};
+	const migrateLive = async (win: TestWindow, workspace: LegacyWorkspace, since: number, stillAlive: readonly number[] = []) => {
+		await install(win, candidate.files);
+		request(win, 'reload');
+		await candidateLoaded(win);
+		return upgraded(win, workspace, since, { stillAlive });
 	};
 
 	try {
@@ -514,64 +492,49 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 					evidence.peerInputTrace = { ...trace, terminalError: String(error) };
 				}
 			}
-			const b = await migrateLive(second, other, since + 1);
+			const b = await migrateLive(second, other, since + 2);
 			const [retained] = await holding(original.agents[0].session);
-			assert.deepStrictEqual([retained?.reference, retained?.pid, retained?.name], [a.reference, a.pid, a.name], 'workspace A kept its original recovery through workspace B switching');
+			assert.deepStrictEqual([retained?.reference, retained?.pid, retained?.name], [a.reference, a.pid, a.name], 'workspace A kept its original recovery through workspace B upgrading');
 			assert.notDeepStrictEqual(b.reference, a.reference, 'the distinct sessions have separate Facade Framework references');
 			await savedRecoveredPin(facade, original.saved.key, a, { ...original.saved.pins[0], session: original.agents[0].session });
-			assert.deepStrictEqual(launches().slice(since).map(launch => launch.pid), [a.pid, b.pid], 'one new CLI per restored Pin across both upgrades');
-		} else if (variant === 'exited' || variant === 'two-windows') {
+			assert.strictEqual(launches().slice(since).length, 4, 'one new CLI per resumed session across both upgrades');
+		} else if (variant === 'exited') {
 			for (const pid of original.pids) { process.kill(pid, 'SIGTERM'); }
 			await waitExited(original);
 			evidence.exitedBeforeUpdate = original.pids;
 			await install(primary, candidate.files);
-			if (second) { await install(second, candidate.files); }
 			request(primary, 'reload');
-			if (second) { open(second); }
 			await candidateLoaded(primary);
-			if (second) { await candidateLoaded(second); }
-			await recoveredExactly(primary, original, since);
-			for (const win of windows) {
-				await verifySettings(win);
-				request(win, 'showlist');
-				await pause(500);
-				const seen = await notices(win);
-				evidence[`notices-${win.role}`] = seen;
-				assert.deepStrictEqual(seen.filter(notice => OFFER.test(notice.message)), [], 'confirmed prior exits needed no consent');
-			}
+			await recoveredExactly(primary, original, since, { unpinned: false });
+			await verifySettings(primary);
+			await saidNothing([primary]);
+		} else if (variant === 'two-windows' && second) {
+			await install(primary, candidate.files);
+			await install(second, candidate.files);
+			request(primary, 'reload');
+			open(second);
+			await candidateLoaded(primary);
+			await candidateLoaded(second);
+			await upgraded(primary, original, since, { shown: windows });
+			await verifySettings(second);
 		} else if (variant === 'prior-owner' && second) {
+			// The released window stays open: the candidate window of the same workspace stops what it shows.
 			await install(second, candidate.files);
 			open(second);
 			await candidateLoaded(second);
-			await consent(second, original, since);
-			await until('Facade Framework to serve the candidate of the same workspace', () => frameworkListens(facade) || undefined, 60_000);
-			await verifySettings(second);
-			const held = scoped(original);
-			assert.ok(held.every(row => !row.stop && !row.nativeStop), 'no native stop was dispatched while the released window held custody');
-			assert.ok(original.pids.every(alive), 'the released window still owns both original processes while Facade Framework serves the candidate');
-			assert.deepStrictEqual([await managed(), launches().slice(since)], [[], []], 'Pin recovery waited for the old window to release the exact session');
-			evidence.ownerHeld = { rows: held, livePids: original.pids, frameworkAgents: [], launches: [] };
-			request(primary, 'stop');
-			const stopped = await phase('stopped', primary);
-			assert.deepStrictEqual(stopped.runs, original.agents.map(agent => agent.run));
-			evidence.ownerStopped = stopped;
-			await waitExited(original);
-			await recoveredExactly(second, original, since);
+			await upgraded(second, original, since);
 		} else {
 			assert.strictEqual(variant, 'uncertain');
-			await install(primary, candidate.files);
-			request(primary, 'reload');
-			await candidateLoaded(primary);
-			const beforeApproval = lines().length;
-			await consent(primary, original, since);
-			// Suspend only this fixture's supervisor before its grace period can retire these runs.
+			// Suspend only this fixture's supervisor: it can no longer answer which runs it holds or stop them.
 			const owners = legacyOwners(facade);
 			assert.ok(owners.length > 0, 'the scoped execution owner is running');
-			for (const pid of owners) { process.kill(pid, 'SIGSTOP'); suspended.push(pid); }
+			for (const pid of owners) { suspend(pid); suspended.push(pid); }
 			evidence.suspended = { journal: journal(facade), suspendedOwners: owners };
-			const servingHost = await candidateLoaded(primary, beforeApproval);
+			await install(primary, candidate.files);
+			request(primary, 'reload');
+			const servingHost = await candidateLoaded(primary);
 			const settings = await verifySettings(primary);
-			assert.strictEqual(settings.hostPid, servingHost.hostPid, 'the candidate serves Facade Framework after the consent reload');
+			assert.strictEqual(settings.hostPid, servingHost.hostPid, 'the candidate serves Facade Framework');
 			await until('the saved Pin to remain in the workspace import sidecar', () => {
 				const progress = legacyPinProgress(facade)[original.saved.key] as { pending: readonly unknown[] } | undefined;
 				return progress?.pending.length === 1 ? true : undefined;
@@ -584,13 +547,11 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 				progress, launches: launches().slice(since), frameworkListens: frameworkListens(facade) };
 			assert.deepStrictEqual((progress as { pending: readonly unknown[] }).pending, original.saved.pins, 'the Pin stayed deferred');
 			assert.ok(original.pids.every(alive), 'both unconfirmed legacy processes are still live');
-			assert.ok(after);
-			assertExactRows(original, waiting, true);
-			assertSnapshot(original, after);
 			assert.ok(waiting.every(row => !row.stop && !row.nativeStop), 'no stop or exit was assumed');
 			assert.ok(frameworkListens(facade), 'Facade Framework serves this window while the legacy Pin waits');
 			assert.deepStrictEqual(await managed(), [], 'Facade Framework holds no replacement agent');
 			assert.deepStrictEqual(launches().slice(since), [], 'the candidate launched no replacement while exit was uncertain');
+			await saidNothing([primary]);
 		}
 		const workspaces = path.join(extensionHome, 'workspaces');
 		const rosterOwners = fs.readdirSync(workspaces).filter(owner => fs.existsSync(path.join(workspaces, owner, 'orchestrator-workspace.json')));
@@ -603,7 +564,7 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		console.error(`Cutover evidence so far: ${JSON.stringify(evidence)}\nJournal: ${read(path.join(extensionHome, 'legacy-cutover.json'))}\nLaunches: ${read(`${record}.launches`)}\nDriver lines: ${read(out)}\nEditor output:\n${editorOutput}`);
 		throw error;
 	} finally {
-		for (const pid of suspended) { try { process.kill(pid, 'SIGCONT'); } catch { /* ended */ } }
+		for (const pid of suspended) { try { suspend(pid, true); } catch { /* ended */ } }
 		// Cleanup targets only the fake CLIs recorded for this fixture and the processes of these profiles.
 		for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); } catch { /* ended */ } }
 		try {

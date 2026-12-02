@@ -275,47 +275,6 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		assert.deepStrictEqual(shown, Array(3).fill({ text: failure.message, items: ['Reload Window'] }));
 	});
 
-	test('a missing Facade Framework program reports the error without activating an execution engine', async () => {
-		const vscode = api();
-		const service = withModules({ vscode, './framework/index': {
-			activateFramework: () => assert.fail('attempted to launch the missing program')
-		} })<typeof import('../host/service')>(require.resolve('../host/service'));
-		const windowContext = context();
-		const failure = await service.activateFacade(windowContext as never).then(() => assert.fail('Facade Extension started'), (err: unknown) => err);
-		assert.match((failure as Error).message, /Framework program is missing/);
-		assert.ok(!executed.includes(WINDOW_TERMINALS_COMMAND));
-		service.sayActivationFailed(windowContext as never, failure);
-		assert.match(shown[0].text, /Framework program is missing/);
-	});
-
-	test('a failed first legacy inventory remains pending and retries (ARCHITECTURE-1.4)', async () => {
-		const { FACADE_PROGRAM } = await import('../host/framework/daemonTypes');
-		const program = path.join(temp, FACADE_PROGRAM);
-		fs.mkdirSync(path.dirname(program), { recursive: true });
-		fs.writeFileSync(program, '');
-		let checks = 0;
-		const vscode = { ...api(),
-			Disposable: { from: (...parts: { dispose(): void }[]) => ({ dispose: () => parts.forEach(part => part.dispose()) }) }
-		};
-		const { prepareFramework } = withModules({ vscode, './legacyCutover': {
-			checkLegacyCutover: async () => {
-				if (++checks === 1) { throw new Error('legacy supervisor records are busy'); }
-				return { ready: false, unavailable: ['could not read legacy supervisor status'], waitingForOwner: 0, unconfirmed: 0 };
-			}
-		} })<typeof import('../host/implementation')>(require.resolve('../host/implementation'));
-		const pending = await prepareFramework(context() as never, temp);
-		assert.ok(pending);
-		try {
-			await new Promise(resolve => setImmediate(resolve));
-			await commands.get('facade.newAgent')!();
-			assert.strictEqual(checks, 2);
-			assert.match(informed[0].text, /could not read legacy supervisor status/);
-			assert.ok(!executed.includes('workbench.action.reloadWindow'));
-		} finally {
-			pending.dispose();
-		}
-	});
-
 	test('Facade Extension: Home that the person set is this window\'s Facade home before anything reads it: FACADE_HOME for what the window starts, and for its terminals; never set, FACADE_HOME is left as it is (ARCHITECTURE-3.1)', async () => {
 		const before = process.env.FACADE_HOME;
 		try {
@@ -323,7 +282,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 			const verified: string[] = [];
 			const connected: string[] = [];
 			const service = withModules({ vscode: api(),
-				'./implementation': { prepareFramework: async (_context: unknown, home: string) => { verified.push(home); } },
+				'./implementation': { legacyPredecessor: async (_context: unknown, home: string) => { verified.push(home); } },
 				'./framework/index': { activateFramework: async (_context: unknown, deps: { root: string }) => {
 					connected.push(deps.root);
 					return async () => undefined;

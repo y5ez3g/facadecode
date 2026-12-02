@@ -14,6 +14,7 @@ import { registerFrameworkUi, type FrameworkUiDeps } from '../../ui/commands/ind
 import { registerWorktreeCommands } from '../../ui/commands/worktree';
 import { WindowColours } from '../terminal/terminalColours';
 import { WindowHuman } from '../human';
+import { stopLegacyAgents } from '../implementation';
 import type { LegacyMigrationSource } from '../legacyPins';
 import { createWorktreeService } from '../locations/index';
 import { facadeInTerminals, startEnvironment } from './environment';
@@ -104,6 +105,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			log: log.event
 		});
 		disposables.push(link);
+		const legacyUpgrade = await stopLegacyAgents(deps.home, deps.legacy?.predecessor, log.event);
 		step = vscode.l10n.t('open the workspace state');
 		const workspace = openFrameworkWorkspace(context, {
 			home: deps.home,
@@ -193,6 +195,8 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			const knownRuns = members.map(reference => ({ run: agentKey(reference), reference }));
 			// A pending legacy roster can already have local Pins available for recovery.
 			if (imported || pins.length || workspace.pendingLegacyPins().length) { await agents.restorePins(); }
+			await legacyUpgrade?.resume({ machineId: link.machineId, resume: candidate => agents.resume(candidate),
+				pinned: id => workspace.snapshot().pins.some(pin => pin.id === id && pin.agent !== undefined) });
 			await terminals.pinnedSequenceOver(knownRuns);
 		}).catch(notifyError).finally(() => agents.recheckLegacyPins());
 		const settings = frameworkSettings({ status: () => link.call('daemon.status', {}), log });

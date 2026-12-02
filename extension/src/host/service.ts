@@ -12,9 +12,8 @@ import { activateFramework } from './framework/index';
 import { openFacadeSettings } from './framework/settings';
 import { DaemonError } from './framework/types';
 import { homeReloadText, UnusableHome, unusableHomeText, useFacadeHome } from './home';
-import { prepareFramework } from './implementation';
+import { legacyPredecessor } from './implementation';
 import { legacyPinMigration } from './legacyCutover';
-import type { LegacyPredecessor } from './legacyPins';
 
 /**
  * Why this window's Facade Extension could not start, in the person's words: shown as it is; `reloadHelps` where reloading tries again, and
@@ -85,10 +84,7 @@ export async function activateFacade(context: vscode.ExtensionContext): Promise<
 	}
 	const root = facadeRoot();
 	const home = path.join(root, 'extension');
-	let predecessor: LegacyPredecessor | undefined;
-	const pending = await prepareFramework(context, home, prior => { predecessor = prior; });
-	if (pending) { return async () => pending.dispose(); }
-
+	const predecessor = await legacyPredecessor(context, home);
 	await vscode.commands.executeCommand('setContext', 'facade.implementation', 'framework');
 	try {
 		return await activateFramework(context, { root, home, legacy: { predecessor, pins: owner => legacyPinMigration(home, owner) } });

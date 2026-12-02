@@ -73,7 +73,7 @@
 			"Connection and reconnect": ["ChangedParams", "DAEMON_API_VERSIONS", "DaemonHelloParams", "DaemonHelloResult", "DaemonTopics", "ErrorBody", "ErrorData", "WatchEndedParams", "WatchResult"],
 			"Directory catalog and history": ["DaemonOperations", "LocationInfo", "LocationListArgs", "LocationListResult", "MachineInfo"],
 			"Editor tabs": ["AgentRef", "DaemonTopics"],
-			"Legacy migration": ["AgentRef"],
+			"Legacy migration": ["AgentRef", "ResumeCandidate"],
 			"New Agent flow": ["DaemonOperations"],
 			"Pin recovery": ["AgentInfo", "DaemonOperations", "DaemonTopics", "ResumeCandidateTarget"],
 			"Root": ["DaemonTopics"],
@@ -109,6 +109,7 @@
 			"Window identity": ["withFileLock"]
 		},
 		"base/ownership.ts": {
+			"Legacy migration": ["OwnerClaim"],
 			"Stale tab cleanup": ["OwnerClaim", "isOwnerClaim"],
 			"Window identity": ["OwnerClaim", "isOwnerClaim"]
 		},
@@ -177,7 +178,6 @@
 			"Root": ["connectFramework"]
 		},
 		"host/framework/daemonTypes.ts": {
-			"Legacy migration": ["FACADE_PROGRAM"],
 			"Root": ["FACADE_PROGRAM"],
 			"Typed queries and subscriptions": ["DaemonError", "WatchListener", "encodeTerminalInput"]
 		},
@@ -219,7 +219,7 @@
 			"Root": ["WindowHuman"]
 		},
 		"host/implementation.ts": {
-			"Root": ["prepareFramework"]
+			"Root": ["legacyPredecessor", "stopLegacyAgents"]
 		},
 		"host/legacyCutover.ts": {
 			"Root": ["legacyPinMigration"]
@@ -227,7 +227,7 @@
 		"host/legacyPins.ts": {
 			"Agent operations": ["LegacyResumeTarget"],
 			"Pin recovery": ["LegacyResumeAttempt", "LegacyResumeTarget", "LegacySessionPin"],
-			"Root": ["LegacyMigrationSource", "LegacyPredecessor"],
+			"Root": ["LegacyMigrationSource"],
 			"Roster and Pins": ["LEGACY_STATE_FILE", "LegacyMigrationSource", "LegacyPinMigration", "LegacySessionPin", "isFrameworkPin", "isLegacySessionPin", "isLegacyWorkspaceKey", "legacyStateFile", "readLegacyPins"]
 		},
 		"host/locations/gitEvents.ts": {
@@ -247,6 +247,7 @@
 		},
 		"host/notify.ts": {
 			"Agent pickers": ["notificationText"],
+			"Legacy migration": ["showNotification"],
 			"Window identity": ["showNotification"]
 		},
 		"host/terminal/agentPty.ts": {
@@ -271,6 +272,9 @@
 			"Roster and Pins": ["facadeHome"],
 			"Window identity": ["FACADE_HOME_VARIABLE", "isFullyQualified"]
 		},
+		"record/ownership.ts": {
+			"Legacy migration": ["nextOwnerClaim"]
+		},
 		"record/workspace.ts": {
 			"Legacy migration": ["resolveWorkspaceRecord"]
 		},
@@ -282,7 +286,6 @@
 		"ui/catalog.ts": {
 			"Agent pickers": ["COMMANDS"],
 			"Git worktrees": ["COMMANDS", "PANEL_VIEW"],
-			"Legacy migration": ["COMMANDS", "PANEL_VIEW"],
 			"New Agent flow": ["COMMANDS"],
 			"Root": ["COMMANDS", "PANEL_VIEW", "TEST_COMMANDS"],
 			"Webview": ["CONTEXT", "PANEL_VIEW"],

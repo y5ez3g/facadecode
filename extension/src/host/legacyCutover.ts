@@ -13,17 +13,20 @@ import { withLongFileLock } from '../base/lock';
 import { ptydRecords } from '../base/ptydRegistry';
 import { isSameStart, processStartTimeAsync, processStartTimeOfAsync } from '../base/system';
 import type { Pin } from '../core/ports';
+import { nextOwnerClaim } from '../record/ownership';
 import {
 	EARLIER_PROTOCOLS, PTYD_PROTOCOL, PtydClient, ptydListenerLockedAt, ptydSocketPath, releasedPtydSockets, within, type RunInfo,
 } from './migration/supervisor';
 import {
-	isLegacyWorkspaceKey, legacyStateFile, readLegacyPins, type LegacyPinInput, type LegacyPinMigration,
+	isLegacySessionPin, isLegacyWorkspaceKey, legacyStateFile, readLegacyPins, type LegacyPinInput, type LegacyPinMigration,
 	type LegacyPinOutcome, type LegacyResumeAttempt, type LegacySessionPin, type SharedPinRecovery,
 } from './legacyPins';
 import { isPin } from './pins';
 
 const PROTOCOLS = [...EARLIER_PROTOCOLS, PTYD_PROTOCOL];
 const JOURNAL_WAIT_MS = 16_000;
+/** How long a stopped legacy agent has after its hang-up before the supervisor kills it. */
+const TERMINATE_GRACE_MS = 2_000;
 
 interface Endpoint {
 	readonly socket: string;
@@ -45,10 +48,6 @@ interface LegacyRunIdentity {
 	readonly builtIn?: string;
 	readonly sessionId?: string;
 	readonly pin?: string;
-}
-
-export interface LegacyCutoverScope {
-	readonly owner: string;
 }
 
 interface ObservedRun {
@@ -83,22 +82,28 @@ interface RecoveryRecord {
 	readonly runs?: readonly string[];
 }
 
-export interface CutoverState {
-	readonly ready: boolean;
-	readonly unavailable: readonly string[];
-	readonly unconfirmed: number;
-	readonly pendingExits?: readonly string[];
-	readonly waitingForOwner: number;
-	readonly plan?: CutoverPlan;
+/** A legacy agent this window stopped, with what Facade Framework needs to resume its session. */
+export interface StoppedRun {
+	readonly run: string;
+	readonly cli: string;
+	readonly cwd: string;
+	readonly sessionId?: string;
+	/** The ID of the workspace's saved Pin that holds it, where one does. */
+	readonly pin?: string;
 }
 
-export interface CutoverPlan {
-	readonly runs: readonly ObservedRun[];
-	readonly snapshots: Readonly<Record<string, LegacyPinInput>>;
+export interface LegacyStop {
+	/** Each run whose exit is confirmed. */
+	readonly stopped: readonly StoppedRun[];
+	/** Each run asked to stop whose exit the supervisor could not confirm: its session stays fenced. */
+	readonly unconfirmed: readonly string[];
+	/** What the log keeps: unreadable supervisors and refused stops. */
+	readonly facts: readonly string[];
 }
 
 interface Listing {
 	readonly endpoint: Endpoint;
+	readonly pid?: number;
 	readonly incarnation?: string;
 	readonly publishedIncarnation?: string;
 	readonly runs: readonly RunInfo[];
@@ -298,7 +303,7 @@ async function open(endpoint: Endpoint): Promise<Listing> {
 		if ((released || pid !== undefined) && !listenerIncarnation && !publishedIncarnation) {
 			throw new Error('The legacy supervisor has no verified listener lock or registry record.');
 		}
-		return { endpoint, incarnation: listenerIncarnation ?? publishedIncarnation, publishedIncarnation, runs: await list(client) };
+		return { endpoint, pid: client.pid, incarnation: listenerIncarnation ?? publishedIncarnation, publishedIncarnation, runs: await list(client) };
 	} catch (error) {
 		return { endpoint, runs: [], unavailable: `${endpoint.socket}: ${messageOf(error)}` };
 	} finally {
@@ -355,18 +360,6 @@ function frozenPins(record: CutoverRecord, owner: string): LegacyPinInput | unde
 	return pins === undefined ? undefined : { pins, unrecognized: record.unrecognizedPins?.[owner] ?? [] };
 }
 
-function planFor(home: string, record: CutoverRecord, owner: string, runs: readonly ObservedRun[]): CutoverPlan {
-	const snapshots = { [owner]: frozenPins(record, owner) ?? readLegacyPins(legacyStateFile(home, owner)) ?? {
-		pins: [], unrecognized: [],
-	} };
-	return { runs, snapshots };
-}
-
-export function cutoverPlanIdentity(plan: CutoverPlan): string {
-	return JSON.stringify([plan.runs.map(({ socket, owner, run, pid, startedAt, incarnation }) =>
-		[socket, owner, run, pid, startedAt, incarnation]), plan.snapshots]);
-}
-
 interface Scan {
 	readonly listings: readonly Listing[];
 	readonly unavailable: readonly string[];
@@ -410,71 +403,93 @@ async function reconcile(before: CutoverRecord, scan: Scan, relevant: (row: Obse
 	return { ...before, runs: [...runs.values()] };
 }
 
-function isActiveRun(scan: Scan, run: ObservedRun): boolean {
-	return scan.listings.some(listing => listing.runs.some(row => !row.exited && sameRun(run, listing, row)));
+/** The saved Pin that holds this run, by its Pin ID or its exact session. */
+function pinOf(pins: readonly Pin[], identity: LegacyRunIdentity | undefined): Pin | undefined {
+	if (!identity) { return undefined; }
+	return pins.find(pin => pin.id === identity.pin && pin.conversation.environment === identity.environment)
+		?? (identity.sessionId ? pins.find(pin => isLegacySessionPin(pin) && sameConversation(pin, identity)) : undefined);
 }
 
-function awaitingConsent(before: CutoverRecord, owner: string): readonly ObservedRun[] {
-	// A still-active older window can start more work after consent. The approved snapshot and run set remain fixed.
-	if (frozenPins(before, owner)) { return []; }
-	return before.runs.filter(run => run.owner === owner && !run.approved && run.stop !== 'confirmed');
+/** Asks the released supervisor to end this workspace's runs it lists there, as a newer activation of the workspace does. */
+async function stopAt(home: string, owner: string, listing: Listing, runs: readonly ObservedRun[],
+	requested: (run: ObservedRun) => void, facts: string[]): Promise<void> {
+	const { endpoint } = listing;
+	if (endpoint.protocol !== PTYD_PROTOCOL || !listing.incarnation) {
+		facts.push(`Did not stop ${runs.length} legacy agents at ${endpoint.socket}: its supervisor speaks protocol ${endpoint.protocol}.`);
+		return;
+	}
+	let client: PtydClient | undefined;
+	try {
+		client = await PtydClient.join(endpoint.socket, endpoint.protocol);
+		if (!client || client.pid !== listing.pid || client.build !== endpoint.build) {
+			throw new Error('The legacy supervisor changed after it listed the runs.');
+		}
+		await client.request('claim', nextOwnerClaim(owner, home));
+		for (const run of runs) {
+			requested(run);
+			const result = await client.request('terminate', { run: run.run, graceMs: TERMINATE_GRACE_MS });
+			if (result !== 'terminated' && result !== 'already_exited') {
+				facts.push(`The legacy supervisor answered ${result} to the stop of ${run.run}.`);
+			}
+		}
+	} catch (error) {
+		facts.push(`Could not stop the legacy agents at ${endpoint.socket}: ${messageOf(error)}`);
+	} finally {
+		client?.dispose();
+	}
 }
 
-function consentPlan(home: string, before: CutoverRecord, scan: Scan, owner: string): CutoverPlan | undefined {
-	const runs = awaitingConsent(before, owner);
-	return runs.length && runs.every(run => isActiveRun(scan, run)) ? planFor(home, before, owner, runs) : undefined;
-}
-
-/** Revalidate the identities and immutable Pin input the person was actually shown. */
-export async function approveLegacyCutover(home: string, scope: LegacyCutoverScope, offered: CutoverPlan): Promise<boolean> {
+/**
+ * ARCHITECTURE-1.4: stops this workspace's legacy agents, and no other workspace's, and confirms each exit. The workspace's
+ * saved Pins are frozen first, because a released window of the same workspace that is still open can drop a Pin as its agent ends.
+ */
+export async function stopLegacyRuns(home: string, owner: string): Promise<LegacyStop> {
 	return withLongFileLock(journal(home), async () => {
 		const before = readCutover(home);
-		const observed = await scan(home, before);
-		const checked = await reconcile(before, observed, row => row.owner === scope.owner);
-		const latest = consentPlan(home, checked, observed, scope.owner);
-		if (!latest || cutoverPlanIdentity(latest) !== cutoverPlanIdentity(offered)) { return false; }
-		const source = latest.snapshots[scope.owner];
-		const approved = new Set(latest.runs.map(runKey));
-		save(home, before, {
-			...checked,
-			snapshots: { ...checked.snapshots, [scope.owner]: source.pins },
-			unrecognizedPins: { ...checked.unrecognizedPins, [scope.owner]: source.unrecognized },
-			runs: checked.runs.map(run => approved.has(runKey(run)) ? { ...run, approved: true } : run),
-		});
-		return true;
-	}, JOURNAL_WAIT_MS);
-}
-
-const READY: CutoverState = { ready: true, unavailable: [], waitingForOwner: 0, unconfirmed: 0 };
-
-function pendingStatus(record: CutoverRecord, fresh: Scan, owner: string): CutoverState {
-	const requested = record.runs.filter(run => run.owner === owner && run.nativeStop && run.stop === 'requested');
-	const pending = [...awaitingConsent(record, owner), ...requested];
-	if (!pending.length) { return READY; }
-	const unavailable = fresh.listings.flatMap(listing => listing.unavailable
-		&& pending.some(run => run.socket === listing.endpoint.socket) ? [listing.unavailable] : []);
-	const pendingExits = pending.filter(run => !isActiveRun(fresh, run))
-		.map(run => `${run.run} (${run.socket}, PID ${run.pid})`);
-	return { ready: false, unavailable, unconfirmed: pending.length, pendingExits, waitingForOwner: 0 };
-}
-
-/** ARCHITECTURE-1.4. Inventory elsewhere can qualify a Pin, but cannot keep this window out of Facade Framework. */
-export async function checkLegacyCutover(home: string, scope?: LegacyCutoverScope): Promise<CutoverState> {
-	if (!scope) { return READY; }
-	return withLongFileLock(journal(home), async () => {
-		const before = readCutover(home);
+		const ours = (row: ObservedRun) => row.owner === owner;
 		const fresh = await scan(home, before);
-		const checked = await reconcile(before, fresh, row => row.owner === scope.owner);
-		save(home, before, checked);
-		const plan = consentPlan(home, checked, fresh, scope.owner);
-		if (plan) { return { ...READY, ready: false, plan }; }
-		// Protocol 17 reports run attachment, never whether another socket holds the workspace claim.
-		// Keep the supervisor's own grace period intact and leave live sessions fenced during Pin recovery.
-		return pendingStatus(checked, fresh, scope.owner);
-	}, JOURNAL_WAIT_MS).catch(error => {
-		if (error instanceof InvalidCutoverRecord) { return READY; }
-		throw error;
-	});
+		const facts = [...fresh.unavailable, ...fresh.listings.flatMap(listing => listing.unavailable ? [listing.unavailable] : [])];
+		let record = await reconcile(before, fresh, ours);
+		const reconciled = record;
+		const live = fresh.listings.map(listing => ({ listing, runs: listing.runs.filter(row => row.owner === owner && !row.exited)
+			.map(row => reconciled.runs.find(each => runKey(each) === runKey(observed(listing, row))))
+			.filter((run): run is ObservedRun => run !== undefined && run.stop !== 'confirmed') })).filter(each => each.runs.length);
+		if (!live.length) {
+			save(home, before, record);
+			return { stopped: [], unconfirmed: [], facts };
+		}
+		if (!frozenPins(record, owner)) {
+			const source = readLegacyPins(legacyStateFile(home, owner)) ?? { pins: [], unrecognized: [] };
+			record = { ...record, snapshots: { ...record.snapshots, [owner]: source.pins },
+				unrecognizedPins: { ...record.unrecognizedPins, [owner]: source.unrecognized } };
+		}
+		save(home, before, record);
+		const requested = (run: ObservedRun) => {
+			const next = { ...record, runs: record.runs.map(each => runKey(each) === runKey(run)
+				? { ...each, approved: true, stop: each.stop ?? 'requested' as const } : each) };
+			save(home, record, next);
+			record = next;
+		};
+		for (const { listing, runs } of live) {
+			await stopAt(home, owner, listing, runs, requested, facts);
+		}
+		const after = await reconcile(record, await scan(home, record), ours);
+		save(home, record, after);
+		const pins = frozenPins(after, owner)?.pins ?? [];
+		const stopped: StoppedRun[] = [];
+		const unconfirmed: string[] = [];
+		for (const run of live.flatMap(each => each.runs)) {
+			const now = after.runs.find(each => runKey(each) === runKey(run));
+			if (now?.stop !== 'confirmed') {
+				if (now?.stop === 'requested') { unconfirmed.push(run.run); }
+				continue;
+			}
+			const identity = now.identity ?? run.identity;
+			stopped.push({ run: run.run, cli: identity?.cli ?? '', cwd: identity?.cwd ?? '', sessionId: identity?.sessionId,
+				pin: pinOf(pins, identity)?.id });
+		}
+		return { stopped, unconfirmed, facts };
+	}, JOURNAL_WAIT_MS);
 }
 
 function normalizedFolder(folder: string): string {
@@ -528,8 +543,10 @@ export function legacyPinMigration(home: string, owner: string): LegacyPinMigrat
 				readonly reference?: AgentRef;
 				readonly previous?: ReturnType<typeof previousAttempt>;
 			} | undefined => {
-				const exact = record.runs.filter(row => exactPinRun(pin, row));
-				if (!pin.conversation.sessionId && exact.length > 1) { return; }
+				const matching = record.runs.filter(row => exactPinRun(pin, row));
+				// ARCHITECTURE-6.2 case 3: a sessionless Pin that several legacy runs match is none's alone. It goes on unmatched,
+				// so that a new agent starts with its name, CLI and folder.
+				const exact = !pin.conversation.sessionId && matching.length > 1 ? [] : matching;
 				const key = recoveryKey(pin, owner, exact[0]);
 				const runs = exact.map(run => JSON.stringify([run.incarnation, runKey(run)]));
 				return { key, runs, reference: record.recoveries?.[key]?.reference };

@@ -32,11 +32,27 @@ const ANSWER = `${ESC}]7501;?:`;
 
 const record = process.env.FACADE_IT_RECORD!;
 const legacyPidsFile = `${record}.legacy-pids`;
+/**
+ * Whether the process with this PID is the legacy CLI that launched with it. Windows soon gives an ended process's PID to another:
+ * the one holding it is that CLI only where it started before the CLI recorded its launch in `<record>.launches`.
+ */
+const legacyAlive = (pid: number) => {
+	try { process.kill(pid, 0); }
+	catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') { return false; } }
+	if (process.platform !== 'win32') { return true; }
+	const launched = fs.readFileSync(`${record}.launches`, 'utf8').split('\n').filter(Boolean)
+		.map(line => JSON.parse(line) as { readonly at: number; readonly pid: number }).find(launch => launch.pid === pid);
+	try {
+		const started = Date.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+			`(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`], { encoding: 'utf8' }).trim());
+		return !launched || !(started > launched.at);
+	} catch {
+		// Gone since, or another user's process, whose start this user may not read: not the legacy CLI
+		return false;
+	}
+};
 const legacyPidsAlive = fs.existsSync(legacyPidsFile)
-	? (JSON.parse(fs.readFileSync(legacyPidsFile, 'utf8')) as number[]).filter(pid => {
-		try { process.kill(pid, 0); return true; }
-		catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
-	})
+	? (JSON.parse(fs.readFileSync(legacyPidsFile, 'utf8')) as number[]).filter(legacyAlive)
 	: undefined;
 // The legacy implementation says `#a1`, framework `a1`: the files this fixture leaves, and the tests that read them, name it `#a1` on both
 const agent = `#${process.env.FACADE_AGENT!.replace(/^#/, '').split('@')[0]}`;
