@@ -528,7 +528,9 @@ pub(super) fn ramp(options: &SuiteOptions, recorder: &mut Recorder) {
             }
         }
         if stop.is_none() {
-            idle_phase(&ramp, &mut row, &agents, recorder);
+            let watched = agent_pids(&mut wire, &agents, &clis);
+            let mut resources = ResourceSampler::new(&ramp, &watched);
+            idle_phase(&ramp, &mut row, &mut resources, recorder);
             let busy: Vec<RealAgent> = agents
                 .iter()
                 .filter(|agent| !row.waiting.contains(&agent.name))
@@ -536,7 +538,15 @@ pub(super) fn ramp(options: &SuiteOptions, recorder: &mut Recorder) {
                 .collect();
             if options.soak_seconds > 0 {
                 // The hold test: this level only, kept busy, then idle.
-                stop = Some(soak::soak(&ramp, &mut row, &busy, &probe, recorder, level));
+                stop = Some(soak::soak(
+                    &ramp,
+                    &mut row,
+                    &busy,
+                    &probe,
+                    &mut resources,
+                    recorder,
+                    level,
+                ));
                 for agent in &agents {
                     ramp.save_screen(level, &agent.name, &agent.id);
                 }
@@ -545,10 +555,10 @@ pub(super) fn ramp(options: &SuiteOptions, recorder: &mut Recorder) {
                 break;
             }
             // The machine, Facade and each CLI every second while the agents work.
-            let watched = agent_pids(&mut wire, &agents, &clis);
             let sampling = AtomicBool::new(true);
             let loads = std::thread::scope(|scope| {
-                let sampler = scope.spawn(|| sample_load(&ramp, &watched, &sampling));
+                let sampler =
+                    scope.spawn(|| sample_load(&mut resources, &options.suite, level, &sampling));
                 busy_phase(&ramp, &mut wire, &mut row, &busy, &probe, recorder, level);
                 // Agents that began waiting for the person during the busy work are left out
                 // of the throughput.
@@ -560,7 +570,7 @@ pub(super) fn ramp(options: &SuiteOptions, recorder: &mut Recorder) {
                 sampling.store(false, Ordering::Relaxed);
                 sampler.join().unwrap_or_default()
             });
-            note_load(recorder, &options.suite, &mut row, level, loads);
+            note_load(recorder, &mut row, level, loads);
             for agent in &agents {
                 ramp.save_screen(level, &agent.name, &agent.id);
                 // A quota or throttle that ended a turn: an external limit, not Facade's.
@@ -643,17 +653,17 @@ pub(super) fn ramp(options: &SuiteOptions, recorder: &mut Recorder) {
     drop(wire);
     drop(_cleanup);
     // Does the memory come back?
+    let mut resources = ResourceSampler::new(&ramp, &[]);
     let began = Instant::now();
     let mut round = 0;
     while began.elapsed() < Duration::from_secs(options.cooldown_seconds) {
         std::thread::sleep(
             (began + secs(5) * (round + 1)).saturating_duration_since(Instant::now()),
         );
-        let mut parts = facade_usage(&ramp, &perf::process_parents(), &[]);
-        parts.insert("seconds".into(), json!(began.elapsed().as_secs_f64()));
+        let sample = resources.take(&options.suite, "ramp.real.cooldown", round);
         record(
             recorder,
-            resource_sample(&options.suite, "ramp.real.cooldown", 1, round, parts),
+            sample.part("seconds", began.elapsed().as_secs_f64()),
         );
         round += 1;
     }
@@ -920,115 +930,63 @@ fn agent_pids(wire: &mut Wire, agents: &[RealAgent], clis: &[Cli]) -> Vec<(Strin
         .collect()
 }
 
-/// One look of the load sampler: when, the machine, each bucket's CPU seconds so far, and the
-/// paging counters.
-type Look = (
-    Instant,
-    perf::Machine,
-    HashMap<String, f64>,
-    Map<String, Value>,
-);
+/// The test home's services and CLI roots are resolved before starting the load. A sample can
+/// then read the whole process tree even when the caller's descriptor table is full.
+struct ResourceSampler<'a> {
+    daemon: Option<i32>,
+    keeper: Option<i32>,
+    agents: &'a [(String, i32)],
+    process: perf::ProcessSampler,
+}
 
-/// What the load sampler took: its samples, and its own cost.
+impl<'a> ResourceSampler<'a> {
+    fn new(ramp: &Ramp, agents: &'a [(String, i32)]) -> Self {
+        Self {
+            daemon: ramp.pid("daemon"),
+            keeper: ramp.pid("keeper"),
+            agents,
+            process: perf::ProcessSampler::default(),
+        }
+    }
+
+    fn take(&mut self, suite: &str, cell: &str, round: u32) -> Sample {
+        let mut sample = Sample::new(suite, cell, 1, round);
+        match self.process.sample(self.daemon, self.keeper, self.agents) {
+            Ok((at, parts)) => {
+                sample.at_ns = at;
+                sample.parts = parts;
+                sample
+            }
+            Err(error) => sample.failed(format!("process snapshot: {error}")),
+        }
+    }
+}
+
+/// What the load sampler took, and its own cost.
 #[derive(Default)]
 struct Loads {
-    samples: Vec<Map<String, Value>>,
+    samples: Vec<Sample>,
     cpu_s: f64,
     wall_s: f64,
 }
 
-/// Every second until `sampling` ends: the machine's CPU and memory and paging, Facade's own
-/// processes (daemon, keeper, relays, OpenConsole), and each CLI over its agents' processes,
-/// CPU as a percent of one core over the second and memory as each platform counts it. One
-/// process table a second (on Unix one `ps`), and its own thread's CPU time is kept apart.
-fn sample_load(ramp: &Ramp, watched: &[(String, i32)], sampling: &AtomicBool) -> Loads {
+/// Takes a process snapshot every second until the busy phase ends.
+fn sample_load(
+    sampler: &mut ResourceSampler<'_>,
+    suite: &str,
+    level: usize,
+    sampling: &AtomicBool,
+) -> Loads {
     let mut loads = Loads::default();
-    let mut before: Option<Look> = None;
-    let daemon = ramp.pid("daemon");
-    let keeper = ramp.pid("keeper");
+    let cell = format!("ramp.real.L{level}.load");
     while sampling.load(Ordering::Relaxed) {
         let began = Instant::now();
         let cpu_before = perf::thread_cpu_seconds();
-        let table = perf::process_table();
-        let parents: HashMap<i32, i32> =
-            table.iter().map(|(pid, (ppid, _))| (*pid, *ppid)).collect();
-        let cpu = |pid: i32| table.get(&pid).map_or(0.0, |(_, cpu)| *cpu);
-        let machine = perf::machine();
-        let paging = perf::paging();
-        // CPU seconds so far and memory now, by bucket: facade, daemon, keeper, relays,
-        // consoles, and cli_<name>.
-        let mut cpu_s: HashMap<String, f64> = HashMap::new();
-        let mut mb: HashMap<String, f64> = HashMap::new();
-        let mut add = |bucket: &str, pid: i32| {
-            *cpu_s.entry(bucket.into()).or_default() += cpu(pid);
-            let memory = perf::memory_mb(pid);
-            if memory.is_finite() {
-                *mb.entry(bucket.into()).or_default() += memory;
-            }
-        };
-        for (bucket, pid) in [("daemon", daemon), ("keeper", keeper)] {
-            if let Some(pid) = pid {
-                add(bucket, pid);
-            }
-        }
-        for (cli, pid) in watched {
-            for p in perf::process_tree(&parents, *pid) {
-                match perf::process_name(p).as_deref() {
-                    Some(name) if name.starts_with("facade-mcp") => add("relays", p),
-                    _ => add(&format!("cli_{cli}"), p),
-                }
-            }
-        }
-        if let Some(daemon) = daemon {
-            for p in perf::process_tree(&parents, daemon) {
-                if perf::process_name(p)
-                    .is_some_and(|name| name.eq_ignore_ascii_case("OpenConsole.exe"))
-                {
-                    add("consoles", p);
-                }
-            }
-        }
-        for bucket in ["daemon", "keeper", "relays", "consoles"] {
-            let (c, m) = (cpu_s.get(bucket).copied(), mb.get(bucket).copied());
-            *cpu_s.entry("facade".into()).or_default() += c.unwrap_or(0.0);
-            *mb.entry("facade".into()).or_default() += m.unwrap_or(0.0);
-        }
-        let now = Instant::now();
-        if let Some((at, host, cpu_then, paging_then)) = &before {
-            let seconds = (now - *at).as_secs_f64();
-            let mut parts = Map::new();
-            parts.insert(
-                "host_cpu_percent".into(),
-                json!(machine.cpu_percent_since(host)),
-            );
-            parts.insert("host_mem_used_mb".into(), json!(machine.mem_used_mb));
-            for (bucket, total) in &cpu_s {
-                // A process that ended takes its time with it: never below 0.
-                let used = (total - cpu_then.get(bucket).copied().unwrap_or(*total)).max(0.0);
-                parts.insert(
-                    format!("{bucket}_cpu_percent"),
-                    json!(100.0 * used / seconds),
-                );
-            }
-            for (bucket, memory) in &mb {
-                parts.insert(format!("{bucket}_mb"), json!(memory));
-            }
-            for (key, value) in &paging {
-                match (value.as_f64(), paging_then.get(key).and_then(Value::as_f64)) {
-                    (Some(n), Some(then)) if !key.ends_with("_mb") => {
-                        parts.insert(format!("{key}_per_s"), json!((n - then) / seconds));
-                    }
-                    _ => {
-                        parts.insert(key.clone(), value.clone());
-                    }
-                }
-            }
-            loads.samples.push(parts);
-        }
-        before = Some((now, machine, cpu_s, paging));
+        let sample = sampler.take(suite, &cell, loads.samples.len() as u32);
+        loads.samples.push(sample);
         loads.cpu_s += perf::thread_cpu_seconds() - cpu_before;
         loads.wall_s += began.elapsed().as_secs_f64();
-        let next = began + Duration::from_secs(1);
+        let next = began + secs(1);
         while sampling.load(Ordering::Relaxed) && Instant::now() < next {
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -1036,42 +994,37 @@ fn sample_load(ramp: &Ramp, watched: &[(String, i32)], sampling: &AtomicBool) ->
     loads
 }
 
-/// The level's load samples recorded, its medians and peaks in the level's line, and the
-/// sampler's own cost in the manifest.
-fn note_load(recorder: &mut Recorder, suite: &str, row: &mut Row, level: usize, loads: Loads) {
+/// Records the samples with their collection times, their distributions, and the sampler's cost.
+fn note_load(recorder: &mut Recorder, row: &mut Row, level: usize, loads: Loads) {
     let n = loads.samples.len();
-    let mut keys: Vec<String> = Vec::new();
-    for parts in &loads.samples {
-        for key in parts.keys() {
-            if !keys.contains(key) {
-                keys.push(key.clone());
+    let mut parts_by_key: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+    for sample in &loads.samples {
+        for (key, value) in &sample.parts {
+            if let Some(value) = value.as_f64() {
+                parts_by_key.entry(key).or_default().push(value);
             }
         }
     }
-    keys.sort();
-    let mut summary = Vec::new();
-    for key in &keys {
-        let values: Vec<f64> = loads
-            .samples
-            .iter()
-            .filter_map(|parts| parts.get(key)?.as_f64())
-            .collect();
-        if let (Some(median), Some(peak)) = (quantile(&values, 0.5), quantile(&values, 1.0)) {
-            summary.push(format!("{key} {median:.0}/{peak:.0}"));
-        }
-    }
-    row.load_note = format!("{n} s sampled (median/peak): {}", summary.join(", "));
-    for (i, parts) in loads.samples.into_iter().enumerate() {
-        record(
-            recorder,
-            resource_sample(
-                suite,
-                &format!("ramp.real.L{level}.load"),
-                1,
-                i as u32,
-                parts,
-            ),
-        );
+    let summary: Vec<String> = parts_by_key
+        .into_iter()
+        .map(|(key, mut values)| {
+            values.sort_by(f64::total_cmp);
+            let percentile = |rank| perf::nearest_rank(&values, rank).unwrap();
+            format!(
+                "{key} {:.1}/{:.1}/{:.1}",
+                percentile(0.5),
+                percentile(0.95),
+                percentile(1.0)
+            )
+        })
+        .collect();
+    let usable = loads.samples.iter().filter(|sample| sample.ok).count();
+    row.load_note = format!(
+        "{usable}/{n} samples (p50/p95/peak): {}",
+        summary.join(", ")
+    );
+    for sample in loads.samples {
+        record(recorder, sample);
     }
     let per = |total: f64| {
         if n == 0 {
@@ -1084,115 +1037,32 @@ fn note_load(recorder: &mut Recorder, suite: &str, row: &mut Row, level: usize, 
         &format!("sampler_cost_L{level}"),
         json!({
             "samples": n,
+            "failed": n - usable,
             "cpu_ms_per_sample": per(loads.cpu_s),
             "wall_ms_per_sample": per(loads.wall_s),
-            "note": "the sampler thread's own CPU time; on Unix each sample also runs one short `ps`",
         }),
     );
 }
 
-/// Memory of Facade's own processes, and of every agent with its CLI's processes, from one
-/// process snapshot. Relays count as Facade's.
-fn facade_usage(
+fn idle_phase(
     ramp: &Ramp,
-    parents: &HashMap<i32, i32>,
-    agent_pids: &[(String, i32)],
-) -> Map<String, Value> {
-    let mut parts = Map::new();
-    let mut facade_mb = 0.0;
-    for service in ["daemon", "keeper"] {
-        if let Some(pid) = ramp.pid(service) {
-            let usage = perf::usage(pid);
-            facade_mb += usage.mb;
-            parts.extend(usage.parts(service));
-        }
-    }
-    let mut relays = 0.0;
-    let mut consoles = 0.0;
-    let mut by_cli: BTreeMap<String, Vec<f64>> = BTreeMap::new();
-    let mut agents_total = 0.0;
-    for (cli, pid) in agent_pids {
-        let mut mine = 0.0;
-        for p in perf::process_tree(parents, *pid) {
-            let mb = perf::memory_mb(p);
-            if !mb.is_finite() {
-                continue;
-            }
-            match perf::process_name(p).as_deref() {
-                Some(name) if name.starts_with("facade-mcp") => relays += mb,
-                _ => mine += mb,
-            }
-        }
-        agents_total += mine;
-        by_cli.entry(cli.clone()).or_default().push(mine);
-    }
-    if let Some(daemon) = ramp.pid("daemon") {
-        for p in perf::process_tree(parents, daemon) {
-            if perf::process_name(p)
-                .is_some_and(|name| name.eq_ignore_ascii_case("OpenConsole.exe"))
-            {
-                consoles += perf::memory_mb(p);
-            }
-        }
-    }
-    facade_mb += relays + consoles;
-    parts.insert("relays_mb".into(), json!(relays));
-    parts.insert("consoles_mb".into(), json!(consoles));
-    parts.insert("facade_mb".into(), json!(facade_mb));
-    parts.insert("agents_mb".into(), json!(agents_total));
-    for (cli, mut values) in by_cli {
-        values.sort_by(f64::total_cmp);
-        parts.insert(
-            format!("agent_{cli}_mb"),
-            json!(perf::nearest_rank(&values, 0.5)),
-        );
-    }
-    parts
-}
-
-fn idle_phase(ramp: &Ramp, row: &mut Row, agents: &[RealAgent], recorder: &mut Recorder) {
+    row: &mut Row,
+    sampler: &mut ResourceSampler<'_>,
+    recorder: &mut Recorder,
+) {
     let suite = ramp.options.suite.as_str();
-    let mut wire = Wire::open_socket(&ramp.socket()).expect("the ramp's daemon listens");
-    let pids: Vec<(String, i32)> = agents
-        .iter()
-        .filter_map(|agent| {
-            let pid = wire.call("agent.inspect", json!({ "target": agent.id }))["result"]["agent"]
-                ["pid"]
-                .as_i64()?;
-            Some((
-                agent.name.split('-').skip(1).collect::<Vec<_>>().join("-"),
-                pid as i32,
-            ))
-        })
-        .collect();
+    let cell = format!("ramp.real.L{}.idle", row.agents);
     let began = Instant::now();
-    let mut before = perf::machine();
     let mut round = 0u32;
-    while began.elapsed() < Duration::from_secs(ramp.options.idle_seconds) {
+    while began.elapsed() < secs(ramp.options.idle_seconds) {
         std::thread::sleep(
             (began + secs(5) * (round + 1)).saturating_duration_since(Instant::now()),
         );
-        let now = perf::machine();
-        let mut parts = facade_usage(ramp, &perf::process_parents(), &pids);
-        parts.insert(
-            "machine_cpu_percent".into(),
-            json!(now.cpu_percent_since(&before)),
-        );
-        parts.insert("machine_mem_used_mb".into(), json!(now.mem_used_mb));
-        parts.insert("machine_mem_total_mb".into(), json!(now.mem_total_mb));
-        parts.insert("agents".into(), json!(row.agents));
-        before = now;
-        record(
-            recorder,
-            resource_sample(
-                suite,
-                &format!("ramp.real.L{}.idle", row.agents),
-                1,
-                round,
-                parts.clone(),
-            ),
-        );
-        row.idle.push(parts);
+        let sample = sampler.take(suite, &cell, round).part("agents", row.agents);
+        if sample.ok {
+            row.idle.push(sample.parts.clone());
+        }
+        record(recorder, sample);
         round += 1;
     }
 }
@@ -1682,8 +1552,8 @@ fn write_rows(out: &Path, rows: &[Row], stop: Option<&str>, clis: &[Cli]) {
             row.waiting.len(),
             shown(quantile(&row.start_ms, 0.5)),
             shown(quantile(&row.start_ms, 1.0)),
-            shown(idle("machine_cpu_percent")),
-            shown(idle("machine_mem_used_mb")),
+            shown(idle("host_cpu_percent")),
+            shown(idle("host_mem_used_mb")),
             shown(idle("facade_mb")),
             shown(quantile(&agents_mb, 0.5)),
             shown(quantile(&row.delivery, 0.95)),
