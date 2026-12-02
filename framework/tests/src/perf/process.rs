@@ -166,7 +166,7 @@ impl ProcessSampler {
             let (group, root) = owners.get(pid).copied().unwrap_or((OTHER, 0));
             groups[group].add_memory(process);
             if let Some(before) = &self.previous {
-                groups[group].add_cpu(process, before.processes.get(pid));
+                groups[group].add_cpu(process, before.processes.get(pid), *pid == root);
             }
             if group >= SERVICES.len() {
                 by_agent.entry(root).or_default().add_memory(process);
@@ -174,15 +174,13 @@ impl ProcessSampler {
         }
 
         let mut parts = host_parts(&current, self.previous.as_ref());
-        let host_cpu = self.host_cpu_percent(current.at_ns, current.host);
-        parts.insert(
-            "host_cpu_percent".into(),
-            json!(host_cpu.map(|(cpu, _)| cpu)),
-        );
-        parts.insert(
-            "host_cpu_window_s".into(),
-            json!(host_cpu.map(|(_, seconds)| seconds)),
-        );
+        if let Some((host_cpu, seconds)) = self.host_cpu_percent(current.at_ns, current.host) {
+            parts.insert("host_cpu_window_s".into(), json!(seconds));
+            parts.insert("host_cpu_percent".into(), json!(host_cpu.as_ref().ok()));
+            if let Err(reason) = host_cpu {
+                parts.insert("host_cpu_error".into(), json!(reason));
+            }
+        }
         let interval = self.previous.as_ref().and_then(|before| {
             let seconds = current.at_ns.checked_sub(before.at_ns)? as f64 / 1e9;
             (seconds > 0.0).then_some(Interval {
@@ -213,10 +211,10 @@ impl ProcessSampler {
         for (&cli, &group) in &by_cli {
             let values = &mut memory_by_cli[group];
             values.sort_by(f64::total_cmp);
-            parts.insert(
-                format!("agent_{cli}_mb"),
-                json!(super::nearest_rank(values, 0.5)),
-            );
+            let median = groups[group]
+                .memory(false)
+                .and_then(|_| super::nearest_rank(values, 0.5));
+            parts.insert(format!("agent_{cli}_mb"), json!(median));
         }
         for (name, pid) in [("daemon", daemon), ("keeper", keeper)] {
             if let Some(pid) = pid.filter(|pid| roots.contains_key(pid)) {
@@ -236,15 +234,19 @@ impl ProcessSampler {
         parts
     }
 
-    fn host_cpu_percent(&mut self, at_ns: u64, current: Machine) -> Option<(f64, f64)> {
+    fn host_cpu_percent(
+        &mut self,
+        at_ns: u64,
+        current: Machine,
+    ) -> Option<(Result<f64, super::Cow<'static, str>>, f64)> {
         let cutoff = at_ns.saturating_sub(HOST_CPU_WINDOW_NS);
         while self.host_cpu.get(1).is_some_and(|(at, _)| *at <= cutoff) {
             self.host_cpu.pop_front();
         }
         let result = self.host_cpu.front().and_then(|(at, before)| {
             let span = at_ns - at;
-            let cpu = current.cpu_percent_since(before);
-            (span >= HOST_CPU_WINDOW_NS && cpu.is_finite()).then_some((cpu, span as f64 / 1e9))
+            (span >= HOST_CPU_WINDOW_NS)
+                .then(|| (current.checked_cpu_percent_since(before), span as f64 / 1e9))
         });
         if current.cpu_total_s.is_finite() && current.cpu_busy_s.is_finite() {
             self.host_cpu.push_back((at_ns, current));
@@ -324,18 +326,21 @@ impl Totals {
         }
     }
 
-    fn add_cpu(&mut self, process: &Process, before: Option<&Process>) {
+    fn add_cpu(&mut self, process: &Process, before: Option<&Process>, registered_root: bool) {
         let (Some(started), Some(cpu)) = (process.started, process.cpu_seconds) else {
             self.cpu_unreadable += 1;
             return;
         };
-        let Some(before) = before else { return };
+        let Some(before) = before else {
+            self.cpu_unreadable += usize::from(registered_root);
+            return;
+        };
         match (before.started, before.cpu_seconds) {
             (Some(same), Some(previous)) if same == started && cpu >= previous => {
                 self.cpu_processes += 1;
                 self.cpu_seconds += cpu - previous;
             }
-            (Some(other), _) if other != started => {}
+            (Some(other), _) if other != started && !registered_root => {}
             _ => self.cpu_unreadable += 1,
         }
     }
@@ -385,8 +390,9 @@ impl Totals {
             }
             // CPU needs both ends of the window. A new PID starts its own baseline and an exited
             // PID does not subtract its lifetime from the group.
-            let usable = (self.processes == 0 && self.missing_roots == 0)
-                || (self.cpu_processes > 0 && (partial || self.cpu_unreadable == 0));
+            let usable = self.missing_roots == 0
+                && (self.processes == 0
+                    || (self.cpu_processes > 0 && (partial || self.cpu_unreadable == 0)));
             let cpu = usable.then(|| 100.0 * self.cpu_seconds / window.seconds);
             field("cpu_percent", json!(cpu));
             field(
@@ -405,10 +411,7 @@ impl Totals {
     }
 
     fn readable(self, n: usize, partial: bool) -> bool {
-        match n {
-            0 => self.processes == 0 && self.missing_roots == 0,
-            _ => n == self.processes || partial,
-        }
+        self.missing_roots == 0 && (n == self.processes || (partial && n > 0))
     }
 }
 
@@ -524,7 +527,7 @@ mod tests {
         );
         assert_eq!(second["cli_example_cpu_percent"], 50.0);
         assert_eq!(second["cli_example_cpu_host_percent"], 12.5);
-        assert!(second["host_cpu_percent"].is_null());
+        assert!(!second.contains_key("host_cpu_percent"));
         assert_eq!(second["cli_example_cpu_processes"], 1);
         assert_eq!(second["cli_example_mb"], 11.0);
 
@@ -574,7 +577,79 @@ mod tests {
         assert_eq!(look(1_000_000_000, 20.0, 40.0), None);
         assert_eq!(look(1_600_000_000, 21.0, 44.0), None);
         assert_eq!(look(2_000_000_000, 21.0, 44.0), None);
-        assert_eq!(look(2_500_000_000, 22.0, 48.0), Some((25.0, 1.5)));
-        assert_eq!(look(3_100_000_000, 23.0, 60.0), Some((12.5, 1.5)));
+        assert_eq!(look(2_500_000_000, 22.0, 48.0), Some((Ok(25.0), 1.5)));
+        assert_eq!(look(3_100_000_000, 23.0, 60.0), Some((Ok(12.5), 1.5)));
+    }
+
+    #[test]
+    fn linux_iowait_backwards_keeps_the_host_window_out_of_the_distribution() {
+        let mut sampler = ProcessSampler::default();
+        let mut first = snapshot(1, []);
+        first.host.proc_stat_cpu = super::super::proc_stat_cpu("cpu 100 0 0 100 40 0 0 0 0 0\n");
+        let mut second = snapshot(3, []);
+        second.host.proc_stat_cpu = super::super::proc_stat_cpu("cpu 160 0 0 100 20 0 0 0 0 0\n");
+        assert!(second.host.cpu_percent_since(&first.host).is_nan());
+
+        sampler.record(first, None, None, &[]);
+        let bad = sampler.record(second, None, None, &[]);
+        assert!(bad["host_cpu_percent"].is_null());
+        assert_eq!(bad["host_cpu_error"], "iowait counter decreased");
+        assert_eq!(bad["host_cpu_window_s"], 2.0);
+
+        let mut third = snapshot(5, []);
+        third.host.proc_stat_cpu = super::super::proc_stat_cpu("cpu 190 0 0 120 30 0 0 0 0 0\n");
+        let good = sampler.record(third, None, None, &[]);
+        assert_eq!(good["host_cpu_percent"], 50.0);
+    }
+
+    #[test]
+    fn missing_registered_root_skips_its_group_and_reports_coverage() {
+        let mut sampler = ProcessSampler::default();
+        let agents = [("example".to_owned(), 10), ("example".to_owned(), 11)];
+        let two = |time| {
+            [
+                (10, process(1, 1, time, 6.0)),
+                (11, process(1, 2, time, 14.0)),
+            ]
+        };
+        let snapshots = [
+            snapshot(1, two(1.0)),
+            snapshot(2, [(10, process(1, 1, 1.5, 6.0))]),
+            snapshot(3, two(2.0)),
+            snapshot(4, two(2.5)),
+        ];
+        let samples: Vec<_> = snapshots
+            .into_iter()
+            .enumerate()
+            .map(|(index, snapshot)| {
+                let mut sample = super::super::Sample::new("test", "load", 1, index as u32);
+                sample.parts = sampler.record(snapshot, None, None, &agents);
+                sample
+            })
+            .collect();
+
+        let missing = &samples[1].parts;
+        assert_eq!(missing["cli_example_missing_roots"], 1);
+        for key in [
+            "cli_example_mb",
+            "agent_example_mb",
+            "agents_mb",
+            "cli_example_cpu_percent",
+            "cli_example_cpu_host_percent",
+        ] {
+            assert!(
+                missing[key].is_null(),
+                "{key} was included despite a missing root"
+            );
+        }
+        assert!(samples[2].parts["cli_example_cpu_percent"].is_null());
+        let summary = super::super::summarize(&samples);
+        let parts = &summary["cells"][0]["parts"];
+        assert_eq!(parts["cli_example_mb"]["coverage"]["complete"], 3);
+        assert_eq!(parts["cli_example_mb"]["coverage"]["attempted"], 4);
+        assert_eq!(parts["cli_example_mb"]["median"], 20.0);
+        assert_eq!(parts["cli_example_cpu_percent"]["coverage"]["complete"], 1);
+        assert_eq!(parts["cli_example_cpu_percent"]["coverage"]["attempted"], 3);
+        assert_eq!(parts["cli_example_cpu_percent"]["p95"], 100.0);
     }
 }

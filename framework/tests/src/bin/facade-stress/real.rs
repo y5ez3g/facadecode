@@ -997,31 +997,27 @@ fn sample_load(
 /// Records the samples with their collection times, their distributions, and the sampler's cost.
 fn note_load(recorder: &mut Recorder, row: &mut Row, level: usize, loads: Loads) {
     let n = loads.samples.len();
-    let mut parts_by_key: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
-    for sample in &loads.samples {
-        for (key, value) in &sample.parts {
-            if let Some(value) = value.as_f64() {
-                parts_by_key.entry(key).or_default().push(value);
-            }
-        }
-    }
-    let summary: Vec<String> = parts_by_key
+    let summary = perf::summarize(&loads.samples);
+    let parts: Vec<String> = summary["cells"][0]["parts"]
+        .as_object()
         .into_iter()
-        .map(|(key, mut values)| {
-            values.sort_by(f64::total_cmp);
-            let percentile = |rank| perf::nearest_rank(&values, rank).unwrap();
+        .flatten()
+        .map(|(key, part)| {
+            let coverage = &part["coverage"];
             format!(
-                "{key} {:.1}/{:.1}/{:.1}",
-                percentile(0.5),
-                percentile(0.95),
-                percentile(1.0)
+                "{key} {}/{}, {}/{}/{}",
+                coverage["complete"],
+                coverage["attempted"],
+                shown(part["median"].as_f64()),
+                shown(part["p95"].as_f64()),
+                shown(part["peak"].as_f64()),
             )
         })
         .collect();
     let usable = loads.samples.iter().filter(|sample| sample.ok).count();
     row.load_note = format!(
-        "{usable}/{n} samples (p50/p95/peak): {}",
-        summary.join(", ")
+        "{usable}/{n} snapshots (complete/attempted, p50/p95/peak): {}",
+        parts.join(", ")
     );
     for sample in loads.samples {
         record(recorder, sample);

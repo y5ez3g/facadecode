@@ -187,6 +187,8 @@ pub(in crate::perf) fn machine(vm: Option<&libc::vm_statistics64>) -> Machine {
         cpu_total_s: if ok { total } else { f64::NAN },
         mem_used_mb,
         mem_total_mb: physical_bytes().map_or(f64::NAN, |bytes| bytes as f64 / MIB),
+        #[cfg(test)]
+        proc_stat_cpu: None,
     }
 }
 
