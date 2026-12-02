@@ -112,7 +112,7 @@ reach Facade Framework. A command then connects to the daemon of its Facade home
 | `screen` | `facade screen [-n <N>] <AGENT>` | `-n/--lines` |
 | `type` | `facade type <AGENT> (<TEXT> \| -k <KEY>)...` | `-k/--key`; keys are listed in `facade type --help` |
 | `status` | `facade status [AGENT]` | Starts the local Facade Framework when it sleeps |
-| `machine add` | `facade machine add [--home <PATH>] [--bidirectional] <SSH_ARGS>...` | Saves the verified SSH arguments; installs or upgrades Facade Framework there |
+| `machine add` | `facade machine add [--home <PATH>] [--bidirectional] <SSH_ARGS>...` | Saves the verified SSH arguments and installs or upgrades Facade Framework there. To update an address, add the same remote Facade home with the new SSH destination. |
 | `machine connect` | `facade machine connect [--home <PATH>] <SSH_ARGS>...` | Two-way connection while it runs; installs nothing |
 | `machine list` | `facade machine list` | No SSH |
 | `machine remove` | `facade machine remove [--bidirectional] <MACHINE>` | Offline by default |
@@ -163,6 +163,12 @@ Ctrl+A to Ctrl+Z, or one character. Quote text that contains spaces.
 
 Ctrl+] detaches and leaves the agent running. Without a console the command explains how to read the screen
 instead.
+
+#### machine add
+
+If a saved SSH address changes, run `facade machine add` again with the new destination and the same remote Facade
+home. Reuse `--home` if you specified it. Facade Framework confirms the machine ID before updating the saved connection
+(NET-6, NET-33). A saved SSH connection failure names the saved destination and what it was waiting for (NET-15).
 
 #### machine connect
 
