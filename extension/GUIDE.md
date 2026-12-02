@@ -77,6 +77,10 @@ Click a card, or press Enter on it, to open the agent's terminal in an editor ta
 window shows an agent in one tab, which you can move to any group. Shell's `facade attach` can show the same terminal
 at the same time.
 
+Splitting or copying an agent tab opens an ordinary shell on the workspace host. The shell uses the agent's working
+folder when the agent runs on that host. For an agent on a linked Facade peer, it uses the workspace host's default
+folder.
+
 | You do | What happens |
 | --- | --- |
 | Close the tab | The tab hides. The agent keeps running, and its card opens the tab again. Closing a tab that shows its pin also unpins the agent. |

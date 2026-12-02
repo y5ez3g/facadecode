@@ -848,7 +848,7 @@ export class AgentTerminals implements vscode.Disposable {
 	}
 
 	/** Register the pseudoterminal first; the coordinator opens the native tab after registering its run. */
-	create(facts: Pick<PairFacts, 'run' | 'name' | 'cli' | 'pinned'> & { readonly cwd?: string }, reveal: boolean): AgentTerminal {
+	create(facts: Pick<PairFacts, 'run' | 'name' | 'cli' | 'pinned' | 'cwd'>, reveal: boolean): AgentTerminal {
 		const pty = new AgentPty(facts.name, () => this.still(), (osc, rgb) => this.options.colours?.learn(osc, rgb));
 		pty.muteInput(this.borrowing > 0);
 		const covered = reveal ? undefined : vscode.window.tabGroups.activeTabGroup.activeTab;
@@ -986,7 +986,7 @@ export class AgentTerminals implements vscode.Disposable {
 		const column = this.copyTabOf(copy)?.group?.viewColumn ?? vscode.window.tabGroups.activeTabGroup.viewColumn;
 		this.copyAt.delete(copy);
 		this.copyTabs.delete(copy);
-		// The folder of the agent its name tells, or the one all agents whose tabs bear that name share; else the editor's default
+		// TAB-10: a peer contributes no workspace-host folder, even if its path has the same spelling.
 		const name = (copy.creationOptions as vscode.TerminalOptions).name;
 		const folders = new Set([...this.entries.values()].filter(pair => pair.terminal && pair.pty.createdName() === name).map(pair => pair.cwd));
 		const cwd = folders.size === 1 ? [...folders][0] : undefined;

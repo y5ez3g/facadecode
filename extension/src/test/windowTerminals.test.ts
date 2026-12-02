@@ -229,6 +229,27 @@ suite('Window terminal registration: actual objects across workspace host genera
 		assert.deepStrictEqual([oldA.disposed, oldB.disposed, terminals.length], [1, 1, 2]);
 	});
 
+	test('TAB-10: a copied tab uses the common workspace-host folder only when every matching terminal has one', async () => {
+		const runtime = manager();
+		const open = async (run: string, cwd?: string) => {
+			const handle = runtime.create({ run, name: 'Ada', cli: 'codex', cwd }, false);
+			handle.open(false);
+			await clock.tick(0);
+		};
+		const copyFolder = async () => {
+			const copy = create('Ada');
+			await clock.tick(310);
+			assert.strictEqual(copy.disposed, 1);
+			const shell = terminals.at(-1)!;
+			assert.ok(!('pty' in shell.creationOptions));
+			return shell.creationOptions.cwd;
+		};
+		await open('here/a1', '/same/path');
+		assert.strictEqual(await copyFolder(), '/same/path');
+		await open('peer/a2');
+		assert.strictEqual(await copyFolder(), undefined);
+	});
+
 	test('a window component that started again while this activation went on is told its claim again, and registers its next terminal (WIN-35)', async () => {
 		// The local extension host restarted alone: its new registry knows no owner, and this activation did not activate again
 		registry.dispose();

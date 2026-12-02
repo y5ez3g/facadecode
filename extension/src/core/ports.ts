@@ -143,7 +143,8 @@ export interface PairFacts {
 	readonly cli: string;
 	readonly displayName: string;
 	readonly command: string;
-	readonly cwd: string;
+	/** The folder for a copied tab's ordinary shell, where the agent runs on the workspace host (TAB-10). */
+	readonly cwd?: string;
 	/** Where its tab is to open, or that it stays hidden: a reload opens a pinned agent's there, in its turn (TAB-38). */
 	readonly tab?: TabPlace;
 	/** Its agent holds a Pin: the group's one unpinned agent tab does not count it (TAB-26). */
