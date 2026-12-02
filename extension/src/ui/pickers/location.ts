@@ -2,6 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { messageOf } from '../../base/errors';
@@ -9,9 +10,118 @@ import { compactPath, folderKeyOf, homeRelative, isInsideFolder } from '../../ba
 import { isJsonObject } from '../../base/json';
 import { isDeletableWorktree, placeKindOf, runsLaunchedIn } from '../../core/locations/catalog';
 import { WorktreeProblem, worktreeProblemOf } from '../../core/locations/problems';
-import type { Agents, Catalog, HumanPort, Location, LocationId, LocationPort, LogPort, WorkspaceFolderInfo, WorktreePlan, WorktreePort } from '../../core/ports';
-import { plainText } from '../presentation';
+import { placeText, type PlaceText } from '../../core/names';
+import type { Agents, Catalog, HumanPort, Location, LocationId, LocationPort, LogPort, MachineLocation, WorkspaceFolderInfo, WorktreePlan, WorktreePort } from '../../core/ports';
+import { agentCountText, plainText } from '../presentation';
 import { BACK, Flow, StepAction } from './stepping';
+
+type Placed = MachineLocation;
+
+/** Names a location using its own machine's path conventions (WORKTREES-1.2). */
+export function placeTextOf(location: Placed, hostMachineId: string): PlaceText {
+	if (location.machine === hostMachineId) {
+		return placeText(location, os.homedir(), process.platform === 'win32');
+	}
+	return placeText(location, '', /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(location.path));
+}
+
+/**
+ * A location's icon, name, context, and agent count where there are agents (PANEL-2.3, LIFECYCLE-1.3): a badge at the row's end where
+ * the picker has `nativeLook`, else ` · {0} agents` after the context.
+ */
+export function locationItem(location: Placed, agents: number, hostMachineId: string, badges = false): vscode.QuickPickItem & { readonly iconPath: vscode.ThemeIcon } {
+	const { icon, name, context } = placeTextOf(location, hostMachineId);
+	const label = plainText(name);
+	const iconPath = new vscode.ThemeIcon(icon);
+	if (agents > 0 && badges) {
+		return { label, description: plainText(context), iconPath, buttons: [badgeButton(agents)] };
+	}
+	const description = agents > 0 ? [plainText(context), agentCountText(agents)].filter(Boolean).join(' · ') : plainText(context);
+	return { label, description, iconPath };
+}
+
+/** VS Code's default badge colors, of its dark themes and its light ones. */
+const BADGE_COLORS = { dark: { fill: '#616161', text: '#FFFFFF' }, light: { fill: '#CCCCCC', text: '#333333' } } as const;
+
+/** A round badge holding `count`, as an SVG image for a dark theme or a light one. */
+function badgeImage(count: number, dark: boolean): vscode.Uri {
+	const { fill, text: color } = dark ? BADGE_COLORS.dark : BADGE_COLORS.light;
+	const text = count > 99 ? '99+' : String(count);
+	const width = text.length === 1 ? 16 : 20;
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect x="${(20 - width) / 2}" y="2" width="${width}" height="16" rx="8" fill="${fill}"/>`
+		+ `<text x="10" y="13.6" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Ubuntu, sans-serif" font-size="${text.length > 2 ? 8.5 : 10.5}" font-weight="600" fill="${color}">${text}</text></svg>`;
+	return vscode.Uri.parse(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`);
+}
+
+/** A row's agent count as a badge button at its right end, its tooltip the count in words (PANEL-2.3, LIFECYCLE-1.3). */
+export function badgeButton(count: number): vscode.QuickInputButton {
+	return { iconPath: { light: badgeImage(count, false), dark: badgeImage(count, true) }, tooltip: agentCountText(count) };
+}
+
+/** The update with each row button it sends marked always visible, as the workbench's own badges and pins are. */
+function withVisibleButtons(properties: unknown): unknown {
+	const items: unknown = (properties as { readonly items?: unknown } | null | undefined)?.items;
+	if (!Array.isArray(items)) {
+		return properties;
+	}
+	return {
+		...properties as object,
+		items: items.map((item: { readonly buttons?: unknown }) => Array.isArray(item?.buttons)
+			? { ...item, buttons: item.buttons.map((button: object) => ({ ...button, alwaysVisible: true })) }
+			: item)
+	};
+}
+
+/**
+ * Asks the workbench for the look of Source Control Graph's reference picker (PANEL-2.3, LIFECYCLE-1.3): no select-all box beside the
+ * search, and every row button shown without a hover, so that a row's count can be its badge. The extension API has neither option.
+ * This is the extension's one use of VS Code internals (ARCHITECTURE-1.2): the extension host sends the workbench what its Quick Pick's
+ * internal `update` is given, and the workbench sets each property as it is. Call it before the picker's items are set. Answers whether
+ * it could ask; where it could not, the counts stay in the rows' descriptions.
+ */
+export function nativeLook<T extends vscode.QuickPickItem>(picker: vscode.QuickPick<T>): boolean {
+	const update: unknown = Reflect.get(picker, 'update');
+	if (typeof update !== 'function') {
+		return false;
+	}
+	try {
+		update.call(picker, { hideCheckAll: true });
+		return Reflect.set(picker, 'update', function (this: unknown, properties: unknown) {
+			return update.call(this, withVisibleButtons(properties));
+		});
+	} catch {
+		return false;
+	}
+}
+
+/** Groups by machine, with this machine first, and orders each repository before its worktrees. */
+export function byMachine<T extends { readonly location: Placed }>(rows: readonly T[], hostMachineId: string,
+	machineName: (machine: string) => string | undefined): (T | vscode.QuickPickItem)[] {
+	const grouped = new Map<string, T[]>();
+	for (const row of rows) {
+		const group = grouped.get(row.location.machine) ?? [];
+		group.push(row);
+		grouped.set(row.location.machine, group);
+	}
+	const groups = [...grouped].map(([machine, locations]) => ({
+		machine, locations,
+		name: machineName(machine) || (machine === hostMachineId ? vscode.l10n.t("This machine") : machine)
+	}));
+	groups.sort((a, b) => Number(b.machine === hostMachineId) - Number(a.machine === hostMachineId) || a.name.localeCompare(b.name));
+	return groups.flatMap(({ machine, name, locations }): (T | vscode.QuickPickItem)[] => {
+		const separator: vscode.QuickPickItem = {
+			kind: vscode.QuickPickItemKind.Separator,
+			label: machine === hostMachineId ? vscode.l10n.t("{0} · Local", plainText(name)) : plainText(name)
+		};
+		const ordered = locations.map(row => {
+			const { name } = placeTextOf(row.location, hostMachineId);
+			const { kind, repository } = row.location;
+			return { row, name, group: repository ?? name, order: kind === 'main' ? 0 : kind === 'worktree' ? 1 : 2 };
+		});
+		ordered.sort((a, b) => a.group.localeCompare(b.group) || a.order - b.order || a.name.localeCompare(b.name));
+		return [separator, ...ordered.map(({ row }) => row)];
+	});
+}
 
 /**
  * Why a new worktree cannot be made, in the person's language where Facade Extension says it (UX-2.4) - from an error or an unavailable

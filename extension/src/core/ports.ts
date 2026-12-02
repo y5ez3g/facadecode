@@ -6,6 +6,7 @@
 // crosses them, so the core is tested with fakes and never imports vscode, sockets or a CLI's screen parser.
 
 import type { AgentRef, AgentState } from '../base/frameworkProtocol';
+import type { PlaceFacts } from './names';
 
 export interface Disposable {
 	dispose(): void;
@@ -93,6 +94,37 @@ export interface LocationPort {
 	readonly onDidRemove: Event<LocationRemoval>;
 	/** Whether this session reported `id` removed: removals found as the host restarts can precede reattachment (RULES-2.4). */
 	removalOf(id: LocationId): LocationRemoval['cause'] | undefined;
+}
+
+/** A location from location.list, identified by its machine and path (WORKTREES-1.2). */
+export interface MachineLocation extends PlaceFacts {
+	readonly machine: string;
+}
+
+/** A folder's location and, inside a repository, the name of its main checkout or bare repository. */
+export interface FolderRead {
+	readonly location: MachineLocation;
+	readonly repository?: string;
+}
+
+export interface LocationCatalog extends LocationPort {
+	/** The last report for this machine's workspace folders, in report order with each path once. Never waits. */
+	workspaceLocations(): readonly MachineLocation[];
+	/** The exact reported location, or the folder itself as kind 'folder' and labeled with its name. */
+	placeOf(machine: string, folder: string): MachineLocation;
+	/** The reported location at exactly this path. The first lookup reads an unknown folder and fires onDidChange on success. */
+	locationAt(machine: string, folder: string): MachineLocation | undefined;
+	/** Reads the workspace and given folders again, sharing in-flight folder reads. Resolves after publishing. A workspace
+	 * failure rejects with Facade Framework's reason. Other failures keep the previous report and go to the log. */
+	refresh(folders?: readonly { readonly machine: string; readonly folder: string }[]): Promise<void>;
+	/** Reads one folder and updates its report. Rejects with Facade Framework's reason. */
+	readFolder(machine: string, folder: string): Promise<FolderRead>;
+}
+
+export interface LaunchPreferences {
+	readonly cli?: string;
+	readonly start?: { readonly machine: string; readonly folder: string };
+	readonly localFolder?: string;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------

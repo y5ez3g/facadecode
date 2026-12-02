@@ -336,6 +336,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			const foldersChanged = new TestEmitter<void>();
 			ui.workspaceFolders = [SHOP, DOCS];
 			const locations = new FrameworkLocations({
+				hostMachineId: () => 'local-id',
 				folders: () => ui.workspaceFolders,
 				onDidChangeFolders: foldersChanged.event,
 				list: async args => {
@@ -464,6 +465,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			const selected: string[] = [];
 			const scope = (machine: string) => ({ kind: 'machine', machine });
 			const locations = new FrameworkLocations({
+				hostMachineId: () => local.machine_id,
 				folders: () => ui.workspaceFolders,
 				onDidChangeFolders: new TestEmitter<void>().event,
 				list: async args => {

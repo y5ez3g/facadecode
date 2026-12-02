@@ -2,32 +2,43 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as path from 'path';
 import * as vscode from 'vscode';
 import type { DaemonOperations } from '../../base/frameworkProtocol';
 import { messageOf } from '../../base/errors';
 import { folderKeyOf, isEqualPath } from '../../base/files';
-import type { Catalog, Disposable, Event, Location, LocationId, LocationPort, LocationRemoval, LogPort, WorkspaceFolderInfo } from '../../core/ports';
-import { editorUriOf } from '../locations/workspaceFolders';
+import type { Catalog, Disposable, Event, FolderRead, LaunchPreferences, Location, LocationCatalog, LocationId, LocationRemoval, LogPort, MachineLocation, WorkspaceFolderInfo } from '../../core/ports';
 
 type LocationListArgs = DaemonOperations['location.list']['args'];
 type LocationListResult = DaemonOperations['location.list']['result'];
+type LocationRows = LocationListResult['locations'];
+type FolderRequest = { readonly machine: string; readonly folder: string };
+
+interface FolderReport {
+	read?: { readonly exact?: MachineLocation };
+	pending?: Promise<FolderRead>;
+}
 
 interface LocationOptions {
 	readonly folders: () => readonly WorkspaceFolderInfo[];
 	readonly onDidChangeFolders: Event<void>;
 	readonly list: (args: LocationListArgs) => Promise<LocationListResult>;
 	readonly log: LogPort;
+	readonly hostMachineId: () => string;
 }
 
 /** Facade Framework's locations for this workspace, associated with their source roots (RULES-6.5). */
-export class FrameworkLocations implements LocationPort, Disposable {
+export class FrameworkLocations implements LocationCatalog, Disposable {
 	private readonly changed = new vscode.EventEmitter<void>();
 	private readonly removed = new vscode.EventEmitter<LocationRemoval>();
 	readonly onDidChange = this.changed.event;
 	readonly onDidRemove = this.removed.event;
 	private readonly subscription: Disposable;
 	private readonly removals = new Map<LocationId, LocationRemoval['cause']>();
-	private rows: LocationListResult['locations'] = [];
+	private rows: LocationRows = [];
+	private workspaceRows: LocationRows = [];
+	private workspacePlaces = new Map<string, MachineLocation>();
+	private readonly folderReports = new Map<string, FolderReport>();
 	private pending?: Promise<void>;
 	private catalog: Catalog;
 
@@ -46,28 +57,128 @@ export class FrameworkLocations implements LocationPort, Disposable {
 		return this.catalog.locations.find(location => location.id === id);
 	}
 
-	locationAt(directory: string): Location | undefined {
-		const key = folderKeyOf(directory);
-		return this.catalog.locations.find(location => isEqualPath(location.path, key));
+	locationAt(directory: string): Location | undefined;
+	locationAt(machine: string, folder: string): MachineLocation | undefined;
+	locationAt(machine: string, folder?: string): Location | MachineLocation | undefined {
+		if (folder === undefined) {
+			const key = folderKeyOf(machine);
+			return this.catalog.locations.find(location => isEqualPath(location.path, key));
+		}
+		const key = this.folderKey(machine, folder);
+		const report = this.folderReports.get(key);
+		if (report?.read) {
+			return report.read.exact;
+		}
+		const workspacePlace = this.workspacePlaces.get(key);
+		if (workspacePlace) {
+			return workspacePlace;
+		}
+		if (!report) {
+			void this.readForCatalog(machine, folder);
+		}
+		return undefined;
+	}
+
+	workspaceLocations(): readonly MachineLocation[] {
+		return [...this.workspacePlaces.values()];
+	}
+
+	placeOf(machine: string, folder: string): MachineLocation {
+		return this.locationAt(machine, folder) ?? this.plainFolder(machine, folder);
+	}
+
+	readFolder(machine: string, folder: string): Promise<FolderRead> {
+		const key = this.folderKey(machine, folder);
+		const report = this.folderReports.get(key) ?? {};
+		if (report.pending) {
+			return report.pending;
+		}
+		const local = machine === this.options.hostMachineId();
+		const args: LocationListArgs = local ? { folders: [folder] } : { scope: { kind: 'machine', machine }, folders: [folder] };
+		report.pending = Promise.resolve().then(async () => {
+			try {
+				const { locations } = await this.options.list(args);
+				const samePath = local ? isEqualPath : (a: string, b: string) => a === b;
+				const exact = locations.find(row => samePath(row.path, folder));
+				const row = exact ?? (locations[0]?.kind === 'main' ? locations[1] : undefined) ?? locations[0];
+				const repository = this.repositoryOf(machine, locations);
+				const location = row ? machineLocation(machine, row, repository) : this.plainFolder(machine, folder);
+				const selected: FolderRead = repository === undefined ? { location } : { location, repository };
+				report.read = { exact: exact ? location : undefined };
+				this.changed.fire();
+				return selected;
+			} finally {
+				report.pending = undefined;
+			}
+		});
+		this.folderReports.set(key, report);
+		return report.pending;
+	}
+
+	private readForCatalog(machine: string, folder: string): Promise<unknown> {
+		return this.readFolder(machine, folder).catch(error => {
+			this.options.log.event(`Could not read folder ${folder}: ${messageOf(error)}.`);
+		});
+	}
+
+	private folderName(machine: string, folder: string): string {
+		const windows = machine === this.options.hostMachineId() ? process.platform === 'win32' : /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(folder);
+		return (windows ? path.win32 : path.posix).basename(folder) || folder;
+	}
+
+	private folderKey(machine: string, folder: string): string {
+		if (machine !== this.options.hostMachineId()) {
+			return JSON.stringify([machine, folder]);
+		}
+		const resolved = path.resolve(folder);
+		return JSON.stringify([machine, process.platform === 'win32' || process.platform === 'darwin' ? resolved.toLowerCase() : resolved]);
+	}
+
+	private plainFolder(machine: string, folder: string): MachineLocation {
+		return { machine, path: folder, kind: 'folder', label: this.folderName(machine, folder) };
+	}
+
+	private repositoryOf(machine: string, rows: LocationRows): string | undefined {
+		const main = rows.find(row => row.kind === 'main');
+		if (main) {
+			return this.folderName(machine, main.path);
+		}
+		// The first row of a bare repository is the repository's own folder.
+		if (rows[0]?.kind === 'folder' && rows.some(row => row.kind === 'worktree')) {
+			return this.folderName(machine, rows[0].path);
+		}
+		return undefined;
 	}
 
 	removalOf(id: LocationId): LocationRemoval['cause'] | undefined {
 		return this.removals.get(id);
 	}
 
-	refresh(): Promise<void> {
+	refresh(requested: readonly FolderRequest[] = []): Promise<void> {
+		const workspace = this.refreshWorkspace();
+		if (requested.length === 0) {
+			return workspace;
+		}
+		const distinct = new Map(requested.map(entry => [this.folderKey(entry.machine, entry.folder), entry]));
+		return Promise.all([workspace, ...[...distinct.values()].map(({ machine, folder }) => this.readForCatalog(machine, folder))])
+			.then(() => undefined);
+	}
+
+	private refreshWorkspace(): Promise<void> {
 		const folders = this.options.folders();
 		if (!folders.length) {
 			this.rows = [];
+			this.setWorkspaceRows([]);
 			this.pending = undefined;
 			this.publish(folders, false);
 			return Promise.resolve();
 		}
 		const request: Promise<void> = Promise.resolve().then(async () => {
 			try {
-				const rows = await this.readLocations(folders);
+				const { rows, workspaceRows } = await this.readLocations(folders);
 				if (this.pending === request) {
 					this.rows = rows;
+					this.setWorkspaceRows(workspaceRows);
 				}
 			} catch (error) {
 				if (this.pending === request) { throw error; }
@@ -86,19 +197,43 @@ export class FrameworkLocations implements LocationPort, Disposable {
 		return request;
 	}
 
-	private async readLocations(folders: readonly WorkspaceFolderInfo[]): Promise<LocationListResult['locations']> {
+	private async readLocations(folders: readonly WorkspaceFolderInfo[]): Promise<{ rows: LocationRows; workspaceRows: LocationRows }> {
 		try {
-			return (await this.options.list({ folders: folders.map(folder => folder.path) })).locations;
+			const { locations } = await this.options.list({ folders: folders.map(folder => folder.path) });
+			return { rows: locations, workspaceRows: locations };
 		} catch (error) {
 			if (folders.length === 1) { throw error; }
 			const results = await Promise.allSettled(folders.map(folder => this.options.list({ folders: [folder.path] })));
 			if (results.every(result => result.status === 'rejected')) { throw error; }
-			return results.flatMap((result, index) => {
+			const rows = results.flatMap((result, index) => {
 				if (result.status === 'fulfilled') { return result.value.locations; }
 				this.options.log.event(`Could not read working locations for ${folders[index].path}: ${messageOf(result.reason)}`);
 				return [];
 			});
+			const workspaceRows = results.flatMap((result, index) => result.status === 'fulfilled' ? result.value.locations
+				: this.workspaceRows.filter(row => row.source_folder !== undefined && isEqualPath(row.source_folder, folders[index].path)));
+			return { rows, workspaceRows };
 		}
+	}
+
+	private setWorkspaceRows(rows: LocationRows): void {
+		this.workspaceRows = rows;
+		const machine = this.options.hostMachineId();
+		const bySource = new Map<string | undefined, LocationRows>();
+		for (const row of rows) {
+			const source = bySource.get(row.source_folder) ?? [];
+			source.push(row);
+			bySource.set(row.source_folder, source);
+		}
+		const repositories = new Map([...bySource].map(([source, places]) => [source, this.repositoryOf(machine, places)]));
+		const places = new Map<string, MachineLocation>();
+		for (const row of rows) {
+			const key = this.folderKey(machine, row.path);
+			if (!places.has(key)) {
+				places.set(key, machineLocation(machine, row, repositories.get(row.source_folder)));
+			}
+		}
+		this.workspacePlaces = places;
 	}
 
 	dispose(): void {
@@ -136,7 +271,37 @@ export class FrameworkLocations implements LocationPort, Disposable {
 
 /** Recent successful New Agent destinations in this workspace, independently keyed by machine identity (LIFECYCLE-5.1). */
 export class LaunchLocationHistory {
-	constructor(private readonly state: Pick<vscode.Memento, 'get' | 'update'>, private readonly log: LogPort) { }
+	constructor(
+		private readonly state: Pick<vscode.Memento, 'get' | 'update'>,
+		private readonly log: LogPort,
+		private readonly hostMachineId: () => string
+	) { }
+
+	preferences(): LaunchPreferences {
+		return {
+			cli: this.state.get<string>('facade.launch.cli'),
+			start: this.state.get<LaunchPreferences['start']>('facade.launch.start'),
+			localFolder: this.recent(this.hostMachineId())[0]
+		};
+	}
+
+	/** Remembers a person's accepted start (LIFECYCLE-1.2). */
+	rememberStart({ cli, machine, folder }: { readonly cli: string; readonly machine: string; readonly folder: string }): void {
+		this.save('facade.launch.cli', cli);
+		this.save('facade.launch.start', { machine, folder });
+		if (machine === this.hostMachineId()) {
+			this.save(this.key(machine), [folder]);
+		}
+	}
+
+	private save(key: string, value: unknown): void {
+		const failed = (error: unknown) => this.log.event(`Could not save the last launch preference: ${messageOf(error)}.`);
+		try {
+			void Promise.resolve(this.state.update(key, value)).catch(failed);
+		} catch (error) {
+			failed(error);
+		}
+	}
 
 	recent(machine: string): readonly string[] {
 		const value = this.state.get<unknown>(this.key(machine));
@@ -156,6 +321,16 @@ export class LaunchLocationHistory {
 	private key(machine: string): string {
 		return `facade.orchestrator.launchLocations.${machine}`;
 	}
+}
+
+function machineLocation(machine: string, row: LocationRows[number], repository: string | undefined): MachineLocation {
+	const { path, kind, label } = row;
+	return kind === 'worktree' && repository !== undefined ? { machine, path, kind, label, repository } : { machine, path, kind, label };
+}
+
+/** Keeps the workspace folder URI's scheme and authority. */
+function editorUriOf(folderUri: string, path: string): string {
+	return vscode.Uri.parse(folderUri).with({ path: vscode.Uri.file(path).path }).toString();
 }
 
 function locationsOf(folders: readonly WorkspaceFolderInfo[], rows: LocationListResult['locations']): Location[] {

@@ -129,10 +129,11 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			folders: workspaceFolders,
 			onDidChangeFolders: listener => vscode.workspace.onDidChangeWorkspaceFolders(() => listener(undefined)),
 			list: args => link.call('location.list', args),
+			hostMachineId: () => link.machineId,
 			log
 		});
 		disposables.push(locations);
-		const launchHistory = new LaunchLocationHistory(context.workspaceState, log);
+		const launchHistory = new LaunchLocationHistory(context.workspaceState, log, () => link.machineId);
 
 		const machines = new Map<string, MachineInfo>();
 		const machineNames = new vscode.EventEmitter<void>();

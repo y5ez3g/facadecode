@@ -141,6 +141,7 @@
 			"Agent pickers": ["labelOf", "normalizeName"],
 			"Card model and filtering": ["repeatedNames"],
 			"Editor tabs": ["repeatedNames"],
+			"Git worktrees": ["PlaceText", "placeText"],
 			"New Agent flow": ["normalizeName"]
 		},
 		"core/ports.ts": {
@@ -148,9 +149,9 @@
 			"Agent pickers": ["Agents", "HumanFailure", "HumanPort", "LogPort", "RunFacts", "RunId"],
 			"Card model and filtering": ["ActivityUnknown", "Agents", "Catalog", "Disposable", "Event", "Location", "LocationId", "LocationPort", "LogPort", "RunChange", "RunFacts", "RunId", "ToolsProblem", "WorkspaceFolderInfo", "canDismiss"],
 			"Connection and reconnect": ["Disposable", "Event"],
-			"Directory catalog and history": ["Catalog", "Disposable", "Event", "GitState", "Location", "LocationId", "LocationPort", "LocationRemoval", "LogPort", "RunFacts", "WorkspaceFolderInfo"],
+			"Directory catalog and history": ["Catalog", "Disposable", "Event", "FolderRead", "GitState", "LaunchPreferences", "Location", "LocationCatalog", "LocationId", "LocationPort", "LocationRemoval", "LogPort", "MachineLocation", "RunFacts", "WorkspaceFolderInfo"],
 			"Editor tabs": ["Disposable", "PairFacts", "RunId"],
-			"Git worktrees": ["Agents", "Catalog", "HumanPort", "Location", "LocationId", "LocationPort", "LogPort", "WorkspaceFolderInfo", "WorktreeCreationEffects", "WorktreeError", "WorktreePlan", "WorktreePort"],
+			"Git worktrees": ["Agents", "Catalog", "HumanPort", "Location", "LocationId", "LocationPort", "LogPort", "MachineLocation", "WorkspaceFolderInfo", "WorktreeCreationEffects", "WorktreeError", "WorktreePlan", "WorktreePort"],
 			"Legacy migration": ["FrameworkPin", "Pin"],
 			"New Agent flow": ["Catalog", "Location", "LocationId", "LocationPort", "RunId"],
 			"Pin recovery": ["FrameworkPin"],
@@ -336,7 +337,7 @@
 			"Card model and filtering": ["agentCountText", "plainText"],
 			"Directory catalog and history": ["plainText"],
 			"Editor tabs": ["cliTerminalIcon"],
-			"Git worktrees": ["plainText", "worktreeFailureText"],
+			"Git worktrees": ["agentCountText", "plainText", "worktreeFailureText"],
 			"New Agent flow": ["cliIcon", "openSettingsLabel", "plainText"],
 			"Root": ["openSettingsLabel"],
 			"Webview": ["agentCountText"]
