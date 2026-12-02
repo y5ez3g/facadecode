@@ -158,6 +158,8 @@ pub(crate) enum Event {
 
 pub(crate) struct TargetRequest {
     pub(crate) forward: ForwardParams,
+    pub(crate) arrived: Instant,
+    pub(crate) deadline: Deadline,
     pub(crate) cancelled: watch::Receiver<bool>,
     pub(crate) reply: oneshot::Sender<TargetReply>,
 }
@@ -484,6 +486,7 @@ impl Network {
         &self,
         source: SessionId,
         mut forward: ForwardParams,
+        arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
         resize_route: Option<&WatchRoute>,
@@ -582,6 +585,8 @@ impl Network {
         let dispatched = self.0.dispatch_target.get().is_some_and(|dispatch| {
             dispatch(TargetRequest {
                 forward,
+                arrived,
+                deadline,
                 cancelled,
                 reply,
             })
@@ -778,12 +783,20 @@ impl SessionHandler for SessionHandle {
     async fn receive(
         &self,
         forward: ForwardParams,
+        arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
         resize_route: Option<&WatchRoute>,
     ) -> Result<Delivery, ErrorBody> {
         self.network
-            .receive(self.source, forward, deadline, cancelled, resize_route)
+            .receive(
+                self.source,
+                forward,
+                arrived,
+                deadline,
+                cancelled,
+                resize_route,
+            )
             .await
     }
 }

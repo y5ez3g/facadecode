@@ -500,10 +500,11 @@ impl<S: Service> Connection<S> {
     }
 
     async fn start_call(&mut self, client: Arc<Client>, id: u64, call: DaemonCall) {
+        let cancellable = matches!(call, DaemonCall::AgentSend(_));
+        let send_arrived = cancellable.then(std::time::Instant::now);
         let Ok(slot) = self.call_slots.clone().acquire_owned().await else {
             return;
         };
-        let cancellable = matches!(call, DaemonCall::AgentSend(_));
         let (cancel, disconnect) = if let DaemonCall::AgentSend(args) = &call {
             let cancel_on_disconnect =
                 client.kind == ClientKind::Terminal && args.wait_for == Some(SendWait::Result);
@@ -526,7 +527,7 @@ impl<S: Service> Connection<S> {
             self.calls.clone(),
         );
         tokio::spawn(async move {
-            let calling = service.call(&client, call, WhenFull::Refuse, cancel);
+            let calling = service.call(&client, call, WhenFull::Refuse, cancel, send_arrived);
             let result = if let Some((peer, signal)) = disconnect {
                 tokio::pin!(calling);
                 tokio::select! {

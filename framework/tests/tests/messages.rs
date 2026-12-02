@@ -412,6 +412,32 @@ fn a_send_a_draft_held_until_its_deadline_says_so() {
     assert!(home.submitted_messages().is_empty());
 }
 
+/// DAPI-26, SHELL-17: the time between reading a Terminal call and admitting it spends its
+/// delivery budget, leaving time for the held-draft receipt to reach the Shell.
+#[test]
+fn a_local_send_uses_its_budget_while_waiting_for_admission() {
+    let home = TestHome::new("send-admission");
+    let gate = "before-send-admission";
+    home.start_facade_with(&[("FACADE_TEST_GATES", gate)]);
+    home.start_named_fake("worker", &[]);
+    type_draft(&home, "worker", "my draft");
+
+    let sending = send_in_background(&home, &["worker", "hello", "-w", "-t", "4"]);
+    home.wait_for_gate(gate);
+    // Spend more than the 750 ms reserved for settlement and the receipt.
+    std::thread::sleep(std::time::Duration::from_millis(1_250));
+    home.release_gate(gate);
+
+    let sent = output_within(sending, LOADED_TIMEOUT).expect("the Shell answers within its budget");
+    let said = stderr(&sent);
+    assert_eq!(sent.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("Its terminal has an unfinished draft."),
+        "{said}"
+    );
+    assert!(home.submitted_messages().is_empty());
+}
+
 /// The typist never types a message over a draft: the message waits until the input is empty, then
 /// goes in alone.
 #[test]
