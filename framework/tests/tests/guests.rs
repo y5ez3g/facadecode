@@ -1010,7 +1010,14 @@ fn a_member_and_what_waits_for_it_outlast_a_daemon_restart() {
     assert_eq!(read["data"]["messages"].as_array().map(Vec::len), Some(1));
     let sent = sender.tool_answer(sending);
     assert_eq!(sent["status"], "success", "{sent}");
-    assert_eq!(sent["data"]["delivery"], "waiting_in_inbox", "{sent}");
+    // The send was in flight when the daemon exited, so its answer comes from the next daemon once
+    // the sender's relay reconnects. That can be after the member's read, which makes it
+    // read_by_recipient; both states are true at the moment of the answer.
+    assert!(
+        ["waiting_in_inbox", "read_by_recipient"]
+            .contains(&sent["data"]["delivery"].as_str().unwrap_or_default()),
+        "{sent}"
+    );
     let kept = guest_rows(&home);
     assert_eq!(
         kept.iter().map(|row| &row["address"]).collect::<Vec<_>>(),
