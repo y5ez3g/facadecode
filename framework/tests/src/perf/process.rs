@@ -1,6 +1,6 @@
 //! Process snapshots for the real-agent performance suites.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 
 use super::{Machine, Map, Value, json, now_ns};
@@ -25,6 +25,8 @@ const RELAYS: usize = 2;
 const CONSOLES: usize = 3;
 const OTHER: usize = 4;
 const SERVICES: [&str; 5] = ["daemon", "keeper", "relays", "consoles", "other"];
+// macOS can return cached host CPU counters for one second.
+const HOST_CPU_WINDOW_NS: u64 = 1_500_000_000;
 
 #[derive(Clone, Copy, Debug, Default)]
 enum Role {
@@ -63,6 +65,7 @@ type Processes = HashMap<i32, Process>;
 struct Snapshot {
     at_ns: u64,
     host: Machine,
+    logical_cpus: Option<u32>,
     paging: Map<String, Value>,
     processes: Processes,
 }
@@ -73,6 +76,7 @@ struct Snapshot {
 pub struct ProcessSampler {
     previous: Option<Snapshot>,
     roots: HashMap<i32, u64>,
+    host_cpu: VecDeque<(u64, Machine)>,
 }
 
 impl ProcessSampler {
@@ -87,6 +91,10 @@ impl ProcessSampler {
         agents: &[(String, i32)],
     ) -> io::Result<(u64, Map<String, Value>)> {
         let at_ns = now_ns();
+        #[cfg(target_os = "macos")]
+        let (host, paging) = platform::host();
+        #[cfg(not(target_os = "macos"))]
+        let (host, paging) = (super::machine(), super::paging());
         let processes = platform::snapshot().and_then(|processes| {
             if processes
                 .get(&(std::process::id() as i32))
@@ -103,16 +111,14 @@ impl ProcessSampler {
             Ok(processes) => processes,
             Err(error) => {
                 self.previous = None;
+                self.host_cpu.clear();
                 return Err(error);
             }
         };
-        #[cfg(target_os = "macos")]
-        let (host, paging) = platform::host();
-        #[cfg(not(target_os = "macos"))]
-        let (host, paging) = (super::machine(), super::paging());
         let current = Snapshot {
             at_ns,
             host,
+            logical_cpus: logical_cpus(),
             paging,
             processes,
         };
@@ -158,22 +164,30 @@ impl ProcessSampler {
         let mut by_agent: HashMap<i32, Totals> = HashMap::new();
         for (pid, process) in &current.processes {
             let (group, root) = owners.get(pid).copied().unwrap_or((OTHER, 0));
-            let before = self
-                .previous
-                .as_ref()
-                .map(|snapshot| snapshot.processes.get(pid));
-            groups[group].add(process, before);
+            groups[group].add_memory(process);
+            if let Some(before) = &self.previous {
+                groups[group].add_cpu(process, before.processes.get(pid));
+            }
             if group >= SERVICES.len() {
-                by_agent.entry(root).or_default().add(process, None);
+                by_agent.entry(root).or_default().add_memory(process);
             }
         }
 
         let mut parts = host_parts(&current, self.previous.as_ref());
+        let host_cpu = self.host_cpu_percent(current.at_ns, current.host);
+        parts.insert(
+            "host_cpu_percent".into(),
+            json!(host_cpu.map(|(cpu, _)| cpu)),
+        );
+        parts.insert(
+            "host_cpu_window_s".into(),
+            json!(host_cpu.map(|(_, seconds)| seconds)),
+        );
         let interval = self.previous.as_ref().and_then(|before| {
             let seconds = current.at_ns.checked_sub(before.at_ns)? as f64 / 1e9;
             (seconds > 0.0).then_some(Interval {
                 seconds,
-                core_seconds: current.host.cpu_total_s - before.host.cpu_total_s,
+                logical_cpus: current.logical_cpus,
             })
         });
         for (index, (name, group)) in names.iter().zip(&groups).enumerate() {
@@ -220,6 +234,22 @@ impl ProcessSampler {
         }
         self.previous = Some(current);
         parts
+    }
+
+    fn host_cpu_percent(&mut self, at_ns: u64, current: Machine) -> Option<(f64, f64)> {
+        let cutoff = at_ns.saturating_sub(HOST_CPU_WINDOW_NS);
+        while self.host_cpu.get(1).is_some_and(|(at, _)| *at <= cutoff) {
+            self.host_cpu.pop_front();
+        }
+        let result = self.host_cpu.front().and_then(|(at, before)| {
+            let span = at_ns - at;
+            let cpu = current.cpu_percent_since(before);
+            (span >= HOST_CPU_WINDOW_NS && cpu.is_finite()).then_some((cpu, span as f64 / 1e9))
+        });
+        if current.cpu_total_s.is_finite() && current.cpu_busy_s.is_finite() {
+            self.host_cpu.push_back((at_ns, current));
+        }
+        result
     }
 }
 
@@ -278,11 +308,11 @@ struct Totals {
 #[derive(Clone, Copy)]
 struct Interval {
     seconds: f64,
-    core_seconds: f64,
+    logical_cpus: Option<u32>,
 }
 
 impl Totals {
-    fn add(&mut self, process: &Process, before: Option<Option<&Process>>) {
+    fn add_memory(&mut self, process: &Process) {
         self.processes += 1;
         if let Some(mb) = process.memory_mb {
             self.memory_processes += 1;
@@ -292,7 +322,9 @@ impl Totals {
             self.commit_processes += 1;
             self.commit_mb += mb;
         }
-        let Some(before) = before else { return };
+    }
+
+    fn add_cpu(&mut self, process: &Process, before: Option<&Process>) {
         let (Some(started), Some(cpu)) = (process.started, process.cpu_seconds) else {
             self.cpu_unreadable += 1;
             return;
@@ -355,15 +387,13 @@ impl Totals {
             // PID does not subtract its lifetime from the group.
             let usable = (self.processes == 0 && self.missing_roots == 0)
                 || (self.cpu_processes > 0 && (partial || self.cpu_unreadable == 0));
-            field(
-                "cpu_percent",
-                json!(usable.then(|| 100.0 * self.cpu_seconds / window.seconds)),
-            );
+            let cpu = usable.then(|| 100.0 * self.cpu_seconds / window.seconds);
+            field("cpu_percent", json!(cpu));
             field(
                 "cpu_host_percent",
                 json!(
-                    (usable && window.core_seconds > 0.0)
-                        .then(|| 100.0 * self.cpu_seconds / window.core_seconds)
+                    cpu.zip(window.logical_cpus)
+                        .map(|(cpu, count)| cpu / f64::from(count))
                 ),
             );
         }
@@ -393,12 +423,7 @@ fn host_parts(current: &Snapshot, previous: Option<&Snapshot>) -> Map<String, Va
         "host_mem_total_mb".into(),
         json!((host.mem_total_mb > 0.0).then_some(host.mem_total_mb)),
     );
-    if let Some(before) = previous {
-        parts.insert(
-            "host_cpu_percent".into(),
-            json!(host.cpu_percent_since(&before.host)),
-        );
-    }
+    parts.insert("host_logical_cpus".into(), json!(current.logical_cpus));
     for (key, value) in &current.paging {
         if key.ends_with("_mb") {
             parts.insert(key.clone(), value.clone());
@@ -415,6 +440,21 @@ fn host_parts(current: &Snapshot, previous: Option<&Snapshot>) -> Map<String, Va
         }
     }
     parts
+}
+
+fn logical_cpus() -> Option<u32> {
+    #[cfg(unix)]
+    // SAFETY: sysconf reads the number of online logical processors.
+    let count = u32::try_from(unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }).ok()?;
+    #[cfg(windows)]
+    // SAFETY: the special group value asks for the count across all active processor groups.
+    let count = unsafe {
+        use windows_sys::Win32::System::Threading::{
+            ALL_PROCESSOR_GROUPS, GetActiveProcessorCount,
+        };
+        GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)
+    };
+    (count > 0).then_some(count)
 }
 
 #[cfg(test)]
@@ -439,6 +479,7 @@ mod tests {
                 cpu_busy_s: second as f64,
                 ..Machine::default()
             },
+            logical_cpus: Some(4),
             paging: Map::new(),
             processes: processes.into_iter().collect(),
         }
@@ -483,6 +524,7 @@ mod tests {
         );
         assert_eq!(second["cli_example_cpu_percent"], 50.0);
         assert_eq!(second["cli_example_cpu_host_percent"], 12.5);
+        assert!(second["host_cpu_percent"].is_null());
         assert_eq!(second["cli_example_cpu_processes"], 1);
         assert_eq!(second["cli_example_mb"], 11.0);
 
@@ -514,5 +556,25 @@ mod tests {
         assert_eq!(sample["cli_example_processes"], 1);
         assert_eq!(sample["cli_example_memory_processes"], 0);
         assert_eq!(sample["cli_example_cpu_processes"], 0);
+    }
+
+    #[test]
+    fn host_cpu_uses_the_newest_look_at_least_a_window_behind() {
+        let mut sampler = ProcessSampler::default();
+        let mut look = |at_ns, busy, total| {
+            sampler.host_cpu_percent(
+                at_ns,
+                Machine {
+                    cpu_busy_s: busy,
+                    cpu_total_s: total,
+                    ..Machine::default()
+                },
+            )
+        };
+        assert_eq!(look(1_000_000_000, 20.0, 40.0), None);
+        assert_eq!(look(1_600_000_000, 21.0, 44.0), None);
+        assert_eq!(look(2_000_000_000, 21.0, 44.0), None);
+        assert_eq!(look(2_500_000_000, 22.0, 48.0), Some((25.0, 1.5)));
+        assert_eq!(look(3_100_000_000, 23.0, 60.0), Some((12.5, 1.5)));
     }
 }
