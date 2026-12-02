@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use facade_base::model::error::ErrorBody;
+use facade_base::start::StartCommand;
 use serde_json::json;
 
 use crate::formats::merge_settings;
@@ -73,6 +75,50 @@ pub struct CommandLine {
     pub muse_effort: MuseEffort,
     /// The run's credential is present in the relay configuration this command will load.
     pub uses_run_credential: bool,
+}
+
+/// Rule-specific launch validation after resolving the executable and its final arguments.
+pub struct LaunchChecks {
+    #[cfg(windows)]
+    muse_effort: MuseEffort,
+    #[cfg(windows)]
+    origin: LaunchOrigin,
+}
+
+impl CommandLine {
+    /// Checks the composed settings before the daemon stages any launch files.
+    pub fn launch_checks(&self, origin: LaunchOrigin) -> Result<LaunchChecks, ErrorBody> {
+        if !matches!(
+            self.muse_effort,
+            MuseEffort::Unchanged | MuseEffort::Applied
+        ) {
+            return Err(wiring::muse_effort_error(self.muse_effort, origin));
+        }
+        Ok(LaunchChecks {
+            #[cfg(windows)]
+            muse_effort: self.muse_effort,
+            #[cfg(windows)]
+            origin,
+        })
+    }
+}
+
+impl LaunchChecks {
+    /// ARCH-6. Applies CLI constraints to the resolved command using Base's platform checks.
+    pub fn check_program(
+        self,
+        rule: &Rule,
+        launch: &StartCommand<String>,
+        env: &BTreeMap<String, String>,
+    ) -> Result<(), ErrorBody> {
+        #[cfg(windows)]
+        if rule.cli == "muse" {
+            return wiring::check_muse_launch(launch, env, self.muse_effort, self.origin);
+        }
+        #[cfg(not(windows))]
+        let _ = (rule, launch, env);
+        Ok(())
+    }
 }
 
 impl fmt::Debug for CommandLine {

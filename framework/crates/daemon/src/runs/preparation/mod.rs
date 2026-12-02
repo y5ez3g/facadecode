@@ -164,15 +164,7 @@ impl Preparation {
                     format!("{} sessions cannot be resumed", rule.cli),
                 )
             })?;
-        let muse_effort = command_line.muse_effort;
-        if matches!(
-            muse_effort,
-            facade_rules::MuseEffort::MissingModel
-                | facade_rules::MuseEffort::MissingSavedEffort
-                | facade_rules::MuseEffort::Unavailable
-        ) {
-            return Err(muse_effort_error(muse_effort, request.policy.origin));
-        }
+        let checks = command_line.launch_checks(request.policy.origin)?;
         if !command_line.plugin.is_empty() {
             facade_rules::isolate_agy_plugin(
                 rule,
@@ -217,10 +209,7 @@ impl Preparation {
             launch.program = program.to_owned();
         }
         let launch = started_directly(Some(rule), launch, &env).await;
-        #[cfg(windows)]
-        if rule.cli == "muse" {
-            check_muse_launch(&launch, &env, muse_effort, request.policy.origin)?;
-        }
+        checks.check_program(rule, &launch, &env)?;
         // A chosen saved session belongs to this run until the CLI reports a change, as does the
         // new session Facade picked for a CLI whose session is captured at launch.
         let session = match request.session {
@@ -520,35 +509,6 @@ fn with_tools(
     Some(command_line)
 }
 
-/// START-21, START-30, SEC-23: a Muse batch wrapper cannot carry its per-run JSON. Refuse before
-/// writing launch notes or sending the command to the keeper. The refusal needs no argument text.
-#[cfg(windows)]
-fn check_muse_launch(
-    launch: &StartCommand<String>,
-    env: &BTreeMap<String, String>,
-    effort: facade_rules::MuseEffort,
-    origin: facade_rules::LaunchOrigin,
-) -> Result<(), ErrorBody> {
-    use facade_base::programs::{is_batch_command, quoted_command};
-
-    let cwd = Path::new(&launch.folder);
-    if quoted_command(&launch.program, &launch.args, env, cwd).is_err() {
-        if is_batch_command(&launch.program, env, cwd) {
-            return Err(ErrorBody::new(
-                Reason::Unsupported,
-                "Muse's Windows batch wrapper runs through cmd.exe, which cannot pass Facade's per-run settings. Reinstall Muse with its installer or put muse-bin-<version>.exe on PATH.",
-            ));
-        }
-        if effort == facade_rules::MuseEffort::Applied {
-            return Err(muse_effort_error(
-                facade_rules::MuseEffort::Unavailable,
-                origin,
-            ));
-        }
-    }
-    Ok(())
-}
-
 async fn file_work<T: Send + 'static>(
     work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
 ) -> Result<T, ErrorBody> {
@@ -556,33 +516,6 @@ async fn file_work<T: Send + 'static>(
         .await
         .map_err(ErrorBody::internal)?
         .map_err(ErrorBody::internal)
-}
-
-fn muse_effort_error(
-    why: facade_rules::MuseEffort,
-    origin: facade_rules::LaunchOrigin,
-) -> ErrorBody {
-    let (model, example, effort) = match origin {
-        facade_rules::LaunchOrigin::Agent => ("model", "muse-ember-1.0", "effort"),
-        facade_rules::LaunchOrigin::Person => ("--model", "--model muse-ember-1.0", "--effort"),
-    };
-    match why {
-        facade_rules::MuseEffort::MissingModel => ErrorBody::invalid_argument(format!(
-            "Muse sets effort per model, and Facade could not find which model this run uses. Pass {model} (for example {example}), or leave {effort} out to use Muse's own setting."
-        )),
-        facade_rules::MuseEffort::MissingSavedEffort => ErrorBody::new(
-            Reason::Unsupported,
-            format!(
-                "Muse needs a saved effort in its settings to keep a per-run override. Set one once in Muse (for example, muse --effort low), or leave {effort} out to use Muse's own setting."
-            ),
-        ),
-        _ => ErrorBody::new(
-            Reason::Unsupported,
-            format!(
-                "This launch cannot set Muse's effort for one run. Leave {effort} out to use Muse's own setting."
-            ),
-        ),
-    }
 }
 
 /// Starts a wrapper's program directly where possible, such as npm's shim of a Node script

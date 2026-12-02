@@ -22,6 +22,9 @@ pub mod integration;
 mod muse;
 
 pub use muse::MuseEffort;
+#[cfg(windows)]
+pub(crate) use muse::check_muse_launch;
+pub(crate) use muse::muse_effort_error;
 mod kiro;
 mod omp;
 mod plugin;
