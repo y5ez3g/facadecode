@@ -387,3 +387,82 @@ fn interleave(sites: &[Site], level: usize) -> Vec<Agent> {
         .flat_map(|index| sites.iter().map(move |site| site.agents[index].clone()))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        Round,
+        ledger::{AgentId, Batch, Delivery, Ledger},
+        native::Calibration,
+        report_level,
+    };
+    use super::*;
+    use facade_scenarios::TestHome;
+    use std::time::Instant;
+
+    #[test]
+    fn an_unresolved_duplicate_blocks_a_clean_level() -> Result<()> {
+        let home = TestHome::new("ledger-r1-duplicate");
+        let a = AgentId {
+            machine: "test".into(),
+            agent: "a1".into(),
+        };
+        let b = AgentId {
+            machine: "test".into(),
+            agent: "a2".into(),
+        };
+        let make = |number| {
+            serde_json::from_value::<Delivery>(json!({
+                "number": number, "sender": &a, "recipient": &b, "request": "same-request",
+                "baton": {"id":"fixture-1-f", "value":6},
+                "at": "2026-01-01T00:00:00.002Z", "confirmed": "2026-01-01T00:00:00.080Z",
+                "status": "success", "reason":null, "withdrawn":false, "text_written":"all",
+                "enter_written": true, "typed":true,
+            }))
+            .unwrap()
+        };
+        let out = home.folder().join("output");
+        let mut recorder = Recorder::create(&out, json!({}))?;
+        let mut round = Round::new(None, HashMap::new(), &[], 2, "fixture", &mut recorder)?;
+        round.ledger = Ledger::new(
+            HashMap::from([("test".into(), "test".into())]),
+            HashSet::from([a.clone(), b.clone()]),
+            "fixture",
+        );
+        round.ledger.ingest(
+            "test",
+            Batch {
+                deliveries: vec![make(10), make(11)],
+                ..Batch::default()
+            },
+            |_, _, _| {},
+        );
+        let fleet = Fleet {
+            sites: Vec::new(),
+            ssh_rtt: HashMap::new(),
+            ssh_links: Vec::new(),
+            network: Network::new(),
+        };
+        let wall = report_level(
+            &mut round,
+            &[],
+            &fleet,
+            1.0,
+            Instant::now(),
+            &Calibration::new(),
+        )?;
+        let report: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(out.join("relay-L2.json"))?)?;
+        assert_eq!(report["confirmed_forwards"], 2);
+        assert_eq!(
+            report["duplicate_candidates"][0]["result"],
+            "native_evidence_inconclusive"
+        );
+        assert_eq!(report["unresolved_duplicate_candidates"], 1);
+        assert!(
+            wall.is_some(),
+            "report_level allows clean eligibility with an unresolved duplicate audit"
+        );
+        Ok(())
+    }
+}

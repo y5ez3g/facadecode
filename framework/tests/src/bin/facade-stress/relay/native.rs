@@ -159,11 +159,11 @@ impl Input {
         }
     }
 
-    fn completed(&mut self, at: SystemTime, source: &str) {
+    fn completed(&mut self, at: &str, source: &str) {
         if let Some(baton) = &self.baton {
             self.end = Some(End {
                 baton: baton.clone(),
-                at: iso_time(at),
+                at: at.into(),
                 source: source.into(),
             });
         }
@@ -235,7 +235,9 @@ fn scan_jsonl(file: &Path, cli: &str, tag: &str) -> Result<Vec<End>> {
             _ => None,
         };
         if let Some(source) = source
-            && let Some(at) = record["timestamp"].as_str().and_then(native_time)
+            && let Some(at) = record["timestamp"]
+                .as_str()
+                .filter(|at| native_time(at).is_some())
         {
             input.completed(at, source);
         }
@@ -264,7 +266,7 @@ fn scan_opencode(file: &Path, session: &str, tag: &str) -> Result<Vec<End>> {
             && let Some(ms) = data["time"]["created"].as_u64()
             && let Some(at) = UNIX_EPOCH.checked_add(Duration::from_millis(ms))
         {
-            input.completed(at, "opencode_idle");
+            input.completed(&iso_time(at), "opencode_idle");
         }
     }
     ends.extend(input.end);
@@ -282,8 +284,9 @@ fn native_time(text: &str) -> Option<SystemTime> {
     if !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    let ms = format!("{fraction:0<3}");
-    parse_iso_time(&format!("{whole}.{}Z", &ms[..3]))
+    let nanos = format!("{fraction:0<9}");
+    parse_iso_time(&format!("{whole}.000Z"))?
+        .checked_add(Duration::from_nanos(nanos[..9].parse().ok()?))
 }
 
 #[derive(Default)]
@@ -333,7 +336,7 @@ pub(super) fn compare(
                     .map(|reason| json!({ "agent": id.agent, "reason": reason })),
             );
             for end in trace.ends {
-                let Some(native) = parse_iso_time(&end.at) else {
+                let Some(native) = native_time(&end.at) else {
                     continue;
                 };
                 if approved.and_then(|entry| entry.native_turn_end.as_deref())
@@ -410,7 +413,7 @@ mod tests {
         let ends = scan_jsonl(&file, "codex", "fixture")?;
         assert_eq!(ends.len(), 1);
         assert_eq!(ends[0].baton.value, 8);
-        assert_eq!(ends[0].at, "2026-01-01T00:00:00.080Z");
+        assert_eq!(ends[0].at, "2026-01-01T00:00:00.080216Z");
         Ok(())
     }
 }

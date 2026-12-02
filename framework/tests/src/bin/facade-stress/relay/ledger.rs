@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use facade_base::process::ProcessIdentity;
@@ -325,6 +325,8 @@ pub(super) struct Ledger {
     roles: HashMap<String, String>,
     ring: HashSet<AgentId>,
     seed_prefix: String,
+    stop_prefix: String,
+    stopped: HashMap<AgentId, SystemTime>,
     pub deliveries: Vec<Delivery>,
     message_index: HashMap<(String, i64), usize>,
     routes: HashMap<(AgentId, String, AgentId), String>,
@@ -364,6 +366,8 @@ impl Ledger {
             roles,
             ring,
             seed_prefix: format!("{tag}-seed-"),
+            stop_prefix: format!("{tag}-stop-"),
+            stopped: HashMap::new(),
             deliveries: Vec::new(),
             message_index: HashMap::new(),
             routes: HashMap::new(),
@@ -418,6 +422,18 @@ impl Ledger {
             }
         }
         for row in batch.deliveries {
+            if self.ring.contains(&row.recipient)
+                && row
+                    .request
+                    .as_ref()
+                    .is_some_and(|id| id.starts_with(&self.stop_prefix))
+                && let Some(at) = parse_iso_time(&row.at)
+            {
+                self.stopped
+                    .entry(row.recipient.clone())
+                    .and_modify(|first| *first = (*first).min(at))
+                    .or_insert(at);
+            }
             if !self.belongs(&row) {
                 continue;
             }
@@ -516,13 +532,17 @@ impl Ledger {
                 {
                     self.timing(recorder, level, "delivery", row, delivery, None)?;
                     if !incomplete_inboxes.contains(recipient)
+                        && self
+                            .stopped
+                            .get(recipient)
+                            .is_none_or(|stop| confirmed < *stop)
                         && let Some((prior, prior_confirmed)) = before
                         && prior_confirmed <= admitted
                         && let Some(ready) =
                             self.ready_for_delivery(evidence, recipient, prior, admitted)
                     {
                         let counts = coverage.entry(self.direction(row)).or_default();
-                        if ready.at <= admitted {
+                        if ready.at < admitted {
                             counts.idle_samples += 1;
                             self.timing(
                                 recorder,
@@ -544,7 +564,8 @@ impl Ledger {
                             )?;
                             // A CLI may allow a submission during the prior turn. Its total is
                             // still useful, and its two intervals do not have an ordered boundary.
-                            if let Some(facade) = millis(ready.at, confirmed)
+                            if ready.at < confirmed
+                                && let Some(facade) = millis(ready.at, confirmed)
                                 && let Some(wait) = millis(admitted, ready.at)
                             {
                                 counts.busy_split_samples += 1;
@@ -602,7 +623,12 @@ impl Ledger {
             .copied()
             .flatten()
         {
-            return Some(ReadyTime {
+            let millis_at = |time: SystemTime| {
+                time.duration_since(UNIX_EPOCH)
+                    .ok()
+                    .map(|elapsed| elapsed.as_millis())
+            };
+            return (millis_at(at) != millis_at(admitted)).then_some(ReadyTime {
                 at,
                 source: "native",
             });
@@ -652,9 +678,14 @@ impl Ledger {
             .parts
             .insert("confirmed_at".into(), json!(row.confirmed));
         if let Some(ready) = readiness {
-            sample
-                .parts
-                .insert("ready_at".into(), json!(iso_time(ready.at)));
+            let mut at = iso_time(ready.at);
+            if let Ok(elapsed) = ready.at.duration_since(UNIX_EPOCH) {
+                let rest = elapsed.subsec_nanos() % 1_000_000;
+                if rest != 0 {
+                    at.insert_str(at.len() - 1, &format!("{rest:06}"));
+                }
+            }
+            sample.parts.insert("ready_at".into(), json!(at));
             sample
                 .parts
                 .insert("ready_evidence".into(), json!(ready.source));
@@ -941,6 +972,15 @@ mod tests {
         assert_eq!(unsplit["test-test"].unclassified, 3);
         assert_eq!(unsplit["test-test"].busy_split_samples, 0);
 
+        evidence.native.insert(
+            b.clone(),
+            HashMap::from([(prior.clone(), Some(time(80) + Duration::from_micros(216)))]),
+        );
+        assert!(
+            ledger
+                .ready_for_delivery(&evidence, &b, &prior, time(80))
+                .is_none()
+        );
         evidence
             .native
             .insert(b, HashMap::from([(prior, Some(time(80)))]));
@@ -974,6 +1014,124 @@ mod tests {
         assert_eq!(duration("busy_delivery"), 60.0);
         assert_eq!(duration("waiting_for_agent"), 50.0);
         assert_eq!(duration("facade_delivery"), 10.0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_stop_control_invalidates_the_prior_batons_idle_evidence() -> Result<()> {
+        use facade_base::model::agent::AgentState;
+
+        let agent = |id: &str| AgentId {
+            machine: "test".into(),
+            agent: id.into(),
+        };
+        let sender = agent("a1");
+        let receiver = agent("a2");
+        let control = agent("operator");
+        let at = |ms| format!("2026-01-01T00:00:00.{ms:03}Z");
+        let prior = Baton {
+            id: "demo-1-f".into(),
+            value: 6,
+        };
+        let receipt = |number, from: &AgentId, baton: Option<Baton>, admit, confirm| Delivery {
+            number,
+            sender: from.clone(),
+            recipient: receiver.clone(),
+            request: Some(if baton.is_some() {
+                format!("request-{number}")
+            } else {
+                "demo-stop-a2".into()
+            }),
+            baton,
+            at: at(admit),
+            confirmed: Some(at(confirm)),
+            status: "success".into(),
+            reason: None,
+            withdrawn: false,
+            text_written: "all".into(),
+            enter_written: Some(true),
+            typed: true,
+        };
+        let mut ledger = Ledger::new(
+            HashMap::from([("test".into(), "test".into())]),
+            HashSet::from([sender.clone(), receiver.clone()]),
+            "demo",
+        );
+        ledger.ingest(
+            "test",
+            Batch {
+                deliveries: vec![
+                    receipt(10, &sender, Some(prior.clone()), 2, 9),
+                    receipt(11, &control, None, 23, 25),
+                    receipt(
+                        12,
+                        &sender,
+                        Some(Baton {
+                            id: "demo-2-f".into(),
+                            value: 7,
+                        }),
+                        40,
+                        92,
+                    ),
+                ],
+                observations: vec![
+                    Observation {
+                        agent: receiver.agent.clone(),
+                        state: AgentState::Working,
+                        at: at(10),
+                        submission_at: Some(at(9)),
+                        baton: Some(prior.clone()),
+                    },
+                    Observation {
+                        agent: receiver.agent.clone(),
+                        state: AgentState::Idle,
+                        at: at(20),
+                        submission_at: Some(at(9)),
+                        baton: Some(prior.clone()),
+                    },
+                    Observation {
+                        agent: receiver.agent.clone(),
+                        state: AgentState::Working,
+                        at: at(29),
+                        submission_at: Some(at(25)),
+                        baton: None,
+                    },
+                    Observation {
+                        agent: receiver.agent.clone(),
+                        state: AgentState::Idle,
+                        at: at(84),
+                        submission_at: Some(at(25)),
+                        baton: None,
+                    },
+                ],
+                ..Batch::default()
+            },
+            |_, _, _| {},
+        );
+        let tmp = facade_scenarios::TestHome::new("ledger-r1-overlap");
+        let mut native = ReadyEvidence::default();
+        native.native.insert(
+            receiver.clone(),
+            HashMap::from([(prior, parse_iso_time(&at(18)))]),
+        );
+        let mut subscription = ReadyEvidence::default();
+        subscription
+            .watch_lag
+            .insert(receiver, Duration::from_millis(5));
+
+        let measured = [("native", native), ("watch", subscription)].map(|(name, evidence)| {
+            let out = tmp.folder().join(name);
+            let mut recorder = Recorder::create(&out, json!({})).unwrap();
+            let coverage = ledger.record(2, &mut recorder, &evidence).unwrap();
+            let s = &coverage["test-test"];
+            assert_eq!(s.eligible, 2);
+            s.idle_samples
+        });
+        assert_eq!(
+            measured,
+            [0, 0],
+            "m12 was admitted during the non-baton stop turn"
+        );
         Ok(())
     }
 }
