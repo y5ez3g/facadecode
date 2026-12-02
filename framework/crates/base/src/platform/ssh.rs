@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 use std::ffi::OsString;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -294,19 +294,19 @@ pub const REMOTE_UNIX_LOGIN_COMMAND: &str = concat!(
 
 pub const REMOTE_CSH_LOGIN: &[u8] = b"facade-csh-login";
 
-// NET-53: read one bootstrap line without handing the following JSON to a shell parser.
-// C shells need -l on its own and can read ahead, so discard the two early frames before
-// starting their original login. The initiator switches to the ordinary bootstrap.
+// NET-53: run the bootstrap as part of the exec request so login startup can overlap OpenSSH's
+// delivery of stdin. C shells need -l on its own, so drain the ID and both frames before login.
 #[doc(hidden)]
 pub const REMOTE_COLD_UNIX_LOGIN_COMMAND: &str = concat!(
     "exec /bin/sh -c '",
     r#"if [ "${LC_ALL-}" = C ]; then unset LC_ALL; fi; "#,
-    r#"IFS= read -r bootstrap || exit 1; "#,
     r#"case "${SHELL##*/}" in csh|tcsh) "#,
-    r#"IFS= read -r ignored && IFS= read -r ignored || exit 1; "#,
+    r#"IFS= read -r ignored && IFS= read -r ignored && IFS= read -r ignored || exit 1; "#,
     r#"printf "\n%s\n" facade-csh-login; exec "$SHELL" -l ;; esac; "#,
-    r#"command=$(printf "%b" "$bootstrap") || exit 1; exec "$SHELL" -l -c "$command"'"#,
+    r#"command=$(printf "%b" "$1") || exit 1; exec "$SHELL" -l -c "$command"' facade-bootstrap "#,
 );
+
+const MAX_COLD_UNIX_COMMAND_BYTES: usize = 8 * 1024;
 
 /// Opens the native Windows shell or the Unix command reader for the authenticated probe.
 pub fn ssh_login_args(
@@ -325,9 +325,10 @@ pub fn ssh_login_args(
 pub fn ssh_cold_unix_login_args(
     args: &[String],
     control_dir: Option<&Path>,
+    command: &str,
 ) -> Result<Vec<OsString>, SshArgumentError> {
     let mut words = ssh_args(args, SshMode::Saved, control_dir, None)?;
-    words.push(OsString::from(REMOTE_COLD_UNIX_LOGIN_COMMAND));
+    words.push(OsString::from(command));
     Ok(words)
 }
 
@@ -785,16 +786,9 @@ pub enum SshAdminMode {
 }
 
 #[derive(Clone, Copy)]
-enum BootstrapTarget<'a> {
-    Serve {
-        wake: bool,
-        may_install: bool,
-    },
-    ColdUnix {
-        wake: bool,
-        may_install: bool,
-        expected_machine_id: &'a str,
-    },
+enum BootstrapTarget {
+    Serve { wake: bool, may_install: bool },
+    ColdUnix { wake: bool, may_install: bool },
     Admin(SshAdminMode),
 }
 
@@ -894,27 +888,39 @@ pub fn remote_login_bootstrap_command(
     Ok(login_command(shell, &command))
 }
 
-/// NET-53: the known Unix reader takes the bootstrap on one line, then leaves stdin for v1.
-pub fn cold_unix_bootstrap_line(
+/// NET-53: the exec command carries the bootstrap while stdin carries the expected ID and v1 frames.
+/// Use the ordinary bootstrap if the generated command exceeds the inline byte limit.
+pub fn cold_unix_bootstrap_command(
     remote_home: Option<&str>,
     build: &str,
     wake: bool,
     may_install: bool,
-    expected_machine_id: &str,
-) -> Result<String, SshArgumentError> {
-    let command = bootstrap_command(
+) -> Result<Option<String>, SshArgumentError> {
+    let bootstrap = bootstrap_command(
         RemoteSystem::Unix,
         remote_home,
         build,
-        BootstrapTarget::ColdUnix {
-            wake,
-            may_install,
-            expected_machine_id,
-        },
+        BootstrapTarget::ColdUnix { wake, may_install },
         Some(RemoteLoginShell::Unix),
     )?;
-    let line = format!("exec {command}");
-    Ok(line.replace('\\', "\\\\").replace('\n', "\\n") + "\n")
+    if REMOTE_COLD_UNIX_LOGIN_COMMAND.len() + bootstrap.len() + "'exec '".len()
+        > MAX_COLD_UNIX_COMMAND_BYTES
+    {
+        return Ok(None);
+    }
+    // sshd hands this word to the account's shell before /bin/sh can decode it. Octal escape
+    // quotes, backslashes, history expansion and non-ASCII bytes inside the single-quoted word.
+    let mut command = format!("{REMOTE_COLD_UNIX_LOGIN_COMMAND}'exec ");
+    for byte in bootstrap.bytes() {
+        match byte {
+            b'\'' | b'\\' | b'!' | b'`' | 0..=31 | 127..=255 => {
+                write!(command, "\\0{byte:03o}").expect("write to String");
+            }
+            _ => command.push(char::from(byte)),
+        }
+    }
+    command.push('\'');
+    Ok((command.len() <= MAX_COLD_UNIX_COMMAND_BYTES).then_some(command))
 }
 
 /// Probes the selected home's administration helper on the authenticated login.
@@ -946,7 +952,7 @@ fn bootstrap_command(
     system: RemoteSystem,
     remote_home: Option<&str>,
     build: &str,
-    target: BootstrapTarget<'_>,
+    target: BootstrapTarget,
     login_shell: Option<RemoteLoginShell>,
 ) -> Result<String, SshArgumentError> {
     let version = release_version(build)?;
@@ -1006,18 +1012,15 @@ fn bootstrap_command(
                 String::new()
             };
             let fast_serve = match target {
-                BootstrapTarget::ColdUnix {
-                    expected_machine_id,
-                    ..
-                } => format!(
+                BootstrapTarget::ColdUnix { .. } => format!(
                     r#"if [ "$report" = {} ]; then
+                    IFS= read -r expected_machine_id || exit 1
                     printf '%s\n' {BOOTSTRAP_READY} || exit 1
-                    exec "$program" {arguments} --expected-machine-id {}
+                    exec "$program" {arguments} --expected-machine-id "$expected_machine_id"
                 fi
-                IFS= read -r ignored && IFS= read -r ignored || exit 1
+                IFS= read -r ignored && IFS= read -r ignored && IFS= read -r ignored || exit 1
                 "#,
                     sh_word(&format!("facade {build}")),
-                    sh_word(expected_machine_id),
                 ),
                 _ => String::new(),
             };

@@ -12,7 +12,7 @@ use facade_base::model::machine::Unreached;
 use facade_base::ssh::{
     BOOTSTRAP_INSTALL, BOOTSTRAP_READY, BOOTSTRAP_SERVE, BootstrapAction, REMOTE_BOOTSTRAP_BEGIN,
     REMOTE_CSH_LOGIN, RemoteLoginShell, RemoteProbe, RemoteSystem, SshMode, bootstrap_action,
-    cold_unix_bootstrap_line, parse_remote_home, parse_remote_platform, parse_remote_probe,
+    cold_unix_bootstrap_command, parse_remote_home, parse_remote_platform, parse_remote_probe,
     probe_login_system, remote_install_command, remote_login_bootstrap_command,
     remote_platform_probe, spawn_ssh_async, ssh_cold_unix_login_args, ssh_login_args,
     system_for_home,
@@ -109,6 +109,11 @@ struct BootstrapReport {
     early: bool,
 }
 
+struct EarlyBootstrap {
+    command: String,
+    input: Vec<u8>,
+}
+
 struct FailedLogin {
     attempt: FailedAttempt,
     discover_again: bool,
@@ -153,18 +158,20 @@ impl Pipes {
         // NET-53. Unstamped builds share an ID with older binaries that lack the serve flag.
         let early = if identified == Some(SavedReader::UnixCommand)
             && facade_base::build_time(build).is_some()
-        {
-            let command = cold_unix_bootstrap_line(
+            && super::is_uuid_v4(machine)
+            && let Some(command) = cold_unix_bootstrap_command(
                 ssh.config.remote_home.as_deref(),
                 build,
                 wake,
                 may_install,
-                &ssh.config.machine_id,
             )
-            .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
-            let mut bytes = command.into_bytes();
-            bytes.extend(initial_frames()?);
-            Some(bytes)
+            .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?
+        {
+            // Keep the saved identity off the exec command line.
+            let mut input = machine.as_bytes().to_vec();
+            input.push(b'\n');
+            input.extend(initial_frames()?);
+            Some(EarlyBootstrap { command, input })
         } else {
             None
         };
@@ -175,7 +182,7 @@ impl Pipes {
             may_install,
             control_dir,
             identified,
-            early.as_deref(),
+            early.as_ref(),
         )
         .await
         {
@@ -278,12 +285,12 @@ impl Pipes {
         may_install: bool,
         control_dir: Option<&Path>,
         identified: Option<SavedReader>,
-        early: Option<&[u8]>,
+        early: Option<&EarlyBootstrap>,
     ) -> Result<(Self, BootstrapReport), FailedLogin> {
         let mut reader = identified.unwrap_or(SavedReader::UnixCommand);
         let system = reader.system();
-        let args = if early.is_some() {
-            ssh_cold_unix_login_args(&ssh.argv, control_dir)
+        let args = if let Some(early) = early {
+            ssh_cold_unix_login_args(&ssh.argv, control_dir, &early.command)
         } else {
             ssh_login_args(&ssh.argv, SshMode::Saved, control_dir, system)
         }
@@ -301,10 +308,13 @@ impl Pipes {
             };
             wire::error(reason, format!("Could not start SSH: {error}"))
         })?;
+        if early.is_some() {
+            facade_base::perf_mark!("c6.bootstrap.sent", machine);
+        }
         let mut recognized = false;
         let setup = wire::in_time(async {
-            if let Some(bytes) = early {
-                let using_command = pipes.begin_unix(machine, bytes).await?;
+            if let Some(early) = early {
+                let using_command = pipes.begin_unix(machine, &early.input).await?;
                 recognized = true;
                 if using_command {
                     let (home, probe) = pipes.read_report(machine, system).await?;
@@ -399,7 +409,6 @@ impl Pipes {
             facade_base::perf_count!("ssh.wait", 1);
             write.write_all(bytes).await.map_err(wire::io_error)?;
             write.flush().await.map_err(wire::io_error)?;
-            facade_base::perf_mark!("c6.bootstrap.sent", machine);
             facade_base::perf_mark!("c6.hello.sent", machine);
             facade_base::perf_mark!("c6.bootstrap.early.sent", machine);
             Ok::<(), ErrorBody>(())

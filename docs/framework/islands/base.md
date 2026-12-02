@@ -218,11 +218,13 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   and `Match exec` as configured, including their own effects. Windows
   uses a shell request and detects CMD or PowerShell on the authenticated stream. The Unix exec
   request loads the login environment. C shells use their native `-l` startup. The first Unix
-  probe then switches to `/bin/sh` before any multiline bootstrap commands. The saved Unix command
-  reader takes one escaped bootstrap line and leaves the queued v1 hello and table for an exact stamped build
-  match. The bootstrap probes the selected remote home's launcher. A different build discards those
-  early frames before reading the initiator's install or serve decision. C shells keep their native
-  login and ordinary sequential bootstrap. (NET-53, NET-54)
+  probe then switches to `/bin/sh` before any multiline bootstrap commands. A saved Unix login can carry its
+  bootstrap in an escaped exec argument of at most 8 KiB for the complete command. This lets the remote login
+  profile and launcher version probe run while OpenSSH delivers stdin. The expected machine ID and v1 hello
+  and table travel in stdin. An exact stamped build consumes the expected ID and passes the frames to
+  `machine serve`. A different build drains all three lines before reading the install or serve decision.
+  C shells drain the three lines before their native login. Long exec commands use the ordinary sequential
+  bootstrap. (NET-53, NET-54)
   A permitted installation of a missing or lower-ranked build pins the complete local BUILD
   and verifies the selected launcher.
   A higher remote build requires a local upgrade. The bootstrap writes `ready` before running
