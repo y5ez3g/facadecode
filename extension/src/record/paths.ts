@@ -9,6 +9,13 @@ import * as path from 'path';
 /** The variable that puts the Facade home elsewhere, unless Facade Extension: Home is set; tests always set it (ARCHITECTURE-3.1). */
 export const FACADE_HOME_VARIABLE = 'FACADE_HOME';
 
+/** A `FACADE_HOME` that is not absolute (ARCHITECTURE-3.1): refused, never read as unset; the window words it (ARCHITECTURE-6.5). */
+export class RelativeFacadeHome extends Error {
+	constructor(readonly value: string) {
+		super(`${FACADE_HOME_VARIABLE} must be an absolute path: ${value}.`);
+	}
+}
+
 /**
  * Whether `folder` names one folder whatever folder or drive a process is in (ARCHITECTURE-3.1): absolute, and on Windows on a drive
  * (`C:\`) or a share (`\\server\share`) - `\folder` alone is on the current drive, which the extension and an agent started on
@@ -34,7 +41,7 @@ export function facadeRoot(env: NodeJS.ProcessEnv = process.env, platform: NodeJ
 	const named = env[FACADE_HOME_VARIABLE];
 	// A relative one is refused, not read as unset: a test or tool that meant its own root never works in the person's (ARCHITECTURE-3.1)
 	if (named && !isFullyQualified(named, platform)) {
-		throw new Error(`${FACADE_HOME_VARIABLE} must name an absolute folder; it names '${named}'.`);
+		throw new RelativeFacadeHome(named);
 	}
 	return named || path.join(os.homedir(), '.facade');
 }

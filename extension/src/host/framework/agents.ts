@@ -253,16 +253,6 @@ export class FrameworkAgents implements vscode.Disposable {
 		if (pin) { this.deps.workspace.removePin(pin.id); }
 	}
 
-	async remove(run: RunId): Promise<void> {
-		const reference = this.cards.get(run)?.framework?.reference;
-		if (!reference) { return; }
-		await this.deps.link.call('agent.remove', { target: reference });
-		this.records.delete(run);
-		this.watchedRecords.delete(run);
-		this.deps.workspace.forget(reference, true);
-		this.closeView(run);
-	}
-
 	async rename(run: RunId, name: string): Promise<void> {
 		const reference = this.cards.get(run)?.framework?.reference;
 		if (!reference) { return; }
@@ -972,7 +962,7 @@ export class FrameworkAgents implements vscode.Disposable {
 			const before = previous.get(run);
 			const pinMoved = card.pin !== undefined && previousPinPositions.get(card.pin) !== this.pinPositions.get(card.pin);
 			if (!before) { this.changed.fire({ run, kind: 'added' }); }
-			else if (before.lifecycle !== card.lifecycle || before.pin !== card.pin || pinMoved) { this.changed.fire({ run, kind: 'lifecycle' }); }
+			else if (before.pin !== card.pin || pinMoved) { this.changed.fire({ run, kind: 'lifecycle' }); }
 			else if (before.name !== card.name) { this.changed.fire({ run, kind: 'renamed' }); }
 			else if (JSON.stringify(before) !== JSON.stringify(card)) { this.changed.fire({ run, kind: 'reported' }); }
 		}

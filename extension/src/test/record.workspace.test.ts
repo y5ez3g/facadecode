@@ -175,7 +175,7 @@ suite('Record: the Facade Extension directory (ARCHITECTURE-3.1)', () => {
 	test('FACADE_HOME names an absolute folder; a relative one is refused, never read as the person\'s own ~/.facade, and an empty one is unset', () => {
 		const absolute = path.resolve('facade-root');
 		assert.strictEqual(facadeHome({ FACADE_HOME: absolute }), path.join(absolute, 'extension'));
-		assert.throws(() => facadeHome({ FACADE_HOME: path.join('tests', 'facade') }), /FACADE_HOME must name an absolute folder/);
+		assert.throws(() => facadeHome({ FACADE_HOME: path.join('tests', 'facade') }), /FACADE_HOME must be an absolute path/);
 		assert.strictEqual(facadeHome({ FACADE_HOME: '' }), path.join(os.homedir(), '.facade', 'extension'));
 	});
 });

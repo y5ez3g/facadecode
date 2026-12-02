@@ -4,12 +4,9 @@
 
 import * as os from 'os';
 import * as vscode from 'vscode';
-import { isJsonObject } from '../../base/json';
-import { placeKindOf } from '../../core/locations/catalog';
 import { placeText, type PlaceText } from '../../core/names';
-import type { Catalog, Location, LocationPort, MachineLocation, WorkspaceFolderInfo } from '../../core/ports';
+import type { MachineLocation } from '../../core/ports';
 import { agentCountText, plainText } from '../presentation';
-import { BACK, Flow } from './stepping';
 
 type Placed = MachineLocation;
 
@@ -117,119 +114,4 @@ export function byMachine<T extends { readonly location: Placed }>(rows: readonl
 		ordered.sort((a, b) => a.group.localeCompare(b.group) || a.order - b.order || a.name.localeCompare(b.name));
 		return [separator, ...ordered.map(({ row }) => row)];
 	});
-}
-
-/**
- * The environment a location runs in, as the New Agent picker and a card's details say it beside the location (LIFECYCLE-1.1):
- * as VS Code's remote indicator names it. `authority` is the window's remote authority, which only the local window component
- * sees: the workspace extension host has its folders as `file:` URIs.
- */
-export function environmentLabel(environment: string, authority?: string): string {
-	if (environment === 'local') {
-		return vscode.l10n.t("Local");
-	}
-	const [kind, ...rest] = (authority || environment).split('+');
-	const name = hostOf(rest.join('+'));
-	switch (kind) {
-		// {0} is the remote host's name
-		case 'ssh-remote': return name ? vscode.l10n.t("SSH: {0}", name) : 'SSH';
-		// {0} is the WSL distribution's name
-		case 'wsl': return name ? vscode.l10n.t("WSL: {0}", name) : 'WSL';
-		case 'dev-container':
-		case 'attached-container': return vscode.l10n.t("Dev Container");
-		default: return kind;
-	}
-}
-
-/** The host a remote authority names: plain, or hex-encoded JSON with its `hostName`, as Remote - SSH writes one it cannot spell. */
-function hostOf(encoded: string): string {
-	if (encoded.length % 2 === 0 && /^[0-9a-f]+$/i.test(encoded)) {
-		try {
-			const value: unknown = JSON.parse(Buffer.from(encoded, 'hex').toString('utf8'));
-			if (isJsonObject(value) && typeof value.hostName === 'string' && value.hostName) {
-				return value.hostName;
-			}
-		} catch {
-			// A plain name made of hex digits
-		}
-	}
-	try {
-		return decodeURIComponent(encoded);
-	} catch {
-		return encoded;
-	}
-}
-
-/** A location's icon: a folder - a plain one, or one opened inside a checkout - a repository's main checkout, or another worktree. */
-export function locationIcon(location: Location): vscode.ThemeIcon {
-	return new vscode.ThemeIcon(placeKindOf(location));
-}
-
-/** The locations of a workspace folder, in the catalog's order (WORKTREES-1.2): every one associated with it. */
-export function locationsIn(catalog: Catalog, folder: WorkspaceFolderInfo): Location[] {
-	// A folder inside one of them is none of their own (WORKTREES-1.2)
-	return catalog.locations.filter(location => !location.within && location.folders.some(each => each.uri === folder.uri));
-}
-
-/** A workspace folder's icon: that of the location it opened - a plain folder, a repository's main checkout or another worktree. */
-export function folderIconOf(catalog: Catalog, folder: WorkspaceFolderInfo): vscode.ThemeIcon {
-	const opened = locationsIn(catalog, folder).find(location => location.opened && location.uri === folder.uri);
-	return opened ? locationIcon(opened) : new vscode.ThemeIcon('folder');
-}
-
-/**
- * `locations` of `folder` in the order its steps list them: the main checkout first, then the folder's opened location; the
- * catalog's order and launch defaults stay intact (WORKTREES-1.2).
- */
-export function inStepOrder(locations: readonly Location[], folder: WorkspaceFolderInfo): Location[] {
-	const rank = (location: Location) => location.isMain ? 0 : location.uri === folder.uri ? 1 : 2;
-	return [...locations].sort((a, b) => rank(a) - rank(b));
-}
-
-/** What a step that follows the catalog shows and where it starts, by the key `keyOf` gives each item. */
-export interface CatalogStepOptions<T extends vscode.QuickPickItem> {
-	readonly title: string;
-	readonly placeholderOf: (catalog: Catalog) => string;
-	readonly itemsOf: (catalog: Catalog) => T[];
-	readonly keyOf: (item: T) => string | undefined;
-	/** Where the step opens. */
-	readonly at?: string;
-	/** Where it is once the item under the cursor is gone: none keeps the editor's own choice. */
-	readonly atOf?: (catalog: Catalog) => string;
-	readonly back: boolean;
-	readonly matchOnDescription?: boolean;
-}
-
-/**
- * One step that follows the catalog (WORKTREES-1.3): busy while the locations are first read, its items and hint read again as they
- * change - the item under the cursor staying under it where it still is, else at `atOf`'s.
- */
-export async function catalogStep<T extends vscode.QuickPickItem>(flow: Flow, locations: Pick<LocationPort, 'snapshot' | 'onDidChange'>, options: CatalogStepOptions<T>): Promise<T | typeof BACK | undefined> {
-	const catalog = locations.snapshot();
-	const items = options.itemsOf(catalog);
-	const picked = await flow.pick<T>({
-		title: options.title,
-		placeholder: options.placeholderOf(catalog),
-		items,
-		active: items.find(item => options.at !== undefined && options.keyOf(item) === options.at),
-		back: options.back,
-		busy: catalog.pending,
-		matchOnDescription: options.matchOnDescription ?? false,
-		live: picker => locations.onDidChange(() => {
-			const active = picker.activeItems.at(0);
-			const now = locations.snapshot();
-			const next = options.itemsOf(now);
-			const still = active && next.find(item => options.keyOf(item) === options.keyOf(active));
-			picker.items = next;
-			picker.placeholder = options.placeholderOf(now);
-			picker.busy = now.pending;
-			if (options.atOf) {
-				const at = still ? options.keyOf(still) : options.atOf(now);
-				picker.activeItems = next.filter(item => options.keyOf(item) === at);
-			} else if (still) {
-				picker.activeItems = [still];
-			}
-		})
-	});
-	return picked === undefined || picked === BACK ? picked : picked.item;
 }

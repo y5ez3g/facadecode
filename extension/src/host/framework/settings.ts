@@ -5,6 +5,7 @@
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
+import { parse } from 'jsonc-parser';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { clauseOf, messageOf } from '../../base/errors';
@@ -45,6 +46,28 @@ export function createExclusively(file: string, text: string): boolean {
 			// Never made, or gone already
 		}
 	}
+}
+
+/**
+ * The icon the CLI `cli` shows (CONFIGURATION-2.4), read from the settings file `file` now: its entry's `icon`, else its entry's
+ * `type`, else - no entry, or no file - the ID itself. Cards, tabs and pickers draw a value they know no image for as `facade-pearl`,
+ * as they do `custom`.
+ */
+export function entryIcon(file: string, cli: string): string {
+	let text: string;
+	try {
+		text = fs.readFileSync(file, 'utf8');
+	} catch {
+		return cli;
+	}
+	const settings: unknown = parse(text);
+	const clis: unknown = typeof settings === 'object' && settings !== null ? Reflect.get(settings, 'clis') : undefined;
+	const entry: unknown = typeof clis === 'object' && clis !== null && Object.hasOwn(clis, cli) ? Reflect.get(clis, cli) : undefined;
+	if (typeof entry !== 'object' || entry === null) {
+		return cli;
+	}
+	const { icon, type } = entry as Record<string, unknown>;
+	return typeof icon === 'string' ? icon : typeof type === 'string' ? type : cli;
 }
 
 /** Open VS Code's Facade Framework section or the configured setting itself (CONFIGURATION-1.2). */

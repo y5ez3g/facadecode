@@ -10,7 +10,7 @@ import * as vscode from 'vscode';
 import { clauseOf, messageOf } from '../../base/errors';
 import type { DaemonOperations, MachineInfo } from '../../base/frameworkProtocol';
 import { normalizeName } from '../../core/names';
-import type { HumanPort, LaunchPreferences, LocationCatalog, LocationId, RunId } from '../../core/ports';
+import type { HumanPort, LaunchPreferences, LocationCatalog, RunId } from '../../core/ports';
 import { COMMANDS } from '../catalog';
 import { cliIcon, plainText } from '../presentation';
 import { chooseLocation, isReachable, machineNameOf, type LaunchTarget } from './launchLocation';
@@ -22,8 +22,8 @@ type CliListResult = DaemonOperations['cli.list']['result'];
 type CliInfo = CliListResult['clis'][number];
 type StartArgs = DaemonOperations['agent.start']['args'];
 
-/** PANEL-1.2's one checked location: its machine ID and path. The two other forms are earlier callers', read as the first. */
-export type LaunchStart = { readonly machine: string; readonly folder: string } | LocationId | { readonly machineId: string; readonly folder: string };
+/** PANEL-1.2's one checked location: its machine ID and path. */
+export type LaunchStart = { readonly machine: string; readonly folder: string };
 
 export interface LaunchPickerDeps {
 	readonly media: vscode.Uri;
@@ -53,16 +53,6 @@ function scopeOf(deps: LaunchPickerDeps, machine: string): CliListArgs['scope'] 
 	return { kind: 'machine', machine: deps.machines().find(each => each.machine_id === machine)?.selector ?? machine };
 }
 
-/** The checked location `startAt` names, whatever its form. */
-function startOf(deps: LaunchPickerDeps, startAt: LaunchStart | undefined): { readonly machine: string; readonly folder: string } | undefined {
-	if (startAt === undefined) { return undefined; }
-	if (typeof startAt === 'string') {
-		const location = deps.locations.resolve(startAt);
-		return location && { machine: deps.hostMachineId(), folder: location.path };
-	}
-	return 'machineId' in startAt ? { machine: startAt.machineId, folder: startAt.folder } : startAt;
-}
-
 /**
  * Where New Agent starts (LIFECYCLE-1.2), the first that applies: the checked location; the last start on another machine that can be
  * reached; this machine's last folder; the workspace's first folder; the home folder. A remembered folder that cannot be read gives way
@@ -70,7 +60,7 @@ function startOf(deps: LaunchPickerDeps, startAt: LaunchStart | undefined): { re
  */
 async function initialTarget(deps: LaunchPickerDeps, startAt: LaunchStart | undefined): Promise<{ readonly target: LaunchTarget; readonly problem?: string }> {
 	const host = deps.hostMachineId();
-	const checked = startOf(deps, startAt);
+	const checked = startAt;
 	if (checked) {
 		const target = { location: deps.locations.placeOf(checked.machine, checked.folder) };
 		return isReachable(deps, checked.machine) ? { target } : { target, problem: vscode.l10n.t("The machine for location {0} is disconnected", checked.folder) };

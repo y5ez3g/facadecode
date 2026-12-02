@@ -6,7 +6,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { CliListArgs, LocationListArgs, MachineInfo, ResumeCandidate, ResumeListArgs, StartArgs } from '../base/frameworkProtocol';
-import type { Catalog, Location, MachineLocation, WorkspaceFolderInfo } from '../core/ports';
+import type { Location, MachineLocation, WorkspaceFolderInfo } from '../core/ports';
 import type { AgentPickerDeps, FrameworkPickerDeps } from '../ui/pickers/framework';
 import { TestEmitter, withModules } from './withModules';
 
@@ -234,15 +234,6 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			['刚刚', '1 分钟前', '5 分钟前', '22 小时前', '1 天前', '2 周前', '3 个月前', '2 年前']);
 	});
 
-	test('a remote environment is named as VS Code\'s remote indicator names it, from the authority the local window sees (LIFECYCLE-1.1)', () => {
-		const { environmentLabel } = load<typeof import('../ui/pickers/location')>(require.resolve('../ui/pickers/location'));
-		const hex = Buffer.from(JSON.stringify({ hostName: 'build.example.com', user: 'me' })).toString('hex');
-		assert.deepStrictEqual([
-			environmentLabel('ssh-remote', 'ssh-remote+fxl527night'), environmentLabel('ssh-remote', `ssh-remote+${hex}`), environmentLabel('ssh-remote', 'ssh-remote+deadbeef'),
-			environmentLabel('ssh-remote'), environmentLabel('wsl', 'wsl+Ubuntu'), environmentLabel('dev-container', 'dev-container+7b7d'), environmentLabel('codespaces')
-		], ['SSH: fxl527night', 'SSH: build.example.com', 'SSH: deadbeef', 'SSH', 'WSL: Ubuntu', 'Dev Container', 'codespaces']);
-	});
-
 	suite('New Agent', () => {
 		test('LIFECYCLE-1.1-1.3: New Agent starts at the checked location; a name, then New Location on a sleeping machine with a branch, go into one start', async () => {
 			const { FrameworkLocations } = load<typeof import('../host/framework/catalog')>(require.resolve('../host/framework/catalog'));
@@ -291,7 +282,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 					start: async args => { starts.push(args); return 'remote-run'; },
 					select: run => selected.push(run)
 				});
-				const done = pickers.newAgent(LOGIN.id);
+				const done = pickers.newAgent({ machine: 'local-id', folder: LOGIN.path });
 				assert.strictEqual(ui.current!.busy, true);
 				await settle();
 				assert.deepStrictEqual([ui.current!.title, ui.current!.placeholder], ['New Agent', 'Select a CLI']);
@@ -421,18 +412,6 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			} finally {
 				locations.dispose();
 			}
-		});
-	});
-
-	suite('Resume cwds within a location (WORKTREES-1.2)', () => {
-		const NESTED = place('loc-main-api', 'api', SHOP, { path: '/main/api', uri: 'file:///main/api', kind: 'folder', git: 'none', within: MAIN.id });
-
-		test('no picker offers a Resume cwd within a location: a folder\'s locations leave it out', () => {
-			const { locationsIn } = load<typeof import('../ui/pickers/location')>(require.resolve('../ui/pickers/location'));
-			const catalog: Catalog = { locations: [NESTED, MAIN, LOGIN], folders: [SHOP], pending: false };
-			assert.deepStrictEqual([
-				locationsIn(catalog, SHOP).map(each => each.id),
-			], [[MAIN.id, LOGIN.id]]);
 		});
 	});
 
@@ -579,15 +558,6 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			input.hide();
 			await done;
 			assert.deepStrictEqual([kept, other], [[['shop'], ['shop']], []]);
-		});
-	});
-
-	suite('Location icons', () => {
-		test('PANEL-1.5, WORKTREES-1.2: a location picker\'s icon is repo for a main checkout\'s root, worktree for a linked root, folder for a workspace folder opened inside a checkout and for a plain folder', () => {
-			const { locationIcon } = load<typeof import('../ui/pickers/location')>(require.resolve('../ui/pickers/location'));
-			const at = (more: Partial<Location>) => (locationIcon({ ...MAIN, ...more } as Location) as unknown as { id: string }).id;
-			assert.deepStrictEqual([at({ kind: 'checkout', isMain: true }), at({ kind: 'checkout', isMain: false }), at({ kind: 'checkout', isMain: false, subfolder: true }), at({ kind: 'folder' })],
-				['repo', 'worktree', 'folder', 'folder']);
 		});
 	});
 });

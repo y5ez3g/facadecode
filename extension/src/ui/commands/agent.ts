@@ -14,7 +14,6 @@ import { BACK, Flow } from '../pickers/stepping';
 export interface FrameworkCardActions {
 	open(run: RunId): Promise<boolean>;
 	stop(run: RunId): Promise<void>;
-	remove(run: RunId): Promise<void>;
 	setPinned(run: RunId, pinned: boolean): Promise<void>;
 	rename(run: RunId, name: string): Promise<void>;
 }

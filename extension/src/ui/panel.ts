@@ -295,7 +295,6 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 		const keys: readonly [string, boolean][] = [
 			[CONTEXT.hasAgents, state.cardCount > 0],
 			[CONTEXT.agentSelected, selected !== undefined],
-			['facade.agentSelectedRunning', selected?.running === true],
 			[CONTEXT.agentSelectedPinned, selected?.pinned === true],
 			[CONTEXT.agentSelectedPinnable, selected?.pinnable === true],
 			// Its card drawn: Show Agent Details has nothing to open for a card the filter hides (PANEL-2.3)

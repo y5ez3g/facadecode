@@ -81,29 +81,14 @@
 				"icon": "$(history)"
 			},
 			{
+				"command": "facade.filter",
+				"title": "%command.filter%",
+				"category": "%command.category%",
+				"icon": "$(list-filter)"
+			},
+			{
 				"command": "facade.goToAgent",
 				"title": "%command.goToAgent%",
-				"category": "%command.category%"
-			},
-			{
-				"command": "facade.continueSession",
-				"title": "%command.continueSession%",
-				"category": "%command.category%",
-				"icon": "$(history)"
-			},
-			{
-				"command": "facade.pinAgent",
-				"title": "%command.pinAgent%",
-				"category": "%command.category%"
-			},
-			{
-				"command": "facade.unpinAgent",
-				"title": "%command.unpinAgent%",
-				"category": "%command.category%"
-			},
-			{
-				"command": "facade.openTerminal",
-				"title": "%command.openTerminal%",
 				"category": "%command.category%"
 			},
 			{
@@ -117,59 +102,18 @@
 				"category": "%command.category%"
 			},
 			{
-				"command": "facade.deleteAgent",
-				"title": "%command.deleteAgent%",
+				"command": "facade.pinAgent",
+				"title": "%command.pinAgent%",
 				"category": "%command.category%"
 			},
 			{
-				"command": "facade.copyAgentReference",
-				"title": "%command.copyAgentReference%",
-				"category": "%command.category%"
-			},
-			{
-				"command": "facade.dismissAgent",
-				"title": "%command.dismissAgent%",
+				"command": "facade.unpinAgent",
+				"title": "%command.unpinAgent%",
 				"category": "%command.category%"
 			},
 			{
 				"command": "facade.showAgentDetails",
 				"title": "%command.showAgentDetails%",
-				"category": "%command.category%"
-			},
-			{
-				"command": "facade.filter",
-				"title": "%command.filter%",
-				"category": "%command.category%",
-				"icon": "$(filter)"
-			},
-			{
-				"command": "facade.openSettings",
-				"title": "%command.openSettings%",
-				"category": "%command.category%"
-			},
-			{
-				"command": "facade.manageMachines",
-				"title": "%command.manageMachines%",
-				"category": "%command.category%"
-			},
-			{
-				"command": "facade.installCommand",
-				"title": "%command.installCommand%",
-				"category": "%command.category%"
-			},
-			{
-				"command": "facade.showAgentLaunch",
-				"title": "%command.showAgentLaunch%",
-				"category": "%command.category%"
-			},
-			{
-				"command": "facade.showAgentsLog",
-				"title": "%command.showAgentsLog%",
-				"category": "%command.category%"
-			},
-			{
-				"command": "facade.newWorktree",
-				"title": "%command.newWorktree%",
 				"category": "%command.category%"
 			},
 			{
@@ -183,14 +127,18 @@
 				"category": "%command.category%"
 			},
 			{
-				"command": "facade.filterOn",
-				"title": "%command.filter%",
-				"category": "%command.category%",
-				"icon": "$(filter-filled)"
+				"command": "facade.manageMachines",
+				"title": "%command.manageMachines%",
+				"category": "%command.category%"
 			},
 			{
-				"command": "facade.revealAgent",
-				"title": "%command.revealAgent%",
+				"command": "facade.installCommand",
+				"title": "%command.installCommand%",
+				"category": "%command.category%"
+			},
+			{
+				"command": "facade.openSettings",
+				"title": "%command.openSettings%",
 				"category": "%command.category%"
 			},
 			{
@@ -203,12 +151,7 @@
 			"view/title": [
 				{
 					"command": "facade.filter",
-					"when": "view == facade.agents && !facade.filtered && facade.implementation == framework",
-					"group": "navigation@1"
-				},
-				{
-					"command": "facade.filterOn",
-					"when": "view == facade.agents && facade.filtered && facade.implementation == framework",
+					"when": "view == facade.agents && facade.implementation == framework",
 					"group": "navigation@1"
 				},
 				{
@@ -222,14 +165,14 @@
 					"group": "navigation@3"
 				},
 				{
-					"command": "workbench.action.addRootFolder",
-					"when": "view == facade.agents",
-					"group": "1_locations@1"
+					"command": "facade.installCommand",
+					"when": "view == facade.agents && facade.facadeCommandMissing",
+					"group": "1_facade@1"
 				},
 				{
-					"command": "facade.newWorktree",
-					"when": "view == facade.agents && workspaceFolderCount != 0",
-					"group": "1_locations@2"
+					"command": "facade.manageMachines",
+					"when": "view == facade.agents && facade.implementation == framework",
+					"group": "1_facade@2"
 				},
 				{
 					"command": "facade.openSettings",
@@ -252,6 +195,11 @@
 					"command": "facade.moveDown",
 					"when": "webviewId == 'facade.agents' && webviewSection == 'agent' && webviewMoveDown",
 					"group": "2_move@2"
+				},
+				{
+					"command": "facade.stopAgent",
+					"when": "webviewId == 'facade.agents' && webviewSection == 'agent'",
+					"group": "3_stop@1"
 				}
 			],
 			"commandPalette": [
@@ -260,64 +208,20 @@
 					"when": "facade.implementation == framework"
 				},
 				{
-					"command": "facade.continueSession",
-					"when": "false"
+					"command": "facade.filter",
+					"when": "facade.implementation == framework"
 				},
 				{
-					"command": "facade.showAgentLaunch",
-					"when": "false"
+					"command": "facade.goToAgent",
+					"when": "facade.implementation == framework"
 				},
 				{
 					"command": "facade.renameAgent",
 					"when": "facade.agentSelected"
 				},
 				{
-					"command": "facade.openTerminal",
-					"when": "facade.implementation == framework && facade.agentSelected && facade.agentSelectedRunning"
-				},
-				{
 					"command": "facade.stopAgent",
-					"when": "facade.implementation == framework"
-				},
-				{
-					"command": "facade.deleteAgent",
-					"when": "facade.implementation == framework && facade.agentSelected"
-				},
-				{
-					"command": "facade.copyAgentReference",
-					"when": "facade.implementation == framework && facade.agentSelected"
-				},
-				{
-					"command": "facade.dismissAgent",
-					"when": "false"
-				},
-				{
-					"command": "facade.showAgentDetails",
-					"when": "facade.agentSelected && facade.agentSelectedVisible"
-				},
-				{
-					"command": "facade.newWorktree",
-					"when": "false"
-				},
-				{
-					"command": "facade.moveUp",
-					"when": "false"
-				},
-				{
-					"command": "facade.moveDown",
-					"when": "false"
-				},
-				{
-					"command": "facade.filterOn",
-					"when": "false"
-				},
-				{
-					"command": "facade.revealAgent",
-					"when": "false"
-				},
-				{
-					"command": "facade.openSettingsFile",
-					"when": "false"
+					"when": "facade.agentSelected"
 				},
 				{
 					"command": "facade.pinAgent",
@@ -325,11 +229,31 @@
 				},
 				{
 					"command": "facade.unpinAgent",
-					"when": "facade.agentSelectedPinned"
+					"when": "facade.agentSelected && facade.agentSelectedPinned"
 				},
 				{
-					"command": "facade.filter",
+					"command": "facade.showAgentDetails",
+					"when": "facade.agentSelected && facade.agentSelectedVisible"
+				},
+				{
+					"command": "facade.moveUp",
+					"when": "facade.agentSelected && facade.agentSelectedCanMoveUp"
+				},
+				{
+					"command": "facade.moveDown",
+					"when": "facade.agentSelected && facade.agentSelectedCanMoveDown"
+				},
+				{
+					"command": "facade.manageMachines",
 					"when": "facade.implementation == framework"
+				},
+				{
+					"command": "facade.installCommand",
+					"when": "facade.facadeCommandMissing"
+				},
+				{
+					"command": "facade.openSettingsFile",
+					"when": "false"
 				}
 			]
 		},

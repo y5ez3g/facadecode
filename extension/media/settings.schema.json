@@ -40,7 +40,7 @@
 				"copilot": { "$ref": "#/definitions/copilot", "markdownDescription": "GitHub Copilot CLI." }
 			},
 			"propertyNames": {
-				"pattern": "^(?:(?:claude|codex|agy|muse|opencode|pi|devin|agent|kiro-cli|qoder|omp|copilot)|(?!(?:[cC][lL][aA][uU][dD][eE]|[cC][lL][aA][uU][dD][eE] [cC][oO][dD][eE]|[cC][oO][dD][eE][xX]|[aA][gG][yY]|[aA][nN][tT][iI][gG][rR][aA][vV][iI][tT][yY]|[mM][uU][sS][eE]|[mM][uU][sS][eE] [cC][oO][dD][eE]|[oO][pP][eE][nN][cC][oO][dD][eE]|[pP][iI]|[dD][eE][vV][iI][nN]|[aA][gG][eE][nN][tT]|[cC][uU][rR][sS][oO][rR]|[kK][iI][rR][oO]-[cC][lL][iI]|[kK][iI][rR][oO]|[qQ][oO][dD][eE][rR]|[oO][mM][pP]|[oO][hH] [mM][yY] [pP][iI]|[cC][oO][pP][iI][lL][oO][tT]|[gG][iI][tT][hH][uU][bB] [cC][oO][pP][iI][lL][oO][tT] [cC][lL][iI])$)(?=[\\s\\S]*[^\\s\\p{Cf}])(?!\\s)(?![\\s\\S]*\\s$)[^\\p{Cc}]*)$",
+				"pattern": "^(?:(?:claude|codex|agy|muse|opencode|pi|devin|grok|kiro-cli|qoder|omp|copilot)|(?!(?:[cC][lL][aA][uU][dD][eE]|[cC][lL][aA][uU][dD][eE] [cC][oO][dD][eE]|[cC][oO][dD][eE][xX]|[aA][gG][yY]|[aA][nN][tT][iI][gG][rR][aA][vV][iI][tT][yY]|[mM][uU][sS][eE]|[mM][uU][sS][eE] [cC][oO][dD][eE]|[oO][pP][eE][nN][cC][oO][dD][eE]|[pP][iI]|[dD][eE][vV][iI][nN]|[gG][rR][oO][kKK]|[gG][rR][oO][kKK] [bB][uU][iI][lL][dD]|[kKK][iI][rR][oO]-[cC][lL][iI]|[kKK][iI][rR][oO]|[qQ][oO][dD][eE][rR]|[oO][mM][pP]|[oO][hH] [mM][yY] [pP][iI]|[cC][oO][pP][iI][lL][oO][tT]|[gG][iI][tT][hH][uU][bB] [cC][oO][pP][iI][lL][oO][tT] [cC][lL][iI])$)(?=[\\s\\S]*[^\\s\\p{Cf}])(?!\\s)(?![\\s\\S]*\\s$)[^\\p{Cc}]*)$",
 				"patternErrorMessage": "A CLI's name needs a visible character, no space at either end and no control character, and it cannot be a built-in CLI's ID or name in any letter case."
 			},
 			"additionalProperties": { "$ref": "#/definitions/added" },

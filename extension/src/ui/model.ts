@@ -7,7 +7,7 @@ import type { AgentState } from '../base/frameworkProtocol';
 import { repeatedNames } from '../core/names';
 import type { Agents, Disposable, Event, LocationCatalog, MachineLocation, RunChange, RunFacts, RunId } from '../core/ports';
 import type { DetailFacts, PanelState } from '../webview/protocol';
-import { cardOf, CardWords, isAgentRunning } from './cardView';
+import { cardOf, CardWords } from './cardView';
 import { arranged, atEnd, atStart, FilterPlace, moved, PanelFilterSetting, PanelPrefs, withNew } from './order';
 
 /** Reported text and activity reach the page at most this often; lifecycle changes and errors go at once (PANEL-3.1, UX-5.2). */
@@ -46,7 +46,6 @@ export interface PanelModelDeps {
 /** The selected agent, as the palette's context keys say it (UX-3.1, 3.2). */
 export interface SelectedAgent {
 	readonly run: RunId;
-	readonly running?: boolean;
 	readonly pinned?: boolean;
 	readonly pinnable?: boolean;
 	readonly canMoveUp?: boolean;
@@ -482,7 +481,6 @@ export class PanelModel implements Disposable {
 			...(selected ? {
 				selection: {
 					run: selected.id,
-					running: isAgentRunning(selected),
 					...(selected.pin ? { pinned: true } : {}),
 					...(selected.pinnable ? { pinnable: true } : {}),
 					...(selectedMenu?.moveUp ? { canMoveUp: true } : {}),

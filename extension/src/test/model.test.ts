@@ -30,7 +30,7 @@ const key = (n: number) => `${HERE}/a${n}`;
 function run(n: number, more: Partial<RunFacts> = {}): RunFacts {
 	return {
 		id: key(n), alias: `a${n}`, address: `a${n}@${HERE}`, name: `Agent ${n}`, cli: 'claude', displayName: 'Claude Code', command: 'claude',
-		location: `${HERE}:${MAIN.path}`, cwd: MAIN.path, environment: `machine:${HERE}`, yolo: true, createdAt: n, lifecycle: 'running', phase: 'running',
+		location: `${HERE}:${MAIN.path}`, cwd: MAIN.path, environment: `machine:${HERE}`, yolo: true, createdAt: n,
 		activity: 'working', reporting: true, root: key(n), origin: 'human', tools: 'available', pinnable: true,
 		framework: { reference: { machine_id: HERE, agent_id: `a${n}` }, state: 'working', local: true }, ...more
 	};
@@ -378,7 +378,7 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 			[true, false, false, false],
 			['Agent 2', 'Agent 1', 'Agent 3'],
 			['Agent 2', 'Agent 1', 'Agent 3'],
-			{ run: key(2), running: true, pinned: true, pinnable: true },
+			{ run: key(2), pinned: true, pinnable: true },
 			['Agent 2', 'Agent 1', 'Agent 3'],
 			['pin-b']
 		]);
@@ -398,7 +398,7 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		model.setFilter({ kind: 'all' });
 		await tick();
 		assert.deepStrictEqual([saved, names(model.state())], [
-			[['Agent 3', 'Agent 1'], { run: key(1), running: true, pinned: true, pinnable: true, canMoveUp: true }],
+			[['Agent 3', 'Agent 1'], { run: key(1), pinned: true, pinnable: true, canMoveUp: true }],
 			['Agent 2', 'Agent 1', 'Agent 3']
 		]);
 	});

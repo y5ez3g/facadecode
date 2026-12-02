@@ -89,8 +89,6 @@ export function agentFacts(info: AgentInfo, view: AgentPresentation): RunFacts {
 		yolo: info.yolo,
 		createdAt,
 		...(Number.isFinite(startedAt) ? { startedAt } : {}),
-		lifecycle: 'running',
-		phase: 'running',
 		activity: state === 'working' ? 'working'
 			: state === 'idle' || state === 'just_done' || state === 'waiting_for_you' ? 'not_working' : 'unknown',
 		reporting: state === 'working' || state === 'idle' || state === 'just_done' || state === 'waiting_for_you',

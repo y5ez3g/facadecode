@@ -30,6 +30,9 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 	let configurationChanged: ((event: { affectsConfiguration: (section: string) => boolean }) => void)[];
 	const session = 'session-now';
 	const none = { dispose: () => undefined };
+	/** The `Facade Extension` log: what a failed start wrote there, and whether Show Log opened it. */
+	let logged: string[];
+	const log = { info: () => undefined, error: (line: string) => { logged.push(line); }, show: () => { logged.push('shown'); } };
 	const api = (sessionId = session, handlers = commands) => ({
 		env: { sessionId, remoteName, appName: 'Visual Studio Code' },
 		Uri: { from: (parts: object) => parts },
@@ -95,6 +98,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		choose = undefined;
 		informed = [];
 		configurationChanged = [];
+		logged = [];
 	});
 
 	teardown(() => {
@@ -267,12 +271,14 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		const vscode = api();
 		const service = withModules({ vscode })<typeof import('../host/service')>(require.resolve('../host/service'));
 		const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'package.json'), 'utf8')) as { contributes: { commands: { command: string }[] } };
-		const failure = new service.ActivationError('Could not restore agents for this window. Reload the window to try again.');
-		service.sayActivationFailed({ subscriptions: [] } as never, failure);
+		const failure = new Error('Could not set up the terminals.', { cause: new Error('The terminals did not start.') });
+		service.sayActivationFailed({ subscriptions: [] } as never, failure, log);
 		assert.deepStrictEqual(manifest.contributes.commands.map(each => each.command).filter(id => !commands.has(id)), [], 'every contributed command answers');
 		await vscode.commands.executeCommand('facade.newAgent');
 		await vscode.commands.executeCommand('facade.resumeAgent');
-		assert.deepStrictEqual(shown, Array(3).fill({ text: failure.message, items: ['Reload Window'] }));
+		// The innermost reason alone, and the whole chain in the log (ARCHITECTURE-6.5)
+		assert.deepStrictEqual(shown, Array(3).fill({ text: 'Could not start Facade Code: The terminals did not start.', items: ['Show Log'] }));
+		assert.deepStrictEqual(logged, ['Facade Extension could not start: Could not set up the terminals. <- The terminals did not start.']);
 	});
 
 	test('Facade Extension: Home that the person set is this window\'s Facade home before anything reads it: FACADE_HOME for what the window starts, and for its terminals; never set, FACADE_HOME is left as it is (ARCHITECTURE-3.1)', async () => {
@@ -288,13 +294,13 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 					return async () => undefined;
 				} }
 			})<typeof import('../host/service')>(require.resolve('../host/service'));
-			await (await service.activateFacade(context() as never))();
+			await (await service.activateFacade(context() as never, log as never))();
 			const set = path.join(os.homedir(), 'facade-elsewhere');
 			assert.deepStrictEqual([process.env.FACADE_HOME, terminalHome], [set, [`FACADE_HOME=${set}`]]);
 			process.env.FACADE_HOME = before ?? '';
 			home = undefined;
 			terminalHome = [];
-			await (await service.activateFacade(context() as never))();
+			await (await service.activateFacade(context() as never, log as never))();
 			assert.deepStrictEqual([process.env.FACADE_HOME, terminalHome], [before ?? '', ['FACADE_HOME removed']]);
 			assert.ok(before);
 			assert.deepStrictEqual(verified, [path.join(set, 'extension'), path.join(before, 'extension')]);
@@ -311,7 +317,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		assert.deepStrictEqual(windows.map(value => homePathOf(value, 'C:\\Users\\Ada', 'win32')),
 			['C:\\Users\\Ada\\.facade', 'c:/facade', '\\\\server\\share\\facade', '//server/share/facade', 'C:\\Users\\Ada\\.facade', undefined, undefined, undefined, undefined, undefined]);
 		assert.deepStrictEqual(['/srv/facade', '~/facade', 'facade'].map(value => homePathOf(value, '/home/ada', 'linux')), ['/srv/facade', '/home/ada/facade', undefined]);
-		assert.throws(() => facadeRoot({ FACADE_HOME: '\\facade' }, 'win32'), /FACADE_HOME must name an absolute folder/);
+		assert.throws(() => facadeRoot({ FACADE_HOME: '\\facade' }, 'win32'), /FACADE_HOME must be an absolute path: \\facade\./);
 		assert.deepStrictEqual([facadeRoot({ FACADE_HOME: 'D:\\facade' }, 'win32'), facadeRoot({ FACADE_HOME: '/srv/facade' }, 'linux')], ['D:\\facade', '/srv/facade']);
 		// A written-down home of no drive supplies none, as an unreadable one does; one of a drive or a share does
 		const { rememberedHome } = withModules({ vscode: api() })<typeof import('../host/home')>(require.resolve('../host/home'));
@@ -325,15 +331,15 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 		home = 'facade';
 		const vscode = api();
 		const service = withModules({ vscode })<typeof import('../host/service')>(require.resolve('../host/service'));
-		const failure = await service.activateFacade(context() as never).then(() => assert.fail('Facade Extension started'), (err: unknown) => err);
+		const failure = await service.activateFacade(context() as never, log as never).then(() => assert.fail('Facade Extension started'), (err: unknown) => err);
 		assert.ok(failure instanceof service.ActivationError);
-		assert.deepStrictEqual([failure.message, failure.reloadHelps, failure.opensSetting, process.env.FACADE_HOME],
-			['Home path "facade" must start with ~/ or be absolute. No agents can start until it is resolved.', false, 'facade.home', before]);
-		service.sayActivationFailed({ subscriptions: [] } as never, failure);
+		assert.deepStrictEqual([failure.message, failure.opensSetting, process.env.FACADE_HOME],
+			['Home path "facade" must start with ~/ or be absolute. No agents can start until it is resolved.', 'facade.home', before]);
+		service.sayActivationFailed({ subscriptions: [] } as never, failure, log);
 		assert.deepStrictEqual(shown, [{ text: failure.message, items: ['Open Settings'] }]);
 		// One of another JSON type is set all the same, and no path: never read as unset, which would use another home
 		home = 42;
-		const typed = await withModules({ vscode: api() })<typeof import('../host/service')>(require.resolve('../host/service')).activateFacade(context() as never)
+		const typed = await withModules({ vscode: api() })<typeof import('../host/service')>(require.resolve('../host/service')).activateFacade(context() as never, log as never)
 			.then(() => assert.fail('Facade Extension started'), (err: unknown) => err as Error);
 		assert.deepStrictEqual([typed.message, process.env.FACADE_HOME], ['Home path "42" must start with ~/ or be absolute. No agents can start until it is resolved.', before]);
 	});
@@ -341,7 +347,7 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 	test('fixing an unusable Facade Extension: Home offers the reload that uses it, as any other change does; a change elsewhere offers nothing (ARCHITECTURE-3.1)', async () => {
 		home = 'facade';
 		const service = withModules({ vscode: api() })<typeof import('../host/service')>(require.resolve('../host/service'));
-		await service.activateFacade(context() as never).then(() => assert.fail('Facade Extension started'), () => undefined);
+		await service.activateFacade(context() as never, log as never).then(() => assert.fail('Facade Extension started'), () => undefined);
 		const change = (section: string) => configurationChanged.forEach(listener => listener({ affectsConfiguration: (each: string) => each === section }));
 		change('editor.fontSize');
 		home = '~/facade';
@@ -360,8 +366,8 @@ suite('A window whose Facade Extension cannot start says what helps (ARCHITECTUR
 			const vscode = api();
 			commands.set(command, (...args: unknown[]) => { opened.push(...args); });
 			const service = withModules({ vscode })<typeof import('../host/service')>(require.resolve('../host/service'));
-			const failure = await service.activateFacade(context() as never).then(() => assert.fail('Facade Extension started'), (err: unknown) => err);
-			service.sayActivationFailed({ subscriptions: [] } as never, failure as never);
+			const failure = await service.activateFacade(context() as never, log as never).then(() => assert.fail('Facade Extension started'), (err: unknown) => err);
+			service.sayActivationFailed({ subscriptions: [] } as never, failure as never, log);
 			await new Promise(resolve => setImmediate(resolve));
 			assert.deepStrictEqual([executed.filter(each => each.startsWith('workbench.action.open')), opened],
 				[[command], [{ query: '@id:facade.home' }]], remote ?? 'local');

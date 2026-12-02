@@ -27,6 +27,8 @@ export interface FrameworkUiDeps {
 	readonly locations: LocationCatalog;
 	readonly workspaceState: ConstructorParameters<typeof PanelPrefs>[0];
 	readonly onDidActivate: Event<RunId | undefined>;
+	/** facade.json was saved, created or removed: the icons the cards show may have changed (CONFIGURATION-2.4). */
+	readonly onDidChangeSettings: Event<void>;
 	readonly openSettings: () => Promise<void>;
 	readonly extensionUri: vscode.Uri;
 	readonly log: LogPort;
@@ -94,7 +96,8 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 				}
 				case 'new':
 					// At the filter's location where it checks exactly one (PANEL-1.2)
-					await launch.newAgent(model.startOfFilter());
+					const at = model.startOfFilter();
+					await launch.newAgent(at && { machine: at.machineId, folder: at.folder });
 					return undefined;
 				case 'resume':
 					await pickers.resumeAgent();
@@ -124,6 +127,7 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 			model, view,
 			vscode.window.registerWebviewViewProvider(PANEL_VIEW, view),
 			deps.onDidActivate(run => model.activated(run)),
+			deps.onDidChangeSettings(() => model.refresh()),
 			vscode.window.onDidChangeWindowState(state => model.focusChanged(state.focused)),
 			vscode.commands.registerCommand(COMMANDS.newAgent, () => launch.newAgent()),
 			vscode.commands.registerCommand(COMMANDS.resumeAgent, () => pickers.resumeAgent()),
@@ -168,12 +172,19 @@ async function detailsOf(deps: FrameworkUiDeps, run: RunId): Promise<DetailFacts
 	};
 }
 
-function registerTestUi(model: PanelModel, view: PanelView, agents: Pick<Agents, 'get'>): vscode.Disposable[] {
+function registerTestUi(model: PanelModel, view: PanelView, agents: Pick<Agents, 'get'> & Pick<FrameworkCardActions, 'open'>): vscode.Disposable[] {
 	return typeof FACADE_TEST_MODE !== 'undefined' && FACADE_TEST_MODE ? [
 		vscode.commands.registerCommand(TEST_COMMANDS.state, () => model.state()),
 		vscode.commands.registerCommand(TEST_COMMANDS.selectRow, (arg?: unknown) => {
 			const run = targetOf(arg, model, agents, false);
 			if (run !== undefined) { model.select(run); }
+		}),
+		// `{ run_id }`: true where its terminal opened, its card selected as a click on it does
+		vscode.commands.registerCommand(TEST_COMMANDS.openAgent, async (arg?: unknown) => {
+			const run = targetOf(arg, model, agents, false);
+			const opened = run !== undefined && await agents.open(run);
+			if (opened) { model.select(run); }
+			return opened;
 		}),
 		vscode.commands.registerCommand(TEST_COMMANDS.probe, (args: { readonly op: string; readonly selector: string; readonly index?: number }) => view.probe(args))
 	] : [];

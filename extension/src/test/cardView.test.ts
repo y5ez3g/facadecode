@@ -20,7 +20,7 @@ function run(more: Partial<RunFacts> = {}): RunFacts {
 	return {
 		id: 'devbox/a1', alias: 'a1', address: 'a1@devbox', name: 'Ada', cli: 'claude', displayName: 'Claude Code', command: 'claude',
 		location: 'devbox:/app', cwd: '/app', environment: 'machine:devbox', yolo: true, createdAt: 1000,
-		lifecycle: 'running', phase: 'running', startedAt: 2000, activity: 'working', reporting: true,
+		startedAt: 2000, activity: 'working', reporting: true,
 		framework: { reference: { machine_id: 'devbox', agent_id: 'a1' }, state: 'working', local: true },
 		root: 'devbox/a1', origin: 'human', tools: 'available', pinnable: true, ...more
 	};

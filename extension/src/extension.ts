@@ -9,10 +9,13 @@ let deactivating: (() => Promise<void>) | undefined;
 
 /** Facade Extension: a panel of this window's agents, each CLI in its own editor terminal (PRODUCT-1.1). */
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
+	// The log outlives a failed start, for its Show Log (ARCHITECTURE-6.5)
+	const output = vscode.window.createOutputChannel('Facade Code', { log: true });
+	context.subscriptions.push(output);
 	try {
-		deactivating = await activateFacade(context);
+		deactivating = await activateFacade(context, output);
 	} catch (err) {
-		sayActivationFailed(context, err);
+		sayActivationFailed(context, err, output);
 		throw err;
 	}
 }

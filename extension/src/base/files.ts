@@ -141,7 +141,7 @@ export interface FileStamp {
 /** A file another program wrote between its read and the write that was to replace it: nothing was written. */
 export class FileChangedError extends Error {
 	constructor(file: string) {
-		super(`Another process changed '${file}' while Facade Extension was preparing to write it. Facade Extension wrote nothing.`);
+		super(`Another process changed '${file}' while Facade Code was preparing to write it. Facade Code wrote nothing.`);
 		this.name = 'FileChangedError';
 	}
 }

@@ -5,19 +5,19 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { DaemonTopics } from '../../base/frameworkProtocol';
-import { messageOf } from '../../base/errors';
+import { clauseOf, messageOf } from '../../base/errors';
 import { disposeAll } from '../../base/lifecycle';
-import type { LogPort, WorkspaceFolderInfo } from '../../core/ports';
-import { FACADE_HOME_VARIABLE } from '../../record/paths';
+import type { LogPort, RunFacts, WorkspaceFolderInfo } from '../../core/ports';
 import { COMMANDS } from '../../ui/catalog';
 import { registerFrameworkUi, type FrameworkUiDeps } from '../../ui/commands/index';
 import { WindowColours } from '../terminal/terminalColours';
 import { WindowHuman } from '../human';
+import { showNotification } from '../notify';
 import { stopLegacyAgents } from '../implementation';
 import type { LegacyMigrationSource } from '../legacyPins';
 import { FacadeCommand, facadeInTerminals, startEnvironment } from './environment';
 import { startDaemon } from './rpc';
-import { frameworkSettings, openSettingsOf } from './settings';
+import { entryIcon, frameworkSettings, openSettingsOf } from './settings';
 import { FACADE_PROGRAM } from './daemonTypes';
 import { optionalTerminalOwner } from '../windowComponent';
 import { agentKey } from './agentFacts';
@@ -26,7 +26,7 @@ import { LaunchLocationHistory, FrameworkLocations } from './catalog';
 import { connectFramework } from './connection';
 import { facadeShell } from './machines';
 import { FrameworkTerminals } from './terminals';
-import { DaemonError, type FrameworkLink } from './types';
+import { DaemonError } from './types';
 import { openFrameworkWorkspace } from './workspace';
 
 declare const FACADE_TEST_MODE: boolean;
@@ -36,7 +36,20 @@ type MachineInfo = DaemonTopics['machines']['snapshot'][number];
 interface FrameworkDeps {
 	readonly root: string;
 	readonly home: string;
+	/** The `Facade Extension` log, which outlives a failed start so that Show Log can open it (ARCHITECTURE-6.5). */
+	readonly output: vscode.LogOutputChannel;
 	readonly legacy?: LegacyMigrationSource;
+}
+
+/**
+ * A failed start that has its own words (ARCHITECTURE-6.5), shown as they are and with no action but Open Settings at `opensSetting`
+ * where a setting is what to fix: an unusable Facade Extension: Home, a FACADE_HOME that is not absolute, or a workspace record that
+ * cannot be read.
+ */
+export class ActivationError extends Error {
+	constructor(message: string, readonly opensSetting?: string, options?: ErrorOptions) {
+		super(message, options);
+	}
 }
 
 class HostSettingsError extends Error {}
@@ -57,33 +70,13 @@ function panelPreferences(state: vscode.Memento): FrameworkUiDeps['workspaceStat
 	};
 }
 
-function registerDaemonLog(link: FrameworkLink): vscode.Disposable {
-	const scheme = 'facade-agents-log';
-	const uri = vscode.Uri.from({ scheme, path: '/Agents Log' });
-	const changed = new vscode.EventEmitter<vscode.Uri>();
-	return vscode.Disposable.from(
-		changed,
-		vscode.workspace.registerTextDocumentContentProvider(scheme, {
-			onDidChange: changed.event,
-			provideTextDocumentContent: async () => {
-				const { lines } = await link.call('daemon.log', { lines: 200 });
-				return lines.length ? `${lines.join('\n')}\n` : `${vscode.l10n.t('No agent events yet')}\n`;
-			}
-		}),
-		vscode.commands.registerCommand(COMMANDS.showAgentsLog, async () => {
-			changed.fire(uri);
-			await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri), { preview: false });
-		})
-	);
-}
-
 /** The extension host connects to its own Facade Framework, including in Remote SSH windows (RULES-6.7). */
 export async function activateFramework(context: vscode.ExtensionContext, deps: FrameworkDeps): Promise<() => Promise<void>> {
-	const output = vscode.window.createOutputChannel('Facade Extension', { log: true });
-	const log: LogPort = { event: text => output.info(text) };
-	const disposables: vscode.Disposable[] = [output];
+	const log: LogPort = { event: text => deps.output.info(text) };
+	const disposables: vscode.Disposable[] = [];
 	let stopAgents: (() => Promise<unknown> | undefined) | undefined;
-	let step = vscode.l10n.t('connect to Facade Framework');
+	// The step that failed goes to the log alone: the person sees the innermost reason (ARCHITECTURE-6.5)
+	let step = 'connect to Facade Framework';
 	try {
 		const build: unknown = context.extension.packageJSON.facadeFrameworkVersion;
 		if (typeof build !== 'string' || !/^\d+\.\d+\.\d+$/.test(build)) {
@@ -105,20 +98,29 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 		});
 		disposables.push(link);
 		const legacyUpgrade = await stopLegacyAgents(deps.home, deps.legacy?.predecessor, log.event);
-		step = vscode.l10n.t('open the workspace state');
-		const workspace = openFrameworkWorkspace(context, {
-			home: deps.home,
-			log,
-			legacy: deps.legacy
-		});
+		step = 'open the workspace state';
+		let workspace: ReturnType<typeof openFrameworkWorkspace>;
+		try {
+			workspace = openFrameworkWorkspace(context, {
+				home: deps.home,
+				log,
+				legacy: deps.legacy
+			});
+		} catch (error) {
+			// A corrupted roster or Pin recovery record says so in its own words, with no action (ARCHITECTURE-6.5)
+			throw new ActivationError(messageOf(error), undefined, { cause: error });
+		}
 		disposables.push(workspace);
-		step = vscode.l10n.t('set up the terminals');
+		step = 'set up the terminals';
 		const terminalOwner = await optionalTerminalOwner(context, deps.home, log);
+		// The settings file Facade Framework reads, in the same Facade home (CONFIGURATION-1.1): each entry's icon (CONFIGURATION-2.4)
+		const settingsFile = path.join(deps.root, 'facade.json');
+		const icon = (cli: string) => entryIcon(settingsFile, cli);
 		const colours = new WindowColours();
 		disposables.push(colours);
 		const terminals = new FrameworkTerminals(link, {
 			media: vscode.Uri.joinPath(context.extensionUri, 'media'),
-			icon: cli => cli,
+			icon,
 			log: log.event,
 			colours,
 			viewer: vscode.workspace.name ?? vscode.env.appName,
@@ -126,7 +128,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			...(terminalOwner ? { terminalOwner } : {})
 		});
 		disposables.push(terminals);
-		step = vscode.l10n.t('set up the Panel');
+		step = 'set up the Panel';
 		const locations = new FrameworkLocations({
 			folders: workspaceFolders,
 			onDidChangeFolders: listener => vscode.workspace.onDidChangeWorkspaceFolders(() => listener(undefined)),
@@ -174,12 +176,20 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 		const notifyError = (error: unknown): void => {
 			reportError(messageOf(error), { settingsFile: error instanceof HostSettingsError });
 		};
+		// The panel's Auto filter, once the panel exists: crash notifications show for its agents alone (RULES-3.3, PANEL-2.3)
+		let shownInThisWorkspace: ((facts: RunFacts) => boolean) | undefined;
 		const agents = new FrameworkAgents({
 			link, terminals, workspace, locations,
 			onDidChangeMachineNames: machineNames.event,
 			machineName: machineId => machines.get(machineId)?.name,
 			environment: environmentAt,
-			notifyError, log
+			notifyError, log,
+			shownInThisWorkspace: facts => shownInThisWorkspace?.(facts) ?? false,
+			// No action: a reload is offered only once a test shows it restores the updates (ARCHITECTURE-6.7)
+			updatesLost: error => {
+				log.event(`Facade Code stopped receiving agent updates: ${error instanceof DaemonError ? error.english : messageOf(error)}`);
+				void showNotification('error', vscode.l10n.t("Facade Code stopped receiving agent updates: {0}.", clauseOf(messageOf(error))));
+			}
 		});
 		disposables.push(human, agents, agents.onDidChange(change => {
 			const facts = change.kind === 'added' ? agents.get(change.run) : undefined;
@@ -202,7 +212,9 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			await terminals.pinnedSequenceOver(knownRuns);
 		}).catch(notifyError).finally(() => agents.recheckLegacyPins());
 		const settings = frameworkSettings({ status: () => link.call('daemon.status', {}), log });
-		disposables.push(...registerFrameworkUi({
+		const settingsWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(deps.root), 'facade.json'));
+		disposables.push(settingsWatcher);
+		const panel = registerFrameworkUi({
 			agents, locations, ready, log,
 			pickers: {
 				hostMachineId: () => link.machineId,
@@ -225,24 +237,27 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 				isSettingsError: error => error instanceof HostSettingsError,
 				human: { error: reportError },
 				notifyError,
-				icons: cli => cli
+				icons: icon
 			},
 			onDidActivate: terminals.onDidActivate,
+			onDidChangeSettings: listener => vscode.Disposable.from(
+				settingsWatcher.onDidChange(() => listener()), settingsWatcher.onDidCreate(() => listener()), settingsWatcher.onDidDelete(() => listener())),
 			openSettings: () => openSettingsOf(context.extension.id).catch(notifyError),
 			extensionUri: context.extensionUri,
 			workspaceState: panelPreferences(context.workspaceState),
 			notifyError: reportError,
 			motion: reduced => terminals.systemMotion(reduced)
-		}), settings.register(), registerDaemonLog(link));
+		});
+		shownInThisWorkspace = panel.shownInThisWorkspace;
+		disposables.push(...panel.disposables, settings.register());
 
 		const environment = context.environmentVariableCollection;
-		environment.replace(FACADE_HOME_VARIABLE, deps.root);
 		facadeInTerminals(environment, deps.root);
 		const facadeCommand = new FacadeCommand(path.join(deps.root, 'framework', 'bin'));
 		disposables.push(facadeCommand, vscode.commands.registerCommand(COMMANDS.installCommand, () => facadeCommand.installFacadeCommand()));
 	} catch (error) {
 		disposeAll(disposables.reverse(), failure => log.event(messageOf(failure)));
-		throw new Error(vscode.l10n.t('Could not {0}. {1}', step, messageOf(error)), { cause: error });
+		throw error instanceof ActivationError ? error : new Error(`Could not ${step}.`, { cause: error });
 	}
 	return async () => {
 		const recovery = stopAgents?.();

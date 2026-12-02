@@ -17,7 +17,7 @@
 			"Terminal data and input": ["base/mouseModes.ts", "base/mouseReports.ts", "base/terminalReplies.ts", "host/terminal/agentPty.ts", "host/terminal/terminalColours.ts"]
 		},
 		"Launch and locations": {
-			"Directory catalog and history": ["core/locations/catalog.ts", "host/framework/catalog.ts"],
+			"Directory catalog and history": ["host/framework/catalog.ts"],
 			"Location rows": ["ui/pickers/location.ts"],
 			"New Agent flow": ["base/terminalEnvironment.ts", "host/framework/environment.ts", "host/terminals.ts", "ui/pickers/launchLocation.ts", "ui/pickers/newAgent.ts"]
 		},
@@ -49,7 +49,7 @@
 			"Editor tabs": ["messageOf"],
 			"Legacy migration": ["codeOf", "messageOf"],
 			"New Agent flow": ["clauseOf", "messageOf"],
-			"Root": ["messageOf"],
+			"Root": ["clauseOf", "messageOf"],
 			"Roster and Pins": ["codeOf", "messageOf"],
 			"Stale tab cleanup": ["messageOf"],
 			"Window identity": ["messageOf"]
@@ -81,7 +81,6 @@
 		},
 		"base/json.ts": {
 			"Legacy migration": ["isJsonObject"],
-			"Location rows": ["isJsonObject"],
 			"New Agent flow": ["isJsonObject", "setOwn"],
 			"Roster and Pins": ["isJsonObject"],
 			"Stale tab cleanup": ["isJsonObject"],
@@ -129,9 +128,6 @@
 		"core/errors.ts": {
 			"Agent pickers": ["invalid"]
 		},
-		"core/locations/catalog.ts": {
-			"Location rows": ["placeKindOf"]
-		},
 		"core/names.ts": {
 			"Agent pickers": ["normalizeName"],
 			"Card model and filtering": ["repeatedNames"],
@@ -147,10 +143,10 @@
 			"Directory catalog and history": ["Catalog", "Disposable", "Event", "FolderRead", "LaunchPreferences", "Location", "LocationCatalog", "LocationId", "LocationRemoval", "LogPort", "MachineLocation", "WorkspaceFolderInfo"],
 			"Editor tabs": ["Disposable", "PairFacts", "RunId"],
 			"Legacy migration": ["FrameworkPin", "Pin"],
-			"Location rows": ["Catalog", "Location", "LocationPort", "MachineLocation", "WorkspaceFolderInfo"],
-			"New Agent flow": ["FolderRead", "HumanPort", "LaunchPreferences", "Location", "LocationCatalog", "LocationId", "MachineLocation", "RunId"],
+			"Location rows": ["MachineLocation"],
+			"New Agent flow": ["FolderRead", "HumanPort", "LaunchPreferences", "Location", "LocationCatalog", "MachineLocation", "RunId"],
 			"Pin recovery": ["FrameworkPin"],
-			"Root": ["LogPort", "WorkspaceFolderInfo"],
+			"Root": ["LogPort", "RunFacts", "WorkspaceFolderInfo"],
 			"Roster and Pins": ["Disposable", "Event", "FrameworkPin", "LogPort"],
 			"Terminal data and input": ["Disposable"],
 			"Typed queries and subscriptions": ["Disposable", "Event"],
@@ -190,10 +186,10 @@
 		},
 		"host/framework/rpc.ts": {
 			"Agent operations": ["errorOf", "isConnectionError"],
-			"Root": ["startDaemon"]
+			"Root": ["startDaemon", "startupFailureOf"]
 		},
 		"host/framework/settings.ts": {
-			"Root": ["frameworkSettings", "openFacadeSettings", "openSettingsOf"]
+			"Root": ["entryIcon", "frameworkSettings", "openFacadeSettings", "openSettingsOf"]
 		},
 		"host/framework/terminals.ts": {
 			"Agent operations": ["FrameworkTerminals", "TerminalAgentError"],
@@ -204,7 +200,7 @@
 			"Connection and reconnect": ["AttachListener", "AttachWatchArgs", "DaemonError", "EditorCalls", "EditorTopic", "FrameworkLink", "RawInputArgs", "ResizeAttach", "WatchListener"],
 			"Editor tabs": ["FrameworkLink", "ResizeAttach", "encodeTerminalInput"],
 			"Pin recovery": ["DaemonError", "FrameworkLink"],
-			"Root": ["DaemonError", "FrameworkLink"]
+			"Root": ["DaemonError"]
 		},
 		"host/framework/workspace.ts": {
 			"Agent operations": ["FrameworkWorkspace", "WorkspacePinFailure"],
@@ -233,6 +229,7 @@
 			"Agent pickers": ["showNotification"],
 			"Legacy migration": ["showNotification"],
 			"New Agent flow": ["showNotification"],
+			"Root": ["showNotification"],
 			"Window identity": ["showNotification"]
 		},
 		"host/terminal/agentPty.ts": {
@@ -253,7 +250,7 @@
 			"Agent pickers": ["FACADE_HOME_VARIABLE"],
 			"New Agent flow": ["FACADE_HOME_VARIABLE"],
 			"Pin recovery": ["isFullyQualified"],
-			"Root": ["FACADE_HOME_VARIABLE", "facadeRoot"],
+			"Root": ["RelativeFacadeHome", "facadeRoot"],
 			"Roster and Pins": ["facadeHome"],
 			"Window identity": ["FACADE_HOME_VARIABLE", "isFullyQualified"]
 		},
@@ -276,7 +273,7 @@
 			"Webview": ["FrameworkCardActions", "targetOf"]
 		},
 		"ui/commands/panel.ts": {
-			"Root": ["FrameworkUiDeps", "registerPanelUi"]
+			"Root": ["FrameworkUiDeps", "PanelUi", "registerPanelUi"]
 		},
 		"ui/model.ts": {
 			"Agent pickers": ["PanelModel"],
@@ -305,7 +302,6 @@
 		},
 		"ui/pickers/stepping.ts": {
 			"Agent pickers": ["BACK", "Flow", "pickLoaded"],
-			"Location rows": ["BACK", "Flow"],
 			"New Agent flow": ["BACK", "Flow", "LoadedRows", "pickLoaded"]
 		},
 		"ui/presentation.ts": {

@@ -11,7 +11,7 @@ import { TestEmitter, withModules } from './withModules';
 
 function runFacts(facts: Pick<RunFacts, 'id' | 'alias' | 'name'>): RunFacts {
 	return { ...facts, cli: 'claude', displayName: 'Claude Code', command: 'claude', location: 'folder', cwd: '/work', environment: 'local',
-		yolo: true, createdAt: 0, lifecycle: 'running', phase: 'running', activity: 'not_working', reporting: true,
+		yolo: true, createdAt: 0, activity: 'not_working', reporting: true,
 		root: facts.id, origin: 'human', tools: 'not_injected' };
 }
 
@@ -297,7 +297,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 	test('PANEL-1.1, UX-3.2: the badge counts the shown cards whose dot is yellow or red - none at zero - nothing is said beside the title, and the context keys come from the same state', async () => {
 		const card = (runId: string, dot: Card['dot']): Card => ({ runId, selected: false, name: runId, reference: `${runId}@devbox`, dot, stateText: '', line: '', label: '', path: '/work', menu: { moveUp: false, moveDown: false } });
 		const badges = [view.badge];
-		front = { run: 'a1', running: true, pinnable: true, canMoveDown: true };
+		front = { run: 'a1', pinnable: true, canMoveDown: true };
 		await update(stateOf(2, { cards: [card('a1', 'attention'), card('a2', 'error'), card('a3', 'working'), card('a4', 'none')], cardCount: 5, hidden: 1 }));
 		badges.push(view.badge);
 		const selected = { ...contexts };
@@ -309,8 +309,8 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.deepStrictEqual([badges, view.description, selected, contexts], [
 			[undefined, { value: 2, tooltip: '2 agents require attention' }, { value: 1, tooltip: '1 agent requires attention' }, undefined],
 			undefined,
-			{ 'facade.hasAgents': true, 'facade.agentSelected': true, 'facade.agentSelectedRunning': true, 'facade.agentSelectedPinned': false, 'facade.agentSelectedPinnable': true, 'facade.agentSelectedVisible': true, 'facade.agentSelectedCanMoveUp': false, 'facade.agentSelectedCanMoveDown': true },
-			{ 'facade.hasAgents': false, 'facade.agentSelected': false, 'facade.agentSelectedRunning': false, 'facade.agentSelectedPinned': false, 'facade.agentSelectedPinnable': false, 'facade.agentSelectedVisible': false, 'facade.agentSelectedCanMoveUp': false, 'facade.agentSelectedCanMoveDown': false }
+			{ 'facade.hasAgents': true, 'facade.agentSelected': true, 'facade.agentSelectedPinned': false, 'facade.agentSelectedPinnable': true, 'facade.agentSelectedVisible': true, 'facade.agentSelectedCanMoveUp': false, 'facade.agentSelectedCanMoveDown': true },
+			{ 'facade.hasAgents': false, 'facade.agentSelected': false, 'facade.agentSelectedPinned': false, 'facade.agentSelectedPinnable': false, 'facade.agentSelectedVisible': false, 'facade.agentSelectedCanMoveUp': false, 'facade.agentSelectedCanMoveDown': false }
 		]);
 	});
 

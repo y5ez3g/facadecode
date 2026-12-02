@@ -267,8 +267,3 @@ export function cardOf(facts: RunFacts, input: CardInput): Card {
 		menu: input.menu
 	};
 }
-
-/** Every card is a running agent's: Stop applies to it (PANEL-4.2). */
-export function isAgentRunning(facts: RunFacts): boolean {
-	return facts.lifecycle === 'running';
-}
