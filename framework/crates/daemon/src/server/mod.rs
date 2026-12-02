@@ -115,13 +115,14 @@ pub(crate) trait Service: Send + Sync + 'static {
         write: ServerWriter,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
-    /// Runs a decoded call for `client`.
+    /// Runs a decoded call for `client`, with the arrival time of a send.
     fn call(
         self: &Arc<Self>,
         client: &Client,
         call: DaemonCall,
         when_full: WhenFull,
         cancel: Cancel,
+        send_arrived: Option<std::time::Instant>,
     ) -> impl Future<Output = Result<Value, ErrorBody>> + Send;
 
     /// Starts watching `topic` for `client`. `viewer` is unique to this watch in this daemon.

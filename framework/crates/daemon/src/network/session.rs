@@ -61,6 +61,7 @@ pub(super) trait SessionHandler: Clone + Send + Sync + 'static {
     fn receive(
         &self,
         forward: ForwardParams,
+        arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
         resize_route: Option<&WatchRoute>,
@@ -796,6 +797,7 @@ impl Peer {
     fn begin(self: &Arc<Self>, id: u64) -> Result<Incoming, ErrorBody> {
         use std::collections::hash_map::Entry;
 
+        let arrived = Instant::now();
         let mut state = self.state.lock().unwrap();
         if !state.open {
             return Err(wire::error("unavailable", "The machine session closed."));
@@ -811,6 +813,7 @@ impl Peer {
             id,
             peer: self.clone(),
             cancelled,
+            arrived,
         })
     }
 
@@ -920,7 +923,7 @@ impl Peer {
         } else {
             forward.time_left_ms.map(Duration::from_millis)
         };
-        let deadline = deadline_after(budget);
+        let deadline = budget.and_then(|left| incoming.arrived.checked_add(left));
         let binding = resize_arguments(&forward)?;
         if let Some(binding) = binding {
             let send = self
@@ -1148,7 +1151,7 @@ impl Resize {
         let result = tokio::select! {
             biased;
             _ = cancelled.wait_for(|cancelled| *cancelled) => return,
-            result = handler.receive(self.forward, self.deadline, self.incoming.cancelled.clone(), route) => result,
+            result = handler.receive(self.forward, self.incoming.arrived, self.deadline, self.incoming.cancelled.clone(), route) => result,
         };
         let result = match result {
             Err(error) => Err(error),
@@ -1166,6 +1169,7 @@ struct Incoming {
     id: u64,
     peer: Arc<Peer>,
     cancelled: watch::Receiver<bool>,
+    arrived: Instant,
 }
 
 impl Incoming {
@@ -1196,7 +1200,7 @@ impl Incoming {
         let result = tokio::select! {
             biased;
             _ = cancelled.wait_for(|cancelled| *cancelled) => return,
-            result = handler.receive(forward, deadline, self.cancelled.clone(), None) => result,
+            result = handler.receive(forward, self.arrived, deadline, self.cancelled.clone(), None) => result,
         };
         let result = match result {
             Err(error) => Err(error),

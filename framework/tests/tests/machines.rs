@@ -4310,6 +4310,48 @@ fn a_cross_machine_send_replays_its_original_settlement_after_reconnect() {
     );
 }
 
+/// DAPI-26, SHELL-17: a forwarded send spends the holder's admission wait, and the source
+/// still receives the held-draft result before its Shell deadline.
+#[test]
+fn a_forwarded_send_uses_its_budget_while_waiting_for_admission() {
+    let origin = TestHome::new("send-admission-origin");
+    let peer = TestHome::new("send-admission-peer");
+    let gate = "before-send-admission";
+    peer.start_facade_with(&[("FACADE_TEST_GATES", gate)]);
+    name_machine(&origin, "origin");
+    let peer_id = name_machine(&peer, "peer");
+    let worker = peer.start_named_fake("worker", &[]);
+    peer.run_facade_ok(&["type", &worker.address, "my draft"]);
+    assert!(wait_for_screen_text(&peer, &worker.address, "❯ my draft"));
+
+    let _link = ObservedMachineLink::open(&origin, &peer);
+    wait_for_route(&origin, &peer_id, &[&peer_id]);
+    let mut sending = origin
+        .command(&test_binaries().facade)
+        .args(["send", "-w", "-t", "4", &worker.address, "hello"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("could not run facade send");
+    peer.wait_for_gate(gate);
+    std::thread::sleep(Duration::from_millis(1_250));
+    peer.release_gate(gate);
+
+    if !wait_until(LOADED_TIMEOUT, || sending.try_wait().unwrap().is_some()) {
+        sending.kill().unwrap();
+        panic!("the Shell did not answer");
+    }
+    let sent = sending.wait_with_output().unwrap();
+    let said = stderr(&sent);
+    assert_eq!(sent.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("Its terminal has an unfinished draft."),
+        "{said}"
+    );
+    assert!(peer.submitted_messages().is_empty());
+}
+
 /// A peer cancel withdraws a forwarded send held behind a draft. The originating client
 /// recovers the receiver's settlement by retrying with the original request ID.
 #[test]

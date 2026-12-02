@@ -77,10 +77,11 @@ reach Facade Framework. A command then connects to the daemon of its Facade home
 17. **SHELL-17** `send [-w | -r] [-t SECONDS] RECIPIENT TEXT` sends one message of at most 8,000 characters and
     540 lines. It prints the receipt once the message is in the recipient's inbox; `-w` waits for delivery; `-r`
     prints the first linked reply, ending with a line break. `-t` is the whole command's budget, 1–300 seconds
-    (default 30). A wait that expires exits 1. If the send call reaches the local deadline without a delivery
-    or reply receipt, the diagnostic names the wait and explains that the message may never have been saved,
-    may still be queued, or may already have been delivered. It gives the `facade screen` command to look for
-    the message in a managed agent's terminal. Confirm the outcome with the recipient before resending.
+    (default 30). The daemon spends the time left from receipt of the send, including admission. A wait that
+    expires exits 1. If the send call reaches the local deadline without a delivery or reply receipt, the
+    diagnostic names the wait and explains that the message may never have been saved, may still be queued,
+    or may already have been delivered. It gives the `facade screen` command to look for the message in a
+    managed agent's terminal. Confirm the outcome with the recipient before resending.
 18. **SHELL-18** `status` prints four parts: state, local home, Guest MCP launcher, and the CLIs each machine can
     start. `status AGENT` shows one agent's state, folder, session and launch details. If the running
     CLI's message input is unrecognized, it shows the input reader's finding.
