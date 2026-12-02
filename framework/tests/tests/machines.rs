@@ -350,7 +350,20 @@ fn cold_ssh_fixture(build: &str) -> (TestHome, TestHome, std::path::PathBuf) {
 #[test]
 fn a_saved_default_home_uses_one_ssh_login_after_daemon_restart() {
     let (local, remote, program) = cold_ssh_fixture(STAMPED_SSH_BUILD);
-    let worker = remote.start_named_fake("worker", &[]);
+    // Use the fixture build for local commands too. A newer workspace CLI would replace it.
+    let started = run_using_ok(
+        &remote,
+        &program,
+        &["start", "-d", "--name", "worker", "fake"],
+    );
+    let worker = remote.started_agent(&started);
+    let sees_text = |text| {
+        wait_until(secs(30), || {
+            let screen = run_using(&remote, &program, &["screen", &worker.address]);
+            stdout(&screen).contains(text)
+        })
+    };
+    assert!(sees_text("❯"));
     let before = ssh_attempts(&remote);
     let discovery = ssh_discovery(&remote);
     let listed = run_using_ok(&local, &program, &["list", "--machine", "devbox"]);
@@ -369,7 +382,7 @@ fn a_saved_default_home_uses_one_ssh_login_after_daemon_restart() {
     let discovery = ssh_discovery(&remote);
     let body = "the first send after restarting the daemon";
     run_using_ok(&local, &program, &["send", "-w", &worker.address, body]);
-    assert!(wait_for_screen_text(&remote, &worker.address, body));
+    assert!(sees_text(body));
     assert_eq!(
         ssh_attempts(&remote),
         format!("{before}batch default cold\n")
