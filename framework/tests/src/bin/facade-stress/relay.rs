@@ -1,22 +1,28 @@
 //! Real CLI agents relay timed, numbered batons through MCP send_message.
 
+#[path = "relay/audit.rs"]
+mod audit;
+#[path = "relay/capture.rs"]
+mod capture;
 #[path = "relay/host.rs"]
 mod host;
 #[path = "relay/ledger.rs"]
 mod ledger;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::File;
+use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
-use facade_scenarios::TestTerminal;
-use facade_scenarios::perf::{Recorder, Sample, now_ns};
+use facade_scenarios::perf::{EchoProbe, Recorder, Sample};
 use facade_scenarios::serde_json::{self, json};
 
 use super::SuiteOptions;
+use capture::Observer;
 use host::{Agent, Host};
 use ledger::{AgentId, Baton, Delivery, Ledger};
 
@@ -147,17 +153,16 @@ fn local(suite: &SuiteOptions, recorder: &mut Recorder) -> Result<()> {
         }
         let tag = format!("{run_id}-{level}");
         let roles = HashMap::from([(host.reader.machine.clone(), suite.role.clone())]);
-        local_level(
+        let observer = Observer::open(&host.home, &suite.role, level, &tag, &run_id)?;
+        run_level(
             &mut host,
             options,
             &agents,
             probe.as_ref().expect("probe"),
-            roles,
-            level,
-            &tag,
+            Round::new(observer, roles, &agents, level, &tag, recorder)?,
             ready,
-            recorder,
         )?;
+        recorder.note("relay_highest_clean_level", json!(level))?;
     }
     host.stop()
 }
@@ -266,18 +271,100 @@ fn seed_request(tag: &str, agent: &Agent, baton: &Baton) -> (AgentId, String, St
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn local_level(
+struct Round<'a> {
+    recorder: &'a mut Recorder,
+    observer: Observer,
+    level: usize,
+    tag: &'a str,
+    raw: BufWriter<File>,
+    ledger: Ledger,
+    batons: Batons,
+    model_stalls: usize,
+}
+
+impl<'a> Round<'a> {
+    fn new(
+        observer: Observer,
+        roles: HashMap<String, String>,
+        agents: &[Agent],
+        level: usize,
+        tag: &'a str,
+        recorder: &'a mut Recorder,
+    ) -> Result<Self> {
+        let members = agents.iter().map(|agent| agent.id.clone()).collect();
+        let raw = BufWriter::new(File::create(
+            recorder
+                .out()
+                .join(format!("relay-L{level}.receipts.jsonl")),
+        )?);
+        Ok(Self {
+            recorder,
+            observer,
+            level,
+            tag,
+            raw,
+            ledger: Ledger::new(roles, members, tag),
+            batons: Batons::new(),
+            model_stalls: 0,
+        })
+    }
+
+    fn poll(&mut self, phase: &str) -> Result<()> {
+        let capture = self.observer.poll(phase)?;
+        if let Some(value) = &capture.resource {
+            let sample = Sample::from_json(value).map_err(anyhow::Error::msg)?;
+            self.recorder.add(&sample)?;
+        }
+        let machine = &self.observer.reader.machine;
+        if !capture.batch.deliveries.is_empty() || !capture.batch.routes.is_empty() {
+            serde_json::to_writer(
+                &mut self.raw,
+                &json!({
+                    "machine": machine, "phase": phase, "batch": capture.batch,
+                }),
+            )?;
+            self.raw.write_all(b"\n")?;
+            self.raw.flush()?;
+        }
+        let now = Instant::now();
+        let mut failed = None;
+        let mut late = false;
+        self.ledger.ingest(capture.batch, |row, fresh| {
+            self.batons.observe(row, fresh, now);
+            if row.failed() && failed.is_none() {
+                failed = Some(row.clone());
+            }
+            late |= phase == "idle" && fresh && row.baton.is_some();
+        });
+        if let Some(row) = failed {
+            return Err(delivery_error(&self.ledger, self.level, &row));
+        }
+        if let Some(ended) = capture.ended {
+            anyhow::bail!(
+                "level {} {}: {ended}",
+                self.level,
+                self.ledger.machine_role(machine)
+            );
+        }
+        ensure!(
+            !late,
+            "level {}: the ring forwarded after the stop control",
+            self.level
+        );
+        Ok(())
+    }
+}
+
+fn run_level(
     host: &mut Host,
     options: &Options,
     agents: &[Agent],
     probe: &Agent,
-    roles: HashMap<String, String>,
-    level: usize,
-    tag: &str,
+    mut round: Round<'_>,
     ready: Duration,
-    recorder: &mut Recorder,
 ) -> Result<()> {
+    let tag = round.tag;
+    let level = round.level;
     host.send(
         control(agents, tag, "setup", |i| {
             setup(tag, agents, i, options.step_ms)
@@ -285,49 +372,44 @@ fn local_level(
         "delivery",
     )?;
     host.ready(&mut agents.to_vec(), ready)?;
-    host.reader.checkpoint()?;
-
-    let members = agents.iter().map(|agent| agent.id.clone()).collect();
-    let mut ledger = Ledger::new(roles, members, tag);
-    let mut batons = Batons::new();
+    round.observer.reader.checkpoint()?;
+    round.poll("baseline")?;
     let begun = Instant::now();
     let count = options.batons.unwrap_or(agents.len()).min(agents.len());
     let seeds = (0..count)
         .map(|slot| {
             let seat = slot * agents.len() / count;
-            let baton = batons.seed(tag, slot, seat, false, begun);
+            let baton = round.batons.seed(tag, slot, seat, false, begun);
             seed_request(tag, &agents[seat], &baton)
         })
         .collect::<Vec<_>>();
     let running = AtomicBool::new(true);
+    let echo_failed = AtomicBool::new(false);
     let probe_command = host.command(&["attach", &probe.address]);
-    let (result, echoes) = std::thread::scope(|scope| {
-        let echo = scope.spawn(|| echo(probe_command, level, &running));
-        let result = host.send(seeds, "inbox").and_then(|_| {
-            load(
-                host,
-                options,
-                agents,
-                &mut ledger,
-                &mut batons,
-                tag,
-                begun,
-                level,
-                recorder,
+    let probe_rule = round.observer.reader.rule(&probe.id.agent)?;
+    let echo_cell = format!("relay.L{level}.echo.{}", round.ledger.role(&probe.id));
+    let (result, load_seconds, echoes) = std::thread::scope(|scope| {
+        let echo = scope.spawn(|| {
+            echo(
+                probe_command,
+                &probe_rule,
+                &echo_cell,
+                &running,
+                &echo_failed,
             )
         });
+        let result = host
+            .send(seeds, "inbox")
+            .and_then(|_| load(host, options, agents, &mut round, begun, &echo_failed));
+        let seconds = begun.elapsed().as_secs_f64();
         running.store(false, Ordering::Release);
-        (result, echo.join())
+        (result, seconds, echo.join())
     });
-    let load_seconds = begun.elapsed().as_secs_f64();
     let echoes = echoes.unwrap_or_else(|_| {
-        vec![
-            Sample::new("relay", &format!("relay.L{level}.echo"), 1, 0)
-                .failed("attach probe exited"),
-        ]
+        vec![Sample::new("relay", &echo_cell, 1, 0).failed("attach probe exited")]
     });
     for sample in &echoes {
-        recorder.add(sample)?;
+        round.recorder.add(sample)?;
     }
 
     // The ring must actually go quiet before measuring idle on the same running processes.
@@ -337,83 +419,76 @@ fn local_level(
             "delivery",
         )
         .and_then(|()| host.ready(&mut agents.to_vec(), ready));
-    let final_read = host.reader.poll(tag).map(|mut last| {
-        let admitted: HashSet<_> = ledger
-            .deliveries
-            .iter()
-            .map(|r| (r.recipient.machine.clone(), r.number))
-            .collect();
-        last.deliveries
-            .retain(|r| admitted.contains(&(r.recipient.machine.clone(), r.number)));
-        ledger.ingest(last, |_, _| {});
-    });
-    ledger.record(level, recorder)?;
-    report_level(&ledger, level, load_seconds, begun, recorder)?;
+    let final_read = round.poll("drain");
+    let audit = report_level(&round, agents, load_seconds, begun)?;
+    round.ledger.record(level, round.recorder)?;
     result?;
     drain.context("relay did not reach the idle phase")?;
     final_read.context("reconcile relay receipts after draining")?;
-    check_deliveries(&ledger, level)?;
     ensure!(
-        ledger.deliveries.iter().all(Delivery::settled),
+        round.ledger.deliveries.iter().all(Delivery::settled),
         "relay level {level}: unsettled receipts after draining"
     );
     ensure!(
         echoes.iter().all(|sample| sample.ok),
         "relay level {level}: attach echo failure"
     );
-    std::thread::sleep(Duration::from_secs(options.idle_seconds));
+    ensure!(
+        !audit,
+        "level {level}: repeated terminal delivery confirmed in the native session"
+    );
+    let idle = Instant::now() + Duration::from_secs(options.idle_seconds);
+    while Instant::now() < idle {
+        round.poll("idle")?;
+        std::thread::sleep(
+            Duration::from_millis(500).min(idle.saturating_duration_since(Instant::now())),
+        );
+    }
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn load(
     host: &mut Host,
     options: &Options,
     agents: &[Agent],
-    ledger: &mut Ledger,
-    batons: &mut Batons,
-    tag: &str,
+    round: &mut Round<'_>,
     began: Instant,
-    level: usize,
-    recorder: &mut Recorder,
+    echo_failed: &AtomicBool,
 ) -> Result<()> {
     let deadline = began + Duration::from_secs(options.seconds);
     let stall = Duration::from_secs(options.stall_seconds);
     loop {
         let now = Instant::now();
-        let mut failed = None;
-        ledger.ingest(host.reader.poll(tag)?, |row, fresh| {
-            batons.observe(row, fresh, now);
-            if row.failed() && failed.is_none() {
-                failed = Some(row.clone());
-            }
-        });
-        if let Some(row) = failed {
-            return Err(delivery_error(ledger, level, &row));
-        }
+        round.poll("load")?;
+        ensure!(
+            !echo_failed.load(Ordering::Acquire),
+            "level {}: attach echo failed",
+            round.level
+        );
         if now >= deadline {
             return Ok(());
         }
 
         let mut seeds = Vec::new();
-        for slot in 0..batons.slots.len() {
-            let active = &batons.slots[slot];
+        for slot in 0..round.batons.slots.len() {
+            let active = &round.batons.slots[slot];
             if active.pending == 0 && now.duration_since(active.progress) >= stall {
                 let old = active.baton.id.clone();
                 let seat = active.seat;
                 let reverse = old.ends_with("-r");
-                let replacement = batons.seed(tag, slot, seat, reverse, now);
-                recorder.add(
+                let replacement = round.batons.seed(round.tag, slot, seat, reverse, now);
+                round.model_stalls += 1;
+                round.recorder.add(
                     &Sample::new(
                         "relay",
-                        &format!("relay.L{level}.model_stall"),
+                        &format!("relay.L{}.model_stall", round.level),
                         1,
                         slot as u32,
                     )
                     .part("baton", old)
                     .part("replacement", replacement.id.clone()),
                 )?;
-                seeds.push(seed_request(tag, &agents[seat], &replacement));
+                seeds.push(seed_request(round.tag, &agents[seat], &replacement));
             }
         }
         if !seeds.is_empty() {
@@ -421,13 +496,6 @@ fn load(
         }
         std::thread::sleep(Duration::from_millis(500).min(deadline.saturating_duration_since(now)));
     }
-}
-
-fn check_deliveries(ledger: &Ledger, level: usize) -> Result<()> {
-    if let Some(row) = ledger.deliveries.iter().find(|row| row.failed()) {
-        return Err(delivery_error(ledger, level, row));
-    }
-    Ok(())
 }
 
 fn delivery_error(ledger: &Ledger, level: usize, row: &Delivery) -> anyhow::Error {
@@ -442,76 +510,105 @@ fn delivery_error(ledger: &Ledger, level: usize, row: &Delivery) -> anyhow::Erro
     )
 }
 
-fn echo(mut attach: Command, level: usize, running: &AtomicBool) -> Vec<Sample> {
-    let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        TestTerminal::spawn(&mut attach, 120, 40)
-    }));
-    let cell = format!("relay.L{level}.echo");
-    let Ok(term) = opened else {
-        return vec![Sample::new("relay", &cell, 1, 0).failed("could not attach the relay probe")];
+fn echo(
+    mut attach: Command,
+    cli: &str,
+    cell: &str,
+    running: &AtomicBool,
+    failed: &AtomicBool,
+) -> Vec<Sample> {
+    let mut probe = match EchoProbe::spawn(&mut attach, cli, 120, 40) {
+        Ok(probe) => probe,
+        Err(error) => {
+            failed.store(true, Ordering::Release);
+            return vec![Sample::new("relay", cell, 1, 0).failed(format!("attach probe: {error}"))];
+        }
     };
-    std::thread::sleep(Duration::from_millis(1500));
     let mut samples = Vec::new();
     let mut n = 0u32;
     while running.load(Ordering::Acquire) {
         let key = b'a' + (n % 20) as u8;
-        let from = term.output_len();
-        let stamp = now_ns();
-        let start = Instant::now();
-        term.send(&[key]);
-        let mut sample = Sample::new("relay", &cell, 1, n);
-        sample.at_ns = stamp;
-        samples.push(
-            if term.wait_for_bytes(from, &[key], Duration::from_secs(10)) {
-                sample.total(start.elapsed().as_secs_f64() * 1000.0)
-            } else {
-                sample.failed("no echo within 10 s")
-            },
-        );
-        n += 1;
-        if n.is_multiple_of(20) {
-            term.send(&[0x7f; 20]);
-            std::thread::sleep(Duration::from_millis(200));
+        let sample = probe
+            .key(key, Duration::from_secs(10))
+            .sample(Sample::new("relay", cell, 1, n));
+        if !sample.ok {
+            failed.store(true, Ordering::Release);
         }
-        std::thread::sleep(Duration::from_millis(30));
+        samples.push(sample);
+        n += 1;
+        std::thread::sleep(Duration::from_millis(100));
     }
-    term.send(&vec![0x7f; (n % 20) as usize]);
-    term.send(&[0x1d]);
+    samples.push(
+        Sample::new("relay", &format!("{cell}.frames"), 1, 0).part("frames_ns", probe.finish()),
+    );
     samples
 }
 
 fn report_level(
-    ledger: &Ledger,
-    level: usize,
+    round: &Round<'_>,
+    agents: &[Agent],
     load_seconds: f64,
     began: Instant,
-    recorder: &mut Recorder,
-) -> Result<()> {
-    let mut candidates = Vec::new();
+) -> Result<bool> {
+    let ledger = &round.ledger;
+    let level = round.level;
+    let mut numbers = Vec::new();
     for &(a, b) in &ledger.duplicate_candidates {
-        candidates.push(json!([ledger.deliveries[a], ledger.deliveries[b]]));
+        numbers.extend([ledger.deliveries[a].number, ledger.deliveries[b].number]);
     }
-    let mut steps: Vec<_> = ledger.steps.iter().collect();
-    steps.sort_unstable_by(|a, b| {
-        (ledger.role(a.0), &a.0.agent).cmp(&(ledger.role(b.0), &b.0.agent))
-    });
-    let steps: Vec<_> = steps.into_iter().map(|(agent, count)| {
-        json!({"role": ledger.role(agent), "agent": agent.agent, "steps": count})
-    }).collect();
+    let mut audits = BTreeMap::new();
+    for audit in audit::turns(
+        &round.observer.home,
+        &round.observer.reader,
+        round.tag,
+        &numbers,
+    ) {
+        audits.insert((round.observer.reader.machine.clone(), audit.number), audit);
+    }
+    let mut candidates = Vec::new();
+    let mut repeated = false;
+    for &(a, b) in &ledger.duplicate_candidates {
+        let a = &ledger.deliveries[a];
+        let b = &ledger.deliveries[b];
+        let result = audit::classify(a, b, &audits);
+        repeated |= matches!(
+            result,
+            "repeated_terminal_submission" | "repeated_request_delivery"
+        );
+        candidates.push(json!({
+            "receipts": [a, b],
+            "native": [
+                audits.get(&(a.recipient.machine.clone(), a.number)),
+                audits.get(&(b.recipient.machine.clone(), b.number)),
+            ],
+            "result": result,
+        }));
+    }
+    let steps: Vec<_> = agents
+        .iter()
+        .map(|agent| {
+            json!({
+                "role": ledger.role(&agent.id), "agent": agent.id.agent, "profile": agent.profile,
+                "model": agent.model, "steps": ledger.steps.get(&agent.id).copied().unwrap_or(0),
+            })
+        })
+        .collect();
     let report = json!({
         "level": level, "load_seconds": load_seconds,
         "load_with_drain_seconds": began.elapsed().as_secs_f64(),
         "admitted": ledger.deliveries.len(),
+        "confirmed_batons": ledger.deliveries.iter().filter(|d| d.confirmed_baton()).count(),
+        "model_stalls": round.model_stalls,
         "failed_or_withdrawn": ledger.deliveries.iter().filter(|d| d.failed()).count(),
         "unsettled": ledger.deliveries.iter().filter(|d| !d.settled()).count(),
         "duplicate_candidates": candidates, "steps": steps,
     });
     std::fs::write(
-        recorder.out().join(format!("relay-L{level}.json")),
+        round.recorder.out().join(format!("relay-L{level}.json")),
         serde_json::to_vec_pretty(&report)?,
     )?;
     if !candidates.is_empty() {
         eprintln!("relay level {level}: inspect duplicate candidates in the per-level report");
     }
-    Ok(())
+    Ok(repeated)
 }
