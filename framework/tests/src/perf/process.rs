@@ -4,6 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::path::Path;
 
+use anyhow::Context;
 use facade_base::process::ProcessIdentity;
 use facade_base::unix_process::{Presence, birth, presence};
 
@@ -117,12 +118,14 @@ impl ProcessRoots {
     }
 
     pub fn agent(&mut self, cli: &str, pid: Result<i32, String>) {
-        self.agent_identity(cli, pid.and_then(read_identity));
+        let group = self.cli_group(cli);
+        self.register_identity(group, pid.and_then(read_identity));
     }
 
+    /// Verify a daemon-recorded CLI identity before collecting any resources for it.
     pub fn agent_identity(&mut self, cli: &str, identity: Result<ProcessIdentity, String>) {
         let group = self.cli_group(cli);
-        self.register_identity(group, identity);
+        self.register_identity(group, identity.and_then(verify_agent_identity));
     }
 
     fn cli_group(&mut self, cli: &str) -> usize {
@@ -189,6 +192,28 @@ impl ProcessRoots {
     }
 }
 
+/// Read the identity the daemon recorded at launch in the isolated home's database.
+/// Relay runs can limit the lookup to their own agent names.
+pub fn registered_agent_identity(
+    db: &rusqlite::Connection,
+    agent_id: &str,
+    run_prefix: Option<&str>,
+) -> anyhow::Result<ProcessIdentity> {
+    let mut find = db.prepare_cached(
+        "SELECT pid, run_auth_birth, exit_at FROM agents WHERE agent_id = ?1\n         AND (?2 IS NULL OR substr(name, 1, length(?2) + 1) = ?2 || '-')",
+    )?;
+    let (pid, birth, exit): (u32, Option<String>, Option<String>) = find
+        .query_row(rusqlite::params![agent_id, run_prefix], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .context("read the agent's recorded process")?;
+    anyhow::ensure!(exit.is_none(), "agent has exited");
+    let birth = birth
+        .filter(|birth| !birth.is_empty())
+        .context("agent has no recorded birth")?;
+    Ok(ProcessIdentity { pid, birth })
+}
+
 /// The identity in a test service's lock, verified against the running process.
 pub fn service_identity(home: &Path, service: &str) -> Result<ProcessIdentity, String> {
     let text = std::fs::read_to_string(home.join(format!("framework/{service}.lock")))
@@ -214,6 +239,14 @@ fn read_identity(pid: i32) -> Result<ProcessIdentity, String> {
         .map_err(|error| format!("could not read birth of PID {pid}: {error}"))?
         .ok_or_else(|| format!("PID {pid} has exited"))?;
     Ok(ProcessIdentity { pid, birth })
+}
+
+fn verify_agent_identity(identity: ProcessIdentity) -> Result<ProcessIdentity, String> {
+    let pid = i32::try_from(identity.pid).map_err(|_| format!("invalid PID {}", identity.pid))?;
+    if read_identity(pid)?.birth != identity.birth {
+        return Err(format!("recorded PID {pid} was reused before sampling"));
+    }
+    Ok(identity)
 }
 
 fn parse_birth(birth: &str) -> Option<u64> {
@@ -669,6 +702,11 @@ mod tests {
         ProcessIdentity { pid, birth }
     }
 
+    fn fixture_agent(roots: &mut ProcessRoots, cli: &str, pid: u32, started: u64) {
+        let group = roots.cli_group(cli);
+        roots.register_identity(group, Ok(identity(pid, started)));
+    }
+
     fn process(parent: i32, started: u64, cpu: f64, mb: f64) -> Process {
         Process {
             parent,
@@ -863,10 +901,10 @@ mod tests {
         let mut expected = ProcessRoots::default();
         expected.daemon(Err("could not read daemon lock".into()));
         expected.register_identity(KEEPER, Ok(identity(12, 1)));
-        expected.agent_identity("first", Ok(identity(10, 1)));
+        fixture_agent(&mut expected, "first", 10, 1);
         expected.agent("first", Err("agent a2: has exited".into()));
-        expected.agent_identity("second", Ok(identity(12, 1)));
-        expected.agent_identity("third", Ok(identity(20, 1)));
+        fixture_agent(&mut expected, "second", 12, 1);
+        fixture_agent(&mut expected, "third", 20, 1);
         let mut sampler = ProcessSampler::default();
         let look = |second| {
             snapshot(
@@ -900,7 +938,7 @@ mod tests {
         let mut expected = ProcessRoots::default();
         expected.register_identity(DAEMON, Ok(identity(42, 100)));
         expected.register_identity(KEEPER, Ok(identity(44, 100)));
-        expected.agent_identity("example", Ok(identity(43, 100)));
+        fixture_agent(&mut expected, "example", 43, 100);
         let look = |second| {
             snapshot(
                 second,
@@ -930,5 +968,44 @@ mod tests {
         assert!(later["facade_cpu_percent"].is_null());
         assert!(later["cli_example_cpu_percent"].is_null());
         assert_eq!(later["keeper_cpu_percent"], 100.0);
+    }
+
+    #[test]
+    fn a_stale_inspect_pid_does_not_register_the_replacement_process() {
+        let replacement = facade_base::unix_process::own_identity().unwrap();
+        let seen_at = parse_birth(&replacement.birth).unwrap();
+        let inspected_pid = replacement.pid;
+        let recorded = identity(inspected_pid, seen_at - 1);
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE agents (agent_id TEXT PRIMARY KEY, name TEXT, pid INTEGER,\n             run_auth_birth TEXT, exit_at TEXT)",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO agents VALUES ('a1', 'example-one', ?1, ?2, NULL)",
+            rusqlite::params![recorded.pid, recorded.birth],
+        )
+        .unwrap();
+
+        let stored = registered_agent_identity(&db, "a1", Some("example")).unwrap();
+        assert_eq!(stored, recorded);
+        assert!(registered_agent_identity(&db, "a1", Some("another")).is_err());
+        let mut expected = ProcessRoots::default();
+        expected.agent_identity("example", Ok(stored));
+        let at = snapshot(1, [(inspected_pid as i32, process(1, seen_at, 1.0, 32.0))]);
+        let parts = ProcessSampler::default().record_registered(at, &expected);
+        assert!(parts["cli_example_mb"].is_null());
+        assert_eq!(
+            parts["cli_example_root_errors"][0],
+            format!("recorded PID {inspected_pid} was reused before sampling")
+        );
+        db.execute("UPDATE agents SET exit_at = 'ended'", [])
+            .unwrap();
+        assert_eq!(
+            registered_agent_identity(&db, "a1", None)
+                .unwrap_err()
+                .to_string(),
+            "agent has exited"
+        );
     }
 }

@@ -522,8 +522,7 @@ pub(super) fn ramp(options: &SuiteOptions, recorder: &mut Recorder) {
             }
         }
         if stop.is_none() {
-            let mut resources =
-                ResourceSampler::new(&ramp, &mut wire, agents.iter().chain([&probe]));
+            let mut resources = ResourceSampler::new(&ramp, agents.iter().chain([&probe]));
             idle_phase(&ramp, &mut row, &mut resources, recorder);
             let busy: Vec<RealAgent> = agents
                 .iter()
@@ -912,20 +911,11 @@ fn note_not_ready(
     }
 }
 
-fn agent_pid(answer: &Value) -> Result<i32, &'static str> {
-    let agent = &answer["result"]["agent"];
-    let error = &answer["error"];
-    if agent["process"] == "ended" || error["data"]["reason"] == "ended" {
-        return Err("has exited");
-    }
-    if error.is_object() {
-        return Err("could not be inspected");
-    }
-    agent["pid"]
-        .as_i64()
-        .and_then(|pid| i32::try_from(pid).ok())
-        .filter(|&pid| pid > 0)
-        .ok_or("inspect returned no valid PID")
+fn open_agent_records(home: &Path) -> rusqlite::Result<rusqlite::Connection> {
+    rusqlite::Connection::open_with_flags(
+        home.join("framework/facade.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
 }
 
 /// Resolve the roots before each phase. A sample then needs no socket or lock-file reads.
@@ -942,17 +932,21 @@ impl ResourceSampler {
         }
     }
 
-    fn new<'a>(
-        ramp: &Ramp,
-        wire: &mut Wire,
-        agents: impl IntoIterator<Item = &'a RealAgent>,
-    ) -> Self {
+    fn new<'a>(ramp: &Ramp, agents: impl IntoIterator<Item = &'a RealAgent>) -> Self {
         let mut sampler = Self::services(&ramp.home);
+        let db = open_agent_records(&ramp.home);
         for agent in agents {
-            let answer = wire.call("agent.inspect", json!({ "target": agent.id }));
-            let pid =
-                agent_pid(&answer).map_err(|reason| format!("agent {}: {reason}", agent.name));
-            sampler.roots.agent(&ramp.clis[agent.cli].cli, pid);
+            let identity = match &db {
+                Ok(db) => perf::registered_agent_identity(db, &agent.id, None)
+                    .map_err(|error| format!("agent {}: {error:#}", agent.name)),
+                Err(error) => Err(format!(
+                    "agent {}: could not open the daemon store: {error}",
+                    agent.name
+                )),
+            };
+            sampler
+                .roots
+                .agent_identity(&ramp.clis[agent.cli].cli, identity);
         }
         sampler
     }
@@ -1634,36 +1628,10 @@ mod tests {
     }
 
     #[test]
-    fn inspect_distinguishes_exits_failed_reads_and_invalid_pids() {
-        use super::{agent_pid, json};
-
-        assert_eq!(
-            agent_pid(&json!({"result": {"agent": {"process": "ended", "pid": 42}}})),
-            Err("has exited")
-        );
-        assert_eq!(
-            agent_pid(&json!({"error": {"data": {"reason": "ended"}}})),
-            Err("has exited")
-        );
-        assert_eq!(
-            agent_pid(&json!({"error": {"code": -32000}})),
-            Err("could not be inspected")
-        );
-        for pid in [json!(null), json!(0), json!(-1), json!(u32::MAX)] {
-            assert_eq!(
-                agent_pid(&json!({"result": {"agent": {"process": "running", "pid": pid}}})),
-                Err("inspect returned no valid PID")
-            );
-        }
-        assert_eq!(
-            agent_pid(&json!({"result": {"agent": {"process": "running", "pid": 42}}})),
-            Ok(42)
-        );
-    }
-
-    #[test]
     fn cooldown_samples_the_services_after_stopping_the_agents() {
-        use super::{LOADED_TIMEOUT, ResourceSampler, TestHome, alive, wait_until};
+        use super::{
+            LOADED_TIMEOUT, ResourceSampler, TestHome, alive, open_agent_records, perf, wait_until,
+        };
 
         let home = TestHome::new("ramp-cooldown");
         let sample = || ResourceSampler::services(&home.path).take("ramp", "ramp.real.cooldown", 0);
@@ -1676,6 +1644,12 @@ mod tests {
         }
 
         let agent = home.start_fake("workload");
+        let db = open_agent_records(&home.path).unwrap();
+        assert_eq!(
+            perf::registered_agent_identity(&db, &agent.id, None).unwrap(),
+            agent.process
+        );
+        drop(db);
         home.run_facade_ok(&["stop", "--local"]);
         assert!(wait_until(LOADED_TIMEOUT, || !alive(&agent.process)));
         let cooldown = sample().parts;
