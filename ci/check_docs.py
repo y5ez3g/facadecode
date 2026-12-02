@@ -1,7 +1,8 @@
 """Check the documentation's rule IDs and relative links.
 
-Rule IDs: every rule ID that code or a test cites under framework/, extension/src/ or ci/ is defined under
-docs/framework/, as the first cell of a table row or at the start of a list item.
+Rule IDs: every rule ID that code or a test cites under framework/, extension/src/, extension/scripts/,
+extension/media/ or ci/ is defined in the documents of the product its prefix belongs to, docs/framework/ or
+docs/extension/, as the first cell of a table row or at the start of a list item.
 Links: every relative link in the Markdown files under docs/ and framework/ and in the root Markdown files names a
 file or folder that exists, in the same letter case.
 
@@ -16,15 +17,20 @@ from pathlib import Path
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent.parent
-PREFIXES = ('OVR', 'START', 'MSG', 'TERM', 'NET', 'LIFE', 'SEC', 'SHELL', 'MCP', 'DAPI', 'KAPI', 'STORE', 'SET',
-            'ARCH', 'ENG')
-RULE = rf'(?:{"|".join(PREFIXES)})-[0-9]+'
-# A number after a dot is not part of an ID: MCP-3.1 cites section 3.1 of the Extension's MCP document.
+# Each product's documents and the prefixes of the rules they define.
+SPECS = {
+    'docs/framework': ('OVR', 'START', 'MSG', 'TERM', 'NET', 'LIFE', 'SEC', 'SHELL', 'MCP', 'DAPI', 'KAPI', 'STORE',
+                       'SET', 'ARCH', 'ENG'),
+    'docs/extension': ('EXT', 'VIEW', 'PICK', 'AGENT', 'TAB', 'WIN', 'CMD', 'DATA', 'CALL', 'ISL', 'DEV'),
+}
+OWNER = {prefix: spec for spec, prefixes in SPECS.items() for prefix in prefixes}
+RULE = rf'(?:{"|".join(OWNER)})-[0-9]+'
+# A number after a dot is not part of an ID, so the section numbers of the Extension's retired documents, which
+# Facade Framework's code still cites, are not read as IDs.
 CITED = re.compile(rf'\b{RULE}\b(?!\.[0-9])')
 DEFINED = re.compile(rf'^\s*(?:\||[-*+]\s|[0-9]+[.)]\s)\s*[*_`]*({RULE})\b(?!\.[0-9])')
-SPEC = 'docs/framework'
-CODE = ('framework', 'extension/src', 'ci')
-CODE_SUFFIXES = {'.rs', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.py', '.sh', '.ps1', '.toml', '.sql'}
+CODE = ('framework', 'extension/src', 'extension/scripts', 'extension/media', 'ci')
+CODE_SUFFIXES = {'.rs', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.py', '.sh', '.ps1', '.toml', '.sql', '.css'}
 SKIPPED_DIRS = {'node_modules', 'target', 'vendor'}
 FENCE = re.compile(r'^\s*(`{3,}|~{3,})')
 CODE_SPAN = re.compile(r'(`+)[^`\n]*?\1')
@@ -60,13 +66,20 @@ def read(root, path):
     return (root / path).read_text(encoding='utf-8', errors='replace')
 
 
+def owner(rule):
+    """The documents folder of the product a rule ID's prefix belongs to."""
+    return OWNER[rule.split('-', 1)[0]]
+
+
 def defined_rules(root):
+    """The rule IDs defined in their own product's documents: a prefix defines nothing in the other's."""
     defined = set()
-    for path in files(root, SPEC, {'.md'}):
-        for _, line in prose_lines(read(root, path)):
-            match = DEFINED.match(line)
-            if match:
-                defined.add(match[1])
+    for spec in SPECS:
+        for path in files(root, spec, {'.md'}):
+            for _, line in prose_lines(read(root, path)):
+                match = DEFINED.match(line)
+                if match and owner(match[1]) == spec:
+                    defined.add(match[1])
     return defined
 
 
@@ -107,7 +120,8 @@ def exists(root, path, listings):
 
 def markdown_files(root):
     yield from sorted(path.name for path in root.glob('*.md'))
-    yield from files(root, 'docs', {'.md'})
+    # docs/plans holds a feature's working files, which are never committed.
+    yield from (path for path in files(root, 'docs', {'.md'}) if not path.startswith('docs/plans/'))
     yield from files(root, 'framework', {'.md'})
 
 
@@ -136,7 +150,7 @@ def problems(root=ROOT):
     for rule, places in sorted(cited_rules(root).items()):
         if rule not in defined:
             more = f' (and {len(places) - 1} more places)' if len(places) > 1 else ''
-            found.append(f'{places[0]}: rule {rule} is not defined in {SPEC}/{more}')
+            found.append(f'{places[0]}: rule {rule} is not defined in {owner(rule)}/{more}')
     return found + broken_links(root)
 
 

@@ -73,7 +73,7 @@ jobs:
     name: ${{ inputs.framework_only && 'Framework' || 'Extension' }} on ${{ matrix.target }}, framework implementation
     outputs:
       package_attempt: ${{ steps.native-package-evidence.outputs.attempt }}
-    # A signing run's Windows packages are signed (ARCHITECTURE-4.3) in the environment Azure trusts with the signing identity.
+    # A signing run's Windows packages are signed (DEV-13) in the environment Azure trusts with the signing identity.
     environment: ${{ inputs.sign && startsWith(matrix.target, 'win32-') && 'extension-signing' || '' }}
     strategy:
       fail-fast: false
@@ -175,7 +175,7 @@ jobs:
           if-no-files-found: error
       - run: node scripts/l10n.mjs check
         if: "!inputs.package_only"
-      - run: python ../docs/extension/audit/check_spec.py
+      - run: python ../ci/check_docs.py
         if: "!inputs.package_only"
       # Signing: the Artifact Signing client, made for x64 alone, on an x64 .NET 8 - emulated on Arm - and Azure's sign-in
       - uses: actions/setup-dotnet@v5
