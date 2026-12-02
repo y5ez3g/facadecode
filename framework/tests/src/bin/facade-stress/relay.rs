@@ -173,7 +173,7 @@ fn drive(suite: &SuiteOptions, recorder: &mut Recorder) -> Result<()> {
                 }),
                 "delivery",
             )?;
-            host.ready(&mut agents.clone(), ready)?;
+            host.ready(&agents, ready)?;
             let observer = fleet
                 .local_roots()
                 .map(|roots| Observer::open(&host.home, &suite.role, level, &tag, &run_id, roots))
@@ -541,7 +541,7 @@ fn run_level(
             control(agents, tag, "stop", |_| format!("Relay stop {tag}")),
             "delivery",
         )
-        .and_then(|()| host.ready(&mut agents.to_vec(), ready));
+        .and_then(|()| host.ready(agents, ready));
     let final_read = if result.is_ok() && drain.is_ok() {
         round.settle()
     } else {
