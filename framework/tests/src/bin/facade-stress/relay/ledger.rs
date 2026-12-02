@@ -62,6 +62,8 @@ pub(super) struct Delivery {
     pub status: String,
     pub reason: Option<String>,
     pub withdrawn: bool,
+    pub text_written: String,
+    pub enter_written: Option<bool>,
     typed: bool,
 }
 
@@ -111,7 +113,7 @@ pub(super) struct AgentProcess {
 }
 
 const COLUMNS: &str = r#"number, "from", from_machine_id, "to", request_id, text, at,
-    delivered_at, status, reason, withdrawn, delivered_via"#;
+    delivered_at, status, reason, withdrawn, delivered_via, text_written, enter_written"#;
 
 impl Reader {
     pub fn open(test_home: &Path) -> Result<Self> {
@@ -304,6 +306,8 @@ fn read_delivery(row: &Row<'_>, machine: &str, tag: &str) -> rusqlite::Result<De
         withdrawn: row.get(10)?,
         // The receipt serializes DeliveredVia::TypedIntoInput as "terminal".
         typed: row.get::<_, Option<String>>(11)?.as_deref() == Some("terminal"),
+        text_written: row.get(12)?,
+        enter_written: row.get(13)?,
         baton: Baton::parse(text, tag),
     })
 }
@@ -389,6 +393,10 @@ impl Ledger {
 
     pub fn machine_role(&self, machine: &str) -> &str {
         self.roles.get(machine).map_or("unknown", String::as_str)
+    }
+
+    pub fn is_ring_member(&self, agent: &AgentId) -> bool {
+        self.ring.contains(agent)
     }
 
     pub fn record(&self, level: usize, recorder: &mut Recorder) -> Result<()> {
@@ -504,7 +512,8 @@ mod tests {
         let db = Connection::open_in_memory()?;
         db.execute_batch(
             r#"CREATE TABLE messages (number INTEGER PRIMARY KEY, "from", from_machine_id, "to",
-                request_id, text, at, delivered_at, status, reason, withdrawn, delivered_via);
+                request_id, text, at, delivered_at, status, reason, withdrawn, delivered_via,
+                text_written, enter_written);
                 CREATE TABLE send_routes (sender, request_id, machine_id, agent_id, at);"#,
         )?;
         let mut reader = Reader {
@@ -517,10 +526,10 @@ mod tests {
         reader.db.execute_batch(
             "INSERT INTO messages VALUES (1, 'a1', 'sender', 'a2', 'first',
                 'Baton demo-1-f number 4', '2026-01-01T12:00:00.000Z',
-                '2026-01-01T12:00:00.009Z', 'success', NULL, 0, 'terminal');
+                '2026-01-01T12:00:00.009Z', 'success', NULL, 0, 'terminal', 'all', 1);
             INSERT INTO messages VALUES (2, 'a1', 'sender', 'a2', 'second',
                 'Baton demo-2-r number 7', '2026-01-01T12:00:01.000Z',
-                NULL, 'pending', NULL, 0, NULL);",
+                NULL, 'pending', NULL, 0, NULL, 'none', NULL);",
         )?;
         let batch = reader.poll("demo")?;
         assert!(batch.deliveries[0].confirmed_baton());
@@ -537,6 +546,79 @@ mod tests {
         assert!(row.failed());
         assert_eq!(row.baton.as_ref().unwrap().value, 7);
         assert!(reader.poll("demo")?.deliveries.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn joins_a_step_on_the_actor_clock_even_when_peer_clocks_are_days_apart() -> Result<()> {
+        let agent = |machine: &str| AgentId {
+            machine: machine.into(),
+            agent: "a1".into(),
+        };
+        let left = agent("left");
+        let right = agent("right");
+        let receipt =
+            |sender: &AgentId, recipient: &AgentId, value, at: &str, confirmed: &str| Delivery {
+                number: 1,
+                sender: sender.clone(),
+                recipient: recipient.clone(),
+                request: Some(format!("request-{value}")),
+                baton: Some(Baton {
+                    id: "demo-1-f".into(),
+                    value,
+                }),
+                at: at.into(),
+                confirmed: Some(confirmed.into()),
+                status: "success".into(),
+                reason: None,
+                withdrawn: false,
+                text_written: "all".into(),
+                enter_written: Some(true),
+                typed: true,
+            };
+        let into_right = receipt(
+            &left,
+            &right,
+            7,
+            "2026-01-01T00:00:00.000Z",
+            "2026-01-01T00:00:00.009Z",
+        );
+        let into_left = receipt(
+            &right,
+            &left,
+            8,
+            "2026-01-17T00:00:00.000Z",
+            "2026-01-17T00:00:00.017Z",
+        );
+        let route = SendRoute {
+            sender: right.clone(),
+            recipient: left.clone(),
+            request: "request-8".into(),
+            at: "2026-01-01T00:00:00.058Z".into(),
+        };
+        let roles = ["left", "right"]
+            .into_iter()
+            .map(|name| (name.into(), name.into()))
+            .collect();
+        let mut ledger = Ledger::new(roles, HashSet::from([left, right]), "demo");
+        ledger.ingest(
+            Batch {
+                deliveries: vec![into_right, into_left],
+                routes: vec![route],
+            },
+            |_, _| {},
+        );
+        assert_eq!(ledger.deliveries.len(), 2);
+        let temp = facade_scenarios::TestHome::new("relay-clock");
+        let folder = temp.folder().join("samples");
+        let mut record = Recorder::create(&folder, json!({}))?;
+        ledger.record(2, &mut record)?;
+        let samples = facade_scenarios::perf::read_samples(&folder.join("samples.jsonl"))?;
+        let step = samples
+            .iter()
+            .find(|sample| sample.cell == "relay.L2.step.left-right")
+            .unwrap();
+        assert_eq!(step.t_ms, 49.0);
         Ok(())
     }
 }
