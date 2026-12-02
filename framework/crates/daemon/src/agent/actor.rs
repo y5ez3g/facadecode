@@ -2542,7 +2542,7 @@ impl Actor {
             reveal_ready,
         };
         let probing = self.typist.probing();
-        let watching_restore = self.typist.watches_late_probe_restore();
+        let watching_late_probe = self.typist.has_late_probe();
         let pasting = self.typist.pasting();
         let (rule, ended) = (self.input_rule, self.ended());
         let undrawn = self.undrawn;
@@ -2768,16 +2768,15 @@ impl Actor {
             self.untouched_input = false;
         }
         let probe_released_keys = probing && !still_probing;
-        let finished_late_restore =
-            watching_restore && !still_probing && !self.typist.watches_late_probe_restore();
-        if probe_released_keys || finished_late_restore {
+        let finished_late_probe =
+            watching_late_probe && !still_probing && !self.typist.has_late_probe();
+        if probe_released_keys || finished_late_probe {
             self.finish_observing_probe();
         }
         if probe_released_keys {
             self.release_held();
         }
-        if (probe_released_keys || finished_late_restore)
-            && self.input_gate.has_post_wait_composer()
+        if (probe_released_keys || finished_late_probe) && self.input_gate.has_post_wait_composer()
         {
             self.typist_at = Some(now);
         }
@@ -3044,7 +3043,7 @@ impl Actor {
     }
 
     fn finish_observing_probe(&mut self) {
-        if !self.typist.watches_late_probe_restore() {
+        if !self.typist.has_late_probe() {
             self.terminal.stop_observing_probe();
         }
         if self.readiness.is_under_way() {
@@ -3260,7 +3259,7 @@ impl Actor {
         }
         // Terminal reports, such as focus and mouse, edit nothing: a late probe space stays Facade's.
         if first_edit.is_some() || partial_start.is_some() {
-            if self.typist.watches_late_probe_restore() {
+            if self.typist.has_late_probe() {
                 self.terminal.stop_observing_probe();
             }
             self.typist.others_write();
@@ -9054,14 +9053,26 @@ mod tests {
         ]
     }
 
-    async fn omp_with_queued_backspace(
+    fn omp_probe_row(editor: &str) -> String {
+        synchronized(&format!(
+            "\x1b[30;1H\x1b[2K\x1b[38;2;139;117;255m╰─ \x1b[39m{editor}\x1b[30;5H"
+        ))
+    }
+
+    fn omp_shifted_draft() -> String {
+        omp_probe_row(
+            " \x1b[38;2;107;114;128mperf-fan-100-60: reply with the single word ok\x1b[39m",
+        )
+    }
+
+    async fn omp_after_writing_space(
         home: &Path,
         messages: &Messages,
     ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
         let (mut actor, mut cli) = test_actor_sized(home, messages, "omp", 120, 30).await;
         let initial = omp_rows("", 4);
         read_output(&mut actor, &mut cli, initial.as_bytes()).await;
-        let [prediction, space, _] = omp_recorded_probe_frames();
+        let [prediction, _, _] = omp_recorded_probe_frames();
         read_output(&mut actor, &mut cli, prediction).await;
         let settled = queue_a_message(
             &mut actor,
@@ -9070,6 +9081,15 @@ mod tests {
         );
         actor.type_next();
         assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, b' ');
+        (actor, cli, settled)
+    }
+
+    async fn omp_with_queued_backspace(
+        home: &Path,
+        messages: &Messages,
+    ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
+        let (mut actor, mut cli, settled) = omp_after_writing_space(home, messages).await;
+        let [_, space, _] = omp_recorded_probe_frames();
         read_output(&mut actor, &mut cli, space).await;
         assert_eq!(actor.terminal.queued(), 1, "Space offered Backspace");
         (actor, cli, settled)
@@ -9110,16 +9130,7 @@ mod tests {
         let home = crate::test_folder::TestFolder::new("actor-omp-recheck-two-frames");
         let (messages, _) = messages();
         let (mut actor, mut cli, _settled) = omp_with_queued_backspace(&home, &messages).await;
-        let repaint = |editor| {
-            synchronized(&format!(
-                "\x1b[30;1H\x1b[2K\x1b[38;2;139;117;255m╰─ \x1b[39m{editor}\x1b[30;5H"
-            ))
-        };
-        let shifted = repaint(
-            " \x1b[38;2;107;114;128mperf-fan-100-60: reply with the single word ok\x1b[39m",
-        );
-        let space = repaint(" ");
-        let prefix = shifted + &space;
+        let prefix = omp_shifted_draft() + &omp_probe_row(" ");
         cli.write_output(prefix.as_bytes()).unwrap();
         actor.terminal.wait_for_queued_output(prefix.len()).await;
         assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, 0x7f);
@@ -9131,6 +9142,95 @@ mod tests {
         assert_eq!(actor.typist.recall(raw).info.state, InputState::Draft);
         assert_eq!(pending_delivery_bytes(&actor), 0);
         assert_eq!(actor.terminal.queued(), 0);
+    }
+
+    /// MSG-29, MSG-31. The first PTY read can contain both a shifted draft and a blank paint.
+    #[tokio::test]
+    async fn omp_probe_remembers_a_draft_in_the_first_space_echo() {
+        let home = crate::test_folder::TestFolder::new("actor-omp-first-space-echo");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, _settled) = omp_after_writing_space(&home, &messages).await;
+        let prefix = omp_shifted_draft() + &omp_probe_row(" ");
+        cli.write_output(prefix.as_bytes()).unwrap();
+        actor.terminal.wait_for_queued_output(prefix.len()).await;
+        read_buffered_frames(&mut actor, prefix.len()).await;
+        assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, 0x7f);
+
+        let [_, _, restored] = omp_recorded_probe_frames();
+        read_output(&mut actor, &mut cli, restored).await;
+        let raw = actor.read_screen_input();
+        assert!(raw.unsure);
+        assert_eq!(actor.typist.recall(raw).info.state, InputState::Draft);
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+    }
+
+    /// MSG-29, MSG-32. A Space echo may still reveal a draft after either key's write window.
+    #[tokio::test]
+    async fn omp_probe_remembers_shifted_drafts_across_the_keys() {
+        let mut outcomes = Vec::new();
+        for after_backspace in [false, true] {
+            let home = crate::test_folder::TestFolder::new("actor-omp-late-draft-echo");
+            let (messages, _) = messages();
+            let (mut actor, mut cli, _settled) = omp_after_writing_space(&home, &messages).await;
+            if after_backspace {
+                let [_, space, _] = omp_recorded_probe_frames();
+                read_output(&mut actor, &mut cli, space).await;
+                assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, 0x7f);
+                read_output(&mut actor, &mut cli, omp_shifted_draft().as_bytes()).await;
+            } else {
+                advance_late_probe(&mut actor, Duration::from_millis(2_100)).await;
+                let prefix = omp_shifted_draft() + &omp_probe_row(" ");
+                draw_probe_space(&mut actor, &mut cli, &prefix).await;
+                assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, 0x7f);
+            }
+
+            let [_, _, restored] = omp_recorded_probe_frames();
+            read_output(&mut actor, &mut cli, restored).await;
+            let raw = actor.read_screen_input();
+            assert!(raw.unsure);
+            outcomes.push((
+                after_backspace,
+                actor.typist.recall(raw).info.state,
+                pending_delivery_bytes(&actor),
+            ));
+        }
+        assert_eq!(
+            outcomes,
+            [(false, InputState::Draft, 0), (true, InputState::Draft, 0)]
+        );
+    }
+
+    /// MSG-29, MSG-31. A person's clear can leave the same gray text as a real prediction.
+    #[tokio::test]
+    async fn omp_probe_can_start_again_after_the_person_clears_a_draft() {
+        let home = crate::test_folder::TestFolder::new("actor-omp-person-clears-draft");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, _settled) = omp_after_writing_space(&home, &messages).await;
+        read_output(&mut actor, &mut cli, omp_shifted_draft().as_bytes()).await;
+        assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, 0x7f);
+        let [_, space, restored] = omp_recorded_probe_frames();
+        read_output(&mut actor, &mut cli, restored).await;
+        assert_eq!(
+            actor.typist.recall(actor.read_screen_input()).info.state,
+            InputState::Draft
+        );
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+
+        write_person_bytes(&mut actor, &mut cli, b"\x15").await;
+        let mut clear = omp_rows("", 4).into_bytes();
+        clear.extend_from_slice(restored);
+        cli.write_output(&clear).unwrap();
+        actor.terminal.wait_for_queued_output(clear.len()).await;
+        assert!(actor.read_ready_probe_output());
+        actor.follow_output();
+        advance_late_probe(&mut actor, Duration::from_millis(350)).await;
+        assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, b' ');
+        read_output(&mut actor, &mut cli, space).await;
+        assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, 0x7f);
+        read_output(&mut actor, &mut cli, restored).await;
+        let paste = b"\x1b[200~a message \x1b[201~";
+        write_input(&mut actor).await;
+        expect_cli_input(&mut cli, paste);
     }
 
     /// MSG-29, MSG-31. Changed text behind the cursor or a missing space cannot authorize erase.
@@ -9293,6 +9393,47 @@ mod tests {
         assert_eq!(pending_delivery_bytes(&actor), 0);
         advance_late_probe(&mut actor, Duration::from_millis(100)).await;
         assert!(!actor.typist.watches_late_probe_restore());
+        let paste = b"\x1b[200~a message \x1b[201~";
+        write_input(&mut actor).await;
+        expect_cli_input(&mut cli, paste);
+    }
+
+    /// MSG-32, TERM-57. A shown and then closed update supplies a first ordinary reading before
+    /// the probe deadline. The same scheduled reread finishes the hold after that deadline.
+    #[tokio::test]
+    async fn omp_probe_preserves_an_ordinary_read_across_its_deadline() {
+        let home = crate::test_folder::TestFolder::new("actor-omp-read-crosses-deadline");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, _settled) = omp_with_queued_backspace(&home, &messages).await;
+        assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, 0x7f);
+        let erased = Instant::now();
+        advance_late_probe(&mut actor, Duration::from_millis(1_500)).await;
+        let update = omp_rows("", 4);
+        let close = "\x1b[?2026l";
+        read_output(
+            &mut actor,
+            &mut cli,
+            update.strip_suffix(close).unwrap().as_bytes(),
+        )
+        .await;
+        assert!(actor.screen().screen().is_drawing());
+        advance_late_probe(&mut actor, Duration::from_millis(160)).await;
+        actor.end_sync();
+
+        let until_close = Duration::from_millis(1_945).saturating_sub(erased.elapsed());
+        advance_late_probe(&mut actor, until_close).await;
+        read_output(&mut actor, &mut cli, close.as_bytes()).await;
+        assert!(actor.typist.probing());
+        let first_read = Instant::now();
+        advance_late_probe(&mut actor, Duration::from_millis(60)).await;
+        assert!(actor.typist.watches_late_probe_restore());
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+        assert!(
+            actor
+                .typist_at
+                .is_some_and(|wake| wake <= first_read + Duration::from_millis(100))
+        );
+        advance_probe_read(&mut actor).await;
         let paste = b"\x1b[200~a message \x1b[201~";
         write_input(&mut actor).await;
         expect_cli_input(&mut cli, paste);

@@ -2,6 +2,8 @@
 //! The actor owns terminal I/O; byte receipts anchor every delay to actual writes.
 
 mod probe;
+#[cfg(test)]
+mod probe_interleavings;
 
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
@@ -1029,10 +1031,11 @@ impl Typist {
         }
     }
 
-    /// Keys other than a probe's go into the input: the person's, or a call's. A probe space that
-    /// has not shown may sit before or after them, so no Backspace goes for it.
+    /// MSG-29, MSG-31. The person's keys or a call can change what the same row represents.
+    /// A probe space that has not shown may sit before or after them, so no Backspace goes for it.
     pub(crate) fn others_write(&mut self) {
         self.late_probe = None;
+        self.probed.clear();
         if let Some(probe) = &mut self.probing {
             probe.followed();
         }
@@ -1044,8 +1047,8 @@ impl Typist {
         self.probe_wanted = true;
     }
 
-    /// `reading` as this run's probes found its row, where one tried it: a hint reads as an empty
-    /// input, a draft as a draft. Nothing is typed to find out.
+    /// `reading` as its row was probed since the last external edit. A hint reads as an empty
+    /// input, a draft as a draft.
     pub(crate) fn recall(&self, reading: BoxReading) -> BoxReading {
         let verdict = reading
             .line
@@ -1074,7 +1077,7 @@ impl Typist {
         self.probed.insert(cells, verdict);
     }
 
-    /// Whether `reading` is unsure of a row no probe of this run tried.
+    /// Whether `reading` is unsure of a row no probe has tried since the last external edit.
     fn unprobed(&self, reading: &BoxReading) -> bool {
         reading.unsure
             && reading
@@ -1100,7 +1103,7 @@ impl Typist {
         }
     }
 
-    /// One step of the probe under way; none once it is done, what it found kept for the run.
+    /// One step of the probe under way. A later external edit invalidates its verdict.
     fn continue_probe(
         &mut self,
         mut probe: Probe,
@@ -1125,12 +1128,15 @@ impl Typist {
                 })
             }
             Next::Done(verdict) => {
-                self.probed.insert(probe.row().to_vec(), verdict);
+                if probe.can_keep_verdict() {
+                    self.probed.insert(probe.row().to_vec(), verdict);
+                }
                 None
             }
             Next::LateEcho => {
+                let read_again = probe.restoration_reread_at().map(|at| at.max(now));
                 self.late_probe = Some(probe);
-                None
+                read_again.map(|at| Step::wait(Some(at)))
             }
         }
     }
@@ -1649,6 +1655,10 @@ impl Typist {
         self.late_probe.as_ref().is_some_and(Probe::erasing)
     }
 
+    pub(super) fn has_late_probe(&self) -> bool {
+        self.late_probe.is_some()
+    }
+
     pub(super) fn can_keep_probe_restore_frame(&self) -> bool {
         self.probing.as_ref().is_some_and(Probe::can_watch_restore)
             || self.watches_late_probe_restore()
@@ -1692,15 +1702,15 @@ impl Typist {
         complete: bool,
         synchronized: bool,
     ) {
-        let probe = self
-            .probing
-            .as_mut()
-            .or_else(|| self.late_probe.as_mut().filter(|probe| probe.erasing()));
+        let active = self.probing.is_some();
+        let probe = self.probing.as_mut().or(self.late_probe.as_mut());
         if let (Some(probe), Some(rule)) = (probe, self.rule) {
-            if key == ProbeKey::Space && complete {
-                probe.recheck_hint_echo(&reading, input_written, synchronized);
+            if complete {
+                probe.observe_space_evidence(key, &reading, input_written, synchronized);
             }
-            probe.saw_frame(&rule.input, reading, input_written, complete, synchronized);
+            if active || probe.erasing() {
+                probe.saw_frame(&rule.input, reading, input_written, complete, synchronized);
+            }
         }
     }
 
@@ -6830,8 +6840,11 @@ mod tests {
             let deadline = typist.probing.as_ref().unwrap().echo_deadline();
             if during {
                 typist.others_write();
+                // The person's key still takes priority while its output is pending.
+                terminal.step_after(&mut typist, deadline, ANY, BoxWrites::ObserveOnly, None);
+            } else {
+                terminal.step(&mut typist, deadline, ANY);
             }
-            terminal.step(&mut typist, deadline, ANY);
             assert!(!typist.probing());
             if !during {
                 typist.others_write();
