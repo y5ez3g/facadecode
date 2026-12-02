@@ -142,6 +142,30 @@ flood. In the three pairs above, send p95 fell by 1.3, 0.5 and 1.6 ms.
   typed key by key with Alt+Enter line breaks instead of a paste it could split; a failed delivery whose input box
   is already empty releases the next message, and Facade's own unsent text no longer blocks the next one.
 
+### Daemon sizing in 0.0.4
+
+The daemon uses a 2,000 KiB SQLite page-cache target on macOS, Linux and Windows. Each daemon has
+one write connection and one cache shared by its agents. The paired scale trials change the cache
+target with the worker count and blocking policy held fixed. [Storage](../spec/interfaces/storage.md#rules)
+
+### SQLite writes during local delivery
+
+A successful local delivery writes four times. Each transaction records facts the daemon knows
+at that point.
+
+| Write | When the transaction commits | Linux filesystem sync p50 / p95 (ms) |
+| --- | --- | ---: |
+| Inbox | The daemon saves the message and its number before it acknowledges the inbox. The transaction also records the route for a send with a request ID. | 5.50 / 9.89 |
+| Paste reservation | The typist selects the message when the input is usable and saves the reservation before writing to the terminal. It revokes earlier draft proof in the same transaction. | 4.70 / 7.81 |
+| Draft proof | Once the text renders, the daemon saves the observed draft so recovery can identify the message's own paste. | 4.88 / 9.47 |
+| Settlement | Once the CLI confirms submission, or delivery ends in failure, the daemon saves the outcome before returning a settled receipt. It records any owed result or withdrawal in the same transaction. | 5.25 / 8.56 |
+
+These timings come from 348 deliveries in a Linux test with 100 synthetic flooders at six times
+the standard output per turn. The slowest inbox sync took 247 ms. SQLite's file-lock calls took
+at most 0.051 ms at p95 across the four stages. A follow-up with 284 deliveries found that
+waiting for the Store connection mutex took at most 0.7 µs at p95 across the four stages.
+[Messaging](../spec/messaging.md#rules) · [Storage](../spec/interfaces/storage.md#rules)
+
 ### Known limits
 
 - A cold connect is still about 0.3 round trips over the target of ssh + one round trip, spread over the remote
