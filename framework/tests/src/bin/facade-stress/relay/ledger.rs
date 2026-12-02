@@ -105,11 +105,9 @@ pub(super) struct Reader {
     pending: HashMap<i64, Option<Baton>>,
 }
 
-pub(super) struct AgentProcess {
+pub(super) struct AgentRoot {
     pub id: String,
-    pub name: String,
     pub profile: String,
-    pub pid: i32,
 }
 
 const COLUMNS: &str = r#"number, "from", from_machine_id, "to", request_id, text, at,
@@ -160,34 +158,37 @@ impl Reader {
         )?)
     }
 
-    pub fn processes(&self, run: &str) -> Result<Vec<AgentProcess>> {
-        let mut rows = self.db.prepare(
-            "SELECT agent_id, name, cli, pid FROM agents WHERE exit_at IS NULL AND name GLOB ?1",
-        )?;
-        let members = rows.query_map([format!("{run}-*")], |row| {
-            Ok(AgentProcess {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                profile: row.get(2)?,
-                pid: row.get(3)?,
-            })
-        })?;
+    pub fn active_run_ids(&self, run: &str) -> Result<Vec<String>> {
+        let mut rows = self
+            .db
+            .prepare("SELECT agent_id FROM agents WHERE exit_at IS NULL AND name GLOB ?1")?;
+        let members = rows.query_map([format!("{run}-*")], |row| row.get(0))?;
         Ok(members.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn first_exit(&self, processes: &[AgentProcess]) -> Result<Option<String>> {
+    pub fn registered_pid(&self, run: &str, agent: &str) -> Result<i32> {
+        let mut find = self.db.prepare_cached(
+            "SELECT pid, exit_at FROM agents WHERE agent_id = ?1 AND name GLOB ?2",
+        )?;
+        let pattern = format!("{run}-*");
+        let (pid, exit): (i32, Option<String>) = find
+            .query_row([agent, pattern.as_str()], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .context("read the relay agent's process record")?;
+        anyhow::ensure!(exit.is_none(), "agent exited before the resource baseline");
+        Ok(pid)
+    }
+
+    pub fn first_exit(&self, agents: &[AgentRoot]) -> Result<Option<String>> {
         let mut find = self.db.prepare_cached(
             "SELECT coalesce(exit_reason, exit_signal, cast(exit_code AS TEXT), 'ended') FROM agents
              WHERE agent_id = ?1 AND exit_at IS NOT NULL",
         )?;
-        for process in processes {
-            let exit: Option<String> =
-                find.query_row([&process.id], |row| row.get(0)).optional()?;
+        for agent in agents {
+            let exit: Option<String> = find.query_row([&agent.id], |row| row.get(0)).optional()?;
             if let Some(exit) = exit {
-                return Ok(Some(format!(
-                    "{} {} ({}): {exit}",
-                    process.profile, process.id, process.name
-                )));
+                return Ok(Some(format!("{} {}: {exit}", agent.profile, agent.id)));
             }
         }
         Ok(None)
@@ -506,6 +507,36 @@ fn millis(begin: &str, end: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_planned_root_reports_an_exit_or_missing_scope_when_its_pid_cannot_be_registered()
+    -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE agents (agent_id TEXT PRIMARY KEY, name TEXT, pid INTEGER, exit_at TEXT);
+             INSERT INTO agents VALUES ('a1', 'relay-demo-10-0', 21, NULL);
+             INSERT INTO agents VALUES ('a2', 'relay-demo-10-1', 22, '2026-01-01T00:00:00Z');
+             INSERT INTO agents VALUES ('a3', 'relay-other-10-0', 23, NULL);",
+        )?;
+        let reader = Reader {
+            db,
+            machine: "test".into(),
+            number: 0,
+            route: 0,
+            pending: HashMap::new(),
+        };
+        assert_eq!(reader.registered_pid("relay-demo", "a1")?, 21);
+        assert_eq!(
+            reader
+                .registered_pid("relay-demo", "a2")
+                .unwrap_err()
+                .to_string(),
+            "agent exited before the resource baseline"
+        );
+        assert!(reader.registered_pid("relay-demo", "a3").is_err());
+        assert_eq!(reader.active_run_ids("relay-demo")?, ["a1"]);
+        Ok(())
+    }
 
     #[test]
     fn polls_a_receipt_once_then_retains_its_baton_when_withdrawal_clears_the_text() -> Result<()> {

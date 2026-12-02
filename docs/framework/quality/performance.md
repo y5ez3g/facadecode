@@ -275,6 +275,8 @@ from a confirmed receipt to the same agent's onward `send_routes.at`, joined by 
 on the two sides of the send (MSG-9, MSG-44). Unmatched or unordered times have no step sample.
 The table includes p50, p95, p99 and maximum. Resource cells give median, p95, peak and an idle
 slope when the observation window is long enough.
+The resource sampler registers both services, every ring member and the dedicated probe for
+the level. The probe is included in process resources and reported separately from ring size.
 
 `relay-L<n>.receipts.jsonl` preserves incremental inbox and route records. The level's JSON
 report gives confirmed, failed, withdrawn and outstanding receipts, stall replacements and
