@@ -111,6 +111,8 @@ pub enum InputEvent<'a> {
         sync_open: bool,
     },
     Frame(&'a Screen, CursorRowWrites),
+    /// The CLI closed the update whose row writes were retained after a display timeout.
+    TimedOutUpdateClosed(&'a Screen, CursorRowWrites),
     /// The frame's paint at its hidden cursor's new position. A reveal may still follow.
     PositionedHiddenCursor(&'a Screen, CursorRowWrites),
 }
@@ -125,6 +127,14 @@ fn frame_writes(written: bool, earlier: bool) -> CursorRowWrites {
     }
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum TimedOutUpdate {
+    #[default]
+    None,
+    ClearOnRead,
+    AwaitingClose,
+}
+
 /// One agent's terminal, without a window. It only computes; the one time it uses is the deadline
 /// alacritty puts on a synchronized update.
 pub struct Screen {
@@ -133,7 +143,7 @@ pub struct Screen {
     title_negotiation: TitleNegotiation,
     deferred_status_title: bool,
     earlier_frame: bool,
-    sync_ended_between_reads: bool,
+    timed_out_update: TimedOutUpdate,
     cursor_restore: CursorRestore,
     awaiting_cursor_restore: bool,
     splitter: Splitter,
@@ -157,7 +167,7 @@ impl Screen {
             title_negotiation: TitleNegotiation::default(),
             deferred_status_title: false,
             earlier_frame: false,
-            sync_ended_between_reads: false,
+            timed_out_update: TimedOutUpdate::None,
             cursor_restore: CursorRestore::default(),
             awaiting_cursor_restore: false,
             splitter: Splitter::default(),
@@ -258,8 +268,8 @@ impl Screen {
         if observe.is_none() {
             self.discard_cursor_restore();
         }
-        if std::mem::take(&mut self.sync_ended_between_reads) {
-            self.terminal.mark_input_boundary();
+        if observe.is_none() || self.timed_out_update == TimedOutUpdate::ClearOnRead {
+            self.discard_timed_out_update();
         }
         let earlier_sync = self.earlier_frame && self.is_drawing();
         let rows = self.rows();
@@ -299,9 +309,13 @@ impl Screen {
                 ))
                 && let Some(observe) = observe.as_deref_mut()
             {
-                if !self.is_drawing() && self.terminal.cells_written_since_input_boundary() {
+                if self.timed_out_update != TimedOutUpdate::AwaitingClose
+                    && !self.is_drawing()
+                    && self.terminal.cells_written_since_input_boundary()
+                {
                     new_frame |= self.observe_frame(observe, self.earlier_frame);
                 }
+                self.timed_out_update = TimedOutUpdate::None;
                 self.terminal.mark_input_boundary();
             }
             // A tab stop goes where the cursor is: the frame an open synchronized update holds back
@@ -320,6 +334,13 @@ impl Screen {
                     if !self.is_drawing()
                         && let Some(observe) = &mut observe
                     {
+                        if self.timed_out_update == TimedOutUpdate::AwaitingClose {
+                            observe(InputEvent::TimedOutUpdateClosed(
+                                self,
+                                self.cursor_row_writes(self.earlier_frame),
+                            ));
+                            self.discard_timed_out_update();
+                        }
                         new_frame |= self.observe_frame(observe, self.earlier_frame);
                         self.terminal.reset_damage();
                         self.awaiting_cursor_restore = sync_open
@@ -350,8 +371,9 @@ impl Screen {
                     self.finish_cursor_restore();
                 }
                 Mark::DiscardCursorRestore => self.finish_cursor_restore(),
-                Mark::SwitchScreen => {}
+                Mark::SwitchScreen => self.discard_timed_out_update(),
                 Mark::Reset => {
+                    self.discard_timed_out_update();
                     self.tab_stops = TabStops::new(self.size().cols);
                     if let Some(observe) = observe.as_deref_mut() {
                         self.terminal.mark_input_boundary();
@@ -398,6 +420,7 @@ impl Screen {
             && !self.is_drawing()
             && !self.has_unfinished_unit()
             && !self.awaiting_cursor_restore
+            && self.timed_out_update != TimedOutUpdate::AwaitingClose
         {
             self.observe_frame(observe, self.earlier_frame);
         }
@@ -417,6 +440,7 @@ impl Screen {
 
     /// The pending frame's bytes precede the input whose response the caller is observing.
     pub fn mark_pending_frame_earlier(&mut self) {
+        self.discard_timed_out_update();
         self.discard_cursor_restore();
         self.earlier_frame = self.is_drawing() || self.has_unfinished_unit();
         if !self.earlier_frame {
@@ -427,6 +451,12 @@ impl Screen {
     fn discard_cursor_restore(&mut self) {
         self.cursor_restore = CursorRestore::default();
         self.finish_cursor_restore();
+    }
+
+    fn discard_timed_out_update(&mut self) {
+        if std::mem::take(&mut self.timed_out_update) != TimedOutUpdate::None {
+            self.terminal.mark_input_boundary();
+        }
     }
 
     fn finish_cursor_restore(&mut self) {
@@ -505,9 +535,22 @@ impl Screen {
 
     /// Ends an open synchronized update, and gives what the output it held back produced.
     pub fn end_synchronized_update(&mut self) -> ParsedOutput {
+        self.end_update(false)
+    }
+
+    /// TERM-57 and MSG-35. Show the timed-out update and retain its row writes for the CLI's close.
+    pub fn end_synchronized_update_for_submission(&mut self) -> ParsedOutput {
+        self.end_update(true)
+    }
+
+    fn end_update(&mut self, for_submission: bool) -> ParsedOutput {
         self.terminal.reset_damage();
         self.discard_cursor_restore();
-        self.sync_ended_between_reads = true;
+        self.timed_out_update = if for_submission && !self.earlier_frame && self.is_drawing() {
+            TimedOutUpdate::AwaitingClose
+        } else {
+            TimedOutUpdate::ClearOnRead
+        };
         let on_alternate = self.on_alternate_screen();
         if self.synchronized_update_deadline().is_some() {
             self.terminal.end_update();

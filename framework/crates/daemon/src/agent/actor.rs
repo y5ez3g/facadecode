@@ -1819,6 +1819,21 @@ impl Actor {
                     disown_unproven_erase(typist, terminal, report_start);
                 }
             }
+            InputEvent::TimedOutUpdateClosed(screen, writes) => {
+                if !ended
+                    && observes_delivery
+                    && before_edit
+                    && !gate.blocks_delivery()
+                    && typist.awaiting_submission_confirmation()
+                {
+                    let reading = read_box(rule, ended, None, screen, untouched, false);
+                    if reading.info.state == InputState::Usable
+                        && reading.frame_writes(screen, writes) == CursorRowWrites::Current
+                    {
+                        delivery.observe(reading, position, before_edit, typist);
+                    }
+                }
+            }
             InputEvent::PositionedHiddenCursor(screen, writes) => {
                 // The CLI can leave the cursor hidden after submitting. Use this position only
                 // to confirm an issued Enter. A possible reveal can still complete a menu redraw.
@@ -2104,7 +2119,13 @@ impl Actor {
     fn end_sync(&mut self) {
         self.screen_mut().checkpoint_if_due();
         let frame_follows_write = self.screen().screen().frame_follows_input_boundary();
-        let fed = self.screen_mut().end_synchronized_update();
+        let awaiting_submission = self.typist.awaiting_submission_confirmation();
+        let for_submission = awaiting_submission
+            && self.terminal.output_follows_delivery_write()
+            && self
+                .terminal
+                .delivery_frame_precedes_edit(self.terminal.output_position());
+        let fed = self.screen_mut().end_synchronized_update(for_submission);
         let screen = self.screen().screen();
         let frame_complete = !screen.has_unfinished_unit();
         let (reading, menu_redrawn) =
@@ -2275,7 +2296,7 @@ impl Actor {
             .synchronized_update_deadline()
             .is_some()
         {
-            self.screen_mut().end_synchronized_update();
+            self.screen_mut().end_synchronized_update(false);
         }
     }
 
@@ -3832,6 +3853,8 @@ fn read_gate_box(
 
 #[cfg(test)]
 mod tests {
+    mod m129;
+
     use std::path::Path;
     use std::time::SystemTime;
 

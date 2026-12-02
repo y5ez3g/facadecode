@@ -905,6 +905,15 @@ impl Terminal {
         }
     }
 
+    /// Gives the actor one recorded PTY read with its original byte boundary.
+    #[cfg(test)]
+    pub(super) fn replay_read(&mut self, bytes: &[u8]) -> TerminalEvent {
+        assert!(!bytes.is_empty() && bytes.len() <= self.read_limit());
+        self.buffer.clear();
+        self.buffer.extend_from_slice(bytes);
+        self.take_read(Ok(bytes.len()))
+    }
+
     /// What the last `TerminalEvent::Read` or `read_now` brought.
     pub(crate) fn output(&self) -> &[u8] {
         &self.buffer[..self.received]

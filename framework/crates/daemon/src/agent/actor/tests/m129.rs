@@ -1,0 +1,202 @@
+use super::*;
+
+const M129: &str = "📨 Message m129 from command line · no reply address: answer in your terminal\n\
+    perf-busy-50-30\ncount from 1 to 300, one number per line, no tools";
+const END_SYNC: &[u8] = b"\x1b[?2026l";
+
+/// The signed Windows L50 journal through m129's first submitted frame, starting at its blank
+/// 120×30 checkpoint. The workspace label is replaced with equal-width text.
+fn journal() -> [Option<&'static [u8]>; 27] {
+    let mut bytes = include_bytes!("opencode-m129.log")
+        .strip_prefix(b"facade screen log\n")
+        .unwrap();
+    let records = std::array::from_fn(|_| {
+        let (head, tail) = bytes.split_at(bytes.iter().position(|&byte| byte == b'\n').unwrap());
+        bytes = &tail[1..];
+        if head == b"sync_end" {
+            return None;
+        }
+        let size = std::str::from_utf8(head.strip_prefix(b"output ").unwrap())
+            .unwrap()
+            .parse()
+            .unwrap();
+        let (output, tail) = bytes.split_at(size);
+        bytes = tail.strip_prefix(b"\n").unwrap();
+        Some(output)
+    });
+    assert!(bytes.is_empty());
+    records
+}
+
+fn replay_read(actor: &mut Actor, bytes: &[u8]) {
+    let event = actor.terminal.replay_read(bytes);
+    actor.take_terminal(event);
+}
+
+async fn enter_ready(
+    home: &Path,
+    messages: &Messages,
+    records: &[Option<&[u8]>; 27],
+) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
+    let (mut actor, mut cli) = test_actor_sized(home, messages, "opencode", 120, 30).await;
+    for record in &records[..17] {
+        match record {
+            Some(bytes) => replay_read(&mut actor, bytes),
+            None => actor.end_sync(),
+        }
+        read_queued_probe_input(&mut actor, &mut cli).await;
+    }
+    assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+
+    let (kept, settled) = post_new(messages, message(0, "a1"));
+    actor
+        .take_input(
+            Input::Message(MessageTyping::new(
+                M129.into(),
+                crate::messages::number(&kept),
+                Instant::now() + Duration::from_secs(20),
+                Submission {
+                    text: M129.into(),
+                    sender: Sender::person(),
+                },
+            )),
+            actor.run,
+        )
+        .unwrap();
+    issue_delivery(&mut actor).await;
+    expect_cli_input(
+        &mut cli,
+        format!("\x1b[200~{} \x1b[201~", M129.replace('\n', "\r")).as_bytes(),
+    );
+    replay_read(&mut actor, records[17].unwrap());
+    assert_eq!(
+        pending_delivery_bytes(&actor),
+        1,
+        "Enter over the paste marker"
+    );
+    (actor, cli, settled)
+}
+
+async fn replay_through_open_clear(
+    actor: &mut Actor,
+    cli: &mut TestCli,
+    records: &[Option<&[u8]>; 27],
+) {
+    issue_delivery(actor).await;
+    expect_cli_input(cli, b"\r");
+    for record in &records[18..25] {
+        replay_read(actor, record.unwrap());
+    }
+    assert!(actor.screen().screen().is_drawing());
+}
+
+// MSG-35 and TERM-57. The timeout split the cleared composer from its restored cursor.
+#[tokio::test]
+async fn m129_confirms_after_the_native_close_and_releases_the_next_message() {
+    let records = journal();
+    for keep_timeout in [true, false] {
+        let home = crate::test_folder::TestFolder::new("opencode-m129-replay");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, first) = enter_ready(&home, &messages, &records).await;
+        let next = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(20),
+        );
+        replay_through_open_clear(&mut actor, &mut cli, &records).await;
+        assert!(records[25].is_none());
+        if keep_timeout {
+            actor.end_sync();
+        }
+        assert!(first.borrow().is_none() && next.borrow().is_none());
+
+        replay_read(&mut actor, records[26].unwrap());
+        assert!(was_delivered(&first), "timeout present: {keep_timeout}");
+        actor.type_next();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+        read_output(
+            &mut actor,
+            &mut cli,
+            synchronized("\x1b[25;6Ha message \x1b[25;16H").as_bytes(),
+        )
+        .await;
+        write_automatic_submission(&mut actor, &mut cli).await;
+        read_output(
+            &mut actor,
+            &mut cli,
+            synchronized("\x1b[25;6H\x1b[10X").as_bytes(),
+        )
+        .await;
+        assert!(was_delivered(&next));
+    }
+}
+
+// MSG-35 and TERM-57. When the whole post-Enter frame is inside the update that times out, the
+// timeout read confirms the empty composer, as before; whatever follows keeps it confirmed.
+#[tokio::test]
+async fn m129_a_whole_frame_that_times_out_confirms_the_empty_composer() {
+    let records = journal();
+    let r26_open = records[26].unwrap().strip_suffix(END_SYNC).unwrap();
+    let report = b"\x1b]7501;state=working:app=opencode\x1b\\".as_slice();
+    for (name, after) in [
+        ("nothing", Vec::new()),
+        ("close", END_SYNC.to_vec()),
+        ("report then close", [report, END_SYNC].concat()),
+        (
+            "new update without close",
+            b"\x1b[?2026h\x1b[1;1H\x1b[?2026l".to_vec(),
+        ),
+    ] {
+        let home = crate::test_folder::TestFolder::new("opencode-m129-whole-frame");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, settled) = enter_ready(&home, &messages, &records).await;
+        replay_through_open_clear(&mut actor, &mut cli, &records).await;
+        replay_read(&mut actor, r26_open);
+        actor.end_sync();
+        assert!(was_delivered(&settled), "{name}: confirmed at the timeout");
+        if !after.is_empty() {
+            replay_read(&mut actor, &after);
+        }
+        assert!(was_delivered(&settled), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn m129_a_timed_out_repaint_before_enter_cannot_confirm_it() {
+    let records = journal();
+    let home = crate::test_folder::TestFolder::new("opencode-m129-before-enter");
+    let (messages, _) = messages();
+    let (mut actor, mut cli, settled) = enter_ready(&home, &messages, &records).await;
+
+    // This output reached the PTY after the actor sampled its ready prefix, before Enter issued.
+    actor.pending_delivery.as_mut().unwrap().read_through = Some(actor.terminal.output_position());
+    let open = b"\x1b[?2026h\x1b[?25l\x1b[17;27H\x1b[19X";
+    cli.write_output(open).unwrap();
+    actor.terminal.wait_for_queued_output(open.len()).await;
+    write_input(&mut actor).await;
+    expect_cli_input(&mut cli, b"\r");
+    actor.take_terminal(TerminalEvent::Wrote);
+    read_buffered_frames(&mut actor, open.len()).await;
+    actor.end_sync();
+    read_output(&mut actor, &mut cli, b"\x1b[17;27H\x1b[?25h\x1b[?2026l").await;
+    assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+    assert!(settled.borrow().is_none());
+}
+
+#[tokio::test]
+async fn m129_a_restored_draft_displaces_the_timed_out_clear() {
+    let records = journal();
+    let home = crate::test_folder::TestFolder::new("opencode-m129-restored-draft");
+    let (messages, _) = messages();
+    let (mut actor, mut cli, settled) = enter_ready(&home, &messages, &records).await;
+    replay_through_open_clear(&mut actor, &mut cli, &records).await;
+    actor.end_sync();
+    let restored = synchronized("\x1b[25;6H[Pasted ~3 lines]\x1b[25;23H");
+    replay_read(
+        &mut actor,
+        &[records[26].unwrap(), restored.as_bytes()].concat(),
+    );
+    assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
+    assert!(settled.borrow().is_none());
+}

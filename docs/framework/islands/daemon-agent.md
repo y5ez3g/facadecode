@@ -329,7 +329,10 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     delivery. Before settling, the actor drains the finite PTY prefix sampled when the empty frame
     is considered. A disconnected peer is read through EOF, with write boundaries retained until
     the receipt has been settled. A read error stops input and the pending receipt fails. The actor
-    waits through an unfinished update. A redraw of this draft or its same-numbered paste marker
+    waits through an unfinished update. If a synchronized update times out during an automatic
+    submission, the actor uses its composer row writes as empty evidence only when the CLI closes
+    the same update and the composer reads empty (MSG-35, TERM-57).
+    A redraw of this draft or its same-numbered paste marker
     invalidates the pending empty frame. A person's Enter applies the same finite-prefix check
     to the whole-message evidence
     described under the actor. Evidence established before an edit remains available.
