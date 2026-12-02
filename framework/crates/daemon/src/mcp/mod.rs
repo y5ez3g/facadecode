@@ -162,6 +162,11 @@ impl Relay {
         self
     }
 
+    /// The agent its CLI runs as, for a measurement build's records; empty for a guest.
+    pub(crate) fn perf_agent(&self) -> &str {
+        facade_base::system::env_var(&self.hello.env, "FACADE_AGENT").unwrap_or_default()
+    }
+
     /// Whether the relay connected to a daemon before.
     pub(crate) fn reconnect(&self) -> bool {
         self.hello.reconnect()

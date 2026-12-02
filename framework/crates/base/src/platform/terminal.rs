@@ -242,6 +242,14 @@ impl KeyRecord {
         held: 0x10,
     };
 
+    /// Alt (the left one) and Enter together.
+    pub const ALT_ENTER: KeyRecord = KeyRecord {
+        virtual_key: 0x0d,
+        scan_code: 0x1c,
+        unit: 0x0d,
+        held: 0x02,
+    };
+
     /// A character of the text typed, as one UTF-16 unit, which no key gives.
     fn of_unit(unit: u16) -> KeyRecord {
         KeyRecord {
@@ -489,6 +497,10 @@ mod tests {
         let mut press = Vec::new();
         KeyRecord::SHIFT_ENTER.write_press(&mut press);
         assert_eq!(press, b"\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_");
+        let mut alt = Vec::new();
+        KeyRecord::ALT_ENTER.write_press(&mut alt);
+        assert_eq!(alt, b"\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_");
+        assert_eq!(KeyRecord::ALT_ENTER.press_len(), alt.len());
     }
 
     #[test]

@@ -195,7 +195,8 @@ fn frame_upper_rule(page: &Page, frame: &Frame, transcript: &FrameTranscript) ->
 
 /// `frame_transcript` over a whole frame whose upper rule is line `upper`. Working while the
 /// working line stands over it, with at most a usage warning and queued input between; idle under
-/// the CLI's header, a question it answered, or the last line of an earlier conversation.
+/// the CLI's header, a question it answered, the last line of an earlier conversation, or an
+/// answer whose start scrolled above the screen.
 fn over_frame(page: &Page, upper: usize, transcript: &FrameTranscript) -> Option<ScreenState> {
     let passable = |at: usize| page.blank(at) || transcript.usage.is_match(page.text(at));
     let mut nearest = page.climb(upper.checked_sub(1), passable);
@@ -222,9 +223,14 @@ fn over_frame(page: &Page, upper: usize, transcript: &FrameTranscript) -> Option
     if resting {
         return Some(ScreenState::Idle);
     }
-    let start = page
-        .climb(Some(nearest), |at| page.indented(at) || page.blank(at))
-        .filter(|&at| page.whole(at))?;
+    // MSG-48: an answer taller than the screen leaves only its indented lines over the frame, its
+    // marker scrolled away, and no working line stands over the frame.
+    let Some(start) = page.climb(Some(nearest), |at| page.indented(at) || page.blank(at)) else {
+        return Some(ScreenState::Idle);
+    };
+    if !page.whole(start) {
+        return None;
+    }
     let marked =
         (transcript.idle_marks.iter()).any(|mark| page.text(start).starts_with(mark.as_str()));
     (marked || answer(start)).then_some(ScreenState::Idle)

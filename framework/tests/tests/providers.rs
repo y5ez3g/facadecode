@@ -80,33 +80,10 @@ impl Given<'_> {
         let server = self.server(provider);
         let words = server["args"].to_string();
         match provider.native {
-            Native::Kiro => {
-                let args = server["args"].as_array().unwrap();
-                #[cfg(unix)]
-                let script = args.last().unwrap().as_str().unwrap();
-                #[cfg(windows)]
-                let script = {
-                    let args: Vec<_> = args.iter().map(|word| word.as_str().unwrap()).collect();
-                    let program = server["command"].as_str().unwrap();
-                    let command = format!("{program} {}", args.join(" "));
-                    let decoded = powershell_script(&command).expect("Kiro's encoded launcher");
-                    decoded
-                        .strip_prefix("& ([scriptblock]::Create([IO.File]::ReadAllText('")
-                        .and_then(|path| path.strip_suffix("'))); exit $LASTEXITCODE"))
-                        .expect("the launcher reads the private relay script")
-                        .replace("''", "'")
-                };
-                #[cfg(windows)]
-                let script = script.as_str();
-                let script = in_run_folder(Path::new(script), self.home).unwrap();
-                #[cfg(windows)]
-                assert_eq!(script.file_name().unwrap(), "kiro-relay.ps1");
-                std::fs::read_to_string(script).unwrap()
-            }
             // On Windows the launcher of an entry the runs in a project share is an encoded
             // PowerShell script, which names the credential argument.
             #[cfg(windows)]
-            Native::Devin | Native::Grok => {
+            Native::Devin | Native::Grok | Native::Kiro => {
                 let args: Vec<_> = server["args"]
                     .as_array()
                     .unwrap()
@@ -361,17 +338,14 @@ const KIRO: Provider = Provider {
         let agent = kiro_agent(given.args, given.user, given.project)
             .unwrap()
             .unwrap();
-        let name = agent["name"].as_str().unwrap();
+        assert_eq!(agent["name"], "facade");
         assert_eq!(
             agent["permissions"],
             json!({ "rules": [
-                { "capability": "mcp", "match": [format!("{name}/*")], "effect": "allow" },
+                { "capability": "mcp", "match": ["facade/*"], "effect": "allow" },
             ] })
         );
-        assert!(
-            !agent.to_string().contains("--run-credential"),
-            "the workspace's file holds no credential"
-        );
+        assert!(agent.get("prompt").is_none(), "{agent}");
     },
     own_settings: &[
         (
@@ -623,9 +597,9 @@ impl Stand {
             provider.cli
         );
         let server = given.server(provider);
-        if provider.native == Native::Devin {
+        if matches!(provider.native, Native::Devin | Native::Kiro) {
             // The entry the runs in the project share holds no run's identity: Devin's
-            // environment carries the run's home and credential to its launcher.
+            // and Kiro's environment carries the run's home and credential to its launcher.
             assert!(server.get("env").is_none(), "{server}");
         } else {
             assert!(server["env"]["FACADE_HOME"].is_string());
@@ -649,7 +623,7 @@ impl Stand {
         }
         if provider.native == Native::Kiro {
             assert!(
-                describes("in the workspace. Facade removes its copy when the run ends."),
+                describes("Added the shared Kiro agent in .kiro/agents/facade.json"),
                 "{inspection}"
             );
         }
@@ -825,12 +799,16 @@ fn retry_after_clearing_a_draft(stand: &Stand) {
     );
     let before = stand.home.submitted_messages();
     let message = "send this after I clear the draft";
-    let held = stand.run(&["send", "ada", message, "-w", "-t", "4"], &[]);
-    assert!(
-        !held.status.success() && stderr(&held).contains("Its terminal has an unfinished draft."),
-        "{}",
-        stderr(&held)
+    // Check the held-draft receipt (MSG-29) with the test client's separate wait.
+    let held = wire.call_ok(
+        "agent.send",
+        json!({ "to": "ada", "text": message, "wait_for": "delivery", "time_left_ms": 4_000 }),
     );
+    let delivery = &held["message"]["delivery"];
+    assert_eq!(delivery["reason"], "input_draft", "{held}");
+    assert_eq!(delivery["text_written"], "none", "{held}");
+    assert_eq!(delivery["enter_written"], false, "{held}");
+    assert_eq!(held["withdrawn"], true, "{held}");
     assert_eq!(stand.home.submitted_messages(), before);
     assert!(stand.home.screen("ada").contains(draft));
     type_raw(&mut wire, "ada", "\x03");
@@ -943,8 +921,7 @@ fn resume_external_session(provider: &'static Provider, profile: Option<&str>) {
     let resume = provider.native.resume_option();
     assert_eq!(words_found(&args, &[resume, &session]), 1, "{args:?}");
     if provider.native == Native::Kiro && profile.is_none() {
-        // The vendor's own limit: a session keeps the agent it was started with, so one started
-        // outside Facade Framework has none of Facade Framework's tools, and its record says so.
+        // START-60: Facade leaves an unmanaged session's profile to Kiro.
         assert!(
             wait_until(secs(10), || stand.row_of(agent)["tools_state"]
                 == "unavailable"),
@@ -953,8 +930,8 @@ fn resume_external_session(provider: &'static Provider, profile: Option<&str>) {
         );
         assert_eq!(words_found(&args, &["--agent"]), 0, "{args:?}");
     } else {
-        if let Some(profile) = profile {
-            assert_eq!(option_value(&args, "--agent"), Some(profile));
+        if profile.is_some() {
+            assert_eq!(option_value(&args, "--agent"), Some("facade"));
         }
         assert!(
             wait_until(secs(30), || stand.row_of(agent)["tools_state"]
@@ -1271,6 +1248,111 @@ fn messages_of_every_size_reach_grok() {
     messages_of_every_size_arrive(&GROK);
 }
 
+/// MSG-34 and MSG-35. A full transcript must leave room for the composer as it grows. The
+/// recording gives the right margin shared by the real transcript and frame.
+#[test]
+fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
+    use unicode_width::UnicodeWidthStr;
+
+    let real: Value = facade_scenarios::serde_json::from_str(include_str!(
+        "../../crates/rules/tests/input/grok-wrapped-message.json"
+    ))
+    .unwrap();
+    let real = &real[0];
+    let upper = real["rows"][0]["cells"].as_str().unwrap();
+    let margin = real["cols"].as_u64().unwrap() as usize - upper.width();
+    let sender = "Wrap Regression Verification Sender";
+    let machine = "wrapped-screen-regression-host";
+    for cols in [80_u16, 120] {
+        let stand = Stand::new(&GROK, "wrapped-transcript");
+        let mut env = stand.protocol_env();
+        let keys = stand.keys_file();
+        env.insert("FAKECLI_KEYS", keys.display().to_string());
+        env.insert("FAKECLI_GROK_START_MS", "0".into());
+        let started = connect(&stand.home).call(
+            "agent.start",
+            json!({
+                "name": "ada", "cli": "grok", "folder": stand.place.project, "env": env,
+                "size": { "cols": cols, "rows": 30 },
+            }),
+        );
+        assert!(started["result"].is_object(), "{started}");
+        stand.reads("ada", "tools_state", "available");
+        let hello = stand.home.hello_result().unwrap();
+        stand.home.run_facade_ok(&[
+            "machine",
+            "rename",
+            hello["machine_id"].as_str().unwrap(),
+            machine,
+        ]);
+        // Start just before m10000 so the test fills the screen without ten thousand sends.
+        rusqlite::Connection::open(stand.home.path.join("framework/facade.db"))
+            .unwrap()
+            .execute("UPDATE message_numbers SET next = 9988", [])
+            .unwrap();
+        let mut guest = McpTestClient::open_guest(&stand.home, "claude", &[]);
+        let roster = guest.call("list_agents", json!({}));
+        let address = roster["data"]["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["type"] == "guest")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap();
+        stand.home.run_facade_ok(&["rename", address, sender]);
+
+        let mut expected = Vec::new();
+        let mut expected_keys = String::new();
+        // MSG-33: the Windows byte capture includes the Alt modifier as Escape.
+        let line_break = if cfg!(windows) { "\x1b\r" } else { "\r" };
+        for number in 9988..=10001 {
+            let id = format!("m{number}");
+            let body = if number == 10000 {
+                "A single line keeps wrapping inside the composer. ".repeat(14)
+            } else {
+                format!("message {id}")
+            };
+            let body = body.trim_end();
+            let sent = guest.call("send_message", json!({"to": "ada", "text": body}));
+            assert_eq!(sent["status"], "success", "{sent}");
+            assert_eq!(sent["data"]["id"], format!("{id}@{machine}"), "{sent}");
+            let draft = format!(
+                "📨 Message {id} from {sender} ({address}) · only send_message reaches the \
+                 sender: answer with send_message(to=\"{address}\", reply_to=\"{id}\", text=…)\n{body} "
+            );
+            expected_keys.push_str(&format!(
+                "\x1b[200~{}\x1b[201~\r",
+                draft.replace('\n', line_break)
+            ));
+            expected.push(draft);
+            assert!(
+                wait_until(LOADED_TIMEOUT, || stand.home.submitted_messages().len()
+                    >= expected.len()),
+                "{id} at {cols} columns:\n{}",
+                stand.home.screen("ada")
+            );
+        }
+        assert_eq!(stand.home.submitted_messages(), expected, "{cols} columns");
+        assert_eq!(
+            std::fs::read(&keys).unwrap(),
+            expected_keys.as_bytes(),
+            "each draft got exactly one Enter at {cols} columns"
+        );
+        let screen = stand.home.run_facade_ok(&["screen", "-n", "30", "ada"]);
+        let (transcript, frame) = screen.split_once("  ╭").unwrap();
+        let top = frame.lines().next().unwrap().trim_end();
+        let right = usize::from(cols) - margin;
+        assert!(top.ends_with('╮'), "{screen}");
+        assert_eq!(top.width() + 3, right, "{screen}");
+        assert_eq!(
+            transcript.lines().map(|line| line.trim_end().width()).max(),
+            Some(right),
+            "the filled transcript respects the recorded right margin:\n{screen}"
+        );
+    }
+}
+
 #[test]
 fn kiro_starts_takes_messages_and_resumes_its_session() {
     starts_takes_messages_and_resumes_its_session(&KIRO);
@@ -1279,6 +1361,83 @@ fn kiro_starts_takes_messages_and_resumes_its_session() {
 #[test]
 fn a_kiro_session_can_recreate_its_facade_profile_under_a_new_agent() {
     resume_external_session(&KIRO, Some("facade-0123456789abcdef"));
+}
+
+/// START-36, START-39, SEC-42, SEC-43: two runs share a file and authenticate separately.
+#[test]
+fn two_kiro_runs_in_one_folder_share_one_facade_agent() {
+    let stand = Stand::new(&KIRO, "shared-agent");
+    let own = stand.place.project.join("notes.txt");
+    let contents = b"The person's project file.\n";
+    std::fs::write(&own, contents).unwrap();
+    let kiro = stand.place.project.join(".kiro");
+    let entry = kiro.join("agents/facade.json");
+    let mut shared = Vec::new();
+    for (name, id) in [("ada", FIRST), ("bryn", OUTSIDE)] {
+        let session = (KIRO.id)(id);
+        let initialize = stand.home.folder().join(format!("{name}.initialize"));
+        let start = stand.facade(
+            &["start", "-d", "--name", name, "kiro-cli"],
+            &[
+                ("FAKECLI_SESSION", &session),
+                ("FAKECLI_MCP_INITIALIZE", initialize.to_str().unwrap()),
+            ],
+        );
+        let args = stand.arguments();
+        assert_eq!(option_value(&args, "--agent"), Some("facade"));
+        stand.reads(name, "session", &session);
+        stand.reads(name, "tools_state", "available");
+        assert!(wait_until(secs(5), || initialize.is_file()));
+        let reply = std::fs::read_to_string(initialize).unwrap();
+        let address = started_ref(&start);
+        assert!(
+            reply.contains(&format!("Your address is {address}.")),
+            "{reply}"
+        );
+        let current = std::fs::read(&entry).unwrap();
+        if shared.is_empty() {
+            shared = current;
+        } else {
+            assert_eq!(current, shared);
+        }
+        assert_eq!(files_in(&kiro), std::slice::from_ref(&entry));
+    }
+    stand.send("ada", "for Ada");
+    stand.send("bryn", "for Bryn");
+    stand.facade(&["stop", "ada"], &[]);
+    assert_eq!(std::fs::read(&entry).unwrap(), shared);
+    stand.facade(&["stop", "bryn"], &[]);
+    assert!(wait_until(secs(30), || !kiro.exists()));
+    assert_eq!(std::fs::read(own).unwrap(), contents);
+}
+
+/// SEC-42: the person's own facade.json keeps its bytes and the launch note names it.
+#[test]
+fn a_person_s_kiro_facade_agent_keeps_the_shared_entry_out() {
+    let stand = Stand::new(&KIRO, "foreign-agent");
+    let file = stand.place.project.join(".kiro/agents/facade.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let theirs = "{ \"name\": \"facade\", \"prompt\": \"Check the build\" }\n";
+    std::fs::write(&file, theirs).unwrap();
+    stand.start(None, None, (120, 30));
+    let args = stand.arguments();
+    assert_eq!(option_value(&args, "--agent"), None, "{args:?}");
+    stand.reads("ada", "tools_state", "unavailable");
+    let status = stand.home.inspect_agent("ada");
+    assert!(
+        status["launch_notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| {
+                note.as_str().is_some_and(|note| {
+                    note.contains("facade.json is the person's own Kiro agent file")
+                })
+            }),
+        "{status}"
+    );
+    stand.facade(&["stop", "ada"], &[]);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), theirs);
 }
 
 #[test]
@@ -1519,8 +1678,11 @@ fn messages_of_every_size_arrive(provider: &'static Provider) {
         lines.join("\n")
     };
     let words = |characters: usize| {
-        let words = "words of a message ".repeat(characters.div_ceil(19));
-        words.trim().to_string()
+        // MSG-34: A clipped Windows console paste needs a unique visible ending.
+        let words: String = (1..=characters.div_ceil(19))
+            .map(|part| format!("words in part {part:04} "))
+            .collect();
+        words.trim_end().to_owned()
     };
     let mut failed = Vec::new();
     for (size, (cols, rows)) in [("small", (80, 24)), ("large", (120, 50))] {

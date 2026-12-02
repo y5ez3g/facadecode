@@ -371,7 +371,7 @@ impl Daemon {
         let deadline = until.map_or(base, |until| base.min(until));
         let mut agents = Vec::new();
         let mut machines = BTreeMap::new();
-        let include_sessions = active && matches!(caller, Caller::Terminal { .. });
+        let include_sessions = active;
         for mut result in rows {
             if result.machine_id == self.machine_id {
                 result.status = MachineQueryStatus::Answered;
@@ -408,7 +408,7 @@ impl Daemon {
             machines.insert(result.machine_id.clone(), result);
         }
         let mut session_names = if include_sessions {
-            self.session_names(&agents, deadline).await
+            self.session_names(&agents)
         } else {
             SessionNames::new()
         };
@@ -463,33 +463,17 @@ impl Daemon {
         })
     }
 
-    pub(crate) async fn session_names(
-        self: &Arc<Self>,
-        agents: &[LookupCandidate],
-        deadline: Instant,
-    ) -> SessionNames {
-        let mut names = SessionNames::new();
-        for candidate in agents {
-            let reference = &candidate.info.reference;
-            let Some(session) = candidate.info.session.as_deref() else {
-                continue;
-            };
-            let Some(agent) = self.get_agent(&reference.agent_id) else {
-                continue;
-            };
-            let info = agent.info();
-            if info.session.as_deref() != Some(session) {
-                continue;
-            }
-            match tokio::time::timeout_at(deadline, self.native_session_name(&agent, &info)).await {
-                Ok(Some(name)) => {
-                    names.insert(reference.clone(), name);
-                }
-                Ok(None) => {}
-                Err(_) => break,
-            }
-        }
-        names
+    /// The session names the records of this machine's agents hold (DAPI-17).
+    pub(crate) fn session_names(&self, agents: &[LookupCandidate]) -> SessionNames {
+        agents
+            .iter()
+            .filter(|candidate| candidate.info.reference.machine_id == self.machine_id)
+            .filter_map(|candidate| {
+                let reference = &candidate.info.reference;
+                self.recorded_session_name(&reference.agent_id)
+                    .map(|name| (reference.clone(), name))
+            })
+            .collect()
     }
 
     pub(crate) fn local_agent_records(
@@ -627,18 +611,20 @@ impl Daemon {
         request: wire::ForwardParams,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Value, ErrorBody> {
-        self.network
+        facade_base::perf_mark!("c6.request.sent", target);
+        let answer = self
+            .network
             .call_with_receipt(target, request, deadline)
-            .await
-            .map(|(value, _)| value)
-            .map_err(|failure| {
-                let error = self.project_remote_error(api::received_error(failure.into()));
-                if error.data.unavailable.is_some() || error.data.ssh_interaction.is_some() {
-                    self.machine_failure(target, error)
-                } else {
-                    error
-                }
-            })
+            .await;
+        facade_base::perf_mark!("c6.request.answer", target);
+        answer.map(|(value, _)| value).map_err(|failure| {
+            let error = self.project_remote_error(api::received_error(failure.into()));
+            if error.data.unavailable.is_some() || error.data.ssh_interaction.is_some() {
+                self.machine_failure(target, error)
+            } else {
+                error
+            }
+        })
     }
 
     pub(crate) async fn serve_target(self: &Arc<Self>, request: TargetRequest) {

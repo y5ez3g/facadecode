@@ -41,9 +41,9 @@ pub use input::{
     could_be_paste_prefix, draft_backspace_count, is_full_draft, is_legacy_split_paste,
     is_own_draft, is_own_paste_tail, is_own_recovered_draft, is_paste_placeholder, is_same_draft,
     moved_input, read_box, read_box_after_paint, read_box_for_screen, read_box_for_typing,
-    read_box_with_redraw, read_draft, read_input, restored, settle_time, shape_of,
-    shows_original_text, shows_paste_end, shows_paste_placeholder, shows_whole, space_taken,
-    verdict_of, with_paste_text,
+    read_box_with_redraw, read_draft, read_input, restored, settle_time, settle_time_with,
+    shape_of, shows_original_text, shows_paste_end, shows_paste_placeholder, shows_whole,
+    space_taken, verdict_of, with_paste_text,
 };
 pub use sessions::{
     Reported, SESSION_FILE, SESSION_VARIABLES, SavedSession, SessionFile, WriteFailure,
@@ -89,11 +89,11 @@ const FILES: [(&str, &str); 12] = [
     ("copilot", include_str!("../../../rules/copilot.json")),
 ];
 
-/// The test CLI's rule. Only debug builds carry it, as only they run the test gates: a release
-/// starts no test program.
-#[cfg(debug_assertions)]
+/// The test CLI's rule. Only debug and measurement builds carry it, as only they run test
+/// programs: a release starts none.
+#[cfg(any(debug_assertions, feature = "perf"))]
 const TEST_FILES: [(&str, &str); 1] = [("fake", include_str!("../../../rules/fake.json"))];
-#[cfg(not(debug_assertions))]
+#[cfg(not(any(debug_assertions, feature = "perf")))]
 const TEST_FILES: [(&str, &str); 0] = [];
 
 /// One CLI's rule: one rule file, read and checked.
@@ -166,7 +166,7 @@ pub struct McpRule {
     /// A variable the CLI supplies to each of its stdio servers for the server's own session.
     #[serde(default)]
     pub session_env_key: Option<String>,
-    /// The CLI gets a managed run's instructions from its hook or extension.
+    /// The CLI supplies managed instructions through its own channel.
     #[serde(default)]
     pub managed_instructions_from_hook: bool,
 }
@@ -220,12 +220,14 @@ pub struct ConsoleRule {
 #[serde(rename_all = "snake_case")]
 enum LineBreakKey {
     ShiftEnter,
+    AltEnter,
 }
 
 impl LineBreakKey {
     fn record(self) -> KeyRecord {
         match self {
             Self::ShiftEnter => KeyRecord::SHIFT_ENTER,
+            Self::AltEnter => KeyRecord::ALT_ENTER,
         }
     }
 }
@@ -240,6 +242,43 @@ pub struct ConsoleTyping {
     pub records_above_bmp: bool,
     /// The key a line break goes as, pressed, for a CLI whose Enter submits.
     pub line_break: Option<KeyRecord>,
+}
+
+/// In a measurement build, the wait before Enter, in milliseconds, that replaces the rule's
+/// `enter_ms` for CLI `cli`: the number in `<FACADE_HOME>/perf/enter-ms-<cli>`, else the one in
+/// `<FACADE_HOME>/perf/enter-ms`. None where neither file holds a number, and in every other
+/// build.
+pub fn perf_enter_ms(cli: &str) -> Option<u64> {
+    #[cfg(feature = "perf")]
+    {
+        let folder = facade_base::paths::facade_home().ok()?.join("perf");
+        perf_wait_ms(&folder, "enter-ms", cli)
+    }
+    #[cfg(not(feature = "perf"))]
+    {
+        let _ = cli;
+        None
+    }
+}
+
+/// The measurement build's per-line wait in milliseconds, read from `perf/line-ms-<cli>`
+/// or `perf/line-ms` in the Facade home.
+#[cfg(feature = "perf")]
+pub fn perf_line_ms(cli: &str) -> Option<u64> {
+    let folder = facade_base::paths::facade_home().ok()?.join("perf");
+    perf_wait_ms(&folder, "line-ms", cli)
+}
+
+#[cfg(feature = "perf")]
+fn perf_wait_ms(folder: &std::path::Path, setting: &str, cli: &str) -> Option<u64> {
+    let read = |name: &str| -> Option<u64> {
+        std::fs::read_to_string(folder.join(name))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    };
+    read(&format!("{setting}-{cli}")).or_else(|| read(setting))
 }
 
 /// How to type into `rule`'s CLI where it reads console input records: Some only on Windows, for a
@@ -277,6 +316,10 @@ pub struct PasteRule {
     /// Delay before repeating a submission key proven harmless on an empty input.
     #[serde(default)]
     retry_submit_ms: Option<u64>,
+    /// The CLI was seen to swallow a submission key without drawing anything: an input it never
+    /// redrew after the key still shows the draft from before it (MSG-36, MSG-37).
+    #[serde(default)]
+    retry_undrawn: bool,
     /// The CLI can draw the paste in pieces on Windows even without console input settings.
     #[serde(default)]
     check_paste_end_on_windows: bool,
@@ -449,6 +492,8 @@ pub struct Frame {
     pub alternate_prompt: Option<String>,
     /// The cell after the prompt glyph.
     pub gap: String,
+    /// The upper rule of a complete frame (TERM-56, MSG-29). Claude can place a name before
+    /// a single dash at the right edge or its history label after three dashes at the left.
     pub upper: Pattern,
     pub lower: Pattern,
     pub scrolled: Scrolled,
@@ -561,6 +606,9 @@ pub struct Editor {
 pub(crate) struct Question {
     /// The rule over the question.
     pub(crate) top: Pattern,
+    /// A transcript notice's visible rows up to its closing rule.
+    #[serde(default)]
+    pub(crate) transcript_notice: Option<Pattern>,
     /// The row of the keys, the first of them where they wrap.
     pub(crate) keys: Pattern,
     /// How many rows the CLI's own footer has, right under its input. The CLI cuts them before the
@@ -1072,6 +1120,11 @@ impl PasteRule {
         self.retry_submit_ms.map(Duration::from_millis)
     }
 
+    /// Whether an input the CLI never redrew after the submission key still shows its draft.
+    pub fn trusts_undrawn_input(&self) -> bool {
+        self.retry_undrawn
+    }
+
     /// Whether delivery on this platform must see the end of the paste before submitting.
     pub fn checks_paste_end(&self) -> bool {
         cfg!(windows) && self.check_paste_end_on_windows
@@ -1552,7 +1605,7 @@ pub fn session_meta_keys() -> impl Iterator<Item = &'static str> {
     mcp_rules().filter_map(|mcp| mcp.session_meta_key.as_deref())
 }
 
-/// Whether this CLI gets a managed run's instructions from its hook or extension.
+/// Whether this CLI gets a managed run's instructions through its native wiring.
 pub fn managed_instructions_from_hook(cli: &str) -> bool {
     matches!(find(cli), Ok(Some(rule)) if rule.mcp.managed_instructions_from_hook)
 }
@@ -1625,6 +1678,31 @@ pub(crate) mod test_folder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "perf")]
+    #[test]
+    fn measurement_files_override_the_per_line_settle_time() {
+        // MSG-34 uses the measured per-line wait for each line of the draft.
+        let folder = test_folder::TestFolder::new("perf-line-wait");
+        let paste = PasteRule {
+            enter_ms: 80,
+            line_ms: 45,
+            ..PasteRule::default()
+        };
+        let settle = || {
+            settle_time_with(
+                &paste,
+                "first\r\nsecond",
+                Some(0),
+                perf_wait_ms(&folder, "line-ms", "agy"),
+            )
+        };
+        assert_eq!(settle(), Duration::from_millis(90));
+        std::fs::write(folder.join("line-ms"), "7\n").unwrap();
+        assert_eq!(settle(), Duration::from_millis(14));
+        std::fs::write(folder.join("line-ms-agy"), "0\n").unwrap();
+        assert_eq!(settle(), Duration::ZERO);
+    }
 
     fn claude() -> String {
         FILES[0].1.to_string()
@@ -1720,17 +1798,21 @@ mod tests {
 
     #[test]
     fn a_console_cli_s_line_breaks_go_as_the_key_its_rule_names() {
-        for cli in ["codex", "muse"] {
+        // Grok Build's own footer on Windows reads "Alt+Enter:newline".
+        for (cli, key, record) in [
+            ("codex", LineBreakKey::ShiftEnter, KeyRecord::SHIFT_ENTER),
+            ("muse", LineBreakKey::ShiftEnter, KeyRecord::SHIFT_ENTER),
+            ("grok", LineBreakKey::AltEnter, KeyRecord::ALT_ENTER),
+        ] {
             let rule = find(cli).unwrap().unwrap();
-            let named = rule.console.as_ref().unwrap().line_break;
-            assert_eq!(named, Some(LineBreakKey::ShiftEnter), "{cli}");
+            let console = rule.console.as_ref().unwrap();
+            assert_eq!(console.line_break, Some(key), "{cli}");
+            assert!(console.records_above_bmp, "{cli}");
             let typing = console_typing(rule);
             if SYSTEM == System::Windows {
-                assert_eq!(
-                    typing.unwrap().line_break,
-                    Some(KeyRecord::SHIFT_ENTER),
-                    "{cli}"
-                );
+                let typing = typing.unwrap();
+                assert_eq!(typing.line_break, Some(record), "{cli}");
+                assert!(typing.records_above_bmp, "{cli}");
             } else {
                 assert_eq!(
                     typing, None,
@@ -1738,6 +1820,12 @@ mod tests {
                 );
             }
         }
+        // The typist tests type into Grok Build with these settings.
+        let grok = find("grok").unwrap().unwrap().console.as_ref().unwrap();
+        assert_eq!(
+            (grok.per_char_ms, grok.records_above_bmp, grok.line_break),
+            (3, true, Some(LineBreakKey::AltEnter))
+        );
         // A rule that names none keeps the terminal's carriage return.
         let codex = FILES[1].1;
         let without = Rule::parse(
@@ -2129,7 +2217,7 @@ mod tests {
     }
 
     /// What each CLI's MCP client does that Facade Framework's server answers to: where a tool call names its
-    /// session and which managed runs get their instructions through a hook or extension.
+    /// session and which CLIs supply managed instructions through their own channel.
     #[test]
     fn each_cli_s_rule_says_what_its_mcp_client_does() {
         let opencode = find("opencode").unwrap().unwrap();
@@ -2151,6 +2239,6 @@ mod tests {
             .map(|rule| rule.cli.as_str())
             .filter(|cli| managed_instructions_from_hook(cli))
             .collect();
-        assert_eq!(from_hook, ["agy", "muse", "pi"]);
+        assert_eq!(from_hook, ["agy", "muse", "pi", "copilot"]);
     }
 }

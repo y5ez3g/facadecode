@@ -105,6 +105,27 @@ fn visible_cells(row: &Row<Cell>, cols: usize, cells: &mut Vec<VisibleCell>) {
 }
 
 impl Screen {
+    /// Whether these cells use default colors and carry no text styling or hyperlink.
+    pub fn cells_are_unstyled(&self, row: usize, columns: std::ops::Range<usize>) -> bool {
+        let grid = self.terminal.grid();
+        row < grid.screen_lines()
+            && columns.start <= columns.end
+            && columns.end <= grid.columns()
+            && grid[Line(row as i32)][Column(columns.start)..Column(columns.end)]
+                .iter()
+                .all(|cell| {
+                    let layout = Flags::WRAPLINE
+                        | Flags::WIDE_CHAR
+                        | Flags::WIDE_CHAR_SPACER
+                        | Flags::LEADING_WIDE_CHAR_SPACER;
+                    cell.flags.difference(layout).is_empty()
+                        && cell.fg == Color::Named(NamedColor::Foreground)
+                        && cell.bg == Color::Named(NamedColor::Background)
+                        && cell.underline_color().is_none()
+                        && cell.hyperlink().is_none()
+                })
+    }
+
     /// The visible rows with how their cells are drawn, and the cursor.
     pub fn view(&self) -> ScreenView {
         let mut view = ScreenView::default();

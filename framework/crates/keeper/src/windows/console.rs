@@ -278,6 +278,7 @@ impl Console<'_> {
         let mut created: PROCESS_INFORMATION = unsafe { mem::zeroed() };
         let application = wide(application.as_os_str());
         let folder = wide(folder.as_os_str());
+        facade_base::perf_count!("spawn.cli", 1);
         // SAFETY: every string is NUL-terminated, the environment block ends with two NULs, and
         // the attribute list stays alive for the call; nothing is inherited.
         let ok = unsafe {

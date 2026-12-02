@@ -205,24 +205,15 @@ pub(super) fn reports_timeout(error: &ErrorBody) -> bool {
 pub(super) async fn introduce(
     read: &mut Reader<impl AsyncBufRead + Unpin>,
     write: &mut (impl AsyncWrite + Unpin),
-    local: ConnectedMachine,
+    local: &ConnectedMachine,
     foreground: bool,
+    initial_sent: bool,
 ) -> Result<MachineGreeting, ErrorBody> {
     in_time(async {
-        let offered = ApiVersions::new(vec![ApiVersion::MIN]).expect("the machine API v1 offer");
-        let hello = HelloParams {
-            api_versions: offered.clone(),
-            build: local.build,
-            kind: ClientKind::Machine,
-            machine: Some(MachineHelloParams {
-                machine_id: local.machine_id,
-                boot_id: local.boot_id,
-                name: local.name,
-                ssh_cleans_processes: local.ssh_cleans_processes,
-            }),
-            foreground,
-        };
-        send(write, &Request::new(Some(HELLO_ID), methods::HELLO, hello)).await?;
+        let offered = machine_versions();
+        if !initial_sent {
+            send(write, &hello_request(local, foreground, offered.clone())).await?;
+        }
         let response = read.initial().await.map_err(|error| {
             if matches!(error.code, -32700 | -32600) {
                 unexpected_output()
@@ -257,17 +248,55 @@ pub(super) async fn introduce(
     .await
 }
 
+fn machine_versions() -> ApiVersions {
+    ApiVersions::new(vec![ApiVersion::MIN]).expect("the machine API v1 offer")
+}
+
+fn hello_request(local: &ConnectedMachine, foreground: bool, offered: ApiVersions) -> Request {
+    let hello = HelloParams {
+        api_versions: offered,
+        build: local.build.clone(),
+        kind: ClientKind::Machine,
+        machine: Some(MachineHelloParams {
+            machine_id: local.machine_id.clone(),
+            boot_id: local.boot_id.clone(),
+            name: local.name.clone(),
+            ssh_cleans_processes: local.ssh_cleans_processes,
+        }),
+        foreground,
+    };
+    Request::new(Some(HELLO_ID), methods::HELLO, hello)
+}
+
+/// NET-53: the ordinary v1 introduction and table are both available when serve starts.
+pub(super) fn initial_frames(
+    local: &ConnectedMachine,
+    table: AdvertiseParams,
+) -> Result<Vec<u8>, ErrorBody> {
+    let mut initial = checked_line(&hello_request(local, false, machine_versions()))?;
+    initial.extend(checked_line(&table_request(table))?);
+    Ok(initial)
+}
+
+fn table_request(table: AdvertiseParams) -> Request {
+    Request::new(Some(INITIAL_TABLE_ID), methods::ADVERTISE, table)
+}
+
 /// Each peer reserves admission before accepting the other's initial table. Later tables are
 /// notifications. The returned reservation is only usable after both peers accepted.
 pub(super) async fn exchange_tables<T>(
     read: &mut Reader<impl AsyncBufRead + Unpin>,
     write: &mut (impl AsyncWrite + Unpin),
-    table: AdvertiseParams,
+    table: Option<AdvertiseParams>,
     reserve: impl FnOnce(AdvertiseParams) -> Result<T, ErrorBody>,
 ) -> Result<T, ErrorBody> {
     let received = in_time(async {
-        let table = Request::new(Some(INITIAL_TABLE_ID), methods::ADVERTISE, table);
-        let sending = send(write, &table);
+        let sending = async {
+            if let Some(table) = table {
+                send(write, &table_request(table)).await?;
+            }
+            Ok(())
+        };
         let receiving = async {
             match read.initial().await? {
                 MachineMessage::Request(request)
@@ -347,10 +376,15 @@ pub(super) async fn send(
     write: &mut (impl AsyncWrite + Unpin),
     frame: &impl Serialize,
 ) -> Result<(), ErrorBody> {
+    let line = checked_line(frame)?;
+    write.write_all(&line).await.map_err(io_error)?;
+    write.flush().await.map_err(io_error)
+}
+
+fn checked_line(frame: &impl Serialize) -> Result<Vec<u8>, ErrorBody> {
     let line = encode_line(frame);
     if line.len() > MAX_LINE_BYTES {
         return Err(ErrorBody::line_too_long());
     }
-    write.write_all(&line).await.map_err(io_error)?;
-    write.flush().await.map_err(io_error)
+    Ok(line)
 }

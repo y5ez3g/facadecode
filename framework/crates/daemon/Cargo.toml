@@ -6,6 +6,10 @@ license.workspace = true
 rust-version.workspace = true
 description = "Agent records, screens, viewers, and the daemon protocol server."
 
+[features]
+# Measurement builds: performance records.
+perf = ["facade-base/perf", "facade-rules/perf"]
+
 [dependencies]
 facade-base.workspace = true
 facade-screen.workspace = true

@@ -17,8 +17,8 @@ use super::ssh::{FailedAttempt, Pipes};
 use super::topology::{Origin, Saved, Topology, ssh_source};
 use super::wake::RouteAttempt;
 use super::wire::Reader;
-use super::{Event, Network, SessionId, expected, wire};
-use crate::SavedSsh;
+use super::{Event, Network, SessionId, advertise, expected, wire};
+use crate::{SavedReader, SavedSsh};
 
 type Waiter = oneshot::Sender<Result<ConnectedMachine, ErrorBody>>;
 
@@ -27,6 +27,18 @@ impl Network {
         let mut state = self.0.state.lock().unwrap();
         self.install_saved(&mut state, ssh).name = name;
         state.publish(&self.0.events, None);
+    }
+
+    pub(crate) fn saved_ssh_reader(
+        &self,
+        machine_id: &str,
+        generation: u64,
+    ) -> Option<SavedReader> {
+        let state = self.0.state.lock().unwrap();
+        let saved = state.saved.get(machine_id)?;
+        (saved.generation == generation)
+            .then_some(saved.reader)
+            .flatten()
     }
 
     fn install_saved<'a>(&self, state: &'a mut Topology, ssh: SavedSsh) -> &'a mut Saved {
@@ -38,6 +50,7 @@ impl Network {
             .insert_entry(Saved {
                 config: ssh.config,
                 argv: ssh.argv,
+                reader: ssh.reader,
                 generation,
                 stop: watch::channel(false).0,
                 passive_waiters: Vec::new(),
@@ -81,6 +94,7 @@ impl Network {
             machine_id: remote.machine_id.clone(),
             generation: saved.generation,
             source,
+            reader: None,
         }
     }
 
@@ -148,6 +162,7 @@ impl Network {
         let ssh = SavedSsh {
             config: saved.config.clone(),
             argv: saved.argv.clone(),
+            reader: saved.reader,
         };
         let generation = saved.generation;
         let mut stopped = saved.stop.subscribe();
@@ -196,33 +211,49 @@ impl Network {
         let wake = attempt != RouteAttempt::Passive;
         // Only an explicit wake on a saved route can install on its peer.
         let may_install = attempt == RouteAttempt::Wake;
-        let Pipes {
-            read,
-            mut write,
-            process,
-        } = Pipes::open(
+        let (
+            Pipes {
+                read,
+                mut write,
+                process,
+            },
+            reader,
+            initial_sent,
+        ) = Pipes::open(
             ssh,
             &local.build,
             wake,
             may_install,
             self.0.control_dir.as_deref(),
+            || wire::initial_frames(&local, advertise::encode(self.machines())),
         )
         .await?;
         let mut read = Reader::new(read);
         let mut introduced = false;
+        let machine = config.machine_id.as_str();
         let handshaken = async {
-            let remote = wire::introduce(&mut read, &mut write, local, false).await?;
+            if !initial_sent {
+                facade_base::perf_mark!("c6.hello.sent", machine);
+                facade_base::perf_count!("ssh.wait", 1);
+            }
+            let remote =
+                wire::introduce(&mut read, &mut write, &local, false, initial_sent).await?;
+            facade_base::perf_mark!("c6.hello.answer", machine);
             introduced = true;
             expected(&remote.machine, Some(&config.machine_id))?;
             let origin = Origin::Saved {
                 machine_id: config.machine_id.clone(),
                 generation,
                 source: ssh_source(&config.ssh_destination, config.remote_home.as_deref()),
+                reader: Some(reader),
             };
+            facade_base::perf_count!("ssh.wait", 1);
             let (registered, output) = self
-                .handshake(&mut read, &mut write, remote, origin)
+                .handshake(&mut read, &mut write, remote, origin, initial_sent)
                 .await?;
+            facade_base::perf_mark!("c6.tables.answer", machine);
             registered.activate()?;
+            facade_base::perf_mark!("c6.active", machine);
             Ok::<_, ErrorBody>((registered, output))
         }
         .await;

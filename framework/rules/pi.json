@@ -17,7 +17,12 @@
 		"most_rows": 5,
 		"most_share": 0.3,
 		"least_rows": 3,
-		"question": { "top": "^─+$", "keys": "^ \\S+ submit(?: {2}|\\s*$)", "footer_rows": 2 },
+		"question": {
+			"top": "^─+$",
+			"keys": "^ \\S+ submit(?: {2}|\\s*$)",
+			"footer_rows": 2,
+			"transcript_notice": "\\A(?:(?:─+\\n)? Package Updates Available *\\n(?: [^\\n]*\\n)+)? Packages: *(?:\\n - \\S[^\\n]*)+\\z"
+		},
 		"menus": [
 			{ "selected": "^ ?→ +\\S", "next": "^ {2,4}\\S", "hint": { "pattern": "[Ee]scape/[Cc]trl\\+[Cc]", "within": 40 } },
 			{ "selected": "^ +No matching models$", "hint": { "pattern": "Escape/Ctrl\\+C to cancel$", "within": 6 } },
@@ -26,7 +31,7 @@
 	},
 	"paste": {
 		"bracketed": true,
-		"enter_ms": 80,
+		"enter_ms": 0,
 		"submit_clear_ms": 514,
 		"backspace_unit": "grapheme",
 		"retry_submit_ms": 514,

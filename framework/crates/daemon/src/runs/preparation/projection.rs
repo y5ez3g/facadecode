@@ -1,22 +1,16 @@
-//! One provider-owned workspace configuration projected from a run's private folder.
+//! Retires the per-run Kiro agent files written before the shared entry (START-36, SEC-42).
 
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 const NOTE: &str = "workspace-file.json";
 
-#[derive(Clone)]
-pub(super) struct Projection {
-    pub(super) workspace: PathBuf,
-    pub(super) relative: PathBuf,
-    pub(super) contents: String,
-}
-
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 struct Note {
     workspace: PathBuf,
     relative: PathBuf,
@@ -24,48 +18,8 @@ struct Note {
     bytes: u64,
 }
 
-impl Projection {
-    pub(super) fn create(&self, run: &Path) -> anyhow::Result<()> {
-        let workspace = fs::canonicalize(&self.workspace)?;
-        let target = target(&workspace, &self.relative, true)?;
-        let staged = target.with_extension("json.tmp");
-        match fs::symlink_metadata(&target) {
-            Ok(_) => anyhow::bail!("the workspace file {} already exists", target.display()),
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-            Err(_) => (),
-        }
-        let bytes = self.contents.as_bytes();
-        let note = Note {
-            workspace,
-            relative: self.relative.clone(),
-            digest: Sha256::digest(bytes).to_vec(),
-            bytes: bytes.len() as u64,
-        };
-        let note_path = run.join(NOTE);
-        let mut stored = facade_base::files::private_options()
-            .write(true)
-            .create_new(true)
-            .open(&note_path)?;
-        serde_json::to_writer(&mut stored, &note)?;
-        stored.sync_all()?;
-        facade_base::files::sync_folder(run)?;
-        let file = facade_base::files::private_options()
-            .write(true)
-            .create_new(true)
-            .open(&staged);
-        let result = file.and_then(|mut file| {
-            let written = file.write_all(bytes).and_then(|()| file.sync_all());
-            drop(file);
-            // The final name becomes visible only with the complete contents and is never replaced.
-            let published = written.and_then(|()| fs::hard_link(&staged, &target));
-            let _ = fs::remove_file(&staged);
-            published
-        });
-        if result.is_err() {
-            let _ = fs::remove_file(note_path);
-        }
-        result.map_err(|error| anyhow::anyhow!("could not create {}: {error}", target.display()))
-    }
+pub(super) fn has_record(run: &Path) -> bool {
+    run.join(NOTE).is_file()
 }
 
 /// Removes a projection the run still owns, and the folders it leaves empty. User edits and
@@ -78,7 +32,7 @@ pub(super) fn retire(run: &Path) -> io::Result<()> {
         Err(error) => return Err(error),
     };
     let note: Note = serde_json::from_slice(&data)?;
-    let path = match target(&note.workspace, &note.relative, false) {
+    let path = match target(&note.workspace, &note.relative) {
         Ok(path) => path,
         Err(error)
             if matches!(
@@ -130,7 +84,7 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
 }
 
 /// Every config parent must still be inside the same canonical workspace.
-fn target(workspace: &Path, relative: &Path, create: bool) -> io::Result<PathBuf> {
+fn target(workspace: &Path, relative: &Path) -> io::Result<PathBuf> {
     if workspace.canonicalize()? != workspace {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -149,12 +103,6 @@ fn target(workspace: &Path, relative: &Path, create: bool) -> io::Result<PathBuf
         if parts.peek().is_none() {
             return Ok(path);
         }
-        if create {
-            match fs::create_dir(&path) {
-                Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
-                _ => (),
-            }
-        }
         if !fs::symlink_metadata(&path)?.is_dir() || path.canonicalize()? != path {
             return Err(unsafe_path());
         }
@@ -167,19 +115,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_retired_projection_leaves_the_workspace_as_it_was() {
+    fn a_retired_legacy_kiro_projection_leaves_the_workspace_as_it_was() {
         let folder = crate::test_folder::TestFolder::new("projection");
         let (run, workspace) = (folder.join("run"), folder.join("workspace"));
         fs::create_dir_all(&run).unwrap();
         fs::create_dir_all(&workspace).unwrap();
-        let projection = Projection {
-            workspace: workspace.clone(),
-            relative: PathBuf::from(".kiro").join("agents").join("facade.json"),
-            contents: "{}".into(),
+        let contents = b"{\"name\":\"facade-0123456789abcdef\"}";
+        let note = Note {
+            workspace: workspace.canonicalize().unwrap(),
+            relative: PathBuf::from(".kiro/agents/facade-0123456789abcdef-0000000000000001.json"),
+            digest: Sha256::digest(contents).to_vec(),
+            bytes: contents.len() as u64,
         };
-        let file = workspace.join(&projection.relative);
+        let file = workspace.join(&note.relative);
+        let write_legacy_files = || {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, contents).unwrap();
+            fs::write(run.join(NOTE), serde_json::to_vec(&note).unwrap()).unwrap();
+        };
 
-        projection.create(&run).unwrap();
+        write_legacy_files();
         assert!(file.is_file());
         retire(&run).unwrap();
         assert!(!workspace.join(".kiro").exists());
@@ -188,7 +143,7 @@ mod tests {
         let own = workspace.join(".kiro/agents/own.json");
         fs::create_dir_all(own.parent().unwrap()).unwrap();
         fs::write(&own, "{}").unwrap();
-        projection.create(&run).unwrap();
+        write_legacy_files();
         retire(&run).unwrap();
         assert!(own.is_file() && !file.exists());
     }

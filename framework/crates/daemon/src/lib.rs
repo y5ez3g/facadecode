@@ -174,6 +174,14 @@ pub(crate) struct SavedConnection {
 pub(crate) struct SavedSsh {
     pub(crate) config: SavedConnection,
     pub(crate) argv: Vec<String>,
+    pub(crate) reader: Option<SavedReader>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SavedReader {
+    UnixCommand,
+    UnixShell,
+    WindowsShell,
 }
 
 /// Who said something to an agent: an agent, by ID and its name then, or the person.
@@ -317,7 +325,7 @@ pub(crate) struct Daemon {
     claimed_sessions: Mutex<HashMap<SessionKey, String>>,
     screens: Screens,
     messages: Arc<Messages>,
-    relay_send_store: tokio::sync::Mutex<()>,
+    send_store: tokio::sync::Mutex<()>,
     command_replies: command_replies::CommandReplies,
     result_waits: result_waits::ResultWaits,
     runs: Runs,
@@ -474,6 +482,7 @@ pub fn run() -> anyhow::Result<()> {
     let mut channel = StartupChannel::take();
     base_service::close_inherited(channel.as_ref(), None)
         .map_err(|err| failed(&mut channel, err.into()))?;
+    facade_base::perf::start("daemon");
     facade_base::limits::raise_open_files();
     let workers = if cfg!(windows) {
         2
@@ -483,14 +492,19 @@ pub fn run() -> anyhow::Result<()> {
             .clamp(2, 16)
     };
     let mut builder = tokio::runtime::Builder::new_multi_thread();
+    // The daemon owns one blocking pool policy for all platforms (ARCH-6).
     builder
         .worker_threads(workers)
         .thread_name("facade-worker")
+        .max_blocking_threads(64)
+        .thread_keep_alive(Duration::from_secs(1))
         .enable_all();
-    #[cfg(windows)]
+    #[cfg(feature = "perf")]
     builder
-        .max_blocking_threads(10)
-        .thread_keep_alive(Duration::from_millis(150));
+        .on_thread_start(facade_base::perf::thread_started)
+        .on_thread_stop(facade_base::perf::thread_stopped);
+    #[cfg(feature = "perf")]
+    apply_perf_runtime_overrides(&mut builder).map_err(|err| failed(&mut channel, err))?;
     let runtime = builder
         .build()
         .map_err(|err| failed(&mut channel, err.into()))?;
@@ -507,6 +521,34 @@ pub fn run() -> anyhow::Result<()> {
                 failed(&mut channel, err)
             })
     })
+}
+
+#[cfg(feature = "perf")]
+fn apply_perf_runtime_overrides(builder: &mut tokio::runtime::Builder) -> anyhow::Result<()> {
+    use std::num::NonZeroUsize;
+
+    if let Some(workers) = perf_number::<NonZeroUsize>("FACADE_PERF_WORKERS")? {
+        builder.worker_threads(workers.get());
+    }
+    if let Some(max) = perf_number::<NonZeroUsize>("FACADE_PERF_BLOCKING_MAX")? {
+        builder.max_blocking_threads(max.get());
+    }
+    if let Some(ms) = perf_number("FACADE_PERF_BLOCKING_KEEPALIVE_MS")? {
+        builder.thread_keep_alive(Duration::from_millis(ms));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "perf")]
+fn perf_number<T: std::str::FromStr>(name: &str) -> anyhow::Result<Option<T>> {
+    match std::env::var(name) {
+        Ok(value) => value
+            .parse()
+            .map(Some)
+            .map_err(|_| anyhow::anyhow!("{name} has an invalid numeric value")),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(err) => Err(anyhow::anyhow!("could not read {name}: {err}")),
+    }
 }
 
 /// Reports a failed start on the startup channel, which the starting command prints.
@@ -548,6 +590,7 @@ async fn start_and_serve(
             return Ok(());
         }
     }
+    facade_base::perf_mark!("c6.daemon.locked", "");
     let startup = startup.as_ref().expect("the daemon holds its lock");
     lifecycle::take_clean_end(&framework);
     let program = facade_base::programs::install_running()?;
@@ -567,6 +610,7 @@ async fn start_and_serve(
             Vec::new()
         }
     };
+    facade_base::perf_mark!("c6.daemon.keeper_found", "");
     startup.advance("opening the store")?;
     let progress = recovery::RecoveryProgress::start();
     let opened = {
@@ -577,6 +621,7 @@ async fn start_and_serve(
             .collect();
         tokio::task::spawn_blocking(move || Store::open(&framework, &ids)).await??
     };
+    facade_base::perf_mark!("c6.daemon.store_open", "");
     progress.advance();
     startup.advance("store opened")?;
     let store = opened.store.clone();
@@ -621,7 +666,7 @@ async fn start_and_serve(
         results: mcp::results_folder(&framework),
         watch_ends: Mutex::default(),
         messages,
-        relay_send_store: tokio::sync::Mutex::default(),
+        send_store: tokio::sync::Mutex::default(),
         command_replies: command_replies::CommandReplies::default(),
         result_waits: result_waits::ResultWaits::default(),
         runs,
@@ -660,6 +705,7 @@ async fn start_and_serve(
             }
         }
     };
+    facade_base::perf_mark!("c6.daemon.recovered", "");
     startup.advance("records recovered")?;
     daemon.restore_guests()?;
     daemon.take_up_messages(&recovered_prompts).await?;
@@ -674,9 +720,11 @@ async fn start_and_serve(
         tokio::spawn(delivery::deliver_results(daemon.clone(), results));
     }
     tokio::spawn(follow_runs(daemon.clone(), run_events_rx));
+    tokio::spawn(follow_turn_ends(daemon.clone(), daemon.changes.subscribe()));
     tokio::spawn(sweep_every_hour(daemon.clone()));
     // Clients are accepted only after recovery, so that they see every readable agent.
     let listener = server::bind()?;
+    facade_base::perf_mark!("c6.daemon.listening", "");
     let lifecycle = daemon.lifecycle.clone();
     daemon.network.set_session_work(move |work| {
         let work = match work {
@@ -718,6 +766,7 @@ async fn start_and_serve(
             .exit_when_idle(daemon.clone(), closing, observed_paused),
     );
     server::serve(listener, daemon, closed, paused, || {
+        facade_base::perf_mark!("c6.daemon.accepting", "");
         startup.ready()?;
         if let Some(channel) = channel.take() {
             channel.started();
@@ -752,8 +801,52 @@ async fn follow_runs(daemon: Arc<Daemon>, mut events: mpsc::UnboundedReceiver<Ru
                 tokio::spawn(async move {
                     let saved = daemon.record_session(&id, run, session).await;
                     let _ = committed.send(saved);
+                    if saved {
+                        daemon.learn_session_name(&id, true).await;
+                    }
                 });
             }
+            RunEvent::SessionConfirmed { id, run } => {
+                if daemon
+                    .get_agent(&id)
+                    .is_some_and(|agent| agent.run() == run)
+                {
+                    let daemon = daemon.clone();
+                    tokio::spawn(async move { daemon.learn_session_name(&id, false).await });
+                }
+            }
+        }
+    }
+}
+
+/// Reads a managed agent's native session name into its record at each turn end: once it was
+/// working, when it is just done or idle (DAPI-17). A missed change waits for the next turn end.
+async fn follow_turn_ends(daemon: Arc<Daemon>, mut changes: broadcast::Receiver<AgentsUpdate>) {
+    use facade_base::model::agent::ManagedAgentState;
+
+    let mut working = HashSet::new();
+    loop {
+        match changes.recv().await {
+            Ok(AgentsUpdate::Updated { agent }) if !agent.guest => {
+                if agent.state == ManagedAgentState::Working {
+                    working.insert(agent.agent_id);
+                } else if working.remove(&agent.agent_id)
+                    && matches!(
+                        agent.state,
+                        ManagedAgentState::Idle | ManagedAgentState::JustDone
+                    )
+                {
+                    let daemon = daemon.clone();
+                    tokio::spawn(async move {
+                        daemon.learn_session_name(&agent.agent_id, false).await;
+                    });
+                }
+            }
+            Ok(AgentsUpdate::Removed { agent_id, .. }) => {
+                working.remove(&agent_id);
+            }
+            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(broadcast::error::RecvError::Closed) => return,
         }
     }
 }

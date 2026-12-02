@@ -1,13 +1,11 @@
-//! A project shared entry: Facade Framework's `facade` server in a project MCP file of a CLI's,
-//! which the runs in a folder share where the CLI reads MCP servers only from its own and the
-//! project's files (Devin, Grok Build). The entry holds no run's identity: its launcher takes the
-//! run's credential from the CLI's environment and starts no relay without it. This says what the
-//! entry looks like in the file's bytes, in one of two formats; the daemon keeps the file, counts
-//! the runs using it, and restores what the person had.
+//! A project shared entry holds the `facade` MCP server for the runs in a folder. Devin and Grok
+//! Build read the server from a project MCP file. Kiro reads it through a project agent. The entry
+//! holds no run's identity. Its launcher takes the run's credential from the CLI's environment and
+//! starts no relay without it. The daemon counts the runs using it and restores what the person had.
 //!
-//! An entry identical to the one this says is this Facade home's: its launcher names this home's
-//! facade-mcp and starts no relay without a run's token, so no entry of the person's own is ever
-//! the same.
+//! An entry of the values this says is this Facade home's, however its file lays them out: its
+//! launcher names this home's facade-mcp and starts no relay without a run's token, so no entry of
+//! the person's own is ever the same.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -21,7 +19,7 @@ use crate::formats::toml_string;
 /// and the Facade home whose daemon the relay finds, which every run's environment holds. A CLI
 /// that gives a project server none of its environment unless the entry lists it, as Grok Build,
 /// gets them listed as references to its own; one that passes its environment on, as Devin, needs
-/// none.
+/// none, as does Kiro.
 const PASSED: [&str; 2] = [RUN_TOKEN, "FACADE_HOME"];
 
 /// The server of a project entry: a launcher of `program`, the relay, that takes the run's
@@ -31,24 +29,29 @@ pub(super) fn shared_server(program: &str) -> Value {
     json!({ "command": command, "args": args })
 }
 
-/// How a project MCP file holds the entry.
+/// How a project file holds the entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryFormat {
     /// `mcpServers.facade` in a file holding one plain JSON object, written back whole.
     Json,
-    /// A `[mcp_servers.facade]` table appended to a TOML file as a block of text, and taken out
-    /// as it went in: the person's own text is never written again.
+    /// An entire JSON file owned by Facade, recognized by its value (SEC-42).
+    Whole,
+    /// A `[mcp_servers.facade]` table appended to a TOML file as a block of text. The entry is the
+    /// table of Facade's values however the file lays it out, as the CLI may save the file again
+    /// in a layout of its own while runs use it (SEC-42). It comes out as it went in, or, where the
+    /// CLI saved the file again, as that table alone: the other settings stay as the CLI laid them
+    /// out, though comments just above the table go with it and line breaks are written as `\n`.
     Toml,
 }
 
-/// A `facade` server the runs in a folder share in a project MCP file.
+/// A project file or entry that gives the runs in a folder the `facade` server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectEntry {
     /// The file, relative to the folder the runs start in.
     pub file: PathBuf,
     format: EntryFormat,
-    /// The server: its `command` and `args`.
-    server: Value,
+    /// The server or, for a whole file, the entire entry.
+    value: Value,
 }
 
 impl ProjectEntry {
@@ -58,7 +61,16 @@ impl ProjectEntry {
         ProjectEntry {
             file: file.into(),
             format: EntryFormat::Json,
-            server,
+            value: server,
+        }
+    }
+
+    /// A project JSON file whose entire value belongs to Facade.
+    pub fn whole(file: impl Into<PathBuf>, value: Value) -> ProjectEntry {
+        ProjectEntry {
+            file: file.into(),
+            format: EntryFormat::Whole,
+            value,
         }
     }
 
@@ -70,7 +82,7 @@ impl ProjectEntry {
         ProjectEntry {
             file: file.into(),
             format: EntryFormat::Toml,
-            server,
+            value: server,
         }
     }
 
@@ -83,6 +95,7 @@ impl ProjectEntry {
     /// and says why; the daemon adds the entry as the run starts.
     pub(super) fn checked_in(self, cwd: &Path) -> Result<ProjectEntry, String> {
         let file = cwd.join(&self.file);
+        self.check_links(&file)?;
         let bytes = match std::fs::read(&file) {
             Ok(bytes) => Some(bytes),
             Err(error) if error.kind() == ErrorKind::NotFound => None,
@@ -90,6 +103,25 @@ impl ProjectEntry {
         };
         self.add(&file, bytes.as_deref())?;
         Ok(self)
+    }
+
+    /// START-39: leave links in place. For Kiro, also keep the agent file inside the project.
+    pub fn check_links(&self, file: &Path) -> Result<(), String> {
+        let levels = match self.format {
+            EntryFormat::Whole => self.file.components().count(),
+            _ => 1,
+        };
+        for path in file.ancestors().take(levels) {
+            if std::fs::symlink_metadata(path)
+                .is_ok_and(|metadata| metadata.file_type().is_symlink())
+            {
+                return Err(format!(
+                    "{} is a symbolic link; Facade leaves it as it is, and the run has no Facade tools",
+                    path.display()
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// The `bytes` of `file` with the entry added, None where they hold the entry already, or why
@@ -104,6 +136,11 @@ impl ProjectEntry {
             )
         };
         match self.format {
+            EntryFormat::Whole => match bytes {
+                None => Ok(Some(format!("{:#}\n", self.value))),
+                Some(bytes) if self.is_in(bytes) => Ok(None),
+                Some(_) => Err(refused("is the person's own Kiro agent file")),
+            },
             EntryFormat::Json => {
                 let mut config = match bytes {
                     None => Map::new(),
@@ -115,10 +152,10 @@ impl ProjectEntry {
                     .as_object_mut()
                     .ok_or_else(|| refused("has an mcpServers that is not an object"))?;
                 match servers.get(SERVER) {
-                    Some(theirs) if *theirs == self.server => Ok(None),
+                    Some(theirs) if *theirs == self.value => Ok(None),
                     Some(_) => Err(refused(&foreign())),
                     None => {
-                        servers.insert(SERVER.into(), self.server.clone());
+                        servers.insert(SERVER.into(), self.value.clone());
                         Ok(Some(format!("{:#}\n", Value::Object(config))))
                     }
                 }
@@ -128,9 +165,9 @@ impl ProjectEntry {
                 let Some(bytes) = bytes else {
                     return Ok(Some(block));
                 };
-                let text = toml_text(bytes).map_err(|why| refused(&why))?;
-                if names_facade(text) {
-                    return if text.contains(&block) {
+                let (text, config) = toml_config(bytes).map_err(|why| refused(&why))?;
+                if facade_table(&config).is_some() {
+                    return if self.holds(&config) {
                         Ok(None)
                     } else {
                         Err(refused(&foreign()))
@@ -143,7 +180,7 @@ impl ProjectEntry {
                 };
                 let added = format!("{text}{separator}{block}");
                 // An `mcp_servers` written as an inline table cannot take another table.
-                toml_text(added.as_bytes()).map_err(|_| {
+                toml_config(added.as_bytes()).map_err(|_| {
                     refused("has an mcp_servers that Facade cannot add its server to")
                 })?;
                 Ok(Some(added))
@@ -155,11 +192,12 @@ impl ProjectEntry {
     pub fn is_in(&self, bytes: &[u8]) -> bool {
         match self.format {
             EntryFormat::Json => {
-                plain_object(bytes).is_ok_and(|config| config["mcpServers"][SERVER] == self.server)
+                plain_object(bytes).is_ok_and(|config| config["mcpServers"][SERVER] == self.value)
             }
-            EntryFormat::Toml => {
-                toml_text(bytes).is_ok_and(|text| text.contains(&self.toml_block()))
+            EntryFormat::Whole => {
+                serde_json::from_slice::<Value>(bytes).is_ok_and(|value| value == self.value)
             }
+            EntryFormat::Toml => toml_config(bytes).is_ok_and(|(_, config)| self.holds(&config)),
         }
     }
 
@@ -167,10 +205,11 @@ impl ProjectEntry {
     /// they do not hold the entry, as someone changed it.
     pub fn take_out(&self, bytes: &[u8]) -> Option<(String, bool)> {
         match self.format {
+            EntryFormat::Whole => self.is_in(bytes).then(|| (String::new(), true)),
             EntryFormat::Json => {
                 let mut config = plain_object(bytes).ok()?;
                 let servers = config.get_mut("mcpServers")?.as_object_mut()?;
-                if servers.get(SERVER) != Some(&self.server) {
+                if servers.get(SERVER) != Some(&self.value) {
                     return None;
                 }
                 servers.shift_remove(SERVER);
@@ -178,25 +217,53 @@ impl ProjectEntry {
                 Some((format!("{:#}\n", Value::Object(config)), empty))
             }
             EntryFormat::Toml => {
-                let text = toml_text(bytes).ok()?;
+                let (text, config) = toml_config(bytes).ok()?;
+                if !self.holds(&config) {
+                    return None;
+                }
                 let block = self.toml_block();
-                let at = text.rfind(&block)?;
-                let (before, after) = (&text[..at], &text[at + block.len()..]);
-                // The blank line Facade put before its block goes with it.
-                let before = before
-                    .strip_suffix('\n')
-                    .filter(|_| before.ends_with("\n\n"));
-                let rest = format!("{}{after}", before.unwrap_or(&text[..at]));
+                let rest = match text.rfind(&block) {
+                    Some(at) => {
+                        let (before, after) = (&text[..at], &text[at + block.len()..]);
+                        // The blank line Facade put before its block goes with it.
+                        let before = before
+                            .strip_suffix('\n')
+                            .filter(|_| before.ends_with("\n\n"));
+                        format!("{}{after}", before.unwrap_or(&text[..at]))
+                    }
+                    // The CLI saved the file again in a layout of its own: the table goes with
+                    // its subtables and the comments just above them, and the other settings
+                    // stay as the CLI laid them out, with `\n` line breaks.
+                    None => {
+                        let mut document: toml_edit::DocumentMut = text.parse().ok()?;
+                        document
+                            .get_mut("mcp_servers")?
+                            .as_table_like_mut()?
+                            .remove(SERVER)?;
+                        document.to_string()
+                    }
+                };
                 let empty = rest.trim().is_empty();
                 Some((rest, empty))
             }
         }
     }
 
+    /// Whether the TOML `config` holds the entry: a `facade` table of Facade's values, however
+    /// the file lays it out.
+    fn holds(&self, config: &toml::Table) -> bool {
+        let ours = self
+            .toml_block()
+            .parse::<toml::Table>()
+            .ok()
+            .and_then(|block| facade_table(&block).cloned());
+        facade_table(config).is_some_and(|theirs| Some(theirs) == ours.as_ref())
+    }
+
     /// The TOML table of the entry, as Facade appends it.
     fn toml_block(&self) -> String {
-        let command = self.server["command"].as_str().unwrap_or_default();
-        let args: Vec<String> = self.server["args"]
+        let command = self.value["command"].as_str().unwrap_or_default();
+        let args: Vec<String> = self.value["args"]
             .as_array()
             .into_iter()
             .flatten()
@@ -229,22 +296,18 @@ fn plain_object(bytes: &[u8]) -> Result<Map<String, Value>, String> {
     }
 }
 
-/// `bytes` as TOML text, which Facade appends to and takes its block out of as it is.
-fn toml_text(bytes: &[u8]) -> Result<&str, String> {
+/// `bytes` as TOML text, which Facade appends to and takes its entry out of, and what it holds.
+fn toml_config(bytes: &[u8]) -> Result<(&str, toml::Table), String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "is not TOML text".to_string())?;
-    text.parse::<toml::Table>()
+    let config = text
+        .parse::<toml::Table>()
         .map_err(|_| "is not TOML Facade can read".to_string())?;
-    Ok(text)
+    Ok((text, config))
 }
 
-/// Whether the TOML `text` names a `facade` server under `mcp_servers`.
-fn names_facade(text: &str) -> bool {
-    text.parse::<toml::Table>().is_ok_and(|config| {
-        config
-            .get("mcp_servers")
-            .and_then(|servers| servers.get(SERVER))
-            .is_some()
-    })
+/// The `facade` server the TOML `config` names under `mcp_servers`.
+fn facade_table(config: &toml::Table) -> Option<&toml::Value> {
+    config.get("mcp_servers")?.get(SERVER)
 }
 
 #[cfg(test)]
@@ -262,6 +325,7 @@ mod tests {
         match format {
             EntryFormat::Json => ProjectEntry::json(file, server),
             EntryFormat::Toml => ProjectEntry::toml(file, server),
+            EntryFormat::Whole => unreachable!("use the whole-file fixture"),
         }
     }
 
@@ -274,6 +338,7 @@ mod tests {
             EntryFormat::Toml => {
                 "# my servers\nmodel = \"m\"\n\n[mcp_servers.db]\ncommand = \"db-mcp\"\n"
             }
+            EntryFormat::Whole => unreachable!("use the whole-file fixture"),
         }
     }
 
@@ -282,6 +347,7 @@ mod tests {
         match format {
             EntryFormat::Json => r#"{"mcpServers":{"facade":{"command":"their-server"}}}"#,
             EntryFormat::Toml => "[mcp_servers.facade]\ncommand = \"their-server\"\n",
+            EntryFormat::Whole => unreachable!("use the whole-file fixture"),
         }
     }
 
@@ -295,12 +361,13 @@ mod tests {
                 "{\"a\": 1,}",
             ],
             EntryFormat::Toml => &["model = ", "mcp_servers = { db = { command = \"db\" } }\n"],
+            EntryFormat::Whole => unreachable!("use the whole-file fixture"),
         }
     }
 
     /// In each format, the entry goes into a file beside the person's content and comes out of it
-    /// as it went in; an identical entry is this home's; a server of the person's own, or a file
-    /// Facade could not add to, keeps it out.
+    /// as it went in; an entry of the same values is this home's; a server of the person's own, or a
+    /// file Facade could not add to, keeps it out.
     #[test]
     fn an_entry_goes_in_and_out_of_the_file_in_each_format() {
         for (format, name) in FORMATS {
@@ -330,6 +397,7 @@ mod tests {
                     assert!(added.starts_with(theirs), "{added}");
                     assert_eq!(rest, theirs);
                 }
+                EntryFormat::Whole => unreachable!("the formats in this fixture merge content"),
             }
 
             let changed = added.replace("launcher", "edited");
@@ -350,6 +418,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// SEC-42: the whole Kiro entry matches by value and a different file stays in place.
+    #[test]
+    fn a_whole_kiro_entry_matches_its_json_value() {
+        let file = Path::new(".kiro/agents/facade.json");
+        let entry = ProjectEntry::whole(file, json!({ "name": "facade", "description": "Facade" }));
+        let created = entry.add(file, None).unwrap().unwrap();
+        let reformatted = br#" { "description":"Facade", "name":"facade" } "#;
+        for bytes in [created.as_bytes(), reformatted] {
+            assert!(entry.is_in(bytes));
+            assert_eq!(entry.add(file, Some(bytes)), Ok(None));
+            assert_eq!(entry.take_out(bytes), Some((String::new(), true)));
+        }
+        let theirs = br#"{"name":"facade","description":"Review my project"}"#;
+        assert!(!entry.is_in(theirs));
+        assert_eq!(entry.take_out(theirs), None);
+        let why = entry.add(file, Some(theirs)).unwrap_err();
+        assert!(why.contains("person's own Kiro agent") && why.contains("no Facade tools"));
     }
 
     /// The TOML entry lists the variables its launcher and relay read as references to the CLI's
@@ -395,5 +482,54 @@ mod tests {
         let (rest, empty) = entry.take_out(added.as_bytes()).unwrap();
         assert!(!empty);
         assert_eq!(rest, "model = \"m\"\n");
+    }
+
+    /// Grok Build saves its settings to `~/.grok/config.toml`, the project file of a run in the
+    /// home folder, laying the whole file out again: here as Grok Build 2.0.6 saved it, with a
+    /// setting of its own above Facade's table and the environment as a table of its own. The
+    /// table is still this home's entry, which a later run shares, and only it comes out; the rest
+    /// stays as Grok Build saved it (SEC-42).
+    #[test]
+    fn a_toml_entry_the_cli_saved_in_its_own_layout_is_still_facade_s() {
+        let script = "token=$FACADE_RUN_TOKEN\nunset FACADE_RUN_TOKEN\n\
+            if [ -n \"$token\" ]; then exec \"$1\" --run-credential \"$token\"; fi\nexec \"$1\"";
+        let relay = "/home/me/.facade/framework/bin/facade-mcp";
+        let entry = ProjectEntry::toml(
+            ".grok/config.toml",
+            json!({ "command": "/bin/sh", "args": ["-c", script, "facade-mcp", relay] }),
+        );
+        let theirs = "[cli]\nchannel = \"unified\"\n\n[cli.channels.unified]\nbinary = \"agent\"\n\n\
+            [[cli.channels.unified.sources]]\nurl = \"https://example.com/a\"\n\n\
+            [[cli.channels.unified.sources]]\nurl = \"https://example.com/b\"\n\n\
+            [ui]\npermission_mode = \"ask\"\n";
+        let facade = format!(
+            "[mcp_servers.facade]\ncommand = \"/bin/sh\"\nargs = [\n    \"-c\",\n    \"\"\"\n\
+             token=$FACADE_RUN_TOKEN\nunset FACADE_RUN_TOKEN\n\
+             if [ -n \"$token\" ]; then exec \"$1\" --run-credential \"$token\"; fi\n\
+             exec \"$1\"\"\"\",\n    \"facade-mcp\",\n    \"{relay}\",\n]\n\n\
+             [mcp_servers.facade.env]\nFACADE_RUN_TOKEN = \"${{FACADE_RUN_TOKEN}}\"\n\
+             FACADE_HOME = \"${{FACADE_HOME}}\"\n"
+        );
+        let db = "[mcp_servers.db]\ncommand = \"db-mcp\"\n";
+        let file = Path::new(".grok/config.toml");
+        for (saved, rest) in [
+            (format!("{theirs}\n{facade}"), theirs.to_string()),
+            // A server of the person's after it stays too.
+            (
+                format!("{theirs}\n{facade}\n{db}"),
+                format!("{theirs}\n{db}"),
+            ),
+        ] {
+            assert!(!saved.contains(&entry.toml_block()), "{saved}");
+            assert!(entry.is_in(saved.as_bytes()), "{saved}");
+            assert_eq!(entry.add(file, Some(saved.as_bytes())), Ok(None), "shared");
+            assert_eq!(entry.take_out(saved.as_bytes()), Some((rest, false)));
+        }
+        // A value of Facade's changed makes the table the person's.
+        let changed = format!("{theirs}\n{facade}").replace("FACADE_HOME}", "OTHER}");
+        assert!(!entry.is_in(changed.as_bytes()));
+        assert!(entry.take_out(changed.as_bytes()).is_none());
+        let why = entry.add(file, Some(changed.as_bytes())).unwrap_err();
+        assert!(why.contains("not Facade's"), "{why}");
     }
 }

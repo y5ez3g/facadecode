@@ -170,7 +170,7 @@ pub(super) fn agy_managed(server: &Server, credential: Option<&str>) -> Wiring {
 }
 
 /// The debug CLI reads the same stdio entry shape as an actual MCP client.
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "perf"))]
 pub(super) fn fake_run(server: &Server, entry: &Entry) -> Wiring {
     let config = mcp_config(super::servers::agy_entry(entry));
     Wiring {
@@ -189,13 +189,15 @@ fn mcp_config(entry: Value) -> (String, String) {
 }
 
 /// Takes out of `env`, the environment a run of `cli` started with, what gave it Facade Framework's tools:
-/// the test CLI's variables, and Facade Framework's server and permission in OpenCode's inline configuration.
+/// the test CLI's variables, Copilot's instructions directory, and Facade Framework's server and
+/// permission in OpenCode's inline configuration.
 /// Remove the old OpenCode skill entry when it names a file in a run folder of `FACADE_AGENT`
 /// under `FACADE_HOME`.
 pub(super) fn unwire(cli: &str, env: &mut BTreeMap<String, String>) {
     match cli {
         "fake" => drop(env.remove(FAKE_SERVER)),
-        "agy" | "devin" | "grok" => drop(env.remove(RUN_TOKEN)),
+        "agy" | "devin" | "grok" | "kiro-cli" => drop(env.remove(RUN_TOKEN)),
+        "copilot" => super::copilot::unwire(env),
         "opencode" => {
             let config = env
                 .get(OPENCODE_CONFIG)

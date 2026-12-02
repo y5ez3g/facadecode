@@ -228,7 +228,9 @@ impl ToolsReason {
     pub fn words(self) -> &'static str {
         match self {
             ToolsReason::NotGiven => "Facade gave its CLI no tools; its launch notes say why",
-            ToolsReason::NotConnected => "its Facade server did not connect within 30 seconds",
+            ToolsReason::NotConnected => {
+                "its Facade tools did not connect within 30 seconds of its start"
+            }
             ToolsReason::NotStarted => "its first turn may run without Facade's tools",
             ToolsReason::Disconnected => "its Facade server's connection closed",
             ToolsReason::Ended => "its CLI ended",

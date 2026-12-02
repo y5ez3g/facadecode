@@ -104,8 +104,9 @@ command line together. The children never use each other. They may use the layer
   (`arguments.clusters`).
 - `config_dirs.rs`: the folders where CLIs keep their own configuration, for the children that
   read it there: Copilot's, Qoder's, Kiro's and Devin's, where sessions finds their history and
-  wiring their settings, and the user configuration folder (`config_home`). A resume of Kiro has
-  the profile Kiro saved with the session, which compose reads through sessions
+  wiring their settings, and the user configuration folder (`config_home`). A Kiro resume uses
+  the profile saved with the session to decide whether to select the shared `facade` agent.
+  Compose reads that profile through sessions
   (`saved_profile`) and gives to wiring, so that wiring never reads a CLI's history. Compose reads
   it only when wiring asks for it: a resume with the person's own `--agent`, `--profile` or
   `--mode` reads no session history.
@@ -148,7 +149,7 @@ Rust regular expressions.
 | `ready_tools` | what to type so the CLI starts Facade Framework's tools before its first turn |
 | `mcp` | the exact process chain to the CLI's native MCP host, the session key in MCP metadata or the relay environment, and whether a run gets its instructions from a hook or extension |
 | `yolo` | `work` controls for native permissions, `startup` controls for unattended launches with YOLO on, optional `off_args` for explicit consent mode, and the trust question to answer |
-| `console` | on Windows, for a CLI that reads console input records: `per_char_ms`, the wait before submission for each UTF-16 code unit, `records_above_bmp`, and `line_break`, the key that puts a line break in the CLI's input, for a CLI whose Enter submits |
+| `console` | on Windows, for a CLI that reads console input records: `per_char_ms`, the wait before submission for each UTF-16 code unit, `records_above_bmp`, and `line_break`, the key that puts a line break in the CLI's input (`shift_enter` or `alt_enter`), for a CLI whose Enter submits |
 
 **Adding a CLI.** Write `framework/rules/<cli>.json` and add it to `FILES` in `lib.rs`; its place there
 is its place in `facade`'s lists. With a rule file alone, Facade Framework starts the CLI and reads its
@@ -172,8 +173,8 @@ read every rule file, so a release never carries one that fails its checks.
   needs the person's original value restored when a child agent launches.
 - `start_managed_launch_command(rule, words, session, server, environment, policy) -> CommandLine`
   builds the run's command line, environment, private files and plugin files. Its optional
-  `workspace_file` gives the daemon a path relative to the launch folder and the contents
-  of one run-owned native configuration. It may reference the private files.
+  `project_entry` gives the daemon the configuration the CLI's runs share in the launch folder.
+  `project_entry(cli, program, facade)` reconstructs that entry for daemon recovery.
   `resume_managed_launch_command(rule, id, words, session, server, environment, policy)` also
   names the session to resume and returns `None` for a CLI without session resume. `Tools` records
   whether the CLI has Facade Framework's tools or why they could not be given. `uses_run_credential` lets
@@ -206,10 +207,10 @@ read every rule file, so a release never carries one that fails its checks.
   relays log for such a Guest.
 - `restore_config_environment(env)`: puts back the configuration folder that a Devin run an earlier
   build started replaced, in the environment a child launch from that run uses; runs now leave it
-  as it is. Shell uses it too.
+  as it is. It also removes a Copilot run's instructions directory for Shell child launches.
 - `session_meta_keys`: the keys in which CLI tool calls name their sessions.
 - `managed_instructions_from_hook(cli)` identifies the rules whose managed runs get their
-  instructions from a hook or extension.
+  instructions from a hook, extension or CLI-specific instructions file.
 
 **facade** (`facade hook …`, and finding the agent of a command's terminal)
 - `hook`: what each CLI's hooks print and the keys their input uses, and `hook::title_command`,
@@ -235,8 +236,10 @@ read every rule file, so a release never carries one that fails its checks.
   run time: each CLI's hook form, `${folder_toml}`, console typing and the wrappers. On Unix,
   every command line, hook command, file and path is as it was before Windows.
 - Copilot gets Facade Framework's server through `--additional-mcp-config`, its highest-priority MCP definition.
-  The launch notes describe Copilot's default filtering of MCP server instructions. They also report when the native
-  `--disable-mcp-server` option or Copilot's `settings.json` disables this server.
+  It reads the managed instructions from the run's `copilot-instructions/.github/instructions/facade.instructions.md`.
+  Its `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` includes the person's directories followed by the run's directory.
+  Child launches remove the source run's directory. The launch notes describe this wiring and report when
+  `--disable-mcp-server` or Copilot's `settings.json` disables the server (START-5, START-34, START-57).
 - Every read of a variable of a CLI's environment goes through `facade_base::system::env_var`
   (names without case on Windows), and the home folder the CLIs use is
   `facade_base::system::home_folder_in` (Unix `HOME`, Windows `USERPROFILE`).
@@ -312,7 +315,7 @@ Reads a CLI's screen for evidence of its state (`state.rs`). A rule can also hav
     - `turn_error` (OpenCode, over its input box): when a turn's model call failed, the error stands just over that turn's summary. It reads as `Error` with the CLI's words. A turn that produced words shows a rate in its summary, so it never reads as an error.
     - `background_correction` (Codex, around its input prompt): reads `Idle` when, over the prompt, a dim footer counts the commands still running in the background, drawn exactly as the CLI draws it or cut off at the screen's right edge, and over that stands the dim summary of a finished turn. The daemon uses this to correct Codex's `working` report regardless of the installed version.
     - `background_report` (Claude Code, in a report's words) gives the daemon a `background` pattern. A `working` report whose words match the pattern reads as `idle`.
-    - `frame_transcript` (Muse Code, around its input frame): `Working` while the working line stands over the frame, with at most a usage warning or queued input between them. `Idle` under the CLI's header, a question it answered, or the end of an earlier conversation. The reader skips indented text and blank paragraph breaks when it looks for the answer marker. Where no frame is drawn, `Blocked(Auth)` while all of its sign-in choices show, and `Blocked(Permission)` while its question about trusting the workspace shows. Part of a frame on the screen reads as None. Muse Code reports an answer that asks the person something as a question, although its turn has ended. With `answers_ask`, the actor can settle that report when a complete later frame redraws the ordinary composer.
+    - `frame_transcript` (Muse Code, around its input frame): `Working` while the working line stands over the frame, with at most a usage warning or queued input between them. `Idle` under the CLI's header, a question it answered, or the end of an earlier conversation. The reader skips indented text and blank paragraph breaks when it looks for the answer marker. An answer taller than the screen leaves only its indented lines over the frame, its marker scrolled away; with no working line over the frame, that reads as `Idle`. Where no frame is drawn, `Blocked(Auth)` while all of its sign-in choices show, and `Blocked(Permission)` while its question about trusting the workspace shows. Part of a frame on the screen reads as None. Muse Code reports an answer that asks the person something as a question, although its turn has ended. With `answers_ask`, the actor can settle that report when a complete later frame redraws the ordinary composer.
   - To check rule files, the layer reads `COUNT` (`${count}`) and `PLURAL` (`${s}`): a footer must contain `COUNT` exactly once, and no placeholder other than these two.
 
 ### sessions
@@ -381,7 +384,7 @@ session. It also defines the formats of Facade Framework's hooks.
 
 - **Owns:** the knowledge of each CLI's entry points, chosen by rule name: how it takes an MCP server (a file or `-c`
   overrides for the run alone, inline settings, an extension, for Antigravity a plugin in an
-  additional workspace root of the run's own folder, or for Devin and Grok Build an entry the runs in
+  additional workspace root of the run's own folder, or for Devin, Grok Build and Kiro an entry the runs in
   a folder share in a project file); how it approves one server's tools; where it
   reads its user and project settings; how it reports its session (a session-start hook, a title command, a
   plugin, an extension, or for the test CLI a variable); the files a run's folder holds for it (the server
@@ -450,7 +453,7 @@ session. It also defines the formats of Facade Framework's hooks.
     `facaderun_facade` server and the run's `facade_facade` permission rules applied to it, and that
     root also holds a discovery manifest that excludes the workspace's.
   - Two kinds of server entry hold no run's identity, Antigravity's plugin and the project entry of
-    Devin and Grok Build; their launcher and its credential follow SEC-21, SEC-42 and SEC-43 in
+    Devin, Grok Build and Kiro. Their launcher and its credential follow SEC-21, SEC-42 and SEC-43 in
     [security](../spec/security.md). A process that inherits `FACADE_RUN_TOKEN` and starts the entry,
     as a CLI started from the run's own shell would, attaches to that run; Facade Framework takes the
     variable out of the environment it uses to start another agent.
@@ -503,9 +506,14 @@ session. It also defines the formats of Facade Framework's hooks.
     runs in a folder share one in a project MCP file, Devin's and Grok Build's, which recovery
     counts again. `ProjectEntry` names the file and its format (`EntryFormat`: `Json` for
     `mcpServers.facade` in a plain JSON object written back whole, `Toml` for a
-    `[mcp_servers.facade]` table appended to a TOML file as a block of text and taken out as it went
-    in, so the person's TOML is never written again) and says how the entry goes into and out of
-    its bytes (`add`, `is_in`, `take_out`); the daemon keeps the file.
+    `[mcp_servers.facade]` table appended to a TOML file as a block of text) and says how the entry
+    goes into and out of its bytes (`add`, `is_in`, `take_out`); the daemon keeps the file. The TOML
+    entry is the table of Facade's values however the file lays it out, since the CLI may save the
+    file again in a layout of its own while runs use it, as Grok Build saves its settings to
+    `~/.grok/config.toml`, the project file of a run in the home folder. It comes out as it went in,
+    or, where the CLI saved the file again, as that table alone (`toml_edit`): the other settings
+    stay as the CLI laid them out, though comments just above the table go with it and line breaks
+    are written as `\n`.
   - `runs_start_guest_entry`, `guest_entry_serves_run` and `session_ends_with_process` support
     the older running-session paths.
   - For `facade hook` (the facade crate's hooks): `hook`, pure functions of a hook's input and output:
@@ -552,19 +560,19 @@ and keeps that run's MCP servers alive while idle with `mcp.idleStopMinutes: 0`.
 pastes in the editor as attachments, turns off OMP and marketplace updates for unattended
 launches, and disables the `facade` server imported from `.codex/config.toml` as described above.
 Oh My Pi selects its input layout from its settings.
-Kiro starts as `kiro-cli chat --v3` and reads a projected workspace profile. Its
-private launcher holds the relay credential. A
-managed profile can be recreated under its saved name when another Facade Framework agent resumes that session.
-A native profile selected at launch, in the workspace or user settings, or in a saved session
-keeps its own configuration and tools.
+Kiro starts as `kiro-cli chat --v3`. Managed runs select `--agent facade` and share
+`.kiro/agents/facade.json` in the starting folder. The relay's MCP instructions reach the model,
+and `facade hook session-start` reports the session using `FACADE_AGENT`. A saved `facade` or
+legacy `facade-<16 hex>` session can resume with the shared agent (START-60). A native profile
+chosen by the person keeps its own configuration and tools.
 
 `mod.rs` selects the wiring for each CLI. `servers` and `run_tools` build the run's server entry
 and tool configuration; `servers` also builds, on every system, the launcher of a server entry that
 holds no run's identity, which takes the run's credential from `FACADE_RUN_TOKEN` in the CLI's
 environment and, where the credential is required, starts no relay without one of the run's form:
 Antigravity's plugin, which each run loads from its own private folder, and the project entry the
-runs in a folder share. `project_entry` is that entry for every CLI that needs one: its JSON and TOML
-formats, its server (`shared_server`) and the check of the project's file as a launch is composed
+runs in a folder share. `project_entry` defines the JSON and TOML merge formats, Kiro's whole JSON
+file, the common server (`shared_server`) and the project's file check as a launch is composed
 (`ProjectEntry::checked_in`). `conflicts` checks for the
 person's own `facade` server. `settings` merges the person's Antigravity `--settings` and Muse
 Code `-c hooks=` with the run's settings. `session_report` builds session-reporting hooks,

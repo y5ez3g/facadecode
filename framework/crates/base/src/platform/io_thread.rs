@@ -60,7 +60,10 @@ fn start() -> io::Result<IoThread> {
     let port_for_thread = port.as_raw_handle() as usize;
     std::thread::Builder::new()
         .name("terminal I/O".to_string())
-        .spawn(move || take_completions(port_for_thread))?;
+        .spawn(move || {
+            crate::perf_thread!();
+            take_completions(port_for_thread);
+        })?;
     Ok(IoThread {
         port,
         ends: Mutex::new(HashMap::new()),

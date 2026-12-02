@@ -608,6 +608,7 @@ impl Relay {
     fn handle_cli_line(&mut self, line: Vec<u8>) {
         let read = match jsonrpc::read(&line) {
             Message::Request { id } => {
+                crate::perf::perf_mark!("c1.relay.request", String::from_utf8_lossy(id));
                 let id = Id::read(id);
                 if self.pending.iter().any(|request| request.id == id)
                     || self.held.iter().any(
@@ -732,6 +733,7 @@ impl Relay {
                 return Ok(());
             }
             Message::Response { id, .. } => {
+                crate::perf::perf_mark!("c1.relay.response", String::from_utf8_lossy(id));
                 let id = Id::read(id);
                 self.pending.iter().position(|pending| pending.id == id)
             }

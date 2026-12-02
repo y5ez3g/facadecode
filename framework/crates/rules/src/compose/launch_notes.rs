@@ -63,11 +63,6 @@ impl<'a> Notes<'a> {
             if self.rule.cli == "claude" {
                 self.push("This run's facade MCP server takes precedence over a same-name entry in the project or a parent folder.");
             }
-            if self.rule.cli == "copilot" {
-                self.push(
-                    "Copilot omits Facade's MCP server instructions from its default system prompt.",
-                );
-            }
         } else if command.tools == Tools::Injected {
             self.push("Used the existing Facade MCP server from the CLI configuration.");
         }
@@ -105,6 +100,9 @@ impl<'a> Notes<'a> {
             let purpose = match name.to_ascii_uppercase().as_str() {
                 "OPENCODE_CONFIG_CONTENT" => "to supply the run's MCP server and tool permissions",
                 "OPENCODE_CLI_CONFIG_CONTENT" => "to load the run's session reporting plugin",
+                "COPILOT_CUSTOM_INSTRUCTIONS_DIRS" => {
+                    "to load Facade's managed instructions from the run's private folder"
+                }
                 "FACADE_RUN_TOKEN" => "to authenticate the run's relay with a private credential",
                 "FAKECLI_SESSION_HOOK" => "to record the test CLI's native session",
                 "GROK_PROMPT_SUGGESTIONS" => {
@@ -182,12 +180,6 @@ impl<'a> Notes<'a> {
         for (name, _) in &command.files {
             self.push(format!("Wrote {name} in the run's private folder. Facade removes it when the agent resumes or is removed."));
         }
-        if let Some((file, _)) = &command.workspace_file {
-            self.push(format!(
-                "Wrote {} in the workspace. Facade removes its copy when the run ends.",
-                file.display()
-            ));
-        }
     }
 
     fn configuration(&mut self, command: &CommandLine, settings_applied: bool) {
@@ -198,7 +190,7 @@ impl<'a> Notes<'a> {
             }
             let permission_applied = match cli {
                 "agy" | "devin" | "omp" => settings_applied,
-                "kiro-cli" => command.workspace_file.is_some(),
+                "kiro-cli" => command.project_entry.is_some(),
                 "claude" | "codex" | "copilot" | "opencode" | "qoder" => true,
                 "grok" => self.policy.yolo.is_none(),
                 _ => false,
@@ -207,7 +199,9 @@ impl<'a> Notes<'a> {
                 self.push("Configured the CLI to allow Facade's own tools for this run.");
             }
         }
-        if let Some(entry) = &command.project_entry {
+        if cli == "kiro-cli" && command.project_entry.is_some() {
+            self.push("Added the shared Kiro agent in .kiro/agents/facade.json where it is missing. Kiro reads agents from its own folder and the project's. A Kiro session you start there yourself can see the facade agent, whose server starts only inside a Facade run. Facade removes the file it added after its last run in this folder.");
+        } else if let Some(entry) = &command.project_entry {
             self.push(format!(
                 "Added Facade's facade server to {} in the workspace where it is missing. The runs of this CLI in this folder share it, because the CLI reads MCP servers only from its own and the project's files. It holds no run's identity, so a session you start there yourself sees a facade server that does not start. Facade takes it out after the last of those runs, and puts back what the file held.",
                 entry.file.display()

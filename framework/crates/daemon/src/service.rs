@@ -376,12 +376,7 @@ impl Daemon {
                 Ok(CallResult::Stopped(result))
             }
             AgentResumeList(args) => self
-                .api_resume_candidates(
-                    caller,
-                    args,
-                    forwarded,
-                    deadline.map(tokio::time::Instant::from_std),
-                )
+                .api_resume_candidates(caller, args, forwarded)
                 .await
                 .map(CallResult::serialized),
             AgentResume(args) => self
@@ -511,14 +506,8 @@ impl Daemon {
             }
             InternalAgentRecords(args) if forwarded => {
                 let records = self.local_agent_records(caller, args.active)?;
-                let mut names = if args.active && matches!(caller, Caller::Terminal { .. }) {
-                    let remaining = incoming
-                        .and_then(|call| call.remaining)
-                        .unwrap_or(LIST_DEADLINE)
-                        .min(LIST_DEADLINE)
-                        .saturating_sub(crate::messages::RESPONSE_GRACE);
-                    self.session_names(&records, tokio::time::Instant::now() + remaining)
-                        .await
+                let mut names = if args.active {
+                    self.session_names(&records)
                 } else {
                     Default::default()
                 };
@@ -543,7 +532,6 @@ impl Daemon {
                         },
                         false,
                         matches!(caller, Caller::Terminal { .. }),
-                        deadline.map(tokio::time::Instant::from_std),
                     )
                     .await?;
                 Ok(CallResult::serialized(
@@ -1007,10 +995,7 @@ impl Daemon {
         let address = self.agent_address(&reference)?;
         let result: Result<CallResult, ErrorBody> = async {
             let result = match action {
-                AgentAction::Inspect => {
-                    self.inspect(&agent, matches!(caller, Caller::Terminal { .. }))
-                        .await?
-                }
+                AgentAction::Inspect => self.inspect(&agent).await?,
                 AgentAction::Remove => {
                     self.remove(&agent).await?;
                     CallResult::serialized(wire::RemoveResult {
@@ -1280,6 +1265,7 @@ impl Daemon {
             said: info.said,
             tools_state: info.tools_state,
             tools_reason: info.tools_reason,
+            session_name: fields.session_name,
         })
     }
 
@@ -1356,11 +1342,7 @@ impl Daemon {
         })
     }
 
-    async fn inspect(
-        self: &Arc<Self>,
-        agent: &AgentHandle,
-        include_session_name: bool,
-    ) -> Result<CallResult, ErrorBody> {
+    async fn inspect(self: &Arc<Self>, agent: &AgentHandle) -> Result<CallResult, ErrorBody> {
         if agent.is_guest() {
             let result = wire::InspectResult {
                 agent: self.public_agent(agent.info())?,
@@ -1394,14 +1376,8 @@ impl Daemon {
                 ErrorBody::new(Reason::Unavailable, "the agent did not answer inspection")
             })?
             .map_err(|_| actor_stopped(agent))?;
-        let session_name = if include_session_name {
-            tokio::time::timeout(LIST_DEADLINE, self.native_session_name(agent, &facts.agent))
-                .await
-                .ok()
-                .flatten()
-        } else {
-            None
-        };
+        // DAPI-17: the name the agent's record holds, for every caller.
+        let session_name = self.recorded_session_name(agent.id());
         let mut info = self.public_agent(facts.agent)?;
         info.title = facts.title;
         let result = wire::InspectResult {

@@ -10,6 +10,10 @@ description = "facade-mcp, the relay that passes each MCP line between a CLI and
 name = "facade-mcp"
 path = "src/main.rs"
 
+[features]
+# Measurement builds: performance records, as `facade_base::perf` writes them.
+perf = []
+
 [dependencies]
 serde_json.workspace = true
 sha2.workspace = true
@@ -20,7 +24,7 @@ sha2.workspace = true
 nix = { version = "0.31", default-features = false, features = ["poll", "user", "socket", "time"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Performance", "Win32_System_Pipes", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Performance", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 # Stricter than the workspace: the relay is meant to change almost never.
 [lints.rust]

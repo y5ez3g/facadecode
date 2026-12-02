@@ -241,7 +241,9 @@ fn input_frames_and_reports_keep_their_output_order() {
         InputEvent::Frame(screen, CursorRowWrites::Current) => {
             observed.push(screen.text(1).join("\n"))
         }
-        InputEvent::Frame(_, _) | InputEvent::PositionedHiddenCursor(_, _) => {}
+        InputEvent::Frame(_, _)
+        | InputEvent::TimedOutUpdateClosed(_, _)
+        | InputEvent::PositionedHiddenCursor(_, _) => {}
     };
     let parsed = screen.feed_observing(
         b"old\x1b]7501;state=idle\x07\x1b[?2026h\r\x1b[2Kdraft\x1b[?2026l\
@@ -261,7 +263,9 @@ fn only_completed_frames_can_follow_a_report() {
         InputEvent::Frame(screen, CursorRowWrites::Current) => {
             observed.push(screen.text(1).join("\n"))
         }
-        InputEvent::Frame(_, _) | InputEvent::PositionedHiddenCursor(_, _) => {}
+        InputEvent::Frame(_, _)
+        | InputEvent::TimedOutUpdateClosed(_, _)
+        | InputEvent::PositionedHiddenCursor(_, _) => {}
     };
     let parsed = screen.feed_observing(b"old\x1b]7501;state=idle\x07\x1b[1;2H", Some(&mut observe));
     assert!(
@@ -354,6 +358,44 @@ fn a_cursor_reveal_does_not_reuse_writes_across_output_or_input_boundaries() {
         }
         screen.feed_observing(&[between, restore].concat(), Some(&mut observe));
         assert!(screen.view().cursor_visible);
+    }
+}
+
+#[test]
+fn timed_out_submission_rows_belong_only_to_the_same_native_close() {
+    for boundary in ["none", "new frame", "input", "reset", "resize"] {
+        let mut screen = Screen::new(20, 5, 0);
+        let closed = std::cell::Cell::new(0);
+        let mut observe = |event: InputEvent<'_>| match event {
+            InputEvent::TimedOutUpdateClosed(screen, CursorRowWrites::Current) => {
+                assert_eq!(screen.cursor(), (0, 1));
+                closed.set(closed.get() + 1);
+            }
+            InputEvent::Frame(_, CursorRowWrites::Current) => {
+                panic!("carried rows cannot count as a regular frame")
+            }
+            _ => {}
+        };
+        screen.feed_observing(
+            b"\x1b[?2026h\x1b[?25l\x1b[2;1H\x1b[2K\x1b[4;1H",
+            Some(&mut observe),
+        );
+        screen.end_synchronized_update_for_submission();
+        screen.feed_observing(b"\x1b[2;1H\x1b[?25h", Some(&mut observe));
+        assert_eq!(closed.get(), 0, "the native update has not closed");
+        match boundary {
+            "new frame" => {
+                screen.feed_observing(b"\x1b[?2026h", Some(&mut observe));
+            }
+            "input" => screen.mark_pending_frame_earlier(),
+            "reset" => {
+                screen.feed_observing(b"\x1bc", Some(&mut observe));
+            }
+            "resize" => screen.resize(21, 5),
+            _ => {}
+        }
+        screen.feed_observing(b"\x1b[?2026l", Some(&mut observe));
+        assert_eq!(closed.get(), usize::from(boundary == "none"), "{boundary}");
     }
 }
 

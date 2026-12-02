@@ -7,7 +7,7 @@ daemon. `facade machine add` saves an SSH connection to another machine, one way
 `facade machine connect` holds a temporary one. Requests can travel through a third machine. This page covers
 when an SSH session opens, what keeps it open and when it closes, which commands wake another machine and which
 install or upgrade Facade Framework there, how one build replaces another, and what works between machines of
-different builds. It describes the code of Facade Framework 0.0.2. Code is cited as file plus symbol; the
+different builds. Code is cited as file plus symbol. The
 Reference table carries the code and the test for each rule.
 
 ```mermaid
@@ -156,9 +156,9 @@ flowchart TD
     the other side does not know is refused when that side decodes the request.
 48. **NET-48** A start or resume onto a machine that is connected directly, that this machine saved a connection
     to, and whose build is older reopens that saved connection with the full wake instead of using the open
-    session. The installer there takes over its services, so its agents keep running; the old session closes as
-    its daemon hands over, and an Attach over it ends with "Lost connection … Reattach with …" and can attach
-    again. Queries and operations on running agents keep using the open session.
+    session. The installer there takes over its services, so its agents keep running, and an Attach open there
+    keeps working while the old session closes as its daemon hands over. Queries and operations on running
+    agents keep using the open session.
 49. **NET-49** When that upgrade fails, the start or resume fails with the install's error, the one a failed
     install onto a machine without Facade Framework gives, and nothing runs on the older build. The open session
     keeps serving queries, sends and Attach, and a later start or resume tries again. An install that leaves the
@@ -173,6 +173,23 @@ flowchart TD
     with `program_not_on_path`. Where that PATH came from the login shell, as for a resume from another machine,
     the error names the file that shell reads; the Shell prints "Could not resume NAME. PROGRAM was not found on
     PATH." and that advice.
+53. **NET-53** A stamped build's saved Unix command login sends the bootstrap, machine hello and initial table
+    in its first SSH input. An exact build match starts serving immediately. The accepting Shell relays the early table after
+    checking the expected machine ID. Each daemon checks the peer and confirms its table before using the routes,
+    so the first request can follow the last confirmation in the same flight. A different build reads the
+    initiator's serve or install decision after discarding the early frames. Unstamped builds use the sequential
+    bootstrap. C shells and Windows also use it with their native logins.
+54. **NET-54** An admitted saved SSH login remembers its reader across daemon restarts. An explicit home gives
+    the platform for a first dial. With a default home and no reader, OpenSSH identifies the server before the
+    login. If the early bootstrap or saved reader cannot open the login, the current request tries the
+    sequential bootstrap once. It rediscovers a saved hint, reuses a first dial's discovery, and records the
+    reader of the successful session.
+55. **NET-55** A new machine session defers its background `agents` watch until the daemon reads or queues
+    the first foreground reply on that session, or 500 ms from activation. A foreground reply answers a
+    forwarded call or Attach request. On the answering side the reply precedes the background watch in
+    the writer queue. Without a first reply, the watch starts at the grace limit, unless a foreground request
+    is still in flight then: the watch waits for its reply, or until it is abandoned, but no longer than 3 s
+    from activation. The snapshot includes all visible agent records, including ended ones (DAPI-19).
 
 ### Ways to open a route
 
@@ -247,6 +264,12 @@ its way of opening above.
 | `machine connect` | connects to the older build as it is (NET-34) | refused |
 | Any call over a session already open, whoever dialed | works where the older side knows the call and its fields (NET-47) | the same |
 
+The initiator supplies its bootstrap script. A matching build can read the early v1 frames (NET-53).
+When builds differ, the script uses the ordinary decision and the installed peer sees the existing v1
+handshake on the same SSH stream. An older initiator's script also uses the ordinary handshake.
+Each daemon chooses when to ask for its own background agents watch (NET-55). Both builds answer the
+same v1 watch request when it comes.
+
 Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framework/crates/daemon/src/network/wake.rs`
 `Network::open_route()`, `framework/crates/daemon/src/network/topology.rs` `Topology::check_peer()`,
 `Topology::runs_older()`.
@@ -276,8 +299,8 @@ Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framewo
   "Facade Framework is not installed on staging, and nothing was installed: 'facade machine connect' only wakes
   it. Install it with 'facade machine add staging'." (NET-34)
 - You listed devbox a minute ago, so a session is open, and devbox runs an older build. You run `facade start
-  --machine devbox codex`. devbox is upgraded first, its running agents keep running, and an Attach you had open
-  there ends with "Lost connection" and can attach again (NET-48).
+  --machine devbox codex`. devbox is upgraded first, and its running agents and an Attach you had open there keep
+  running (NET-48).
 - The same upgrade fails to download. You see the install's error and the manual command, nothing starts, and
   `facade list --machine devbox` and Attach still work over the open session (NET-49).
 - A saved machine loses power during `facade screen a3@devbox`. About 30 seconds later OpenSSH gives up and you
@@ -397,6 +420,9 @@ Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framewo
 | NET-50 | WHEN a weaker attempt or another connection reaches an older machine while a start or resume waits on its saved connection, THE daemon MUST NOT answer that waiter with the older build and MUST start the full wake for it. | `framework/crates/daemon/src/network/saved.rs` `Saved::seen()`, `Network::adopt_saved()`, `framework/crates/daemon/src/network/mod.rs` `Registered::activate_with_saved()` | `framework/tests/tests/machines.rs` `a_start_behind_a_query_s_connection_still_upgrades_the_older_machine` | implemented |
 | NET-51 | WHILE a machine session is open, THE daemons on both ends MUST count it as work, so that each one's 30 s idle exit starts only after it closes. | `framework/crates/daemon/src/network/session.rs` `Peer::open()`, `Peer::close()`, `framework/crates/daemon/src/lib.rs` `start_and_serve()` | `framework/crates/daemon/src/network/session/tests.rs` `an_open_session_is_its_daemons_work_until_its_idle_close`; `framework/tests/tests/machines.rs` `an_idle_on_demand_session_and_idle_daemons_end_on_time` | implemented |
 | NET-52 | WHEN a resume names a saved session or an ended agent whose CLI is not on the PATH, THE daemon MUST fail with `program_not_on_path` and, WHERE the PATH came from the login shell, name the file that shell reads; THE Shell MUST print "Could not resume" with that advice. | `framework/crates/daemon/src/resume.rs` `Daemon::saved_candidates()`, `resume_environment()`, `framework/crates/daemon/src/command_line.rs` `resume_entry()`, `framework/crates/facade/src/errors.rs` `agent_failure()` | `framework/tests/tests/machines.rs` `a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_path` | implemented |
+| NET-53 | WHEN a stamped build's saved Unix command login dials an equal build, THE initiator MUST send the bootstrap, v1 hello and first table together, AND THE peers MUST verify the IDs and confirm both initial tables before dispatching requests. WHEN the installed build differs, THE bootstrap MUST discard the early frames and wait for the ordinary decision. WHEN the initiator's build ID has no source stamp, IT MUST use the sequential bootstrap. | `framework/crates/base/src/platform/ssh.rs` `cold_unix_bootstrap_line()`, `framework/crates/daemon/src/network/ssh.rs` `Pipes::open()`, `framework/crates/daemon/src/network/wire.rs` `initial_frames()`, `exchange_tables()`, `framework/crates/facade/src/machine.rs` `serve_stdio()` | `framework/tests/tests/machines.rs` `a_saved_default_home_uses_one_ssh_login_after_daemon_restart`, `an_unstamped_build_uses_the_sequential_ssh_bootstrap` | implemented |
+| NET-54 | WHEN an authenticated saved dial opens a session, THE daemon MUST remember its reader for later dials. IF the early bootstrap or a saved reader fails before identifying the login, THE attempt MUST try the sequential bootstrap once before issuing a build decision or forwarded request. A saved hint requires fresh discovery. | `framework/crates/daemon/src/network/ssh.rs` `discover_reader()`, `Pipes::prepare()`, `framework/crates/daemon/src/network/mod.rs` `Registered::activate_with_saved()`, `framework/crates/daemon/src/store/machines.rs` `Store::remember_ssh_reader()` | `framework/tests/tests/machines.rs` `a_saved_reader_is_replaced_after_the_login_shell_changes`, `a_first_cold_dial_can_use_the_sequential_login` | implemented |
+| NET-55 | WHEN a background agents watch uses a new machine session, THE daemon MUST wait until the first foreground reply is read or queued, or 500 ms have elapsed since session activation with no foreground request in flight, or 3 s have elapsed since session activation. | `framework/crates/daemon/src/network/mod.rs` `Network::watch_with_observer()`, `framework/crates/daemon/src/network/session.rs` `Peer::wait_for_agent_watch()` | `framework/crates/daemon/src/network/tests.rs` `the_first_send_answers_before_the_agents_watch`, `framework/crates/daemon/src/network/session/tests.rs` `the_agents_watch_starts_after_the_idle_grace`, `the_agents_watch_waits_past_the_grace_for_a_reply_in_flight`, `the_agents_watch_starts_when_the_request_in_flight_is_abandoned`, `the_agents_watch_starts_at_the_cap_without_a_reply`, `framework/tests/tests/machines.rs` `an_idle_route_syncs_active_and_ended_agent_records` | implemented |
 
 ### Invariants
 
@@ -441,12 +467,18 @@ Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framewo
   `framework/crates/facade/src/daemon_client.rs`.
 - Tests: `cargo test -p facade-scenarios --test machines`, `--test upgrade` and `--test lifecycle`;
   `cargo test -p facade-daemon network`; `ci/test_native_install.py` for the installers.
+  The opt-in `released_builds_keep_saved_cold_dials_compatible` scenario uses the 0.0.1 and 0.0.2
+  programs named by `FACADE_TEST_RELEASE_001` and `FACADE_TEST_RELEASE_002` in isolated homes.
+  Build the candidate with `FACADE_BUILD` set to its source commit time and full hash, separated by
+  a dot. The candidate must rank above the released 0.0.2 build.
 - Docs: `docs/framework/islands/architecture.md` (A machine connects on demand),
   `docs/framework/spec/interfaces/daemon-api.md` (DAPI-15), `docs/framework/spec/overview.md`,
   `docs/framework/islands/daemon.md`, `docs/product.md`, and this page.
 
 ### Pitfalls
 
+- A login startup hook that reads stdin can consume the early SSH frames. Startup files used for
+  a non-interactive SSH command need to leave stdin available for the bootstrap and machine protocol.
 - An operation on a running agent upgraded an older machine, and a machine on the way did a full wake that could
   install its own build behind it; fixed by `ensure_route_to_run` and `RouteAttempt::passing_through` (commit
   `6f5b121e8`).

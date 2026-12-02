@@ -963,6 +963,14 @@ pub(crate) fn delivery_receipt(
                 recipient.is_some_and(|agent| agent.resumable),
             ));
         }
+        Some(DeliveryFailure::SubmissionUnconfirmed)
+            if facade_base::model::message::is_unconfirmed_submission(delivery) =>
+        {
+            return Err(Problem::Operation(format!(
+                "Could not confirm delivery of {id} to {target}.\n{}\n{check}.",
+                facade_base::model::message::UNCONFIRMED_SUBMISSION
+            )));
+        }
         Some(DeliveryFailure::SubmissionUnconfirmed) => {
             return Err(Problem::Operation(format!(
                 "Could not confirm delivery of {id} to {target}.\n{check} before sending it again."
@@ -991,7 +999,10 @@ pub(crate) fn delivery_receipt(
                 "The guest did not read its inbox before the delivery deadline.".into()
             }
         }
-        Some(DeliveryFailure::InputUnknown | DeliveryFailure::Timeout) => {
+        Some(DeliveryFailure::InputUnknown) => {
+            format!("Facade could not recognize its message input.\n{check}, then try again.")
+        }
+        Some(DeliveryFailure::Timeout) => {
             format!(
                 "The delivery deadline passed before its terminal was ready.\n{check}, then try again."
             )

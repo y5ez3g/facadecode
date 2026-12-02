@@ -181,6 +181,16 @@ fn every_state_has_its_words() {
         ),
         (
             json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable", "tools_reason": "disconnected" }),
+            "Error (its Facade server's connection closed)",
+        ),
+        // START-46: an OpenCode run on a busy host showed its input and reported Idle, and its
+        // Facade tools had not connected 30 seconds after its start.
+        (
+            json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable", "tools_reason": "not_connected" }),
+            "Error (its Facade tools did not connect within 30 seconds of its start)",
+        ),
+        (
+            json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable" }),
             "Error (its CLI cannot use the Facade tools it was given)",
         ),
         (
@@ -504,7 +514,9 @@ fn waiting_for_delivery_prints_a_success_receipt_after_delivery() {
     assert_eq!(
         unconfirmed.to_string(),
         "error: Could not confirm delivery of m42@peer to Pixel (a3@peer).\n\
-         Check the terminal with 'facade attach a3@peer' or 'facade screen a3@peer' before sending it again."
+         Facade could not confirm the recipient submitted the message. Check the recipient's \
+         terminal before resending.\n\
+         Check the terminal with 'facade attach a3@peer' or 'facade screen a3@peer'."
     );
     let failed = delivery_receipt(
         &receipt(json!({

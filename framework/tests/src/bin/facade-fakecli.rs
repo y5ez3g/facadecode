@@ -24,7 +24,10 @@
 //! `FAKECLI_GROK_START_MS` (500 by default) after its start and after that answer, and keeps what is
 //! typed then as a draft on Enter: Grok Build queues it, and a delivery the readers let through too
 //! early stays in sight.
-//! For the stress test, `--flood` writes a line every 10 milliseconds until the agent stops.
+//! For the stress test, `--flood` writes a line every 10 milliseconds until the agent stops, and
+//! `FAKECLI_PRINT_MS=<ms>` adds a line above the input that often while it takes input. A
+//! message with a line `perf-ask <n>` is answered with `perf-reply <n>` through its MCP server, to
+//! the sender its header names (`auto_reply`).
 //! For the Attach exit test, `--attach-exit` waits for the exact line `finish` and exits with 23.
 //!
 //! Sessions: `--resume <id>` selects session `<id>`, as `FAKECLI_SESSION=<id>` does for a new
@@ -80,7 +83,8 @@
 //! `FAKECLI_SCREEN_FILE=<file>` prints the file's lines before drawing its input. `/fake screen`
 //! reads the same file again and sends its terminal sequences before the next draw.
 //! `FAKECLI_SIZE_LOG=<file>` records the terminal grid measured in the process, at start and on resize.
-//! `FAKECLI_WRAP_TRANSCRIPT=1` writes full transcript lines so the terminal wraps them.
+//! `FAKECLI_WRAP_TRANSCRIPT=1` writes full transcript lines so the terminal wraps them. Grok Build
+//! keeps the transcript inside the same right margin as its composer.
 //! `FAKECLI_IGNORE_KEYS` lists keys it ignores, `space` and `backspace`, comma-separated;
 //! `FAKECLI_NO_LEADING_SPACE=1` draws no space where its input starts; `FAKECLI_SPACE_SUGGESTS=<text>`
 //! draws `<text>` on the row under the input while the input starts with a space, as a CLI that
@@ -295,6 +299,8 @@ struct FakeCli {
     exit: Option<i32>,
     /// The MCP server it runs, until `/fake mcp stop`.
     server: Option<std::process::Child>,
+    /// Replies sent by [`FakeCli::auto_reply`].
+    replies: u64,
     /// The session selected.
     session: Option<String>,
     /// It draws Antigravity's screen and takes its plugin.
@@ -458,6 +464,12 @@ impl FakeCli {
     }
 
     fn paste(&mut self, text: String) {
+        // MSG-33: ConPTY's byte input reports Grok Build's Alt+Enter as Escape and Return.
+        let text = if cfg!(windows) && self.native == Some(Native::Grok) {
+            text.replace("\x1b\r", "\r")
+        } else {
+            text
+        };
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let placeholder = match self.native {
             Some(native) => native.placeholder(self.pastes + 1, &text).is_some(),
@@ -487,6 +499,48 @@ impl FakeCli {
             }
             None => {}
         }
+    }
+
+    /// For the performance suites: a message with a line `perf-ask <n>` is answered at once with
+    /// `perf-reply <n>`, sent to its sender through the CLI's MCP server, as a reply to it.
+    fn auto_reply(&mut self, text: &str) {
+        let Some(n) = text
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("perf-ask "))
+            .map(str::trim)
+        else {
+            return;
+        };
+        // `📨 Message m7 from Ada (a2@devbox)`: the reply goes to the address in parentheses.
+        let header = text.lines().next().unwrap_or_default();
+        let message = header
+            .split_whitespace()
+            .skip_while(|word| *word != "Message")
+            .nth(1);
+        // The first parentheses after " from ": the header may go on to name a call with its
+        // own parentheses, `answer with send_message(to=…)`.
+        let sender = header
+            .split_once(" from ")
+            .and_then(|(_, rest)| rest.split_once('('))
+            .and_then(|(_, rest)| rest.split_once(')'))
+            .map(|(address, _)| address);
+        let (Some(message), Some(sender), Some(server)) = (message, sender, self.server.as_mut())
+        else {
+            return;
+        };
+        let Some(input) = server.stdin.as_mut() else {
+            return;
+        };
+        self.replies += 1;
+        let call = serde_json::json!({
+            "jsonrpc": "2.0", "id": 1000 + self.replies, "method": "tools/call",
+            "params": {
+                "name": "send_message",
+                "arguments": { "to": sender, "reply_to": message, "text": format!("perf-reply {n}") },
+            },
+        });
+        let _ = writeln!(input, "{call}");
+        let _ = input.flush();
     }
 
     fn submit(&mut self) {
@@ -524,6 +578,7 @@ impl FakeCli {
             // fragments.
             let _ = log.write_all(format!("{}\n", encode_log_entry(at, &text)).as_bytes());
         }
+        self.auto_reply(&text);
         if self.agy {
             if first.trim() == "/mcp" {
                 self.open_panel();
@@ -812,16 +867,13 @@ impl FakeCli {
             "\x1b[1m{}\x1b[0m \x1b[2m(Facade Framework test CLI)\x1b[0m\r\n",
             self.name
         ));
-        let room = rows.saturating_sub(6);
-        let start = self.transcript.len().saturating_sub(room);
-        for line in &self.transcript[start..] {
-            if self.wrap_transcript {
-                frame.push_str(line);
-            } else {
-                // The transcript's row budget assumes one terminal row per line.
-                frame.push_str(truncate_columns(line, cols));
-            }
-            frame.push_str("\r\n");
+        if self.native != Some(Native::Grok) || self.menu.is_some() {
+            self.draw_transcript(
+                &mut frame,
+                cols,
+                rows.saturating_sub(6),
+                self.wrap_transcript,
+            );
         }
         let input_row = rows.saturating_sub(3);
         if let Some(question) = self.menu.as_ref() {
@@ -952,6 +1004,19 @@ impl FakeCli {
 }
 
 impl FakeCli {
+    fn draw_transcript(&self, frame: &mut String, cols: usize, room: usize, wrap: bool) {
+        let start = self.transcript.len().saturating_sub(room);
+        for line in &self.transcript[start..] {
+            // Without terminal wrapping, each transcript line occupies one row of the budget.
+            frame.push_str(if wrap {
+                line
+            } else {
+                truncate_columns(line, cols)
+            });
+            frame.push_str("\r\n");
+        }
+    }
+
     /// Oh My Pi 19.1.1's band has a colored status row, colored gutters and no lower rule.
     fn draw_omp_band(&self, frame: &mut String, cols: usize, rows: usize) {
         let draft = self.displayed_draft();
@@ -987,12 +1052,24 @@ impl FakeCli {
         let scrolled = shown.len() < lines.len();
         let lower = rows.saturating_sub(2);
         let upper = lower.saturating_sub(shown.len() + 1).max(1);
+        let starting_row = upper.saturating_sub(2).max(1);
+        let transcript_end = if self.grok_starting.is_some() {
+            starting_row
+        } else {
+            upper
+        };
+        // MSG-34. The real Grok Build transcript ends above the composer and at its right margin.
+        self.draw_transcript(
+            frame,
+            cols.saturating_sub(2),
+            transcript_end.saturating_sub(2),
+            false,
+        );
         if let Some(until) = self.grok_starting {
             let left = until.saturating_duration_since(Instant::now());
             let spent = self.grok_start.saturating_sub(left).as_secs_f32();
             frame.push_str(&format!(
-                "\x1b[{};1H   ⠋ Starting session… {spent:.1}s",
-                upper.saturating_sub(2).max(1)
+                "\x1b[{starting_row};1H   ⠋ Starting session… {spent:.1}s"
             ));
         }
         let rule = |count: usize| "─".repeat(count);
@@ -1891,6 +1968,7 @@ fn run() -> anyhow::Result<()> {
         status,
         exit: None,
         server,
+        replies: 0,
         session: None,
         agy,
         muse: std::env::var("FAKECLI_LOOK").is_ok_and(|look| look == "muse"),
@@ -1954,7 +2032,8 @@ fn run() -> anyhow::Result<()> {
             })
             .flatten()
     });
-    if native == Some(Native::Grok) && !app.grok_trust {
+    // With no start time it draws its input at once, not a spinner until its next tick.
+    if native == Some(Native::Grok) && !app.grok_trust && !app.grok_start.is_zero() {
         app.grok_starting = Some(Instant::now() + app.grok_start);
     }
     // Grok Build starts a new session with the ID `-s` gives it.
@@ -2037,7 +2116,7 @@ fn run() -> anyhow::Result<()> {
             match stdin.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    note_key_time("in", n);
+                    note_key_time(read_kind(&buffer[..n]), n);
                     if tx.send(buffer[..n].to_vec()).is_err() {
                         break;
                     }
@@ -2060,6 +2139,10 @@ fn run() -> anyhow::Result<()> {
     };
     let draw_interval = milliseconds("FAKECLI_DRAW_INTERVAL_MS");
     let mut draw_at = Instant::now();
+    let mut printing = milliseconds("FAKECLI_PRINT_MS")
+        .filter(|every| !every.is_zero())
+        .map(|every| (every, Instant::now() + every));
+    let mut printed: u64 = 0;
     loop {
         let mut dirty = false;
         // Nothing came for a while: an Escape that may begin a paste's start is the key alone, as a
@@ -2215,6 +2298,17 @@ fn run() -> anyhow::Result<()> {
             std::process::exit(code);
         }
         dirty |= app.tick();
+        // `FAKECLI_PRINT_MS`: a line of output that often, above the input, as a CLI at work.
+        if let Some((every, next)) = printing.as_mut()
+            && Instant::now() >= *next
+        {
+            *next += *every;
+            printed += 1;
+            app.transcript.push(format!(
+                "output {printed} 0123456789 abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            ));
+            dirty = true;
+        }
         if app.composer_gate.as_ref().is_some_and(|gate| gate.exists()) {
             app.composer_gate = None;
             dirty = true;
@@ -2383,17 +2477,27 @@ fn run_hooks() {
     std::thread::sleep(Duration::from_secs(3));
 }
 
-/// With `FAKECLI_KEYLOG=<file>`: notes in the file `<what> <microseconds since 1970> <bytes>`, as
-/// `in` when a read of its input returns and `out` once the frame that input drew is written, so
-/// that a test can split a key's echo into its ways in and out.
+/// What a read of input holds, for the key log: `paste` where a bracketed paste ends in it,
+/// `enter` where it has a carriage return, else `in`.
+fn read_kind(read: &[u8]) -> &'static str {
+    if read.windows(6).any(|part| part == b"\x1b[201~") {
+        "paste"
+    } else if read.contains(&b'\r') {
+        "enter"
+    } else {
+        "in"
+    }
+}
+
+/// With `FAKECLI_KEYLOG=<file>`: notes in the file `<what> <ns> <bytes>`, the time on the clock of
+/// `facade_base::perf::now_ns`: `in`, `paste` or `enter` ([`read_kind`]) when a read of its input
+/// returns, and `out` once the frame that input drew is written, so that a test can split a key's
+/// echo or a message's delivery into the CLI's part and the rest.
 fn note_key_time(what: &str, bytes: usize) {
     let Some(path) = std::env::var_os("FAKECLI_KEYLOG") else {
         return;
     };
-    let at = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(|since| since.as_micros())
-        .unwrap_or(0);
+    let at = facade_base::perf::now_ns();
     if let Ok(mut log) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

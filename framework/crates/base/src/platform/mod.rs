@@ -4,6 +4,7 @@
 //! unless their documentation says otherwise, and the code of each system sits beside them.
 
 pub mod clipboard;
+pub mod clock;
 pub mod console;
 #[cfg(unix)]
 pub mod descriptors;
@@ -25,6 +26,8 @@ pub mod unix_process;
 mod io_thread;
 mod random;
 mod socket_paths;
+#[cfg(windows)]
+mod windows_token;
 
 pub use random::random_u64;
 

@@ -22,14 +22,14 @@ use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 use crate::{
     BoxInput, CountedScroll, Editor, EditorBand, EditorLiveNotice, EditorNoticeContext, EditorRail,
-    Frame, FrameSides, InputRule, Menu, MenuLinePattern, Prompt, Question, Scrolled,
+    Frame, FrameSides, InputRule, Menu, MenuLinePattern, PasteRule, Prompt, Question, Scrolled,
 };
 
 pub use paste::{
     could_be_paste_prefix, draft_backspace_count, is_full_draft, is_legacy_split_paste,
     is_own_draft, is_own_paste_tail, is_own_recovered_draft, is_paste_placeholder, is_same_draft,
-    settle_time, shows_original_text, shows_paste_end, shows_paste_placeholder, shows_whole,
-    with_paste_text,
+    settle_time, settle_time_with, shows_original_text, shows_paste_end, shows_paste_placeholder,
+    shows_whole, with_paste_text,
 };
 pub use probe::{ProbeVerdict, moved_input, restored, shape_of, space_taken, verdict_of};
 
@@ -82,6 +82,11 @@ pub struct BoxReading {
     pub line: Option<InputLine>,
     /// The visible draft and its logical end were painted during this paste.
     pub paste_drawing: Option<PasteDrawing>,
+    /// A complete prompt draft has unstyled text and a visible terminal cursor.
+    pub plain_draft: bool,
+    /// The real caret is at the end of a complete framed draft. Zero puts it after the last
+    /// text. A positive count proves that many unwrapped blank rows through the caret's row.
+    pub trailing_blank_rows: Option<usize>,
     /// Unknown because the only input row may be a hint or a draft. A space typed and taken back
     /// tells them apart.
     pub unsure: bool,
@@ -174,6 +179,8 @@ impl BoxReading {
             paste_tail: None,
             line: None,
             paste_drawing: None,
+            plain_draft: false,
+            trailing_blank_rows: None,
             unsure: false,
         }
     }
@@ -244,6 +251,21 @@ impl BoxReading {
     pub fn draft_hidden(&self) -> Option<HiddenRows> {
         let cut = self.line.as_ref().is_some_and(|line| line.cut);
         (self.info.hidden).or(cut.then_some(HiddenRows { above: 1, below: 0 }))
+    }
+
+    /// MSG-34: compares the whole literal paste, including the caret after its final spaces.
+    pub fn shows_literal_paste(&self, rule: &PasteRule, text: &str) -> bool {
+        let visible = text.trim_end_matches(' ');
+        self.plain_draft
+            && self.info.state == InputState::Draft
+            && self.draft_hidden().is_none()
+            && self.draft.as_deref() == Some(visible)
+            && !is_paste_placeholder(rule, visible)
+            && self.draft_cursor
+                == Some((
+                    text.rsplit('\n').next().unwrap_or_default().len(),
+                    visible.bytes().filter(|&byte| byte == b'\n').count(),
+                ))
     }
 
     /// Whether nothing of the input was read, as in the middle of a frame. It says nothing about what
@@ -396,17 +418,25 @@ fn read_box_in_frame(
         reading.paste_tail = None;
     }
     let wrapped_cursor = reading.wrapped_padding_cursor(view, cursor);
-    let paste_drawing = match paint {
+    let (paste_drawing, plain_draft, paste_screen) = match paint {
         BoxPaint::Paste(paint) if !screen.cursor_inferred => {
-            reading.paste_drawing(view, paint, cursor)
+            let drawing = reading.paste_drawing(view, paint, cursor);
+            let plain = matches!(rule, InputRule::Prompt(_))
+                && drawing.is_none()
+                && wrapped_cursor.is_none()
+                && view.cursor_visible
+                && cursor == view.cursor
+                && paint.output_frame_complete()
+                && reading.plain_draft(view, paint, cursor);
+            (drawing, plain, Some(paint))
         }
         BoxPaint::Cleanup(paint) => {
             if !reading.painted(rule, view, paint, wrapped_cursor.is_some(), cursor) {
                 reading = unknown("the CLI has not redrawn the input box after the cleanup write");
             }
-            None
+            (None, false, None)
         }
-        BoxPaint::Paste(_) | BoxPaint::None => None,
+        BoxPaint::Paste(_) | BoxPaint::None => (None, false, None),
     };
     let Reading {
         state,
@@ -456,18 +486,24 @@ fn read_box_in_frame(
             row.checked_sub(top)?,
         ))
     });
-    let redrawn = redraw_rows.zip(redraw).is_some_and(|(rows, terminal)| {
-        let mut drawn = false;
-        for row in rows {
-            for cell in screen.row(row).iter().filter(|cell| draws(cell)) {
-                if !terminal.frame_printed_cell(row, cell.column) {
-                    return false;
-                }
-                drawn = true;
-            }
-        }
-        drawn
-    });
+    let trailing_blank_rows = if matches!(rule, InputRule::Frame(_))
+        && state == InputState::Draft
+        && hidden.is_none()
+        && (view.cursor_visible || screen.own_cursor(cursor.1, cursor.0))
+        && let (Some(terminal), Some(draft), Some((byte, _)), Some(start), Some(rows)) = (
+            paste_screen,
+            draft.as_deref(),
+            draft_cursor,
+            draft_start,
+            &redraw_rows,
+        ) {
+        screen.framed_draft_blank_rows(draft, byte, start, rows, terminal)
+    } else {
+        None
+    };
+    let redrawn = redraw_rows
+        .zip(redraw)
+        .is_some_and(|(rows, terminal)| screen.redrew(rows, terminal));
     (
         BoxReading {
             info,
@@ -478,6 +514,8 @@ fn read_box_in_frame(
             paste_tail,
             line,
             paste_drawing,
+            plain_draft,
+            trailing_blank_rows,
             unsure,
         },
         redrawn,
@@ -725,6 +763,30 @@ impl Reading {
             }
         }
         painted_paste_end(view, screen, cursor, start, end?)
+    }
+
+    fn plain_draft(
+        &self,
+        view: &ScreenView,
+        screen: &facade_screen::Screen,
+        (column, bottom): (usize, usize),
+    ) -> bool {
+        let Some((left, top)) = self.draft_start else {
+            return false;
+        };
+        top <= bottom
+            && column >= left
+            && view.rows[bottom]
+                .iter()
+                .any(|cell| cell.column == column && cell.text() == " ")
+            && screen.cells_are_unstyled(bottom, left..column + 1)
+            && (top..bottom).all(|row| {
+                let end = view.rows[row]
+                    .iter()
+                    .rfind(|cell| cell.column >= left && cell.text() != " ")
+                    .map_or(left, |cell| cell.column + 1);
+                !view.continues[row + 1] && screen.cells_are_unstyled(row, left..end)
+            })
     }
 
     fn with_line(self, line: InputLine) -> Reading {
@@ -1122,6 +1184,51 @@ impl<'a> Screen<'a> {
         self.row(y)
             .iter()
             .any(|cell| cell.column == column && cell.inverse)
+    }
+
+    fn framed_draft_blank_rows(
+        &self,
+        draft: &str,
+        byte: usize,
+        (left, first): (usize, usize),
+        rows: &Range<usize>,
+        terminal: &facade_screen::Screen,
+    ) -> Option<usize> {
+        let (column, row) = self.cursor;
+        // The closing rule immediately follows the caret's row.
+        if row + 2 != rows.end {
+            return None;
+        }
+        let mut lines = draft.rsplit('\n');
+        let last_line = lines.next()?;
+        let last_text_row = first + lines.count();
+        match row.checked_sub(last_text_row)? {
+            0 => (byte >= last_line.len()).then_some(0),
+            blank_rows
+                if column == left
+                    && (last_text_row + 1..=row).all(|row| {
+                        self.continues.get(row) == Some(&false)
+                            && self.from(row, left).iter().all(|cell| cell.text() == " ")
+                    })
+                    && self.redrew(rows.clone(), terminal) =>
+            {
+                Some(blank_rows)
+            }
+            _ => None,
+        }
+    }
+
+    fn redrew(&self, rows: Range<usize>, terminal: &facade_screen::Screen) -> bool {
+        let mut drawn = false;
+        for row in rows {
+            for cell in self.row(row).iter().filter(|cell| draws(cell)) {
+                if !terminal.frame_printed_cell(row, cell.column) {
+                    return false;
+                }
+                drawn = true;
+            }
+        }
+        drawn
     }
 
     fn cursor_at(&self, column: usize, row: usize) -> bool {
@@ -2239,8 +2346,22 @@ impl<'a> Screen<'a> {
             .rev()
             .find(|&y| question.top.is_match(&self.lines[y]))?;
         let asked = top + 2 < upper - 1 && !shown(top + 1) && shown(top + 2) && !shown(upper - 1);
+        if !asked {
+            return None;
+        }
+        // TERM-56, MSG-29. Pi's package notice can leave its closing rule above a reply
+        // even after the heading scrolls out of view.
+        if let Some(notice) = &question.transcript_notice {
+            let first = (0..top)
+                .rev()
+                .find(|&y| question.top.is_match(&self.lines[y]))
+                .unwrap_or(0);
+            if notice.is_match(&self.lines[first..top].join("\n")) {
+                return None;
+            }
+        }
         let footer = (1..=question.footer_rows).all(|row| shown(lower + row));
-        asked.then_some((top, !footer))
+        Some((top, !footer))
     }
 
     /// A draft in an editor the screen has no room for, otherwise `none`. The CLI keeps the cursor's

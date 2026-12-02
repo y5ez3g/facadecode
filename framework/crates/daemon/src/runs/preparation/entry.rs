@@ -14,7 +14,7 @@ use std::sync::Mutex;
 
 use facade_base::base64;
 use facade_base::files::{create_private_folder_all, private_options, real_path};
-use facade_rules::ProjectEntry;
+use facade_rules::{EntryFormat, ProjectEntry};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -41,8 +41,14 @@ struct Written {
     file: PathBuf,
     /// The file's bytes just before Facade's latest write, in base64; None where it did not exist.
     original: Option<String>,
-    /// One of Facade's writes made the file's folder.
+    /// Whether Facade made the parent, retained for builds that only tracked one level.
     folder_made: bool,
+    /// STORE-16: how many consecutive parent folders Facade made, starting at the file.
+    #[serde(default)]
+    folder_levels_made: usize,
+    /// SEC-42: a whole JSON file is recognized by its value, including after recovery.
+    #[serde(default)]
+    whole_json: bool,
     /// What Facade's latest write left in the file, in base64.
     written: String,
 }
@@ -50,9 +56,29 @@ struct Written {
 const RECORD_VERSION: u32 = 1;
 
 impl Written {
+    fn folders(&self) -> usize {
+        self.folder_levels_made.max(usize::from(self.folder_made))
+    }
+
     /// The file holds what Facade's latest write left in it.
     fn left(&self, current: &[u8]) -> bool {
-        base64::decode(&self.written).is_ok_and(|written| written == current)
+        let Ok(written) = base64::decode(&self.written) else {
+            return false;
+        };
+        if !self.whole_json {
+            return written == current;
+        }
+        // The recorded path can use different casing than an existing directory. A link at any
+        // level could redirect cleanup away from the original project.
+        if self.file.ancestors().any(|path| {
+            fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+        }) {
+            return false;
+        }
+        serde_json::from_slice::<serde_json::Value>(&written).is_ok_and(|written| {
+            serde_json::from_slice::<serde_json::Value>(current)
+                .is_ok_and(|current| current == written)
+        })
     }
 }
 
@@ -72,14 +98,22 @@ impl Entries {
         let (before, text) = added(&file, entry)?;
         if let Some(text) = text {
             let earlier = state.written.get(&file).cloned();
+            let folders = file
+                .ancestors()
+                .skip(1)
+                .take(entry.file.components().count().saturating_sub(1))
+                .take_while(|folder| !folder.exists())
+                .count()
+                .max(earlier.as_ref().map_or(0, Written::folders));
             // What the file held just before this write is what it gets back: someone who saved it
             // without the entry while a run used it made that theirs.
             let written = Written {
                 version: RECORD_VERSION,
                 file: file.clone(),
                 original: before.as_deref().map(base64::encode),
-                folder_made: file.parent().is_some_and(|folder| !folder.exists())
-                    || earlier.as_ref().is_some_and(|earlier| earlier.folder_made),
+                folder_made: folders > 0,
+                folder_levels_made: folders,
+                whole_json: entry.format() == EntryFormat::Whole,
                 written: base64::encode(text.as_bytes()),
             };
             // The record comes first: a daemon that ends between the two finds a record whose
@@ -105,6 +139,9 @@ impl Entries {
         let Ok(file) = file_of(cwd, entry) else {
             return;
         };
+        if entry.check_links(&file).is_err() {
+            return;
+        }
         let Ok(current) = fs::read(&file) else {
             return;
         };
@@ -114,7 +151,8 @@ impl Entries {
             .get(&file)
             .cloned()
             .or_else(|| self.read_record(&file));
-        // An identical entry is this home's (`ProjectEntry::is_in`), which the run started with.
+        // An entry of this home's values is this home's, however the file lays it out
+        // (`ProjectEntry::is_in`), which the run started with.
         if entry.is_in(&current) || written.as_ref().is_some_and(|it| it.left(&current)) {
             if let Some(written) = written {
                 state.written.insert(file.clone(), written);
@@ -180,6 +218,15 @@ impl Entries {
         };
         let done = match written {
             Some(written) if written.left(&current) => restore(&written),
+            written if entry.format() == EntryFormat::Whole => {
+                // A whole file is either the unchanged write, which is restored above, or
+                // the person's file. This includes an equal file that predated the first hold.
+                if written.is_some() {
+                    log_kept(&file);
+                }
+                self.drop_record(&file);
+                return;
+            }
             written => {
                 let Some((rest, empty)) = entry.take_out(&current) else {
                     log_kept(&file);
@@ -188,7 +235,7 @@ impl Entries {
                 };
                 match written {
                     Some(written) if written.original.is_none() && empty => {
-                        remove(&file, written.folder_made)
+                        remove(&file, written.folders())
                     }
                     _ => write(&file, rest.as_bytes()),
                 }
@@ -241,7 +288,7 @@ fn restore(written: &Written) -> io::Result<()> {
             &written.file,
             &base64::decode(original).map_err(io::Error::other)?,
         ),
-        None => remove(&written.file, written.folder_made),
+        None => remove(&written.file, written.folders()),
     }
 }
 
@@ -291,12 +338,7 @@ fn file_of(cwd: &Path, entry: &ProjectEntry) -> Result<PathBuf, String> {
 /// it holds the entry already; or why it cannot have the entry. Rules say why for its content; a
 /// symbolic link stays as it is, as Facade's write would put a copy in its place.
 fn added(file: &Path, entry: &ProjectEntry) -> Result<(Option<Vec<u8>>, Option<String>), String> {
-    if fs::symlink_metadata(file).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
-        return Err(format!(
-            "{} is a symbolic link; Facade leaves it as it is, and the run has no Facade tools",
-            file.display()
-        ));
-    }
+    entry.check_links(file)?;
     let before = match fs::read(file) {
         Ok(bytes) => Some(bytes),
         Err(error) if error.kind() == ErrorKind::NotFound => None,
@@ -346,12 +388,14 @@ fn write(file: &Path, bytes: &[u8]) -> io::Result<()> {
     replaced
 }
 
-/// Removes a file Facade made, and its folder where Facade made that too and nothing else is in it.
-fn remove(file: &Path, folder_made: bool) -> io::Result<()> {
+/// Removes a file Facade made and its empty parent folders that Facade made.
+fn remove(file: &Path, folders: usize) -> io::Result<()> {
     fs::remove_file(file)?;
-    if folder_made && let Some(folder) = file.parent() {
+    for folder in file.ancestors().skip(1).take(folders) {
         // Another file keeps its folder.
-        let _ = fs::remove_dir(folder);
+        if fs::remove_dir(folder).is_err() {
+            break;
+        }
     }
     Ok(())
 }
@@ -407,6 +451,7 @@ mod tests {
                 config.to_string()
             }
             EntryFormat::Toml => format!("{text}\n[mcp_servers.db]\ncommand = \"db-mcp\"\n"),
+            EntryFormat::Whole => unreachable!("these fixtures merge the person's content"),
         }
     }
 
@@ -439,6 +484,90 @@ mod tests {
         }
     }
 
+    /// START-39, SEC-42, STORE-16: both Kiro runs hold the same whole file. After recovery a
+    /// reformat still counts as that file, and only the parent folders Facade made go with it.
+    #[test]
+    fn a_kiro_entry_is_shared_and_retires_after_its_last_run() {
+        for existing in [None, Some(".kiro"), Some(".KIRO")] {
+            let (_home, cwd) = project("entry-kiro");
+            let kiro = cwd.join(".kiro");
+            let existing = existing.map(|name| cwd.join(name));
+            if let Some(folder) = &existing {
+                fs::create_dir(folder).unwrap();
+            }
+            let keep_kiro = kiro.is_dir();
+            let entry = facade_rules::project_entry("kiro-cli", "facade-mcp", "facade").unwrap();
+            let file = cwd.join(&entry.file);
+            let entries = Entries::new(records(&cwd));
+            entries.hold("a1", &cwd, &entry).unwrap();
+            let contents: serde_json::Value =
+                serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            let reformatted = contents.to_string();
+            fs::write(&file, &reformatted).unwrap();
+            entries.hold("a2", &cwd, &entry).unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), reformatted);
+
+            drop(entries);
+            let entries = Entries::new(records(&cwd));
+            entries.recovered("a1", &cwd, &entry);
+            entries.recovered("a2", &cwd, &entry);
+            entries.unused();
+            entries.released("a1");
+            assert_eq!(fs::read_to_string(&file).unwrap(), reformatted);
+            entries.released("a2");
+            assert!(!file.exists());
+            assert!(!file.parent().unwrap().exists());
+            assert_eq!(kiro.is_dir(), keep_kiro);
+            assert!(existing.is_none_or(|folder| folder.is_dir()));
+        }
+    }
+
+    /// SEC-42: a whole file Facade found in place or that the person changed stays as it is.
+    #[test]
+    fn a_kiro_entry_is_removed_only_when_facade_wrote_its_value() {
+        let (_home, cwd) = project("entry-kiro-owned");
+        let entry = facade_rules::project_entry("kiro-cli", "facade-mcp", "facade").unwrap();
+        let file = cwd.join(&entry.file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let own = file.with_file_name("own.json");
+        let theirs = "{ \"name\": \"own\" }\n";
+        fs::write(&own, theirs).unwrap();
+        let same = entry.add(&file, None).unwrap().unwrap();
+        fs::write(&file, &same).unwrap();
+        let entries = Entries::new(records(&cwd));
+        entries.hold("a1", &cwd, &entry).unwrap();
+        entries.released("a1");
+        assert_eq!(fs::read_to_string(&file).unwrap(), same);
+
+        fs::remove_file(&file).unwrap();
+        entries.hold("a1", &cwd, &entry).unwrap();
+        let edited = same.replace("\"description\": \"Facade\"", "\"description\": \"Mine\"");
+        assert!(!entry.is_in(edited.as_bytes()));
+        fs::write(&file, &edited).unwrap();
+        entries.released("a1");
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+        assert_eq!(fs::read_to_string(&own).unwrap(), theirs);
+    }
+
+    /// STORE-16: the older record's single folder flag still restores its file and folder.
+    #[test]
+    fn a_project_entry_record_with_only_the_old_folder_flag_still_restores() {
+        let (_home, cwd) = project("entry-old-record");
+        let entry = facade_rules::project_entry("devin", "facade-mcp", "facade").unwrap();
+        let file = file_of(&cwd, &entry).unwrap();
+        let entries = Entries::new(records(&cwd));
+        entries.hold("a1", &cwd, &entry).unwrap();
+        let path = entries.record_path(&file);
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        record.as_object_mut().unwrap().remove("folder_levels_made");
+        record.as_object_mut().unwrap().remove("whole_json");
+        fs::write(path, serde_json::to_vec(&record).unwrap()).unwrap();
+        drop(entries);
+        Entries::new(records(&cwd)).unused();
+        assert!(!file.parent().unwrap().exists());
+    }
+
     /// A file the person saved without Facade's entry while a run used it gets back what they
     /// saved, not what it held before Facade's first write.
     #[test]
@@ -463,6 +592,45 @@ mod tests {
                 entry.format()
             );
         }
+    }
+
+    /// Grok Build saves its settings to `~/.grok/config.toml`, the project file of a run in the
+    /// home folder, laying the whole file out again while runs use it. A later run shares Facade's
+    /// table, a daemon that starts again still counts the run on it, and after the last run only
+    /// that table comes out: the settings Grok Build saved stay (SEC-42, STORE-16).
+    #[test]
+    fn a_toml_file_the_cli_saved_again_loses_only_facade_s_table() {
+        let (_home, cwd) = project("entry-saved-by-cli");
+        let server = json!({
+            "command": "/bin/sh",
+            "args": ["-c", "token=$FACADE_RUN_TOKEN\nexec \"$1\"", "facade-mcp"],
+        });
+        let entry = ProjectEntry::toml(".grok/config.toml", server);
+        let file = cwd.join(&entry.file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "[cli]\nchannel = \"unified\"\n").unwrap();
+        let settings = "[cli]\nchannel = \"unified\"\n\n[ui]\npermission_mode = \"ask\"\n";
+        let saved_by_cli = format!(
+            "{settings}\n[mcp_servers.facade]\ncommand = \"/bin/sh\"\nargs = [\n    \"-c\",\n    \
+             \"\"\"\ntoken=$FACADE_RUN_TOKEN\nexec \"$1\"\"\"\",\n    \"facade-mcp\",\n]\n\n\
+             [mcp_servers.facade.env]\nFACADE_RUN_TOKEN = \"${{FACADE_RUN_TOKEN}}\"\n\
+             FACADE_HOME = \"${{FACADE_HOME}}\"\n"
+        );
+        let entries = Entries::new(records(&cwd));
+        entries.hold("a1", &cwd, &entry).unwrap();
+        fs::write(&file, &saved_by_cli).unwrap();
+        entries.hold("a2", &cwd, &entry).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), saved_by_cli, "shared");
+        entries.released("a1");
+        entries.released("a2");
+        assert_eq!(fs::read_to_string(&file).unwrap(), settings);
+
+        entries.hold("a3", &cwd, &entry).unwrap();
+        fs::write(&file, &saved_by_cli).unwrap();
+        let recovered = Entries::new(records(&cwd));
+        recovered.recovered("a3", &cwd, &entry);
+        recovered.released("a3");
+        assert_eq!(fs::read_to_string(&file).unwrap(), settings);
     }
 
     #[test]

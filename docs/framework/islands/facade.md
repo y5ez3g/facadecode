@@ -81,8 +81,9 @@ resumable sessions and lists independent CLI sessions from the current folder. A
 sessions, and one that does not is named. A named `resume --machine` lists managed agents on that
 machine and provides references that include its selector. `list --local` and `resume --local` stay on this
 machine and open zero SSH connections even if they start the local daemon.
-Both tables show the latest native session name or the existing session preview in `SESSION`. A missing session name
-or preview displays as `-`. `facade status <AGENT>` shows the session name or preview from the same daemon lookup in
+Both tables show the native session name or preview in `SESSION`: an agent's from its record, which follows the CLI's at
+the session's capture, each turn end and the agent's end (DAPI-17), and a saved session's from the CLI's files. A missing session name
+or preview displays as `-`. `facade status <AGENT>` shows the session name or preview from the same agent record in
 `Session` and the full native session ID in `Session ID`. Each field shows `-` when its value is absent. A saved session's `REFERENCE`
 shows the daemon's selector for resuming it from the current folder, or the full session ID if the reply has no selector.
 
@@ -285,9 +286,10 @@ post-exit grace period. A removal or lost connection uses the corresponding Shel
 
 #### hooks
 
-`hooks.rs` handles the CLI's managed hooks. `session-start <file> [--skill]`, `session-prompt <file> <cli>`
+`hooks.rs` handles the CLI's managed hooks. `session-start [<file>] [--skill]`, `session-prompt <file> <cli>`
 and `title <file> [command]` write the session report only to the current run's private session file.
-`session-start` accepts and ignores the old `--skill` flag. `title` also passes the same input to the
+`session-start` uses `FACADE_AGENT` when called without a file, as Kiro's shared hook does.
+It accepts and ignores the old `--skill` flag. `title` also passes the same input to the
 configured title command. `instructions <cli>` uses
 the local run hint to read only the managed instructions file. `approve <cli>` uses the rule for approval of
 Facade Framework tools. Rules owns the CLI-specific input and output.
@@ -325,6 +327,8 @@ confirm both sides. Removal matches authorization to a machine ID so a machine r
 The hidden `machine serve` validates the first machine hello and its daemon API offer before opening the
 daemon socket. Invalid and incompatible offers receive a structured reply on the original request ID.
 A valid hello and its reply cross the relay byte for byte, and the session continues in both directions.
+When an exact-build saved bootstrap supplies an expected machine ID, the relay compares it with
+the daemon's hello before passing the prefetched table. (NET-6, NET-53)
 A passive `machine serve --no-start` returns 3 when Facade Framework is sleeping. The relay carries the
 authenticated peer's idle notification for Facade Framework to handle.
 

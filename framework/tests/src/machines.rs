@@ -3,7 +3,9 @@
 use std::fmt::Write;
 use std::path::Path;
 
-use facade_base::ssh::{REMOTE_UNIX_LOGIN_COMMAND, RemoteSystem, remote_platform_probe};
+use facade_base::ssh::{
+    REMOTE_COLD_UNIX_LOGIN_COMMAND, REMOTE_UNIX_LOGIN_COMMAND, RemoteSystem, remote_platform_probe,
+};
 
 use crate::{TestHome, install_script};
 
@@ -40,6 +42,12 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
     let keygen = crate::git_install().join("usr/bin/ssh-keygen.exe");
     let keygen = shell_path(&keygen);
     let login_command = shell_literal(REMOTE_UNIX_LOGIN_COMMAND);
+    // Framework 0.0.1 used the same Unix reader before it discarded the client's LC_ALL.
+    let first_release_login_command = shell_literal(
+        &REMOTE_UNIX_LOGIN_COMMAND
+            .replace(r#"if [ "${LC_ALL-}" = C ]; then unset LC_ALL; fi; "#, ""),
+    );
+    let cold_login_command = shell_literal(REMOTE_COLD_UNIX_LOGIN_COMMAND);
     let unix_probe = shell_literal(
         std::str::from_utf8(remote_platform_probe(RemoteSystem::Unix))
             .unwrap()
@@ -82,6 +90,8 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
         let password_only = shell_path(&home.folder().join("ssh-password-only"));
         let hold = shell_path(&home.folder().join("ssh-hold"));
         let attempts = shell_path(&home.folder().join("ssh-attempts"));
+        let discovery = shell_path(&home.folder().join("ssh-discovery"));
+        let legacy_login = shell_path(&home.folder().join("ssh-legacy-login-only"));
         let serves = shell_path(&home.folder().join("ssh-serves"));
         let wrong_key = shell_path(&home.folder().join("ssh-proof-other-key"));
         let existing_key = shell_path(&home.folder().join("existing-login-key.pub"));
@@ -124,12 +134,14 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
             targets,
             "  {target}|*@{target}|{ip}|*@{ip})
     if [ \"$effective_config\" = yes ]; then
+      printf '%s\\n' config >> {discovery}
       if [ \"$port\" = default ]; then port=22; fi
       test -n \"$source_known_hosts\"
       printf 'hostname %s\\nport %s\\nuserknownhostsfile %s\\nhashknownhosts false\\n' \"${{1#*@}}\" \"$port\" \"$source_known_hosts\"
       exit 0
     fi
     if [ \"$identify\" = yes ]; then
+      printf '%s\\n' identify >> {discovery}
       printf '%s\\n' 'debug1: Remote protocol version 2.0, remote software version OpenSSH_9.6' > \"$proof\"
       exit 255
     fi
@@ -150,6 +162,10 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
     fi
     if [ -e {offline} ]; then
       printf '%s\\n' {disconnected} >&2
+      exit 255
+    fi
+    if [ \"$entrypoint\" = cold ] && [ -e {legacy_login} ]; then
+      printf '%s\\n' 'The login changed its shell.' >&2
       exit 255
     fi
     encoded_home={encoded_home}
@@ -275,7 +291,14 @@ while [ "$#" -gt 0 ]; do
 done
 [ "$#" -ge 1 ] || exit 64
 entrypoint=command
-if [ "$#" -eq 1 ] || {{ [ "$#" -eq 2 ] && [ "$2" = {login_command} ]; }}; then entrypoint=login; fi
+if [ "$#" -eq 1 ]; then
+  entrypoint=login
+elif [ "$#" -eq 2 ]; then
+  case "$2" in
+    {login_command}|{first_release_login_command}) entrypoint=login ;;
+    {cold_login_command}) entrypoint=cold ;;
+  esac
+fi
 case "$1" in
 {targets}  *) printf '%s\n' 'SSH destination does not name a test machine' >&2; exit 64 ;;
 esac
@@ -284,6 +307,15 @@ shift
 if [ "$#" -eq 5 ] && [ "$1 $2 $3 $4 $5" = "facade machine serve --home-hex $encoded_home" ]; then
   printf '%s\n' wake >> "$serves"
   exec "$program" machine serve --home-hex "$encoded_home"
+fi
+# The cold reader takes one escaped bootstrap line and leaves the prefetched frames for it.
+if [ "$entrypoint" = cold ]; then
+  IFS= read -r bootstrap || exit 64
+  command=$(printf '%b' "$bootstrap") || exit 64
+  case "$command" in
+    'exec sh -c '*'facade-bootstrap-begin'*) set -- "${{command#exec }}" ;;
+    *) printf '%s\n' 'expected the cold Unix bootstrap' >&2; exit 64 ;;
+  esac
 fi
 # After the login command the first input line is the platform probe. The next command may span lines
 # in its quoted script. Consume exactly through its verified machine-serve line so the

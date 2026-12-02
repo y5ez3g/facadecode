@@ -94,7 +94,7 @@ flowchart LR
 | `lib.rs` | Starts and serves this home, schedules the hourly sweep and owns shared saved-connection, numbering and receipt policy. |
 | `store/` | Owns SQLite schema, migrations, table handles and transactions. The daemon publishes saved connections after the store commits. |
 | `operations.rs` | Starts, stops, resumes, renames and removes runs and records their exits. |
-| `resume.rs` | Finds stopped Agents and saved sessions and routes a chosen resume target. A local listing reads this machine and the supplied folder. A saved candidate carries an eight-character selector if it uniquely matches across the folder's saved sessions, including hidden ones, or the full ID. A session an agent's record holds is that agent's in the listing and in a resume by session selector. A named Shell listing reads managed Agents on the selected machine. The holder reads native names or previews using the recorded session ID and launch choices. A resume finds a saved session even when its CLI's program does not start on this machine, so its start says why; the listing offers only sessions whose program starts. A resume from another machine, or one with no environment of its own, takes this machine's login environment and says so to the start, as a start does. |
+| `resume.rs` | Finds stopped Agents and saved sessions and routes a chosen resume target. A local listing reads this machine and the supplied folder. A saved candidate carries an eight-character selector if it uniquely matches across the folder's saved sessions, including hidden ones, or the full ID. A session an agent's record holds is that agent's in the listing and in a resume by session selector. A named Shell listing reads managed Agents on the selected machine. An ended agent's row takes its native name or preview from the agent's record, which the holder writes using the recorded session ID and launch choices when the session is captured, at each turn end and when the agent ends (DAPI-17, DAPI-22). A resume finds a saved session even when its CLI's program does not start on this machine, so its start says why; the listing offers only sessions whose program starts. A resume from another machine, or one with no environment of its own, takes this machine's login environment and says so to the start, as a start does. |
 | `delivery.rs`, `command_replies.rs` | Deliver typed input, messages, initial prompts and results. A send keeps its typed target and reply reference through routing and replays receipts by request ID. The daemon serving a command-line request owns its in-memory reply waiter. |
 | `presence.rs` | Recovers Guests, retires their inboxes, validates an editor's terminal colors and maps those of a launch. |
 | `topics.rs`, `remote_agents.rs` | Maintain subscriptions, terminal viewers and each reachable peer's roster contribution. |
@@ -133,9 +133,9 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   can load the catalog and cannot register as a Guest. A native relay reconnecting to the same
   daemon needs its in-memory binding and renewed proof. A new daemon refuses a reconnect without
   the original binding. Each open request reserves its ID until its response task ends.
-- On Windows, the daemon keeps two Tokio workers for asynchronous work. The blocking pool has
-  up to ten threads and returns idle threads after 150 ms. Its SQLite connection uses a 128 KiB
-  page cache target with WAL and FULL synchronization.
+- The daemon's blocking pool has up to 64 threads and returns idle threads after one second on all
+  platforms. On Windows, the daemon keeps two Tokio workers for asynchronous work and its SQLite
+  connection uses a 128 KiB page cache target with WAL and FULL synchronization.
 - A terminal can request takeover by a newer build. The daemon checks the target daemon's
   supported API separately from the version negotiated with the keeper holding its CLIs.
   A compatible takeover hands each PTY back to the new daemon through `agent.sync`.
@@ -201,7 +201,7 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
 - The launch transaction and a resumed run's commit save the displayed executable and arguments
   formatted by the running machine. Runs redacts the injected credential before the display
   text goes to the store or actor. Inspection reads this value from the same run as its screen
-  facts. For a Terminal caller, inspection also reads the native session name or preview within the roster deadline.
+  facts. Inspection gives every caller the native session name or preview the agent's record holds (DAPI-17).
   A recovered keeper run with no committed launch has no displayed command.
 - A start or resume takes the private launch context off its caller's environment. Shell supplies
   the terminal colors it sampled. A managed MCP start samples the caller's terminal colors through
@@ -233,8 +233,8 @@ connection. [Store::open](../../../framework/crates/daemon/src/store/mod.rs) ·
 | Tables and keys | What they keep |
 |---|---|
 | `machine` singleton, `numbers` and `message_numbers` counters | The local machine UUID and name, and the next Agent and message numbers. Counters only advance. A machine UUID and local `aN` or `mN` identify the record across homes. A new store seeds the Agent counter above IDs held by the keeper. [Identity SQL](../../../framework/crates/daemon/src/store/mod.rs) (`SCHEMA`) · [Initialization](../../../framework/crates/daemon/src/store/mod.rs) (`initialize`) |
-| `agents`, `guests` and `agent_removals` by `agent_id` | Managed run and launch facts, session and creation-tree scope. A start receipt within its retention hour matches the request ID, starter machine, creator and nullable legacy window scope. Current v1 starts leave that window field absent. Guest rows retain their session, last-heard time and YOLO snapshot. Removal rows distinguish expiry from explicit removal. [Agent SQL](../../../framework/crates/daemon/src/store/mod.rs) (`SCHEMA`) · [Start receipt](../../../framework/crates/daemon/src/store/mod.rs) (`Store::find_start`) · [Guest SQL and saved YOLO](../../../framework/crates/daemon/src/store/guests.rs) (`GuestTable::keep_guest`) · [Removal SQL](../../../framework/crates/daemon/src/store/mod.rs) (`Store::delete_listed`) |
-| `saved_connections`, `known_machines` and `remembered_routes` by `machine_id` | SSH destination, optional remote Facade home and normalized argument vector, last advertised name and contact time, and remembered hop IDs. Old SSH rows without arguments read as a one-element vector containing the destination. Reachability comes from the live network and query results. [Machine SQL and readers](../../../framework/crates/daemon/src/store/machines.rs) (`add_tables`) |
+| `agents`, `guests` and `agent_removals` by `agent_id` | Managed run and launch facts, session, the session's native name (nullable, DAPI-17) and creation-tree scope. A start receipt within its retention hour matches the request ID, starter machine, creator and nullable legacy window scope. Current v1 starts leave that window field absent. Guest rows retain their session, last-heard time and YOLO snapshot. Removal rows distinguish expiry from explicit removal. [Agent SQL](../../../framework/crates/daemon/src/store/mod.rs) (`SCHEMA`) · [Start receipt](../../../framework/crates/daemon/src/store/mod.rs) (`Store::find_start`) · [Guest SQL and saved YOLO](../../../framework/crates/daemon/src/store/guests.rs) (`GuestTable::keep_guest`) · [Removal SQL](../../../framework/crates/daemon/src/store/mod.rs) (`Store::delete_listed`) |
+| `saved_connections`, `known_machines` and `remembered_routes` by `machine_id` | SSH destination, optional remote Facade home, normalized argument vector and learned SSH reader, last advertised name and contact time, and remembered hop IDs. Old SSH rows without arguments read as a one-element vector containing the destination. Reachability comes from the live network and query results. [Machine SQL and readers](../../../framework/crates/daemon/src/store/machines.rs) (`add_tables`, `remember_ssh_reader`) |
 | `messages` by number, `send_routes` by `(sender, request_id, target)` | Messages keep inbox, delivery, paste and result facts, including the reply marker on an original command-line request. A repeat send matches the sender and its machine, recipient and request ID within an hour. The origin keeps its resolved recipient and checked reply for that window plus the maximum send budget. Withdrawals, eligible removed-inbox receipts and confirmed command-line reply receipts are private. [Message and route SQL](../../../framework/crates/daemon/src/store/messages.rs) · [Cutoffs](../../../framework/crates/daemon/src/lib.rs) |
 
 The persisted launch choices are encoded in `agents.launch_options`. Run authentication has its
@@ -281,14 +281,14 @@ the live route. [Start transaction](../../../framework/crates/daemon/src/store/m
 
 #### Opening and upgrading a store
 
-The current database schema is `user_version = 7`. SQLite reserves this number for the application.
+The current database schema is `user_version = 8`. SQLite reserves this number for the application.
 The daemon and Keeper negotiate their API versions independently.
 
 Fresh stores initialize in their own transaction. The open path first refuses a nonempty development
 schema missing `saved_connections` before normal WAL setup. It disables checkpoint-on-close for that
 connection to preserve the existing database and WAL.
 
-Versions below 7 enter one migration transaction. For a version below 3, the daemon first snapshots known
+Versions below 8 enter one migration transaction. For a version below 3, the daemon first snapshots known
 machine names, adds normalized SSH arguments and last-seen timestamps, and creates the remembered-route and
 send-route tables and private receipt field. It adds Guest YOLO at version 0. Below 2 it adds the message
 withdrawal field and replaces the request index. Then it adds the agent start, launch, authentication and
@@ -304,8 +304,15 @@ uncommitted resume, it saves the Keeper's process ID and birth together so a lat
 match that run's stop receipt. Relay credentials continue to require their own evidence.
 Version 6 reads and writes its known columns and can reopen a stopped version 7 home. It uses
 version 6 notice behavior.
+
+Below 8 the migration adds nullable `saved_connections.remote_reader`. The daemon writes the reader
+of an admitted saved SSH session and consults it as a hint on the next dial. A null value leaves reader
+discovery to that dial. Facade Framework 0.0.1 and 0.0.2 skip migration when `user_version` is at or
+above their own version and use named route columns, so they can reopen a stopped version 8 home.
+(NET-54, STORE-3, STORE-4, STORE-15)
+
 The migration writes `user_version` in the same transaction. A failed migration rolls back and open fails.
-Version 7 or higher proceeds to normal reads. A newer layout may reach the ordinary writers if those reads succeed.
+Version 8 or higher proceeds to normal reads. A newer layout may reach the ordinary writers if those reads succeed.
 Recovery keeps unreadable agent rows and reserves their IDs. Keep a consistent backup of the whole stopped home
 and its workspace state before a format change. Opening a migrated store with older code has no general rollback
 guarantee. Use the backup if the change's approved rollback procedure requires it.

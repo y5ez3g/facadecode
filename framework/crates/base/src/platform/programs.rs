@@ -31,7 +31,7 @@ mod windows;
 #[cfg(windows)]
 use windows::{copy_from_start, place};
 #[cfg(windows)]
-pub use windows::{on_path, program_of, quoted_command, runnable};
+pub use windows::{is_batch_command, on_path, program_of, quoted_command, runnable};
 
 /// Facade Framework's programs by file name: `facade`, then its MCP server, which lies beside it.
 #[cfg(unix)]

@@ -68,6 +68,7 @@ fn native_probe(args: &[String]) -> anyhow::Result<Option<RemoteSystem>> {
         .arg("-E")
         .arg(&log)
         .args(words);
+    crate::perf_count!("spawn.ssh_probe", 1);
     wait_for_probe(&mut command)?;
     let data = files::read_limited(&log, LOG_LIMIT)?;
     Ok(parse_identification(&data))
@@ -80,6 +81,7 @@ fn uses_proxy_jump(args: &[std::ffi::OsString], directory: &Path) -> anyhow::Res
         .arg("-G")
         .args(args)
         .stdout(os::create_file(&output, files::Access::Account)?);
+    crate::perf_count!("spawn.ssh_config", 1);
     anyhow::ensure!(
         wait_for_probe(&mut command)?.success(),
         "could not read the effective SSH route"

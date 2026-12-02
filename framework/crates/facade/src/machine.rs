@@ -103,12 +103,16 @@ pub(crate) fn run(
             home,
             home_hex,
             no_start,
+            expected_machine_id,
         }) => {
             select_home(decode_home(home_hex, home)?);
+            // The home the connection names, which can differ from the one at the start.
+            facade_base::perf::start("serve");
             return serve_stdio(
                 BufReader::new(io::stdin()),
                 io::stdout().lock(),
                 !no_start,
+                expected_machine_id.as_deref(),
                 serve_socket,
             );
         }
@@ -246,15 +250,18 @@ fn serve_stdio(
     mut input: impl BufRead + Send + 'static,
     mut output: impl Write,
     wake: bool,
+    expected_machine_id: Option<&str>,
     serve_socket: &dyn Fn(bool) -> anyhow::Result<Option<ClientSocket>>,
 ) -> anyhow::Result<i32> {
     let Some(MachinePrelude { id, offered, line }) = read_machine_hello(&mut input, &mut output)?
     else {
         return Ok(0);
     };
+    facade_base::perf_mark!("c6.serve.hello", "");
     let Some(mut socket) = serve_socket(wake)? else {
         return Ok(3);
     };
+    facade_base::perf_mark!("c6.serve.daemon", "");
     socket.write_all(&line)?;
     let mut from_daemon = BufReader::new(socket.try_clone()?);
     let mut reply = Vec::new();
@@ -268,14 +275,16 @@ fn serve_stdio(
         ServeFailure::InvalidHelloAnswer
     );
     let accepted = if let ResponseBody::Result(result) = response.body {
-        decode_hello_result(result, &offered, ClientKind::Machine)
+        let hello = decode_hello_result(result, &offered, ClientKind::Machine)
             .context(ServeFailure::NoSession)?;
-        true
+        // NET-6, NET-53: leave a prefetched table unread when this is a different Facade home.
+        expected_machine_id.is_none_or(|expected| expected == hello.machine_id)
     } else {
         false
     };
     output.write_all(&reply)?;
     output.flush()?;
+    facade_base::perf_mark!("c6.serve.answered", "");
     if !accepted {
         return Ok(0);
     }
@@ -1264,7 +1273,7 @@ mod tests {
                 "jsonrpc": "2.0", "id": 42, "method": "hello", "params": params,
             }));
             let mut output = Vec::new();
-            let exit = serve_stdio(io::Cursor::new(input), &mut output, true, &|_| {
+            let exit = serve_stdio(io::Cursor::new(input), &mut output, true, None, &|_| {
                 panic!("a refused hello must not open a daemon socket")
             })
             .unwrap();

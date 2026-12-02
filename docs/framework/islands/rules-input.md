@@ -84,6 +84,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     as well, as Pi cuts its footer first, and unknown over a whole footer, never usable. Over a whole
     footer, an extension's rows or a footer of more rows may have taken the keys' place, and Pi's own
     input can stand under such rows too.
+    The question fallback skips a closing rule when `transcript_notice` matches the rows from
+    the previous rule or the viewport's first row. Pi recognizes the full `Package Updates Available`
+    notice and its `Packages:` list when that list starts the viewport (TERM-56, MSG-29).
   - Muse Code's frame also scrolls without a mark (`scrolls_unmarked`), its prompt row with the
     draft's first rows. A frame without its prompt row is then a draft cut above, as Pi's cut editor
     is, where it ends in the cursor's row, behind the text, and no menu shows.
@@ -113,6 +116,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     input frame, at or after the input column. Both colored hints still need the reversible
     space probe to distinguish them from a draft.
     Claude Code uses the same complete-frame check when losing focus removes its inverted cell.
+    Claude's upper rule can carry a history label after three dashes or a session or custom agent
+    name before the single dash at the right edge. The prompt and lower rule still identify the
+    complete frame.
     Its hardware cursor stays hidden and moves with the input caret. With `menus_overlay_frame`,
     a recognized menu takes precedence over a frame behind it while the cursor remains hidden.
   - Qoder's terminal setup reads as an interaction for either selected choice when the
@@ -299,7 +305,13 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       rounded up to a millisecond.
     - `PasteRule::retry_submit_time() -> Option<Duration>` gives the wait before checking a retained
       draft for another submission. Enable it where a submission key on an empty input is harmless.
-      The built-in CLIs with retry enabled use the same measured duration for both rules.
+      The built-in CLIs with retry enabled configure the same interval for both settings. For the
+      others it is a measured duration; Grok Build's 1000 ms is instead a margin over the slowest
+      clear measured on macOS, 73.6 ms, since its clear times on Windows under load are unmeasured.
+    - `PasteRule::trusts_undrawn_input() -> bool` (`paste.retry_undrawn`) lets the retry, and the
+      deadline cleanup of MSG-37, treat an input the CLI has not drawn since the submission key as
+      still showing the same draft. It is set where a CLI was seen to swallow the key without
+      drawing anything: Grok Build on Windows.
     - `is_same_draft(draft, seen, text, hidden) -> bool` compares the observed drafts, including the placeholder's paste number.
     - `is_paste_placeholder(&PasteRule, draft)` identifies any configured paste marker.
       `shows_paste_placeholder(&PasteRule, draft, text)` additionally checks its size against the paste.
@@ -312,6 +324,10 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       tail can locate the original last glyph with the start of the draft scrolled out.
       The blank count starts after the actual final grapheme, including a retained zero-width one.
       The caller establishes ownership of the box.
+    - `BoxReading::shows_literal_paste(&PasteRule, text)` checks the entire visible prompt draft
+      against the literal paste in a complete frame. Its cells through the real terminal caret
+      must be unstyled. The caret's position includes the paste's final ASCII spaces. The typist
+      uses this evidence for live Windows console submission (MSG-34).
     - `draft_backspace_count(&PasteRule, &BoxReading)` gives the observed size of a complete
       plain draft with the cursor at the end, including trailing cells. The caller establishes ownership.
     - `shows_whole(draft, text, hidden) -> bool`: a draft shows all of a message, alone or among other text. A placeholder or a scrolled draft does not.

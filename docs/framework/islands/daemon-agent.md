@@ -198,7 +198,7 @@ The terminal, as a `PtyIo`, and the input waiting for it.
 `LoggedScreen`: the agent's screen and its screen log, in memory or left in its files.
 
 - **Owns:** the `Screen`, the open screen log, the checkpoint being written and the count of checkpoints being written. The files in `framework/screens/<id>/`: `<g>.checkpoint` (size, a redraw with scrollback, a SHA-256 checksum), `<g>.log` (output, resize and synchronized-update-end records), and `current`, which names the published generation.
-- **Keeps:** Every change is logged before the screen takes it. After 4 MiB of output a checkpoint is taken at a clean point; at the log's 64 MiB cap one is forced, and the log says what a recovery from it loses. A full log reads no output until its checkpoint is written; a failed checkpoint is tried again later. A checkpoint is synced before `current` names it, and the folder is synced before older generations are deleted. Recovery starts from the published checkpoint or a valid older one. Folders and files are private through base (0700 and 0600 on Unix); a folder is synced through base, which needs nothing on Windows.
+- **Keeps:** Every change is logged before the screen takes it. After 4 MiB of output a clean checkpoint can start when fewer than two checkpoints are active. It holds its slot from capture through publication. When the slots are full the daemon keeps logging and can try again on the next output. At the log's 64 MiB cap a checkpoint is forced, and the log says what a recovery from it loses (TERM-48). A full log reads no output until its checkpoint is written. A failed checkpoint is tried again later. A checkpoint is synced before `current` names it, and the folder is synced before older generations are deleted. Recovery starts from the published checkpoint or a valid older one. Folders and files are private through base (0700 and 0600 on Unix); a folder is synced through base, which needs nothing on Windows.
 - **Never does:** touch the terminal; read CLI rules; know viewers; delete the agent's folder.
 - **Interface:** `create(folder, id, cols, rows)` (async), `recovered(folder, id, screen, log)`, `released(folder, id)`; changes: `feed(bytes) -> ParsedOutput`, `resize(cols, rows)`, `end_synchronized_update()`, `set_colors(TerminalColors)` (for the screen it holds and every screen it holds later); reads: `screen() -> &Screen`, `is_held()`; checkpoints: `checkpoint_if_due()`, `is_full()`, `checkpoint_running()`, `checkpoint_written()` (async), `finish_checkpoint(written)`; memory: `let_go()`, `hold()`, `hold_with_log()`, `finish()` (async). Recovery uses `recover`, `recover_after_clean_end` and `saved_size`; the daemon's lifecycle waits for `screen_writes()` to reach 0 before it exits or a newer build takes over.
 - `set_named_colors(&mut self, colors: TerminalColors)` replaces the three named slots, including
@@ -236,6 +236,9 @@ The terminal, as a `PtyIo`, and the input waiting for it.
     delivery waiting without a probe.
   - A start and the tools' connection get 30 seconds each. Time spent in an input interaction or
     a recognized sign-in screen does not count.
+  - At startup the actor reads the first complete screen with a usable composer as soon as the
+    input and tool gates are open (START-42, START-44, START-45, START-46). Other screen status reads
+    are scheduled 200 ms after the first pending output.
   - A CLI configured to reconnect at startup can replace its first MCP catalog connection.
     After that connection closes, the tools read `Connecting` during the original startup
     window before the run's first verified tool call. A verified tool call or an expired
@@ -296,11 +299,15 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     character. The stored message and initial prompt use their original text.
   - The submission key goes over a complete reading of the draft once it has shown for the CLI's settle
     time. A live paste into a verified empty input owns what appears while the typist is its only writer.
-    Console input needs the visible draft painted after the first paste write, with a logical
+    Console input checks the visible draft painted after the first paste write, with a logical
     ending or a paste marker. The typist takes that evidence from Rules, including the written
-    tail when a changed last glyph needs a following space or line break. Recovery matches
-    the text or paste placeholder. An external edit ends automatic submission and cleanup authority.
-    A person's Enter can still prove that they submitted the whole message. Unread frames keep
+    tail when a changed last glyph needs a following space or line break. For live Windows console
+    submission from a prompt composer, a complete unstyled draft with its caret at the end can
+    supply the evidence when its entire literal text matches and the completed paste is still
+    the terminal's last input (MSG-34). Recovery matches the text or paste placeholder.
+    An external edit ends automatic submission and cleanup authority.
+    A person's Enter can still prove that they submitted the whole message. If the draft disappears
+    while the actor checks that Enter, the delivery stays pending (MSG-35, MSG-39). Unread frames keep
     settle time running. A partial redraw ending inside the same live paste marker also keeps
     that time. Submission still requires the whole marker. A readable change restarts the wait.
     Enter submits a checked draft during Working, at rest, at startup and after recovery.
@@ -322,13 +329,19 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     delivery. Before settling, the actor drains the finite PTY prefix sampled when the empty frame
     is considered. A disconnected peer is read through EOF, with write boundaries retained until
     the receipt has been settled. A read error stops input and the pending receipt fails. The actor
-    waits through an unfinished update. A redraw of this draft or its same-numbered paste marker
+    waits through an unfinished update. If a synchronized update times out during an automatic
+    submission, the actor uses its composer row writes as empty evidence only when the CLI closes
+    the same update and the composer reads empty, as it does for other frames: a probed hint or
+    the rule's `submission_hint` counts (MSG-35, TERM-57).
+    A redraw of this draft or its same-numbered paste marker
     invalidates the pending empty frame. A person's Enter applies the same finite-prefix check
     to the whole-message evidence
     described under the actor. Evidence established before an edit remains available.
   - Repeating the submission key requires the current draft to have been drawn after that key's
-    write boundary and still belong to the typist. The CLI rule can allow up to three submission keys
-    at its retry interval. A fully readable changed draft with an established erase range can be
+    write boundary and still belong to the typist. Where the rule sets `retry_undrawn`, an input the
+    CLI has not drawn since that key was issued counts as still showing the same draft. The CLI rule
+    can allow up to three submission keys at its retry interval for each live delivery. The same
+    rule lets the deadline erase such an undrawn draft until that erase is handed over (MSG-37). A fully readable changed draft with an established erase range can be
     erased once and pasted again after a complete frame drawn empty after the erase write boundary.
     Both actions use the original deadline and hold limit.
   - A native Question report that begins after the paste or submission key reached the terminal,
@@ -340,7 +353,8 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     Short writes leave their unsent keys under the same gate. A key that may edit the draft
     suspends the tail until a report or fully redrawn menu accounts for it. After withdrawal, a
     fresh composer frame must show the owned remainder before the tail can pass the gate.
-    Before passing a possible edit, the actor revokes persisted recovery evidence. When the
+    Before passing a possible edit, the actor revokes persisted recovery evidence. The next
+    paste's grant commits the revocation and the new paste record together (MSG-10). When the
     CLI is waiting, the live cleanup stays available for revalidation by later output.
     A deadline in an unread frame can wait for a complete frame within the existing grace.
     A receipt is given once, by two `RESPONSE_GRACE` after the deadline, and says what is known then.

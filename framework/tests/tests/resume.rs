@@ -624,6 +624,56 @@ fn a_resumed_agent_keeps_its_id_name_and_session_and_starts_with_an_empty_screen
     assert_eq!(next.id, "a2", "a resume takes no agent number");
 }
 
+/// An ended agent of a CLI rule this build no longer has, as Cursor's `agent`, removed in 0.0.2, is
+/// not offered by `facade resume`; resuming it by name still says why it cannot (LIFE-23).
+#[test]
+fn resume_does_not_list_an_agent_whose_cli_rule_this_build_lacks() {
+    let home = TestHome::new("resume-gone-rule");
+    // A running agent keeps the keeper, which starts the next daemon after the crash below.
+    home.start_named_fake("worker", &[]);
+    let gone = home.start_named_fake("gone", &[("FAKECLI_SESSION", FIRST)]);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            inspected_agent(&home, &gone.address)["session"] == FIRST
+        }),
+        "the session was not recorded"
+    );
+    home.run_facade_ok(&["stop", &gone.address]);
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        inspected_agent(&home, &gone.address)["process"] == "ended"
+    }));
+    let listed = home.run_facade_ok(&["resume"]);
+    assert!(
+        Table::parse(&listed)
+            .row("REFERENCE", &gone.address)
+            .is_some(),
+        "{listed}"
+    );
+
+    rusqlite::Connection::open(home.path.join("framework/facade.db"))
+        .unwrap()
+        .execute(
+            "UPDATE agents SET rule = 'agent' WHERE agent_id = ?1",
+            [&gone.id],
+        )
+        .unwrap();
+    let old = home.kill_daemon();
+    home.wait_for_daemon_after(old, secs(30))
+        .expect("the keeper starts the next daemon");
+
+    let listed = home.run_facade_ok(&["resume"]);
+    assert!(
+        Table::parse(&listed)
+            .row("REFERENCE", &gone.address)
+            .is_none(),
+        "{listed}"
+    );
+    let refused = home.run_facade(&["resume", "-d", &gone.address]);
+    assert!(!refused.status.success());
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("is not in this build"), "{said}");
+}
+
 /// The Shell lists a stopped Agent and resumes its session and launch settings, attached by
 /// default or in the background with `-d`.
 #[test]
@@ -1545,6 +1595,164 @@ fn resuming_a_saved_session_after_removal_creates_a_new_agent() {
     );
 }
 
+/// Facade keeps an agent's native session name in its record: it reads it when the session is
+/// captured, at each turn end and when the agent ends. `agent.inspect`, `agent.list`, the agents
+/// subscription and `agent.resume_list` give it from the record to an editor as to a Terminal,
+/// also after the daemon restarts, and `agent.resume_list` never reads the CLI's files for it.
+/// (DAPI-17, DAPI-22, STORE-3)
+#[cfg(unix)]
+#[test]
+fn every_caller_reads_the_session_name_kept_in_the_agent_s_record() {
+    let home = TestHome::new("recorded-session-name");
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({ "clis": { "claude": { "type": "claude", "program": test_binaries().fakecli } } })
+            .to_string(),
+    )
+    .unwrap();
+    home.save_claude_session(FIRST, "the first conversation");
+    let terminal = || connect(&home);
+    let editor = || {
+        drop(connect(&home));
+        let mut wire = DaemonTestClient::open(&home);
+        let hello = wire.hello("ide", DAEMON_API_VERSIONS, json!({}));
+        assert_eq!(hello["result"]["api_version"], 1, "{hello}");
+        wire
+    };
+    let started = home
+        .command(&test_binaries().facade)
+        .args(["resume", "-d", &FIRST[..8]])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{}", stderr(&started));
+    let mut ide = editor();
+    let listed = ide.call_ok("agent.list", json!({}));
+    let reference = listed["agents"][0]["reference"].clone();
+    let id = reference["agent_id"].as_str().unwrap().to_string();
+    let address = listed["agents"][0]["address"].as_str().unwrap().to_string();
+    let inspected = |wire: &mut DaemonTestClient| {
+        wire.call_ok("agent.inspect", json!({ "target": reference }))["session_name"].clone()
+    };
+    // Captured with its session.
+    assert!(
+        wait_until(LOADED_TIMEOUT, || inspected(&mut ide)
+            == "the first conversation"),
+        "{}",
+        inspected(&mut ide)
+    );
+    assert_eq!(inspected(&mut terminal()), "the first conversation");
+    for mut wire in [editor(), terminal()] {
+        let listed = wire.call_ok("agent.list", json!({}));
+        assert_eq!(
+            listed["agents"][0]["session_name"], "the first conversation",
+            "{listed}"
+        );
+    }
+    let snapshot = ide.request("watch", json!({ "topic": "agents", "args": {} }));
+    let watch = snapshot["result"]["watch"].as_u64().unwrap();
+    let agents = &snapshot["result"]["snapshot"]["agents"];
+    assert_eq!(
+        agents[0]["session_name"], "the first conversation",
+        "{snapshot}"
+    );
+
+    // A rename in the CLI shows once the agent ends, in a change of the subscription.
+    let project = facade_base::files::real_path(&home.project).unwrap();
+    let folder: String = project
+        .to_string_lossy()
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+        .collect();
+    let transcript = home
+        .user_home()
+        .join(".claude/projects")
+        .join(folder)
+        .join(format!("{FIRST}.jsonl"));
+    let rename = |name: &str| {
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&transcript)
+            .unwrap();
+        let record = json!({ "type": "custom-title", "sessionId": FIRST, "customTitle": name });
+        writeln!(file, "{record}").unwrap();
+    };
+    rename("Renamed in the CLI");
+    assert_eq!(
+        inspected(&mut ide),
+        "the first conversation",
+        "no live lookup"
+    );
+    home.run_facade_ok(&["stop", &address]);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || ide.changes(watch).iter().any(|event| {
+            let agent = &event["change"]["agent"];
+            agent["reference"] == reference && agent["session_name"] == "Renamed in the CLI"
+        })),
+        "{:?}",
+        ide.changes(watch)
+    );
+    let resume_row = |wire: &mut DaemonTestClient| {
+        let started = std::time::Instant::now();
+        let listed = wire.call_ok("agent.resume_list", json!({ "folder": project }));
+        let took = started.elapsed();
+        let row = listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["agent"] == reference)
+            .unwrap_or_else(|| panic!("{listed}"))
+            .clone();
+        (row["session_name"].clone(), took)
+    };
+    for mut wire in [editor(), terminal()] {
+        assert_eq!(resume_row(&mut wire).0, "Renamed in the CLI");
+    }
+
+    // A later rename while it is ended shows nowhere: the record is the source.
+    rename("Renamed while ended");
+    let restarted = home.kill_daemon();
+    assert!(wait_until(LOADED_TIMEOUT, || home
+        .hello_result()
+        .is_none_or(
+            |hello| hello["pid"].as_i64() != Some(i64::from(restarted))
+        )));
+    for mut wire in [editor(), terminal()] {
+        assert_eq!(inspected(&mut wire), "Renamed in the CLI");
+        assert_eq!(resume_row(&mut wire).0, "Renamed in the CLI");
+        let snapshot = wire.request("watch", json!({ "topic": "agents", "args": {} }));
+        let agents = snapshot["result"]["snapshot"]["agents"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let agent = agents.iter().find(|agent| agent["reference"] == reference);
+        assert_eq!(
+            agent.unwrap()["session_name"],
+            "Renamed in the CLI",
+            "{snapshot}"
+        );
+    }
+
+    // A lookup of the agent's session now blocks: its run's session report is a pipe no one
+    // writes. The resume list does not read it.
+    let report = session_file(&home, &id);
+    std::fs::remove_file(&report).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(&report)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    for mut wire in [editor(), terminal()] {
+        let (name, took) = resume_row(&mut wire);
+        assert_eq!(name, "Renamed in the CLI");
+        assert!(
+            took < std::time::Duration::from_secs(1),
+            "the resume list took {took:?}"
+        );
+        eprintln!("agent.resume_list answered in {took:?}");
+    }
+}
+
 #[test]
 fn claude_and_pi_show_current_native_names_through_resume() {
     for (cli, resume_flag, ended_state, status_state) in [
@@ -1660,6 +1868,7 @@ fn claude_and_pi_show_current_native_names_through_resume() {
             let outcome = home
                 .command(&test_binaries().facade)
                 .env("FAKECLI_ARGS", &args)
+                .env("FAKECLI_STATUS", "1")
                 .args(["resume", "-d", reference])
                 .stdin(Stdio::null())
                 .output()
@@ -1677,12 +1886,21 @@ fn claude_and_pi_show_current_native_names_through_resume() {
             .row("CLI", cli)
             .unwrap_or_else(|| panic!("{active:?}"));
         let reference = active.cell(row, "REFERENCE").to_string();
+        // The record's name follows the CLI's at the session's capture and each turn end
+        // (DAPI-17), so a check waits for it.
         let list_cell = |reference, label| {
-            let table = home.list_table();
-            let row = table
-                .row("REFERENCE", reference)
-                .unwrap_or_else(|| panic!("{cli}: {table:?}"));
-            assert_eq!(table.cell(row, "SESSION"), label, "{cli}: {table:?}");
+            let cell = || {
+                let table = home.list_table();
+                let row = table
+                    .row("REFERENCE", reference)
+                    .unwrap_or_else(|| panic!("{cli}: {table:?}"));
+                table.cell(row, "SESSION").to_string()
+            };
+            wait_until(LOADED_TIMEOUT, || cell() == label);
+            assert_eq!(cell(), label, "{cli}");
+        };
+        let end_a_turn = |reference: &str| {
+            home.run_facade_ok(&["type", reference, "next", "--enter"]);
         };
         let status = |reference, label, value| {
             let text = home.run_facade_ok(&["status", reference]);
@@ -1712,6 +1930,7 @@ fn claude_and_pi_show_current_native_names_through_resume() {
         );
 
         rename(&mut history, 39, "Latest native name");
+        end_a_turn(&reference);
         list_cell(&reference, "Latest native name");
         grow(&mut history, 40..43);
         list_cell(&reference, "Latest native name");
@@ -1746,6 +1965,7 @@ fn claude_and_pi_show_current_native_names_through_resume() {
         let preview = "First unnamed prompt";
         let record = prompt_record(SECOND, "00000002", Some("00000001"), preview);
         writeln!(unnamed_history, "{record}").unwrap();
+        end_a_turn(unnamed);
         list_cell(unnamed, preview);
         session(unnamed, preview, SECOND);
     }
@@ -1798,12 +2018,21 @@ fn a_saved_row_s_reference_resumes_its_session_where_managed_sessions_share_its_
     };
     resume_in_background(ENDED, ENDED, "ended.args");
     resume_in_background(RUNNING, RUNNING, "running.args");
-    let active = home.list_table();
+    // DAPI-17: The CLI can write its argv before Facade learns its session name.
     let agent = |label| {
-        let row = active
-            .row("SESSION", label)
-            .unwrap_or_else(|| panic!("{label}: {active:?}"));
-        active.cell(row, "REFERENCE").to_string()
+        let mut reference = None;
+        assert!(
+            wait_until(LOADED_TIMEOUT, || {
+                let active = home.list_table();
+                reference = active
+                    .row("SESSION", label)
+                    .map(|row| active.cell(row, "REFERENCE").to_string());
+                reference.is_some()
+            }),
+            "{label}: {:?}",
+            home.list_table()
+        );
+        reference.unwrap()
     };
     let (ended, running) = (
         agent("the ended agent's conversation"),

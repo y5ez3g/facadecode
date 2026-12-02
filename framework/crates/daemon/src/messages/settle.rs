@@ -171,6 +171,10 @@ impl Deliveries {
                 }
             }
         }
+        facade_base::perf_mark!(
+            "c1.commit.result.start",
+            facade_base::perf::MessageKey(numbers.first().copied().unwrap_or_default())
+        );
         let recorded = blocking_in_place(|| {
             if cleaned_paste {
                 // An unissued reservation also withdraws. Only a confirmed erase can retire a
@@ -196,6 +200,10 @@ impl Deliveries {
                     .settle_with_withdrawals(&writes, &results, &withdrawals)
             }
         });
+        facade_base::perf_mark!(
+            "c1.commit.result.end",
+            facade_base::perf::MessageKey(numbers.first().copied().unwrap_or_default())
+        );
         if let Ok(written) = &recorded {
             for (number, incident) in failures {
                 if written.settled.contains(&number) {

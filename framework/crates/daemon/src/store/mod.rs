@@ -48,7 +48,7 @@ pub(crate) use messages::{
 use windows::WindowTable;
 
 /// The schema version written to SQLite's `user_version` after migration.
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 const FILE_NAME: &str = "facade.db";
 
 const SCHEMA: &str = "
@@ -178,6 +178,8 @@ pub(crate) struct LaunchDetails {
     pub(crate) started_at: Option<String>,
     pub(crate) source: Option<CreationSource>,
     pub(crate) options: Option<facade_rules::entries::LaunchOptions>,
+    /// The native session name Facade last read for the agent's session (DAPI-17, DAPI-22).
+    pub(crate) session_name: Option<String>,
 }
 
 /// The run identity retained for a reconnecting relay. It is never part of an agent view.
@@ -274,10 +276,25 @@ impl Store {
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(unreadable)?;
-        #[cfg(windows)]
-        connection
-            .pragma_update(None, "cache_size", -128)
-            .map_err(unreadable)?;
+        // The store sets its connection's page-cache target (ARCH-3).
+        #[cfg(any(windows, feature = "perf"))]
+        {
+            let cache_kib = cfg!(windows).then_some(128);
+            #[cfg(feature = "perf")]
+            let cache_kib = {
+                let measured: Option<i32> = super::perf_number("FACADE_PERF_SQLITE_CACHE_KIB")?;
+                anyhow::ensure!(
+                    measured.is_none_or(|kib| kib > 0),
+                    "FACADE_PERF_SQLITE_CACHE_KIB must be positive"
+                );
+                measured.or(cache_kib)
+            };
+            if let Some(kib) = cache_kib {
+                connection
+                    .pragma_update(None, "cache_size", -kib)
+                    .map_err(unreadable)?;
+            }
+        }
         if !has_tables {
             initialize(&mut connection, held)
                 .map_err(|err| anyhow::anyhow!("could not initialize {}: {err}", path.display()))?;
@@ -320,7 +337,12 @@ impl Store {
         let mut connection = self.connection.lock().unwrap();
         let done = connection.transaction().and_then(|transaction| {
             let value = work(&transaction)?;
+            let committing = facade_base::perf_now!();
             transaction.commit()?;
+            facade_base::perf_count!(
+                "sqlite.commit",
+                facade_base::perf::now_ns().saturating_sub(committing)
+            );
             Ok(value)
         });
         done.map_err(|err| anyhow::anyhow!("could not {}: {err}", what()))
@@ -333,7 +355,18 @@ impl Store {
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> anyhow::Result<T> {
         let connection = self.connection.lock().unwrap();
-        work(&connection).map_err(|err| anyhow::anyhow!("could not {}: {err}", what()))
+        // A measurement build counts a statement that changed rows as a commit, timed with it.
+        #[cfg(feature = "perf")]
+        let (changes, began) = (connection.total_changes(), facade_base::perf::now_ns());
+        let result = work(&connection);
+        #[cfg(feature = "perf")]
+        if connection.total_changes() != changes {
+            facade_base::perf::count(
+                "sqlite.commit",
+                facade_base::perf::now_ns().saturating_sub(began),
+            );
+        }
+        result.map_err(|err| anyhow::anyhow!("could not {}: {err}", what()))
     }
 
     /// Releases SQLite's unused pager memory. Blocks.
@@ -607,7 +640,7 @@ impl Store {
         let details = self.with(
             || format!("read the launch details of {agent_id}"),
             |connection| connection.query_row(
-                "SELECT started_at, creation_source, launch_options, creator, start_window_id, start_machine_id FROM agents WHERE agent_id = ?1",
+                "SELECT started_at, creation_source, launch_options, creator, start_window_id, start_machine_id, session_name FROM agents WHERE agent_id = ?1",
                 [agent_id],
                 |row| {
                     let source: Option<String> = row.get(1)?;
@@ -627,6 +660,7 @@ impl Store {
                         started_at: row.get(0)?,
                         source,
                         options: row.get::<_, Option<String>>(2)?.and_then(|data| serde_json::from_str(&data).ok()),
+                        session_name: row.get::<_, Option<String>>(6).ok().flatten(),
                     })
                 },
             ).optional(),
@@ -672,6 +706,26 @@ impl Store {
             },
         )?;
         Ok(())
+    }
+
+    /// Saves the native session name Facade read for an agent, or none; true where it changed.
+    /// Nothing once the record is deleted. Blocks. (DAPI-17, DAPI-22)
+    pub(crate) fn record_session_name(
+        &self,
+        agent_id: &str,
+        name: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        let changed = self.with(
+            || format!("save the session name of {agent_id}"),
+            |connection| {
+                connection.execute(
+                    "UPDATE agents SET session_name = ?1 \
+                     WHERE agent_id = ?2 AND session_name IS NOT ?1",
+                    params![name, agent_id],
+                )
+            },
+        )?;
+        Ok(changed > 0)
     }
 
     /// Deletes an agent's record and its inbox, in one transaction. The messages it sent stay in
@@ -1019,6 +1073,14 @@ fn migrate(
     if version < 7 {
         transaction.execute("ALTER TABLE agents ADD COLUMN creator_stop TEXT", [])?;
         messages::migrate_paste_evidence(&transaction)?;
+    }
+    if version < 8 {
+        // NET-54, STORE-4: 0.0.1 and 0.0.2 skip migration at higher user_version
+        // and use named saved-connection columns, so they can still open this store.
+        machines::add_saved_ssh_reader(&transaction)?;
+        // DAPI-17, DAPI-22: the native session name Facade last read. A new store runs this
+        // step too, after `initialize`, so new and migrated stores have the same table.
+        transaction.execute("ALTER TABLE agents ADD COLUMN session_name TEXT", [])?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
@@ -1710,5 +1772,131 @@ pub(crate) mod tests {
         let opened = Store::open(&framework, &[]).unwrap();
         assert_eq!(numbered(&opened.store), "m3");
         assert_eq!(opened.records[0].name, "Renamed");
+    }
+
+    /// Every table, index and column of a store, to compare two stores' layouts.
+    fn layout(path: &Path) -> Vec<String> {
+        let db = Connection::open(path).unwrap();
+        let tables: Vec<(String, String)> = db
+            .prepare(
+                "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let mut layout = Vec::new();
+        for (kind, name) in tables {
+            layout.push(format!("{kind} {name}"));
+            if kind == "table" {
+                let mut columns = db
+                    .prepare(
+                        "SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_info(?1)",
+                    )
+                    .unwrap();
+                let rows = columns
+                    .query_map([&name], |row| {
+                        Ok(format!(
+                            "  {}.{} {} notnull={} default={:?} pk={}",
+                            name,
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                            row.get::<_, Option<String>>(3)?,
+                            row.get::<_, i64>(4)?,
+                        ))
+                    })
+                    .unwrap();
+                layout.extend(rows.map(Result::unwrap));
+            }
+        }
+        layout
+    }
+
+    /// STORE-4, STORE-15, DAPI-17: a store Facade Framework 0.0.2 wrote (`user_version` 7, from
+    /// `framework/tests/tests/fixtures/store-v7.sql`) migrates to 8 and gains a null
+    /// `agents.session_name`; its rows stay, and its layout is a new store's.
+    #[test]
+    fn a_version_seven_store_gains_an_empty_session_name_and_matches_a_new_store() {
+        let old = framework("v7-session-name");
+        {
+            let db = Connection::open(old.join(FILE_NAME)).unwrap();
+            db.execute_batch(include_str!(
+                "../../../../tests/tests/fixtures/store-v7.sql"
+            ))
+            .unwrap();
+            let version: i64 = db
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+            assert_eq!(version, 7);
+        }
+        let opened = Store::open(&old, &[]).unwrap();
+        let ids: Vec<_> = opened
+            .records
+            .iter()
+            .map(|record| record.agent_id.as_str())
+            .collect();
+        assert_eq!(ids, ["a1"]);
+        assert_eq!(
+            opened.records[0].session.as_deref(),
+            Some("86da4482-2bae-4a45-b193-a5664c19826a")
+        );
+        assert_eq!(
+            opened.store.launch_details("a1").unwrap().session_name,
+            None
+        );
+        drop(opened);
+        let db = Connection::open(old.join(FILE_NAME)).unwrap();
+        let (version, unnamed): (i64, i64) = db
+            .query_row(
+                "SELECT (SELECT user_version FROM pragma_user_version),
+                        (SELECT count(*) FROM agents WHERE session_name IS NULL)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((version, unnamed), (8, 1));
+        drop(db);
+
+        let new = framework("v8-session-name");
+        drop(Store::open(&new, &[]).unwrap());
+        let migrated = layout(&old.join(FILE_NAME));
+        assert!(
+            migrated
+                .iter()
+                .any(|line| line.contains("agents.session_name TEXT notnull=0")),
+            "{migrated:#?}"
+        );
+        assert_eq!(migrated, layout(&new.join(FILE_NAME)));
+    }
+
+    /// DAPI-17, DAPI-22: the session name Facade read is kept with the record across a reopen,
+    /// and a write that changes nothing says so.
+    #[test]
+    fn a_session_name_is_kept_with_its_record_across_a_reopen() {
+        let framework = framework("session-name");
+        let store = Store::open(&framework, &[]).unwrap().store;
+        store.insert(&record("a1")).unwrap();
+        assert_eq!(store.launch_details("a1").unwrap().session_name, None);
+        assert!(
+            store
+                .record_session_name("a1", Some("Fix the login page"))
+                .unwrap()
+        );
+        assert!(
+            !store
+                .record_session_name("a1", Some("Fix the login page"))
+                .unwrap()
+        );
+        assert!(!store.record_session_name("a9", Some("No record")).unwrap());
+        drop(store);
+        let store = Store::open(&framework, &[]).unwrap().store;
+        assert_eq!(
+            store.launch_details("a1").unwrap().session_name.as_deref(),
+            Some("Fix the login page")
+        );
+        assert!(store.record_session_name("a1", None).unwrap());
+        assert_eq!(store.launch_details("a1").unwrap().session_name, None);
     }
 }

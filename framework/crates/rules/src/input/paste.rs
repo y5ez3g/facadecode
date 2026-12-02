@@ -454,9 +454,22 @@ pub fn with_paste_text(paste: &PasteRule, draft: &str, texts: &[String]) -> Stri
     given + &draft[copied..]
 }
 
-/// How long a message's own draft shows before submission, including the wait for each line.
+/// How long a message's own draft shows before submission, including the wait for each line (MSG-34).
 pub fn settle_time(paste: &PasteRule, text: &str) -> Duration {
-    Duration::from_millis(paste.enter_ms + line_count(text) as u64 * paste.line_ms)
+    settle_time_with(paste, text, None, None)
+}
+
+/// [`settle_time`], with the supplied waits replacing the corresponding rule settings (MSG-34).
+pub fn settle_time_with(
+    paste: &PasteRule,
+    text: &str,
+    enter_ms: Option<u64>,
+    line_ms: Option<u64>,
+) -> Duration {
+    Duration::from_millis(
+        enter_ms.unwrap_or(paste.enter_ms)
+            + line_count(text) as u64 * line_ms.unwrap_or(paste.line_ms),
+    )
 }
 
 /// Lines end at `\n`, `\r` or `\r\n`.
@@ -647,7 +660,7 @@ mod tests {
     fn a_placeholder_rule_alone_does_not_enable_legacy_split_pastes() {
         let fake = rule("fake");
         let prefix = "📨 Message ";
-        let lines = "m1 from command line\nhi";
+        let lines = "m1 from command line · no reply address: answer in your terminal\nhi";
         assert!(is_own_draft(fake, "[Pasted text #1 +1 lines]", lines, None));
         assert!(!is_legacy_split_paste(
             fake,
@@ -784,11 +797,12 @@ mod tests {
         let text = " \r\nfirst\r\nsecond\nthird\r\n ";
         assert!(is_own_draft(opencode, "[Pasted ~3 lines]", text, None));
         assert!(!is_own_draft(opencode, "[Pasted ~5 lines]", text, None));
+        // MSG-34 adds the per-line wait even when the fixed wait is zero.
         assert_eq!(
-            settle_time(agy, "a\nb\nc"),
-            Duration::from_millis(80 + 3 * 45)
+            settle_time_with(agy, "a\nb\nc", None, Some(45)),
+            Duration::from_millis(3 * 45)
         );
-        assert_eq!(settle_time(rule("muse"), "a"), Duration::from_millis(250));
+        assert_eq!(settle_time(rule("muse"), "a"), Duration::from_millis(120));
     }
 
     #[test]

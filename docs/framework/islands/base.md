@@ -19,7 +19,7 @@ to speak of, so every other crate can depend on it and it depends on none of the
 - The services' sockets: on macOS and Linux the socket folder `/tmp/facade-framework-<uid>/` and
   `keeper-<key>.sock` and `daemon-<key>.sock` in it; on Windows the named pipes
   `\\.\pipe\facade-framework-keeper-<key>` and `\\.\pipe\facade-framework-daemon-<key>`, which let in
-  their owner alone.
+  the service's account alone, across Windows logon sessions (SEC-14).
 - `framework/keeper.lock` and `framework/daemon.lock`, and the record in each. Both services use the same
   30-day retention policy for their own log in `framework/logs/`.
 - `framework/startup/` holds local startup attempts, with progress and outcomes tied to a generation and
@@ -211,16 +211,18 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   `format_command_reply_address` uses the assigned message ID and its machine selector to print `cN@machine`.
   `address::mcp` retains the earlier address spelling for existing references.
   `ssh` extracts the destination from the supplied OpenSSH login arguments and keeps the original
-  arguments in their order. A supplied or saved home gives the platform directly. When no home is
-  available, native OpenSSH reads the server identification before the login. The probe leaves
-  host trust read-only and ends before destination authentication. A native ProxyJump hop uses
+  arguments in their order. A supplied home gives the platform directly. A saved route can remember
+  its reader. When both are absent, native OpenSSH reads the server identification before the login.
+  The probe leaves host trust read-only and ends before destination authentication. A native ProxyJump hop uses
   existing host trust and noninteractive credentials. OpenSSH runs the user's `ProxyCommand`
   and `Match exec` as configured, including their own effects. Windows
   uses a shell request and detects CMD or PowerShell on the authenticated stream. The Unix exec
   request loads the login environment. C shells use their native `-l` startup. The first Unix
-  probe then switches to `/bin/sh` before any multiline bootstrap commands. The bootstrap probes
-  the selected remote home's launcher and reads the
-  client's install or serve decision.
+  probe then switches to `/bin/sh` before any multiline bootstrap commands. The saved Unix command
+  reader takes one escaped bootstrap line and leaves the queued v1 hello and table for an exact stamped build
+  match. The bootstrap probes the selected remote home's launcher. A different build discards those
+  early frames before reading the initiator's install or serve decision. C shells keep their native
+  login and ordinary sequential bootstrap. (NET-53, NET-54)
   A permitted installation of a missing or lower-ranked build pins the complete local BUILD
   and verifies the selected launcher.
   A higher remote build requires a local upgrade. The bootstrap writes `ready` before running
@@ -397,8 +399,10 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
   before any child can start: atomically on Linux, under
   `FORK_LOCK` elsewhere. A process is known by its ID and birth, never its ID alone, and a group
   is signalled only while a member shows it is the same group. The socket folder is this user's
-  alone (0700), and on Windows each pipe lets in its owner alone and a client checks the server's
-  user. On Unix the home, `framework/` and `framework/logs/` must be this user's, or a service refuses to
+  alone (0700). On Windows the pipe's owner and sole access entry are the server's account SID, and a client
+  checks the server's account SID (SEC-15). If Windows denies process query access, the client compares
+  its account SID with the connected pipe's owner SID. On Unix the home, `framework/` and
+  `framework/logs/` must be this user's, or a service refuses to
   start in them; `framework/` and `framework/logs/` are made this user's alone, and the home keeps the mode
   the person gave it; on Windows they inherit their folders' access. A run is only ever given a
   launcher's path, never a build's program, so its next hook or MCP server is the current build's.
@@ -435,15 +439,16 @@ What a model reads at Facade API v1's MCP entry point in `framework/crates/base/
 - **Keeps** one table for `tools/list` and `tools/call`. `for_connection` tells a Guest how to read
   incoming replies and notices after sending. `for_managed` explains how to answer a `📨 Message`
   using `send_message` with the sender's address and the message number. It also explains the
-  unnumbered `🔔` notices. The first line gives each role its whole message flow. A Guest sends
-  first and repeats 30-second reads while awaiting replies. A managed agent copies the address
-  and message number from an addressed message and answers an unaddressed one in its terminal.
+  unnumbered `🔔` notices. The managed first line gives the whole reply rule in at most 250
+  characters for Codex. A Guest repeats 30-second reads while awaiting replies and answers a new
+  message using the inbox row. A managed agent copies the address and ID from an addressed message's
+  reply clause and passes its answer as `text`. It answers an unaddressed message in its terminal.
   It omits `reply_to` for a new message and ends its turn while waiting for replies to arrive as input.
   The managed instructions end with the run's reach under its saved YOLO setting, address,
   creator, folder and machine.
 - **Never keeps** a text used only by tests.
-- **Input:** the daemon supplies `ManagedRun` from the agent's run. MCP `initialize` and run hooks
-  use the instructions according to the CLI's rule.
+- **Input:** the daemon supplies `ManagedRun` from the agent's run. The CLI's rule selects MCP
+  `initialize`, a run hook, an extension or a CLI-specific file to deliver the managed instructions.
 - **Interface:** `instructions::{for_connection, for_managed, Creator, ManagedRun}` and
   `tools::DEFINITIONS`.
   The [Facade Framework MCP contract](../spec/interfaces/mcp.md)

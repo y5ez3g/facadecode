@@ -250,7 +250,9 @@ fn a_guest_waits_for_the_reply_to_its_message() {
     let original = sent["data"]["id"].as_str().expect("the send receipt ID");
     let (inbox_id, _) = original.split_once('@').expect("the full message address");
     let guest_name = guest_row["name"].as_str().expect("the Guest's name");
-    let expected = format!("📨 Message {inbox_id} from {guest_name} ({guest_address})\n{request} ");
+    let expected = format!(
+        "📨 Message {inbox_id} from {guest_name} ({guest_address}) · only send_message reaches the sender: answer with send_message(to=\"{guest_address}\", reply_to=\"{inbox_id}\", text=…)\n{request} "
+    );
     assert!(
         wait_until(secs(10), || home.submitted_messages().contains(&expected)),
         "the fake terminal did not accept the Guest's message: {}",
@@ -753,7 +755,9 @@ fn a_started_agent_s_commands_act_for_it_not_for_the_guest_that_started_it() {
     );
     assert_eq!(
         home.submitted_messages(),
-        ["📨 Message m1 from command line\nfrom-the-helper "],
+        [
+            "📨 Message m1 from command line · no reply address: answer in your terminal\nfrom-the-helper "
+        ],
         "the message is the command line's, not the Guest's"
     );
 }
@@ -846,7 +850,7 @@ fn an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay(
 /// SEC-19: a relay that presents a run credential no run holds is never taken for a Guest. Its
 /// MCP handshake and tool list answer as a Guest's do, but every tool call is refused with the
 /// reason and nothing joins the roster; the daemon logs the refusal once, without the credential.
-/// A relay without a credential still joins as a Guest.
+/// MCP-2: A relay without a credential still gets the Guest instructions and joins as a Guest.
 #[test]
 fn a_relay_whose_run_credential_matches_no_run_is_refused_and_never_a_guest() {
     let home = TestHome::new("stale-credential");
@@ -893,7 +897,11 @@ fn a_relay_whose_run_credential_matches_no_run_is_refused_and_never_a_guest() {
         !log.contains(&credential),
         "the log keeps the credential out"
     );
-    let (_, joined) = member(&home);
+    let (guest, joined) = member(&home);
+    assert_eq!(
+        guest.initialized()["result"]["instructions"],
+        facade_base::instructions::for_connection()
+    );
     assert_eq!(joined["type"], "guest", "{joined}");
 }
 
@@ -1002,7 +1010,14 @@ fn a_member_and_what_waits_for_it_outlast_a_daemon_restart() {
     assert_eq!(read["data"]["messages"].as_array().map(Vec::len), Some(1));
     let sent = sender.tool_answer(sending);
     assert_eq!(sent["status"], "success", "{sent}");
-    assert_eq!(sent["data"]["delivery"], "waiting_in_inbox", "{sent}");
+    // The send was in flight when the daemon exited, so its answer comes from the next daemon once
+    // the sender's relay reconnects. That can be after the member's read, which makes it
+    // read_by_recipient; both states are true at the moment of the answer.
+    assert!(
+        ["waiting_in_inbox", "read_by_recipient"]
+            .contains(&sent["data"]["delivery"].as_str().unwrap_or_default()),
+        "{sent}"
+    );
     let kept = guest_rows(&home);
     assert_eq!(
         kept.iter().map(|row| &row["address"]).collect::<Vec<_>>(),

@@ -48,13 +48,12 @@ pub use project_entry::{EntryFormat, ProjectEntry};
 pub use session_report::SessionReport;
 pub(crate) use session_report::{Hooked, install_hook};
 
-/// The `facade` server of `program` that the runs of `cli` in a folder share in a project MCP
-/// file, for a CLI that reads MCP servers only from its own files and the project's: Devin's and
-/// Grok Build's. None for any other.
-pub fn project_entry(cli: &str, program: &str) -> Option<ProjectEntry> {
+/// The entry a CLI's runs share in a folder. Kiro's agent also names the `facade` hook program.
+pub fn project_entry(cli: &str, program: &str, facade: &str) -> Option<ProjectEntry> {
     match cli {
         "devin" => Some(devin::project_entry(program)),
         "grok" => Some(grok::project_entry(program)),
+        "kiro-cli" => Some(kiro::project_entry(program, facade)),
         _ => None,
     }
 }
@@ -156,11 +155,7 @@ pub(crate) struct Wiring {
     pub(crate) title: Option<(String, PathBuf)>,
     /// The CLI reads a session reporter from a configuration supplied through `args`.
     pub(crate) captures: bool,
-    /// A managed native profile has a name that a resumed session can retain.
-    pub(crate) profile_name: Option<String>,
-    /// One native configuration file read from the workspace, named relative to its root.
-    pub(crate) workspace_file: Option<(PathBuf, String)>,
-    /// The `facade` server the runs in the folder the CLI starts in share in a project MCP file.
+    /// The `facade` server the runs in the folder the CLI starts in share in a project file.
     /// It holds no run's identity.
     pub(crate) project_entry: Option<ProjectEntry>,
 }
@@ -196,7 +191,8 @@ pub(crate) fn wire_managed(
     words: &[String],
     managed: &ManagedServer<'_>,
     environment: &BTreeMap<String, String>,
-    profile: Option<&str>,
+    resume: Option<&str>,
+    saved_profile: &dyn Fn() -> Option<String>,
     startup_folder: Option<&Path>,
 ) -> Result<Option<ManagedWiring>, String> {
     let cli = rule.cli.as_str();
@@ -250,7 +246,7 @@ pub(crate) fn wire_managed(
         }
         "agy" => (run_tools::agy_managed(server, credential), uses_credential),
         "copilot" => (
-            copilot::tools(rule, words, server.cwd, &entry, environment),
+            copilot::tools(rule, words, server, &entry, environment),
             uses_credential,
         ),
         "devin" => (
@@ -262,15 +258,22 @@ pub(crate) fn wire_managed(
             uses_credential,
         ),
         "kiro-cli" => {
-            let name = profile.ok_or("Kiro's managed profile could not be selected")?;
-            (kiro::tools(name, server, &entry), uses_credential)
+            let profile = kiro::selected_profile(
+                rule,
+                words,
+                server.cwd,
+                environment,
+                resume,
+                saved_profile,
+            )?;
+            (kiro::tools(profile, server, credential)?, uses_credential)
         }
         "qoder" => (
             qoder::tools(rule, words, server, &entry, environment)?,
             uses_credential,
         ),
         "omp" => (omp::tools(server, &entry), uses_credential),
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "perf"))]
         "fake" => (run_tools::fake_run(server, &entry), uses_credential),
         _ => return Ok(None),
     };
@@ -285,31 +288,6 @@ pub(crate) fn wire_managed(
     }))
 }
 
-/// The native profile a run of `rule`'s CLI uses, for a CLI that keeps one: Kiro's. A resume of
-/// session `resume` has the profile the CLI saved with it, which `saved` reads from the CLI's
-/// history where the profile is not the person's own choice.
-pub(crate) fn native_profile(
-    rule: &Rule,
-    words: &[String],
-    session: Option<&SessionReport<'_>>,
-    server: Option<&ManagedServer<'_>>,
-    environment: &BTreeMap<String, String>,
-    resume: Option<&str>,
-    saved: &dyn Fn() -> Option<String>,
-) -> Result<Option<String>, String> {
-    if rule.cli != "kiro-cli" {
-        return Ok(None);
-    }
-    let location = server
-        .map(|managed| (managed.server.folder, managed.server.cwd))
-        .or_else(|| session.map(|session| (session.folder(), session.cwd)));
-    location
-        .map(|(folder, cwd)| {
-            kiro::selected_profile(rule, words, folder, cwd, environment, resume, saved)
-        })
-        .transpose()
-}
-
 /// Adds a session reporter to the CLI's native configuration. Returns whether the rule uses this
 /// route. The configuration must be supplied in the launch before the reporter can run.
 pub(crate) fn report_session(
@@ -318,18 +296,6 @@ pub(crate) fn report_session(
     session: Option<&SessionReport<'_>>,
     server: Option<&ManagedServer<'_>>,
 ) -> bool {
-    if cli == "kiro-cli"
-        && let Some(name) = wiring.profile_name.take()
-    {
-        let native_server = server.map(|managed| &managed.server);
-        let folder = session
-            .map(SessionReport::folder)
-            .or_else(|| native_server.map(|server| server.folder));
-        if let Some(folder) = folder {
-            kiro::profile(wiring, folder, name, session, native_server);
-        }
-        return false;
-    }
     let Some(session) = session else {
         return false;
     };
@@ -413,13 +379,14 @@ pub(crate) fn remove_wiring_environment(cli: &str, env: &mut BTreeMap<String, St
     session_report::unhook(cli, env);
     run_tools::unwire(cli, env);
     if cli == "devin" {
-        restore_config_environment(env);
+        devin::restore_config_home(env);
     }
 }
 
-/// Restores the caller's configuration directory before another client uses its environment.
+/// START-57: Restores the caller's configuration before a Shell launch uses its environment.
 pub fn restore_config_environment(env: &mut BTreeMap<String, String>) {
     devin::restore_config_home(env);
+    copilot::unwire(env);
 }
 
 /// Whether wiring can set this exact variable and value for a run alone ([`Wiring::launch_env`]),

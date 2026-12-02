@@ -363,7 +363,16 @@ fn exercise_starts(agent: bool, detached: bool) {
                 }
             }
             let (args, env) = capture.read();
-            let run = record(&home, &name);
+            // The CLI can write its capture before the daemon publishes its agent record.
+            let mut run = None;
+            assert!(
+                wait_until(LOADED_TIMEOUT, || {
+                    run = home.agent_from_watch(&name);
+                    run.is_some()
+                }),
+                "no agent {name}"
+            );
+            let run = run.unwrap();
             assert_eq!(run["yolo"], yolo);
             assert_eq!(run.get("creator").is_some(), agent);
             check_cli(&home, cli, &args, &env, agent || detached, yolo);

@@ -46,11 +46,16 @@ flowchart TD
    and keeps messages for 30 days.
 10. **MSG-10** Every delivery fact is written to the store before it is acted on, so a restart never types a message
     twice.
-11. **MSG-11** A managed agent sees `📨 Message mN from Name (address)` above the text; a reply adds
-    `· in reply to mK`; a waiting Shell request shows `from command line (cN@machine)`; a notice shows
-    `🔔 Facade (cannot reply) · …`.
+11. **MSG-11** A managed agent sees one `📨 Message mN from <sender>` line above the text. An agent or Guest
+    sender appears as `Name (address)` when its name is known. A waiting Shell request shows
+    `from command line (cN@machine)`. A reply adds `· in reply to mK`. The line ends with
+    `· only send_message reaches the sender: answer with send_message(to="address", reply_to="mN", text=…)`.
+    The agent copies the sender address and the delivered message's own ID exactly and passes its answer as
+    `text`. A Shell message without a reply address shows
+    `from command line · no reply address: answer in your terminal`. A notice starts with
+    `🔔 Facade (cannot reply) ·`.
 12. **MSG-12** `reply_to` must name a message in the replier's own inbox from the agent being answered; messages from
-    the command line and notices take no reply.
+    the command line without a reply wait and notices take no reply.
 13. **MSG-13** An agent answers a waiting `facade send -r` by sending to `cN@machine` with `reply_to` `mN`; only the
     original recipient can answer, the first reply wins, and the Shell prints it; nothing is typed.
 14. **MSG-14** For `-r`, delivery and the reply share the one `-t` budget (default 30 seconds).
@@ -87,11 +92,17 @@ flowchart TD
 33. **MSG-33** The message goes in as one bracketed paste with line breaks as carriage returns (on Windows, CLIs
     with a console rule get key presses instead), plus one trailing space when it ends in a visible character.
 34. **MSG-34** Enter is pressed once the paste has shown unchanged for the CLI's settle time.
+    With a zero settle time, the typist can press Enter as soon as it sees the message's own draft.
 35. **MSG-35** A message counts as typed only when the CLI visibly takes it: an empty box after the Enter, the CLI's
     submission hint after Facade Framework's own Enter, or the person's Enter over the whole paste.
-36. **MSG-36** Where the CLI's rule allows, Enter is pressed again while the draft stays, up to three Enters.
+36. **MSG-36** Where the CLI's rule allows, Enter is pressed again while the draft stays, up to three Enters for
+    each live delivery; a daemon that restarts may begin again.
 37. **MSG-37** At the deadline the typist erases its own unedited paste; it leaves text a person edited and a
-    collapsed or revealed paste.
+    collapsed or revealed paste. Where the rule sets `retry_undrawn`, an unchanged paste the CLI never redrew
+    after its Enter counts as its own. A message whose Enter is recorded as written is reported as not
+    confirmed, never withdrawn; a crash before the write's receipt is kept can leave its Enter unknown. Once its
+    deadline passed, such a delivery lets go of an input that a complete reading shows empty, without waiting for a
+    new frame, so the next message goes in.
 38. **MSG-38** Working does not hold delivery; the input box alone decides.
 39. **MSG-39** A person typing in an attached terminal goes first, and a paste the person edits is no longer the
     message's own: no Enter, no erase.
@@ -115,8 +126,9 @@ flowchart TD
 49. **MSG-49** A turn that ends while nobody watches shows Just done until someone attaches.
 50. **MSG-50** Waiting for you and Error are published at once; other state changes within 200 ms.
 51. **MSG-51** Grok Build takes no message while `Starting session…` shows above its box or its `/model` menu is
-    open; its trust question and tool approval cards wait for permission. Its `[Pasted: N lines]` and
-    `[Pasted: N KB]` placeholders count as the message's own paste, and Enter follows 80 ms after the paste.
+    open. Its trust question and tool approval cards wait for permission. Its `[Pasted: N lines]` and
+    `[Pasted: N KB]` placeholders count as the message's own paste. The typist presses Enter once the draft
+    has settled (MSG-34).
 
 ### Ways to send
 
@@ -145,9 +157,9 @@ flowchart TD
 | read (`read_by_recipient`) | `read_messages` returned it | no | no notice | `framework/crates/daemon/src/messages/outcome.rs` `read_delivery()` |
 | `input_draft` | a draft held the input until the deadline | yes, if nothing was typed | "Facade withdrew the message. You can resend it." | `framework/crates/base/src/model/message.rs` `DeliveryFailure` |
 | `input_interaction` | a menu, login or question held the input | yes, if nothing was typed | as above | `framework/crates/daemon/src/agent/typist/mod.rs` `unpasted_reason()` |
-| `input_unknown` | the input was never recognized as empty | yes, if nothing was typed | as above | `framework/crates/daemon/src/agent/typist/mod.rs` `unpasted_reason()` |
+| `input_unknown` | the input was never recognized as empty | yes, if nothing was typed | "Facade withdrew the message. Check the recipient's terminal before resending." | `framework/crates/daemon/src/agent/typist/mod.rs` `unpasted_reason()` |
 | `timeout` | the box was usable, but paste and Enter did not both fit | yes, if nothing was typed | as above | `framework/crates/daemon/src/messages/settle.rs` `settle_by_deadline()` |
-| `submission_unconfirmed` | the paste began, the CLI was not seen taking it | no | "Check the recipient's terminal before retrying." | `framework/crates/daemon/src/messages/outcome.rs` `Outcome::UNCONFIRMED` |
+| `submission_unconfirmed` | the paste began, the CLI was not seen taking it | no | "Check the recipient's terminal before retrying."; with the whole text and its Enter written, "Facade could not confirm the recipient submitted the message. Check the recipient's terminal before resending." | `framework/crates/daemon/src/messages/outcome.rs` `Outcome::UNCONFIRMED` |
 | `interaction_after_write` | a menu or question opened after the write | no | as above | `framework/crates/daemon/src/agent/typist/mod.rs` `saw_delivery_interaction()` |
 | `ended` | the recipient ended first | no | as above | `framework/crates/daemon/src/delivery.rs` `hand_message_typing()` |
 | `unsupported` | the CLI has no rule to read its input by | yes | as above | `framework/crates/daemon/src/agent/typist/mod.rs` `advance_delivery()` |
@@ -155,6 +167,9 @@ flowchart TD
 The notice text comes from `framework/crates/base/src/model/message.rs` `send_failure_text()`; a withdrawn message with
 a request ID stays as a hidden receipt with its text cleared (`framework/crates/daemon/src/store/messages.rs`
 `hide_withdrawal()`).
+
+A composer that remains unreadable can hold later sends until their deadlines. `facade status AGENT` shows what the
+input reader found. If a later frame identifies the unsubmitted paste as Facade's own, cleanup continues (MSG-37).
 
 ### Notices
 
@@ -168,24 +183,30 @@ a request ID stays as a hidden receipt with its text cleared (`framework/crates/
 
 ### Per CLI
 
-All twelve rules paste with brackets; the settle time before Enter is `enter_ms` plus `line_ms` per line
-(`framework/crates/rules/src/input/paste.rs` `settle_time()`). Reader names are the rule's `input.mechanism`
+All twelve rules paste with brackets. The settle time before Enter is `enter_ms` plus `line_ms` per line
+(MSG-34, `framework/crates/rules/src/input/paste.rs` `settle_time()`). Reader names are the rule's `input.mechanism`
 (`framework/crates/rules/src/lib.rs` `InputRule`).
 
 | CLI | Reader | Enter | Confirms by | Special handling | Limits | Code |
 | --- | --- | --- | --- | --- | --- | --- |
-| claude | `frame` | 80 ms; retry after 1147 ms | empty frame | a plain hint under NO_COLOR is probed; "Not logged in" is a sign-in wait; the queued-messages hint keeps the box usable; older split pastes recovered | — | `framework/rules/claude.json` `"probe_unstyled_hint"`, `framework/crates/rules/tests/input.rs` `claude_plain_hint_and_same_text_draft_need_the_probe` |
-| codex | `prompt` | 80 ms; retry after 2526 ms | empty frame | Enter during a turn though the footer offers "tab to queue"; Windows console typing with Shift+Enter line breaks | what Enter does mid-turn is open | `framework/rules/codex.json` `"wrapped_footer_hint"`, `framework/crates/daemon/src/agent/actor.rs` `codex_submits_once_while_working` |
-| agy | `frame` | 80 ms + 45 ms per line; retry after 290 ms | empty frame | messages wait while the start types `/mcp` to ready its tools | state from reports only; menus name no wait kind | `framework/rules/agy.json` `"ready_tools"`, `framework/tests/tests/mcp.rs` `a_start_prompt_to_antigravity_goes_once_its_tools_are_ready` |
-| muse | `frame` | 250 ms; retry after 1782 ms | empty frame | recovery nudge lasts until Muse draws; an answered question settles on a redrawn composer | plain hint-like text holds delivery | `framework/rules/muse.json` `"answers_ask"`, `framework/crates/daemon/src/agent/actor.rs` `muse_wait_requests_a_redraw_after_a_post_report_frame_crosses_handover` |
-| opencode | `box` | 80 ms; retry after 608 ms | empty frame | shell mode, permission and model dialogs are interactions; the sidebar is ignored; on Windows the paste end must show | menus name no wait kind | `framework/rules/opencode.json` `"interaction_footer"`, `framework/crates/daemon/src/agent/actor.rs` `opencode_shell_mode_holds_delivery_until_chat_returns` |
-| pi | `editor` | 80 ms; retry after 514 ms | empty frame | joined emoji measured as two columns, as Pi draws them; tool downloads read unknown; Pi's own question editor is an interaction | state from reports only | `framework/rules/pi.json` `"provisioning"`, `framework/crates/rules/tests/input.rs` `pi_reads_its_draft_after_joined_emoji` |
-| omp | `editor` (band, composer) | 80 ms; one Enter | empty frame | grey prediction left out of the draft and probed, also after recovery | one Enter; reports come from Facade Framework's extension | `framework/crates/rules/src/input/mod.rs` `without_prediction()`, `framework/crates/daemon/src/agent/actor.rs` `omp_probes_its_prediction_after_daemon_recovery_and_delivers` |
+| claude | `frame` | 0 ms, retry after 1147 ms | empty frame | The upper border can show history on the left or the session name on the right (MSG-29). The reader probes a plain hint under NO_COLOR. "Not logged in" is a sign-in wait. The queued-messages hint keeps the box usable. Older split pastes are recovered. | — | `framework/rules/claude.json` `upper`, `probe_unstyled_hint`, `framework/crates/rules/tests/input.rs` `claude_screens_read_as_recorded`, `claude_plain_hint_and_same_text_draft_need_the_probe` |
+| codex | `prompt` | 0 ms, retry after 2526 ms | empty frame | Enter during a turn though the footer offers "tab to queue"; Windows console typing with Shift+Enter line breaks | what Enter does mid-turn is open | `framework/rules/codex.json` `"wrapped_footer_hint"`, `framework/crates/daemon/src/agent/actor.rs` `codex_submits_once_while_working` |
+| agy | `frame` | 0 ms, retry after 290 ms | empty frame | messages wait while the start types `/mcp` to ready its tools | state from reports only; menus name no wait kind | `framework/rules/agy.json` `"ready_tools"`, `framework/tests/tests/mcp.rs` `a_start_prompt_to_antigravity_goes_once_its_tools_are_ready` |
+| muse | `frame` | 120 ms, retry after 1782 ms | empty frame | recovery nudge lasts until Muse draws; an answered question settles on a redrawn composer | plain hint-like text holds delivery | `framework/rules/muse.json` `"answers_ask"`, `framework/crates/daemon/src/agent/actor.rs` `muse_wait_requests_a_redraw_after_a_post_report_frame_crosses_handover` |
+| opencode | `box` | 0 ms, retry after 608 ms | empty frame | shell mode, permission and model dialogs are interactions; the sidebar is ignored; on Windows the paste end must show | menus name no wait kind | `framework/rules/opencode.json` `"interaction_footer"`, `framework/crates/daemon/src/agent/actor.rs` `opencode_shell_mode_holds_delivery_until_chat_returns` |
+| pi | `editor` | 0 ms, retry after 514 ms | empty frame | Joined emoji take two columns. Tool downloads read unknown. Pi's own question editor is an interaction. The question fallback skips the package update notice's closing rule when the notice or its package list is visible (MSG-29). | state from reports only | `framework/rules/pi.json` `provisioning`, `question`, `framework/crates/rules/tests/input.rs` `pi_reads_its_draft_after_joined_emoji`, `pi_package_update_notice_keeps_the_input_usable` |
+| omp | `editor` (band, composer) | 0 ms, one Enter | empty frame | grey prediction left out of the draft and probed, also after recovery | one Enter; reports come from Facade Framework's extension | `framework/crates/rules/src/input/mod.rs` `without_prediction()`, `framework/crates/daemon/src/agent/actor.rs` `omp_probes_its_prediction_after_daemon_recovery_and_delivers` |
 | copilot | `editor` (rail) | no settle time; one Enter | empty frame | reads during work by its working footer; the run's MCP entry sets `deferTools: never` so later turns keep `send_message` | one Enter, 0 ms settle | `framework/crates/rules/src/wiring/copilot.rs` `tools()`, `framework/crates/daemon/src/agent/actor.rs` `copilot_submits_from_an_empty_editor_while_working` |
-| grok | `frame` (a side on each row, a scrollbar) | 80 ms; one Enter | empty frame | `Starting session…` above the box: not ready; the trust question and an MCP tool approval card: permission waits; "Choose a sign-in method": a sign-in wait; the `/model` menu leaves the command in the box as a draft, so messages wait; a paste of 4 lines or more shows as `[Pasted: N lines]`, one over 10,000 bytes as `[Pasted: N KB]`; a scrolled paste is read by its scrollbar (MSG-51) | one Enter | `framework/rules/grok.json` `"waiting_above"`, `framework/crates/rules/tests/input.rs` `grok_model_menu_holds_messages` |
-| kiro-cli | `prompt_row` | 120 ms; one Enter | submission hint | while busy the working hint is probed and the message goes in; Tab reveals a collapsed paste; "Initializing" waits | a collapsed paste left at the deadline blocks later messages | `framework/rules/kiro-cli.json` `"submission_hint"`, `framework/crates/rules/tests/input.rs` `kiro_can_probe_its_working_composer` |
-| qoder | `frame` | 100 ms; one Enter | submission hint after its own Enter | a late probe echo is taken back; "Resuming session..." waits | one Enter | `framework/rules/qoder.json` `"waiting_above"`, `framework/crates/rules/tests/input.rs` `qoder_draws_a_late_probe_space_where_its_input_started` |
-| devin | `frame` | 100 ms; one Enter | submission hint | fresh hints are probed after menus and after recovery | one Enter | `framework/rules/devin.json` `"submission_hint"`, `framework/crates/rules/tests/input.rs` `devin_only_accepts_the_colored_working_hint_for_submission` |
+| grok | `frame` (a side on each row, a scrollbar) | 80 ms; one Enter | empty frame | `Starting session…` above the box: not ready; the trust question and an MCP tool approval card: permission waits; "Choose a sign-in method": a sign-in wait; the `/model` menu leaves the command in the box as a draft, so messages wait; a paste of 4 lines or more shows as `[Pasted: N lines]`, one over 10,000 bytes as `[Pasted: N KB]`; a scrolled paste is read by its scrollbar (MSG-51); Windows console typing with Alt+Enter line breaks, Enter only once the whole message shows | one Enter | `framework/rules/grok.json` `"waiting_above"`, `"console"`, `framework/crates/daemon/src/agent/typist/mod.rs` `a_grok_message_with_lines_goes_with_alt_enter_and_the_envelope_as_records`, `grok_on_a_windows_console_presses_enter_only_over_the_whole_drawn_message`, `framework/crates/rules/tests/input.rs` `grok_model_menu_holds_messages` |
+| kiro-cli | `prompt_row` | 0 ms, one Enter | submission hint | while busy the working hint is probed and the message goes in; Tab reveals a collapsed paste; "Initializing" waits | a collapsed paste left at the deadline blocks later messages | `framework/rules/kiro-cli.json` `"submission_hint"`, `framework/crates/rules/tests/input.rs` `kiro_can_probe_its_working_composer` |
+| qoder | `frame` | 80 ms, retry after 1000 ms | submission hint after its own Enter | Takes back a late probe echo. Waits while "Resuming session..." shows. Retries an unchanged draft even without a redraw (MSG-36). | at most three Enters | `framework/rules/qoder.json` `"waiting_above"`, `"retry_undrawn"`, `framework/crates/rules/tests/input.rs` `qoder_draws_a_late_probe_space_where_its_input_started` |
+| devin | `frame` | 0 ms, one Enter | submission hint | fresh hints are probed after menus and after recovery | one Enter | `framework/rules/devin.json` `"submission_hint"`, `framework/crates/rules/tests/input.rs` `devin_only_accepts_the_colored_working_hint_for_submission` |
+
+Grok Build passed 130 quiet and busy Windows sends at 80 ms after shorter waits swallowed Enter or caused
+Facade Framework's draft repair to submit the same message twice.
+
+Muse Code uses 120 ms because it passed quiet and busy Windows sweeps at that wait after swallowing Enter
+at 80 ms.
 
 ### States and delivery
 
@@ -212,14 +233,16 @@ All twelve rules paste with brackets; the settle time before Enter is `enter_ms`
 
 - You are an agent and call `send_message` to `a3@devbox`, which is working. Facade Framework saves the message,
   answers `waiting_in_inbox`, and pastes it as soon as a3's input box reads empty, mid-turn too. a3 sees
-  `📨 Message m42 from Ada (a2@devbox)` and the text (MSG-1, MSG-11, MSG-38).
+  `📨 Message m42 from Ada (a2@devbox) · only send_message reaches the sender: answer with send_message(to="a2@devbox", reply_to="m42", text=…)`
+  and the text (MSG-1, MSG-11, MSG-38).
 - You run `facade send Nova "Check the build"` while a draft of yours sits in Nova's input. Facade Framework saves the
   message, never types over the draft, and withdraws the message 29.5 seconds later. You see
   `Saved m7@laptop in Nova (a3@laptop)'s inbox.` and nothing about the failure (MSG-2, MSG-19, MSG-29).
 - You run `facade send -w Nova "Check the build"`. Facade Framework waits for the outcome. You see
   `Delivered m7@laptop to Nova (a3@laptop).` or the reason it failed (MSG-2, MSG-35).
 - You run `facade send -r -t 120 a5@laptop "Run the tests and reply"`. The agent sees
-  `from command line (c9@laptop)`, works, and answers to `c9@laptop` with `reply_to` `m9`. You see the reply's text,
+  `📨 Message m9 from command line (c9@laptop) · only send_message reaches the sender: answer with send_message(to="c9@laptop", reply_to="m9", text=…)`,
+  works, and calls the tool with those arguments and its answer. You see the reply's text,
   or, after 120 seconds, `error: No reply to m9@laptop within 120 seconds. The message was delivered.` (MSG-13,
   MSG-14).
 - You are a Guest: you send, then call `read_messages` with `{"timeout_seconds":30}`. The reply comes back as a row;
@@ -283,6 +306,10 @@ All twelve rules paste with brackets; the settle time before Enter is `enter_ms`
 
 ### Rules
 
+In MSG-36, a complete redraw of the whole owned literal draft after the first Enter counts as unchanged when
+its only change is one new trailing blank row with a real caret at its start. The erase in MSG-37 counts the
+proved unwrapped trailing blank rows when their total fits the number of Enters written.
+
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | MSG-1 | WHEN an agent or Guest calls `send_message`, THE daemon MUST save the message in the recipient's inbox and return its address with `waiting_in_inbox` without waiting for delivery. | `framework/crates/daemon/src/mcp/message_tools.rs` `send_verified()`, `framework/crates/daemon/src/delivery.rs` `send_to_agent()` | `framework/tests/tests/mcp.rs` `mcp_sends_acknowledge_the_inbox_and_reject_removed_arguments` | implemented |
@@ -295,8 +322,8 @@ All twelve rules paste with brackets; the settle time before Enter is `enter_ms`
 | MSG-8 | IF the sender is a custom program, THEN THE daemon MUST refuse its send; IF the recipient is one, THEN THE daemon MUST refuse an MCP send and MUST save a Shell send and fail it as `unsupported`. | `framework/crates/daemon/src/delivery.rs` `check_message_sender()`, `framework/crates/daemon/src/records.rs` `lookup_matches()` | `framework/tests/tests/messages.rs` `messages_and_what_became_of_them_outlive_their_daemon` | implemented |
 | MSG-9 | WHEN a message is saved, THE recipient's daemon MUST number it from its own counter, MUST NOT reuse a number, and MUST delete the message after 30 days. | `framework/crates/daemon/src/store/messages.rs` `take_number()`, `framework/crates/daemon/src/messages/inbox.rs` `expire()` | `framework/crates/daemon/src/messages/tests.rs` `messages_older_than_30_days_are_deleted_and_numbers_go_on` | implemented |
 | MSG-10 | THE daemon MUST record a message before it is typed, a paste before it is written and a read before it is answered. | `framework/crates/daemon/src/messages/mod.rs` `post_with_route()`, `framework/crates/daemon/src/store/messages.rs` `begin_paste()` | `framework/crates/daemon/src/messages/tests.rs` `every_change_is_in_the_store_when_its_call_returns` | implemented |
-| MSG-11 | WHEN the typist delivers a message, THE daemon MUST paste a header naming the message number, the sender with its reply address and any `in reply to` reference, then the text. | `framework/crates/daemon/src/delivery.rs` `render_message_text()` | `framework/tests/tests/messages.rs` `a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sender` | implemented |
-| MSG-12 | WHEN a send names `reply_to`, THE daemon MUST require it in the sender's inbox and from the addressed agent, and MUST refuse an original from the command line or Facade Framework. | `framework/crates/daemon/src/delivery.rs` `original_reply()` | `framework/tests/tests/messages.rs` `a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sender` | implemented |
+| MSG-11 | WHEN the typist delivers a message, THE daemon MUST paste one header line naming its number, sender and any `in reply to` reference, followed by the text. WHERE the sender has a reply address, THE header MUST end with `· only send_message reaches the sender: answer with send_message(to="address", reply_to="mN", text=…)` using the displayed address and the delivered message's own ID. THE caller MUST supply its answer as `text`. WHERE the sender has no reply address, THE header MUST end with `· no reply address: answer in your terminal`. WHEN recovering a begun paste, THE daemon MUST render its recorded header version. | `framework/crates/daemon/src/delivery.rs` `render_message_text()`, `framework/crates/daemon/src/recovery.rs` `begun_paste()` | `framework/tests/tests/messages.rs` `a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sender`, `shell_receives_only_the_first_linked_reply_from_the_managed_recipient`, `a_draft_with_a_version_two_header_is_submitted_after_a_restart` | implemented |
+| MSG-12 | WHEN an agent-to-agent send names `reply_to`, THE daemon MUST require it in the sender's inbox and from the addressed agent, and MUST refuse a plain Shell message or a notice. WHEN the original waits for a Shell reply, MSG-13 applies. | `framework/crates/daemon/src/delivery.rs` `original_reply()` | `framework/tests/tests/messages.rs` `a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sender` | implemented |
 | MSG-13 | WHEN an agent sends to a command-reply address, THE daemon MUST accept it only from the original recipient with the original as `reply_to`, MUST hand the first reply to the waiting command and MUST NOT type it. | `framework/crates/daemon/src/delivery.rs` `send_command_reply()`, `framework/crates/daemon/src/command_replies.rs` `accept()` | `framework/tests/tests/messages.rs` `shell_receives_only_the_first_linked_reply_from_the_managed_recipient` | implemented |
 | MSG-14 | WHILE a `facade send -r` waits, THE daemon MUST end the reply wait at the delivery deadline's instant. | `framework/crates/daemon/src/delivery.rs` `finish_command_send()` | `framework/tests/tests/messages.rs` `a_guest_can_answer_shell_and_a_late_reply_exceeds_the_same_delivery_and_reply_budget` | implemented |
 | MSG-15 | WHERE the recipient is a Guest, THE daemon MUST NOT type the message and MUST keep it until a read takes it or its deadline passes. | `framework/crates/daemon/src/delivery.rs` `send_to_agent()` | `framework/tests/tests/guests.rs` `a_guest_waits_for_the_reply_to_its_message` | implemented |
@@ -320,8 +347,8 @@ All twelve rules paste with brackets; the settle time before Enter is `enter_ms`
 | MSG-33 | THE typist MUST write the message as one bracketed paste with `\r` line breaks (console key records WHERE a Windows console rule applies), adding one space after an ordinary message that ends in a non-whitespace character. | `framework/crates/daemon/src/agent/typist/mod.rs` `write_delivery_paste()`, `framework/crates/daemon/src/agent/typist/mod.rs` `needs_paste_space()` | `framework/crates/daemon/src/agent/typist/mod.rs` `native_delivery_frames_each_first_and_regular_multiline_paste` | implemented |
 | MSG-34 | WHEN the message's own draft has shown unchanged for `enter_ms` plus `line_ms` per line, THE typist MUST press Enter. | `framework/crates/daemon/src/agent/typist/mod.rs` `check_draft()`, `framework/crates/rules/src/input/paste.rs` `settle_time()` | `framework/crates/daemon/src/agent/typist/mod.rs` `a_message_gets_its_enter_once_its_draft_showed_for_the_settle_time` | implemented |
 | MSG-35 | THE daemon MUST settle a message as typed only on a complete empty frame after the write and before any edit, the rule's `submission_hint` after its own Enter, or the person's Enter over the whole paste. | `framework/crates/daemon/src/agent/typist/mod.rs` `confirmed_submission()` | `framework/tests/tests/messages.rs` `a_send_fails_when_its_cli_keeps_the_draft_after_enter` | implemented |
-| MSG-36 | WHERE the rule sets `retry_submit_ms`, IF the draft is unchanged that long after an Enter, THEN THE typist MUST press Enter again, at most three Enters in all. | `framework/crates/daemon/src/agent/typist/mod.rs` `check_submitted()` | `framework/tests/tests/messages.rs` `a_send_repeats_enter_when_its_cli_keeps_the_same_draft` | implemented |
-| MSG-37 | WHEN the deadline passes with the message's own unedited draft in the input, THE typist MUST erase it; IF the draft was edited, collapsed or revealed, or its cursor was inferred, THEN THE typist MUST leave it. | `framework/crates/daemon/src/agent/typist/mod.rs` `offer_cleanup()` | `framework/crates/daemon/src/agent/typist/mod.rs` `codex_clears_an_expired_combining_draft_before_the_next_delivery` | implemented |
+| MSG-36 | WHERE the rule sets `retry_submit_ms`, IF the draft is unchanged that long after an Enter, THEN THE typist MUST press Enter again, at most three Enters per live delivery. | `framework/crates/daemon/src/agent/typist/mod.rs` `check_submitted()` | `framework/tests/tests/messages.rs` `a_send_repeats_enter_when_its_cli_keeps_the_same_draft`; `framework/crates/daemon/src/agent/typist/mod.rs` `grok_presses_enter_again_over_the_draft_a_swallowed_enter_left`; [Muse actor replay](../../../framework/crates/daemon/src/agent/actor.rs) `muse_retries_once_and_clears_both_added_blank_rows` | implemented |
+| MSG-37 | WHEN the deadline passes with the message's own unedited draft in the input, THE typist MUST erase it; IF the draft was edited, collapsed or revealed, or its cursor was inferred, THEN THE typist MUST leave it. | `framework/crates/daemon/src/agent/typist/mod.rs` `offer_cleanup()` | `framework/crates/daemon/src/agent/typist/mod.rs` `codex_clears_an_expired_combining_draft_before_the_next_delivery`, `grok_clears_its_own_draft_that_no_enter_took_and_delivers_the_next_message`, `an_empty_composer_releases_a_failed_delivery_for_the_next_message`; [Muse actor replay](../../../framework/crates/daemon/src/agent/actor.rs) `muse_retries_once_and_clears_both_added_blank_rows` | implemented |
 | MSG-38 | WHILE the agent is Working, THE daemon MUST decide delivery from the input reading alone. | `framework/crates/daemon/src/agent/actor.rs` `delivery_can_issue()` | `framework/tests/tests/notices.rs` `codex_uses_enter_for_delivery_while_working` | implemented |
 | MSG-39 | WHILE a person's keys are held or not yet shown, THE daemon MUST NOT write delivery input, and WHEN the person edits the paste, THE typist MUST NOT press Enter or erase it. | `framework/crates/daemon/src/agent/actor.rs` `person_first()`, `framework/crates/daemon/src/agent/typist/mod.rs` `input_edited()` | `framework/tests/tests/messages.rs` `text_typed_while_a_message_goes_in_stays_the_person_s_own` | implemented |
 | MSG-40 | WHERE the rule sets `tab_to_expand` and bracketed paste is live, WHEN the paste collapses, THE typist MUST press Tab once and MUST press Enter only over the whole revealed draft. | `framework/crates/daemon/src/agent/typist/mod.rs` `check_draft()` | `framework/crates/daemon/src/agent/typist/mod.rs` `kiro_reveals_a_fully_written_paste_once_then_requires_the_whole_draft` | implemented |
@@ -335,7 +362,7 @@ All twelve rules paste with brackets; the settle time before Enter is `enter_ms`
 | MSG-48 | THE daemon MUST decide the state in this order: Ended; blocked or error evidence; a question or menu; unavailable tools; Just done; Working, held 1 s; Starting; Idle; Error (`not_ready`); Unknown. | `framework/crates/daemon/src/agent/state.rs` `StateTracker::read()` | `framework/crates/daemon/src/agent/state.rs` `each_state_comes_before_the_ones_after_it` | implemented |
 | MSG-49 | WHEN a turn ends while no viewer is attached and the run was asked something, THE daemon MUST show Just done until a viewer attaches. | `framework/crates/daemon/src/agent/state.rs` `TurnProgress::advance()`, `framework/crates/daemon/src/agent/actor.rs` `add_viewer()` | `framework/tests/tests/states.rs` `a_turn_is_working_then_just_done_until_a_terminal_shows_the_agent` | implemented |
 | MSG-50 | WHEN the state becomes Waiting for you or Error, THE daemon MUST publish it at once, and SHOULD coalesce other changes for 200 ms. | `framework/crates/daemon/src/agent/actor.rs` `publish_state()` | `framework/tests/tests/states.rs` `a_wait_for_the_person_is_published_at_once` | implemented |
-| MSG-51 | WHILE Grok Build shows `Starting session…` above its box (not ready) or its `/model` menu (a draft), or its trust question or a tool approval card (permission waits), THE typist MUST NOT paste; THE typist MUST take `[Pasted: N lines]` (N lines without a final line break, for 4 lines or more) and `[Pasted: N KB]` (N whole thousands of UTF-8 bytes, over 10,000 bytes) as the message's own paste, press one Enter 80 ms after the paste, and confirm by a complete frame with the box empty. | `framework/rules/grok.json` `waiting_above`, `placeholders`, `enter_ms`; `framework/crates/rules/src/input/paste.rs` `shows_paste_placeholder`, `settle_time` | `framework/crates/rules/tests/input.rs` `grok_takes_no_message_while_it_starts_its_session`, `grok_model_menu_holds_messages`, `grok_trust_and_tool_approval_wait_for_permission`, `grok_paste_placeholders_count_lines_and_kilobytes`; `framework/crates/daemon/src/agent/actor.rs` `grok_delivery_confirms_the_empty_box_after_a_complete_frame`; `framework/tests/tests/providers.rs` `messages_of_every_size_reach_grok` | implemented |
+| MSG-51 | WHILE Grok Build shows `Starting session…` above its box (not ready) or its `/model` menu (a draft), or its trust question or a tool approval card (permission waits), THE typist MUST NOT paste. THE typist MUST take `[Pasted: N lines]` (N lines without a final line break, for 4 lines or more) and `[Pasted: N KB]` (N whole thousands of UTF-8 bytes, over 10,000 bytes) as the message's own paste, press one Enter once the draft has settled (MSG-34), and confirm by a complete frame with the box empty. | `framework/rules/grok.json` `waiting_above`, `placeholders`, `enter_ms`; `framework/crates/rules/src/input/paste.rs` `shows_paste_placeholder`, `settle_time` | `framework/crates/rules/tests/input.rs` `grok_takes_no_message_while_it_starts_its_session`, `grok_model_menu_holds_messages`, `grok_trust_and_tool_approval_wait_for_permission`, `grok_paste_placeholders_count_lines_and_kilobytes`; `framework/crates/daemon/src/agent/actor.rs` `grok_delivery_confirms_the_empty_box_after_a_complete_frame`; `framework/tests/tests/providers.rs` `messages_of_every_size_reach_grok` | implemented |
 
 ### Invariants
 
@@ -443,6 +470,6 @@ Rows of `docs/framework/quality/fixes-2026-11.md`, with their commits:
 | 33 | `docs/framework/islands/rules.md` says a probe is never judged from time; the daemon needs two readings 100 ms apart and gives up after 2 s (`framework/crates/daemon/src/agent/typist/probe.rs` `PROBE_READ`, `PROBE_STILL`). | Misleading wording. | Fix the doc. |
 | 34 | `docs/framework/glossary.md` says results cover "an agent waiting"; only a failed first prompt writes one (`framework/crates/daemon/src/messages/settle.rs` `result_message()`). | Stale glossary. | Fix the glossary. |
 | 35 | `typed_text()` renders `🔔 first line · #id`, unlike the daemon's header, and only tests call it (`framework/crates/base/src/model/message.rs` `typed_text()`). | Dead or misleading code. | Remove it or match the header. |
-| 36 | `SCREEN_STATUS_DELAY` says output "settles"; the screen is read 200 ms after the first unread output (`framework/crates/daemon/src/agent/actor.rs` `SCREEN_STATUS_DELAY`). | Misleading comment. | Fix the comment; wait for quiet output. |
+| 36 | Screen status reads are scheduled 200 ms after the first pending output (`framework/crates/daemon/src/agent/actor.rs` `SCREEN_STATUS_DELAY`). At startup the actor can read a complete screen with a usable composer as soon as the input and tool gates open (`read_initial_screen_status()`). | The first ready screen can settle startup as soon as the rule recognizes it. | Implemented. |
 | 37 | The MCP interface (`docs/framework/spec/interfaces/mcp.md` MCP-11) and the tool text say 30 seconds; the deadline is 29.5 s from the save (`framework/crates/daemon/src/lib.rs` `DELIVERY_TIME`). | Small mismatch. | Keep; say 29.5 s. |
 | 38 | Partly covered rules: MSG-8 (no test of the Shell path), MSG-12 (only a command-line original is tested), MSG-47 (only the constant is tested). | Regressions could pass the suite. | Add tests. |

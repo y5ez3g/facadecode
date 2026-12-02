@@ -24,11 +24,9 @@ use facade_base::{model::agent::AgentRef, model::machine::MachineQueryStatus};
 use facade_rules::{LaunchOrigin, Rule, SavedSession, entries};
 use tokio::sync::OnceCell;
 use tokio::task::JoinSet;
-use tokio::time::Instant;
 
 use crate::agent::AgentHandle;
 use crate::api;
-use crate::messages::RESPONSE_GRACE;
 use crate::network_operations::{LIST_DEADLINE, Query, machine_query_result, require_person};
 use crate::operations::{RestartRequest, StartOrigin, StartRequest};
 use crate::records::{self, OperationTarget, Reach};
@@ -154,7 +152,6 @@ impl Daemon {
         caller: &Caller,
         request: wire::ResumeListArgs,
         forwarded: bool,
-        until: Option<Instant>,
     ) -> Result<wire::ResumeListResult, ErrorBody> {
         require_person(caller)?;
         let scope = request.scope.unwrap_or(wire::Scope::Local);
@@ -248,7 +245,6 @@ impl Daemon {
                 &args,
                 !named_records,
                 matches!(caller, Caller::Terminal { .. }),
-                until,
             )
             .await?;
         let mut machines = Vec::new();
@@ -310,7 +306,6 @@ impl Daemon {
         args: &ResumeFilter,
         include_sessions: bool,
         include_labels: bool,
-        until: Option<Instant>,
     ) -> Result<Vec<ResumeCandidate>, ErrorBody> {
         let login = ResumeLogin::new();
         let folder = match (&args.folder, include_sessions || !args.all) {
@@ -332,12 +327,6 @@ impl Daemon {
             .into_iter()
             .map(|(rule, session, _)| (rule, session))
             .collect();
-        // A caller with a deadline, such as another machine's resume list, gets the list by then
-        // with the labels read so far, as `internal.agent_records` does with session names.
-        let mut label_deadline = Instant::now() + LIST_DEADLINE;
-        if let Some(until) = until {
-            label_deadline = label_deadline.min(until.checked_sub(RESPONSE_GRACE).unwrap_or(until));
-        }
         for agent in self.agents() {
             let info = agent.info();
             let Some(session) = info.session.clone() else {
@@ -355,27 +344,18 @@ impl Daemon {
             {
                 continue;
             }
-            let saved = match facade_rules::find(rule_name).ok().flatten() {
-                Some(rule) if rule.session.resume_requires_saved_session => {
-                    let Some(saved) = self.native_session(rule, &info, &login).await else {
-                        continue;
-                    };
-                    Some(saved)
-                }
-                Some(rule) if include_labels && Instant::now() < label_deadline => {
-                    tokio::time::timeout_at(
-                        label_deadline,
-                        self.native_session(rule, &info, &login),
-                    )
-                    .await
-                    .ok()
-                    .flatten()
-                }
-                _ => None,
+            // An agent of a CLI rule this build no longer has, as Cursor's `agent`, cannot be
+            // resumed, so it is not offered (LIFE-23).
+            let Some(rule) = facade_rules::find(rule_name).ok().flatten() else {
+                continue;
             };
-            let session_name = saved
-                .filter(|_| include_labels)
-                .and_then(|saved| saved.title);
+            if rule.session.resume_requires_saved_session
+                && self.native_session(rule, &info, &login).await.is_none()
+            {
+                continue;
+            }
+            // DAPI-22: an ended agent's row names its session from its record, for every caller.
+            let session_name = self.recorded_session_name(&info.agent_id);
             let info = self.public_agent(info)?;
             let reference = api::agent_ref(info.reference);
             items.push(ResumeCandidate {
@@ -428,15 +408,49 @@ impl Daemon {
             .map_err(Clone::clone)
     }
 
-    pub(crate) async fn native_session_name(
-        self: &Arc<Self>,
-        agent: &AgentHandle,
-        info: &ManagedAgent,
-    ) -> Option<String> {
-        let rule = facade_rules::find(agent.rule()?).ok().flatten()?;
-        self.native_session(rule, info, &ResumeLogin::new())
-            .await?
-            .title
+    /// The native session name the agent's record holds; list, inspect and resume rows read
+    /// it, never the CLI's files (DAPI-17, DAPI-22).
+    pub(crate) fn recorded_session_name(&self, agent_id: &str) -> Option<String> {
+        blocking_in_place(|| self.store.launch_details(agent_id))
+            .ok()?
+            .session_name
+    }
+
+    /// Reads the managed agent's native session name and saves it in its record, publishing the
+    /// record where the name changed. It runs when the agent's session is captured, at each turn
+    /// end and when the agent ends; a rename in the CLI shows at the next of these (DAPI-17).
+    /// A session the CLI has not saved yet keeps the name, except at its capture, which clears it.
+    pub(crate) async fn learn_session_name(self: &Arc<Self>, id: &str, captured: bool) {
+        let Some(agent) = self.get_agent(id).filter(|agent| !agent.is_guest()) else {
+            return;
+        };
+        let Some(rule) = agent
+            .rule()
+            .and_then(|rule| facade_rules::find(rule).ok().flatten())
+        else {
+            return;
+        };
+        let info = agent.info();
+        let name = match self.native_session(rule, &info, &ResumeLogin::new()).await {
+            Some(saved) => saved.title,
+            None if captured => None,
+            None => return,
+        };
+        let (store, saved) = (self.store.clone(), id.to_string());
+        match crate::blocking(move || store.record_session_name(&saved, name.as_deref())).await {
+            Ok(true) => {
+                let _ = self
+                    .changes
+                    .send(facade_base::model::agent::AgentsUpdate::Updated {
+                        agent: Box::new(agent.info()),
+                    });
+            }
+            Ok(false) => {}
+            Err(error) => crate::log(
+                "warn",
+                &format!("could not save the session name of {id}: {}", error.message),
+            ),
+        }
     }
 
     async fn native_session(

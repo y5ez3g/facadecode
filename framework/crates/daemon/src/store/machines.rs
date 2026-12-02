@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::Store;
-use crate::{SavedConnection, SavedSsh};
+use crate::{SavedConnection, SavedReader, SavedSsh};
 
 pub(super) fn add_tables(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
@@ -45,6 +45,10 @@ pub(super) fn migrate_routes(connection: &Connection) -> rusqlite::Result<()> {
     )
 }
 
+pub(super) fn add_saved_ssh_reader(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch("ALTER TABLE saved_connections ADD COLUMN remote_reader TEXT")
+}
+
 fn read_saved_ssh(row: &Row<'_>) -> rusqlite::Result<SavedSsh> {
     let config = read_connection(row)?;
     let args: Option<String> = row.get(3)?;
@@ -58,7 +62,18 @@ fn read_saved_ssh(row: &Row<'_>) -> rusqlite::Result<SavedSsh> {
         })?,
         None => vec![config.ssh_destination.clone()],
     };
-    Ok(SavedSsh { config, argv })
+    let reader: Option<String> = row.get(4)?;
+    let reader = match reader.as_deref() {
+        Some("unix_command") => Some(SavedReader::UnixCommand),
+        Some("unix_shell") => Some(SavedReader::UnixShell),
+        Some("windows_shell") => Some(SavedReader::WindowsShell),
+        _ => None,
+    };
+    Ok(SavedSsh {
+        config,
+        argv,
+        reader,
+    })
 }
 
 impl Store {
@@ -68,7 +83,7 @@ impl Store {
             |connection| {
                 connection
                     .prepare(
-                        "SELECT machine_id, ssh_destination, remote_home, ssh_args
+                        "SELECT machine_id, ssh_destination, remote_home, ssh_args, remote_reader
                 FROM saved_connections ORDER BY machine_id",
                     )?
                     .query_map([], read_saved_ssh)?
@@ -103,7 +118,8 @@ impl Store {
                      ON CONFLICT(machine_id) DO UPDATE SET
                          ssh_destination = excluded.ssh_destination,
                          remote_home = excluded.remote_home,
-                         ssh_args = excluded.ssh_args
+                         ssh_args = excluded.ssh_args,
+                         remote_reader = NULL
                      WHERE ?5",
                     params![
                         config.machine_id,
@@ -114,7 +130,7 @@ impl Store {
                     ],
                 )?;
                 let kept = connection.query_row(
-                    "SELECT machine_id, ssh_destination, remote_home, ssh_args
+                    "SELECT machine_id, ssh_destination, remote_home, ssh_args, remote_reader
                      FROM saved_connections WHERE machine_id = ?1",
                     [&config.machine_id],
                     read_saved_ssh,
@@ -130,6 +146,24 @@ impl Store {
                 Ok((kept, first))
             },
         )
+    }
+
+    pub(crate) fn remember_ssh_reader(&self, id: &str, reader: SavedReader) -> anyhow::Result<()> {
+        let reader = match reader {
+            SavedReader::UnixCommand => "unix_command",
+            SavedReader::UnixShell => "unix_shell",
+            SavedReader::WindowsShell => "windows_shell",
+        };
+        self.with(
+            || "remember a saved SSH reader".into(),
+            |connection| {
+                connection.execute(
+                    "UPDATE saved_connections SET remote_reader = ?2 WHERE machine_id = ?1",
+                    params![id, reader],
+                )
+            },
+        )?;
+        Ok(())
     }
 
     pub(crate) fn remember_route(&self, id: &str, route: &[String]) -> anyhow::Result<()> {
@@ -188,7 +222,7 @@ impl Store {
                 connection
                     .query_row(
                         "DELETE FROM saved_connections WHERE machine_id = ?1
-                         RETURNING machine_id, ssh_destination, remote_home, ssh_args",
+                         RETURNING machine_id, ssh_destination, remote_home, ssh_args, remote_reader",
                         [machine_id],
                         read_saved_ssh,
                     )
@@ -244,6 +278,42 @@ mod tests {
     use crate::test_folder::TestFolder;
 
     #[test]
+    fn a_version_seven_saved_route_migrates_without_a_reader() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE saved_connections (
+                machine_id TEXT PRIMARY KEY,
+                ssh_destination TEXT NOT NULL,
+                remote_home TEXT,
+                ssh_args TEXT
+             );
+             INSERT INTO saved_connections VALUES ('peer', 'lab', NULL, '[\"lab\"]');
+             CREATE TABLE agents (agent_id TEXT PRIMARY KEY);
+             PRAGMA user_version = 7;",
+        )
+        .unwrap();
+        // NET-54 and STORE-4. The saved default home continues to use discovery.
+        super::super::migrate(&mut db, Default::default).unwrap();
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            8
+        );
+        let saved = db
+            .query_row(
+                "SELECT machine_id, ssh_destination, remote_home, ssh_args, remote_reader
+                 FROM saved_connections",
+                [],
+                read_saved_ssh,
+            )
+            .unwrap();
+        assert_eq!(saved.config.machine_id, "peer");
+        assert_eq!(saved.argv, ["lab"]);
+        assert_eq!(saved.config.remote_home, None);
+        assert_eq!(saved.reader, None);
+    }
+
+    #[test]
     fn the_first_saved_connection_is_first_for_a_machine_seen_through_routes() {
         let framework = TestFolder::new("first-saved-connection");
         let store = Store::open(&framework, &[]).unwrap().store;
@@ -257,6 +327,7 @@ mod tests {
                 remote_home: None,
             },
             argv: vec!["sshlab@eu".into()],
+            reader: None,
         };
         let (_, first) = store.save_verified_ssh(&ssh, "ssh-eu", None).unwrap();
         assert!(first, "a newly saved connection is the first direct one");
@@ -284,6 +355,7 @@ mod tests {
             let ssh = SavedSsh {
                 config: connection.clone(),
                 argv: vec![connection.ssh_destination.clone()],
+                reader: None,
             };
             let (kept, first) = store
                 .save_verified_ssh(&ssh, &connection.ssh_destination, None)
@@ -292,6 +364,13 @@ mod tests {
             assert_eq!(kept.argv, ssh.argv);
             assert!(first);
         }
+        // NET-54. Replacing one route clears its learned reader.
+        store
+            .remember_ssh_reader(&saved[0].machine_id, SavedReader::UnixCommand)
+            .unwrap();
+        store
+            .remember_ssh_reader(&saved[1].machine_id, SavedReader::UnixCommand)
+            .unwrap();
         let replacement = SavedSsh {
             config: SavedConnection {
                 ssh_destination: "another-desk".into(),
@@ -299,6 +378,7 @@ mod tests {
                 ..saved[0].clone()
             },
             argv: vec!["-p".into(), "2222".into(), "another-desk".into()],
+            reader: None,
         };
         let (kept, _) = store
             .save_verified_ssh(&replacement, "new-desk", None)
@@ -314,7 +394,9 @@ mod tests {
         let restored = store.saved_ssh().unwrap();
         assert_eq!(restored[0].config, replacement.config);
         assert_eq!(restored[0].argv, replacement.argv);
+        assert_eq!(restored[0].reader, None);
         assert_eq!(restored[1].config, saved[1]);
+        assert_eq!(restored[1].reader, Some(SavedReader::UnixCommand));
         assert_eq!(
             store.known_machine_names().unwrap()[&saved[0].machine_id],
             "new-desk"

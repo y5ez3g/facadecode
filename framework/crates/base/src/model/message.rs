@@ -330,6 +330,19 @@ pub fn start_result_text_at(
     lines.join("\n")
 }
 
+/// What a sender reads when the message and its Enter reached the input but no empty input
+/// confirmed it was submitted: only what is known (MSG-37).
+pub const UNCONFIRMED_SUBMISSION: &str = "Facade could not confirm the recipient submitted the \
+     message. Check the recipient's terminal before resending.";
+
+/// Whether the message and its Enter reached the input without a confirmed submission.
+pub fn is_unconfirmed_submission(delivery: &Delivery) -> bool {
+    delivery.status == DeliveryStatus::Failure
+        && delivery.reason == Some(DeliveryFailure::SubmissionUnconfirmed)
+        && delivery.text_written == TextWritten::Full
+        && delivery.enter_written == Some(true)
+}
+
 /// A failed Inbox send, including the actual submission facts and a safe next step.
 pub fn send_failure_text(
     message: &str,
@@ -338,11 +351,21 @@ pub fn send_failure_text(
     withdrawn: bool,
 ) -> String {
     let (typed, submitted) = input_facts(delivery);
+    if !withdrawn && is_unconfirmed_submission(delivery) {
+        return format!(
+            "Message {message} to {target} failed.\n{typed} {submitted} {UNCONFIRMED_SUBMISSION}"
+        );
+    }
     let next = if withdrawn
         && delivery.text_written == TextWritten::None
         && delivery.enter_written == Some(false)
     {
-        "Facade withdrew the message. You can resend it."
+        // MSG-23. An unrecognized composer can remain blocked after this send ends.
+        if delivery.reason == Some(DeliveryFailure::InputUnknown) {
+            "Facade withdrew the message. Check the recipient's terminal before resending."
+        } else {
+            "Facade withdrew the message. You can resend it."
+        }
     } else {
         "Check the recipient's terminal before retrying."
     };
@@ -958,8 +981,8 @@ mod tests {
         assert_eq!(
             words(&unavailable, typed.clone()).lines().nth(1),
             Some(
-                "Its Facade tools are unavailable: its Facade server did not connect within \
-                 30 seconds."
+                "Its Facade tools are unavailable: its Facade tools did not connect within \
+                 30 seconds of its start."
             )
         );
         let result = Message {

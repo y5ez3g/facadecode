@@ -13,7 +13,7 @@ here is a published contract change.
 flowchart TD
   H["Facade home"] --> S["facade.json (settings)"]
   H --> F["framework/"]
-  F --> DB["facade.db: SQLite, WAL, user_version 7"]
+  F --> DB["facade.db: SQLite, WAL, user_version 8"]
   F --> SC["screens/AGENT/: checkpoints, logs, current, state"]
   F --> RU["runs/AGENT/RANDOM/: private run folder"]
   F --> LO["logs/daemon.log, logs/keeper.log"]
@@ -31,12 +31,12 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 2. **STORE-2** The store is `framework/facade.db`, SQLite in WAL mode with full synchronization, opened by the
    daemon that holds the home's service lock through one write connection. The Shell may open it read-only to name
    machines while no daemon runs.
-3. **STORE-3** The store's format version is SQLite's `user_version`, now 7. It is independent of the daemon and
+3. **STORE-3** The store's format version is SQLite's `user_version`, now 8. It is independent of the daemon and
    keeper API versions.
 4. **STORE-4** An older store migrates in one transaction that also writes the new `user_version`. A failed
    migration rolls back and the store does not open.
-5. **STORE-5** A store at version 7 or later opens without migration. A row this build cannot read stays as it is,
-   and its agent ID stays reserved. Version 6 code can reopen a stopped version 7 home.
+5. **STORE-5** A store at version 8 or later opens without migration. A row this build cannot read stays as it is,
+   and its agent ID stays reserved. Version 7 code in 0.0.1 and 0.0.2 can reopen a stopped version 8 home.
 6. **STORE-6** A nonempty development store without `saved_connections` is refused before anything is written, and
    its database and WAL are left as they were.
 7. **STORE-7** Numbers only go up: an agent number or a message number is never handed out twice in a home, and a
@@ -60,8 +60,9 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 15. **STORE-15** A change to a stored table, encoding, ID or receipt key needs the owner's approval, a migration or
     a defined refusal, and a test that reopens a store written by a supported earlier build.
 16. **STORE-16** Before the daemon writes a project entry, it records in `framework/project-entries/` what the file
-    held and what the write leaves. After the file's last run, across daemon restarts and takeovers, a file that still
-    holds what Facade wrote gets back exactly what it held, and the record is deleted.
+    held, what the write leaves, and how many parent folders Facade made. After the file's last run, including across
+    restarts and takeovers, the daemon restores an unchanged file's earlier state and deletes the record. For a whole
+    JSON file, an equal JSON value counts as unchanged.
 
 ### Home layout
 
@@ -84,22 +85,25 @@ pipes on Windows (DAPI-1).
 
 ### Project entry records
 
-A CLI that reads MCP servers only from its own files and the project's gets Facade Framework's `facade` server as a
-project entry, which the runs in a folder share: Devin's `.devin/mcp_config.local.json`. Before each write of an
-entry, the daemon records it in `framework/project-entries/<key>.json`, where `<key>` is the SHA-256, in hex, of the
-file's path under its folder's real path. A record is JSON, written whole by rename, and readable by its user alone:
-`original` may hold keys of the person's.
+Devin, Grok Build and Kiro runs use a shared project entry in their starting folder (SEC-42). Before each
+write, the daemon records it in `framework/project-entries/<key>.json`, where `<key>` is the hex SHA-256 of
+the file's path under its folder's real path. A record is written whole by rename and readable by its user
+alone because `original` may hold the person's keys.
 
 | Field | Holds |
 | --- | --- |
 | `version` | The record's format, now 1 |
 | `file` | The entry file's absolute path |
 | `original` | The file's bytes just before the write, in base64; `null` where the file did not exist |
-| `folder_made` | Whether one of Facade's writes made the file's folder |
+| `folder_made` | Whether Facade made the file's parent folder. Older builds use only this field for folder cleanup |
+| `folder_levels_made` | Number of consecutive parent folders Facade made, starting with the file's immediate parent. An older record without this field uses `folder_made` for the immediate parent |
+| `whole_json` | True for a whole file matched by JSON value. Older records default to false |
 | `written` | The bytes the write left in the file, in base64 |
 
-- **The last run's end.** A file that still holds the `written` bytes gets back `original`, or goes with the folder
-  Facade made. A changed file loses only Facade's entry. The record is then deleted.
+- **The last run's end.** If the file still holds `written` (the same bytes or, for `whole_json`, the same JSON
+  value), it gets back `original`. If Facade made the file, it removes the file and the empty parent folders
+  it made. Edits to a whole file stay in place. In the merge formats, a changed file loses only Facade's
+  unchanged entry. The record is then deleted.
 - **Restart and takeover.** Recovery reads the record of each file a running run uses, so a restarted daemon, or a
   newer build that takes over, puts the file back the same way. By the record it also knows an entry an earlier
   build wrote in other words.
@@ -115,10 +119,10 @@ file's path under its folder's real path. A record is JSON, written whole by ren
 | Tables | Key | Keeps |
 | --- | --- | --- |
 | `machine`, `numbers`, `message_numbers` | singletons | This machine's UUID and name; the next agent and message numbers |
-| `agents`, `agent_removals` | `agent_id` | Managed runs: launch facts and options (`launch_options`, `launch_command`), session, creation tree, YOLO, exit, start receipt, run authentication (`run_auth_version`, birth, credential digest), `creator_stop`; removals marked expired or removed |
+| `agents`, `agent_removals` | `agent_id` | Managed runs: launch facts and options (`launch_options`, `launch_command`), session and its nullable native `session_name` (DAPI-17), creation tree, YOLO, exit, start receipt, run authentication (`run_auth_version`, birth, credential digest), `creator_stop`; removals marked expired or removed |
 | `guests` | `agent_id` | Guests: session, last heard, YOLO read when it joined |
 | `messages`, `send_routes` | number; `(sender, request_id, target)` | Inbox, delivery, paste and result facts, reply markers; repeat-send routes for the request hour |
-| `saved_connections`, `known_machines`, `remembered_routes` | `machine_id` | SSH destination, remote home and normalized arguments; last name and contact; remembered hops |
+| `saved_connections`, `known_machines`, `remembered_routes` | `machine_id` | SSH destination, remote home, normalized arguments and nullable `remote_reader` (`unix_command`, `unix_shell` or `windows_shell`); last name and contact; remembered hops. A null reader uses discovery on the next dial (NET-54). |
 | `windows`, `agent_windows`, `legacy_machines`, `integration_files` | logical IDs | Kept from earlier builds; `legacy_machines` is filled during old-format migration and has no current reader |
 
 ### Retention
@@ -143,13 +147,24 @@ file's path under its folder's real path. A record is JSON, written whole by ren
 | below 5 | `messages.command_line_reply`, default false |
 | below 6 | `messages.notify_failure`, default false |
 | below 7 | `agents.creator_stop`, `messages.paste_header`, `messages.paste_draft` |
+| below 8 | 8 adds `saved_connections.remote_reader` and `agents.session_name`, both nullable (NET-54, DAPI-17) |
 
-The steps run in this order in one transaction (`migrate`), which then writes `user_version` 7.
+The steps run in this order in one transaction (`migrate`), which then writes `user_version` 8.
+A new store creates the first tables and then runs the same steps, so a new store and a migrated
+one have the same tables. A store at version 7 keeps its rows, and `agents.session_name` starts
+null until the daemon reads the name again.
+Facade Framework 0.0.1 and 0.0.2 skip that transaction for a store at or above their own
+`user_version`. Their saved-route queries, and their `INSERT` and `UPDATE` statements on `agents`,
+name the columns they use, and they read agent rows by column name, so a stopped schema 8 store
+can be reopened by either release. A name such a release leaves is read again at the agent's next
+capture, turn end or end. (NET-54, DAPI-17, STORE-4, STORE-5, STORE-15)
 
 ### Scenarios
 
-- You upgrade from a build whose store is version 4. The daemon migrates it in one transaction to 7; your saved
-  machines, sessions and message receipts are still there.
+- You upgrade from a build whose store is version 4. One transaction migrates it to 8 and preserves your saved
+  machines, sessions and message receipts.
+- You upgrade from Facade Framework 0.0.2 (version 7). Your ended agents keep their records; their session names
+  stay empty until each is read again, at its resume's capture, a turn end or its end.
 - You stop an agent and come back after 31 days. Its record, screen and inbox are gone; its reference reads as
   expired.
 - Facade Framework crashes while writing a screen. On restart the agent's screen comes back from the last good
@@ -179,7 +194,7 @@ The steps run in this order in one transaction (`migrate`), which then writes `u
 | STORE-1 | THE daemon and keeper MUST keep a home's state under that home: `facade.json` and `framework/`. | `framework/crates/base/src/paths.rs` `framework_dir`; `framework/crates/base/src/settings.rs` `settings_file` | `framework/tests/tests/configuration.rs` `facade_home_selects_only_its_own_settings_and_agents` | implemented |
 | STORE-2 | WHILE the daemon holds the service lock, IT MUST be the only writer of `facade.db`, through one WAL connection with full synchronization. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | `framework/tests/tests/keeper.rs` `a_second_daemon_loses_the_home_lock_and_changes_nothing` | implemented |
 | STORE-3 | THE store MUST record its format in `user_version`, independent of the API versions. | `framework/crates/daemon/src/store/mod.rs` `SCHEMA_VERSION` | `framework/crates/daemon/src/store/mod.rs` `records_numbers_and_exits_survive_a_reopen_and_a_number_is_never_handed_out_twice` | implemented |
-| STORE-4 | WHEN the store is older than `SCHEMA_VERSION`, THE daemon MUST migrate it and write `user_version` in one transaction; IF the migration fails, THEN THE daemon MUST roll back and not open. | `framework/crates/daemon/src/store/mod.rs` `Store::open`, `migrate` | `framework/tests/tests/upgrade.rs` `a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened`; `framework/tests/tests/resume.rs` `a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume` | implemented |
+| STORE-4 | WHEN the store is older than `SCHEMA_VERSION`, THE daemon MUST migrate it and write `user_version` in one transaction; IF the migration fails, THEN THE daemon MUST roll back and not open. | `framework/crates/daemon/src/store/mod.rs` `Store::open`, `migrate` | `framework/tests/tests/upgrade.rs` `a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened`; `framework/tests/tests/resume.rs` `a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume`; `framework/crates/daemon/src/store/mod.rs` `a_version_seven_store_gains_an_empty_session_name_and_matches_a_new_store` | implemented |
 | STORE-5 | IF a row cannot be read, THEN THE daemon MUST leave it as it is and keep its agent ID reserved. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | `framework/crates/daemon/src/store/mod.rs` `a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent`, `a_database_that_cannot_be_read_is_an_error_not_an_empty_store` | implemented |
 | STORE-6 | IF a nonempty store lacks `saved_connections`, THEN THE daemon MUST refuse it before WAL setup and leave its files unchanged. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | `framework/crates/daemon/src/store/mod.rs` `an_old_development_store_is_rejected_without_updating_it` | implemented |
 | STORE-7 | THE store MUST NOT hand out an agent or message number twice, and a new store MUST start above the numbers the keeper holds. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | `framework/crates/daemon/src/store/mod.rs` `a_new_store_numbers_agents_above_the_keeper_s_and_records_none_of_them`, `message_numbers_and_new_names_survive_a_reopen` | implemented |
@@ -191,7 +206,7 @@ The steps run in this order in one transaction (`migrate`), which then writes `u
 | STORE-13 | WHILE the daemon runs, IT MUST sweep expired records every hour. | `framework/crates/daemon/src/lib.rs` `sweep_every_hour`, `SWEEP_INTERVAL` | `framework/tests/tests/mcp.rs` `a_starting_daemon_deletes_result_files_no_one_can_use` | implemented |
 | STORE-14 | WHEN Facade Framework creates a file or folder in the home, IT MUST make it readable by its user alone. | `framework/crates/base/src/platform/files.rs` `private_options`, `create_private_folder_all` | `framework/tests/tests/lifecycle.rs` `a_writable_home_is_used_as_it_is_and_a_lock_keeps_its_inode_when_made_private` | implemented |
 | STORE-15 | WHEN a stored format changes, THE change MUST have the owner's approval, a migration or refusal, and a reopen test with a store from a supported earlier build. | process: the compatibility review in [engineering](../../islands/engineering.md) | none | decided |
-| STORE-16 | WHEN the daemon writes a project entry, IT MUST first record the file's earlier bytes or absence, whether it made the folder, and the bytes written; WHEN the file's last run ends, also while no daemon ran, THE daemon MUST put back the earlier bytes or absence where the file holds the bytes written, and delete the record. | `framework/crates/daemon/src/runs/preparation/entry.rs` `Entries::hold`, `recovered`, `unused`, `released` | `framework/crates/daemon/src/runs/preparation/entry.rs` `a_daemon_that_starts_again_puts_back_exactly_what_the_file_held`, `a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts` | implemented |
+| STORE-16 | WHEN the daemon writes a project entry, IT MUST first record the file's earlier bytes or absence, how many of its parent folders were made, and the bytes written. WHEN the file's last run ends, including while no daemon ran, THE daemon MUST restore the earlier state where the file still holds the written bytes or the same value for a whole JSON file, and delete the record. | `framework/crates/daemon/src/runs/preparation/entry.rs` `Entries::hold`, `recovered`, `unused`, `released`, `Written::left` | `framework/crates/daemon/src/runs/preparation/entry.rs` `a_daemon_that_starts_again_puts_back_exactly_what_the_file_held`, `a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts`, `a_kiro_entry_is_shared_and_retires_after_its_last_run`, `a_project_entry_record_with_only_the_old_folder_flag_still_restores`, `a_toml_file_the_cli_saved_again_loses_only_facade_s_table` | implemented |
 
 ### Invariants
 

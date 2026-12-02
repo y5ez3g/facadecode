@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use facade_base::model::error::ErrorBody;
+use memchr::memmem::Finder;
 use serde_json::Value;
 
 use super::{if_present, metadata, store_error};
@@ -36,6 +37,10 @@ impl Transcript {
         if self.middle.is_empty() {
             return Ok(None);
         }
+        // Claude's title type is plain ASCII. A JSON spelling other than the literal
+        // string requires a Unicode escape. Let the parser check both possibilities.
+        let claude_title = (kind == "custom-title")
+            .then(|| (Finder::new(br#""custom-title""#), Finder::new(br"\u")));
         let result = (|| {
             let mut file = &self.file;
             file.seek(SeekFrom::Start(self.middle.start))?;
@@ -43,7 +48,9 @@ impl Transcript {
             let mut bytes = Vec::new();
             let mut name = None;
             while reader.read_until(b'\n', &mut bytes)? != 0 {
-                if let Ok(record) = serde_json::from_slice::<Value>(&bytes)
+                if claude_title.as_ref().is_none_or(|(literal, escape)| {
+                    literal.find(&bytes).is_some() || escape.find(&bytes).is_some()
+                }) && let Ok(record) = serde_json::from_slice::<Value>(&bytes)
                     && record["type"] == kind
                     && let Some(text) = record[field].as_str()
                 {
@@ -142,4 +149,56 @@ pub(super) fn prompt_text(content: &Value) -> Option<&str> {
 pub(super) fn filename_uuid(path: &Path) -> Option<String> {
     let stem = path.file_stem()?.to_str()?;
     super::uuid(stem.get(stem.len().checked_sub(36)?..)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_folder::TestFolder;
+
+    #[test]
+    fn claude_middle_titles_match_an_unfiltered_scan() {
+        let home = TestFolder::new("claude-middle-titles");
+        let padding = b"{\"type\":\"assistant\",\"message\":\"A generated reply\"}\n";
+        let head = padding.repeat(HEAD_BYTES as usize / padding.len() + 1);
+        let tail = padding.repeat(TAIL_BYTES as usize / padding.len() + 1);
+        let title_changes = br#"{"type":"custom-title","customTitle":"First name"}
+{"type":"custom-title","customTitle":"Second name"}
+{"t\u0079pe":"custom\u002dtitle","customTitle":"Latest middle name"}
+"#;
+        let other_records = br#"{"type":"assistant","customTitle":"custom-title"}
+{"type":"custom-title","customTitle":"Incomplete
+"#;
+        for (middle, expected) in [
+            (
+                br#"{"type":"custom-title","customTitle":"Literal title"}"#.as_slice(),
+                Some("Literal title"),
+            ),
+            (title_changes.as_slice(), Some("Latest middle name")),
+            (&[][..], None),
+        ] {
+            let path = home.join("session.jsonl");
+            let data = [
+                head.as_slice(),
+                middle,
+                b"\n",
+                other_records,
+                tail.as_slice(),
+            ]
+            .concat();
+            fs::write(&path, &data).unwrap();
+            let log = read(&path, true).unwrap().unwrap();
+            assert!(latest(&log.head, "custom-title", "customTitle").is_none());
+            assert!(latest(log.tail(), "custom-title", "customTitle").is_none());
+            let range = log.middle.start as usize..log.middle.end as usize;
+            let unfiltered = records(data[range].split(|&byte| byte == b'\n'));
+            assert_eq!(latest(&unfiltered, "custom-title", "customTitle"), expected);
+            assert_eq!(
+                log.latest_middle(&path, "custom-title", "customTitle")
+                    .unwrap()
+                    .as_deref(),
+                expected,
+            );
+        }
+    }
 }

@@ -276,6 +276,8 @@ pub(crate) struct ServeArgs {
     /// A passive machine session can use a running daemon without starting one.
     #[arg(long)]
     pub(crate) no_start: bool,
+    #[arg(long, hide = true)]
+    pub(crate) expected_machine_id: Option<String>,
 }
 
 #[derive(Debug)]

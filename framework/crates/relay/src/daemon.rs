@@ -94,6 +94,7 @@ impl OpeningLink {
         let at = socket.display();
         let fail = |what: String| io::Error::other(what);
         // Its kind tells the relay whether anyone listens there.
+        crate::perf::perf_mark!("c4.relay.connect", crate::perf::agent());
         #[cfg(unix)]
         let connection = UnixStream::connect(socket);
         #[cfg(windows)]
@@ -138,10 +139,12 @@ impl OpeningLink {
             }
             stream.set_write_timeout(Some(left))?;
         }
+        crate::perf::perf_mark!("c4.relay.hello", crate::perf::agent());
         stream
             .write_all(&hello.to_line())
             .map_err(|err| fail(format!("cannot say hello to {PRODUCT_NAME} at {at}: {err}")))?;
         let (lines, response) = read_hello_response(&mut stream, socket, until)?;
+        crate::perf::perf_mark!("c4.relay.hello_answer", crate::perf::agent());
         if jsonrpc::read(&response)
             != (Message::Response {
                 id: b"1",

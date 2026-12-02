@@ -71,6 +71,18 @@ pub(crate) async fn follow_network(
                 );
                 daemon.publish_machine_table();
             }
+            Event::SavedSshReader {
+                machine_id,
+                generation,
+            } => {
+                let _changing = daemon.machine_changes.lock().await;
+                if let Some(reader) = daemon.network.saved_ssh_reader(&machine_id, generation)
+                    && let Err(error) =
+                        blocking_in_place(|| daemon.store.remember_ssh_reader(&machine_id, reader))
+                {
+                    crate::log("warn", &format!("could not save an SSH reader: {error:#}"));
+                }
+            }
             Event::SessionOpened { session, machine } => crate::log(
                 "info",
                 &format!("machine {} opened session {session:?}", machine.machine_id),
@@ -262,6 +274,7 @@ impl Daemon {
                                             remote_home: ssh.remote_home.clone(),
                                         },
                                         argv: ssh.ssh_args.clone(),
+                                        reader: None,
                                     };
                                     let (first, saved) = self
                                         .keep_ssh(saved, &remote.name, Some(&remote.machine_id))
@@ -434,10 +447,10 @@ impl Daemon {
         machine_id: &str,
         caller: &wire::Caller,
     ) -> Result<(), ErrorBody> {
-        self.network
-            .wake_installed_route(machine_id, caller)
-            .await
-            .map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
+        facade_base::perf_mark!("c6.route.begin", machine_id);
+        let route = self.network.wake_installed_route(machine_id, caller).await;
+        facade_base::perf_mark!("c6.route.ready", machine_id);
+        route.map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
     }
 
     /// As [`Self::ensure_machine_route`] for what makes an agent run on `machine_id`, a start

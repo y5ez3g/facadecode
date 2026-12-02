@@ -552,6 +552,12 @@ fn what_a_launch_added_to_the_environment_comes_out_again() {
         ("opencode", vec![("OPENCODE_CONFIG_CONTENT", mine)], true),
         ("pi", vec![("PATH", "/bin")], false),
         ("muse", vec![("PATH", "/bin")], false),
+        ("copilot", vec![("PATH", "/bin")], true),
+        (
+            "copilot",
+            vec![("COPILOT_CUSTOM_INSTRUCTIONS_DIRS", "/person,/project")],
+            true,
+        ),
         ("agy", vec![("PATH", "/bin")], true),
         ("devin", vec![("PATH", "/bin")], true),
         ("fake", vec![("PATH", "/bin")], true),
@@ -1783,6 +1789,26 @@ fn copilot_keeps_facade_tools_out_of_tool_search() {
     assert_eq!(launch.tools, Tools::Injected);
 }
 
+/// START-5, START-34: Copilot reads the managed text from a run-private custom instruction file.
+#[test]
+fn copilot_adds_run_instructions_beside_the_person_s_instructions() {
+    let launch = launch(
+        "copilot",
+        &["--allow-all-mcp-server-instructions"],
+        &[("COPILOT_CUSTOM_INSTRUCTIONS_DIRS", "/person,/project")],
+    );
+    let filename = "copilot-instructions/.github/instructions/facade.instructions.md";
+    assert_eq!(
+        launch.files.iter().find(|(name, _)| name == filename),
+        Some(&(filename.into(), "You are Facade agent #a3.".into()))
+    );
+    assert!(launch.project_entry.is_none());
+    assert!(launch.env.contains(&(
+        "COPILOT_CUSTOM_INSTRUCTIONS_DIRS".into(),
+        format!("/person,/project,{}", in_run("copilot-instructions")),
+    )));
+}
+
 #[test]
 fn devin_prefers_the_run_relay_to_a_command_only_cursor_entry() {
     let root = scratch("devin-side-by-side");
@@ -2209,7 +2235,7 @@ fn every_builtin_describes_the_launch_it_composes() {
             if cli == "copilot" {
                 assert!(
                     notes.contains(
-                        "Copilot omits Facade's MCP server instructions from its default system prompt."
+                        "Set COPILOT_CUSTOM_INSTRUCTIONS_DIRS to load Facade's managed instructions from the run's private folder."
                     ),
                     "{notes}"
                 );
@@ -2240,10 +2266,12 @@ fn every_builtin_describes_the_launch_it_composes() {
             }
             let mcp = match cli {
                 "kiro-cli" => {
-                    let (path, content) = launch.workspace_file.as_ref().unwrap();
-                    assert!(notes.contains(&format!("Wrote {} in the workspace", path.display())));
-                    let profile: Value = serde_json::from_str(content).unwrap();
+                    let entry = launch.project_entry.as_ref().unwrap();
+                    assert!(notes.contains("Added the shared Kiro agent"), "{notes}");
+                    let content = entry.add(&entry.file, None).unwrap().unwrap();
+                    let profile: Value = serde_json::from_str(&content).unwrap();
                     let name = profile["name"].as_str().unwrap();
+                    assert_eq!(name, "facade");
                     assert!(profile["mcpServers"][name].is_object());
                     assert!(profile["hooks"].to_string().contains(hook));
                     name.to_owned()

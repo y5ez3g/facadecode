@@ -1,0 +1,2 @@
+# Screen logs replay terminal output byte for byte.
+*.log -text whitespace=cr-at-eol

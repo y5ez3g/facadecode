@@ -4,9 +4,9 @@
 //!
 //! Hooks of a run Facade Framework started:
 //!
-//! - `session-start <session-file>` saves the session the input names in the run's session file,
-//!   unless the run's environment says the session is not the run's own. The old `--skill` flag
-//!   is accepted and ignored.
+//! - `session-start [<session-file>]` saves the session the input names in the run's session file.
+//!   By default it uses the private folder of `FACADE_AGENT`. The run's environment can restrict
+//!   this to its own session. The old `--skill` flag is accepted and ignored.
 //! - `session-prompt <session-file> <cli>` saves the session the CLI names when a prompt is
 //!   submitted, using the same run folder and session checks.
 //! - `title <session-file> [<command>]` saves the session the title input names in the same way,
@@ -40,8 +40,8 @@ pub(crate) enum HookEvent {
     /// Record the session the CLI selected. Reads the hook's input from standard input and exits 0
     /// whatever happens.
     SessionStart {
-        /// The run's session file, an absolute path in the private run folder.
-        file: PathBuf,
+        /// The run's session file. Defaults to the run of FACADE_AGENT.
+        file: Option<PathBuf>,
         /// Accepted and ignored for older run hooks.
         #[arg(long)]
         skill: bool,
@@ -83,9 +83,9 @@ pub(crate) enum HookEvent {
 pub(crate) fn run(event: HookEvent, agent: Option<&str>) {
     match event {
         HookEvent::SessionStart { file, .. } => {
-            report_run_session(&file, facade_rules::session_from_hook)
+            report_run_session(file.as_deref(), agent, facade_rules::session_from_hook)
         }
-        HookEvent::SessionPrompt { file, cli } => report_run_session(&file, |input| {
+        HookEvent::SessionPrompt { file, cli } => report_run_session(Some(&file), agent, |input| {
             facade_rules::session_from_prompt(&cli, input).map(Some)
         }),
         HookEvent::Title { file, command } => retitle(&file, command.as_deref()),
@@ -94,15 +94,21 @@ pub(crate) fn run(event: HookEvent, agent: Option<&str>) {
     }
 }
 
-/// Saves the run's own session the hook input names in `file`.
+/// Saves the run's own session the hook input names in `file` or the run of `agent`.
 fn report_run_session(
-    file: &Path,
+    file: Option<&Path>,
+    agent: Option<&str>,
     report: impl FnOnce(&[u8]) -> Option<Option<facade_rules::Reported>>,
 ) {
     if in_background_job() {
         return;
     }
-    let Some(folder) = session_folder(file) else {
+    // START-36: the shared Kiro hook gets its run from FACADE_AGENT, with no path in the entry.
+    let folder = match file {
+        Some(file) => session_folder(file),
+        None => agent_run_folder(agent),
+    };
+    let Some(folder) = folder else {
         return;
     };
     let Some(input) = read_input() else { return };
@@ -143,6 +149,11 @@ fn private_run_folder(runs: &Path, agent: &str) -> Option<PathBuf> {
     }
     let folder = facade_rules::run_folder(runs, agent)?;
     (folder.canonicalize().ok()? == folder).then_some(folder)
+}
+
+fn agent_run_folder(agent: Option<&str>) -> Option<PathBuf> {
+    let agent = agent?;
+    private_run_folder(&runs_root()?, agent)
 }
 
 /// Resolves the parent of an absolute session file to the agent's private run folder.
@@ -190,12 +201,9 @@ fn pipe_to_shell(command: &str, input: &[u8]) {
 /// format.
 fn print_run_start(cli: &str, agent: Option<&str>) {
     let input = read_json();
-    let instructions = runs_root()
-        .zip(agent)
-        .and_then(|(runs, agent)| private_run_folder(&runs, agent))
-        .and_then(|folder| {
-            std::fs::read_to_string(folder.join(facade_rules::INSTRUCTIONS_FILE)).ok()
-        });
+    let instructions = agent_run_folder(agent).and_then(|folder| {
+        std::fs::read_to_string(folder.join(facade_rules::INSTRUCTIONS_FILE)).ok()
+    });
     let own_session = facade_rules::session_variable(cli).and_then(|name| std::env::var(name).ok());
     let start = hook::RunStart::new(
         input.as_ref(),

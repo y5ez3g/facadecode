@@ -18,7 +18,7 @@ use windows_sys::Wdk::Storage::FileSystem::{
     FilePipeLocalInformation, NtQueryInformationFile,
 };
 use windows_sys::Win32::Foundation::{
-    DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+    DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -33,12 +33,10 @@ use windows_sys::Win32::System::Pipes::{
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 use crate::platform::socket_paths::ClientSocket;
+use crate::platform::windows_token::{Local, TokenUserSid};
 
 pub(super) type Socket = NamedPipeServer;
 pub(super) type Writer = WriteHalf<NamedPipeServer>;
-
-/// The access list of every pipe: its owner alone, with every right.
-const OWNER_ONLY: &str = "D:P(A;;GA;;;OW)";
 
 /// How often a connection is checked for its client's close.
 const CLOSE_CHECK_INTERVAL: Duration = Duration::from_millis(100);
@@ -65,12 +63,15 @@ pub(crate) fn owner_only_pipe(
     pipe_mode: u32,
     instances: u32,
 ) -> io::Result<OwnedHandle> {
-    let sddl: Vec<u16> = OsStr::new(OWNER_ONLY)
-        .encode_wide()
+    // SEC-14: the token's default owner can be Administrators in an SSH logon. Use the
+    // account SID so another logon of that user can open the pipe with a filtered token.
+    let sid = TokenUserSid::current()?.to_sid_string()?;
+    let sddl: Vec<u16> = format!("O:{sid}D:P(A;;GA;;;{sid})")
+        .encode_utf16()
         .chain(Some(0))
         .collect();
     let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-    // SAFETY: `sddl` is NUL-terminated; the descriptor is freed below.
+    // SAFETY: `sddl` is NUL-terminated and the output slot is writable.
     let made = unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl.as_ptr(),
@@ -82,9 +83,10 @@ pub(crate) fn owner_only_pipe(
     if made == 0 {
         return Err(io::Error::last_os_error());
     }
+    let descriptor = Local(descriptor);
     let attributes = SECURITY_ATTRIBUTES {
         nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: descriptor,
+        lpSecurityDescriptor: descriptor.0,
         bInheritHandle: 0,
     };
     let name: Vec<u16> = name.encode_wide().chain(Some(0)).collect();
@@ -101,15 +103,12 @@ pub(crate) fn owner_only_pipe(
             &attributes,
         )
     };
-    let made = if pipe == INVALID_HANDLE_VALUE {
+    if pipe == INVALID_HANDLE_VALUE {
         Err(io::Error::last_os_error())
     } else {
         // SAFETY: CreateNamedPipeW returned a handle that nothing else owns.
         Ok(unsafe { OwnedHandle::from_raw_handle(pipe) })
-    };
-    // SAFETY: the descriptor came from LocalAlloc, and the pipe no longer needs it.
-    unsafe { LocalFree(descriptor) };
-    made
+    }
 }
 
 /// `pipe` on tokio's reactor.
@@ -278,4 +277,59 @@ pub(super) fn pair() -> io::Result<(ClientSocket, Socket)> {
     // no client, and never reads again.
     let server = on_reactor(server)?;
     Ok((client, server))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
+    use windows_sys::Win32::Security::{
+        ACCESS_ALLOWED_ACE, ACE_HEADER, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
+        OWNER_SECURITY_INFORMATION,
+    };
+    use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
+
+    #[test]
+    fn sec_14_service_pipe_admits_the_account_sid_alone() {
+        let name = format!(
+            r"\\.\pipe\facade-framework-test-{}-{:016x}",
+            std::process::id(),
+            crate::platform::random_u64()
+        );
+        let path = Path::new(&name);
+        let pipe = server_pipe(path).unwrap();
+        let (mut owner, mut dacl, mut descriptor) = (null_mut(), null_mut(), null_mut());
+        // SAFETY: the pipe is open and these output slots are writable.
+        let status = unsafe {
+            GetSecurityInfo(
+                pipe.as_raw_handle(),
+                SE_KERNEL_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &mut owner,
+                null_mut(),
+                &mut dacl,
+                null_mut(),
+                &mut descriptor,
+            )
+        };
+        assert_eq!(status, 0, "{}", io::Error::from_raw_os_error(status as i32));
+        let _descriptor = Local(descriptor);
+        assert!(!owner.is_null() && !dacl.is_null());
+        let account = TokenUserSid::current().unwrap();
+        // SAFETY: the descriptor owns the owner and ACL. GetAce returns an entry within the ACL.
+        unsafe {
+            assert_ne!(EqualSid(owner, account.as_raw()), 0);
+            assert_eq!((*dacl).AceCount, 1);
+            let mut ace = null_mut();
+            assert_ne!(GetAce(dacl, 0, &mut ace), 0);
+            assert_eq!(
+                (*ace.cast::<ACE_HEADER>()).AceType,
+                ACCESS_ALLOWED_ACE_TYPE as u8
+            );
+            let sid = (&raw mut (*ace.cast::<ACCESS_ALLOWED_ACE>()).SidStart).cast();
+            assert_ne!(EqualSid(sid, account.as_raw()), 0);
+        }
+        ClientSocket::connect(path).unwrap();
+    }
 }

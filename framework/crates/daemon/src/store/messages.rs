@@ -179,6 +179,7 @@ pub(crate) enum PasteHeader {
     Legacy = 0,
     NumberFirst = 1,
     SenderLabels = 2,
+    ReplyGuidance = 3,
 }
 
 impl PasteHeader {
@@ -187,6 +188,7 @@ impl PasteHeader {
             0 => Some(Self::Legacy),
             1 => Some(Self::NumberFirst),
             2 => Some(Self::SenderLabels),
+            3 => Some(Self::ReplyGuidance),
             _ => None,
         }
     }
@@ -714,6 +716,14 @@ fn write_delivery(
     Ok(changed == 1)
 }
 
+fn forget_paste_draft(connection: &Connection, paste: u64) -> rusqlite::Result<()> {
+    connection.execute(
+        "UPDATE messages SET paste_draft = NULL WHERE number = ?1 AND paste_draft IS NOT NULL",
+        [paste as i64],
+    )?;
+    Ok(())
+}
+
 /// The handle of the `messages` table, which the daemon's messages own: they number, keep, settle,
 /// read and expire messages here. Every method blocks.
 #[derive(Clone)]
@@ -999,14 +1009,21 @@ impl MessageTable {
         Ok(changed == 1)
     }
 
-    /// Records the paste named by its first number and the header format it uses.
-    pub(crate) fn begin_paste(&self, numbers: &[u64]) -> anyhow::Result<()> {
+    /// Records the next paste and revokes its predecessor's draft proof before any edit (MSG-10, MSG-41).
+    pub(crate) fn begin_paste(
+        &self,
+        numbers: &[u64],
+        previous_draft: Option<u64>,
+    ) -> anyhow::Result<()> {
         let Some(first) = numbers.first() else {
             return Ok(());
         };
         self.0.transaction(
             || format!("record that #m{first}'s paste began"),
             |transaction| {
+                if let Some(previous) = previous_draft {
+                    forget_paste_draft(transaction, previous)?;
+                }
                 for number in numbers {
                     transaction.execute(
                         "UPDATE messages SET paste = ?1, paste_header = ?3 \
@@ -1014,7 +1031,7 @@ impl MessageTable {
                         params![
                             *first as i64,
                             *number as i64,
-                            PasteHeader::SenderLabels as i64
+                            PasteHeader::ReplyGuidance as i64
                         ],
                     )?;
                 }
@@ -1057,13 +1074,7 @@ impl MessageTable {
     pub(crate) fn forget_paste_draft(&self, paste: u64) -> anyhow::Result<()> {
         self.0.with(
             || format!("forget the draft of paste #m{paste}"),
-            |connection| {
-                connection.execute(
-                    "UPDATE messages SET paste_draft = NULL WHERE number = ?1 AND paste_draft IS NOT NULL",
-                    [paste as i64],
-                )?;
-                Ok(())
-            },
+            |connection| forget_paste_draft(connection, paste),
         )
     }
 
@@ -1561,6 +1572,57 @@ mod tests {
     }
 
     #[test]
+    fn the_paste_grant_and_previous_draft_revocation_survive_together() {
+        let framework = Facade::new("grant-and-draft-revocation");
+        let digest = [7; 32];
+        let proof = DraftProof::observed(digest);
+        {
+            let store = framework.open();
+            let table = store.message_table();
+            for _ in 0..2 {
+                store.insert_message(&message(0, "a2"), None).unwrap();
+            }
+            table.begin_paste(&[1], None).unwrap();
+            assert!(table.observe_paste(1, &digest).unwrap());
+            let delivered = Delivery {
+                delivered_via: Some(DeliveredVia::TypedIntoInput),
+                text_written: TextWritten::Full,
+                enter_written: Some(true),
+                ..read_at("2026-11-10T00:00:01Z")
+            };
+            table.settle_messages(&[(1, &delivered)], &[]).unwrap();
+            store
+                .connection
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TRIGGER refuse_paste BEFORE UPDATE OF paste ON messages \
+                     WHEN NEW.number = 2 BEGIN SELECT RAISE(ABORT, 'refuse paste'); END;",
+                )
+                .unwrap();
+            // MSG-10: an interruption after revoking the draft but before granting the paste
+            // leaves the old proof and an unstarted message on disk.
+            assert!(table.begin_paste(&[2], Some(1)).is_err());
+        }
+        {
+            let store = framework.open();
+            let table = store.message_table();
+            assert_eq!(table.paste_messages(1).unwrap().draft, Some(proof));
+            assert!(table.paste_messages(2).unwrap().messages.is_empty());
+            store
+                .connection
+                .lock()
+                .unwrap()
+                .execute_batch("DROP TRIGGER refuse_paste")
+                .unwrap();
+            table.begin_paste(&[2], Some(1)).unwrap();
+        }
+        let table = framework.open().message_table();
+        assert_eq!(table.paste_messages(1).unwrap().draft, None);
+        assert_eq!(numbers(&table.paste_messages(2).unwrap().messages), ["m2"]);
+    }
+
+    #[test]
     fn cleanup_progress_survives_reopen_and_cannot_restore_revoked_draft_evidence() {
         let framework = Facade::new("cleanup-progress");
         let digest = [7; 32];
@@ -1569,7 +1631,7 @@ mod tests {
             let store = framework.open();
             store.insert_message(&message(0, "a2"), None).unwrap();
             let table = store.message_table();
-            table.begin_paste(&[1]).unwrap();
+            table.begin_paste(&[1], None).unwrap();
             assert!(table.observe_paste(1, &digest).unwrap());
             assert_eq!(table.paste_messages(1).unwrap().draft, Some(proof));
             proof.cleanup = Some(CleanupProgress {
@@ -1601,7 +1663,7 @@ mod tests {
             store.insert_message(&message(0, "a2"), None).unwrap();
         }
         let table = store.message_table();
-        table.begin_paste(&[1, 2]).unwrap();
+        table.begin_paste(&[1, 2], None).unwrap();
         let digest = [8; 32];
         assert!(table.observe_paste(1, &digest).unwrap());
         let proof = DraftProof {
@@ -1651,7 +1713,7 @@ mod tests {
             store.insert_message(&message(0, "a2"), None).unwrap();
         }
         let table = store.message_table();
-        table.begin_paste(&[1, 2, 3]).unwrap();
+        table.begin_paste(&[1, 2, 3], None).unwrap();
         let failure = Delivery {
             text_written: TextWritten::Full,
             ..failure(DeliveryFailure::SubmissionUnconfirmed)
@@ -1798,29 +1860,15 @@ mod tests {
         );
     }
 
-    /// A message takes its number in the transaction that writes it: one that cannot be written
-    /// takes none.
+    /// The first local Shell send keeps its route, message and number together (MSG-2, MSG-4, MSG-10).
     #[test]
-    fn a_message_and_its_number_are_written_together() {
-        let store = Store::in_memory();
-        assert_eq!(
-            store
-                .insert_message(&message(0, "a2"), None)
-                .unwrap()
-                .into_message()
-                .message_id,
-            "m1"
-        );
-        store
-            .connection
-            .lock()
-            .unwrap()
-            .execute_batch(
-                "CREATE TRIGGER refuse BEFORE INSERT ON messages BEGIN \
-                 SELECT RAISE(ABORT, 'refused'); END;",
-            )
-            .unwrap();
-        let message = message(0, "a2");
+    fn a_local_shell_send_and_its_route_and_number_survive_together() {
+        let framework = Facade::new("shell-route");
+        let message = Message {
+            from: "command_line".into(),
+            from_name: None,
+            ..message(0, "a2")
+        };
         let request = RequestId {
             id: "routed",
             since: "2000-01-01T00:00:00.000Z",
@@ -1836,8 +1884,7 @@ mod tests {
                 reply: None,
             },
         };
-        let routes = store.message_table();
-        let retained = || {
+        let retained = |routes: &MessageTable| {
             routes
                 .send_target(
                     &message.from,
@@ -1847,31 +1894,60 @@ mod tests {
                 )
                 .unwrap()
         };
-        assert!(
-            routes
-                .insert_message(&message, Some(request), false, Some(&binding))
-                .is_err()
-        );
-        assert!(
-            retained().is_none(),
-            "a failed message leaves no route or number"
-        );
-        store
-            .connection
-            .lock()
-            .unwrap()
-            .execute_batch("DROP TRIGGER refuse")
-            .unwrap();
-        assert_eq!(
-            routes
-                .insert_message(&message, Some(request), false, Some(&binding))
+        {
+            let store = framework.open();
+            assert_eq!(
+                store
+                    .insert_message(&message, None)
+                    .unwrap()
+                    .into_message()
+                    .message_id,
+                "m1"
+            );
+            store
+                .connection
+                .lock()
                 .unwrap()
-                .into_message()
-                .message_id,
-            "m2",
-            "the refused message took no number"
+                .execute_batch(
+                    "CREATE TRIGGER refuse BEFORE INSERT ON messages BEGIN \
+                     SELECT RAISE(ABORT, 'refused'); END;",
+                )
+                .unwrap();
+            // The pin and counter update ran, but the inbox insert was interrupted.
+            assert!(
+                store
+                    .message_table()
+                    .insert_message(&message, Some(request), false, Some(&binding))
+                    .is_err()
+            );
+        }
+        {
+            let store = framework.open();
+            let routes = store.message_table();
+            assert!(retained(&routes).is_none());
+            assert!(routes.message(2).unwrap().is_none());
+            store
+                .connection
+                .lock()
+                .unwrap()
+                .execute_batch("DROP TRIGGER refuse")
+                .unwrap();
+            assert!(matches!(
+                routes.insert_message(&message, Some(request), false, Some(&binding)).unwrap(),
+                Kept::New(kept) if kept.message_id == "m2"
+            ));
+        }
+        let routes = framework.open().message_table();
+        assert!(retained(&routes).is_some_and(|route| route == binding.route));
+        let retry = Message {
+            text: "changed retry text".into(),
+            ..message.clone()
+        };
+        assert!(
+            matches!(routes.insert_message(&retry, Some(request), false, None).unwrap(),
+                     Kept::Earlier(kept) if kept.message.message_id == "m2" && kept.message.text == message.text)
         );
-        assert!(retained().is_some_and(|route| route == binding.route));
+        assert!(routes.message(3).unwrap().is_none());
     }
 
     /// Every field of a message, its delivery and its paste survive a reopen.
@@ -1913,7 +1989,7 @@ mod tests {
                 .unwrap()
                 .into_message(),
         ];
-        store.message_table().begin_paste(&[1, 2]).unwrap();
+        store.message_table().begin_paste(&[1, 2], None).unwrap();
         let unconfirmed = Delivery {
             text_written: TextWritten::Unknown,
             enter_written: None,
@@ -2348,7 +2424,7 @@ mod tests {
             ["m1", "m3", "m4", "m5"]
         );
         let table = store.message_table();
-        table.begin_paste(&[4]).unwrap();
+        table.begin_paste(&[4], None).unwrap();
         let page = InboxPage {
             machine_id: &machine_id,
             after: None,

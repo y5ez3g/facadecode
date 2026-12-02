@@ -73,12 +73,15 @@ struct SendOrigin<'a> {
     sender: Sender,
     admission: Option<SendAdmission>,
     relay: Option<Arc<RelayLink>>,
-    binding: Option<RelaySave<'a>>,
+    binding: Option<RouteSave<'a>>,
 }
 
-type SaveTurn<'a> = (tokio::sync::MutexGuard<'a, ()>, OwnedRwLockReadGuard<()>);
+type SaveTurn<'a> = (
+    tokio::sync::MutexGuard<'a, ()>,
+    Option<OwnedRwLockReadGuard<()>>,
+);
 
-struct RelaySave<'a> {
+struct RouteSave<'a> {
     _turn: SaveTurn<'a>,
     route: SendRouteBinding,
 }
@@ -239,33 +242,36 @@ impl Daemon {
         relay: Option<&RelayLink>,
     ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
         if relay.is_some() {
-            Some(self.relay_send_store.lock().await)
+            Some(self.send_store.lock().await)
         } else {
             None
         }
     }
 
-    /// Neither the store turn nor the handover permit is held while waiting for the other.
+    /// Serializes route saves (MSG-4). A relay also needs a handover permit. Neither is held
+    /// while waiting for the other.
     async fn send_save_turn(
         &self,
         relay: Option<&RelayLink>,
         until: Instant,
         cancel: &mut Cancel,
-    ) -> Result<Option<SaveTurn<'_>>, ErrorBody> {
-        let Some(relay) = relay else { return Ok(None) };
+    ) -> Result<SaveTurn<'_>, ErrorBody> {
         loop {
             let store = tokio::select! {
                 biased;
                 () = cancel.requested() => return Err(send_cancelled_before_save()),
                 () = tokio::time::sleep_until(until) => return Err(send_before_deadline()),
-                store = self.relay_send_store.lock() => store,
+                store = self.send_store.lock() => store,
+            };
+            let Some(relay) = relay else {
+                return Ok((store, None));
             };
             if let Some(effect) = relay.try_effect()? {
                 send_time_left(until)?;
                 if cancel.is_requested() {
                     return Err(send_cancelled_before_save());
                 }
-                return Ok(Some((store, effect)));
+                return Ok((store, Some(effect)));
             }
             drop(store);
             drop(send_effect(Some(relay), until, cancel).await?);
@@ -274,12 +280,16 @@ impl Daemon {
 
     /// Projects durable machine IDs into the references read on this machine's terminal.
     pub(crate) fn message_text(&self, message: &Message) -> String {
-        self.render_message_text(message, PasteHeader::SenderLabels)
+        self.render_message_text(message, PasteHeader::ReplyGuidance)
     }
 
-    /// Renders the heading used for this paste, including after daemon takeover.
+    /// MSG-11: Renders the heading used for this paste, including after daemon takeover.
     pub(crate) fn render_message_text(&self, message: &Message, header: PasteHeader) -> String {
         let legacy = header == PasteHeader::Legacy;
+        let sender_labels = matches!(
+            header,
+            PasteHeader::SenderLabels | PasteHeader::ReplyGuidance
+        );
         if message.from == FACADE {
             let projected = message.result.as_ref().and_then(|result| {
                 self.machine_identities()
@@ -296,12 +306,12 @@ impl Daemon {
                     format!("🔔 {first} · {id}\n{rest}")
                 };
             }
-            if header == PasteHeader::SenderLabels {
+            if sender_labels {
                 return format!("🔔 {FACADE_LABEL} (cannot reply) · {text}");
             }
             return format!("🔔 {text}");
         }
-        let sender = if matches!(message.from.as_str(), "human" | "command_line") {
+        let (sender, address) = if matches!(message.from.as_str(), "human" | "command_line") {
             let command_line = if legacy {
                 "the command line"
             } else {
@@ -313,14 +323,10 @@ impl Daemon {
                     .unwrap_or_else(|_| self.machine_id.clone());
                 let address =
                     addresses::format_command_reply_address(&message.message_id, &machine);
-                let marker = if header == PasteHeader::SenderLabels {
-                    ""
-                } else {
-                    "#"
-                };
-                format!("{command_line} ({marker}{address})")
+                let marker = if sender_labels { "" } else { "#" };
+                (format!("{command_line} ({marker}{address})"), Some(address))
             } else {
-                command_line.to_owned()
+                (command_line.to_owned(), None)
             }
         } else {
             let from = AgentRef {
@@ -337,7 +343,7 @@ impl Daemon {
                     addresses::format_agent_address(&from.agent_id, &from.machine_id)
                 }
             });
-            message.from_name.as_ref().map_or_else(
+            let sender = message.from_name.as_ref().map_or_else(
                 || address.clone(),
                 |name| {
                     format!(
@@ -345,7 +351,8 @@ impl Daemon {
                         facade_base::model::terminal::display_name(name)
                     )
                 },
-            )
+            );
+            (sender, Some(address))
         };
         let reply = message
             .reply_to
@@ -375,9 +382,22 @@ impl Daemon {
                 message.message_id, message.text
             );
         }
+        let id = &message.message_id;
+        let answer = if header == PasteHeader::ReplyGuidance {
+            match address {
+                Some(address) => {
+                    format!(
+                        " · only send_message reaches the sender: answer with send_message(to=\"{address}\", reply_to=\"{id}\", text=…)"
+                    )
+                }
+                None => " · no reply address: answer in your terminal".to_owned(),
+            }
+        } else {
+            String::new()
+        };
         format!(
-            "📨 Message {} from {sender}{reply}\n{}",
-            message.message_id, message.text
+            "📨 Message {id} from {sender}{reply}{answer}\n{}",
+            message.text
         )
     }
 
@@ -462,8 +482,15 @@ impl Daemon {
     ) -> Result<wire::SendResult, ErrorBody> {
         // Admission uses the addressing and storage state. Release that frame before waiting
         // for terminal delivery, retaining only the saved receipt and what settles it.
+        let received = facade_base::perf_now!();
         let receipt = Box::pin(self.admit_send(caller, args, incoming, cancel, control)).await?;
-        receipt.await
+        let result = receipt.await;
+        if let Ok(sent) = &result {
+            let key = &sent.message.message_id;
+            facade_base::perf_mark_at!(received, "c1.daemon.received", key);
+            facade_base::perf_mark!("c1.daemon.answer", key);
+        }
+        result
     }
 
     async fn admit_send<'a>(
@@ -633,33 +660,31 @@ impl Daemon {
                         let turn = self
                             .send_save_turn(control.relay.as_deref(), due.instant, &mut cancel)
                             .await?;
-                        match turn {
-                            Some(turn) if route.recipient.machine_id == self.machine_id => {
-                                // Recheck after the lookup. An earlier attempt with this ID may
-                                // have saved while the address was being resolved.
-                                let retained = crate::blocking_in_place(|| {
-                                    table.send_target(
-                                        &sender.from,
-                                        request,
-                                        target,
-                                        send_route_cutoff,
-                                    )
-                                })
-                                .map_err(ErrorBody::internal)?;
-                                if let Some(retained) = retained {
-                                    (retained, true)
-                                } else {
-                                    binding = Some(RelaySave {
-                                        _turn: turn,
-                                        route: SendRouteBinding {
-                                            target: target.into(),
-                                            route: route.clone(),
-                                        },
-                                    });
-                                    (route, false)
-                                }
+                        if route.recipient.machine_id == self.machine_id {
+                            // Recheck under the save turn. An earlier attempt with this ID may
+                            // have saved while the address was being resolved (MSG-4).
+                            let retained = crate::blocking_in_place(|| {
+                                table.send_target(&sender.from, request, target, send_route_cutoff)
+                            })
+                            .map_err(ErrorBody::internal)?;
+                            if let Some(retained) = retained {
+                                (retained, true)
+                            } else {
+                                // Keep the route with the inbox message before a receipt or
+                                // paste can follow (MSG-2, MSG-10).
+                                binding = Some(RouteSave {
+                                    _turn: turn,
+                                    route: SendRouteBinding {
+                                        target: target.into(),
+                                        route: route.clone(),
+                                    },
+                                });
+                                (route, false)
                             }
-                            _turn => crate::blocking_in_place(|| {
+                        } else {
+                            // A remote inbox may accept the message before we see its answer.
+                            // Make the route durable before forwarding (MSG-45).
+                            let pinned = crate::blocking_in_place(|| {
                                 table.keep_send_target(
                                     &sender.from,
                                     request,
@@ -668,7 +693,9 @@ impl Daemon {
                                     send_route_cutoff,
                                 )
                             })
-                            .map_err(ErrorBody::internal)?,
+                            .map_err(ErrorBody::internal)?;
+                            drop(turn);
+                            pinned
                         }
                     } else {
                         (route, false)
@@ -941,6 +968,7 @@ impl Daemon {
                 "the command-line reply was cancelled before handoff",
             ));
         }
+        facade_base::perf_mark!("c2.reply.received", original.message_id);
         let reference = self.messages.reserve_result()?;
         let sender = sender_from(caller, self.caller_name(caller));
         let owed_reply = reply_key(&request.origin_machine, &request.request_id);
@@ -1274,11 +1302,12 @@ impl Daemon {
             );
             return Err(self.with_agent_error(&to, error).into());
         }
-        let turn = if binding.is_none() {
-            self.send_save_turn(relay.as_deref(), due.instant, &mut cancel)
-                .await?
-        } else {
-            None
+        let turn = match (binding.is_none(), relay.as_deref()) {
+            (true, Some(relay)) => Some(
+                self.send_save_turn(Some(relay), due.instant, &mut cancel)
+                    .await?,
+            ),
+            _ => None,
         };
         if args.wait_for.is_some() {
             send_time_left(due.instant)?;
@@ -1312,6 +1341,7 @@ impl Daemon {
                 Some(due.at.clone()),
             )
         };
+        let saving = facade_base::perf_now!();
         let saved = self.messages.post_with_route(
             message,
             args.request_id.as_deref(),
@@ -1321,7 +1351,14 @@ impl Daemon {
         )?;
         drop((binding, turn));
         let (message, mut settled) = match saved {
-            Posted::New(message, settled) => (message, settled),
+            Posted::New(message, settled) => {
+                facade_base::perf_mark_at!(saving, "c1.commit.inbox.start", message.message_id);
+                facade_base::perf_mark!("c1.commit.inbox.end", message.message_id);
+                if let Some(original) = &message.reply_to {
+                    facade_base::perf_mark!("c2.reply.saved", original, messages::number(&message));
+                }
+                (message, settled)
+            }
             // A call with the same ID kept its message first: this one joins it.
             Posted::Earlier(earlier) => {
                 drop(admission);
@@ -1835,6 +1872,7 @@ impl Daemon {
         deadline: tokio::time::Instant,
     ) -> bool {
         let number = messages::number(message);
+        facade_base::perf_mark!("c1.daemon.handed", message.message_id);
         let typing = MessageTyping::new(
             self.message_text(message),
             number,
@@ -1969,6 +2007,7 @@ async fn finish_command_send(
             return Err(failed(Reason::ReplyTimeout, format!("No reply to {} before the deadline. The message was delivered.", result.id)));
         }
     };
+    facade_base::perf_mark!("c2.daemon.reply", original.message_id);
     if answer.original != original {
         return Err(failed(
             Reason::Unavailable,

@@ -42,11 +42,15 @@
 	"paste": {
 		"bracketed": true,
 		"enter_ms": 80,
+		"submit_clear_ms": 1000,
+		"retry_submit_ms": 1000,
+		"retry_undrawn": true,
 		"placeholders": [
 			{ "pattern": "^\\[Pasted: (\\d+) lines\\]$", "count": "trimmed_lines", "spaced": true },
 			{ "pattern": "^\\[Pasted: (\\d+) KB\\]$", "count": "kilobytes", "spaced": true }
 		]
 	},
+	"console": { "per_char_ms": 3, "records_above_bmp": true, "line_break": "alt_enter" },
 	"session": { "capture": "launch", "new": ["-s", "${session_id}"], "resume": ["--resume", "${session_id}"], "resume_requires_saved_session": true },
 	"mcp": { "native_relay_chain": [], "reconnects_on_startup": true },
 	"status": {

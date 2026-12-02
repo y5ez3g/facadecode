@@ -212,6 +212,7 @@ impl Daemon {
             .network
             .watch_with_receipt(machine_id, watch, None)
             .await?;
+        facade_base::perf_mark!("c6.agents.snapshot", machine_id);
         let received_at = subscription.received_at;
         let snapshot: AgentsSnapshot = decode_arguments(std::mem::take(&mut subscription.snapshot))
             .map_err(|error| {

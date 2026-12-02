@@ -185,6 +185,10 @@
         },
         "tools_reason": {
           "$ref": "#/$defs/ToolsReason"
+        },
+        "session_name": {
+          "type": "string",
+          "description": "The native session name its record holds (DAPI-17). Absent before Facade read one."
         }
       },
       "required": [
@@ -2647,6 +2651,10 @@
                     },
                     "tools_reason": {
                       "$ref": "#/$defs/ToolsReason"
+                    },
+                    "session_name": {
+                      "type": "string",
+                      "description": "The native session name its record holds (DAPI-17). Absent before Facade read one."
                     }
                   },
                   "required": [

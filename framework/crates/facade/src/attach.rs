@@ -646,6 +646,8 @@ fn show_until_closed(
                 {
                     return Ok(Some(AttachEnd::Detached));
                 }
+                #[cfg(feature = "perf")]
+                key_echo::shown();
                 continue;
             }
             ScreenChange::Redraw { data, size } => {
@@ -828,6 +830,27 @@ fn follow_signals(signals: ConsoleSignals) {
 /// The one reader of the person's keys and, where the console reports them with its keys, its size
 /// changes. Routes mouse input to its owner. Ctrl-] or the end of input ends the attachment once the
 /// keys before it are sent.
+/// A measurement build's count of the keys read, and the first output written after each.
+#[cfg(feature = "perf")]
+mod key_echo {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static READ: AtomicU64 = AtomicU64::new(0);
+    static SHOWN: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn read() {
+        let key = READ.fetch_add(1, Ordering::Relaxed) + 1;
+        facade_base::perf_mark!("c3.attach.key", "", key);
+    }
+
+    pub(super) fn shown() {
+        let key = READ.load(Ordering::Relaxed);
+        if SHOWN.swap(key, Ordering::Relaxed) != key {
+            facade_base::perf_mark!("c3.attach.wrote", "", key);
+        }
+    }
+}
+
 fn read_keys(
     input: &AgentInput,
     reader: Option<ConsoleReader>,
@@ -876,7 +899,11 @@ fn read_keys(
                         }
                         continue;
                     }
-                    Ok(Some(ConsoleRead::Keys(read @ 1..))) => replies.filter(&buffer[..read]),
+                    Ok(Some(ConsoleRead::Keys(read @ 1..))) => {
+                        #[cfg(feature = "perf")]
+                        key_echo::read();
+                        replies.filter(&buffer[..read])
+                    }
                     Ok(Some(ConsoleRead::Keys(0))) | Err(_) => break,
                 },
             };

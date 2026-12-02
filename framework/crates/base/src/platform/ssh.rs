@@ -292,6 +292,22 @@ pub const REMOTE_UNIX_LOGIN_COMMAND: &str = concat!(
     r#"elif [ "$shell" = tcsh ]; then exec "$SHELL" -l; fi; exec "$SHELL" -l -c "exec /bin/sh"'"#,
 );
 
+pub const REMOTE_CSH_LOGIN: &[u8] = b"facade-csh-login";
+
+// NET-53: read one bootstrap line without handing the following JSON to a shell parser.
+// C shells need -l on its own and can read ahead, so discard the two early frames before
+// starting their original login. The initiator switches to the ordinary bootstrap.
+#[doc(hidden)]
+pub const REMOTE_COLD_UNIX_LOGIN_COMMAND: &str = concat!(
+    "exec /bin/sh -c '",
+    r#"if [ "${LC_ALL-}" = C ]; then unset LC_ALL; fi; "#,
+    r#"IFS= read -r bootstrap || exit 1; "#,
+    r#"case "${SHELL##*/}" in csh|tcsh) "#,
+    r#"IFS= read -r ignored && IFS= read -r ignored || exit 1; "#,
+    r#"printf "\n%s\n" facade-csh-login; exec "$SHELL" -l ;; esac; "#,
+    r#"command=$(printf "%b" "$bootstrap") || exit 1; exec "$SHELL" -l -c "$command"'"#,
+);
+
 /// Opens the native Windows shell or the Unix command reader for the authenticated probe.
 pub fn ssh_login_args(
     args: &[String],
@@ -303,6 +319,15 @@ pub fn ssh_login_args(
     if system == RemoteSystem::Unix {
         words.push(OsString::from(REMOTE_UNIX_LOGIN_COMMAND));
     }
+    Ok(words)
+}
+
+pub fn ssh_cold_unix_login_args(
+    args: &[String],
+    control_dir: Option<&Path>,
+) -> Result<Vec<OsString>, SshArgumentError> {
+    let mut words = ssh_args(args, SshMode::Saved, control_dir, None)?;
+    words.push(OsString::from(REMOTE_COLD_UNIX_LOGIN_COMMAND));
     Ok(words)
 }
 
@@ -760,8 +785,16 @@ pub enum SshAdminMode {
 }
 
 #[derive(Clone, Copy)]
-enum BootstrapTarget {
-    Serve { wake: bool, may_install: bool },
+enum BootstrapTarget<'a> {
+    Serve {
+        wake: bool,
+        may_install: bool,
+    },
+    ColdUnix {
+        wake: bool,
+        may_install: bool,
+        expected_machine_id: &'a str,
+    },
     Admin(SshAdminMode),
 }
 
@@ -861,6 +894,29 @@ pub fn remote_login_bootstrap_command(
     Ok(login_command(shell, &command))
 }
 
+/// NET-53: the known Unix reader takes the bootstrap on one line, then leaves stdin for v1.
+pub fn cold_unix_bootstrap_line(
+    remote_home: Option<&str>,
+    build: &str,
+    wake: bool,
+    may_install: bool,
+    expected_machine_id: &str,
+) -> Result<String, SshArgumentError> {
+    let command = bootstrap_command(
+        RemoteSystem::Unix,
+        remote_home,
+        build,
+        BootstrapTarget::ColdUnix {
+            wake,
+            may_install,
+            expected_machine_id,
+        },
+        Some(RemoteLoginShell::Unix),
+    )?;
+    let line = format!("exec {command}");
+    Ok(line.replace('\\', "\\\\").replace('\n', "\\n") + "\n")
+}
+
 /// Probes the selected home's administration helper on the authenticated login.
 pub fn remote_login_admin_command(
     shell: RemoteLoginShell,
@@ -890,7 +946,7 @@ fn bootstrap_command(
     system: RemoteSystem,
     remote_home: Option<&str>,
     build: &str,
-    target: BootstrapTarget,
+    target: BootstrapTarget<'_>,
     login_shell: Option<RemoteLoginShell>,
 ) -> Result<String, SshArgumentError> {
     let version = release_version(build)?;
@@ -898,7 +954,10 @@ fn bootstrap_command(
         check_home(home)?;
     }
     let (arguments, allow_install) = match target {
-        BootstrapTarget::Serve { wake, may_install } => (serve_arguments(wake), may_install),
+        BootstrapTarget::Serve { wake, may_install }
+        | BootstrapTarget::ColdUnix {
+            wake, may_install, ..
+        } => (serve_arguments(wake), may_install),
         BootstrapTarget::Admin(mode) => ("machine ssh-admin", mode == SshAdminMode::Enroll),
     };
     let admin = matches!(target, BootstrapTarget::Admin(_));
@@ -910,7 +969,7 @@ fn bootstrap_command(
                 String::new()
             };
             let probe = unix_probe_script(
-                r#"report=$("$program" --version) || exit 1
+                r#"report=$("$program" --version </dev/null) || exit 1
                 case "$report" in
                     *'
 '*) printf 'Unexpected version from %s\n' "$program" >&2; exit 1 ;;
@@ -946,12 +1005,29 @@ fn bootstrap_command(
             } else {
                 String::new()
             };
+            let fast_serve = match target {
+                BootstrapTarget::ColdUnix {
+                    expected_machine_id,
+                    ..
+                } => format!(
+                    r#"if [ "$report" = {} ]; then
+                    printf '%s\n' {BOOTSTRAP_READY} || exit 1
+                    exec "$program" {arguments} --expected-machine-id {}
+                fi
+                IFS= read -r ignored && IFS= read -r ignored || exit 1
+                "#,
+                    sh_word(&format!("facade {build}")),
+                    sh_word(expected_machine_id),
+                ),
+                _ => String::new(),
+            };
             let script = format!(
                 r#"{UNIX_HOME}{UNIX_PROGRAM}
                 {begin}encoded_home=$(printf '%s' "$FACADE_HOME" | od -An -v -tx1 | tr -d ' \n') || exit 1
                 printf 'home %s\n' "$encoded_home" || exit 1
+                report=
                 {probe}
-                IFS= read -r action || exit 1
+                {fast_serve}IFS= read -r action || exit 1
                 case "$action" in
                     serve) ;;
                     install) {install} ;;
@@ -1154,6 +1230,7 @@ pub fn keep_redirected_output_private() -> io::Result<()> {
 
 /// Starts OpenSSH with pipes for its input and output and the caller's choice of standard error.
 pub fn spawn_ssh(mut command: Command) -> io::Result<(Child, ChildStdin, ChildStdout)> {
+    crate::perf_count!("spawn.ssh", 1);
     #[cfg(windows)]
     {
         let stdio = ssh_stdio()?;
@@ -1180,6 +1257,7 @@ pub fn spawn_ssh_async(
     async_process::ChildStdin,
     async_process::ChildStdout,
 )> {
+    crate::perf_count!("spawn.ssh", 1);
     command.stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
     {

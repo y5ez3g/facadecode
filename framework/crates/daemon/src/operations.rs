@@ -303,6 +303,20 @@ impl Daemon {
         args: StartRequest,
         origin: StartOrigin,
     ) -> Result<Started, ErrorBody> {
+        let received = facade_base::perf_now!();
+        let started = self.start_requested(args, origin).await;
+        if let Ok(started) = &started {
+            facade_base::perf_mark_at!(received, "c4.daemon.received", started.agent.agent_id);
+            facade_base::perf_mark!("c4.daemon.answer", started.agent.agent_id);
+        }
+        started
+    }
+
+    async fn start_requested(
+        self: &Arc<Self>,
+        args: StartRequest,
+        origin: StartOrigin,
+    ) -> Result<Started, ErrorBody> {
         let Some(request_id) = args.request_id.clone() else {
             return self.start_once(args, origin, None).await;
         };
@@ -934,6 +948,17 @@ impl Daemon {
             _ => None,
         };
         let result = self.stop_run(agent, stopped_by).await?;
+        if !result.already_ended {
+            // LIFE-12: the log says who stopped a run, as it says who started it.
+            log(
+                "info",
+                &format!(
+                    "#{} stopped #{}",
+                    crate::service::sender_from(caller, None).from,
+                    agent.id()
+                ),
+            );
+        }
         Ok((result, self.agent_label(agent)?))
     }
 
@@ -1065,6 +1090,10 @@ impl Daemon {
             daemon.lifecycle.clear_exit_delay();
             let mut settled = agent.settled();
             let _ = settled.wait_for(|settled| *settled).await;
+            // DAPI-17: the agent's end is the last moment its session name is read.
+            let reader = daemon.clone();
+            let ended = id.clone();
+            tokio::spawn(async move { reader.learn_session_name(&ended, false).await });
             daemon.release_ended_run(&id).await;
             drop(saving);
         });

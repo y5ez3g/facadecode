@@ -43,6 +43,8 @@ struct RelayEvidence {
     verified_run: VerifiedRelayRun,
     /// The daemon has logged that this relay's run credential matches no run (SEC-19).
     unknown_credential_logged: AtomicBool,
+    /// When the relay connected to the daemon.
+    connected_at: tokio::time::Instant,
 }
 
 impl RelayEvidence {
@@ -166,6 +168,7 @@ impl Daemon {
             authenticating: tokio::sync::Mutex::new(()),
             verified_run,
             unknown_credential_logged: AtomicBool::new(false),
+            connected_at: tokio::time::Instant::now(),
         });
         let relay = Arc::new(self.relay(hello, evidence));
         if relay.reconnect() {
@@ -388,7 +391,8 @@ impl Daemon {
                         .rule()
                         .is_some_and(facade_rules::managed_instructions_from_hook)
                     {
-                        (None, handle)
+                        // MCP-2, START-5: The run's own channel supplies its instructions.
+                        (Some(String::new()), handle)
                     } else {
                         let instructions =
                             blocking_in_place(|| daemon.instructions_for_current_run(&info))?;
@@ -633,6 +637,9 @@ impl Daemon {
             blocking_in_place(|| self.relay_bindings.remember(&evidence.process, &run))?;
         }
         evidence.actor.set(actor).ok();
+        current
+            .handle
+            .note_relay_connected(run.run, evidence.connected_at);
         evidence
             .verified_run
             .send_replace(Some((current.handle.clone(), run.run)));

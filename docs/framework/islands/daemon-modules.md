@@ -47,14 +47,16 @@ delivery state. A managed terminal confirms delivery when the CLI takes the mess
 input after submission. A Guest confirms delivery by taking the message from its inbox.
 Both use the same deadline.
 
-A managed terminal sees `📨 Message mN from <sender>` above the body. Replies append
+A managed terminal sees `📨 Message mN from <sender>` above the body. Replies add
 ` · in reply to mN`, with a machine selector when the original message is remote. A command-line
-request sent with a reply wait carries a `cN@machine` address. A notice starts with
-`🔔 Facade (cannot reply) ·` on its first line. Its record number is available in the inbox.
+request sent with a reply wait carries a `cN@machine` address. The header ends with the
+`send_message` call with the address and ID to copy and `text=…` for the answer, or with the instruction
+to answer in the terminal (MSG-11). A notice starts with `🔔 Facade (cannot reply) ·` on its first line.
+Its record number is available in the inbox.
 
-At paste start, the daemon records the header version alongside the paste number. Version 2 adds
-the sender label to the notice heading and writes command addresses as `cN@machine`. Recovery
-renders the recorded format, including versions 0 and 1, before matching the draft or calculating
+At paste start, the daemon records the header version alongside the paste number. Version 3 adds
+reply guidance. Version 2 added the notice sender label and the `cN@machine` command address.
+Recovery renders the recorded format before matching the draft or calculating
 how many keys erase it. Pastes without a version use the two older spellings. Older or revoked
 observations provide no authority to press a key. A Claude draft
 from an older run can show a typed header prefix before its
@@ -142,8 +144,8 @@ the private reply receipt. The persisted original remains identifiable after the
   The recipient retains the original receipt, including withdrawals and settlements from removed
   inboxes, for one hour. The origin retains the stable target for that hour plus the delivery
   budget, so the earlier binding covers a receipt dated at the destination.
-  A local MCP send commits its route and message number in the same transaction. Cross-machine
-  sends keep their route before forwarding.
+  A local Shell or MCP send commits its route and message number in the same transaction
+  (MSG-2, MSG-4, MSG-10). Cross-machine sends keep their route before forwarding (MSG-45).
   A private receipt is available to retry lookup. Inbox and history queries only see visible mail.
 - `MessageTable` gives Post the stored records and the settlement transaction. The actor submits
   paste and delivery facts through `DeliveryHandle`, and relays read through `Messages::read_inbox`.
@@ -252,29 +254,29 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   run folders `framework/runs/<agent>/<random>/`, with the session file and tool files; the Antigravity
   project plugins Facade Framework 0.0.1 placed, their ownership
   records under `framework/plugin-claims/`, and the recovered runs using those plugins; the project
-  entries the runs of Devin and Grok Build share in a folder, and the runs using each; one session
+  entries shared by Devin, Grok Build and Kiro runs, and the runs using each. It keeps one session
   follower per running run.
 - **Keeps:** an agent has at most one run folder, and a folder name is never used again; a resume
   removes the earlier folders before it creates its own. Preparation places each Antigravity run's
   plugin in the run's private folder and passes its dedicated root to Antigravity, never writing the
   workspace; where the workspace has a `facade` plugin, the run's plugin takes another name and a
   discovery manifest in that root skips the workspace's.
-  Preparation removes that private plugin on run exit. A Devin or Grok Build run adds Facade
-  Framework's `facade` server to its folder's project file as it starts, after a resume has let go
-  of the previous run, beside the person's content and unless the file already holds it: Devin's
-  `.devin/mcp_config.local.json` as JSON, written back whole, and Grok Build's `.grok/config.toml`
-  as a TOML table appended as a block of text and taken out as it went in, so the person's TOML is
-  never written again. The file's format comes from Rules (`ProjectEntry`), and the entry tests run
-  every behavior in both formats. Runs are counted by the folder's real path,
+  Preparation removes that private plugin on run exit. A Devin, Grok Build or Kiro run holds its
+  shared project entry as it starts, after a resume has let go of the previous run. Devin merges a
+  server into `.devin/mcp_config.local.json`. Grok Build appends a TOML table to `.grok/config.toml`,
+  known by its values however the file lays it out and taken out alone, so the person's other settings
+  stay, also where Grok Build saved its settings to that file meanwhile (`~/.grok/config.toml`, the
+  project file of a run in the home folder). Kiro uses the whole `.kiro/agents/facade.json` file and
+  owns only a write whose JSON value still matches. `projection.rs` retires per-run Kiro files
+  written by earlier builds. Rules defines each format in `ProjectEntry`. Runs are counted by the folder's real path,
   so two spellings of one folder share one entry. An entry that cannot be added then leaves the
   run without Facade's tools, as its launch notes say. Each insertion takes the file's bytes just
   before it as what the file gets back, so after the last run there that uses it, a file unchanged
   since Facade's latest write gets back what it held just before that write, including what a person
   saved without the entry while a run used it; a changed one loses only Facade's entry, and an entry
   someone changed stays. Only a file that did not exist just before Facade's latest write goes, and
-  its folder where one of Facade's writes made it. A file that cannot be read at release is logged
-  with its path; a missing one needs nothing. A run still running when a daemon recovers keeps its entry
-  until it ends, but what the file held before is then unknown, so only Facade's entry comes out.
+  any empty parent folders Facade made. The daemon logs an unreadable file at release.
+  Recovery reads the write records (STORE-16), keeping a running agent's entry until it ends.
   An entry whose last run ended while no daemon ran stays until a later run in that folder ends;
   it holds no identity, and its launcher starts no relay without a run's credential. A workspace
   plugin Facade Framework 0.0.1
@@ -339,6 +341,12 @@ The network owns machine handshakes, routes, forwarded calls and saved SSH trans
 the local machine and observes the table from each authenticated session. At startup it restores
 saved connections and remembered routes. An operation dials on demand and concurrent requests for
 the same saved connection share its attempt slot. A passive probe uses `--no-start` at each hop.
+
+A saved Unix command login can carry the bootstrap and the first v1 frames together. Both peers still
+reserve the identities and confirm their initial tables before activating the link. After a verified
+dial, the network reports the selected reader to the daemon, which saves it for that route generation.
+(NET-53, NET-54)
+
 A start or resume can start a remote service along a saved route and install or upgrade the
 machine it runs on when that machine is the first hop. Where that machine is already connected
 over its saved connection but runs a build that ranks lower (`Topology::runs_older`), the start or
@@ -376,6 +384,10 @@ that dialed and the one serving it, so a daemon with no agents stays while the s
 reply over a one-way connection can still come back for 10 minutes. The daemon's own 30-second
 idle timer starts when the session closes. SSH keepalives, roster sync and local `daemon.ping`
 let the timers keep running.
+
+The session releases its background agents watch after reading or queuing its first foreground reply,
+with a 500 ms grace from activation (NET-55). The watch uses the same selected peer for the wait and
+the request. The editor's remote view is pending until the complete holder snapshot arrives (DAPI-19).
 
 On a foreground SSH reconnect, publish the newly authenticated route immediately. Remove older
 links to the same peer boot with the same local SSH destination, arguments and home from route

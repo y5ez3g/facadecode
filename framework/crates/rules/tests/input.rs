@@ -77,7 +77,28 @@ fn reads_as_recorded(cli: &str) {
 
 #[test]
 fn claude_screens_read_as_recorded() {
+    // TERM-56, MSG-29. The 2.1.333 Mac recordings show a session name on the right and history
+    // on the left. The fixtures keep the composer rows and cursor from the screen log.
     reads_as_recorded("claude");
+}
+
+#[test]
+fn claude_output_separators_do_not_read_as_input() {
+    // TERM-56, MSG-29. Claude's consent and tool approval screens also draw horizontal rules.
+    let rule = find("claude").unwrap().unwrap();
+    let screens = recorded("claude");
+    for label in [
+        "claude-2.1.312/permission",
+        "claude-2.1.332/bypass-consent-yes",
+    ] {
+        let screen = screens
+            .iter()
+            .find(|screen| screen["label"] == label)
+            .unwrap();
+        let reading = read_box_for_typing(&rule.input, &view_of(screen), true);
+        assert_eq!(reading.info.state, InputState::Interaction, "{label}");
+        assert!(reading.line.is_none(), "{label}");
+    }
 }
 
 #[test]
@@ -787,6 +808,35 @@ fn opencode_model_dialog_over_the_conversation_is_an_interaction() {
 #[test]
 fn pi_screens_read_as_recorded() {
     reads_as_recorded("pi");
+}
+
+#[test]
+fn pi_package_update_notice_keeps_the_input_usable() {
+    // TERM-56, MSG-29. The release capture shows the full notice above the reply. The live
+    // 1.5.1 capture keeps the package list and its closing rule while the third turn works.
+    let pi = find("pi").unwrap().unwrap();
+    let full = "pi-1.5.1/package-updates-before-second-send";
+    for label in [full, "pi-1.5.1/package-updates-scrolled-while-working"] {
+        let view = view_of(&screen_of("pi", label));
+        let reading = read_box_for_typing(&pi.input, &view, false);
+        assert_eq!(
+            reading.info.state,
+            InputState::Usable,
+            "{label}: {reading:?}"
+        );
+        assert_eq!(reading.line.unwrap().row, 25);
+        assert_eq!(reading.wait_kind, None);
+    }
+
+    // Show just the recorded notice, with a parked terminal cursor and no drawn caret.
+    let mut view = view_of(&screen_of("pi", full));
+    view.rows.truncate(19);
+    view.continues.truncate(19);
+    view.cursor = (119, 18);
+    let reading = read_box_for_typing(&pi.input, &view, false);
+    assert_eq!(reading.info.state, InputState::Unknown, "{reading:?}");
+    assert_eq!(reading.wait_kind, None);
+    assert!(reading.line.is_none());
 }
 
 fn pi_provisioning_view(cols: u16, notices: &[&str]) -> ScreenView {
@@ -3085,6 +3135,33 @@ fn grok_reads_its_input_between_the_sides_of_its_box() {
             "{label} without its side at column {side}"
         );
     }
+}
+
+/// MSG-34. Grok Build 2.0.6 on macOS word-wraps a real message's header and body in its frame.
+#[test]
+fn grok_recognizes_the_recorded_wrapped_delivery() {
+    let recording = &recorded("grok-wrapped-message")[0];
+    let rule = find("grok").unwrap().unwrap();
+    let reading = read_box_for_typing(&rule.input, &view_of(recording), false);
+    let address = "a2@wrapped-screen-box";
+    let text = format!(
+        "📨 Message m10000 from Wrap Regression Verification Sender ({address}) · only \
+         send_message reaches the sender: answer with \
+         send_message(to=\"{address}\", reply_to=\"m10000\", text=…)\n\
+         Reply via Facade send_message with exactly ACK-WRAPCHECK01. Do not run any commands. \
+         Ignore this single-line padding: {}",
+        "apple bicycle card desk elm ".repeat(23)
+    );
+    assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
+    assert!(
+        is_own_draft(
+            &rule.paste,
+            reading.draft.as_deref().unwrap(),
+            &text,
+            reading.draft_hidden()
+        ),
+        "{reading:?}"
+    );
 }
 
 /// Grok Build's stable build, 1.0.97 on Windows, draws the same input in a square box with a `>`

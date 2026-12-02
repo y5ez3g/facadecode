@@ -270,16 +270,22 @@ own Enter, which submits the input or takes what a completion list offers. On a 
 long after the one before, so a pasted return can submit the lines before it; a line feed, which its console reads as
 Ctrl+Enter, does nothing. Muse Code on Windows takes a pasted return the same way. Facade Framework sends a text's line
 breaks to both on Windows as presses of Shift+Enter (their rules' `console.line_break`), which each takes as a line
-break; Codex takes it so in every state of its input, and no completion list acts on it. Each press is a key-down and a
-key-up record: the console merges a key-down into the same key-down before it while unread, so a blank line would lose a
-break. Codex on Windows takes a tab it does not take for part of a paste as its Tab key, which submits the input, takes
-what a completion list offers, or queues the input while it works; a tab as a character without its key does nothing.
-Facade Framework sends a tab as it is. A paste takes its bytes at 4 KB a
-millisecond, ConPTY's 64 bytes a millisecond on Windows, counted in whole tenths of a second. The message's own draft
-has 2 seconds and that time to show - on Windows a character (UTF-16 code unit) more, 3 ms for Codex and 1 ms for Muse
-Code, which read console input one key at a time: 21.1 s for 9,249 characters, and 4.9 s for 7,533. Enter goes only over
-that draft - for Antigravity, which takes seconds to expand a long paste, 45 ms a line after the draft shows; for Muse
-Code 250 ms after, as it takes an Enter that soon after its paste for a line break in it (it did 15 ms after, and
+break; Codex takes it so in every state of its input, and no completion list acts on it. Grok Build 1.0.97 (stable) on
+Windows also gets keys, not a paste, and guesses a paste from their speed: under load (L50, 50 agents) it drew one
+character a frame, about 50 ms a key, so its first pasted return submitted the header line alone and the next lines went
+to its queue; idle, the same message arrived whole. Facade Framework sends its line breaks as presses of Alt+Enter, the
+key its own Windows footer names ("Enter:send │ Alt+Enter:newline"), and characters above U+FFFF as key-down records,
+and presses Enter only once the whole message shows. Each press is a key-down and a key-up record: the console merges a
+key-down into the same key-down before it while unread, so a blank line would lose a break. Codex on Windows takes a tab
+it does not take for part of a paste as its Tab key, which submits the input, takes what a completion list offers, or
+queues the input while it works; a tab as a character without its key does nothing. Facade Framework sends a tab as it
+is. A paste takes its bytes at 4 KB a millisecond, ConPTY's 64 bytes a millisecond on Windows, counted in whole tenths
+of a second. The message's own draft has 2 seconds and that time to show - on Windows a character (UTF-16 code unit)
+more, 3 ms for Codex and 1 ms for Muse Code, which read console input one key at a time: 21.1 s for 9,249 characters,
+and 4.9 s for 7,533. Grok Build's 3 ms is borrowed from Codex and not measured for Grok, which under L50 read about
+50 ms a key. Enter goes only over that draft - for Antigravity, which takes seconds to expand a long paste, 45 ms a line
+after the draft shows; for Muse Code 250 ms after, as it takes an Enter that soon after its paste for a line break in it
+(it did 15 ms after, and
 submitted 100 ms after). Delivery is confirmed when a complete frame drawn after submission shows
 the empty input, within the original delivery budget (RULES-1.5). The `type_text` wait before its Enter
 includes Muse Code's 250 ms (MCP-5.2). Report the actual text and key effects (RULES-1.6).

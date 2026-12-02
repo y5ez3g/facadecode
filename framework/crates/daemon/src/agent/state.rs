@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use facade_base::process::ProcessExit;
 use facade_base::{
+    model::agent::error_words,
     model::agent::{
         HowEnded, ManagedAgentState, Said, StateDetail, StateReason, ToolsReason, ToolsState,
         WaitKind,
@@ -97,6 +98,9 @@ pub(crate) struct StateTracker {
     connection: Connection,
     started: Instant,
     tools_since: Instant,
+    /// The daemon logged when this run's first relay connected, and when its tools were listed.
+    logged_connect: bool,
+    logged_listed: bool,
     end: Option<Option<HowEnded>>,
     saved: Kept,
 }
@@ -124,8 +128,7 @@ impl StateTracker {
         let turn = Turn::from(current);
         let held_until = self.progress.advance(turn, now, viewing, &mut self.saved);
         let start_deadline = self.question.deadline(self.started);
-        let tools_pending =
-            tools == ToolsState::Connecting && !matches!(self.connection, Connection::Initialized);
+        let tools_pending = self.tools_hold_start(tools);
         let starting = now < start_deadline && (!self.evidence.shown || tools_pending);
         reading.wake = [
             held_until,
@@ -191,6 +194,8 @@ impl StateTracker {
             connection: Connection::Pending,
             started,
             tools_since: started,
+            logged_connect: false,
+            logged_listed: false,
             end: None,
         };
         if let Some(screen) = screen {
@@ -254,6 +259,19 @@ impl StateTracker {
     /// Whether the selected evidence calls for a screen reading now.
     pub(crate) fn reads_screen(&self) -> bool {
         self.evidence.reads_screen()
+    }
+
+    /// START-44, START-45, START-46: the first screen reading can settle startup now.
+    pub(super) fn can_read_initial_screen(&self, now: Instant) -> bool {
+        if self.evidence.shown
+            || !self.reads_screen()
+            || self.question.kind.is_some()
+            || now >= self.question.deadline(self.started)
+        {
+            return false;
+        }
+        let (tools, _) = self.tool_reading(now);
+        tools != ToolsState::Unavailable && !self.tools_hold_start(tools)
     }
 
     /// Whether the current evidence comes from a report that is still in effect.
@@ -400,8 +418,28 @@ impl StateTracker {
         self.saved.tools_not_started = true;
     }
 
-    /// Reads the live stages and the retained proof of a verified connection for this run.
-    pub(super) fn tools_connections(&mut self, connections: ToolsConnections) {
+    /// Reads the live stages and the retained proof of a verified connection for this run. Returns
+    /// the daemon log's words, once per run, for when its first relay connected and when its tools
+    /// were listed, each in seconds since its CLI started (START-46).
+    pub(super) fn tools_connections(&mut self, connections: ToolsConnections) -> Vec<String> {
+        let since = |at: Instant| at.saturating_duration_since(self.started).as_secs_f64();
+        let mut lines = Vec::new();
+        if let Some(at) = connections.connected_at
+            && !std::mem::replace(&mut self.logged_connect, true)
+        {
+            lines.push(format!(
+                "its Facade server connected {:.1} seconds after its CLI started",
+                since(at)
+            ));
+        }
+        if let Some(at) = connections.listed_at
+            && !std::mem::replace(&mut self.logged_listed, true)
+        {
+            lines.push(format!(
+                "its Facade tools were listed, ready to use, {:.1} seconds after its CLI started",
+                since(at)
+            ));
+        }
         self.saved.tools_listed |= connections.listed > 0;
         self.connection =
             if connections.listed > 0 || (connections.initialized > 0 && self.saved.tools_listed) {
@@ -415,6 +453,7 @@ impl StateTracker {
             } else {
                 Connection::Pending
             };
+        lines
     }
 
     #[cfg(test)]
@@ -461,6 +500,20 @@ impl StateTracker {
             reason => (ToolsState::Unavailable, reason),
         }
     }
+
+    fn tools_hold_start(&self, tools: ToolsState) -> bool {
+        tools == ToolsState::Connecting && !matches!(self.connection, Connection::Initialized)
+    }
+}
+
+/// START-44, START-46: the daemon log's words for a run that has just entered Error, saying why.
+pub(crate) fn entered_error(before: ManagedAgentState, reading: &StateReading) -> Option<String> {
+    (before != ManagedAgentState::Error && reading.state == ManagedAgentState::Error).then(|| {
+        format!(
+            "{}. Its CLI keeps running",
+            error_words(reading.detail.as_ref(), reading.tools_reason)
+        )
+    })
 }
 
 fn reasoned(
@@ -1286,6 +1339,72 @@ mod tests {
         );
     }
 
+    /// START-46: a88, an OpenCode run among 50 CLIs started at once on six cores, showed its input
+    /// and reported Idle, and its tools had not connected 30 seconds after its start. The daemon log
+    /// says once why it is in Error, and once each when its relay connected and its tools were listed.
+    #[test]
+    fn a_ready_cli_whose_tools_miss_the_start_bound_logs_why_it_is_in_error() {
+        let started = Instant::now();
+        let mut a88 = StateTracker::new(
+            Some(facade_rules::find("opencode").unwrap().unwrap()),
+            started,
+            Kept::new_run(ToolsGiven::Injected),
+            None,
+            None,
+        );
+        a88.take(vec![StatusEvent::Asked, report("state=idle:app=opencode")]);
+        let before = a88.read(started, Viewing::Unwatched);
+        assert_eq!(before.state, ManagedAgentState::Starting);
+        assert_eq!(entered_error(ManagedAgentState::Starting, &before), None);
+
+        let bound = started + START_TIMEOUT;
+        let reading = a88.read(bound, Viewing::Unwatched);
+        assert_eq!(
+            (reading.state, reading.tools_reason),
+            (ManagedAgentState::Error, Some(ToolsReason::NotConnected))
+        );
+        assert_eq!(
+            entered_error(before.state, &reading).as_deref(),
+            Some(
+                "is in Error because its Facade tools are unavailable: its Facade tools did not \
+                 connect within 30 seconds of its start. Its CLI keeps running"
+            )
+        );
+        assert_eq!(
+            entered_error(ManagedAgentState::Error, &reading),
+            None,
+            "only entering Error is logged"
+        );
+
+        let connected = ToolsConnections {
+            verified: true,
+            connected_at: Some(started + Duration::from_millis(34_250)),
+            ..ToolsConnections::new(crate::agent::FIRST_RUN, true)
+        };
+        assert_eq!(
+            a88.tools_connections(connected),
+            ["its Facade server connected 34.2 seconds after its CLI started"]
+        );
+        let listed = ToolsConnections {
+            listed: 1,
+            listed_at: Some(started + Duration::from_millis(36_000)),
+            ..connected
+        };
+        assert_eq!(
+            a88.tools_connections(listed),
+            ["its Facade tools were listed, ready to use, 36.0 seconds after its CLI started"]
+        );
+        assert!(
+            a88.tools_connections(listed).is_empty(),
+            "a reconnect is not logged again"
+        );
+        assert_eq!(
+            a88.read(bound, Viewing::Unwatched).state,
+            ManagedAgentState::Idle,
+            "it leaves Error once its tools are there"
+        );
+    }
+
     /// A run given Facade Framework's tools starts until its CLI shows what it does and its server connects.
     /// Tools that do not connect within the start's bound, that its rule gives but Facade Framework could
     /// not, or whose server's connection closes make it an error, though a CLI waiting for the
@@ -1488,6 +1607,37 @@ mod tests {
             ManagedAgentState::Unknown,
             "its screen no longer counts"
         );
+    }
+
+    /// MSG-48, MSG-49: Muse Code 1.4.25 on Windows at 120 by 30, recorded in a stress run, counted
+    /// from 1 to 300 in an answer taller than its screen and sent no reports. The turn is Working
+    /// and then done, never left Unknown.
+    #[test]
+    fn muse_s_turn_with_an_answer_taller_than_the_screen_ends_done() {
+        let log = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../rules/tests/state/muse-1.4.25-win32-long-answer.log"
+        ))
+        .unwrap();
+        let mut rest = log.strip_prefix(b"facade screen log\n".as_slice()).unwrap();
+        let now = Instant::now();
+        let mut muse = tracker(Some("muse"), now);
+        let mut screen = Screen::new(120, 30, 0);
+        let mut worked = false;
+        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+            let length = std::str::from_utf8(&rest[..end]).unwrap();
+            let length = length.strip_prefix("output ").unwrap().parse().unwrap();
+            let (bytes, after) = rest[end + 1..].split_at(length);
+            screen.feed(bytes);
+            rest = &after[1..];
+            muse.observe(&screen);
+            worked |= state(&mut muse, now).0 == ManagedAgentState::Working;
+        }
+        assert!(worked);
+        let later = now + WORK_HOLD;
+        assert_eq!(state(&mut muse, later).0, ManagedAgentState::JustDone);
+        muse.seen();
+        assert_eq!(state(&mut muse, later).0, ManagedAgentState::Idle);
     }
 
     /// Muse Code reports an answer that asks the person something as a question. Its turn has ended
