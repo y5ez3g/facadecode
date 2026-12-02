@@ -137,6 +137,12 @@ The actor also buffers a changed Space echo until Backspace's write check and ve
 draft stays protected through a second blank paint. It checks that a late ordinary redraw takes
 two readings when the first message withdrew and when the viewer's timeout precedes the probe's.
 An update that predates the Backspace write cannot establish restoration (MSG-29, MSG-31, MSG-32).
+The typist also checks these rules across 221,184 schedules of six to eight events and three
+fixed seeds. It varies Space and Backspace echoes, shifted draft and blank paints, original gray
+text, native closure, viewer timeout, the probe deadline and attached input. A separate sequence
+has the person clear the draft and checks the actual Space and Backspace for the next probe.
+The generated input state is independent of the probe's verdict. A failure reports a shortest
+reproducing sub-sequence for its seed and failure kind.
 
 ### How to add a test
 

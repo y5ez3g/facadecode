@@ -11,6 +11,8 @@ use facade_rules::{
 };
 use tokio::time::Instant;
 
+use super::ProbeKey;
+
 /// How often a probe reads the input while it waits for it to be drawn still.
 pub(super) const PROBE_READ: Duration = Duration::from_millis(100);
 /// How long to establish a verdict for an echo after its key reached the terminal.
@@ -54,7 +56,7 @@ struct ProbeFrame {
     reading: BoxReading,
     complete: bool,
     synchronized: bool,
-    first_late_read: Option<Instant>,
+    first_restore_read: Option<Instant>,
 }
 
 fn same_input(left: &BoxReading, right: &BoxReading) -> bool {
@@ -140,7 +142,7 @@ impl Probe {
             {
                 frame.complete = false;
                 frame.synchronized = false;
-                frame.first_late_read = None;
+                frame.first_restore_read = None;
             }
             return;
         }
@@ -155,8 +157,8 @@ impl Probe {
             }
         }
         let synchronized = synchronized && complete && !reading.cursor_inferred && !self.followed;
-        let first_late_read = self.frame.as_ref().and_then(|frame| {
-            frame.first_late_read.filter(|_| {
+        let first_restore_read = self.frame.as_ref().and_then(|frame| {
+            frame.first_restore_read.filter(|_| {
                 complete && !reading.cursor_inferred && same_input(&frame.reading, &reading)
             })
         });
@@ -164,7 +166,7 @@ impl Probe {
             reading,
             complete,
             synchronized,
-            first_late_read,
+            first_restore_read,
         });
     }
 
@@ -188,6 +190,10 @@ impl Probe {
         self.followed = true;
     }
 
+    pub(super) fn can_keep_verdict(&self) -> bool {
+        !self.followed
+    }
+
     pub(super) fn interrupt_late_restoration(&mut self) {
         self.frame = None;
     }
@@ -208,7 +214,7 @@ impl Probe {
                 reading: reading.clone(),
                 complete: true,
                 synchronized: false,
-                first_late_read: None,
+                first_restore_read: None,
             });
         }
         shown
@@ -221,27 +227,38 @@ impl Probe {
         now: Instant,
         reading: &BoxReading,
     ) -> Option<LateRestoration> {
-        let restored = self.frame.as_ref().is_some_and(|frame| {
-            frame.complete
-                && !frame.reading.cursor_inferred
-                && !reading.cursor_inferred
-                && same_input(&frame.reading, reading)
-                && self.restored_at_caret(reading)
-        });
+        let restored = self.restoration_reading_matches(reading);
         let frame = self.frame.as_mut()?;
         if !restored {
-            frame.first_late_read = None;
+            frame.first_restore_read = None;
             return None;
         }
         if frame.synchronized {
             return Some(LateRestoration::Confirmed(self.verdict));
         }
-        let again = *frame.first_late_read.get_or_insert(now) + PROBE_READ;
+        let again = *frame.first_restore_read.get_or_insert(now) + PROBE_READ;
         if now >= again {
             Some(LateRestoration::Confirmed(self.verdict))
         } else {
             Some(LateRestoration::ReadAgain(again))
         }
+    }
+
+    fn restoration_reading_matches(&self, reading: &BoxReading) -> bool {
+        self.frame.as_ref().is_some_and(|frame| {
+            frame.complete
+                && !frame.reading.cursor_inferred
+                && !reading.cursor_inferred
+                && same_input(&frame.reading, reading)
+                && self.restored_at_caret(reading)
+        })
+    }
+
+    pub(super) fn restoration_reread_at(&self) -> Option<Instant> {
+        self.frame
+            .as_ref()
+            .and_then(|frame| frame.first_restore_read)
+            .map(|first| first + PROBE_READ)
     }
 
     fn restored_at_caret(&self, reading: &BoxReading) -> bool {
@@ -283,34 +300,43 @@ impl Probe {
             .frame
             .as_ref()
             .is_some_and(|frame| frame.synchronized && same_input(&frame.reading, reading));
-        self.recheck_hint_echo(reading, true, synchronized);
+        self.observe_space_evidence(ProbeKey::Space, reading, true, synchronized);
         self.frame = None;
         true
     }
 
-    /// MSG-29, MSG-31. Each complete frame after Space can disprove the hint. A later redraw
-    /// matching the original echo cannot undo that contradiction. Erasing still needs its own
-    /// evidence that Space occupies the expected cell.
-    pub(super) fn recheck_hint_echo(
+    /// MSG-29, MSG-31. A complete Space echo can reveal a draft before the first typist step.
+    /// Keep that evidence and any later contradiction of a hint until the probe ends.
+    pub(super) fn observe_space_evidence(
         &mut self,
+        key: ProbeKey,
         reading: &BoxReading,
         input_written: bool,
         synchronized: bool,
     ) {
-        if self.hint_echo.as_ref().is_some_and(|echo| {
-            echo.cursor_inferred != reading.cursor_inferred || !same_input(echo, reading)
-        }) {
-            self.hint_echo = None;
-            self.hint_rejected = true;
-            let draft = input_written
-                && space_taken(&self.before, reading)
-                && verdict_of(&self.before, reading) == ProbeVerdict::Draft;
-            self.verdict = if draft {
-                ProbeVerdict::Draft
-            } else {
-                ProbeVerdict::Other
-            };
-            self.synchronized_echo = draft && synchronized && !reading.cursor_inferred;
+        let contradicts_hint = key == ProbeKey::Space
+            && self.hint_echo.as_ref().is_some_and(|echo| {
+                echo.cursor_inferred != reading.cursor_inferred || !same_input(echo, reading)
+            });
+        let shows_draft = input_written
+            && reading
+                .line
+                .as_ref()
+                .is_some_and(|line| !line.cells.is_empty())
+            && space_taken(&self.before, reading)
+            && verdict_of(&self.before, reading) == ProbeVerdict::Draft;
+        if !contradicts_hint && !shows_draft {
+            return;
+        }
+        self.hint_echo = None;
+        self.hint_rejected = true;
+        if shows_draft {
+            self.synchronized_echo = (synchronized && !reading.cursor_inferred)
+                || (self.verdict == ProbeVerdict::Draft && self.synchronized_echo);
+            self.verdict = ProbeVerdict::Draft;
+        } else if self.verdict != ProbeVerdict::Draft {
+            self.verdict = ProbeVerdict::Other;
+            self.synchronized_echo = false;
         }
     }
 
@@ -331,6 +357,15 @@ impl Probe {
             return Next::Wait(due.min(deadline));
         }
         let reading = read_screen();
+        let can_watch_restore = self.can_watch_restore();
+        let keeps_restoration_read =
+            can_watch_restore && self.restoration_reading_matches(&reading);
+        if keeps_restoration_read
+            && let Some(frame) = &mut self.frame
+            && !frame.synchronized
+        {
+            frame.first_restore_read.get_or_insert(now);
+        }
         let frame = self.frame.as_ref().filter(|frame| {
             reading.info.state != InputState::Interaction
                 && !reading.is_unread()
@@ -353,7 +388,7 @@ impl Probe {
             } else {
                 ProbeVerdict::Other
             };
-            if verdict != ProbeVerdict::Hint || !self.hint_rejected {
+            if !self.hint_rejected || (verdict == ProbeVerdict::Draft && self.verdict != verdict) {
                 self.verdict = verdict;
                 self.synchronized_echo = synchronized;
             }
@@ -373,7 +408,12 @@ impl Probe {
             && ready
             && !shows_space
             && restored(self.verdict, &self.before, &reading);
-        if (empty_after_space && proved) || (!empty_after_space && put_back) {
+        // MSG-32. The echo budget releases the person's keys. A qualified first ordinary
+        // reading still has its original time when the second would fall after the budget.
+        let watch_late_restore = now >= deadline && can_watch_restore;
+        if (empty_after_space && proved)
+            || (!empty_after_space && put_back && (proved || !watch_late_restore))
+        {
             let verdict = if put_back && proved {
                 self.verdict
             } else {
@@ -405,9 +445,11 @@ impl Probe {
                 "info",
                 &format!("{pending}; before {before}; after {after}"),
             );
-            if self.can_watch_restore() || (!self.followed && unechoed) {
+            if watch_late_restore || (!self.followed && unechoed) {
                 self.last = None;
-                self.frame = None;
+                if !keeps_restoration_read {
+                    self.frame = None;
+                }
                 return Next::LateEcho;
             }
             return Next::Done(ProbeVerdict::Other);
