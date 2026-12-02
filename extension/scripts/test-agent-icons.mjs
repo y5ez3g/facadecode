@@ -1,5 +1,6 @@
-// Native terminal rendering regression for TAB-13 and TAB-13 (VERIFICATION U15): each built-in's logo, and each
-// of the 16 robots an entry's icon can name. Run after compile and package.
+// Native terminal rendering regression for TAB-13 (VERIFICATION U15): each built-in's logo, and each
+// of the 16 robots an entry's icon can name. Run after compile and package. On Windows, also prepare the
+// shared cleanup helper with `node scripts/build-it.mjs`.
 // Only the test's own temporary editor is controlled; no CLI process or owner profile is used.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

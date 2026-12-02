@@ -181,18 +181,16 @@ export async function registeredWindow(facade: string, matches: (label: string) 
 }
 
 /**
- * Prepare cleanup for a run's own editors, ptyds and CLIs. Build the Windows helper before starting any editor.
+ * Prepare cleanup for a run's own editors, ptyds and CLIs using the Windows helper prepared with the fixtures.
  */
 export function testProcessCleanup(root: string): (text: string) => void {
 	if (process.platform !== 'win32') {
 		return text => { spawnSync('pkill', ['-TERM', '-f', text]); };
 	}
-	const compiler = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
-	const source = path.resolve(__dirname, '..', '..', '..', '..', 'scripts', 'stop-test-processes.cs');
-	const program = path.join(root, 'stop-test-processes.exe');
-	execFileSync(compiler, ['/nologo', '/target:exe', `/out:${program}`, source], {
-		stdio: ['ignore', 'inherit', 'inherit'], timeout: 30_000, windowsHide: true
-	});
+	const program = path.join(__dirname, 'stop-test-processes.exe');
+	if (!fs.statSync(program, { throwIfNoEntry: false })?.isFile()) {
+		throw new Error('Run node scripts/build-it.mjs to prepare the Windows editor test process cleanup helper.');
+	}
 	return text => {
 		const relative = path.relative(root, text);
 		if (!path.isAbsolute(text) || path.isAbsolute(relative) || relative.split(path.sep)[0] === '..') {
