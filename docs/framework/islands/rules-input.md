@@ -300,18 +300,17 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       paste, allowing layout whitespace differences.
     - `settle_time(&PasteRule, text) -> Duration` gives the base wait plus the wait for each line.
     - `PasteRule::submit_clear_time() -> Option<Duration>` gives the hold limit once the submission key
-      reaches the terminal. For the built-in CLIs, `submit_clear_ms` is the larger p99.9 time
-      from key write to complete empty input measured under load while idle and while working,
-      rounded up to a millisecond.
+      reaches the terminal. Where measured, `submit_clear_ms` uses the larger of the idle and working
+      p99.9 times from key write to complete empty input under load, rounded up to a millisecond.
+      Grok Build's configured 1000 ms gives a margin over its slowest macOS clear of 73.6 ms.
     - `PasteRule::retry_submit_time() -> Option<Duration>` gives the wait before checking a retained
       draft for another submission. Enable it where a submission key on an empty input is harmless.
-      The built-in CLIs with retry enabled configure the same interval for both settings. For the
-      others it is a measured duration; Grok Build's 1000 ms is instead a margin over the slowest
-      clear measured on macOS, 73.6 ms, since its clear times on Windows under load are unmeasured.
+      Built-in rules that configure both timings use the same interval for both. Qoder configures
+      a 1000 ms retry interval on its own. Both Qoder and Grok Build settle for 80 ms before the first Enter.
     - `PasteRule::trusts_undrawn_input() -> bool` (`paste.retry_undrawn`) lets the retry, and the
       deadline cleanup of MSG-37, treat an input the CLI has not drawn since the submission key as
-      still showing the same draft. It is set where a CLI was seen to swallow the key without
-      drawing anything: Grok Build on Windows.
+      still showing the same draft when the typist can prove ownership. It is set for Grok Build
+      and Qoder. Retries still require an unedited draft and permission to write (MSG-36).
     - `is_same_draft(draft, seen, text, hidden) -> bool` compares the observed drafts, including the placeholder's paste number.
     - `is_paste_placeholder(&PasteRule, draft)` identifies any configured paste marker.
       `shows_paste_placeholder(&PasteRule, draft, text)` additionally checks its size against the paste.
