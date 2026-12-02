@@ -22,9 +22,10 @@ without normalization. Shared Git metadata, repository guidance and GitHub confi
 The root `.github/` keeps installation-check workflows, issue templates and agent instructions. Upstream triage bots,
 reviewer assignments and the old pull request template are removed. Dependency upgrades are initiated by maintainers.
 
-The IDE build keeps its license beside `ide/package.json` for packaging; keep that copy identical to the shared
-root `LICENSE.txt`. Build version lookup finds the enclosing checkout's `.git`, including from a linked worktree.
-Specification acceptance reads `../docs/ide/` while source/test discovery remains relative to `ide/`.
+The IDE build keeps its license, `ide/LICENSE.txt`, beside `ide/package.json` for packaging. It names two copyright
+holders: Microsoft Corporation, for VS Code, which the IDE forks, and Facade Code contributors. The root `LICENSE.txt`
+names only Facade Code contributors. Build version lookup finds the enclosing checkout's `.git`, including from a
+linked worktree. Specification acceptance reads `../docs/ide/` while source/test discovery remains relative to `ide/`.
 
 ## History
 
