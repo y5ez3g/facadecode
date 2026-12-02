@@ -565,8 +565,13 @@ wakes the reachable machines without installing and adds available CLI names on 
 deadline. The roster answers two seconds before the tool's time with the machines that answered. Waking stops one
 second before that, leaving awake machines time to send their records; a machine still waking is reported as not
 answering in time.
-Local Managed discovery uses the verified run environment and working directory. Guest discovery and remote
-discovery use the target login context. Local Guest start still validates its authenticated relay environment.
+Local managed discovery uses the verified run environment and working directory. Guest discovery and remote
+discovery use the target login context. On Unix, `command_line/login_inventory.rs` shares one in-memory
+login environment and home per executing daemon. The first lookup waits for a shared login read. Later lookups
+use the snapshot and start at most one background refresh, on the first lookup at least one second after a
+read completes. A failed read retains the last good snapshot and supplies the existing lookup error until a read
+succeeds. Each CLI lookup checks current settings and executable files. Windows uses the daemon's environment.
+Launch and resume resolve their own context. Local Guest start validates its authenticated relay environment.
 
 `start_agent` returns the agent's address, name, folder and machine ID. If the first prompt fails
 while the caller's inbox is available, the notice uses the message number reserved by the daemon's
