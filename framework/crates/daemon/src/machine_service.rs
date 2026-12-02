@@ -1,5 +1,6 @@
 //! Authorizes machine streams and applies local machine operations.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use facade_base::address::{
@@ -26,6 +27,28 @@ use crate::network_operations::{machine_query_failure, machine_query_result, mac
 use crate::records::root_of;
 use crate::server::Client;
 use crate::{Daemon, SavedConnection, SavedSsh, blocking_in_place};
+
+/// The agent addresses in one machine view, with a selector shared by all rows of a holder.
+pub(crate) struct AgentAddresses {
+    visible: Vec<MachineIdentity>,
+    selectors: HashMap<String, String>,
+}
+
+impl AgentAddresses {
+    pub(crate) fn address(
+        &mut self,
+        machine_id: &str,
+        agent_id: &str,
+    ) -> Result<String, ErrorBody> {
+        if let Some(selector) = self.selectors.get(machine_id) {
+            return Ok(addresses::format_agent_address(agent_id, selector));
+        }
+        let selector = machine_address_part(machine_id, &self.visible)?;
+        let address = addresses::format_agent_address(agent_id, &selector);
+        self.selectors.insert(machine_id.to_owned(), selector);
+        Ok(address)
+    }
+}
 
 pub(crate) enum MachineStream {
     Incoming(MachineGreeting, WorkGuard),
@@ -378,6 +401,13 @@ impl Daemon {
 
     pub(crate) fn machine_identities(&self) -> Result<Vec<MachineIdentity>, ErrorBody> {
         Ok(identities(&self.network.machines()))
+    }
+
+    pub(crate) fn agent_addresses(&self) -> Result<AgentAddresses, ErrorBody> {
+        Ok(AgentAddresses {
+            visible: self.machine_identities()?,
+            selectors: HashMap::new(),
+        })
     }
 
     pub(crate) fn machine_address_part(&self, machine_id: &str) -> Result<String, ErrorBody> {

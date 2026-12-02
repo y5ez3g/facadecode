@@ -1632,7 +1632,9 @@ fn every_caller_reads_the_session_name_kept_in_the_agent_s_record() {
     let id = reference["agent_id"].as_str().unwrap().to_string();
     let address = listed["agents"][0]["address"].as_str().unwrap().to_string();
     let inspected = |wire: &mut DaemonTestClient| {
-        wire.call_ok("agent.inspect", json!({ "target": reference }))["session_name"].clone()
+        let result = wire.call_ok("agent.inspect", json!({ "target": reference }));
+        assert_eq!(result["agent"]["session_name"], result["session_name"]);
+        result["session_name"].clone()
     };
     // Captured with its session.
     assert!(

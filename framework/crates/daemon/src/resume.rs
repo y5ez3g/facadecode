@@ -327,6 +327,7 @@ impl Daemon {
             .into_iter()
             .map(|(rule, session, _)| (rule, session))
             .collect();
+        let mut candidates = Vec::new();
         for agent in self.agents() {
             let info = agent.info();
             let Some(session) = info.session.clone() else {
@@ -349,14 +350,24 @@ impl Daemon {
             let Some(rule) = facade_rules::find(rule_name).ok().flatten() else {
                 continue;
             };
+            candidates.push((info, session, rule));
+        }
+
+        let mut addresses = self.agent_addresses()?;
+        let mut projection =
+            self.agent_projection(candidates.iter().map(|(info, _, _)| info), &mut addresses)?;
+        for (info, session, rule) in candidates {
+            let launch = projection.take_launch(&info);
             if rule.session.resume_requires_saved_session
-                && self.native_session(rule, &info, &login).await.is_none()
+                && self
+                    .native_session(rule, &info, &login, launch.options.as_ref())
+                    .await
+                    .is_none()
             {
                 continue;
             }
-            // DAPI-22: an ended agent's row names its session from its record, for every caller.
-            let session_name = self.recorded_session_name(&info.agent_id);
-            let info = self.public_agent(info)?;
+            // DAPI-22: use the committed name alongside the details used to check eligibility.
+            let info = projection.agent_with_launch(info, launch)?;
             let reference = api::agent_ref(info.reference);
             items.push(ResumeCandidate {
                 address: info.address,
@@ -370,7 +381,7 @@ impl Daemon {
                 stopped: info.state_detail.as_ref().and_then(|detail| detail.how)
                     == Some(HowEnded::Stopped),
                 title: info.title,
-                session_name,
+                session_name: info.session_name,
                 at: info.exit.map(|exit| exit.at),
             });
         }
@@ -410,14 +421,6 @@ impl Daemon {
             .map_err(Clone::clone)
     }
 
-    /// The native session name the agent's record holds; list, inspect and resume rows read
-    /// it, never the CLI's files (DAPI-17, DAPI-22).
-    pub(crate) fn recorded_session_name(&self, agent_id: &str) -> Option<String> {
-        blocking_in_place(|| self.store.launch_details(agent_id))
-            .ok()?
-            .session_name
-    }
-
     /// Reads the managed agent's native session name and saves it in its record, publishing the
     /// record where the name changed. It runs when the agent's session is captured, at each turn
     /// end and when the agent ends; a rename in the CLI shows at the next of these (DAPI-17).
@@ -433,7 +436,17 @@ impl Daemon {
             return;
         };
         let info = agent.info();
-        let name = match self.native_session(rule, &info, &ResumeLogin::new()).await {
+        let options = if info.session.is_some() {
+            blocking_in_place(|| self.store.launch_details(&info.agent_id))
+                .ok()
+                .and_then(|launch| launch.options)
+        } else {
+            None
+        };
+        let name = match self
+            .native_session(rule, &info, &ResumeLogin::new(), options.as_ref())
+            .await
+        {
             Some(saved) => saved.title,
             None if captured => None,
             None => return,
@@ -460,16 +473,19 @@ impl Daemon {
         rule: &'static Rule,
         info: &ManagedAgent,
         login: &ResumeLogin,
+        launch: Option<&entries::LaunchOptions>,
     ) -> Option<SavedSession> {
         info.session.as_ref()?;
         let settings = command_line::read_settings().ok();
         let configured = settings.as_ref().map(entries::read).unwrap_or_default();
         let entry = entries::find(&configured, &info.cli);
-        let kept = blocking_in_place(|| self.store.launch_details(&info.agent_id)).ok();
-        let args = kept
-            .and_then(|details| details.options)
-            .or_else(|| entry.and_then(|entry| entry.launch_options(None, None, &[]).ok()))
-            .map(|options| options.args)
+        let args = launch
+            .map(|options| options.args.clone())
+            .or_else(|| {
+                entry
+                    .and_then(|entry| entry.launch_options(None, None, &[]).ok())
+                    .map(|options| options.args)
+            })
             .unwrap_or_default();
         let environment = if info.process == ProcessState::Running {
             blocking_in_place(|| self.runs.environment_of(&info.agent_id))
@@ -679,11 +695,12 @@ impl Daemon {
                 }
                 _ if selected.is_some() || forwarded => {
                     let key = self.resume_key(syntax, &self.machine_id)?;
-                    let cards = self
-                        .agents()
-                        .iter()
-                        .map(|agent| self.lookup_candidate(agent))
-                        .collect::<Result<Vec<_>, _>>()?;
+                    let cards = self.lookup_candidates(
+                        self.agents().iter(),
+                        &Reach::All,
+                        false,
+                        &mut self.agent_addresses()?,
+                    )?;
                     records::lookup(key, &Reach::from(caller), OperationTarget::Resume, &cards)
                 }
                 _ => {
@@ -714,8 +731,13 @@ impl Daemon {
                         matches_session(session, id)
                             && cli.is_none_or(|cli| cli == agent.info().cli)
                     })
-                    .map(|(.., agent)| self.lookup_candidate(agent))
-                    .collect::<Result<Vec<_>, _>>()?;
+                    .map(|(.., agent)| agent);
+                let holders = self.lookup_candidates(
+                    holders,
+                    &Reach::All,
+                    false,
+                    &mut self.agent_addresses()?,
+                )?;
                 if holders.is_empty() {
                     Err(error)
                 } else {

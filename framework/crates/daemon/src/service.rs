@@ -1,6 +1,6 @@
 //! Daemon operations after the server has authenticated the caller.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -41,17 +41,48 @@ use crate::agent::{AgentCommand, AgentHandle, Input, MAX_INPUT_BYTES, Typing, Ty
 use crate::api;
 use crate::delivery::{InputWait, SendControl};
 use crate::lifecycle::{Work, WorkGuard};
-use crate::machine_service::MachineStream;
+use crate::machine_service::{AgentAddresses, MachineStream};
 use crate::network_operations::{
     LIST_DEADLINE, QueriedAgents, Query, machine_query_result, machine_selector, require_person,
 };
 use crate::operations::StartOrigin;
 use crate::records::{self, LookupCandidate, OperationTarget, Reach};
 use crate::server::{self, Client, WhenFull};
-use crate::store::CreationSource;
+use crate::store::{CreationSource, LaunchDetails};
 use crate::{Cancel, Daemon, Sender, blocking_in_place, effect_time_left};
 
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The committed launch details and machine selectors for one projection (DAPI-11, DAPI-17).
+pub(crate) struct AgentProjection<'a> {
+    daemon: &'a Daemon,
+    launches: HashMap<String, LaunchDetails>,
+    addresses: &'a mut AgentAddresses,
+}
+
+impl AgentProjection<'_> {
+    pub(crate) fn take_launch(&mut self, info: &ManagedAgent) -> LaunchDetails {
+        if info.machine_id == self.daemon.machine_id {
+            self.launches.remove(&info.agent_id).unwrap_or_default()
+        } else {
+            LaunchDetails::default()
+        }
+    }
+
+    pub(crate) fn agent(&mut self, info: ManagedAgent) -> Result<wire::AgentInfo, ErrorBody> {
+        let fields = self.take_launch(&info);
+        self.agent_with_launch(info, fields)
+    }
+
+    pub(crate) fn agent_with_launch(
+        &mut self,
+        info: ManagedAgent,
+        fields: LaunchDetails,
+    ) -> Result<wire::AgentInfo, ErrorBody> {
+        let address = self.addresses.address(&info.machine_id, &info.agent_id)?;
+        Ok(self.daemon.agent_view(info, fields, address))
+    }
+}
 
 pub(crate) struct Forwarded {
     pub(crate) from_name: Option<String>,
@@ -508,24 +539,9 @@ impl Daemon {
                     lines: blocking_in_place(|| crate::lifecycle::last_lines(lines))?,
                 }))
             }
-            InternalAgentRecords(args) if forwarded => {
-                let records = self.local_agent_records(caller, args.active)?;
-                let mut names = if args.active {
-                    self.session_names(&records)
-                } else {
-                    Default::default()
-                };
-                Ok(CallResult::serialized(
-                    records
-                        .into_iter()
-                        .map(|record| wire::AgentLookupCandidate {
-                            session_name: names.remove(&record.info.reference),
-                            agent: record.info,
-                            has_rule: record.has_rule,
-                        })
-                        .collect::<Vec<_>>(),
-                ))
-            }
+            InternalAgentRecords(args) if forwarded => Ok(CallResult::serialized(
+                self.local_agent_records(caller, args.active)?,
+            )),
             InternalResumeRecords(_) if forwarded => {
                 require_person(caller)?;
                 let records = self
@@ -1211,17 +1227,72 @@ impl Daemon {
         })
     }
 
+    pub(crate) fn lookup_candidates<'a>(
+        &self,
+        agents: impl IntoIterator<Item = &'a AgentHandle>,
+        reach: &Reach,
+        active: bool,
+        addresses: &mut AgentAddresses,
+    ) -> Result<Vec<LookupCandidate>, ErrorBody> {
+        let agents: Vec<_> = agents
+            .into_iter()
+            .filter_map(|agent| {
+                let info = agent.info();
+                (reach.reaches(&info) && (!active || info.process == ProcessState::Running))
+                    .then(|| (info, agent.rule().is_some()))
+            })
+            .collect();
+        let mut projection =
+            self.agent_projection(agents.iter().map(|(info, _)| info), addresses)?;
+        agents
+            .into_iter()
+            .map(|(info, has_rule)| {
+                Ok(LookupCandidate {
+                    info: projection.agent(info)?,
+                    has_rule,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn agent_projection<'a, 'info>(
+        &'a self,
+        agents: impl IntoIterator<Item = &'info ManagedAgent>,
+        addresses: &'a mut AgentAddresses,
+    ) -> Result<AgentProjection<'a>, ErrorBody> {
+        let ids: Vec<_> = agents
+            .into_iter()
+            .filter(|info| info.machine_id == self.machine_id)
+            .map(|info| info.agent_id.as_str())
+            .collect();
+        let launches = blocking_in_place(|| self.store.launch_details_for(&ids))
+            .map_err(ErrorBody::internal)?;
+        Ok(AgentProjection {
+            daemon: self,
+            launches,
+            addresses,
+        })
+    }
+
     pub(crate) fn public_agent(&self, info: ManagedAgent) -> Result<wire::AgentInfo, ErrorBody> {
-        let local = info.machine_id == self.machine_id;
-        let fields = if local {
+        let fields = if info.machine_id == self.machine_id {
             blocking_in_place(|| self.store.launch_details(&info.agent_id))
                 .map_err(ErrorBody::internal)?
         } else {
-            crate::store::LaunchDetails::default()
+            LaunchDetails::default()
         };
-        let options = fields.options.unwrap_or_default();
         let address = self.agent_address(&info.reference())?;
-        let title = local
+        Ok(self.agent_view(info, fields, address))
+    }
+
+    fn agent_view(
+        &self,
+        info: ManagedAgent,
+        fields: LaunchDetails,
+        address: String,
+    ) -> wire::AgentInfo {
+        let options = fields.options.unwrap_or_default();
+        let title = (info.machine_id == self.machine_id)
             .then(|| self.get_agent(&info.agent_id))
             .flatten()
             .and_then(|agent| agent.title());
@@ -1238,7 +1309,7 @@ impl Daemon {
                 CreationSource::CommandLine => CreatorKind::CommandLine,
                 CreationSource::VsCode => CreatorKind::VsCode,
             });
-        Ok(wire::AgentInfo {
+        wire::AgentInfo {
             reference: api::wire_ref(&info.reference()),
             address,
             kind,
@@ -1279,7 +1350,7 @@ impl Daemon {
             tools_state: info.tools_state,
             tools_reason: info.tools_reason,
             session_name: fields.session_name,
-        })
+        }
     }
 
     pub(crate) fn public_message(&self, message: Message) -> Result<wire::Message, ErrorBody> {
@@ -1390,8 +1461,8 @@ impl Daemon {
             })?
             .map_err(|_| actor_stopped(agent))?;
         // DAPI-17: the name the agent's record holds, for every caller.
-        let session_name = self.recorded_session_name(agent.id());
         let mut info = self.public_agent(facts.agent)?;
+        let session_name = info.session_name.clone();
         info.title = facts.title;
         let result = wire::InspectResult {
             started_by: self.started_by(&info)?,
