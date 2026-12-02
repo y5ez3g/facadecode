@@ -146,8 +146,10 @@ flood. In the three pairs above, send p95 fell by 1.3, 0.5 and 1.6 ms.
 
 - A cold connect is still about 0.3 round trips over the target of ssh + one round trip, spread over the remote
   shell's start and process starts.
-- `list_agents` from MCP takes about 18 ms on Linux: each call reads the CLI inventory through a login shell. It is
-  not on a core flow and stays as it is.
+- The first Unix CLI inventory lookup in a daemon waits for the login shell. Warm lookups check executable files
+  and settings using the saved environment, triggering a background refresh on demand at most once per second per
+  daemon. An install or removal on the current search path appears on the next lookup. Changes to the login
+  configuration appear after the refresh reads them. Windows discovery uses the daemon process environment.
 - Grok Build 1.0.97 on Windows reads typed keys about 50 ms apart on a fully loaded machine, so a message longer
   than about 500 characters cannot be typed within the 29.5-second delivery limit there; the delivery fails clearly
   and Facade clears its own unsent text.

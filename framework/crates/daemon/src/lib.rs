@@ -333,6 +333,8 @@ pub(crate) struct Daemon {
     windows: Windows,
     guests: Guests,
     relay_bindings: relays::Bindings,
+    #[cfg(unix)]
+    login_inventory: command_line::LoginInventory,
     /// `framework/results/`, MCP results too long to return inline.
     results: PathBuf,
     /// What each open watch lets go of when it ends, by its viewer number.
@@ -663,6 +665,8 @@ async fn start_and_serve(
         windows: Windows::default(),
         guests: Guests::new(store.guest_table()),
         relay_bindings: relays::Bindings::default(),
+        #[cfg(unix)]
+        login_inventory: command_line::LoginInventory::default(),
         results: mcp::results_folder(&framework),
         watch_ends: Mutex::default(),
         messages,
