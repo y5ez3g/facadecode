@@ -623,6 +623,7 @@ impl Actor {
             };
             let can_issue = self.delivery_can_issue();
             let can_write_tool = self.tool_write_can_issue();
+            let waiting = self.screen().checkpoint_waiting();
             let writing = self.screen().checkpoint_running();
             let input = self
                 .pending_tool_write
@@ -639,6 +640,7 @@ impl Actor {
                 .screen
                 .as_mut()
                 .expect("the screen exists while the actor runs");
+            let (admission, checkpoint) = screen.checkpoint_waits();
             tokio::select! {
                 biased;
                 command = commands.recv() => {
@@ -654,6 +656,8 @@ impl Actor {
                 }
                 // Continuous terminal output must not hold back a glyph frame.
                 _ = sleep_until(self.glyph_at), if self.glyph_at.is_some() => self.advance_glyph(),
+                // TERM-48. An eligible checkpoint can proceed while the PTY stays readable.
+                slot = admission, if waiting => self.screen_mut().admit_checkpoint(slot),
                 event = self.terminal.ready_with_input(wait, input, |action| update_write_fence(&mut self.typist, action)) => self.take_terminal(event),
                 Ok(()) = self.links.tools_connections.changed() => {
                     self.state_changed = true;
@@ -664,7 +668,7 @@ impl Actor {
                     self.step_start();
                     self.type_next();
                 }
-                written = screen.checkpoint_written(), if writing => {
+                written = checkpoint, if writing => {
                     self.screen_mut().finish_checkpoint(written);
                     self.after_checkpoint();
                 }
@@ -1102,6 +1106,7 @@ impl Actor {
             AgentCommand::Quiesce { reply } => {
                 gate_for_test("agent-quiesce");
                 (self.quiet, self.typist_at) = (true, None);
+                self.screen_mut().stop_optional_checkpoints();
                 self.pending_delivery = None;
                 self.pending_tool_write = None;
                 self.typist.hold_pastes();
@@ -2415,6 +2420,7 @@ impl Actor {
             && self.pending_restart.is_none()
             && !self.viewers.is_watched()
             && !screen.checkpoint_running()
+            && !screen.checkpoint_waiting()
     }
 
     /// The CLI's input as its rule reads the screen now, with a draft's text, which stays in the
@@ -10183,6 +10189,31 @@ mod tests {
             expect_cli_input(&mut cli, paste);
             assert!(settled.borrow().is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn quiesce_cancels_a_waiting_screen_checkpoint() {
+        let home = crate::test_folder::TestFolder::new("quiesce-checkpoint");
+        let (messages, _) = messages();
+        let (mut actor, _cli) = test_actor(&home, &messages).await;
+        let occupied = actor.screen_mut().queue_checkpoint_for_test();
+        assert!(actor.screen().checkpoint_waiting());
+
+        let (reply, quiet) = oneshot::channel();
+        assert!(actor.take_command(AgentCommand::Quiesce { reply }).await);
+        quiet.await.unwrap();
+        drop(occupied);
+        assert!(
+            !actor.screen().checkpoint_waiting(),
+            "TERM-48: quiesce drops its ticket"
+        );
+
+        actor.screen_mut().checkpoint_if_due();
+        assert!(!actor.screen().checkpoint_waiting());
+        assert!(
+            !actor.screen().checkpoint_running(),
+            "TERM-48: a quiet screen stays out of the queue"
+        );
     }
 
     #[tokio::test]

@@ -47,7 +47,10 @@ use crate::waits::Trouble;
 use crate::{Sender, ToolsGiven};
 
 pub(crate) use facade_base::key_input::MAX_INPUT_BYTES;
-pub(crate) use screen::{ScreenLog, recover, recover_after_clean_end, saved_size, screen_writes};
+pub(crate) use screen::{
+    ScreenLog, recover, recover_after_clean_end, saved_size, screen_writes,
+    stop_optional_checkpoints,
+};
 pub(crate) use state::{Kept, instant_of, read_kept, state_file};
 pub(crate) use typist::{MessageTyping, Typing, TypingAnswer};
 pub(crate) use viewers::{
@@ -287,8 +290,8 @@ pub(crate) enum AgentCommand {
         prompt: Option<MessageTyping>,
     },
     /// A newer Facade Framework takes over: stop typing and reading the terminal, write the state's last
-    /// facts, and reply once no read is under way, what the last reads brought went through the
-    /// screen log, and the queued input is written.
+    /// facts and stop requesting optional checkpoints. Reply once no read is under way, what the
+    /// last reads brought went through the screen log, and the queued input is written.
     Quiesce {
         reply: oneshot::Sender<()>,
     },
