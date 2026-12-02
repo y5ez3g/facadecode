@@ -121,6 +121,10 @@ The stress test is `facade-stress`; [framework/README](../../../framework/README
 | The test CLI and the stress test | `framework/tests/src/bin/facade-fakecli.rs`, `facade-stress.rs`; the test CLI's rule is `framework/rules/fake.json`, built into debug builds only |
 | CI policy and acceptance catalog | `ci/*.py`, their tests `ci/test_*.py`, and `ci/cases.json` |
 
+The Oh My Pi probe replay in `framework/crates/daemon/src/agent/typist/probe.rs` uses the three
+composer updates captured under Linux load. It varies the Space and Backspace echo offsets with a
+virtual clock and checks the same readings with and without synchronized-frame evidence (MSG-31, MSG-32).
+
 ### How to add a test
 
 1. Pick the lowest layer that can see the behavior: a unit test for one island's logic, a recorded screen for a CLI's
