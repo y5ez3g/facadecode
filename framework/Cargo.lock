@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "facade"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -403,7 +403,7 @@ dependencies = [
 
 [[package]]
 name = "facade-base"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "anyhow",
  "base64",
@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "facade-daemon"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "anyhow",
  "facade-base",
@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "facade-keeper"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "anyhow",
  "facade-base",
@@ -450,7 +450,7 @@ dependencies = [
 
 [[package]]
 name = "facade-relay"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "nix",
  "serde_json",
@@ -460,7 +460,7 @@ dependencies = [
 
 [[package]]
 name = "facade-rules"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "facade-base",
  "facade-screen",
@@ -480,7 +480,7 @@ dependencies = [
 
 [[package]]
 name = "facade-scenarios"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "anyhow",
  "crossterm",
@@ -501,7 +501,7 @@ dependencies = [
 
 [[package]]
 name = "facade-screen"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "alacritty_terminal",
  "arrayvec",
