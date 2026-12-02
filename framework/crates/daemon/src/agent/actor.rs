@@ -2580,7 +2580,9 @@ impl Actor {
         let fresh_menu_composer = !frame_incomplete
             && self.input_gate.waits_for_menu_composer()
             && self.input_gate.has_post_wait_composer();
-        let can_probe = !held_first && !self.person.is_writing(now) && self.probe_frame_ready();
+        // MSG-29. A paste reservation can still hold the person's queued keys.
+        let can_probe =
+            self.held.is_empty() && !self.person.is_writing(now) && self.probe_frame_ready();
         let writes = if classifying {
             BoxWrites::AwaitingEscape
         } else if frame_incomplete
@@ -8955,6 +8957,63 @@ mod tests {
                 write_input(&mut actor).await;
                 expect_cli_input(&mut cli, paste);
             }
+        }
+    }
+
+    /// MSG-29, MSG-31. In the Oh My Pi soak the message was waiting when the editor first drew
+    /// empty. A grey prediction followed the empty frame while the paste could still be revoked.
+    #[tokio::test]
+    async fn omp_prediction_after_an_empty_frame_allows_a_probe_before_the_reserved_paste() {
+        for attached in [false, true] {
+            let home = crate::test_folder::TestFolder::new("actor-omp-reserved-probe");
+            let (messages, _) = messages();
+            let (mut actor, mut cli) = test_actor_sized(&home, &messages, "omp", 120, 30).await;
+            let settled = queue_a_message(
+                &mut actor,
+                &messages,
+                Instant::now() + Duration::from_secs(20),
+            );
+            let empty = omp_rows("", 4);
+            read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+            let paste = b"\x1b[200~a message \x1b[201~";
+            assert_eq!(pending_delivery_bytes(&actor), paste.len());
+
+            let prediction = include_bytes!("actor/tests/omp-soak-prediction.log");
+            let written = actor.terminal.written();
+            if attached {
+                actor
+                    .take_input(Input::Raw(b"x".to_vec()), actor.run)
+                    .unwrap();
+            }
+            read_output(&mut actor, &mut cli, prediction).await;
+            assert!(actor.read_screen_input().unsure);
+            assert_eq!(actor.terminal.written(), written);
+            assert_eq!(pending_delivery_bytes(&actor), 0);
+            if attached {
+                assert!(!actor.typist.probing());
+                if let Some(wake) = actor.held_wake() {
+                    tokio::time::pause();
+                    tokio::time::advance(wake.saturating_duration_since(Instant::now())).await;
+                    actor.release_held();
+                    tokio::time::resume();
+                }
+                assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b"x");
+                read_output(&mut actor, &mut cli, omp_rows("x", 5).as_bytes()).await;
+                assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
+                assert_eq!(pending_delivery_bytes(&actor), 0);
+                assert!(!actor.typist.probing());
+                continue;
+            }
+            assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b" ");
+
+            let space = omp_rows(" ", 5);
+            read_output(&mut actor, &mut cli, space.as_bytes()).await;
+            assert_eq!(read_one_probe_key(&mut actor, &mut cli).await, 0x7f);
+            read_output(&mut actor, &mut cli, prediction).await;
+            assert_eq!(pending_delivery_bytes(&actor), paste.len());
+            assert!(settled.borrow().is_none());
+            write_input(&mut actor).await;
+            expect_cli_input(&mut cli, paste);
         }
     }
 

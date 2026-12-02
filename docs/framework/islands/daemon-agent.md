@@ -295,6 +295,9 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     The terminal reads the finite prefix of output already available before it tries an automatic
     write. The actor uses those bytes to check the intent again.
     The typist changes the delivery phase only when the system takes the first write.
+    If the check changes an empty input to an ambiguous one, the typist can probe before the
+    first write. The message keeps the same reservation, queue position and deadline (MSG-31).
+    The probe uses the ordinary priority for a person's input.
   - An ordinary message paste carries one trailing ASCII space when the message ends in a non-whitespace
     character. The stored message and initial prompt use their original text.
   - The submission key goes over a complete reading of the draft once it has shown for the CLI's settle
