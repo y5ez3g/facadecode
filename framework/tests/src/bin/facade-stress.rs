@@ -46,6 +46,7 @@
 //! `--relay-fresh-sessions`, or `--relay-step-ms` to change the workload.
 //! `--relay-zigzag <plan.json>` adds one or two stations to the ring. Each station
 //! runs the same tool with `--relay-station <site.json>` as its observer command.
+//! `--relay-calibration <file.json>` applies reviewed CLI timing evidence for idle and busy totals.
 
 #[path = "facade-stress/suites.rs"]
 mod suites;
@@ -193,6 +194,13 @@ fn options() -> Options {
             "--relay-step-ms" => relay.step_ms = number("--relay-step-ms") as u64,
             "--relay-zigzag" => {
                 relay.zigzag = Some(args.next().expect("--relay-zigzag takes a plan").into())
+            }
+            "--relay-calibration" => {
+                relay.calibration = Some(
+                    args.next()
+                        .expect("--relay-calibration takes a file")
+                        .into(),
+                )
             }
             "--relay-profiles" => {
                 relay.profiles = args
