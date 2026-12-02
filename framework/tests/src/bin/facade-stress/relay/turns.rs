@@ -5,16 +5,98 @@ use std::net::Shutdown;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
 use facade_base::api_v1::daemon::{AgentInfo, AgentState, AgentsChange, AgentsTopic, NoArgs};
 use facade_base::api_v1::daemon_client::DaemonClient;
 use facade_base::paths::{ClientSocket, active_installation_home, daemon_socket_for};
-use facade_base::time::{iso_now, parse_iso_time};
+use facade_base::time::{iso_now, iso_time, parse_iso_time};
 use serde::{Deserialize, Serialize};
 
 use super::ledger::{AgentRoot, Baton};
+
+/// A recorded UTC time represents a half-open interval at the writer's resolution.
+/// Keep the fraction in Duration so even sub-100 ns digits survive on Windows.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) struct Timestamp {
+    lower: Duration,
+    precision: Duration,
+}
+
+impl Timestamp {
+    pub fn parse(text: &str) -> Option<Self> {
+        if let Some(at) = parse_iso_time(text) {
+            return Some(Self::millisecond(at));
+        }
+        let utc = text
+            .strip_suffix('Z')
+            .or_else(|| text.strip_suffix("+00:00"))?;
+        let (whole, fraction) = match utc.split_once('.') {
+            Some((whole, fraction)) if !fraction.is_empty() => (whole, fraction),
+            Some(_) => return None,
+            None => (utc, ""),
+        };
+        if fraction.len() > 9 || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let precision = Duration::from_nanos(10u64.pow((9 - fraction.len()) as u32));
+        let seconds = parse_iso_time(&format!("{whole}.000Z"))?
+            .duration_since(UNIX_EPOCH)
+            .ok()?;
+        let nanos = format!("{fraction:0<9}").parse().ok()?;
+        Some(Self {
+            lower: seconds + Duration::from_nanos(nanos),
+            precision,
+        })
+    }
+
+    pub fn millisecond(at: SystemTime) -> Self {
+        Self {
+            lower: at.duration_since(UNIX_EPOCH).unwrap_or_default(),
+            precision: Duration::from_millis(1),
+        }
+    }
+
+    pub fn precedes(self, next: Self) -> bool {
+        self.precedes_by(next, Duration::ZERO)
+    }
+
+    pub fn precedes_by(self, next: Self, gap: Duration) -> bool {
+        (self.lower + self.precision)
+            .checked_add(gap)
+            .is_some_and(|after_gap| after_gap <= next.lower)
+    }
+
+    pub fn bounds_ms_since(self, start: Self) -> [f64; 2] {
+        [
+            signed_ms(self.lower, start.lower + start.precision),
+            signed_ms(self.lower + self.precision, start.lower),
+        ]
+    }
+
+    pub fn midpoint_ms_since(self, start: Self) -> f64 {
+        signed_ms(self.lower, start.lower) + signed_ms(self.precision, start.precision) / 2.0
+    }
+
+    pub fn precision_ns(self) -> u128 {
+        self.precision.as_nanos()
+    }
+
+    pub fn lower_iso(self) -> String {
+        let mut at = iso_time(UNIX_EPOCH + self.lower);
+        let rest = self.lower.subsec_nanos() % 1_000_000;
+        if rest != 0 {
+            at.insert_str(at.len() - 1, &format!("{rest:06}"));
+        }
+        at
+    }
+}
+
+fn signed_ms(end: Duration, start: Duration) -> f64 {
+    let millis = end.abs_diff(start).as_secs_f64() * 1000.0;
+    if end < start { -millis } else { millis }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Observation {

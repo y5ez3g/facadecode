@@ -45,10 +45,10 @@ impl Calls {
     }
 
     pub fn outcome(&self) -> Outcome {
-        if self.results.values().any(|result| *result == Some(false)) {
-            Outcome::Accepted
-        } else if self.unmatched || self.results.values().any(Option::is_none) {
+        if self.unmatched || self.results.values().any(Option::is_none) {
             Outcome::Unavailable
+        } else if self.results.values().any(|result| *result == Some(false)) {
+            Outcome::Accepted
         } else if self.results.is_empty() {
             Outcome::NotObserved
         } else {

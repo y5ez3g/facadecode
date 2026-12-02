@@ -280,11 +280,13 @@ idle, busy, busy split and unclassified counts by direction. `--relay-calibratio
 takes reviewed entries keyed by station role and CLI profile. Each entry can provide
 `idle_observer_p99_ms` and `native_turn_end`, using the signal name from the calibration file.
 Without approved evidence the harness retains the total and counts the arrival as unclassified.
-The same applies when the native end and admission share a millisecond or when the
-recipient's stop control has arrived before confirmation.
+The harness uses each timestamp's recorded precision as a half-open interval. Native evidence
+proves the recipient was idle if admission starts at or after the turn end interval's upper bound.
+Overlapping intervals and a recipient's stop control arriving before confirmation leave the
+sample unclassified. Timing samples include the duration bounds and midpoint estimates.
 `relay-L<n>.turn-calibration.json` gives pairs, sample counts and signed delay distributions
-per station and CLI, with the native signal for each pair. The model step runs
-from a confirmed receipt to the same agent's onward `send_routes.at`, joined by the request ID
+per station and CLI, with the native signal and timestamp precision for each pair. The model step
+runs from a confirmed receipt to the same agent's onward `send_routes.at`, joined by the request ID
 on the two sides of the send (MSG-9, MSG-44). Unmatched or unordered times have no step sample.
 The table includes p50, p95, p99 and maximum. Resource cells give median, p95, peak and an idle
 slope when the observation window is long enough.
@@ -298,9 +300,10 @@ A pending receipt keeps its baton slot while Facade is delivering it. A stalled 
 replaced after saving its last confirmed receipt for a native-session audit. A native user turn
 with the receipt records a model stall where no onward tool failure is evidenced. An explicit
 `send_message` error for the next baton in Claude, Codex, OpenCode or Pi records a Facade send
-failure. A recorded call with no readable result has a separate count. A readable native session
-with no matching user turn records `confirmed_not_received`. Missing or unreadable evidence
-has a separate count. Confirmed loss, failed sends and unresolved audits prevent a clean level.
+failure. A recorded call with no readable result has a separate count, even when a different
+call for the same baton was accepted. A readable native session with no matching user turn records
+`confirmed_not_received`. Missing or unreadable evidence has a separate count. Confirmed loss,
+failed sends and unresolved audits prevent a clean level.
 Duplicate baton numbers
 use the same audit. The expected isolated
 stores sit beside the Facade home in `claude/projects`, `codex/sessions`,

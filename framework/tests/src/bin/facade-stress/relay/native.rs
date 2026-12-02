@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use facade_base::time::{iso_time, parse_iso_time};
+use facade_base::time::iso_time;
 use facade_scenarios::perf::nearest_rank;
 use facade_scenarios::serde_json::{self, Value, json};
 use rusqlite::{Connection, OpenFlags};
@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use super::audit::{NativeSession, user_content};
 use super::host::Agent;
 use super::ledger::{AgentId, Baton, Ledger, Reader, ReadyEvidence};
+use super::turns::Timestamp;
 
 pub(super) type Calibration = BTreeMap<String, BTreeMap<String, ProfileCalibration>>;
 
@@ -237,7 +238,7 @@ fn scan_jsonl(file: &Path, cli: &str, tag: &str) -> Result<Vec<End>> {
         if let Some(source) = source
             && let Some(at) = record["timestamp"]
                 .as_str()
-                .filter(|at| native_time(at).is_some())
+                .filter(|at| Timestamp::parse(at).is_some())
         {
             input.completed(at, source);
         }
@@ -273,20 +274,9 @@ fn scan_opencode(file: &Path, session: &str, tag: &str) -> Result<Vec<End>> {
     Ok(ends)
 }
 
-fn native_time(text: &str) -> Option<SystemTime> {
-    if let Some(time) = parse_iso_time(text) {
-        return Some(time);
-    }
-    let text = text
-        .strip_suffix('Z')
-        .or_else(|| text.strip_suffix("+00:00"))?;
-    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
-    if !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let nanos = format!("{fraction:0<9}");
-    parse_iso_time(&format!("{whole}.000Z"))?
-        .checked_add(Duration::from_nanos(nanos[..9].parse().ok()?))
+struct Lag {
+    midpoint: f64,
+    bounds: [f64; 2],
 }
 
 #[derive(Default)]
@@ -294,7 +284,17 @@ struct Comparison {
     sessions: usize,
     native_ends: usize,
     unavailable: Vec<Value>,
-    sources: BTreeMap<String, Vec<f64>>,
+    sources: BTreeMap<String, Vec<Lag>>,
+}
+
+fn distribution(times: impl Iterator<Item = f64>) -> Value {
+    let mut times: Vec<_> = times.collect();
+    times.sort_by(f64::total_cmp);
+    json!({
+        "n": times.len(), "min": times.first(), "p50": nearest_rank(&times, 0.5),
+        "p95": nearest_rank(&times, 0.95), "p99": nearest_rank(&times, 0.99),
+        "max": times.last(),
+    })
 }
 
 pub(super) fn compare(
@@ -336,7 +336,7 @@ pub(super) fn compare(
                     .map(|reason| json!({ "agent": id.agent, "reason": reason })),
             );
             for end in trace.ends {
-                let Some(native) = native_time(&end.at) else {
+                let Some(native) = Timestamp::parse(&end.at) else {
                     continue;
                 };
                 if approved.and_then(|entry| entry.native_turn_end.as_deref())
@@ -353,40 +353,39 @@ pub(super) fn compare(
                 let Some(observed) = ledger.observed_ready(&id, &end.baton) else {
                     continue;
                 };
-                let ms = match observed.duration_since(native) {
-                    Ok(delta) => delta.as_secs_f64() * 1000.0,
-                    Err(delta) => -delta.duration().as_secs_f64() * 1000.0,
-                };
+                let stamp = Timestamp::millisecond(observed);
+                let bounds = stamp.bounds_ms_since(native);
+                let midpoint = stamp.midpoint_ms_since(native);
                 group
                     .sources
                     .entry(end.source.clone())
                     .or_default()
-                    .push(ms);
+                    .push(Lag { midpoint, bounds });
                 pairs.push(json!({
                     "role": role, "profile": cli, "agent": id.agent, "baton": end.baton,
                     "source": end.source, "native_at": end.at, "ready_observed_at": iso_time(observed),
-                    "observer_minus_native_ms": ms,
+                    "native_precision_ns": native.precision_ns(),
+                    "observer_minus_native_ms": midpoint,
+                    "observer_minus_native_bounds_ms": bounds,
                 }));
             }
         }
     }
     let profiles: Vec<_> = groups.into_iter().map(|((role, cli), group)| {
             let paired: usize = group.sources.values().map(Vec::len).sum();
-            let distributions: BTreeMap<_, _> = group.sources
-                .into_iter()
-                .map(|(source, mut times)| {
-                    times.sort_by(f64::total_cmp);
-                    let stats = json!({
-                        "n": times.len(), "min": times.first(), "p50": nearest_rank(&times, 0.5),
-                        "p95": nearest_rank(&times, 0.95), "p99": nearest_rank(&times, 0.99),
-                        "max": times.last(),
-                    });
-                    (source, stats)
-                })
-                .collect();
+            let mut distributions = BTreeMap::new();
+            let mut bounds = BTreeMap::new();
+            for (source, times) in group.sources {
+                distributions.insert(source.clone(), distribution(times.iter().map(|lag| lag.midpoint)));
+                bounds.insert(source, json!({
+                    "lower": distribution(times.iter().map(|lag| lag.bounds[0])),
+                    "upper": distribution(times.iter().map(|lag| lag.bounds[1])),
+                }));
+            }
             json!({
                 "role": role, "profile": cli, "sessions": group.sessions, "native_ends": group.native_ends,
                 "paired": paired, "observer_minus_native_ms": distributions,
+                "observer_minus_native_bounds_ms": bounds,
                 "unavailable": group.unavailable,
             })
     }).collect();
