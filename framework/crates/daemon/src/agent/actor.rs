@@ -2614,6 +2614,9 @@ impl Actor {
             InputObservation {
                 after_write: !waits_for_frame
                     && self.delivery_frames.drawn.as_ref() == Some(&current),
+                undrawn_since_write: !waits_for_frame
+                    && self.input_drawn_at.is_none()
+                    && self.delivery_frames.drawn.is_none(),
                 draft_after_menu: fresh_menu_composer && current.info.state == InputState::Draft,
                 current,
                 native_wait,

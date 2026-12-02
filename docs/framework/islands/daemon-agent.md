@@ -331,8 +331,9 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     to the whole-message evidence
     described under the actor. Evidence established before an edit remains available.
   - Repeating the submission key requires the current draft to have been drawn after that key's
-    write boundary and still belong to the typist. The CLI rule can allow up to three submission keys
-    at its retry interval. A fully readable changed draft with an established erase range can be
+    write boundary and still belong to the typist. Where the rule sets `retry_undrawn`, an input the
+    CLI has not drawn since that key was issued counts as still showing the same draft. The CLI rule
+    can allow up to three submission keys at its retry interval for each live delivery. A fully readable changed draft with an established erase range can be
     erased once and pasted again after a complete frame drawn empty after the erase write boundary.
     Both actions use the original deadline and hold limit.
   - A native Question report that begins after the paste or submission key reached the terminal,

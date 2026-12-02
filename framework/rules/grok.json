@@ -42,6 +42,9 @@
 	"paste": {
 		"bracketed": true,
 		"enter_ms": 80,
+		"submit_clear_ms": 1000,
+		"retry_submit_ms": 1000,
+		"retry_undrawn": true,
 		"placeholders": [
 			{ "pattern": "^\\[Pasted: (\\d+) lines\\]$", "count": "trimmed_lines", "spaced": true },
 			{ "pattern": "^\\[Pasted: (\\d+) KB\\]$", "count": "kilobytes", "spaced": true }

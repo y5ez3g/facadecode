@@ -69,6 +69,9 @@ pub(crate) struct InputObservation<'a> {
     pub(crate) draft_after_menu: bool,
     /// The current frame includes output read after the terminal acknowledged its last write.
     pub(crate) after_write: bool,
+    /// The CLI has drawn no input since the last submission key was issued, so the input still
+    /// shows the frame from before it (MSG-36).
+    pub(crate) undrawn_since_write: bool,
     /// When a complete empty frame followed the delivery write and preceded any subsequent edit.
     pub(crate) empty_after_write: Option<Instant>,
     /// Whether the terminal and its latest frame allow starting a probe.
@@ -2630,8 +2633,11 @@ impl Typist {
         } else {
             None
         };
+        // A CLI whose rule says it can swallow the key without drawing anything still shows the
+        // draft from before the key; the retry waits longer than the CLI takes to clear (MSG-36).
+        let undrawn = seen.undrawn_since_write && rule.trusts_undrawn_input();
         if may_write
-            && seen.after_write
+            && (seen.after_write || undrawn)
             && batch.submissions < MAX_SUBMISSIONS
             && !rule.shows_tab_to_expand(reading)
             && (batch.draft.reveal != PasteReveal::Attempted || batch.draft.is_original_in(reading))
@@ -2649,7 +2655,7 @@ impl Typist {
                     facade_base::perf_count!("typist.retry_submit", 1);
                     return self.send_submission(batch);
                 }
-            } else if !batch.replaced {
+            } else if !batch.replaced && seen.after_write {
                 let until = now + RESPONSE_GRACE;
                 let text = &batch.draft.paste.text;
                 if until + console_time(self.console, text) + self.settle_time(rule, text)
@@ -3193,6 +3199,8 @@ mod tests {
         written: usize,
         reading: BoxReading,
         after_write: bool,
+        /// The CLI drew no input since the last submission key.
+        undrawn: bool,
         observed_at: Option<Instant>,
     }
 
@@ -3203,6 +3211,7 @@ mod tests {
                 written: 0,
                 reading: input(InputState::Unknown, None),
                 after_write: true,
+                undrawn: false,
                 observed_at: None,
             }
         }
@@ -3300,6 +3309,7 @@ mod tests {
                     can_probe: true,
                     submitted: submitted.map(|over| (over, observed_at)),
                     after_write: self.after_write,
+                    undrawn_since_write: self.undrawn,
                     empty_after_write,
                     awaiting_after_interaction: false,
                 },
@@ -5086,6 +5096,8 @@ mod tests {
         assert_eq!(terminal.write_all(), b"\r");
 
         terminal.after_write = false;
+        // The test rule does not say its CLI swallows keys without drawing (MSG-36).
+        terminal.undrawn = true;
         terminal.step(&mut typist, first, ANY);
         let retry = first + Duration::from_millis(600);
         terminal.step(&mut typist, retry, ANY);
@@ -6702,6 +6714,7 @@ mod tests {
                 can_probe: true,
                 submitted: None,
                 after_write: true,
+                undrawn_since_write: false,
                 empty_after_write: None,
                 awaiting_after_interaction: false,
             }
@@ -8445,5 +8458,136 @@ mod tests {
         terminal.step(&mut second, deadline + RESPONSE_GRACE, ANY);
         assert!(post.message(&format!("m{number}")).is_none());
         assert!(!second.busy());
+    }
+
+    /// Message m24 of the Windows stress run whose Enter Grok Build 1.0.97 swallowed.
+    const GROK_M24: &str = "📨 Message m24 from command line · no reply address: answer in your terminal\nperf-busy-10-3\ncount from 1 to 300, one number per line, no tools";
+
+    /// A Grok Build screen recorded in the rules' tests, as the typist reads it.
+    fn grok_recorded(label: &str) -> BoxReading {
+        grok_recorded_as(label, "", "")
+    }
+
+    /// A recorded Grok Build screen with the first `from` in its rows changed to `to`.
+    fn grok_recorded_as(label: &str, from: &str, to: &str) -> BoxReading {
+        let frames: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../../rules/tests/input/grok.json")).unwrap();
+        let frame = frames.iter().find(|frame| frame["label"] == label).unwrap();
+        let rows = frame["rows"].as_array().unwrap();
+        let cols = frame["cols"].as_u64().unwrap() as u16;
+        let mut screen = facade_screen::Screen::new(cols, rows.len() as u16, 0);
+        let mut drawn = String::from("\x1b[H\x1b[2J");
+        let mut changed = from.is_empty();
+        for (y, row) in rows.iter().enumerate() {
+            let mut cells = row["cells"].as_str().unwrap().to_string();
+            if !changed && cells.contains(from) {
+                cells = cells.replacen(from, to, 1);
+                changed = true;
+            }
+            drawn.push_str(&format!("\x1b[{};1H{cells}", y + 1));
+        }
+        assert!(changed, "{from} is in {label}");
+        let (x, y) = (frame["cursor"]["x"].as_u64(), frame["cursor"]["y"].as_u64());
+        drawn.push_str(&format!("\x1b[{};{}H", y.unwrap() + 1, x.unwrap() + 1));
+        screen.feed(drawn.as_bytes());
+        let rule = facade_rules::find("grok").unwrap().unwrap();
+        facade_rules::read_box(&rule.input, &screen.view())
+    }
+
+    /// A Grok Build typist that pasted m24 into its empty box and pressed Enter over the draft the
+    /// Windows run recorded. Returns it with its message's number and when the Enter went.
+    fn grok_m24_entered(
+        post: &Arc<Messages>,
+        terminal: &mut Terminal,
+    ) -> (Typist, u64, Instant, Told) {
+        let mut typist = typist_for("grok", post);
+        let start = Instant::now();
+        let (typing, number, told) = message_told(post, GROK_M24, start + Duration::from_secs(300));
+        typist.deliver(typing);
+        terminal.reading = grok_recorded("grok-1.0.97-windows/cleared");
+        terminal.step(&mut typist, start, ANY);
+        assert!(terminal.write_all().starts_with(b"\x1b[200~"));
+        terminal.step(&mut typist, start, ANY);
+        terminal.reading = grok_recorded("grok-1.0.97-windows/swallowed-enter");
+        // Stable Grok Build drew no envelope: the rest of the draft is the paste exactly.
+        assert_eq!(
+            terminal.reading.draft.as_deref(),
+            Some(&GROK_M24.replacen("📨", "", 1)[..])
+        );
+        let first = terminal.submit_draft(&mut typist, start + Duration::from_millis(20));
+        terminal.step(&mut typist, first, ANY);
+        (typist, number, first, told)
+    }
+
+    /// MSG-36. Grok Build 1.0.97 on Windows swallowed the Enter under load and drew nothing after
+    /// it: after the rule's retry interval the unchanged draft gets one more Enter, which takes it.
+    #[test]
+    fn grok_presses_enter_again_over_the_draft_a_swallowed_enter_left() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let (mut typist, number, first, _) = grok_m24_entered(&post, &mut terminal);
+        let retry = facade_rules::find("grok").unwrap().unwrap();
+        let retry = retry.paste.retry_submit_time().expect("Grok Build retries");
+        terminal.after_write = false;
+        terminal.undrawn = true;
+        terminal.step(&mut typist, first + retry - Duration::from_millis(1), ANY);
+        assert!(terminal.write_all().is_empty());
+        terminal.step(&mut typist, first + retry, ANY);
+        assert_eq!(terminal.write_all(), b"\r");
+        terminal.step(&mut typist, first + retry, ANY);
+
+        terminal.after_write = true;
+        terminal.undrawn = false;
+        terminal.reading = grok_recorded("grok-1.0.97-windows/cleared");
+        terminal.step(&mut typist, first + retry + Duration::from_millis(50), ANY);
+        assert_eq!(became(&post, number), TYPED);
+        terminal.step(&mut typist, first + retry * 3, ANY);
+        assert!(terminal.write_all().is_empty(), "one submission");
+    }
+
+    /// MSG-36. An Enter that Grok Build took clears its box: no second Enter follows.
+    #[test]
+    fn grok_presses_enter_once_when_its_box_clears() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let (mut typist, number, first, _) = grok_m24_entered(&post, &mut terminal);
+        let rule = facade_rules::find("grok").unwrap().unwrap();
+        let retry = rule.paste.retry_submit_time().unwrap();
+        terminal.reading = grok_recorded("grok-1.0.97-windows/cleared");
+        terminal.step(&mut typist, first + Duration::from_millis(30), ANY);
+        assert_eq!(became(&post, number), TYPED);
+        for each in 1..=3 {
+            terminal.step(&mut typist, first + retry * each, ANY);
+            assert!(terminal.write_all().is_empty());
+        }
+    }
+
+    /// MSG-36 and MSG-37. A draft the person changed by one character after the Enter is never
+    /// pressed again or erased, and the message stays in the inbox.
+    #[test]
+    fn grok_never_retries_or_clears_a_draft_the_person_changed() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let (mut typist, number, first, _) = grok_m24_entered(&post, &mut terminal);
+        typist.input_edited();
+        terminal.reading = grok_recorded_as("grok-1.0.97-windows/swallowed-enter", "300", "301");
+        let mut at = first;
+        while at < first + Duration::from_secs(302) {
+            at += Duration::from_millis(250);
+            terminal.step(&mut typist, at, ANY);
+            assert!(
+                terminal.write_all().is_empty(),
+                "nothing at {:?}",
+                at - first
+            );
+        }
+        assert_eq!(
+            became(&post, number),
+            failed(
+                DeliveryFailure::SubmissionUnconfirmed,
+                TextWritten::Full,
+                true
+            )
+        );
     }
 }

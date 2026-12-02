@@ -305,7 +305,12 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       rounded up to a millisecond.
     - `PasteRule::retry_submit_time() -> Option<Duration>` gives the wait before checking a retained
       draft for another submission. Enable it where a submission key on an empty input is harmless.
-      The built-in CLIs with retry enabled use the same measured duration for both rules.
+      The built-in CLIs with retry enabled use the same measured duration for both rules. Grok
+      Build's 1000 ms is a margin over the slowest clear measured on macOS, 73.6 ms; its clear times
+      on Windows under load are unmeasured.
+    - `PasteRule::trusts_undrawn_input() -> bool` (`paste.retry_undrawn`) lets the retry treat an
+      input the CLI has not drawn since the submission key as still showing the same draft. It is
+      set where a CLI was seen to swallow the key without drawing anything: Grok Build on Windows.
     - `is_same_draft(draft, seen, text, hidden) -> bool` compares the observed drafts, including the placeholder's paste number.
     - `is_paste_placeholder(&PasteRule, draft)` identifies any configured paste marker.
       `shows_paste_placeholder(&PasteRule, draft, text)` additionally checks its size against the paste.

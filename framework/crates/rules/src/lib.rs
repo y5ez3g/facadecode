@@ -314,6 +314,10 @@ pub struct PasteRule {
     /// Delay before repeating a submission key proven harmless on an empty input.
     #[serde(default)]
     retry_submit_ms: Option<u64>,
+    /// The CLI was seen to swallow a submission key without drawing anything: an input it never
+    /// redrew after the key still shows the draft from before it (MSG-36, MSG-37).
+    #[serde(default)]
+    retry_undrawn: bool,
     /// The CLI can draw the paste in pieces on Windows even without console input settings.
     #[serde(default)]
     check_paste_end_on_windows: bool,
@@ -1112,6 +1116,11 @@ impl PasteRule {
     /// How long to wait before repeating a submission key over the same draft.
     pub fn retry_submit_time(&self) -> Option<Duration> {
         self.retry_submit_ms.map(Duration::from_millis)
+    }
+
+    /// Whether an input the CLI never redrew after the submission key still shows its draft.
+    pub fn trusts_undrawn_input(&self) -> bool {
+        self.retry_undrawn
     }
 
     /// Whether delivery on this platform must see the end of the paste before submitting.

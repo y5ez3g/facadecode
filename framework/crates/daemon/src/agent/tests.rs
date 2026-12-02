@@ -3926,6 +3926,7 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
                 can_probe: true,
                 submitted: None,
                 after_write: false,
+                undrawn_since_write: false,
                 empty_after_write: None,
                 awaiting_after_interaction: false,
             }
