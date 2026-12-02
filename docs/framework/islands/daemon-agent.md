@@ -372,8 +372,9 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     The recorded delivery outcome stays available for replay.
   - The start prompt is pasted alone; a paste an earlier daemon began is never typed again.
   - With console typing, characters above U+FFFF go as key-down records, a text's line breaks as presses of the rule's line break key, a key-down and a key-up record each, where it names one, and the wait before a call's Enter adds `per_char` for each UTF-16 code unit.
-  - An input whose row may be a hint or a draft (it reads unsure) is probed once a run by its child
-    `probe`. The probe types a Space where the input starts. Space and Backspace pass the same
+  - An input whose row may be a hint or a draft (it reads unsure) is probed by its child `probe`.
+    The typist remembers the verdict until external input edits or a new run. The probe types a
+    Space where the input starts. Space and Backspace pass the same
     output check at system handoff. The actor reads the available prefix, compares the current
     complete ordinary box with the probe's input, and checks for native waits. A complete ordinary
     input drawn after withdrawal of a native wait can authorize a probe while delivery still needs
@@ -401,14 +402,16 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     synchronized close or two matching ordinary readings settle it. When a synchronized update
     after the Backspace write times out in the viewer, the actor retains its input writes even
     while the probe is active. The CLI's later close can supply the first ordinary reading.
+    The probe keeps a matching first reading and its time across the echo deadline, and schedules
+    its second read at the original 100 ms interval.
     Automatic delivery waits while restoration is pending, even if an earlier message expires.
     Backspace requires evidence of the space while the probe is active. A Space that shows only
     after its budget, as a CLI busy
     with startup hooks draws it, resumes the probe when a complete frame shows it at the original
     position: Backspace goes and the row gets its verdict. Once the person's edits or a call go
     into the input after the Space, a late Space is left as it is; terminal reports such as focus
-    or mouse edit nothing and keep it pending. A Space that never shows gets no key, and the row
-    is not probed again that run.
+    or mouse edit nothing and keep it pending. A Space that never shows gets no key. The row can
+    be probed again after the input changes or a new run starts.
   - An open synchronized update cannot authorize a write. A resize clears pending approval so an
     unissued key uses the new box. An unissued Space that loses its box is withdrawn, and the row
     can still be probed when the ordinary box returns. Backspace needs a complete frame drawn after
@@ -418,8 +421,10 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     New output sends an unissued erase back to the actor for a fresh reading of the available
     prefix. Any contradictory complete frame after Space discards the hint verdict for this
     probe, including an intermediate frame in the prefix. The original text shifted by Space can
-    prove a draft. The final reading still determines whether Backspace can erase its Space.
-    The probe keeps the resulting verdict for this run.
+    prove a draft from the first paint, before a step can recognize a hint. The final reading still
+    determines whether Backspace can erase its Space.
+    A person's edit or a key call clears remembered verdicts. An interrupted probe supplies no
+    new verdict for the edited input.
 - **Never does:** write the terminal (it hands its bytes to the actor); read the screen except through the reading the actor gives it; take the person's keys; touch the database.
 - **Interface.** The daemon builds `Typing::text(text, enter, sender)`, `Typing::keys(names)` and
   `MessageTyping::{new, start_prompt}(text, number, deadline, submission)`. The actor uses
