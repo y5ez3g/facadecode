@@ -1,12 +1,12 @@
 {
 	"displayName": "Facade Code: KI-Coding-Agenten gemeinsam ausführen",
-	"description": "Der VS Code-Zugang zu Facade Code. Starten Sie Coding-Agenten auf Ihren Rechnern und öffnen Sie deren Terminals neben Ihren Dateien.",
+	"description": "Der Zugang zu Facade Code in VS Code. Starten Sie Coding-Agenten auf Ihren Maschinen und öffnen Sie deren Terminals neben Ihren Dateien.",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",
 	"command.newAgent": "Neuer Agent...",
 	"command.renameAgent": "Agent umbenennen...",
 	"command.stopAgent": "Agent stoppen",
-	"command.showAgentDetails": "Agent-Details anzeigen",
+	"command.showAgentDetails": "Agentendetails anzeigen",
 	"command.openSettings": "Einstellungen öffnen",
 	"command.manageMachines": "Maschinen verwalten...",
 	"command.installCommand": "Befehl 'facade' in PATH installieren",
@@ -26,8 +26,8 @@
 	"config.qoder.title": "Qoder",
 	"config.omp.title": "Oh My Pi",
 	"config.copilot.title": "GitHub Copilot CLI",
-	"windowDisplayName": "Facade Code-Fensterkomponente",
-	"windowDescription": "Räumt alte Facade Code-Terminal-Tabs auf, wenn sich ein Remote-Fenster erneut verbindet oder die Erweiterung neu startet.",
+	"windowDisplayName": "Facade Code: Fensterkomponente",
+	"windowDescription": "Räumt veraltete Terminal-Tabs von Facade Code auf, nachdem sich ein Remote-Fenster erneut verbunden hat oder die Erweiterung neu gestartet wurde.",
 	"command.filter": "Agenten filtern...",
 	"icon.newAgent": "Symbol „Neuer Agent“",
 	"icon.robot": "Roboter-Avatar einer CLI",
@@ -35,6 +35,6 @@
 	"command.goToAgent": "Gehe zu Agent...",
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
-	"config.home": "Das Facade Code-Verzeichnis dieses Fensters für Einstellungen, Agentendaten und die Migration aus früheren Versionen. Ein hier angegebener Pfad hat Vorrang vor `FACADE_HOME` und dem Standardpfad `~/.facade`.\n\n[In facade.json bearbeiten](command:facade.openSettingsFile) um YOLO, vorgeschlagene Namen und den Start der CLIs zu ändern.",
+	"config.home": "Das Facade-Home dieses Fensters für Einstellungen, Agentendaten und die Migration aus früheren Versionen. Ein hier angegebener Pfad hat Vorrang vor `FACADE_HOME` und dem Standardpfad `~/.facade`.\n\n[In facade.json bearbeiten](command:facade.openSettingsFile), um YOLO, vorgeschlagene Namen und den Start der CLIs zu ändern.",
 	"config.home.pattern": "Der Pfad muss mit ~/ beginnen oder absolut sein"
 }

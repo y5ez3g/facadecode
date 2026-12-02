@@ -56,16 +56,15 @@ suite('The agent panel in Chromium', function () {
 	let tested: string;
 	let css: string;
 	/** The page's words: each its own key, the templates as the extension gives them. */
-	const words = { noRunningAgents: 'No agents are running. Click New Agent to start one on any machine, or Resume Agent to continue a previous session.', otherAgents: 'No agents match the current filter, but {0} agents are running elsewhere. Click Show All Agents to view them, or New Agent to start one.', otherAgent: 'No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one.', started: 'Started {0}',
+	const words = { noRunningAgents: 'No agents are running. Select New Agent to start one or Resume Agent to continue a previous session.', otherAgents: 'No agents match the current filter, but {0} agents are running elsewhere. Click Show All Agents to view them, or New Agent to start one.', otherAgent: 'No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one.', started: 'Started {0}',
 		session: 'Session: {0}', reference: 'Agent reference: {0}', startTime: 'Start time: {0}', location: 'Location: {0}', path: 'Path: {0}',
-		ago: { now: 'just now', secs: '{0} secs ago', min: '{0} min ago', mins: '{0} mins ago', hr: '{0} hr ago', hrs: '{0} hrs ago', day: '{0} day ago', days: '{0} days ago', wk: '{0} wk ago', wks: '{0} wks ago', mo: '{0} mo ago', mos: '{0} mos ago', yr: '{0} yr ago', yrs: '{0} yrs ago',
-			seconds: '{0} seconds ago', minute: '{0} minute ago', minutes: '{0} minutes ago', hour: '{0} hour ago', hours: '{0} hours ago', week: '{0} week ago', weeks: '{0} weeks ago', month: '{0} month ago', months: '{0} months ago', year: '{0} year ago', years: '{0} years ago' } };
+		ago: { now: 'just now', secs: '{0} secs ago', min: '{0} min ago', mins: '{0} mins ago', hr: '{0} hr ago', hrs: '{0} hrs ago', day: '{0} day ago', days: '{0} days ago', wk: '{0} wk ago', wks: '{0} wks ago', mo: '{0} mo ago', mos: '{0} mos ago', yr: '{0} yr ago', yrs: '{0} yrs ago' } };
 	/** Loads a new page of the panel, as the view does each time it shows. */
 	const load = async (bundle = shipped, saved?: unknown) => {
 		await call('Page.navigate', { url: 'about:blank' });
 		await wait(50);
 		// The shipped webview declares HTML5. about:blank otherwise leaves this fixture in quirks mode, where the body owns scrolling.
-		await evaluate(`document.open(); document.write('<!DOCTYPE html><html><head></head><body></body></html>'); document.close()`);
+		await evaluate(`document.open(); document.write('<!DOCTYPE html><html lang="en"><head></head><body></body></html>'); document.close()`);
 		await evaluate(`document.body.innerHTML = '<style>' + ${JSON.stringify(css)} + '</style><div id="list"></div><div id="empty"></div>'; window.errors = []; window.posted = []; window.saved = ${JSON.stringify(saved ?? null)}; window.acquireVsCodeApi = () => ({postMessage(message) { window.posted.push(message); if (message.type === 'error') window.errors.push(message.message); }, getState: () => window.saved ?? undefined, setState: state => { window.saved = state; }}); window.FACADE_STRINGS = new Proxy(${JSON.stringify(words)}, {get: (words, key) => words[key] ?? String(key)}); window.FACADE_LOGOS = '';`);
 		await evaluate(bundle);
 		await evaluate(CARDS);
@@ -371,6 +370,19 @@ suite('The agent panel in Chromium', function () {
 		} finally {
 			await evaluate(`delete performance.now`);
 		}
+	});
+
+	test('VIEW-39, EXT-14: the full age uses the editor language\'s plural forms', async () => {
+		const sourceNow = Date.UTC(2020, 0, 1, 12);
+		await evaluate(`document.documentElement.lang = 'ru'`);
+		await deliver({ type: 'state', state: await evaluate(`stateOf([31, 120, 300].map((seconds, i) => newCard(i + 1, {
+			startedAt: ${sourceNow} - seconds * 1000
+		})), { clockAt: ${sourceNow} })`) });
+		const descriptions: string[] = await evaluate(`Array.from(document.querySelectorAll('.agent'), card =>
+			card.getAttribute('aria-description').replace(/\\u00a0/g, ' '))`);
+		assert.ok(descriptions[0].includes('31 секунду назад'), descriptions[0]);
+		assert.ok(descriptions[1].includes('2 минуты назад'), descriptions[1]);
+		assert.ok(descriptions[2].includes('5 минут назад'), descriptions[2]);
 	});
 
 	// ---- Batch 3: the details, the buttons, the menu and the stylesheet, each rule proved where a break of it would pass unnoticed
@@ -1527,7 +1539,7 @@ suite('The agent panel in Chromium', function () {
 	test('VIEW-6, J13: the empty panel says why - none running anywhere, or the filter hides those that run - each with its own native, keyboard-reachable buttons; nothing while loading', async () => {
 		const empty = (state: object) => evaluate(`(() => { panel.render(stateOf([], ${JSON.stringify(state)})); const empty = document.getElementById('empty'); return [empty.hidden, [...empty.children].map(each => { const button = each.querySelector('button'); return button ? (button.classList.contains('secondary') ? 'secondary:' : 'button:') + button.textContent : each.textContent; })]; })()`);
 		// No agent running anywhere: New Agent, no ellipsis (VIEW-6), with Resume Agent secondary
-		assert.deepStrictEqual(await empty({ empty: 'noAgents' }), [false, ['No agents are running. Click New Agent to start one on any machine, or Resume Agent to continue a previous session.', 'button:newAgent', 'secondary:resumeAgent']]);
+		assert.deepStrictEqual(await empty({ empty: 'noAgents' }), [false, ['No agents are running. Select New Agent to start one or Resume Agent to continue a previous session.', 'button:newAgent', 'secondary:resumeAgent']]);
 		// The filter shows none: how many it hides, Show All Agents first and New Agent secondary
 		assert.deepStrictEqual(await empty({ empty: 'noMatch', cardCount: 3, hidden: 3 }), [false, ['No agents match the current filter, but 3 agents are running elsewhere. Click Show All Agents to view them, or New Agent to start one.', 'button:showAllAgents', 'secondary:newAgent']]);
 		assert.deepStrictEqual((await empty({ empty: 'noMatch', cardCount: 1, hidden: 1 }))[1][0], 'No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one.');

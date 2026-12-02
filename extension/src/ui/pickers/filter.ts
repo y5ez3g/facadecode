@@ -35,7 +35,7 @@ function counted(words: string, count: number, badges: boolean): Pick<Item, 'des
 function itemsOf(model: Model, deps: FilterDeps, badges: boolean): Item[] {
 	const host = deps.hostMachineId();
 	const first: Item[] = [
-		{ label: vscode.l10n.t("All"), ...counted(vscode.l10n.t("Agents on every machine"), model.count({ kind: 'all' }), badges), does: 'all' },
+		{ label: vscode.l10n.t("All"), ...counted(vscode.l10n.t("Agents on all reachable machines"), model.count({ kind: 'all' }), badges), does: 'all' },
 		{ label: vscode.l10n.t("Auto"), ...counted(vscode.l10n.t("Agents in this workspace, started from it or pinned in it"), model.count({ kind: 'workspace' }), badges), does: 'workspace' }
 	];
 	const rows = byMachine<FilterRow>(model.filterRows(), host, deps.machineName);

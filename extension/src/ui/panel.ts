@@ -340,7 +340,7 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 			resumeAgent: vscode.l10n.t("Resume Agent"),
 			showAllAgents: vscode.l10n.t("Show All Agents"),
 			// The empty panel, for why it is empty (VIEW-6)
-			noRunningAgents: vscode.l10n.t("No agents are running. Click New Agent to start one on any machine, or Resume Agent to continue a previous session."),
+			noRunningAgents: vscode.l10n.t("No agents are running. Select New Agent to start one or Resume Agent to continue a previous session."),
 			otherAgent: vscode.l10n.t("No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one."),
 			// {0} is how many running agents the filter hides, 2 or more
 			otherAgents: vscode.l10n.t("No agents match the current filter, but {0} agents are running elsewhere. Click Show All Agents to view them, or New Agent to start one."),
@@ -352,19 +352,8 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 			startTime: vscode.l10n.t("Start time: {0}"),
 			location: vscode.l10n.t("Location: {0}"),
 			path: vscode.l10n.t("Path: {0}"),
-			// How long ago (VIEW-36): {0} is how many; the full forms are what a screen reader hears
+			// The short ages shown in the panel (VIEW-36); {0} is the number of units
 			ago: {
-				seconds: vscode.l10n.t("{0} seconds ago"),
-				minute: vscode.l10n.t("{0} minute ago"),
-				minutes: vscode.l10n.t("{0} minutes ago"),
-				hour: vscode.l10n.t("{0} hour ago"),
-				hours: vscode.l10n.t("{0} hours ago"),
-				week: vscode.l10n.t("{0} week ago"),
-				weeks: vscode.l10n.t("{0} weeks ago"),
-				month: vscode.l10n.t("{0} month ago"),
-				months: vscode.l10n.t("{0} months ago"),
-				year: vscode.l10n.t("{0} year ago"),
-				years: vscode.l10n.t("{0} years ago"),
 				now: vscode.l10n.t("just now"),
 				secs: vscode.l10n.t("{0} secs ago"),
 				min: vscode.l10n.t("{0} min ago"),

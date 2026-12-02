@@ -1,6 +1,6 @@
 {
 	"displayName": "Facade Code: Yapay Zeka Kodlama Aracılarını Birlikte Çalıştırın",
-	"description": "Facade Code’a VS Code üzerinden erişin. Makinelerinizde kodlama aracıları başlatın ve terminallerini dosyalarınızın yanında açın.",
+	"description": "Facade Code'a VS Code üzerinden erişin. Makinelerinizde kodlama aracıları başlatın ve terminallerini dosyalarınızın yanında açın.",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",
 	"command.newAgent": "Yeni Aracı...",
@@ -10,7 +10,7 @@
 	"command.openSettings": "Ayarları Aç",
 	"command.manageMachines": "Makineleri Yönet...",
 	"command.installCommand": "'facade' Komutunu PATH'e Yükle",
-	"command.openSettingsFile": "facade.json içinde düzenle",
+	"command.openSettingsFile": "facade.json dosyasında düzenle",
 	"command.moveUp": "Yukarı Taşı",
 	"command.moveDown": "Aşağı Taşı",
 	"config.title": "Facade Code",
@@ -27,14 +27,14 @@
 	"config.omp.title": "Oh My Pi",
 	"config.copilot.title": "GitHub Copilot CLI",
 	"windowDisplayName": "Facade Code Pencere Bileşeni",
-	"windowDescription": "Uzak pencere yeniden bağlandığında veya uzantı yeniden başladığında Facade Code’dan kalan terminal sekmelerini kapatır.",
+	"windowDescription": "Uzak pencere yeniden bağlandığında veya uzantı yeniden başlatıldığında geçerliliğini yitirmiş Facade Code terminal sekmelerini temizler.",
 	"command.filter": "Aracıları Filtrele...",
 	"icon.newAgent": "Yeni Aracı simgesi",
-	"icon.robot": "Bir CLI'ın robot avatarı",
+	"icon.robot": "Bir CLI'nın robot avatarı",
 	"command.resumeAgent": "Resume Agent...",
 	"command.goToAgent": "Aracıya Git...",
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
-	"config.home": "Bu pencerenin ayarlar, aracı kayıtları ve eski sürümlerden geçiş için kullandığı Facade Code klasörü. Buradaki yol, `FACADE_HOME` ve varsayılan `~/.facade` yolundan önceliklidir.\n\n[facade.json içinde düzenle](command:facade.openSettingsFile) bağlantısını kullanarak YOLO’yu, önerilen adları ve CLI’ların başlatılma biçimini değiştirin.",
-	"config.home.pattern": "Yol ~/ ile başlamalı veya mutlak olmalıdır"
+	"config.home": "Bu pencerenin ayarlar, aracı kayıtları ve eski sürümlerden geçiş için kullandığı Facade home klasörü. Buradaki yol, `FACADE_HOME` ve varsayılan `~/.facade` yolundan önceliklidir.\n\nYOLO'yu, önerilen adları ve CLI'ların başlatılma biçimini değiştirmek için [facade.json dosyasında düzenle](command:facade.openSettingsFile) seçeneğini kullanın.",
+	"config.home.pattern": "Yol, ~/ ile başlamalı veya mutlak bir yol olmalıdır"
 }

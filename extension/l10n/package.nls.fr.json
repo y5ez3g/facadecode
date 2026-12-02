@@ -1,6 +1,6 @@
 {
 	"displayName": "Facade Code : faites travailler ensemble des agents de développement IA",
-	"description": "Le point d’accès à Facade Code dans VS Code. Lancez des agents de développement sur vos machines et ouvrez leurs terminaux à côté de vos fichiers.",
+	"description": "Le point d'accès à Facade Code dans VS Code. Lancez des agents de développement sur vos machines et ouvrez leurs terminaux à côté de vos fichiers.",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",
 	"command.newAgent": "Nouvel agent...",
@@ -27,7 +27,7 @@
 	"config.omp.title": "Oh My Pi",
 	"config.copilot.title": "GitHub Copilot CLI",
 	"windowDisplayName": "Composant de fenêtre Facade Code",
-	"windowDescription": "Ferme les onglets de terminal Facade Code restés ouverts après la reconnexion d’une fenêtre distante ou le redémarrage de l’extension.",
+	"windowDescription": "Ferme les onglets de terminal Facade Code restés ouverts après la reconnexion d'une fenêtre distante ou le redémarrage de l'extension.",
 	"command.filter": "Filtrer les agents...",
 	"icon.newAgent": "Icône de Nouvel agent",
 	"icon.robot": "Avatar de robot d'une CLI",
@@ -35,6 +35,6 @@
 	"command.goToAgent": "Accéder à l'agent...",
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
-	"config.home": "Le dossier Facade Code utilisé dans cette fenêtre pour les paramètres, les données des agents et la migration depuis les versions précédentes. Le chemin indiqué ici est prioritaire sur `FACADE_HOME` et sur le chemin par défaut `~/.facade`.\n\n[Modifier dans facade.json](command:facade.openSettingsFile) pour modifier YOLO, les noms proposés et le démarrage des CLI.",
+	"config.home": "Le dossier Facade Code utilisé dans cette fenêtre pour les paramètres, les données des agents et la migration depuis les versions précédentes. Le chemin indiqué ici est prioritaire sur `FACADE_HOME` et sur le chemin par défaut `~/.facade`.\n\n[Modifier dans facade.json](command:facade.openSettingsFile) pour configurer YOLO, les noms proposés et le démarrage des CLI.",
 	"config.home.pattern": "Le chemin doit commencer par ~/ ou être absolu"
 }

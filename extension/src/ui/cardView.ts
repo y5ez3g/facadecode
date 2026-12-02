@@ -110,7 +110,7 @@ export function cardWords(): CardWords {
 		// {0} is the agent that sent it; {1} its text
 		lastFromAgent: (sender, text) => vscode.l10n.t("Last message from agent {0}: {1}", sender, text),
 		lastFromCommandLine: text => vscode.l10n.t("Last message from the command line: {0}", text),
-		facadeResult: summary => vscode.l10n.t("Facade result: {0}", summary)
+		facadeResult: summary => vscode.l10n.t("Facade Code result: {0}", summary)
 	};
 }
 
