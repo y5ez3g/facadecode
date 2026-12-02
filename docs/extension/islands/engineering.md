@@ -223,8 +223,9 @@ flowchart LR
     `ANTIGRAVITY_*`, `MUSE_*`, `OPENCODE_*`, `PI_*`, `ANTHROPIC_*`, `OPENAI_*`, `QWEN_*`, `FACADE_*`,
     `ELECTRON_RUN_AS_NODE`, `GIT_ASKPASS` and `SSH_ASKPASS`.
 27. **DEV-27** A run ends only the processes it started: those whose command line names a path inside its temporary
-    folder, with `pkill -f` on macOS and Linux and, on Windows, with `scripts/stop-test-processes.cs`, which the run
-    compiles first ([ENG-25](../../framework/islands/engineering.md)).
+    folder, with `pkill -f` on macOS and Linux and with the helper built from `scripts/stop-test-processes.cs` on
+    Windows ([ENG-25](../../framework/islands/engineering.md)). The Windows fixture build prepares the helper once
+    for the local and remote runners to share.
 28. **DEV-28** The product never runs the editor's command line, and nobody runs an installed editor against the
     owner's profile, not even for its version: a test reads the editor's own files instead
     ([ENG-23](../../framework/islands/engineering.md)).
@@ -339,7 +340,7 @@ The test commands are in [testing](../quality/testing.md).
 | `scripts/postinstall.mjs` | Makes node-pty's `spawn-helper` executable after an install (DEV-6) |
 | `scripts/robot-icons.py`, `scripts/agent-icons.py` | The icon fonts (DEV-4) |
 | `scripts/test-agent-icons.mjs` | Opens a tab for each logo and robot in an isolated VS Code, to look at the icons |
-| `scripts/stop-test-processes.cs` | Ends a Windows run's own processes (DEV-27) |
+| `scripts/stop-test-processes.cs` | Ends a Windows run's own processes. `scripts/build-it.mjs` builds it with the test fixtures (DEV-27) |
 
 ### Release files
 
