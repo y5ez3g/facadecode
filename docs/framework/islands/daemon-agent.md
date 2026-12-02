@@ -237,10 +237,11 @@ The terminal, as a `PtyIo`, and the input waiting for it.
   - A start and the tools' connection get 30 seconds each. Time spent in an input interaction or
     a recognized sign-in screen does not count.
   - On Linux, when the start deadline passes before the CLI has shown native readiness, the actor
-    checks inotify capacity before publishing the startup Error (START-44, START-46). It waits for
-    the diagnosis while continuing to process terminal events. Each failing run confirms that the
-    kernel refuses another instance for the account. Concurrent failures share a count of visible
-    inotify descriptors for the daemon's account. The error uses the existing detail text.
+    publishes the startup Error and the tool state at the deadline (START-44, START-46). It checks
+    inotify capacity in the background and adds the result to the existing detail text while the
+    same run still has that startup error. Each failing run confirms that the kernel refuses
+    another instance for the account. Concurrent failures share a count of visible inotify
+    descriptors for the daemon's account.
   - At startup the actor reads the first complete screen with a usable composer as soon as the
     input and tool gates are open (START-42, START-44, START-45, START-46). Other screen status reads
     are scheduled 200 ms after the first pending output.
