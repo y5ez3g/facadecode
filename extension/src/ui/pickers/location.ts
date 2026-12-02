@@ -3,9 +3,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as os from 'os';
-import * as path from 'path';
 import * as vscode from 'vscode';
-import { homeRelative } from '../../base/files';
 import { isJsonObject } from '../../base/json';
 import { placeKindOf } from '../../core/locations/catalog';
 import { placeText, type PlaceText } from '../../core/names';
@@ -167,14 +165,6 @@ export function locationIcon(location: Location): vscode.ThemeIcon {
 	return new vscode.ThemeIcon(placeKindOf(location));
 }
 
-export function addFolderItem(): vscode.QuickPickItem & { readonly add: true } {
-	return { label: vscode.l10n.t("Add Folder to Workspace..."), iconPath: new vscode.ThemeIcon('add'), add: true };
-}
-
-export function removeFolderButton(): vscode.QuickInputButton {
-	return { iconPath: new vscode.ThemeIcon('close'), tooltip: vscode.l10n.t("Remove Folder from Workspace") };
-}
-
 /** The locations of a workspace folder, in the catalog's order (WORKTREES-1.2): every one associated with it. */
 export function locationsIn(catalog: Catalog, folder: WorkspaceFolderInfo): Location[] {
 	// A folder inside one of them is none of their own (WORKTREES-1.2)
@@ -194,16 +184,6 @@ export function folderIconOf(catalog: Catalog, folder: WorkspaceFolderInfo): vsc
 export function inStepOrder(locations: readonly Location[], folder: WorkspaceFolderInfo): Location[] {
 	const rank = (location: Location) => location.isMain ? 0 : location.uri === folder.uri ? 1 : 2;
 	return [...locations].sort((a, b) => rank(a) - rank(b));
-}
-
-/** A location's row in a step: its label, its path from the home folder beside it - searched too - and its icon. */
-export function locationRow(location: Location): vscode.QuickPickItem & { readonly location: Location } {
-	return { label: plainText(location.label), description: plainText(homeRelative(location.path)), iconPath: locationIcon(location), location };
-}
-
-/** A workspace folder's row, as VS Code lists recent folders: its name, then the folder that holds it, the home folder as ~. */
-export function folderRow(catalog: Catalog, folder: WorkspaceFolderInfo): vscode.QuickPickItem & { readonly folder: WorkspaceFolderInfo } {
-	return { label: plainText(folder.name), description: plainText(homeRelative(path.dirname(folder.path))), iconPath: folderIconOf(catalog, folder), folder };
 }
 
 /** What a step that follows the catalog shows and where it starts, by the key `keyOf` gives each item. */
@@ -252,70 +232,4 @@ export async function catalogStep<T extends vscode.QuickPickItem>(flow: Flow, lo
 		})
 	});
 	return picked === undefined || picked === BACK ? picked : picked.item;
-}
-
-/** How long a change of the workspace folders is waited for: the editor makes it after it is asked to. */
-const FOLDERS_CHANGE_MS = 10_000;
-
-/** Whether the person confirmed `message` with `action`, asked in a modal warning: anything else is no (LIFECYCLE-1.3). */
-async function confirmed(message: string, action: string, detail?: string): Promise<boolean> {
-	return await vscode.window.showWarningMessage(message, { modal: true, ...(detail ? { detail } : {}) }, action) === action;
-}
-
-/** The editor's own Add Folder to Workspace... (LIFECYCLE-1.3): its folder dialog, and the folders chosen appended to the workspace. */
-const ADD_FOLDER_COMMAND = 'workbench.action.addRootFolder';
-
-/**
- * Add Folder to Workspace... (LIFECYCLE-1.3): the editor's own command, whose dialog and title are the editor's. Answers the first folder it
- * added, once the catalog has what it added; none where it added none - the dialog cancelled, or only folders open already chosen.
- */
-export async function addFolder(locations: Pick<LocationPort, 'snapshot' | 'onDidChange'>): Promise<WorkspaceFolderInfo | undefined> {
-	const open = () => (vscode.workspace.workspaceFolders ?? []).map(each => each.uri.toString());
-	const before = new Set(open());
-	await vscode.commands.executeCommand(ADD_FOLDER_COMMAND);
-	const added = open().filter(uri => !before.has(uri));
-	if (!added.length) {
-		return undefined;
-	}
-	await foldersSettled(locations, folders => added.every(uri => folders.some(each => each.uri === uri)));
-	return locations.snapshot().folders.find(each => each.uri === added[0]);
-}
-
-/** Asks to remove the editor's folder entry and waits for the editor to apply it (RULES-6.5). */
-export async function removeWorkspaceFolder(locations: Pick<LocationPort, 'snapshot' | 'onDidChange'>, folder: WorkspaceFolderInfo, detail?: string): Promise<void> {
-	// {0} is the workspace folder's name
-	if (!await confirmed(vscode.l10n.t("Remove \"{0}\" from this workspace? Files stay on disk.", folder.name), vscode.l10n.t("Remove"), detail)) {
-		return;
-	}
-	// Where it is now: the folders may have changed while the person was asked
-	const folders = locations.snapshot().folders;
-	const at = folders.find(each => each.uri === folder.uri);
-	if (!at || folders.length < 2) {
-		return;
-	}
-	if (!vscode.workspace.updateWorkspaceFolders(at.index, 1)) {
-		throw new Error(`The editor did not remove ${folder.path} from the workspace`);
-	}
-	await foldersSettled(locations, left => !left.some(each => each.uri === folder.uri));
-}
-
-/** Resolves once the catalog's workspace folders are as `settled` says, or after {@link FOLDERS_CHANGE_MS}. */
-function foldersSettled(locations: Pick<LocationPort, 'snapshot' | 'onDidChange'>, settled: (folders: readonly WorkspaceFolderInfo[]) => boolean): Promise<void> {
-	return new Promise(resolve => {
-		if (settled(locations.snapshot().folders)) {
-			resolve();
-			return;
-		}
-		const done = () => {
-			clearTimeout(timer);
-			listening.dispose();
-			resolve();
-		};
-		const timer = setTimeout(done, FOLDERS_CHANGE_MS);
-		const listening = locations.onDidChange(() => {
-			if (settled(locations.snapshot().folders)) {
-				done();
-			}
-		});
-	});
 }

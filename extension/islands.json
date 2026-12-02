@@ -58,7 +58,6 @@
 			"Agent operations": ["isSameFolder"],
 			"Card model and filtering": ["homeRelative"],
 			"Directory catalog and history": ["folderKeyOf", "isEqualPath", "isInsideFolder"],
-			"Location rows": ["homeRelative"],
 			"Legacy migration": ["isSameFolder", "realFolderOf", "replaceFile"],
 			"New Agent flow": ["isEqualPath"],
 			"Pin recovery": ["isSameFolder"],
