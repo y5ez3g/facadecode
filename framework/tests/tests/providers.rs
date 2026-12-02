@@ -799,12 +799,16 @@ fn retry_after_clearing_a_draft(stand: &Stand) {
     );
     let before = stand.home.submitted_messages();
     let message = "send this after I clear the draft";
-    let held = stand.run(&["send", "ada", message, "-w", "-t", "4"], &[]);
-    assert!(
-        !held.status.success() && stderr(&held).contains("Its terminal has an unfinished draft."),
-        "{}",
-        stderr(&held)
+    // Check the held-draft receipt (MSG-29) with the test client's separate wait.
+    let held = wire.call_ok(
+        "agent.send",
+        json!({ "to": "ada", "text": message, "wait_for": "delivery", "time_left_ms": 4_000 }),
     );
+    let delivery = &held["message"]["delivery"];
+    assert_eq!(delivery["reason"], "input_draft", "{held}");
+    assert_eq!(delivery["text_written"], "none", "{held}");
+    assert_eq!(delivery["enter_written"], false, "{held}");
+    assert_eq!(held["withdrawn"], true, "{held}");
     assert_eq!(stand.home.submitted_messages(), before);
     assert!(stand.home.screen("ada").contains(draft));
     type_raw(&mut wire, "ada", "\x03");
