@@ -10,6 +10,8 @@ type AgentRemoval = Extract<DaemonTopics['agents']['change'], { kind: 'removed' 
 type PinRecord = { readonly agent: AgentInfo } | { readonly removal: AgentRemoval };
 
 export interface PinRestoreDeps {
+	/** Whether the workspace still has this Pin for this agent, including edits its watcher has yet to deliver. */
+	isCurrent(pin: FrameworkPin): boolean;
 	/** Returns the running machine's record or a confirmed reason for removal. */
 	lookup(pin: FrameworkPin): Promise<PinRecord>;
 	resumeExisting(agent: AgentInfo): Promise<AgentInfo>;
@@ -42,7 +44,7 @@ export async function restoreFrameworkPins(pins: readonly FrameworkPin[], deps: 
 			deps.removed(pin);
 			continue;
 		}
-		let record: AgentInfo;
+		let record: AgentInfo | undefined;
 		try {
 			const agent = 'agent' in result ? result.agent : undefined;
 			if (agent?.process === 'running') {
@@ -68,7 +70,7 @@ export async function restoreFrameworkPins(pins: readonly FrameworkPin[], deps: 
 			continue;
 		}
 		try {
-			await deps.opened(pin, record);
+			if (record) { await deps.opened(pin, record); }
 		} catch (error) {
 			deps.failed(pin, error);
 		}
@@ -76,7 +78,9 @@ export async function restoreFrameworkPins(pins: readonly FrameworkPin[], deps: 
 }
 
 /** Reconcile a lost resume reply against the next agents snapshot (AGENT-25). */
-async function resumePin(pin: FrameworkPin, resume: () => Promise<AgentInfo>, deps: PinRestoreDeps): Promise<AgentInfo> {
+async function resumePin(pin: FrameworkPin, resume: () => Promise<AgentInfo>, deps: PinRestoreDeps): Promise<AgentInfo | undefined> {
+	// AGENT-23: another window may have removed this Pin during inspection or while the connection came back.
+	if (!deps.isCurrent(pin)) { return undefined; }
 	const running = deps.runningWithSession(pin);
 	if (running) { return running; }
 	try {
@@ -85,5 +89,6 @@ async function resumePin(pin: FrameworkPin, resume: () => Promise<AgentInfo>, de
 		if (!deps.isUncertain(error)) { throw error; }
 	}
 	await deps.reconnected();
+	if (!deps.isCurrent(pin)) { return undefined; }
 	return deps.runningWithSession(pin) ?? resume();
 }

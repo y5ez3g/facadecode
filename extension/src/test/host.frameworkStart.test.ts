@@ -4,7 +4,8 @@
 
 import * as assert from 'assert';
 import { messageOf } from '../base/errors';
-import type { AgentInfo, StartArgs } from '../base/frameworkProtocol';
+import type { AgentInfo, AgentsChange, AgentsSnapshot, ResumeArgs, StartArgs } from '../base/frameworkProtocol';
+import type { PairFacts } from '../core/ports';
 import type { FrameworkUiDeps } from '../ui/commands/index';
 import { TestEmitter, withModules } from './withModules';
 
@@ -21,15 +22,15 @@ class Memento {
 }
 
 suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', () => {
-	async function launchHarness() {
+	async function launchHarness(remoteName?: string) {
 		const disposal = () => ({ dispose: () => undefined });
 		const vscode = {
 			EventEmitter: TestEmitter,
 			RelativePattern: class { },
-			env: { appName: 'Code' },
+			env: { appName: 'Code', remoteName },
 			workspace: { name: 'shop', workspaceFolders: [], onDidChangeWorkspaceFolders: disposal,
 				createFileSystemWatcher: () => ({ onDidChange: disposal, onDidCreate: disposal, onDidDelete: disposal, dispose: () => undefined }) },
-			Uri: { joinPath: (base: { path: string }, ...parts: string[]) => ({ path: [base.path, ...parts].join('/') }), file: (path: string) => ({ path }) },
+			Uri: { joinPath: (base: { path: string }, ...parts: string[]) => ({ path: [base.path, ...parts].join('/') }), file: (path: string) => ({ path, toString: () => path }) },
 			commands: { registerCommand: disposal },
 			window: { showErrorMessage: async () => undefined },
 			l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d+)\}/g, (_, n: string) => String(args[Number(n)])) }
@@ -38,18 +39,29 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 		let answer: () => AgentInfo = () => assert.fail('no start expected');
 		let tabProblem: Error | undefined;
 		const sent: StartArgs[] = [];
+		const resumes: ResumeArgs[] = [];
+		const opened: PairFacts[] = [];
+		let watch!: { snapshot(view: AgentsSnapshot): void; change(change: AgentsChange): void; ended(error: Error): void };
 		const shown: AgentInfo['reference'][] = [];
 		const errors: unknown[][] = [];
+		const notifications: unknown[][] = [];
 		const link = {
 			machineId: HERE, onDidConnect: disposal, dispose: () => undefined,
-			watch: disposal,
-			call: async (operation: string, args: StartArgs) => {
-				assert.strictEqual(operation, 'agent.start');
-				sent.push(args);
+			watch: (topic: string, _: unknown, listener: typeof watch) => {
+				if (topic === 'agents') { watch = listener; }
+				return disposal();
+			},
+			call: async (operation: string, args: StartArgs | ResumeArgs) => {
+				if (operation === 'location.list') { return { locations: [] }; }
+				if (operation === 'agent.resume') { resumes.push(args as ResumeArgs); }
+				else {
+					assert.strictEqual(operation, 'agent.start');
+					sent.push(args as StartArgs);
+				}
 				return { agent: answer() };
 			}
 		};
-		let pickers!: FrameworkUiDeps['pickers'];
+		let panel!: FrameworkUiDeps;
 		const modules: Record<string, unknown> = {
 			vscode,
 			'./rpc': { startDaemon: async () => undefined, errorOf: (error: unknown) => error, isConnectionError: () => false },
@@ -69,7 +81,7 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 					readonly onDidRequestRename = disposal;
 					readonly onDidPinTab = disposal;
 					readonly onDidCloseMarkedTab = disposal;
-					openPair() { }
+					openPair(facts: PairFacts) { opened.push(facts); }
 					bind() { }
 					setLabels() { }
 					setReachable() { }
@@ -84,12 +96,13 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 				}
 			},
 			'../human': { WindowHuman: class { error(...args: unknown[]) { errors.push(args); } dispose() { } } },
-			'../notify': { showNotification: async () => undefined },
+			'../notify': { showNotification: async (...args: unknown[]) => { notifications.push(args); } },
 			'./settings': { frameworkSettings: () => ({ register: disposal }), openSettingsOf: async () => undefined },
 			'./machines': { facadeShell: () => ({}) },
-			'./environment': { FacadeCommand: class { dispose() { } }, facadeInTerminals: () => undefined, startEnvironment: () => ({ FROM: 'window' }) },
+			'./environment': { FacadeCommand: class { dispose() { } }, facadeInTerminals: () => undefined,
+				startEnvironment: (folder?: { uri: string }) => ({ FROM: folder?.uri ?? 'window' }) },
 			'../../ui/commands/index': { registerFrameworkUi: (deps: FrameworkUiDeps) => {
-				pickers = deps.pickers;
+				panel = deps;
 				return { disposables: [], shownInThisWorkspace: () => false };
 			} }
 		};
@@ -107,6 +120,7 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 			workspaceState: state, environmentVariableCollection: {}
 		};
 		const stop = await activateFramework(context as never, { root: '/home/.facade', home: '/home/.facade/extension', output: { info: () => undefined } as never });
+		const { pickers } = panel;
 		const record = (machine: string, cwd: string, agent: string): AgentInfo => ({
 			reference: { machine_id: machine, agent_id: agent }, address: `${agent}@here`, type: 'managed', name: 'Ada', cli: 'codex', args: [], cwd,
 			process: 'running', state: 'idle', created_at: new Date(0).toISOString(), started_at: new Date(0).toISOString(),
@@ -118,7 +132,7 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 		};
 		const refusal = (message: string, reason: string) => new DaemonError(message, reason, { reason });
 		return {
-			pickers, state, sent, shown, errors, record, refused, refusal, stop,
+			pickers, state, sent, resumes, opened, shown, errors, notifications, record, refused, refusal, stop, watch, agents: panel.agents,
 			answerNext: (agent: AgentInfo) => { answer = () => agent; },
 			failTab: (error: Error) => { tabProblem = error; }
 		};
@@ -159,6 +173,89 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 			assert.deepStrictEqual(sent.map(args => [args.cli, args.folder]), [
 				['codex', '/shop'], ['codex', '/shop'], ['codex', '/gpu'], ['muse', '/gpu/work'], ['codex', '/shop/sub'], ['claude', '/docs']
 			]);
+		} finally {
+			await stop();
+		}
+	});
+
+	test('AGENT-8: an accepted resume whose tab fails reports only the open failure and keeps its running card and roster entry', async () => {
+		const { pickers, agents, watch, shown, errors, record, stop, answerNext, failTab } = await launchHarness();
+		try {
+			const agent = record(HERE, '/shop', 'a4');
+			watch.snapshot({ agents: [agent], machines: [] });
+			answerNext(agent);
+			failTab(new Error('the terminal did not open in time.'));
+			const selected = await pickers.resume({
+				target: { kind: 'agent', reference: agent.reference }, machine_id: HERE,
+				cli: agent.cli, folder: agent.cwd, session: 'session'
+			});
+			assert.strictEqual(selected, undefined);
+			assert.deepStrictEqual(shown, [agent.reference]);
+			assert.ok(agents.get(`${HERE}/a4`));
+			assert.deepStrictEqual(errors, [['Could not open Ada: the terminal did not open in time.', { settingsFile: false }]]);
+		} finally {
+			await stop();
+		}
+	});
+
+	test('TAB-39, TAB-40: resuming an ended agent uses its folder’s terminal environment here and sends none to a peer', async () => {
+		const { pickers, resumes, record, stop, answerNext } = await launchHarness();
+		try {
+			for (const machine of [HERE, GPU]) {
+				const agent = record(machine, '/shop/sub', 'a6');
+				answerNext(agent);
+				const target = { kind: 'agent' as const, reference: agent.reference };
+				await pickers.resume({ target, machine_id: machine, cli: agent.cli, folder: agent.cwd, session: 'session' });
+				assert.deepStrictEqual(resumes.at(-1), {
+					target, size: { cols: 80, rows: 24 }, ...(machine === HERE ? { env: { FROM: agent.cwd } } : {})
+				});
+			}
+		} finally {
+			await stop();
+		}
+	});
+
+	test('VIEW-51: only a normal process end tells the panel to animate its card leaving', async () => {
+		const { agents, watch, record, stop } = await launchHarness();
+		const agent = record(HERE, '/shop', 'a7');
+		const changes: unknown[] = [];
+		const listener = agents.onDidChange(change => { if (change.kind === 'removed') { changes.push(change.cause); } });
+		try {
+			for (const how of ['normal', 'stopped', 'crashed', undefined] as const) {
+				watch.snapshot({ agents: [agent], machines: [] });
+				watch.change({ kind: 'updated', agent: { ...agent, process: 'ended', state: 'ended', state_detail: { how } } });
+			}
+			watch.snapshot({ agents: [agent], machines: [] });
+			watch.change({ kind: 'removed', ...agent.reference, cause: 'expired' });
+			assert.deepStrictEqual(changes, ['exit', 'close', 'close', 'close', 'close']);
+		} finally {
+			listener.dispose();
+			await stop();
+		}
+	});
+
+	test('WIN-20: losing the agents watch before its first snapshot reports the failure once', async () => {
+		const { watch, errors, notifications, stop } = await launchHarness();
+		try {
+			watch.ended(new Error('agent updates unavailable.'));
+			await new Promise(resolve => setImmediate(resolve));
+			assert.deepStrictEqual(notifications, [['error', 'Facade Code stopped receiving agent updates: agent updates unavailable.']]);
+			assert.deepStrictEqual(errors, []);
+		} finally {
+			await stop();
+		}
+	});
+
+	test('TAB-10: only folders on the workspace host are available to copied tabs in a Remote-SSH window', async () => {
+		const { pickers, opened, record, stop, answerNext } = await launchHarness('ssh-remote');
+		try {
+			for (const machine of [HERE, GPU]) {
+				const agent = record(machine, '/same/path', 'a2');
+				answerNext(agent);
+				await pickers.resume({ target: { kind: 'agent', reference: agent.reference }, machine_id: machine,
+					cli: agent.cli, folder: agent.cwd, session: 'session' });
+			}
+			assert.deepStrictEqual(opened.map(pair => pair.cwd), ['/same/path', undefined]);
 		} finally {
 			await stop();
 		}

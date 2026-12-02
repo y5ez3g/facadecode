@@ -41,7 +41,7 @@
 			"Legacy migration": ["connectWithin"]
 		},
 		"base/errors.ts": {
-			"Agent operations": ["messageOf"],
+			"Agent operations": ["clauseOf", "messageOf"],
 			"Agent pickers": ["clauseOf", "messageOf"],
 			"Card model and filtering": ["messageOf"],
 			"Connection and reconnect": ["clauseOf", "messageOf"],
