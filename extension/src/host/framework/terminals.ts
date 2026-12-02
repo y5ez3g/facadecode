@@ -6,6 +6,7 @@ import { StringDecoder } from 'node:string_decoder';
 import * as vscode from 'vscode';
 import { timeout } from '../../base/async';
 import type { AgentRef, DaemonTopics } from '../../base/frameworkProtocol';
+import { repeatedNames } from '../../core/names';
 import type { Disposable, PairFacts, RunId } from '../../core/ports';
 import type { ScreenBinding } from '../terminal/agentPty';
 import { AgentTerminals, type AgentTerminal } from '../terminal/agentTerminals';
@@ -13,7 +14,7 @@ import { encodeTerminalInput, type FrameworkLink, type ResizeAttach } from './ty
 
 type TerminalOptions = ConstructorParameters<typeof AgentTerminals>[0];
 type Options = Pick<TerminalOptions, 'media' | 'icon' | 'log' | 'colours' | 'terminalOwner'> & { readonly viewer: string };
-type Target = { readonly ref: AgentRef; readonly address: string };
+type Target = { readonly ref: AgentRef; readonly address: string; readonly machineName?: string };
 type Draw = Parameters<ScreenBinding['watchScreen']>[0];
 type ScreenSnapshot = DaemonTopics['attach']['snapshot'];
 type ScreenChange = DaemonTopics['attach']['change'];
@@ -21,6 +22,13 @@ type Size = ScreenSnapshot['size'];
 
 const OPEN_WAIT_MS = 10_000;
 const SCREEN_RETRY_MS = 250;
+
+/** The watched agent ended or was removed before its terminal attached (LIFECYCLE-5.2). */
+export class TerminalAgentError extends Error {
+	constructor(readonly reason: 'ended' | 'removed') {
+		super(reason);
+	}
+}
 
 interface Pair {
 	readonly facts: PairFacts;
@@ -51,14 +59,18 @@ interface View {
 export class FrameworkTerminals implements vscode.Disposable {
 	private readonly terminals: AgentTerminals;
 	private readonly pairs = new Map<RunId, Pair>();
+	private labels = new Map<RunId, { readonly reference: string; readonly repeated: boolean }>();
 	private readonly activations = new vscode.EventEmitter<RunId | undefined>();
 	readonly onDidActivate = this.activations.event;
+	private readonly renameRequests = new vscode.EventEmitter<{ readonly run: RunId; readonly name: string }>();
+	readonly onDidRequestRename = this.renameRequests.event;
 	private readonly colourChanges?: Disposable;
 
 	constructor(private readonly link: FrameworkLink, private readonly options: Options) {
 		this.terminals = new AgentTerminals({
 			...options,
 			activated: run => this.activations.fire(run),
+			renamed: (run, name) => this.renameRequests.fire({ run, name }),
 			closed: run => {
 				const pair = this.pairs.get(run);
 				if (pair) { this.closeView(pair); }
@@ -76,8 +88,22 @@ export class FrameworkTerminals implements vscode.Disposable {
 		if (this.pairs.has(facts.run)) { return; }
 		const terminal = this.terminals.create(facts, options.reveal);
 		this.pairs.set(facts.run, { facts, terminal, reachable: false });
+		const label = this.labels.get(facts.run);
+		if (label) { terminal.label(label.reference, label.repeated); }
 		if (!options.hidden && facts.tab !== 'hidden') {
 			terminal.open(options.reveal, typeof facts.tab === 'object' ? facts.tab.column : undefined);
+		}
+	}
+
+	/** Refreshes labels from all cards in this window, including those hidden by its filter (PANEL-1.3). */
+	setLabels(cards: readonly { readonly run: RunId; readonly name: string; readonly reference: string }[]): void {
+		const repeated = repeatedNames(cards);
+		this.labels = new Map(cards.map(({ run, name, reference }) => [run, {
+			reference, repeated: repeated.has(name.trim())
+		}]));
+		for (const [run, { terminal }] of this.pairs) {
+			const label = this.labels.get(run);
+			if (label) { terminal.label(label.reference, label.repeated); }
 		}
 	}
 
@@ -180,6 +206,7 @@ export class FrameworkTerminals implements vscode.Disposable {
 		this.pairs.clear();
 		this.terminals.dispose();
 		this.activations.dispose();
+		this.renameRequests.dispose();
 	}
 
 	private prepareOpen(pair: Pair): void {

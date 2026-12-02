@@ -140,6 +140,7 @@
 		"core/names.ts": {
 			"Agent pickers": ["labelOf", "normalizeName"],
 			"Card model and filtering": ["repeatedNames"],
+			"Editor tabs": ["repeatedNames"],
 			"New Agent flow": ["normalizeName"]
 		},
 		"core/ports.ts": {
