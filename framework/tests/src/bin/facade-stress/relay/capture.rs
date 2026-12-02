@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use facade_scenarios::perf::{ProcessSampler, Sample};
+use facade_scenarios::perf::{ProcessRoots, ProcessSampler, Sample};
 use facade_scenarios::serde_json::Value;
 use serde::{Deserialize, Serialize};
 
 use super::host::service_pid;
-use super::ledger::{AgentProcess, Batch, Reader};
+use super::ledger::{AgentRoot, Batch, Reader};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Capture {
@@ -25,22 +25,31 @@ pub(super) struct Observer {
     level: usize,
     tag: String,
     sampler: ProcessSampler,
-    processes: Vec<AgentProcess>,
-    roots: Vec<(String, i32)>,
-    daemon: Option<i32>,
-    keeper: Option<i32>,
+    agents: Vec<AgentRoot>,
+    roots: ProcessRoots,
     next_resource: Instant,
     index: u32,
 }
 
 impl Observer {
-    pub fn open(home: &Path, role: &str, level: usize, tag: &str, run: &str) -> Result<Self> {
+    pub fn open(
+        home: &Path,
+        role: &str,
+        level: usize,
+        tag: &str,
+        run: &str,
+        agents: Vec<AgentRoot>,
+    ) -> Result<Self> {
         let reader = Reader::open(home)?;
-        let processes = reader.processes(run)?;
-        let roots = processes
-            .iter()
-            .map(|agent| (agent.profile.clone(), agent.pid))
-            .collect();
+        let mut roots = ProcessRoots::default();
+        roots.daemon(service_pid(home, "daemon").map_err(|error| format!("{error:#}")));
+        roots.keeper(service_pid(home, "keeper").map_err(|error| format!("{error:#}")));
+        for agent in &agents {
+            let pid = reader
+                .registered_pid(run, &agent.id)
+                .map_err(|error| format!("{}: {error:#}", agent.id));
+            roots.agent(&agent.profile, pid);
+        }
         Ok(Self {
             home: home.to_path_buf(),
             reader,
@@ -48,10 +57,8 @@ impl Observer {
             level,
             tag: tag.to_owned(),
             sampler: ProcessSampler::default(),
-            processes,
+            agents,
             roots,
-            daemon: service_pid(home, "daemon"),
-            keeper: service_pid(home, "keeper"),
             next_resource: Instant::now(),
             index: 0,
         })
@@ -62,7 +69,7 @@ impl Observer {
         let now = Instant::now();
         let (resource, ended) = if now >= self.next_resource {
             self.next_resource = now + Duration::from_secs(1);
-            let ended = self.reader.first_exit(&self.processes)?;
+            let ended = self.reader.first_exit(&self.agents)?;
             (Some(self.resource(phase).to_json()), ended)
         } else {
             (None, None)
@@ -82,7 +89,7 @@ impl Observer {
             self.index,
         );
         self.index += 1;
-        match self.sampler.sample(self.daemon, self.keeper, &self.roots) {
+        match self.sampler.sample_registered(&self.roots) {
             Ok((at_ns, parts)) => {
                 sample.at_ns = at_ns;
                 sample.parts = parts;

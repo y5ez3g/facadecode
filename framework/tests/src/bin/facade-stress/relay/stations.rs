@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::audit::{self, Audit};
 use super::capture::{Capture, Observer};
 use super::host::{self, Host};
-use super::ledger::Reader;
+use super::ledger::{AgentRoot, Reader};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -359,50 +359,67 @@ pub(super) fn cli(mut args: impl Iterator<Item = OsString>) -> Result<()> {
                 "invalid relay run"
             );
             let reader = Reader::open(&home)?;
-            for chunk in reader.processes(run)?.chunks(32) {
+            let machine = reader.machine.replace('-', "");
+            let targets = reader
+                .active_run_ids(run)?
+                .into_iter()
+                .map(|id| format!("{id}@{machine}"))
+                .collect::<Vec<_>>();
+            for chunk in targets.chunks(32) {
                 let mut args = vec!["stop"];
-                args.extend(chunk.iter().map(|agent| agent.id.as_str()));
+                args.extend(chunk.iter().map(String::as_str));
                 let _ = host::command(&home, &workdir, &args).output()?;
             }
-            write_frame(&mut out, &reader.processes(run)?.len())
+            write_frame(&mut out, &reader.active_run_ids(run)?.len())
         }
         "observe" => observe(&config, &home, &workdir, words, &mut out),
         _ => bail!("unknown station action"),
     }
 }
 
-fn observe(
+fn observe<'a>(
     config: &SiteConfig,
     home: &Path,
     workdir: &Path,
-    mut args: impl Iterator<Item = impl AsRef<str>>,
+    mut args: impl Iterator<Item = &'a str>,
     out: &mut impl Write,
 ) -> Result<()> {
     let tag = args.next().context("relay tag")?;
     let run = args.next().context("relay run")?;
-    let level: usize = args.next().context("relay level")?.as_ref().parse()?;
+    let level: usize = args.next().context("relay level")?.parse()?;
     let probe = args.next().context("relay probe ID")?;
     let address = args.next().context("relay probe address")?;
-    let limit: u64 = args
-        .next()
-        .context("observer time limit")?
-        .as_ref()
-        .parse()?;
-    let (tag, run, probe) = (tag.as_ref(), run.as_ref(), probe.as_ref());
-    let mut observer = Observer::open(home, &config.role, level, tag, run)?;
-    let rule = observer.reader.rule(probe)?;
-    let members = observer.reader.processes(run)?;
+    let limit: u64 = args.next().context("observer time limit")?.parse()?;
+    let ids = args.next().context("relay process roster")?;
+    let profiles = args.next().context("relay process profiles")?;
+    let ids: Vec<_> = ids.split(',').collect();
+    let profiles: [String; 4] = serde_json::from_str(profiles)?;
     ensure!(
-        members.len() == level + 1 && members.iter().any(|agent| agent.id == probe),
+        ids.len() == level + 1 && ids.last() == Some(&probe),
         "station roster differs from the relay level"
     );
+    let roots = ids
+        .into_iter()
+        .enumerate()
+        .map(|(seat, id)| AgentRoot {
+            id: id.to_owned(),
+            profile: profiles[if seat == level {
+                3
+            } else {
+                seat % profiles.len()
+            }]
+            .clone(),
+        })
+        .collect();
+    let mut observer = Observer::open(home, &config.role, level, tag, run, roots)?;
+    let rule = observer.reader.rule(probe)?;
     let id = Identity {
         machine: observer.reader.machine.clone(),
         role: config.role.clone(),
         build: String::new(),
         hardware: Value::Null,
     };
-    let mut command = Some(host::command(home, workdir, &["attach", address.as_ref()]));
+    let mut command = Some(host::command(home, workdir, &["attach", address]));
     let cell = format!("relay.L{level}.echo.{}", config.role);
     let running = AtomicBool::new(true);
     let failed = AtomicBool::new(false);
