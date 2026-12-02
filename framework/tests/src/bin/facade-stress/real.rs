@@ -1625,10 +1625,33 @@ fn write_rows(out: &Path, rows: &[Row], stop: Option<&str>, clis: &[Cli]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{agent_pid, classify, json};
+    use super::classify;
+
+    #[test]
+    fn a_limit_tip_is_not_a_limit() {
+        // Codex after a reply, as a157's eu L50 saw it on a8-codex.
+        let tip = "• 1\n• 2\n\n  └ Tip: When signed in with ChatGPT, use /usage to check your account usage \
+                   and access available usage limit resets.\n› ";
+        assert_eq!(classify(tip), "other");
+        assert_eq!(classify("📨 Message m429 from Valve"), "other");
+    }
+
+    #[test]
+    fn a_limit_hit_is_one() {
+        for screen in [
+            "■ You've hit your usage limit. Upgrade to Pro or try again at 18:00.",
+            "API Error: 429 Too Many Requests",
+            "Error: rate limit exceeded, retry in 20s",
+            "insufficient_quota: You exceeded your current quota",
+        ] {
+            assert_eq!(classify(screen), "rate limit", "{screen}");
+        }
+    }
 
     #[test]
     fn inspect_distinguishes_exits_failed_reads_and_invalid_pids() {
+        use super::{agent_pid, json};
+
         assert_eq!(
             agent_pid(&json!({"result": {"agent": {"process": "ended", "pid": 42}}})),
             Err("has exited")
@@ -1651,26 +1674,5 @@ mod tests {
             agent_pid(&json!({"result": {"agent": {"process": "running", "pid": 42}}})),
             Ok(42)
         );
-    }
-
-    #[test]
-    fn a_limit_tip_is_not_a_limit() {
-        // Codex after a reply, as a157's eu L50 saw it on a8-codex.
-        let tip = "• 1\n• 2\n\n  └ Tip: When signed in with ChatGPT, use /usage to check your account usage \
-                   and access available usage limit resets.\n› ";
-        assert_eq!(classify(tip), "other");
-        assert_eq!(classify("📨 Message m429 from Valve"), "other");
-    }
-
-    #[test]
-    fn a_limit_hit_is_one() {
-        for screen in [
-            "■ You've hit your usage limit. Upgrade to Pro or try again at 18:00.",
-            "API Error: 429 Too Many Requests",
-            "Error: rate limit exceeded, retry in 20s",
-            "insufficient_quota: You exceeded your current quota",
-        ] {
-            assert_eq!(classify(screen), "rate limit", "{screen}");
-        }
     }
 }
