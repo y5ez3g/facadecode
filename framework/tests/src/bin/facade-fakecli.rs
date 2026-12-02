@@ -283,8 +283,38 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 /// A deterministic peer for the relay harness smoke test, with no provider or network account.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum RelayLook {
+    #[default]
+    Standard,
+    Codex,
+    OpenCode,
+    Pi,
+}
+
+impl RelayLook {
+    fn from_profile(profile: &str) -> Self {
+        match profile {
+            "codex" => Self::Codex,
+            "opencode" => Self::OpenCode,
+            "pi" => Self::Pi,
+            _ => Self::Standard,
+        }
+    }
+
+    fn placeholder(self, number: usize, text: &str) -> Option<String> {
+        match self {
+            Self::Standard => None,
+            Self::Codex => Some(format!("[Pasted Content {} chars]", text.chars().count())),
+            Self::OpenCode => Some(format!("[Pasted~{} lines]", text.lines().count())),
+            Self::Pi => Some(format!("[paste #{number} +{} lines]", text.lines().count())),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Relay {
+    look: RelayLook,
     tag: String,
     forward: String,
     reverse: String,
@@ -409,6 +439,12 @@ struct FakeCli {
 }
 
 impl FakeCli {
+    fn relay_look(&self) -> RelayLook {
+        self.relay
+            .as_ref()
+            .map_or(RelayLook::Standard, |relay| relay.look)
+    }
+
     /// Selects session `id`, or none, shows it, and reports it through the session-start hook.
     fn select_session(&mut self, id: Option<&str>, source: &str) {
         if self.native == Some(Native::Grok)
@@ -491,15 +527,18 @@ impl FakeCli {
                 InputSegment::Paste { text, .. } if self.muse || self.codex_input => {
                     format!("[Pasted Content {} chars]", text.chars().count())
                 }
-                InputSegment::Paste { number, text } => {
-                    // Antigravity counts a paste's lines; this CLI's own look, those after the
-                    // first.
-                    let lines = text.split('\n').count();
-                    format!(
-                        "[Pasted text #{number} +{} lines]",
-                        if self.agy { lines } else { lines - 1 }
-                    )
-                }
+                InputSegment::Paste { number, text } => self
+                    .relay_look()
+                    .placeholder(*number, text)
+                    .unwrap_or_else(|| {
+                        // Antigravity counts a paste's lines; this CLI's own look, those after the
+                        // first.
+                        let lines = text.split('\n').count();
+                        format!(
+                            "[Pasted text #{number} +{} lines]",
+                            if self.agy { lines } else { lines - 1 }
+                        )
+                    }),
             })
             .collect()
     }
@@ -987,13 +1026,14 @@ impl FakeCli {
         if std::mem::take(&mut self.cursor_hidden) {
             frame.push_str("\x1b[?25h");
         }
-        if let Some(native) = self.native {
-            if native == Native::Grok {
-                self.draw_grok_input(&mut frame, cols, rows);
-            } else if self.omp_band {
-                self.draw_omp_band(&mut frame, cols, rows);
-            } else {
-                self.draw_native_input(native, &mut frame, cols, rows);
+        let look = self.relay_look();
+        if self.native.is_some() || matches!(look, RelayLook::OpenCode | RelayLook::Pi) {
+            match self.native {
+                Some(Native::Grok) => self.draw_grok_input(&mut frame, cols, rows),
+                Some(_) if self.omp_band => self.draw_omp_band(&mut frame, cols, rows),
+                Some(native) => self.draw_native_input(native, &mut frame, cols, rows),
+                None if look == RelayLook::Pi => self.draw_pi_input(&mut frame, cols, rows),
+                None => self.draw_opencode_input(&mut frame, cols, rows),
             }
             if self.sync {
                 frame.push_str("\x1b[?2026l");
@@ -1008,9 +1048,10 @@ impl FakeCli {
             "─".repeat(cols)
         ));
         let shown = self.displayed_draft();
+        let codex = self.codex_input || look == RelayLook::Codex;
         let (prompt, footer) = if self.agy {
             (">", "? for shortcuts")
-        } else if self.codex_input {
+        } else if codex {
             ("›", "  test-model default · /isolated/work")
         } else {
             ("❯", "  Enter to send")
@@ -1044,7 +1085,7 @@ impl FakeCli {
             }
             None => input_row + 2,
         };
-        if !self.codex_input {
+        if !codex {
             frame.push_str(&format!(
                 "\x1b[{};1H\x1b[2m{}\x1b[0m",
                 lower,
@@ -1065,6 +1106,32 @@ impl FakeCli {
 }
 
 impl FakeCli {
+    fn draw_pi_input(&self, frame: &mut String, cols: usize, rows: usize) {
+        let input = rows.saturating_sub(3).max(2);
+        let rule = "─".repeat(cols);
+        let shown = truncate_chars(&self.displayed_draft(), cols.saturating_sub(1));
+        frame.push_str(&format!(
+            "\x1b[{};1H\x1b[J\x1b[2m{rule}\x1b[0m\x1b[{input};1H{shown}\x1b[7m \x1b[27m\x1b[{};1H\x1b[2m{rule}\r\n/isolated/work\r\n Test model\x1b[0m\x1b[{input};{}H",
+            input - 1,
+            input + 1,
+            shown.chars().count() + 1,
+        ));
+    }
+
+    fn draw_opencode_input(&self, frame: &mut String, cols: usize, rows: usize) {
+        let input = rows.saturating_sub(5).max(2);
+        let gap = if cols < 44 { " " } else { "  " };
+        let start = gap.len() + 2;
+        let shown = truncate_chars(&self.displayed_draft(), cols.saturating_sub(start));
+        let footer = input + 2;
+        let edge = "▀".repeat(cols.saturating_sub(1));
+        frame.push_str(&format!(
+            "\x1b[{};1H\x1b[J┃\x1b[{input};1H┃{gap}{shown}\x1b[{};1H┃\x1b[{footer};1H┃{gap}Build · Test model\x1b[{};1H╹{edge}",
+            input - 1, input + 1, footer + 1,
+        ));
+        frame.push_str(&format!("\x1b[{input};{}H", start + shown.chars().count()));
+    }
+
     fn draw_transcript(&self, frame: &mut String, cols: usize, room: usize, wrap: bool) {
         let start = self.transcript.len().saturating_sub(room);
         for line in &self.transcript[start..] {
@@ -2032,7 +2099,10 @@ fn run() -> anyhow::Result<()> {
         replies: 0,
         relay: std::env::var("FAKECLI_RELAY")
             .is_ok_and(|v| v == "1")
-            .then(Relay::default),
+            .then(|| Relay {
+                look: RelayLook::from_profile(&std::env::var("FAKECLI_LOOK").unwrap_or_default()),
+                ..Relay::default()
+            }),
         session: None,
         agy,
         muse: std::env::var("FAKECLI_LOOK").is_ok_and(|look| look == "muse"),
