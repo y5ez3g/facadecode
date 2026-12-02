@@ -400,7 +400,11 @@ export class FrameworkAgents implements vscode.Disposable {
 				if (!this.currentPin(pin)) { return; }
 				failed.push({ id: pin.id, reference: referenceOfPin(pin), reason: messageOf(error) });
 			},
-			isMissingSession: error => error instanceof DaemonError && error.reason === 'session_not_found'
+			isMissingSession: error => error instanceof DaemonError && error.reason === 'session_not_found',
+			runningWithSession: pin => this.runningWithSession(pin.machine_id, pin.conversation.cli, pin.conversation.sessionId),
+			// Wired with ARCHITECTURE-6.2 case 2: until then no failure counts as uncertain, so neither is called.
+			reconnected: () => Promise.reject(new Error('reconnected is not wired yet')),
+			isUncertain: () => false
 		});
 		this.migratedInRound = true;
 		await this.recoverLegacyPins(false);
@@ -540,6 +544,16 @@ export class FrameworkAgents implements vscode.Disposable {
 			target, size: INITIAL_TERMINAL_SIZE,
 			...(machineId === this.deps.link.machineId ? { env: this.deps.environment(folder) } : {})
 		});
+	}
+
+	/** The running managed agent with this machine, CLI and session, as the watch last reported it (ARCHITECTURE-6.2 case 2). */
+	private runningWithSession(machineId: string, cli: string, session: string | undefined): AgentInfo | undefined {
+		if (!session) { return undefined; }
+		for (const record of this.records.values()) {
+			if (record.type === 'managed' && record.process === 'running' && record.reference.machine_id === machineId
+				&& record.cli === cli && record.session === session) { return record; }
+		}
+		return undefined;
 	}
 
 	private currentPin(pin: FrameworkPin): boolean {

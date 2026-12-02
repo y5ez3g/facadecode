@@ -21,6 +21,12 @@ export interface PinRestoreDeps {
 	expired(pin: FrameworkPin): void;
 	failed(pin: FrameworkPin, error: unknown): void;
 	isMissingSession(error: unknown): boolean;
+	/** The running managed agent of the watch with the Pin's machine, CLI and session, if any (ARCHITECTURE-6.2 case 2). */
+	runningWithSession(pin: FrameworkPin): AgentInfo | undefined;
+	/** Resolves after the next connection's first `agents` snapshot; rejects once the window's agents are disposed. */
+	reconnected(): Promise<void>;
+	/** Whether a failed call may have run: no answer in time, or the connection closed - not a refusal. */
+	isUncertain(error: unknown): boolean;
 }
 
 /** Restore Pins in saved order, once each, using the running machine's facts (RULES-6.4). */

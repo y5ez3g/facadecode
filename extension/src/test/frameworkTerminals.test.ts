@@ -296,7 +296,10 @@ suite('Facade Framework terminals', () => {
 			removed: pin => { effects.push(['removed', pin]); },
 			expired: pin => { effects.push(['expired', pin]); },
 			failed: (pin, error) => { effects.push(['failed', pin, error]); },
-			isMissingSession: error => error instanceof DaemonError && error.reason === 'session_not_found'
+			isMissingSession: error => error instanceof DaemonError && error.reason === 'session_not_found',
+			runningWithSession: () => undefined,
+			reconnected: () => Promise.reject(new Error('not connected')),
+			isUncertain: () => false
 		});
 		assert.deepStrictEqual(effects, [
 			['lookup', refusedPin], ['resume record', refused], ['failed', refusedPin, refusal],
