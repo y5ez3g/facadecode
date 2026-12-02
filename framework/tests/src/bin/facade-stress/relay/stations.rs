@@ -20,6 +20,7 @@ use super::audit::{self, Audit};
 use super::capture::{Capture, Observer};
 use super::host::{self, Host};
 use super::ledger::{AgentRoot, Reader};
+use super::native::{self, Trace};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -132,6 +133,12 @@ impl RemoteSite {
         let numbers: Vec<String> = numbers.iter().map(ToString::to_string).collect();
         let mut args = vec!["audit", tag];
         args.extend(numbers.iter().map(String::as_str));
+        self.call(&args)
+    }
+
+    pub fn native_turns(&self, tag: &str, agents: &[&str]) -> Result<Vec<Trace>> {
+        let mut args = vec!["native-turns", tag];
+        args.extend_from_slice(agents);
         self.call(&args)
     }
 
@@ -326,6 +333,14 @@ pub(super) fn cli(mut args: impl Iterator<Item = OsString>) -> Result<()> {
             &audit::turns(&home, &Reader::open(&home)?, tag, &numbers),
         )?;
         return Ok(());
+    }
+    if action == "native-turns" {
+        let tag = words.next().context("relay tag")?;
+        let agents = words.collect::<Vec<_>>();
+        return write_frame(
+            &mut out,
+            &native::read(&home, &Reader::open(&home)?, tag, &agents),
+        );
     }
     if action == "rtt" {
         let target = words.next().context("peer role for SSH RTT")?;

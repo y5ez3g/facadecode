@@ -337,7 +337,7 @@ pub(super) struct Ledger {
     confirmed: HashMap<Baton, usize>,
     pub duplicate_candidates: Vec<(usize, usize)>,
     pub subscription_issues: BTreeMap<String, String>,
-    turns: HashMap<(AgentId, Baton), Turn>,
+    turns: HashMap<AgentId, HashMap<Baton, Turn>>,
 }
 
 #[derive(Default, Serialize)]
@@ -401,7 +401,9 @@ impl Ledger {
                 && let Some(baton) = observation.baton.take()
             {
                 self.turns
-                    .entry((agent, baton))
+                    .entry(agent)
+                    .or_default()
+                    .entry(baton)
                     .or_default()
                     .observe(observation);
             }
@@ -453,6 +455,10 @@ impl Ledger {
 
     pub fn is_ring_member(&self, agent: &AgentId) -> bool {
         self.ring.contains(agent)
+    }
+
+    pub fn observed_ready(&self, agent: &AgentId, baton: &Baton) -> Option<SystemTime> {
+        self.turns.get(agent)?.get(baton)?.ready()
     }
 
     pub fn record(
@@ -562,10 +568,7 @@ impl Ledger {
         admitted: SystemTime,
         confirmed: SystemTime,
     ) -> Option<Split> {
-        let ready_at = self
-            .turns
-            .get(&(recipient.clone(), prior.clone()))?
-            .ready()?;
+        let ready_at = self.observed_ready(recipient, prior)?;
         // A prior submission still pending at admission can also contain Facade queue time.
         // A coalesced ready state that arrived after confirmation cannot split this receipt.
         if prior_confirmed > admitted
