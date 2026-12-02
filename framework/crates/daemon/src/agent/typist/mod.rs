@@ -21,6 +21,7 @@ use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use self::probe::{LateRestoration, Next, PROBE_READ, Probe};
+use super::terminal::ProbeKey;
 use super::{ESCAPE_DELAY, SLOWEST_DRAW, Submission};
 use crate::Sender;
 use crate::messages::{DeliveryHandle, Outcome, RESPONSE_GRACE};
@@ -1648,6 +1649,11 @@ impl Typist {
         self.late_probe.as_ref().is_some_and(Probe::erasing)
     }
 
+    pub(super) fn can_keep_probe_restore_frame(&self) -> bool {
+        self.probing.as_ref().is_some_and(Probe::can_watch_restore)
+            || self.watches_late_probe_restore()
+    }
+
     pub(super) fn probe_is_erasing(&self) -> bool {
         self.probing.as_ref().is_some_and(Probe::erasing)
     }
@@ -1680,6 +1686,7 @@ impl Typist {
 
     pub(super) fn observe_probe_frame(
         &mut self,
+        key: ProbeKey,
         reading: BoxReading,
         input_written: bool,
         complete: bool,
@@ -1690,6 +1697,9 @@ impl Typist {
             .as_mut()
             .or_else(|| self.late_probe.as_mut().filter(|probe| probe.erasing()));
         if let (Some(probe), Some(rule)) = (probe, self.rule) {
+            if key == ProbeKey::Space && complete {
+                probe.recheck_hint_echo(&reading, input_written, synchronized);
+            }
             probe.saw_frame(&rule.input, reading, input_written, complete, synchronized);
         }
     }
@@ -3438,7 +3448,12 @@ mod tests {
                 .as_ref()
                 .is_none_or(|receipt| receipt.complete(self.written as u64))
             {
-                typist.observe_probe_frame(reading.clone(), true, true, false);
+                let key = if typist.probe_is_erasing() {
+                    ProbeKey::Backspace
+                } else {
+                    ProbeKey::Space
+                };
+                typist.observe_probe_frame(key, reading.clone(), true, true, false);
             }
             let observed_at = self.observed_at.unwrap_or(now);
             let empty_after_write = (self.after_write
