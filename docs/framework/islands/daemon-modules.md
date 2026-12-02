@@ -351,6 +351,10 @@ the local machine and observes the table from each authenticated session. At sta
 saved connections and remembered routes. An operation dials on demand and concurrent requests for
 the same saved connection share its attempt slot. A passive probe uses `--no-start` at each hop.
 
+Each route publication includes the online peer rows and remembered paths from the same topology.
+The daemon refreshes their saved names and contact times with those paths in one Store transaction.
+(NET-4, STORE-2)
+
 A saved Unix command login can carry the bootstrap and the first v1 frames together. Both peers still
 reserve the identities and confirm their initial tables before activating the link. After a verified
 dial, the network reports the selected reader to the daemon, which saves it for that route generation.

@@ -125,6 +125,9 @@ alone because `original` may hold the person's keys.
 | `saved_connections`, `known_machines`, `remembered_routes` | `machine_id` | SSH destination, remote home, normalized arguments and nullable `remote_reader` (`unix_command`, `unix_shell` or `windows_shell`); last name and contact; remembered hops. A null reader uses discovery on the next dial (NET-54). |
 | `windows`, `agent_windows`, `legacy_machines`, `integration_files` | logical IDs | Kept from earlier builds; `legacy_machines` is filled during old-format migration and has no current reader |
 
+Each route publication writes the observed peers' names, last contact times and remembered paths in one
+transaction (NET-4, STORE-2). Last contact advances for each remote peer with a live route in that publication.
+
 ### Retention
 
 | Record | Kept | Removed by |
