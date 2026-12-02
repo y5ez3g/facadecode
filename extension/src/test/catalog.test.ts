@@ -22,6 +22,7 @@ const PUBLIC: readonly [string, string, string?][] = [
 	// Facade Extension's own copy of codicons' `new-session`, which VS Code before 1.111 has not (PANEL-1.1)
 	['facade.newAgent', 'New Agent...', '$(facade-new-agent)'],
 	['facade.resumeAgent', 'Resume Agent...', '$(history)'],
+	['facade.goToAgent', 'Go to Agent...'],
 	['facade.continueSession', 'Continue Session...', '$(history)'],
 	['facade.pinAgent', 'Pin Agent'],
 	['facade.unpinAgent', 'Unpin Agent'],
@@ -34,6 +35,8 @@ const PUBLIC: readonly [string, string, string?][] = [
 	['facade.showAgentDetails', 'Show Agent Details'],
 	['facade.filter', 'Filter Agents...', '$(filter)'],
 	['facade.openSettings', 'Open Settings'],
+	['facade.manageMachines', 'Manage Machines...'],
+	['facade.installCommand', "Install 'facade' Command in PATH"],
 	['facade.showAgentLaunch', 'Show Agent Command Line...'],
 	['facade.showAgentsLog', 'Show Agents Log']
 ];
@@ -50,7 +53,10 @@ const HIDDEN: readonly [string, string, string?][] = [
  * Registered by the host itself rather than the panel: New Worktree, Show Agent Command Line and Show Agents Log beside the CLIs and the log,
  * and Open Settings File beside the settings file.
  */
-const OUTSIDE_PANEL = new Set(['facade.newWorktree', 'facade.showAgentsLog', 'facade.openSettingsFile', 'facade.showAgentLaunch', 'facade.dismissAgent', 'facade.continueSession']);
+const OUTSIDE_PANEL = new Set([
+	'facade.newWorktree', 'facade.showAgentsLog', 'facade.openSettingsFile', 'facade.showAgentLaunch', 'facade.dismissAgent',
+	'facade.continueSession', 'facade.goToAgent', 'facade.manageMachines', 'facade.installCommand'
+]);
 const TEST_COMMANDS = ['facade.state', 'facade.selectRow', 'facade.probe'];
 
 suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)', () => {
@@ -76,7 +82,7 @@ suite('The manifest equals the command and settings catalog (UX-3, UX-4.1, U06)'
 		const text = JSON.stringify(manifest);
 		// Gone in this step too: Refresh, New Agent Here, the working-location commands and their context keys
 		for (const retired of ['facadeDots', 'facade.closeAgent', 'facade.history', 'facade.showActiveAgents', 'facade.nextAgent', 'facade.startAgent', 'ChatRoom', 'deleteWorktree', 'facade.refresh', 'facade.newAgentHere', 'webviewHere',
-			'facade.goToAgent', 'facade.hideAgent', 'facade.customize', 'facade.openInNewWindow', 'facade.revealIn', 'facade.openContainingFolder', 'facade.revealRemote', 'facade.copyPath', 'facade.openTerminalHere', 'canManageWorktrees', 'facade.remote']) {
+			'facade.hideAgent', 'facade.customize', 'facade.openInNewWindow', 'facade.revealIn', 'facade.openContainingFolder', 'facade.revealRemote', 'facade.copyPath', 'facade.openTerminalHere', 'canManageWorktrees', 'facade.remote']) {
 			assert.ok(!text.includes(retired), retired);
 		}
 	});

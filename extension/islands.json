@@ -1,7 +1,7 @@
 {
 	"root": ["extension.ts", "host/framework/index.ts", "host/service.ts", "ui/commands/index.ts"],
 	"migration": ["base/ptydRegistry.ts", "host/implementation.ts", "host/legacyCutover.ts", "host/legacyPins.ts", "host/migration/supervisor.ts", "host/pins.ts"],
-	"shared": ["base/async.ts", "base/connect.ts", "base/errors.ts", "base/files.ts", "base/json.ts", "base/jsonc.ts", "base/lifecycle.ts", "base/lines.ts", "base/lock.ts", "base/names.ts", "base/ownership.ts", "base/robot.ts", "base/system.ts", "base/tabSpinner.ts", "core/errors.ts", "core/names.ts", "core/ports.ts", "record/paths.ts", "ui/catalog.ts", "ui/pickers/search.ts", "ui/pickers/stepping.ts", "ui/presentation.ts"],
+	"shared": ["base/async.ts", "base/connect.ts", "base/errors.ts", "base/files.ts", "base/json.ts", "base/jsonc.ts", "base/lifecycle.ts", "base/lines.ts", "base/lock.ts", "base/names.ts", "base/ownership.ts", "base/robot.ts", "base/system.ts", "base/tabSpinner.ts", "core/errors.ts", "core/names.ts", "core/ports.ts", "host/notify.ts", "record/paths.ts", "ui/catalog.ts", "ui/pickers/search.ts", "ui/pickers/stepping.ts", "ui/presentation.ts"],
 	"islands": {
 		"Facade Framework connection": {
 			"Connection and reconnect": ["host/framework/connection.ts", "host/framework/daemonTypes.ts", "host/framework/rpc.ts"],
@@ -24,7 +24,7 @@
 		"Panel and pickers": {
 			"Card model and filtering": ["core/status.ts", "ui/cardView.ts", "ui/model.ts", "ui/order.ts", "ui/pickers/filter.ts"],
 			"Webview": ["ui/panel.ts", "webview/cardLayout.ts", "webview/dom.ts", "webview/panel.ts", "webview/protocol.ts", "webview/scrollbar.ts", "webview/viewport.ts", "webview/wheel.ts"],
-			"Agent pickers": ["host/framework/settings.ts", "host/human.ts", "host/notify.ts", "ui/commands/agent.ts", "ui/pickers/framework.ts"]
+			"Agent pickers": ["host/framework/settings.ts", "host/human.ts", "ui/commands/agent.ts", "ui/pickers/framework.ts"]
 		},
 		"Local Window Component": {
 			"Window identity": ["base/windowIdentity.ts", "host/home.ts", "host/window.ts", "host/windowComponent.ts", "record/ownership.ts", "record/windowIdentity.ts"],
@@ -243,6 +243,9 @@
 		},
 		"host/locations/workspaceFolders.ts": {
 			"Directory catalog and history": ["editorUriOf"]
+		},
+		"host/notify.ts": {
+			"Agent pickers": ["notificationText"]
 		},
 		"host/terminal/agentPty.ts": {
 			"Editor tabs": ["AgentPty", "ScreenBinding"]

@@ -2,6 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as path from 'path';
 import { BUILT_IN_NAMES } from '../base/names';
 
 /**
@@ -47,4 +48,58 @@ export function repeatedNames(runs: readonly { readonly name: string }[]): Reado
 		}
 	}
 	return repeated;
+}
+
+export type PlaceKind = 'main' | 'worktree' | 'folder';
+
+export interface PlaceFacts {
+	readonly path: string;
+	readonly kind: PlaceKind;
+	readonly label: string;
+	readonly repository?: string;
+}
+
+/**
+ * The repository row that leads `location` where it is a worktree (PANEL-2.3, LIFECYCLE-1.3): its repository's main folder, as
+ * `placeOf` places it, a repository even where that folder has not been read yet.
+ */
+export function leadingRepository<T extends PlaceFacts & { readonly machine: string; readonly mainPath?: string }>(
+	location: T, placeOf: (machine: string, folder: string) => T): T | undefined {
+	if (location.kind !== 'worktree' || location.mainPath === undefined) {
+		return undefined;
+	}
+	const main = placeOf(location.machine, location.mainPath);
+	return main.kind === 'folder' ? { ...main, kind: 'main' } : main;
+}
+
+export interface PlaceText {
+	readonly icon: 'repo' | 'worktree' | 'folder';
+	readonly name: string;
+	readonly detailName: string;
+	readonly context: string;
+}
+
+/** Names a location for pickers and details using its machine's path conventions (WORKTREES-1.2). */
+export function placeText(place: PlaceFacts, home: string, windows: boolean): PlaceText {
+	const paths = windows ? path.win32 : path.posix;
+	const parent = paths.dirname(place.path);
+	const isHome = !!home && place.kind === 'folder' && paths.relative(home, place.path) === '';
+	// The home folder is `~`, as a shell prompt says it (PANEL-2.3)
+	const name = isHome ? '~' : parent === place.path ? place.path : paths.basename(place.path) || place.path;
+	const icon = place.kind === 'main' ? 'repo' : place.kind;
+	const detailName = place.kind === 'folder' ? name : place.label || name;
+	let context = parent;
+	if (place.kind === 'worktree') {
+		context = place.repository ?? '';
+	} else if (home && paths.relative(home, place.path) === '') {
+		context = '';
+	} else if (home && !windows) {
+		const relative = paths.relative(home, parent);
+		if (relative === '') {
+			context = '~';
+		} else if (relative !== '..' && !relative.startsWith('../')) {
+			context = `~/${relative}`;
+		}
+	}
+	return { icon, name, detailName, context };
 }

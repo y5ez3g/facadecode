@@ -11,6 +11,7 @@ export const PANEL_VIEW = 'facade.agents';
 export const COMMANDS = {
 	newAgent: 'facade.newAgent',
 	resumeAgent: 'facade.resumeAgent',
+	goToAgent: 'facade.goToAgent',
 	continueSession: 'facade.continueSession',
 	pinAgent: 'facade.pinAgent',
 	unpinAgent: 'facade.unpinAgent',
@@ -25,6 +26,8 @@ export const COMMANDS = {
 	filter: 'facade.filter',
 	/** Open Facade Extension's section in the editor's Settings (CONFIGURATION-1.2). */
 	openSettings: 'facade.openSettings',
+	manageMachines: 'facade.manageMachines',
+	installCommand: 'facade.installCommand',
 	/** Registered by the host: the settings file opened, made first where there is none (CONFIGURATION-1.2, 1.3). */
 	openSettingsFile: 'facade.openSettingsFile',
 	/** Registered by the host, which has the CLIs' launch and the agents log (CLIS-4.1, ARCHITECTURE-3.3). */

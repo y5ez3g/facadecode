@@ -81,6 +81,11 @@
 				"icon": "$(history)"
 			},
 			{
+				"command": "facade.goToAgent",
+				"title": "%command.goToAgent%",
+				"category": "%command.category%"
+			},
+			{
 				"command": "facade.continueSession",
 				"title": "%command.continueSession%",
 				"category": "%command.category%",
@@ -140,6 +145,16 @@
 			{
 				"command": "facade.openSettings",
 				"title": "%command.openSettings%",
+				"category": "%command.category%"
+			},
+			{
+				"command": "facade.manageMachines",
+				"title": "%command.manageMachines%",
+				"category": "%command.category%"
+			},
+			{
+				"command": "facade.installCommand",
+				"title": "%command.installCommand%",
 				"category": "%command.category%"
 			},
 			{

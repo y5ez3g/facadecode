@@ -29,6 +29,15 @@ export function cliDisplayName(cli: string): string {
 	return Object.hasOwn(LOGOS, cli) ? LOGOS[cli].name : cli;
 }
 
+/** Names an agent in a failure or notice, adding its reference when its name repeats (UX-1.3). */
+export function agentTarget(agent: { readonly name: string; readonly cli: string; readonly reference: string; readonly repeated: boolean }): string {
+	const name = agent.name.trim();
+	if (!name) {
+		return cliDisplayName(agent.cli);
+	}
+	return agent.repeated ? `${name} · ${agent.reference}` : name;
+}
+
 /**
  * The icon `icon` as one there is (CONFIGURATION-2.4): itself, a built-in's logo or a robot; anything else - a CLI's name where no icon
  * is known for it - as a program's.
