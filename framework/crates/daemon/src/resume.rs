@@ -1,6 +1,6 @@
 //! Selecting saved sessions and resuming a single agent on the machine that owns it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -379,12 +379,14 @@ impl Daemon {
         {
             let (environment, _) = self.resume_login(&login).await?;
             let sessions = self.saved_candidates(folder, environment.clone(), None, true)?;
+            // START-49: even saved sessions already held by an agent count toward collisions.
+            let prefixes = saved_session_prefixes(&sessions);
             let mut listed = BTreeSet::new();
-            for candidate @ (rule, item) in &sessions {
+            for (rule, item) in &sessions {
                 let key = (rule.clone(), item.session.clone());
                 if !used.contains(&key) && listed.insert(key) {
                     let mut item = item.clone();
-                    item.session_selector = Some(saved_session_selector(candidate, &sessions));
+                    item.session_selector = Some(saved_session_selector(&item.session, &prefixes));
                     if !include_labels {
                         item.session_name = None;
                     }
@@ -1166,22 +1168,38 @@ fn unqualified_session_id(input: &str) -> Option<String> {
     })
 }
 
-fn saved_session_selector(
-    (rule, item): &(String, ResumeCandidate),
-    sessions: &[(String, ResumeCandidate)],
-) -> String {
-    if let Some(prefix) = item.session.get(..8)
-        && let Some(query) = unqualified_session_id(prefix)
-    {
-        let mut matches = matching_sessions(sessions, &query, true);
-        if matches.next().is_some_and(|(matched_rule, matched)| {
-            matched_rule == rule && matched.session == item.session
-        }) && matches.next().is_none()
-        {
-            return prefix.to_owned();
+/// The unique (rule, session ID) for each literal prefix. `None` records a collision.
+type SavedSessionPrefixes<'a> = HashMap<&'a str, Option<(&'a str, &'a str)>>;
+
+fn saved_session_prefixes(sessions: &[(String, ResumeCandidate)]) -> SavedSessionPrefixes<'_> {
+    let mut prefixes = HashMap::with_capacity(sessions.len());
+    for (rule, item) in sessions {
+        if let Some(prefix) = item.session.get(..8) {
+            let identity = Some((rule.as_str(), item.session.as_str()));
+            prefixes
+                .entry(prefix)
+                .and_modify(|unique| {
+                    if *unique != identity {
+                        *unique = None;
+                    }
+                })
+                .or_insert(identity);
         }
     }
-    item.session.clone()
+    prefixes
+}
+
+fn saved_session_selector(session: &str, prefixes: &SavedSessionPrefixes<'_>) -> String {
+    // An eight-byte query matches literal leading bytes. A normalization that changes the
+    // candidate's own prefix would make the short reference point away from this session.
+    if let Some(prefix) = session.get(..8)
+        && prefixes.get(prefix).is_some_and(Option::is_some)
+        && let Some(query) = unqualified_session_id(prefix)
+        && query == prefix
+    {
+        return query;
+    }
+    session.to_owned()
 }
 
 fn matching_sessions<'a>(
@@ -1211,6 +1229,85 @@ fn session_match(candidate: &ResumeCandidate) -> SessionMatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_session_prefixes_match_the_previous_lookup_for_each_row() {
+        let candidate = |rule: &str, entry: &str, session: &str| {
+            (
+                rule.to_owned(),
+                ResumeCandidate {
+                    address: format!("{entry}:{session}"),
+                    cli: entry.to_owned(),
+                    folder: String::new(),
+                    machine_id: String::new(),
+                    session: session.to_owned(),
+                    session_selector: None,
+                    agent: None,
+                    name: None,
+                    stopped: false,
+                    title: None,
+                    session_name: None,
+                    at: None,
+                },
+            )
+        };
+        let mut sessions: Vec<_> = (0..500)
+            .map(|n| {
+                candidate(
+                    "claude",
+                    "claude",
+                    &format!("{n:08x}-0000-4000-8000-000000000000"),
+                )
+            })
+            .collect();
+        for (rule, entry, id) in [
+            ("claude", "claude", "decafbad-0000-4000-8000-000000000000"),
+            (
+                "claude",
+                "work-claude",
+                "decafbad-0000-4000-8000-000000000000",
+            ),
+            ("claude", "claude", "cab005e0-0000-4000-8000-000000000000"),
+            ("codex", "codex", "cab005e0-0000-4000-8000-000000000000"),
+            ("claude", "claude", "c0ffee00-0000-4000-8000-000000000000"),
+            ("claude", "claude", "c0ffee00-0000-4000-8000-000000000001"),
+            ("claude", "claude", "CAFEBABE-0000-4000-8000-000000000000"),
+            ("claude", "claude", "cafebabe-0000-4000-8000-000000000001"),
+            ("opencode", "opencode", "ses_Ab12left"),
+            ("opencode", "opencode", "ses_ab12right"),
+            ("opencode", "opencode", "ses_same"),
+            ("opencode", "opencode", "ses_samelong"),
+            ("opencode", "opencode", "ses_a"),
+            ("devin", "devin", "tiny-sparrow"),
+            ("claude", "claude", "abcdefgé-rest"),
+            ("claude", "claude", "invalid?prefix"),
+        ] {
+            sessions.push(candidate(rule, entry, id));
+        }
+
+        let prefixes = saved_session_prefixes(&sessions);
+        for (rule, item) in &sessions {
+            let expected = item
+                .session
+                .get(..8)
+                .filter(|prefix| {
+                    let Some(query) = unqualified_session_id(prefix) else {
+                        return false;
+                    };
+                    let mut matches = matching_sessions(&sessions, &query, true);
+                    matches.next().is_some_and(|(matched_rule, matched)| {
+                        matched_rule == rule && matched.session == item.session
+                    }) && matches.next().is_none()
+                })
+                .unwrap_or(&item.session);
+            assert_eq!(
+                saved_session_selector(&item.session, &prefixes),
+                expected,
+                "{}",
+                item.address
+            );
+        }
+    }
 
     /// A resume from another machine, or one that brings no environment, takes this machine's
     /// login environment and says so, as a start does; one with its own environment keeps it.

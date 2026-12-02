@@ -300,6 +300,10 @@ impl Viewers {
 
     /// Sends parsed output and preserves native activity while a redraw is pending.
     pub(crate) fn show(&mut self, fed: &ParsedOutput) {
+        // Waiting viewers receive a snapshot on admission (TERM-33).
+        if self.active.is_empty() {
+            return;
+        }
         let output: Option<Arc<[u8]>> = (!fed.redraw_viewers && !fed.viewer_output.is_empty())
             .then(|| fed.viewer_output.as_slice().into());
         let activity: Option<Arc<[u8]>> =
