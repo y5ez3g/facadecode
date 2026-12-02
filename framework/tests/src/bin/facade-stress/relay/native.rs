@@ -1,7 +1,7 @@
 //! Pair recipient-clock state notifications with completion records from isolated CLI sessions.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -16,9 +16,34 @@ use serde::{Deserialize, Serialize};
 
 use super::audit::{NativeSession, user_content};
 use super::host::Agent;
-use super::ledger::{AgentId, Baton, Ledger, Reader};
+use super::ledger::{AgentId, Baton, Ledger, Reader, ReadyEvidence};
+
+pub(super) type Calibration = BTreeMap<String, BTreeMap<String, ProfileCalibration>>;
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ProfileCalibration {
+    pub idle_observer_p99_ms: Option<u64>,
+    pub native_turn_end: Option<String>,
+}
+
+pub(super) fn load_calibration(path: Option<&Path>) -> Result<Calibration> {
+    let Some(path) = path else {
+        return Ok(Calibration::new());
+    };
+    serde_json::from_reader(File::open(path).context("open the reviewed relay calibration")?)
+        .context("parse the reviewed relay calibration")
+}
+
+pub(super) fn profile<'a>(
+    calibration: &'a Calibration,
+    role: &str,
+    cli: &str,
+) -> Option<&'a ProfileCalibration> {
+    calibration.get(role)?.get(cli)
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 struct End {
     baton: Baton,
     at: String,
@@ -43,6 +68,32 @@ impl Trace {
 }
 
 pub(super) fn read(home: &Path, reader: &Reader, tag: &str, agents: &[&str]) -> Vec<Trace> {
+    let fixture = home.join("relay-fake-turns.jsonl");
+    if fixture.is_file() {
+        let clocks = fixture_ends(home, &fixture, tag);
+        return agents
+            .iter()
+            .map(|&agent| {
+                let ends = clocks
+                    .as_ref()
+                    .map_err(|error| format!("{error:#}"))
+                    .and_then(|clock| {
+                        let pid = reader
+                            .calibration_pid(agent)
+                            .map_err(|error| format!("{error:#}"))?;
+                        Ok(clock.get(&pid).cloned().unwrap_or_default())
+                    });
+                match ends {
+                    Ok(ends) => Trace {
+                        agent: agent.into(),
+                        ends,
+                        unavailable: None,
+                    },
+                    Err(error) => Trace::unavailable(agent, error),
+                }
+            })
+            .collect();
+    }
     agents
         .iter()
         .map(|&agent| {
@@ -60,6 +111,32 @@ pub(super) fn read(home: &Path, reader: &Reader, tag: &str, agents: &[&str]) -> 
             }
         })
         .collect()
+}
+
+fn fixture_ends(home: &Path, file: &Path, tag: &str) -> Result<HashMap<u32, Vec<End>>> {
+    #[derive(Deserialize)]
+    struct Entry {
+        pid: u32,
+        baton: Baton,
+        idle_at: String,
+    }
+    let path = file.canonicalize()?;
+    anyhow::ensure!(
+        path.starts_with(home),
+        "synthetic turn trace lies outside its test home"
+    );
+    let mut timings = HashMap::<u32, Vec<End>>::new();
+    for line in BufReader::new(File::open(path)?).lines() {
+        let entry: Entry = serde_json::from_str(&line?)?;
+        if Baton::parse(&entry.baton.text(), tag).is_some() {
+            timings.entry(entry.pid).or_default().push(End {
+                baton: entry.baton,
+                at: entry.idle_at,
+                source: "fake_timed".into(),
+            });
+        }
+    }
+    Ok(timings)
 }
 
 #[derive(Default)]
@@ -209,12 +286,33 @@ fn native_time(text: &str) -> Option<SystemTime> {
     parse_iso_time(&format!("{whole}.{}Z", &ms[..3]))
 }
 
+#[derive(Default)]
+struct Comparison {
+    sessions: usize,
+    native_ends: usize,
+    unavailable: Vec<Value>,
+    sources: BTreeMap<String, Vec<f64>>,
+}
+
 pub(super) fn compare(
     ledger: &Ledger,
     agents: &[Agent],
     sites: BTreeMap<String, Vec<Trace>>,
-) -> Value {
-    let mut profiles = Vec::new();
+    calibration: &Calibration,
+) -> (ReadyEvidence, Value) {
+    let mut evidence = ReadyEvidence::default();
+    let mut by_id = HashMap::new();
+    for agent in agents {
+        let role = ledger.role(&agent.id);
+        let entry = profile(calibration, role, &agent.profile);
+        by_id.insert(&agent.id, (agent.profile.as_str(), entry));
+        if let Some(ms) = entry.and_then(|entry| entry.idle_observer_p99_ms) {
+            evidence
+                .watch_lag
+                .insert(agent.id.clone(), Duration::from_millis(ms));
+        }
+    }
+    let mut groups = BTreeMap::<_, Comparison>::new();
     let mut pairs = Vec::new();
     for (machine, traces) in sites {
         let role = ledger.machine_role(&machine);
@@ -223,31 +321,55 @@ pub(super) fn compare(
                 machine: machine.clone(),
                 agent: trace.agent,
             };
-            let Some(agent) = agents.iter().find(|agent| agent.id == id) else {
+            let Some(&(cli, approved)) = by_id.get(&id) else {
                 continue;
             };
-            let mut sources = BTreeMap::<String, Vec<f64>>::new();
-            let count = trace.ends.len();
+            let group = groups.entry((role, cli)).or_default();
+            group.sessions += 1;
+            group.native_ends += trace.ends.len();
+            group.unavailable.extend(
+                trace
+                    .unavailable
+                    .map(|reason| json!({ "agent": id.agent, "reason": reason })),
+            );
             for end in trace.ends {
-                let Some((observed, native)) = ledger
-                    .observed_ready(&id, &end.baton)
-                    .zip(parse_iso_time(&end.at))
-                else {
+                let Some(native) = parse_iso_time(&end.at) else {
+                    continue;
+                };
+                if approved.and_then(|entry| entry.native_turn_end.as_deref())
+                    == Some(end.source.as_str())
+                {
+                    evidence
+                        .native
+                        .entry(id.clone())
+                        .or_default()
+                        .entry(end.baton.clone())
+                        .and_modify(|at| *at = None)
+                        .or_insert(Some(native));
+                }
+                let Some(observed) = ledger.observed_ready(&id, &end.baton) else {
                     continue;
                 };
                 let ms = match observed.duration_since(native) {
                     Ok(delta) => delta.as_secs_f64() * 1000.0,
                     Err(delta) => -delta.duration().as_secs_f64() * 1000.0,
                 };
-                sources.entry(end.source.clone()).or_default().push(ms);
+                group
+                    .sources
+                    .entry(end.source.clone())
+                    .or_default()
+                    .push(ms);
                 pairs.push(json!({
-                    "role": role, "profile": agent.profile, "agent": id.agent, "baton": end.baton,
+                    "role": role, "profile": cli, "agent": id.agent, "baton": end.baton,
                     "source": end.source, "native_at": end.at, "ready_observed_at": iso_time(observed),
                     "observer_minus_native_ms": ms,
                 }));
             }
-            let paired: usize = sources.values().map(Vec::len).sum();
-            let distributions: BTreeMap<_, _> = sources
+        }
+    }
+    let profiles: Vec<_> = groups.into_iter().map(|((role, cli), group)| {
+            let paired: usize = group.sources.values().map(Vec::len).sum();
+            let distributions: BTreeMap<_, _> = group.sources
                 .into_iter()
                 .map(|(source, mut times)| {
                     times.sort_by(f64::total_cmp);
@@ -259,14 +381,13 @@ pub(super) fn compare(
                     (source, stats)
                 })
                 .collect();
-            profiles.push(json!({
-                "role": role, "profile": agent.profile, "agent": id.agent, "native_ends": count,
+            json!({
+                "role": role, "profile": cli, "sessions": group.sessions, "native_ends": group.native_ends,
                 "paired": paired, "observer_minus_native_ms": distributions,
-                "unavailable": trace.unavailable,
-            }));
-        }
-    }
-    json!({"profiles": profiles, "pairs": pairs})
+                "unavailable": group.unavailable,
+            })
+    }).collect();
+    (evidence, json!({"profiles": profiles, "pairs": pairs}))
 }
 
 #[cfg(test)]
