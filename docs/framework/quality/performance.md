@@ -267,10 +267,14 @@ level. `--relay-step-ms` adds a pacing instruction to the agents. The timestamps
 agents actually did.
 
 MCP acknowledges admission to the inbox (MCP-11). The receiving daemon's stored `at` and
-`delivered_at` give the interval through confirmed terminal submission. The previous onward
-send is the idle indicator. Samples whose previous onward send preceded admission give the
-idle delivery distribution. When the previous onward send fell between admission and
-confirmation, the time until that send estimates waiting for the agent. The model step runs
+`delivered_at` give the interval through confirmed terminal submission. The receiving station
+timestamps its agent subscription (DAPI-19). A delivery can be split when the previous input
+has both an observed working state and a matching completion before this confirmation. The
+time from admission to the observed completion measures waiting where the agent was still
+working. The Facade interval starts at the later of admission and observed completion. A
+completion observed before admission qualifies the sample for the idle delivery distribution.
+The level report gives split coverage for every direction. Use native turn ends to calibrate
+publication delay before reporting the split times as performance results. The model step runs
 from a confirmed receipt to the same agent's onward `send_routes.at`, joined by the request ID
 on the two sides of the send (MSG-9, MSG-44). Unmatched or unordered times have no step sample.
 The table includes p50, p95, p99 and maximum. Resource cells give median, p95, peak and an idle
@@ -278,12 +282,16 @@ slope when the observation window is long enough.
 The resource sampler registers both services, every ring member and the dedicated probe for
 the level. The probe is included in process resources and reported separately from ring size.
 
-`relay-L<n>.receipts.jsonl` preserves incremental inbox and route records. The level's JSON
+`relay-L<n>.receipts.jsonl` preserves incremental inbox, route and agent subscription records. The level's JSON
 report gives confirmed, failed, withdrawn and outstanding receipts, stall replacements and
 each agent's observed onward sends. A clean level includes a confirmed forwarding hop.
-A pending receipt keeps its baton slot while Facade is
-delivering it. A stopped model turn can be replaced by a new baton. Duplicate baton numbers
-are checked against user turns for only the affected native sessions. The expected isolated
+A pending receipt keeps its baton slot while Facade is delivering it. A stalled baton is
+replaced after saving its last confirmed receipt for a native-session audit. A native user turn
+with the receipt records a model stall. An explicit Claude `send_message` error for the next
+baton records a Facade send failure. A readable native session with no matching user turn
+records `confirmed_not_received`. Missing or unreadable evidence has a separate count.
+Both confirmed loss and an unresolved audit prevent a clean level. Duplicate baton numbers
+use the same audit. The expected isolated
 stores sit beside the Facade home in `claude/projects`, `codex/sessions`,
 `opencode/data/opencode/opencode.db` and `pi/sessions`. The report separates repeated terminal
 submissions, separate sends and cases with incomplete transcript evidence.

@@ -12,6 +12,8 @@ mod host;
 mod ledger;
 #[path = "relay/stations.rs"]
 mod stations;
+#[path = "relay/turns.rs"]
+mod turns;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
@@ -268,6 +270,13 @@ struct Slot {
     seat: usize,
     progress: Instant,
     pending: usize,
+    last_confirmed: Option<(u64, usize)>,
+}
+
+struct Stall {
+    baton: String,
+    replacement: String,
+    receipt_index: Option<usize>,
 }
 
 struct Batons {
@@ -301,6 +310,7 @@ impl Batons {
             seat,
             progress: now,
             pending: 0,
+            last_confirmed: None,
         };
         if slot == self.slots.len() {
             self.slots.push(next);
@@ -314,7 +324,7 @@ impl Batons {
         baton
     }
 
-    fn observe(&mut self, row: &Delivery, fresh: bool, now: Instant) {
+    fn observe(&mut self, row: &Delivery, fresh: bool, index: usize, now: Instant) {
         let Some(baton) = &row.baton else { return };
         if let Some(slot) = self.live.get(&baton.id) {
             let slot = &mut self.slots[*slot];
@@ -322,6 +332,15 @@ impl Batons {
                 slot.pending += 1;
             } else if !fresh && row.settled() {
                 slot.pending = slot.pending.saturating_sub(1);
+            }
+            if row.confirmed_baton()
+                && slot
+                    .last_confirmed
+                    .is_none_or(|(value, _)| baton.value >= value)
+            {
+                // Station streams can reach the controller out of order. The baton number
+                // determines its last hop without comparing the station clocks.
+                slot.last_confirmed = Some((baton.value, index));
             }
             slot.progress = now;
         } else if fresh && self.retired.contains(&baton.id) {
@@ -347,7 +366,7 @@ struct Round<'a> {
     raw: BufWriter<File>,
     ledger: Ledger,
     batons: Batons,
-    model_stalls: usize,
+    stalls: Vec<Stall>,
 }
 
 impl<'a> Round<'a> {
@@ -374,7 +393,7 @@ impl<'a> Round<'a> {
             raw,
             ledger: Ledger::new(roles, members, tag),
             batons: Batons::new(),
-            model_stalls: 0,
+            stalls: Vec::new(),
         })
     }
 
@@ -423,7 +442,7 @@ impl<'a> Round<'a> {
             echo_failed |= !sample.ok;
             self.recorder.add(&sample)?;
         }
-        if !capture.batch.deliveries.is_empty() || !capture.batch.routes.is_empty() {
+        if !capture.batch.is_empty() {
             serde_json::to_writer(
                 &mut self.raw,
                 &json!({
@@ -436,13 +455,14 @@ impl<'a> Round<'a> {
         let now = Instant::now();
         let mut failed = None;
         let mut late = false;
-        self.ledger.ingest(capture.batch, |row, fresh| {
-            self.batons.observe(row, fresh, now);
-            if row.failed() && failed.is_none() {
-                failed = Some(row.clone());
-            }
-            late |= phase == "idle" && fresh && row.baton.is_some();
-        });
+        self.ledger
+            .ingest(machine, capture.batch, |row, fresh, index| {
+                self.batons.observe(row, fresh, index, now);
+                if row.failed() && failed.is_none() {
+                    failed = Some(row.clone());
+                }
+                late |= phase == "idle" && fresh && row.baton.is_some();
+            });
         if let Some(row) = failed {
             return Err(delivery_error(&self.ledger, self.level, &row));
         }
@@ -547,8 +567,8 @@ fn run_level(
     } else {
         round.poll("drain")
     };
-    let audit = report_level(&round, agents, fleet, load_seconds, begun)?;
-    round.ledger.record(level, round.recorder)?;
+    let coverage = round.ledger.record(level, round.recorder)?;
+    let audit = report_level(&round, agents, fleet, load_seconds, begun, &coverage)?;
     result?;
     drain.context("relay did not reach the idle phase")?;
     final_read.context("reconcile relay receipts after draining")?;
@@ -556,12 +576,8 @@ fn run_level(
         echoes.iter().all(|sample| sample.ok),
         "relay level {level}: attach echo failure"
     );
-    if let Some(machine) = audit {
-        return Err(SiteWall::new(
-            round.ledger.machine_role(&machine),
-            "repeated terminal delivery confirmed in the native session".into(),
-        )
-        .into());
+    if let Some(wall) = audit {
+        return Err(wall);
     }
     ensure!(
         round
@@ -609,18 +625,13 @@ fn load(
                 let old = active.baton.id.clone();
                 let seat = active.seat;
                 let reverse = old.ends_with("-r");
+                let receipt_index = active.last_confirmed.map(|(_, index)| index);
                 let replacement = round.batons.seed(round.tag, slot, seat, reverse, now);
-                round.model_stalls += 1;
-                round.recorder.add(
-                    &Sample::new(
-                        "relay",
-                        &format!("relay.L{}.model_stall", round.level),
-                        1,
-                        slot as u32,
-                    )
-                    .part("baton", old)
-                    .part("replacement", replacement.id.clone()),
-                )?;
+                round.stalls.push(Stall {
+                    baton: old,
+                    replacement: replacement.id.clone(),
+                    receipt_index,
+                });
                 seeds.push(seed_request(round.tag, &agents[seat], &replacement));
             }
         }
@@ -688,18 +699,22 @@ fn report_level(
     fleet: &Fleet,
     load_seconds: f64,
     began: Instant,
-) -> Result<Option<String>> {
+    coverage: &BTreeMap<String, ledger::SplitCoverage>,
+) -> Result<Option<anyhow::Error>> {
     let ledger = &round.ledger;
     let level = round.level;
     let mut numbers: HashMap<&str, Vec<i64>> = HashMap::new();
-    for &(a, b) in &ledger.duplicate_candidates {
-        for index in [a, b] {
-            let receipt = &ledger.deliveries[index];
-            numbers
-                .entry(receipt.recipient.machine.as_str())
-                .or_default()
-                .push(receipt.number);
-        }
+    let duplicate_receipts = ledger
+        .duplicate_candidates
+        .iter()
+        .flat_map(|&(a, b)| [a, b]);
+    let stalled_receipts = round.stalls.iter().filter_map(|stall| stall.receipt_index);
+    for index in duplicate_receipts.chain(stalled_receipts) {
+        let receipt = &ledger.deliveries[index];
+        numbers
+            .entry(receipt.recipient.machine.as_str())
+            .or_default()
+            .push(receipt.number);
     }
     let mut audits = BTreeMap::new();
     if let Some(observer) = &round.observer {
@@ -723,11 +738,7 @@ fn report_level(
             let remote_audits = remote.audit(round.tag, chunk).unwrap_or_else(|error| {
                 chunk
                     .iter()
-                    .map(|&number| audit::Audit {
-                        number,
-                        native_turns: None,
-                        unavailable: Some(format!("{error:#}")),
-                    })
+                    .map(|&number| audit::Audit::unavailable(number, format!("{error:#}")))
                     .collect()
             });
             audits.extend(
@@ -738,7 +749,7 @@ fn report_level(
         }
     }
     let mut candidates = Vec::new();
-    let mut repeated = None;
+    let mut wall = None;
     for &(a, b) in &ledger.duplicate_candidates {
         let a = &ledger.deliveries[a];
         let b = &ledger.deliveries[b];
@@ -747,7 +758,13 @@ fn report_level(
             result,
             "repeated_terminal_submission" | "repeated_request_delivery"
         ) {
-            repeated.get_or_insert_with(|| a.recipient.machine.clone());
+            wall.get_or_insert_with(|| {
+                SiteWall::new(
+                    ledger.role(&a.recipient),
+                    format!("{result} for m{} and m{}", a.number, b.number),
+                )
+                .into()
+            });
         }
         candidates.push(json!({
             "receipts": [a, b],
@@ -758,6 +775,32 @@ fn report_level(
             "result": result,
         }));
     }
+    let mut stall_counts = BTreeMap::<_, usize>::new();
+    let stalls: Vec<_> = round
+        .stalls
+        .iter()
+        .map(|stall| {
+            let receipt = stall.receipt_index.map(|index| &ledger.deliveries[index]);
+            let evidence =
+                receipt.and_then(|row| audits.get(&(row.recipient.machine.clone(), row.number)));
+            let result = audit::stall(evidence);
+            *stall_counts.entry(result).or_default() += 1;
+            if !matches!(result, "model_stall") {
+                wall.get_or_insert_with(|| match receipt {
+                    Some(row) if result != "native_evidence_unavailable" => SiteWall::new(
+                        ledger.role(&row.recipient),
+                        format!("{result} for m{} to {}", row.number, row.recipient.agent),
+                    )
+                    .into(),
+                    _ => anyhow::anyhow!("{result} for stalled baton {}", stall.baton),
+                });
+            }
+            json!({
+                "baton": stall.baton, "replacement": stall.replacement, "receipt": receipt,
+                "native": evidence, "result": result,
+            })
+        })
+        .collect();
     let steps: Vec<_> = agents
         .iter()
         .map(|agent| {
@@ -775,7 +818,13 @@ fn report_level(
         "confirmed_forwards": ledger.deliveries.iter().filter(|d| {
             d.confirmed_baton() && ledger.is_ring_member(&d.sender)
         }).count(),
-        "model_stalls": round.model_stalls,
+        "model_stalls": stall_counts.get("model_stall").copied().unwrap_or(0),
+        "confirmed_not_received": stall_counts.get("confirmed_not_received").copied().unwrap_or(0),
+        "native_evidence_unavailable": stall_counts.get("native_evidence_unavailable").copied().unwrap_or(0),
+        "facade_send_failed": stall_counts.get("facade_send_failed").copied().unwrap_or(0),
+        "stalls": stalls,
+        "delivery_split_coverage": coverage,
+        "agent_subscription_issues": ledger.subscription_issues,
         "late_retired_hops": round.batons.late_hops,
         "failed_or_withdrawn": ledger.deliveries.iter().filter(|d| d.failed()).count(),
         "unsettled": ledger.deliveries.iter().filter(|d| !d.settled()).count(),
@@ -788,5 +837,5 @@ fn report_level(
     if !candidates.is_empty() {
         eprintln!("relay level {level}: inspect duplicate candidates in the per-level report");
     }
-    Ok(repeated)
+    Ok(wall)
 }
