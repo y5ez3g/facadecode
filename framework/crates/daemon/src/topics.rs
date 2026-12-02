@@ -622,7 +622,7 @@ impl Daemon {
 
     fn watch_machines(self: &Arc<Self>, disclose_ssh: bool) -> Result<Watch, ErrorBody> {
         let mut following = self.machine_views.subscribe();
-        let snapshot = self.public_machines()?;
+        let snapshot = self.machine_roster(disclose_ssh)?;
         let mut known: BTreeMap<_, _> = snapshot
             .iter()
             .map(|row| (row.machine_id.clone(), row.clone()))
@@ -638,7 +638,7 @@ impl Daemon {
                 if matches!(next, Err(RecvError::Closed)) {
                     return;
                 }
-                let Ok(rows) = daemon.public_machines() else {
+                let Ok(rows) = daemon.machine_roster(disclose_ssh) else {
                     let _ = changes.send(WatchChange::Disconnect).await;
                     return;
                 };

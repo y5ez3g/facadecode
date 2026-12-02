@@ -304,8 +304,9 @@ and write only the run's own session file. The inherited run hint is separate fr
 with Facade Framework options before the SSH arguments. SSH can ask for credentials or host keys in the person's console.
 `machine list` reads the local machine table without opening SSH. A saved connection with no live session or
 observed error displays `Disconnected`. Facade Framework reports a confirmed sleeping machine, a connection
-error or a need for SSH login as distinct states. After a saved SSH setup failure, the machine list shows the same
-destination and cause as an operation that tried the connection (NET-15).
+error or a need for SSH login as distinct states. After a saved SSH setup failure, the local person's machine list
+shows the same destination and cause as an operation that tried the connection. The login tip tells the person
+to repeat `machine add` with the saved SSH options and remote Facade home (NET-14, NET-15, SEC-13).
 
 `add` reuses working batch credentials. If password login is needed, it uses the authenticated login to confirm
 the remote Facade Framework identity and install the local dedicated public key. It verifies that key on an independent,

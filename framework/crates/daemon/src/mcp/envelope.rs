@@ -63,9 +63,9 @@ pub(super) fn tool_error(error: &api_v1::ErrorBody) -> ErrorBody {
             data.insert("machine_id_conflict".into(), conflict);
         }
         "ssh_interaction_required" => {
-            let interaction =
-                json!({ "reason": data.remove("message"), "command": data.remove("command") });
-            data.insert("ssh_interaction".into(), interaction);
+            // SEC-13. A relay can report the cause, but not the login command or its details.
+            data.remove("message");
+            data.remove("command");
         }
         _ => {}
     }

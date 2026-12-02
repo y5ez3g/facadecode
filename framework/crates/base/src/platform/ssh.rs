@@ -734,11 +734,13 @@ fn unix_pinned_command(
     )
 }
 
+pub const INSTALLER_DOWNLOAD_FAILED: &str = "Could not download Facade Framework installer.";
+
 fn unix_install_script() -> String {
     let download = install::UNIX_DOWNLOAD;
     format!(
         r#"{download}fetch_installer "$2" "$3" || {{
-    printf '%s\n' 'Could not download Facade Framework installer.' >&2
+    printf '%s\n' '{INSTALLER_DOWNLOAD_FAILED}' >&2
     exit "$status"
 }}
 sh -c "$script" -- --version "$4" --expected-build "$5" --install-root "$FACADE_HOME" --no-path >&2"#
@@ -754,7 +756,7 @@ fn windows_install_script(version: &str, build: &str, prefix: &str) -> String {
             use_facade_home: true,
         },
         prefix,
-        "throw 'Could not download Facade Framework installer.'",
+        &format!("throw '{INSTALLER_DOWNLOAD_FAILED}'"),
         " | ForEach-Object { [Console]::Error.WriteLine($_) }",
     )
 }
