@@ -424,14 +424,15 @@ suite('The agent panel in Chromium', function () {
 	test('VIEW-34: open details follow their card when a card above it closes up and goes', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf(agents)`) });
 		await evaluate(`document.querySelectorAll('.agent')[1].querySelector('.details-button').click()`);
-	// Measure after Chromium finishes the details' entrance transition.
-	await frames();
-	await evaluate(`Promise.all(document.querySelector('.details').getAnimations().map(animation => animation.finished))`);
+		// Measure after Chromium finishes the details' entrance transition.
+		await frames();
+		await evaluate(`Promise.all(document.querySelector('.details').getAnimations().map(animation => animation.finished))`);
 		const gap = `(() => { const card = document.querySelector('[data-run="run-2"]').getBoundingClientRect(), details = document.querySelector('.details').getBoundingClientRect(); return Math.round(details.top - card.bottom); })()`;
-		const before = await evaluate(gap);
+		assert.strictEqual(await evaluate(gap), 8);
 		await evaluate(`agents.splice(0, 1); redraw({ revision: 3, exited: ['run-1'] })`);
-		await becomes(`!document.querySelector('.agent.closing')`, 3_000);
-		assert.deepStrictEqual([before, await evaluate(gap)], [8, 8]);
+		// Removing the card changes the layout before ResizeObserver repositions the details.
+		await until(() => evaluate(`!document.querySelector('[data-run="run-1"]') && ${gap} === 8`),
+			3_000, 'The details did not follow their card after the card above it was removed');
 	});
 
 	test('VIEW-20: a press on any of a card\'s buttons puts the keyboard on that card, never on the button - the ⓘ of its open details too, with the keyboard on another card', async () => {
@@ -638,11 +639,19 @@ suite('The agent panel in Chromium', function () {
 			await evaluate(`document.scrollingElement.scrollTop = document.scrollingElement.scrollHeight`);
 			await frames();
 			await evaluate(`[...document.querySelectorAll('.agent')].at(-1).querySelector('.details-button').click()`);
-			await wait(450);
-			// The page's own scroll as it fits the new size, after the resize was said
-			await evaluate(`window.addEventListener('resize', () => { document.scrollingElement.scrollTop -= 40; }, { once: true })`);
+			await until(() => evaluate(`!!document.querySelector('.details.open')`), 8_000, 'The details did not open');
+			await evaluate(`Promise.all(document.querySelector('.details').getAnimations().map(animation => animation.finished))`);
+			// The page scrolls during resize. Sample the layout after the panel handles that scroll.
+			await evaluate(`(() => {
+				window.resizeScroll = new Promise(resolve => {
+					window.addEventListener('resize', () => {
+						window.addEventListener('scroll', () => resolve(), { once: true });
+						document.scrollingElement.scrollTop -= 40;
+					}, { once: true });
+				});
+			})()`);
 			await size(400, 500);
-			await frames();
+			await evaluate(`window.resizeScroll`);
 			const gap = await evaluate(`(() => { const card = [...document.querySelectorAll('.agent')].at(-1).getBoundingClientRect(), details = document.querySelector('.details').getBoundingClientRect(); return [Math.round(details.top - card.bottom), Math.round(card.top - details.bottom)]; })()`);
 			assert.ok(gap.some((each: number) => each === 8), JSON.stringify(gap));
 		} finally {
