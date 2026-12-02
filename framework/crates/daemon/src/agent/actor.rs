@@ -3591,13 +3591,9 @@ impl Actor {
         };
         let now = Instant::now();
         let mut reading = self.state.read(now, viewing);
-        self.state_at = reading.wake;
         if self.state.missed_native_start(now, &reading) {
+            // START-44: publish the timeout while the diagnostic runs.
             self.startup_diagnostic.start();
-            // Publish the error once the explanation is ready, without blocking terminal work.
-            if self.startup_diagnostic.checking() {
-                return None;
-            }
             if let Some(hint) = self.startup_diagnostic.hint()
                 && let Some(detail) = reading.detail.as_mut()
             {
@@ -3631,6 +3627,7 @@ impl Actor {
         {
             self.set_status_glyph(glyph);
         }
+        self.state_at = reading.wake;
         if let Some(kept) = self.kept.as_ref() {
             let facts = self.state.kept();
             kept.send_if_modified(|kept| {
@@ -3946,6 +3943,48 @@ mod tests {
         let mut actor = new_actor(start, links, false).unwrap();
         actor.screen = Some(LoggedScreen::create(folder.to_owned(), "a1", cols, rows).await);
         (actor, cli)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_error_publishes_before_its_slow_diagnosis() {
+        let home = crate::test_folder::TestFolder::new("actor-slow-startup-diagnosis");
+        let (messages, _) = messages();
+        let (mut actor, _cli) = test_actor(&home, &messages).await;
+        let started = Instant::now();
+        actor.state.restarted(started, crate::ToolsGiven::Injected);
+        let (release, diagnostic) = oneshot::channel::<String>();
+        actor.startup_diagnostic =
+            StartupDiagnostic::Checking(tokio::spawn(async move { diagnostic.await.ok() }));
+        actor.record_state();
+        assert!(!actor.start_prompt_ready());
+        assert_eq!(actor.state_at, Some(started + super::super::START_TIMEOUT));
+        let mut changes = actor.links.changes.subscribe();
+
+        tokio::time::advance(super::super::START_TIMEOUT).await;
+        actor.publish_state();
+        let AgentsUpdate::Updated { agent } = changes
+            .try_recv()
+            .expect("the startup error is sent at the deadline")
+        else {
+            panic!("expected the agent update");
+        };
+        assert_eq!(agent.state, ManagedAgentState::Error);
+        assert_eq!(agent.tools_reason, Some(ToolsReason::NotConnected));
+        assert_eq!(agent.state_detail.unwrap().text, None);
+        assert!(actor.start_prompt_ready());
+
+        let hint = "The account reached its inotify instance limit";
+        release.send(hint.to_owned()).unwrap();
+        actor.startup_diagnostic.finish().await;
+        actor.publish_state();
+        let AgentsUpdate::Updated { agent } = changes
+            .try_recv()
+            .expect("the completed diagnosis updates the startup error")
+        else {
+            panic!("expected the agent update");
+        };
+        assert_eq!(agent.state, ManagedAgentState::Error);
+        assert_eq!(agent.state_detail.unwrap().text.as_deref(), Some(hint));
     }
 
     // Muse 1.4.25 on Windows, 120 columns by 30 rows. The composer and its cursor are
