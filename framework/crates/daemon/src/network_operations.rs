@@ -536,8 +536,15 @@ impl Daemon {
         args: O::Args,
         time_left: Option<Duration>,
     ) -> Result<Value, ErrorBody> {
-        self.forward_call(target, caller, api::call::<O>(args), None, None, time_left)
-            .await
+        self.forward_call(
+            target,
+            caller,
+            api::call::<O>(args),
+            None,
+            None,
+            time_left.map(|left| Instant::now() + left),
+        )
+        .await
     }
 
     pub(crate) async fn forward_call(
@@ -547,7 +554,7 @@ impl Daemon {
         call: wire::CallParams,
         from_name: Option<String>,
         start_result: Option<wire::MessageRef>,
-        time_left: Option<Duration>,
+        deadline: Option<Instant>,
     ) -> Result<Value, ErrorBody> {
         let request = wire::ForwardParams {
             route: Vec::new(),
@@ -557,7 +564,6 @@ impl Daemon {
             from_name,
             start_result,
         };
-        let deadline = time_left.map(|left| tokio::time::Instant::now() + left);
         self.call_peer(target, request, deadline).await
     }
 
@@ -630,6 +636,8 @@ impl Daemon {
     pub(crate) async fn serve_target(self: &Arc<Self>, request: TargetRequest) {
         let TargetRequest {
             forward,
+            arrived,
+            deadline,
             cancelled,
             reply,
         } = request;
@@ -700,6 +708,8 @@ impl Daemon {
                                 from_name: forward.from_name,
                                 start_result: forward.start_result,
                                 remaining: forward.time_left_ms.map(Duration::from_millis),
+                                arrived,
+                                deadline,
                             }),
                             None,
                         )

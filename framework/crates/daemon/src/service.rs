@@ -57,6 +57,8 @@ pub(crate) struct Forwarded {
     pub(crate) from_name: Option<String>,
     pub(crate) start_result: Option<wire::MessageRef>,
     pub(crate) remaining: Option<Duration>,
+    pub(crate) arrived: tokio::time::Instant,
+    pub(crate) deadline: Option<tokio::time::Instant>,
 }
 
 enum StopRoute {
@@ -194,9 +196,10 @@ impl server::Service for Daemon {
         call: wire::DaemonCall,
         when_full: WhenFull,
         cancel: Cancel,
+        send_arrived: Option<Instant>,
     ) -> Result<Value, api_v1::ErrorBody> {
         let caller = self.local_caller(client).map_err(api::project_error)?;
-        self.run_api_call(&caller, call, when_full, cancel, None, None)
+        self.run_api_call(&caller, call, when_full, cancel, None, send_arrived)
             .await
     }
 
@@ -279,7 +282,7 @@ impl Daemon {
         when_full: WhenFull,
         cancel: Cancel,
         incoming: Option<Forwarded>,
-        send_deadline: Option<Instant>,
+        send_arrived: Option<Instant>,
     ) -> Result<Value, api_v1::ErrorBody> {
         self.call_with_result(
             caller,
@@ -288,7 +291,7 @@ impl Daemon {
             cancel,
             incoming,
             SendControl {
-                deadline: send_deadline,
+                arrived: send_arrived,
                 ..SendControl::default()
             },
         )
@@ -718,6 +721,7 @@ impl Daemon {
                     targets: vec![target],
                 },
             });
+            effect_time_left(deadline)?;
             let response = self
                 .forward_call(
                     &reference.machine_id,
@@ -725,7 +729,7 @@ impl Daemon {
                     call,
                     from_name,
                     None,
-                    effect_time_left(deadline)?,
+                    deadline.map(tokio::time::Instant::from_std),
                 )
                 .await?;
             let (exit, mut label) = api::stop_receipt(response)?;
@@ -830,9 +834,16 @@ impl Daemon {
             let call = api::call::<wire::AgentStart>(args);
             let owed = start_result.clone();
             let result = match effect_time_left(deadline) {
-                Ok(time_left) => {
-                    self.forward_call(&machine, caller, call, name, start_result, time_left)
-                        .await?
+                Ok(_) => {
+                    self.forward_call(
+                        &machine,
+                        caller,
+                        call,
+                        name,
+                        start_result,
+                        deadline.map(tokio::time::Instant::from_std),
+                    )
+                    .await?
                 }
                 Err(_) if has_key => self.forward_start_receipt(&machine, caller, call).await?,
                 Err(error) => return Err(error),
@@ -963,10 +974,11 @@ impl Daemon {
         if reference.machine_id != self.machine_id {
             self.ensure_machine_route(&reference.machine_id, caller)
                 .await?;
-            let time_left = match &action {
-                AgentAction::Type(_, deadline) => effect_time_left(*deadline)?,
+            let deadline = match &action {
+                AgentAction::Type(_, deadline) => *deadline,
                 _ => None,
             };
+            effect_time_left(deadline)?;
             let name = sender_from(caller, self.caller_name(caller)).from_name;
             let result = self
                 .forward_call(
@@ -975,7 +987,7 @@ impl Daemon {
                     action.call(&reference),
                     name,
                     None,
-                    time_left,
+                    deadline.map(tokio::time::Instant::from_std),
                 )
                 .await
                 .map_err(|mut error| {

@@ -88,6 +88,7 @@ struct RouteSave<'a> {
 
 #[derive(Default)]
 pub(crate) struct SendControl {
+    pub(crate) arrived: Option<std::time::Instant>,
     pub(crate) deadline: Option<std::time::Instant>,
     pub(crate) admission: Option<SendAdmission>,
     pub(crate) relay: Option<Arc<RelayLink>>,
@@ -483,6 +484,7 @@ impl Daemon {
         // Admission uses the addressing and storage state. Release that frame before waiting
         // for terminal delivery, retaining only the saved receipt and what settles it.
         let received = facade_base::perf_now!();
+        gate_for_test("before-send-admission");
         let receipt = Box::pin(self.admit_send(caller, args, incoming, cancel, control)).await?;
         let result = receipt.await;
         if let Ok(sent) = &result {
@@ -507,15 +509,22 @@ impl Daemon {
             ));
         }
         let forwarded = incoming.is_some();
-        let limit = incoming
-            .as_ref()
-            .and_then(|call| call.remaining)
-            .map(|remaining| remaining.as_millis().min(u64::MAX as u128) as u64);
-        let budget = match (limit, args.time_left_ms) {
-            (Some(outer), Some(inner)) => Some(outer.min(inner)),
-            (outer, inner) => outer.or(inner),
-        };
         let terminal = matches!(caller, Caller::Terminal { .. });
+        let forward_deadline = incoming.as_ref().and_then(|call| call.deadline);
+        let arrived = incoming
+            .as_ref()
+            .map(|call| call.arrived)
+            .or_else(|| control.arrived.map(Instant::from_std));
+        let budget = args.time_left_ms.map(Duration::from_millis).or_else(|| {
+            forward_deadline
+                .zip(arrived)
+                .map(|(deadline, arrived)| deadline.saturating_duration_since(arrived))
+        });
+        // DAPI-26, SHELL-17. Spend an offered budget from frame arrival, including any wait
+        // for dispatch. MCP supplies its original relay deadline separately.
+        let start = budget.and(arrived).unwrap_or_else(Instant::now);
+        let cutoff = forward_deadline.or_else(|| control.deadline.map(Instant::from_std));
+        let bound = |until: Instant| cutoff.map_or(until, |cutoff| cutoff.min(until));
         let forward_delivery = terminal
             && !forwarded
             && args.time_left_ms.is_some()
@@ -523,40 +532,24 @@ impl Daemon {
                 args.wait_for,
                 Some(wire::SendWait::Delivery | wire::SendWait::Result)
             );
-        let (due, forward_until) = match args.wait_for {
-            None => {
-                let due = Due::within(budget);
-                let until = due.instant;
-                (due, until)
-            }
-            Some(wait) => {
-                let cap = if terminal {
-                    MAX_TERMINAL_SEND
-                } else {
-                    Duration::from_secs(30)
-                };
-                let left = budget
-                    .map(Duration::from_millis)
-                    .unwrap_or_else(delivery_limit)
-                    .min(cap);
-                let window = if terminal && !forwarded {
-                    terminal_send_window(left, wait)
-                } else {
-                    left
-                };
-                let now = Instant::now();
-                let cutoff = control.deadline.map(Instant::from_std);
-                let bound = |until: Instant| cutoff.map_or(until, |cutoff| cutoff.min(until));
-                let due = bound(now + window);
-                // Leave part of the peer exchange for settlement and the receipt, just as for a
-                // local send. The holder caps delivery with the shorter budget in the send args.
-                let forward_until = if forward_delivery {
-                    bound(now + left)
-                } else {
-                    due
-                };
-                (Due::until(due), forward_until)
-            }
+        let default = delivery_limit();
+        let cap = match args.wait_for {
+            None => default,
+            Some(_) if terminal => MAX_TERMINAL_SEND,
+            Some(_) => Duration::from_secs(30),
+        };
+        let left = budget.unwrap_or(default).min(cap);
+        let window = match args.wait_for {
+            Some(wait) if terminal && !forwarded => terminal_send_window(left, wait),
+            _ => left,
+        };
+        let due = Due::until(bound(start + window));
+        // The holder caps delivery with the shorter window. The forward keeps the same
+        // arrival time and uses the rest for settlement and the receipt.
+        let forward_until = if forward_delivery {
+            bound(start + left)
+        } else {
+            due.instant
         };
         let command_request = args.wait_for == Some(wire::SendWait::Result) && terminal;
         if command_request && args.request_id.is_none() {
@@ -759,14 +752,7 @@ impl Daemon {
                     time_left_ms: forward_delivery.then_some(left.as_millis() as u64),
                     ..args.clone()
                 });
-                self.forward_call(
-                    target,
-                    caller,
-                    call,
-                    from_name,
-                    None,
-                    Some(forward_until.saturating_duration_since(Instant::now())),
-                )
+                self.forward_call(target, caller, call, from_name, None, Some(forward_until))
             };
             let delivering = async {
                 let left = send_time_left(until)

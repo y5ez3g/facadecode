@@ -111,8 +111,11 @@ delivery deadline. Pending rows carry that ownership through daemon recovery. Sc
 rows a false value. Receipt replay uses the original decision. Delivery and result waits share the caller's
 remaining budget. A v1 send with no wait field uses a delivery wait.
 
-For a forwarded Shell delivery or result wait, the origin gives the holder a shorter delivery budget
-in the send arguments. Settlement and the receipt use the remaining peer exchange time.
+A local Terminal send with a supplied budget spends it from the decoded call's arrival, before it waits
+for a call slot. MCP sends already have an absolute deadline based on the relay's first receipt. For a
+forwarded Shell delivery or result wait, the origin gives the holder a shorter delivery budget in the
+send arguments. The holder starts it at the forwarding frame's arrival, and the peer exchange deadline
+caps it. The origin keeps the rest of that same exchange budget for settlement and the receipt (DAPI-26).
 
 A command-line result wait belongs to the source daemon and closes with its request. The holder stores the
 reply marker with the original message. Only its verified recipient can answer the associated `cN@machine`
