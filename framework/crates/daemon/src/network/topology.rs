@@ -486,7 +486,19 @@ impl Topology {
         }
         if changed || switched {
             let machines = self.machines();
-            let _ = events.send(Event::RoutesChanged { machines });
+            // NET-4. Capture these paths with the machine rows that produced them.
+            let remembered_routes = machines
+                .iter()
+                .filter(|row| row.route.is_some())
+                .filter_map(|row| {
+                    let route = self.remembered_routes.get(&row.machine_id)?;
+                    Some((row.machine_id.clone(), route.clone()))
+                })
+                .collect();
+            let _ = events.send(Event::RoutesChanged {
+                machines,
+                remembered_routes,
+            });
         }
     }
 

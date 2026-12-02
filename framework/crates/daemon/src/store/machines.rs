@@ -7,6 +7,12 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use super::Store;
 use crate::{SavedConnection, SavedReader, SavedSsh};
 
+pub(crate) struct MachineObservation<'a> {
+    pub(crate) machine_id: &'a str,
+    pub(crate) name: &'a str,
+    pub(crate) remembered_route: Option<&'a [String]>,
+}
+
 pub(super) fn add_tables(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
         "CREATE TABLE saved_connections (
@@ -166,14 +172,40 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn remember_route(&self, id: &str, route: &[String]) -> anyhow::Result<()> {
-        let route = serde_json::to_string(route)?;
-        self.with(|| "remember a saved route".into(), |connection| connection.execute(
-            "INSERT INTO remembered_routes(machine_id, route) VALUES (?1, ?2)
-             ON CONFLICT(machine_id) DO UPDATE SET route = excluded.route WHERE route <> excluded.route",
-            params![id, route],
-        ))?;
-        Ok(())
+    /// NET-4, STORE-2. Persist one observation of the reachable machines and their saved paths.
+    pub(crate) fn remember_topology<'a>(
+        &self,
+        machines: impl Iterator<Item = MachineObservation<'a>>,
+    ) -> anyhow::Result<()> {
+        let mut observed = Vec::new();
+        for machine in machines {
+            let route = machine
+                .remembered_route
+                .map(serde_json::to_string)
+                .transpose()?;
+            observed.push((machine, route));
+        }
+        if observed.is_empty() {
+            return Ok(());
+        }
+        self.transaction(|| "remember the machine topology".into(), |transaction| {
+            let mut contact = transaction.prepare_cached(
+                "INSERT INTO known_machines (machine_id, name, last_seen) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(machine_id) DO UPDATE SET name = excluded.name, last_seen = excluded.last_seen",
+            )?;
+            let mut path = transaction.prepare_cached(
+                "INSERT INTO remembered_routes(machine_id, route) VALUES (?1, ?2)
+                 ON CONFLICT(machine_id) DO UPDATE SET route = excluded.route WHERE route <> excluded.route",
+            )?;
+            let last_seen = facade_base::time::iso_now();
+            for (machine, route) in observed {
+                contact.execute(params![machine.machine_id, machine.name, last_seen])?;
+                if let Some(route) = route {
+                    path.execute(params![machine.machine_id, route])?;
+                }
+            }
+            Ok(())
+        })
     }
 
     pub(crate) fn remembered_routes(&self) -> anyhow::Result<Vec<(String, Vec<String>)>> {
@@ -276,6 +308,104 @@ fn remember_machine(
 mod tests {
     use super::*;
     use crate::test_folder::TestFolder;
+
+    /// NET-4, STORE-2. A rejected route must roll back the contact rows already written in the batch.
+    #[test]
+    fn a_topology_batch_reopens_as_one_complete_version() {
+        let framework = TestFolder::new("machine-topology");
+        let open = || Store::open(&framework, &[]).unwrap().store;
+        let old_path = ["old-hop".into(), "leaf".into()];
+        let new_path = ["new-hop".into(), "leaf".into()];
+        let store = open();
+        store.remember_machine("offline", "offline").unwrap();
+        store
+            .remember_topology(
+                [
+                    MachineObservation {
+                        machine_id: "direct",
+                        name: "old-direct",
+                        remembered_route: None,
+                    },
+                    MachineObservation {
+                        machine_id: "leaf",
+                        name: "old-leaf",
+                        remembered_route: Some(&old_path),
+                    },
+                ]
+                .into_iter(),
+            )
+            .unwrap();
+        let old_contact = "2000-01-01T00:00:00.000Z";
+        store
+            .with(
+                || "prepare the previous topology".into(),
+                |db| {
+                    db.execute("UPDATE known_machines SET last_seen = ?1", [old_contact])?;
+                    db.execute_batch(
+                        "CREATE TRIGGER reject_test_route BEFORE UPDATE ON remembered_routes
+                 BEGIN SELECT RAISE(ABORT, 'test route refusal'); END;",
+                    )
+                },
+            )
+            .unwrap();
+        let update = |store: &Store| {
+            store.remember_topology(
+                [
+                    MachineObservation {
+                        machine_id: "direct",
+                        name: "new-direct",
+                        remembered_route: None,
+                    },
+                    MachineObservation {
+                        machine_id: "leaf",
+                        name: "new-leaf",
+                        remembered_route: Some(&new_path),
+                    },
+                ]
+                .into_iter(),
+            )
+        };
+
+        let error = update(&store).unwrap_err();
+        assert!(
+            error.to_string().contains("test route refusal"),
+            "{error:#}"
+        );
+        drop(store);
+        let store = open();
+        let names = store.known_machine_names().unwrap();
+        assert_eq!(names["direct"], "old-direct");
+        assert_eq!(names["leaf"], "old-leaf");
+        assert_eq!(
+            store.remembered_routes().unwrap(),
+            [("leaf".into(), old_path.to_vec())]
+        );
+        for contact in store.machine_last_seen().unwrap().values() {
+            assert_eq!(contact, old_contact);
+        }
+        store
+            .with(
+                || "allow the next topology".into(),
+                |db| db.execute_batch("DROP TRIGGER reject_test_route"),
+            )
+            .unwrap();
+        update(&store).unwrap();
+        drop(store);
+
+        let store = open();
+        let names = store.known_machine_names().unwrap();
+        assert_eq!(names["direct"], "new-direct");
+        assert_eq!(names["leaf"], "new-leaf");
+        assert_eq!(names["offline"], "offline");
+        assert_eq!(
+            store.remembered_routes().unwrap(),
+            [("leaf".into(), new_path.to_vec())]
+        );
+        let contacts = store.machine_last_seen().unwrap();
+        assert!(contacts["direct"].as_str() > old_contact);
+        assert_eq!(contacts["leaf"], contacts["direct"]);
+        assert_eq!(contacts["offline"], old_contact);
+    }
 
     #[test]
     fn a_version_seven_saved_route_migrates_without_a_reader() {

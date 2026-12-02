@@ -211,6 +211,10 @@ then confirm that the machine IDs and saved routes still work after a local serv
 Trigger each documented SSH cause with OpenSSH. Compare the person's diagnostics with the agent's cause, and check
 that paths supplied by private SSH options stay out of failure output and the daemon log (SEC-13).
 
+For a topology publication, check the names and remembered paths from the same snapshot, the last contact
+of each online peer and the number of store transactions. Interrupt a write in an isolated home, restart the
+daemon and verify it recovers a complete version of the topology (NET-4, STORE-2).
+
 ### R5 Performance and stability
 
 Use the same representative CLI, action and input for local and remote measurements. Measure direct LAN, direct

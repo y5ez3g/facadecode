@@ -100,11 +100,6 @@ impl Network {
         link.recheck = Some(LinkRecheck { replacement, task });
     }
 
-    pub(crate) fn remembered_route(&self, machine_id: &str) -> Option<Vec<String>> {
-        let state = self.0.state.lock().unwrap();
-        state.remembered_routes.get(machine_id).cloned()
-    }
-
     pub(crate) fn remember_route(&self, machine_id: String, route: Vec<String>) {
         let mut state = self.0.state.lock().unwrap();
         let mut seen = BTreeSet::from([state.local.machine_id.as_str()]);
