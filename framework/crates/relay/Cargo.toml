@@ -11,6 +11,8 @@ name = "facade-mcp"
 path = "src/main.rs"
 
 [features]
+# Enable records for this signed measurement build.
+default = ["perf"]
 # Measurement builds: performance records, as `facade_base::perf` writes them.
 perf = []
 

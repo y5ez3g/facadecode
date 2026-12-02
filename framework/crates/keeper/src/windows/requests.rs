@@ -88,6 +88,7 @@ impl Keeper {
 
     fn start(&mut self, id: u64, args: StartArgs) -> Result<(), ErrorBody> {
         let args = KeeperStartArgs::from(args);
+        facade_base::perf_mark!("c4.win.keeper_received", args.agent);
         if self.clis.contains_key(&args.agent) {
             return Err(ErrorBody::invalid_argument(format!(
                 "{} already has a CLI",
@@ -106,7 +107,9 @@ impl Keeper {
             ));
         }
         if self.conpty.is_none() {
+            facade_base::perf_mark!("c4.win.conpty_load", args.agent);
             self.conpty = Some(ConPty::load().map_err(project_error)?);
+            facade_base::perf_mark!("c4.win.conpty_loaded", args.agent);
         }
         let conpty = self.conpty.as_ref().expect("the package was just loaded");
         let cli = Cli::spawn(&args, conpty, &mut self.port).map_err(project_error)?;

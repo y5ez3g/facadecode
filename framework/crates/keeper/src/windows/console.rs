@@ -146,34 +146,51 @@ impl ConPty {
         let cannot_start =
             |detail: String| unavailable(format!("could not start {program}: {detail}"));
         let folder = Path::new(&args.launch.folder);
+        facade_base::perf_mark!("c4.win.command", args.agent);
         let (application, mut command_line) =
             programs::quoted_command(program, &args.launch.args, &args.env, folder)
                 .map_err(cannot_start)?;
         if command_line.last() != Some(&0) {
             command_line.push(0);
         }
+        facade_base::perf_mark!("c4.win.environment", args.agent);
         let environment = environment_block(args)?;
+        facade_base::perf_mark!("c4.win.pipes", args.agent);
         let no_terminal = |err: io::Error| unavailable(format!("could not make a terminal: {err}"));
         let access = OwnerOnly::new().map_err(no_terminal)?;
         let (input_console, input) = pipe(&access, Direction::ToConsole).map_err(no_terminal)?;
         let (output_console, output) =
             pipe(&access, Direction::FromConsole).map_err(no_terminal)?;
+        facade_base::perf_mark!("c4.win.conpty", args.agent);
         let console = self.console(cols, rows, &input_console, &output_console)?;
+        facade_base::perf_mark!("c4.win.conpty_created", args.agent);
         // The console host has its own copies of its ends.
         drop((input_console, output_console));
         let signal = console.signal().map_err(no_terminal)?;
         let job = job().map_err(no_terminal)?;
+        facade_base::perf_mark!("c4.win.job_created", args.agent);
 
         let (process, thread, pid) = console
-            .spawn(&application, &mut command_line, &environment, folder)
+            .spawn(
+                &application,
+                &mut command_line,
+                &environment,
+                folder,
+                &args.agent,
+            )
             .map_err(|err| cannot_start(err.to_string()))?;
-        let ran = join(&job, &process).and_then(|()| resume(&thread));
+        let ran = join(&job, &process).and_then(|()| {
+            facade_base::perf_mark!("c4.win.job_assigned", args.agent, pid);
+            resume(&thread)
+        });
         if let Err(err) = ran {
             // SAFETY: the process is this keeper's and has not run.
             unsafe { TerminateProcess(process.as_raw_handle(), FAILED_START_CODE) };
             return Err(cannot_start(err.to_string()));
         }
+        facade_base::perf_mark!("c4.win.thread_resumed", args.agent, pid);
         console.release();
+        facade_base::perf_mark!("c4.win.console_released", args.agent, pid);
         Ok(Started {
             pid,
             process,
@@ -239,6 +256,7 @@ impl Console<'_> {
         command_line: &mut [u16],
         environment: &[u16],
         folder: &Path,
+        agent: &str,
     ) -> io::Result<(OwnedHandle, OwnedHandle, u32)> {
         let mut size = 0usize;
         // SAFETY: asks only for the size of a list of one attribute.
@@ -279,6 +297,7 @@ impl Console<'_> {
         let application = wide(application.as_os_str());
         let folder = wide(folder.as_os_str());
         facade_base::perf_count!("spawn.cli", 1);
+        facade_base::perf_mark!("c4.win.create_process", agent);
         // SAFETY: every string is NUL-terminated, the environment block ends with two NULs, and
         // the attribute list stays alive for the call; nothing is inherited.
         let ok = unsafe {
@@ -298,6 +317,7 @@ impl Console<'_> {
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
+        facade_base::perf_mark!("c4.win.process_created", agent, created.dwProcessId);
         // SAFETY: CreateProcessW gave these two handles to this process alone.
         let (process, thread) = unsafe {
             (

@@ -11,6 +11,8 @@ name = "facade"
 path = "src/main.rs"
 
 [features]
+# Enable records for this signed measurement build.
+default = ["perf"]
 # Measurement builds: performance records, see `facade_base::perf`.
 perf = [
 	"facade-base/perf",

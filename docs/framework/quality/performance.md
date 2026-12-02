@@ -223,6 +223,11 @@ recompute and compare.
 The breakdowns cited on this page (commits per message, where start and cold-connect time goes, threads under
 load) come from measurement builds' marks and counters, summarized in each run's `summary.json`.
 
+For a Windows start, the keeper's `c4.win.*` marks separate command and environment preparation, pipe creation,
+`CreatePseudoConsole`, job setup, `CreateProcessW`, job assignment and resuming the CLI thread. The process marks
+carry the CLI's PID so a process trace can be matched to the same start. The daemon and relay marks cover the time
+from the keeper's response to the CLI's first output, relay connection and the agent becoming Idle.
+
 ### Earlier baseline: the 0.0.2 acceptance round
 
 Measured in the PR3 acceptance round on 2026-11-30, on the fleet [acceptance](acceptance.md#the-fleet) describes,
