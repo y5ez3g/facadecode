@@ -486,17 +486,10 @@ pub fn run() -> anyhow::Result<()> {
         .map_err(|err| failed(&mut channel, err.into()))?;
     facade_base::perf::start("daemon");
     facade_base::limits::raise_open_files();
-    let workers = if cfg!(windows) {
-        2
-    } else {
-        std::thread::available_parallelism()
-            .map_or(4, |n| n.get())
-            .clamp(2, 16)
-    };
     let mut builder = tokio::runtime::Builder::new_multi_thread();
-    // The daemon owns one blocking pool policy for all platforms (ARCH-6).
+    // The daemon owns one runtime sizing policy for all platforms (ARCH-6).
     builder
-        .worker_threads(workers)
+        .worker_threads(2)
         .thread_name("facade-worker")
         .max_blocking_threads(64)
         .thread_keep_alive(Duration::from_secs(1))
