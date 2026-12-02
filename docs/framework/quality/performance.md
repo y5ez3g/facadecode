@@ -209,9 +209,11 @@ the SSH session uses can be several ms faster than ping, so both are recorded.
   a `host_cpu_error` reason. Before sampling, register the expected services and all agents, including the echo probe.
   The probe contributes resources and the load level counts the agents that carry the workload. A missing or shared
   root PID makes its group's resources null and records the reason in `*_root_errors`. Group CPU needs every registered
-  root at both ends of the interval. A failed table read is a failed sample. The process counts
-  show the coverage of the other-process totals. The summary and table report p50, p95, peak and the number of
-  complete and attempted samples for each resource. CPU baseline samples supply no CPU attempt.
+  root at both ends of the interval. Ramp cooldown registers the daemon and keeper again after stopping the agents.
+  It continues reporting host counters after the services exit on idle (LIFE-39, LIFE-40).
+  A failed table read is a failed sample. The process counts show the coverage of the other-process totals.
+  The summary and table report p50, p95, peak and the number of complete and attempted samples for each resource.
+  CPU baseline samples supply no CPU attempt.
   [Native counter verification](../../../framework/tests/tests/process_sampler.rs)
 - **Real CLIs.** Normal-path cells send one-word prompts to the cheapest available models in isolated Facade
   homes. The stress ramp starts agents in waves of ten, sends counting prompts to make them busy, then measures

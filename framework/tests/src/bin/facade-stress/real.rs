@@ -35,7 +35,8 @@
 //! It stops at once on a failed or repeated message, a start error, a hang or an Error; on echo p95
 //! over `--echo-budget-ms` (16) or delivery p95 over `--message-budget-ms` (1000) it goes one level
 //! further. Each level's screens are saved under `screens/L<n>/`. At the end, every agent of the
-//! home is stopped, also on a panic, and memory is sampled for `--cooldown-seconds`.
+//! home is stopped, also on a panic. The daemon, keeper and machine are sampled during
+//! `--cooldown-seconds`.
 //!
 //! With `--soak-seconds N`, the first level is held instead (`soak.rs`): its agents kept busy for
 //! N seconds and then left idle for `--idle-after-seconds`, and the ramp stops there.
@@ -246,27 +247,6 @@ impl Ramp<'_> {
 
     fn screen(&self, id: &str, lines: u32) -> String {
         stdout(&self.run(&["screen", "-n", &lines.to_string(), id]).1)
-    }
-
-    fn service_pid(&self, service: &str) -> Result<i32, String> {
-        use facade_base::process::ProcessIdentity;
-        use facade_base::unix_process::{Presence, presence};
-
-        let text = std::fs::read_to_string(self.home.join(format!("framework/{service}.lock")))
-            .map_err(|error| format!("could not read {service} lock: {error}"))?;
-        let record: ProcessIdentity = facade_scenarios::serde_json::from_str(text.trim())
-            .map_err(|error| format!("could not parse {service} lock: {error}"))?;
-        let pid = i32::try_from(record.pid)
-            .ok()
-            .filter(|&pid| pid > 0)
-            .ok_or_else(|| format!("{service} lock has no valid PID"))?;
-        match presence(&record)
-            .map_err(|error| format!("could not check {service} PID: {error}"))?
-        {
-            Presence::Running => Ok(pid),
-            Presence::Ended => Err(format!("{service} has exited")),
-            Presence::Inconclusive => Err(format!("could not verify {service} PID")),
-        }
     }
 
     fn save_screen(&self, level: usize, name: &str, id: &str) {
@@ -666,8 +646,8 @@ pub(super) fn ramp(options: &SuiteOptions, recorder: &mut Recorder) {
     write_rows(&ramp.out, &rows, Some(&stop), &clis);
     drop(wire);
     drop(_cleanup);
-    // Does the memory come back?
-    let mut resources = ResourceSampler::default();
+    // Stopping the agents leaves the test home's services running.
+    let mut resources = ResourceSampler::services(&ramp.home);
     let began = Instant::now();
     let mut round = 0;
     while began.elapsed() < Duration::from_secs(options.cooldown_seconds) {
@@ -704,7 +684,7 @@ fn limits(ramp: &Ramp) -> Value {
             json!(shell("/usr/sbin/sysctl -n kern.tty.ptmx_max")),
         );
         #[cfg(target_os = "linux")]
-        if let Ok(pid) = ramp.service_pid("daemon") {
+        if let Ok(pid) = service_pid(&ramp.home, "daemon") {
             let text = std::fs::read_to_string(format!("/proc/{pid}/limits")).unwrap_or_default();
             let lines: Vec<&str> = text
                 .lines()
@@ -947,22 +927,48 @@ fn agent_pid(answer: &Value) -> Result<i32, &'static str> {
         .ok_or("inspect returned no valid PID")
 }
 
-/// Resolve the roots once before the load. A sample then needs no socket or lock-file reads.
-#[derive(Default)]
+fn service_pid(home: &Path, service: &str) -> Result<i32, String> {
+    use facade_base::process::ProcessIdentity;
+    use facade_base::unix_process::{Presence, presence};
+
+    let text = std::fs::read_to_string(home.join(format!("framework/{service}.lock")))
+        .map_err(|error| format!("could not read {service} lock: {error}"))?;
+    let record: ProcessIdentity = facade_scenarios::serde_json::from_str(text.trim())
+        .map_err(|error| format!("could not parse {service} lock: {error}"))?;
+    let pid = i32::try_from(record.pid)
+        .ok()
+        .filter(|&pid| pid > 0)
+        .ok_or_else(|| format!("{service} lock has no valid PID"))?;
+    match presence(&record).map_err(|error| format!("could not check {service} PID: {error}"))? {
+        Presence::Running => Ok(pid),
+        Presence::Ended => Err(format!("{service} has exited")),
+        Presence::Inconclusive => Err(format!("could not verify {service} PID")),
+    }
+}
+
+/// Resolve the roots before each phase. A sample then needs no socket or lock-file reads.
 struct ResourceSampler {
     roots: perf::ProcessRoots,
     process: perf::ProcessSampler,
 }
 
 impl ResourceSampler {
+    fn services(home: &Path) -> Self {
+        let mut roots = perf::ProcessRoots::default();
+        roots.daemon(service_pid(home, "daemon"));
+        roots.keeper(service_pid(home, "keeper"));
+        Self {
+            roots,
+            process: perf::ProcessSampler::default(),
+        }
+    }
+
     fn new<'a>(
         ramp: &Ramp,
         wire: &mut Wire,
         agents: impl IntoIterator<Item = &'a RealAgent>,
     ) -> Self {
-        let mut sampler = Self::default();
-        sampler.roots.daemon(ramp.service_pid("daemon"));
-        sampler.roots.keeper(ramp.service_pid("keeper"));
+        let mut sampler = Self::services(&ramp.home);
         for agent in agents {
             let answer = wire.call("agent.inspect", json!({ "target": agent.id }));
             let pid =
@@ -1674,5 +1680,30 @@ mod tests {
             agent_pid(&json!({"result": {"agent": {"process": "running", "pid": 42}}})),
             Ok(42)
         );
+    }
+
+    #[test]
+    fn cooldown_samples_the_services_after_stopping_the_agents() {
+        use super::{LOADED_TIMEOUT, ResourceSampler, TestHome, alive, wait_until};
+
+        let home = TestHome::new("ramp-cooldown");
+        let sample = || ResourceSampler::services(&home.path).take("ramp", "ramp.real.cooldown", 0);
+        let unavailable = sample().parts;
+        assert!(unavailable["facade_mb"].is_null());
+        for service in ["daemon", "keeper"] {
+            let key = format!("{service}_root_errors");
+            let reason = unavailable[&key][0].as_str().unwrap();
+            assert!(reason.starts_with(&format!("could not read {service} lock")));
+        }
+
+        let agent = home.start_fake("workload");
+        home.run_facade_ok(&["stop", "--local"]);
+        assert!(wait_until(LOADED_TIMEOUT, || !alive(&agent.process)));
+        let cooldown = sample().parts;
+        let daemon = cooldown["daemon_mb"].as_f64().expect("daemon memory");
+        let keeper = cooldown["keeper_mb"].as_f64().expect("keeper memory");
+        assert!(daemon > 0.0 && keeper > 0.0);
+        assert_eq!(cooldown["facade_mb"], daemon + keeper);
+        println!("Cooldown memory: daemon {daemon:.3} MiB, keeper {keeper:.3} MiB");
     }
 }
