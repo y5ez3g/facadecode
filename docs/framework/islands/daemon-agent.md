@@ -423,6 +423,8 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     probe, including an intermediate frame in the prefix. The original text shifted by Space can
     prove a draft from the first paint, before a step can recognize a hint. The final reading still
     determines whether Backspace can erase its Space.
+    A blank paint on the same line with the caret one cell past the written Space's starting
+    caret reads unknown until restoration. The typist leaves unrelated empty readings alone.
     A person's edit or a key call clears remembered verdicts. An interrupted probe supplies no
     new verdict for the edited input.
 - **Never does:** write the terminal (it hands its bytes to the actor); read the screen except through the reading the actor gives it; take the person's keys; touch the database.
