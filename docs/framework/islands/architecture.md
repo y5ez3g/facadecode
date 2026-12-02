@@ -117,9 +117,9 @@ saved settings for the next request.
 
 ### The daemon's threads
 
-- **Runtime**: tokio's multi-thread runtime (`framework/crates/daemon/src/lib.rs` `run`). On macOS and Linux it has as many workers as the
-  machine's parallelism, at least 2 and at most 16, and 4 when the parallelism cannot be read. On Windows it has 2
-  workers. On all three platforms its blocking pool has up to 64 threads, which retire after one second of inactivity.
+- **Runtime**: the daemon uses two Tokio workers on macOS, Linux and Windows
+  (`framework/crates/daemon/src/lib.rs` `run`). Its blocking pool has up to 64 threads, which retire after
+  one second of inactivity. See [the sizing measurements](../quality/performance.md#daemon-sizing-in-004).
 - **Tasks** include one actor for each managed agent with its terminal, screen, state and typist, and one task for each
   connection, call and watch. The layer also follows runs, Guests, results and long waits, sweeps expired data and
   handles idle exit.
@@ -130,6 +130,26 @@ saved settings for the next request.
 
 The keeper's loop and its [Windows completion port](keeper.md#on-windows) are described in
 [keeper](keeper.md#the-loop), and the relay's loop in [relay](relay.md#how-it-works).
+
+### Native process and I/O parameters
+
+Daemon runtime and SQLite sizing are shared policies. The remaining differences follow each
+operating system's process, terminal and transport APIs (ARCH-6).
+
+| Area | macOS and Linux | Windows |
+| --- | --- | --- |
+| Keeper and process exits | A poll loop handles signals and waits for adopted processes using kqueue on macOS and pidfds on Linux. Linux polls the process record every 250 ms when a pidfd is unavailable. | One IOCP loop uses process wait packets and reads up to 64 completions per turn. The daemon polls process handles every 250 ms if the exit notification fails. |
+| Terminal I/O | A nonblocking PTY uses file-descriptor readiness. Full writes retry after 5 ms. macOS retries the PTY allocation once after `ENXIO` and uses `TIOCOUTQ` for unread output. Linux uses `FIONREAD`. | ConPTY uses 128 KiB pipes in each direction and 64 KiB terminal I/O chunks. One shared daemon IOCP thread reads up to 64 completions per turn. A read that repeatedly wakes without bytes waits 1 ms. |
+| Terminal custody | The keeper passes descriptors using `SCM_RIGHTS`. Receive buffers allow 253 descriptors on Linux and 512 on macOS, according to the native limits. | The keeper duplicates native handles and puts each CLI in its own job. |
+| Local transport and identity | Unix sockets report closure through readiness. macOS uses `getpeereid` and `LOCAL_PEERPID` for the peer and waits up to 1 ms per retry for its fork lock before opening a client socket. Linux uses `SO_PEERCRED`. | Named pipes use 64 KiB buffers, an account SID ACL and process and token verification. A 100 ms non-consuming probe checks closure. |
+| Relay | One poll loop reads stdin and the daemon socket. Its startup worker signals through a wake pipe. | The relay waits on an IOCP. An extra thread reads inherited blocking stdin in 64 KiB chunks and posts bytes or EOF. Its startup worker wakes the same IOCP. |
+| Startup records | The client periodically checks the service and the startup record. | The client also watches the startup directory for up to a second at a time. Its notification waits up to 50 ms after a change to observe the temporary-file creation and rename together, within the startup deadline. |
+| Open-file limit | For each service the requested soft limit is 65,536, then 10,240 or 4,096 if the larger values are unavailable. | The services use native handles. |
+
+The underlying parameters are in
+[Base's platform code](../../../framework/crates/base/src/platform/),
+[Keeper's Windows loop](../../../framework/crates/keeper/src/windows/), and
+[Relay's Windows I/O](../../../framework/crates/relay/src/windows.rs).
 
 ### Interfaces between processes
 
