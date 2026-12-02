@@ -131,8 +131,8 @@ flood. In the three pairs above, send p95 fell by 1.3, 0.5 and 1.6 ms.
 - **Cold connect on machines with history.** A new route's agents watch starts after the first foreground reply,
   or after 500 ms when nothing is waiting, so a large snapshot of ended agents no longer delays the first command;
   with a reply still pending, the watch waits for it, at most 3 seconds.
-- **Many printing agents.** At most two screen checkpoints are written at once, and the daemon's blocking pool is
-  64 threads with idle threads retired after a second on every platform. 0.0.2's Linux package fell to about a
+- **Many printing agents.** At most two optional screen checkpoints are written at once, and the daemon's blocking
+  pool is 64 threads with idle threads retired after a second on every platform. 0.0.2's Linux package fell to about a
   dozen messages a minute, each 1.5-3.6 s, when 100 printing agents checkpointed together; the candidate kept
   message p99 under 170 ms with 71 threads instead of 302.
 - **Resuming saved sessions.** `facade resume --local` reads a Claude Code transcript's title records without
@@ -141,6 +141,40 @@ flood. In the three pairs above, send p95 fell by 1.3, 0.5 and 1.6 ms.
   across the console's lost paints on Windows; Muse Code's Enter taken as a newline; Grok Build 1.0.97 on Windows
   typed key by key with Alt+Enter line breaks instead of a paste it could split; a failed delivery whose input box
   is already empty releases the next message, and Facade's own unsent text no longer blocks the next one.
+
+### Daemon sizing in 0.0.4
+
+The daemon uses two Tokio workers on macOS, Linux and Windows. In a 720-second Linux scale test
+with 100 agents printing, the workers were busy for 14.73% and 14.78% of the steady interval.
+A linear extrapolation of the busier worker reaches saturation at about 677 agents at the same
+work per agent. Total daemon CPU includes terminal I/O and blocking work.
+
+To recheck, run `facade-stress --suite scale --only r3 --flooders 100 --flood-seconds 720`.
+For each worker, sample Tokio's `RuntimeMetrics::worker_total_busy_duration` after the first
+15 seconds of the flood and again at its end. Divide the difference by elapsed wall time. Record
+total daemon CPU, memory, and the send and echo tails in the same window.
+
+The daemon uses a 2,000 KiB SQLite page-cache target on macOS, Linux and Windows. Each daemon has
+one write connection and one cache shared by its agents. The paired scale trials change the cache
+target with the worker count and blocking policy held fixed. [Storage](../spec/interfaces/storage.md#rules)
+
+### SQLite writes during local delivery
+
+A successful local delivery writes four times. Each transaction records facts the daemon knows
+at that point.
+
+| Write | When the transaction commits | Linux filesystem sync p50 / p95 (ms) |
+| --- | --- | ---: |
+| Inbox | The daemon saves the message and its number before it acknowledges the inbox. The transaction also records the route for a send with a request ID. | 5.50 / 9.89 |
+| Paste reservation | The typist selects the message when the input is usable and saves the reservation before writing to the terminal. It revokes earlier draft proof in the same transaction. | 4.70 / 7.81 |
+| Draft proof | Once the text renders, the daemon saves the observed draft so recovery can identify the message's own paste. | 4.88 / 9.47 |
+| Settlement | Once the CLI confirms submission, or delivery ends in failure, the daemon saves the outcome before returning a settled receipt. It records any owed result or withdrawal in the same transaction. | 5.25 / 8.56 |
+
+These timings come from 348 deliveries in a Linux test with 100 synthetic flooders at six times
+the standard output per turn. The slowest inbox sync took 247 ms. SQLite's file-lock calls took
+at most 0.051 ms at p95 across the four stages. A follow-up with 284 deliveries found that
+waiting for the Store connection mutex took at most 0.7 µs at p95 across the four stages.
+[Messaging](../spec/messaging.md#rules) · [Storage](../spec/interfaces/storage.md#rules)
 
 ### Known limits
 
