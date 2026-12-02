@@ -282,6 +282,53 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
+/// A deterministic peer for the relay harness smoke test, with no provider or network account.
+#[derive(Default)]
+struct Relay {
+    tag: String,
+    forward: String,
+    reverse: String,
+}
+
+impl Relay {
+    fn receive(&mut self, text: &str) -> Option<serde_json::Value> {
+        let text = text.strip_prefix("📨 Message ")?.split_once('\n')?.1.trim();
+        if let Some(setup) = text.strip_prefix("Relay setup ") {
+            self.tag = setup.split_once('.')?.0.into();
+            self.forward = setup
+                .split_once("ending in -f, send to ")?
+                .1
+                .split_once(". ")?
+                .0
+                .into();
+            self.reverse = setup
+                .split_once("ending in -r, send to ")?
+                .1
+                .split_once(". ")?
+                .0
+                .into();
+            return None;
+        }
+        if text.strip_prefix("Relay stop ") == Some(self.tag.as_str()) {
+            self.tag.clear();
+        }
+        if self.tag.is_empty() {
+            return None;
+        }
+        let (baton, value) = text.strip_prefix("Baton ")?.split_once(" number ")?;
+        baton.strip_prefix(self.tag.as_str())?.strip_prefix('-')?;
+        let peer = if baton.ends_with("-f") {
+            &self.forward
+        } else if baton.ends_with("-r") {
+            &self.reverse
+        } else {
+            return None;
+        };
+        let value = value.parse::<u64>().ok()?.checked_add(1)?;
+        Some(serde_json::json!({ "to": peer, "text": format!("Baton {baton} number {value}") }))
+    }
+}
+
 struct FakeCli {
     codex_input: bool,
     /// It reads its keys as a console gives them.
@@ -301,6 +348,7 @@ struct FakeCli {
     server: Option<std::process::Child>,
     /// Replies sent by [`FakeCli::auto_reply`].
     replies: u64,
+    relay: Option<Relay>,
     /// The session selected.
     session: Option<String>,
     /// It draws Antigravity's screen and takes its plugin.
@@ -524,8 +572,16 @@ impl FakeCli {
             .and_then(|(_, rest)| rest.split_once('('))
             .and_then(|(_, rest)| rest.split_once(')'))
             .map(|(address, _)| address);
-        let (Some(message), Some(sender), Some(server)) = (message, sender, self.server.as_mut())
-        else {
+        let (Some(message), Some(sender)) = (message, sender) else {
+            return;
+        };
+        self.send_message(serde_json::json!({
+            "to": sender, "reply_to": message, "text": format!("perf-reply {n}"),
+        }));
+    }
+
+    fn send_message(&mut self, arguments: serde_json::Value) {
+        let Some(server) = self.server.as_mut() else {
             return;
         };
         let Some(input) = server.stdin.as_mut() else {
@@ -536,7 +592,7 @@ impl FakeCli {
             "jsonrpc": "2.0", "id": 1000 + self.replies, "method": "tools/call",
             "params": {
                 "name": "send_message",
-                "arguments": { "to": sender, "reply_to": message, "text": format!("perf-reply {n}") },
+                "arguments": arguments,
             },
         });
         let _ = writeln!(input, "{call}");
@@ -579,6 +635,11 @@ impl FakeCli {
             let _ = log.write_all(format!("{}\n", encode_log_entry(at, &text)).as_bytes());
         }
         self.auto_reply(&text);
+        if let Some(relay) = &mut self.relay
+            && let Some(arguments) = relay.receive(&text)
+        {
+            self.send_message(arguments);
+        }
         if self.agy {
             if first.trim() == "/mcp" {
                 self.open_panel();
@@ -1969,6 +2030,9 @@ fn run() -> anyhow::Result<()> {
         exit: None,
         server,
         replies: 0,
+        relay: std::env::var("FAKECLI_RELAY")
+            .is_ok_and(|v| v == "1")
+            .then(Relay::default),
         session: None,
         agy,
         muse: std::env::var("FAKECLI_LOOK").is_ok_and(|look| look == "muse"),

@@ -2,7 +2,7 @@
 //!
 //! - `samples.jsonl`: one [`Sample`] per line, appended as each is taken ([`Recorder`]);
 //! - `manifest.json`: the build, the machine's role and hardware, and the run's times ([`manifest`]);
-//! - `summary.json` and `table.md`: per cell its count, failures, p50 and p95 by nearest rank with
+//! - `summary.json` and `table.md`: per cell its count, failures, p50, p95 and p99 by nearest rank with
 //!   their 95% intervals, and, where the cell knows the part it cannot avoid (`l_ms`), Facade's own
 //!   time E = T - L and the share of samples within the budget max(10 ms, 10% of T) ([`summarize`]);
 //! - `compare.json`: each cell against a baseline's summary, and whether it moved beyond the noise
@@ -394,7 +394,7 @@ fn binomial_cdf(n: usize, p: f64) -> Vec<f64> {
         .collect()
 }
 
-/// p50, p95, mean, min, max and the intervals of p50 and p95.
+/// p50, p95, p99, mean, min, max and the intervals of p50 and p95.
 fn distribution(mut values: Vec<f64>) -> Value {
     values.retain(|value| value.is_finite());
     values.sort_by(f64::total_cmp);
@@ -405,6 +405,7 @@ fn distribution(mut values: Vec<f64>) -> Value {
     json!({
         "n": values.len(),
         "p50": nearest_rank(&values, 0.50), "p95": nearest_rank(&values, 0.95),
+        "p99": nearest_rank(&values, 0.99),
         "mean": mean, "min": values[0], "max": values[values.len() - 1],
         "p50_interval": quantile_interval(&values, 0.50),
         "p95_interval": quantile_interval(&values, 0.95),
@@ -602,8 +603,8 @@ pub fn table(summary: &Value) -> String {
     let timed: Vec<&Value> = cells.iter().filter(|cell| cell["kind"] == "time").collect();
     if !timed.is_empty() {
         text.push_str(
-            "| Cell | n | Failed | p50 ms (95% interval) | p95 ms (95% interval) | E p50 ms | E p95 ms | E within budget | Pass |\n\
-             | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n",
+            "| Cell | n | Failed | p50 ms (95% interval) | p95 ms (95% interval) | p99 ms | Max ms | E p50 ms | E p95 ms | E within budget | Pass |\n\
+             | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n",
         );
         for cell in timed {
             let t = &cell["t_ms"];
@@ -620,12 +621,14 @@ pub fn table(summary: &Value) -> String {
                 .map(|share| format!("{:.1}%", share * 100.0))
                 .unwrap_or_else(|| "–".into());
             text.push_str(&format!(
-                "| {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+                "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
                 cell["cell"].as_str().unwrap_or_default(),
                 cell["n"],
                 cell["failures"],
                 interval("p50"),
                 interval("p95"),
+                ms(&t["p99"]),
+                ms(&t["max"]),
                 ms(&cell["e_ms"]["p50"]),
                 ms(&cell["e_ms"]["p95"]),
                 share,
