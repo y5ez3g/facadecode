@@ -73,6 +73,24 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/facade-tests"
           TMPDIR="$RUNNER_TEMP/facade-tests" scripts/test-all.sh
+      - name: Verify the named Windows Muse regression
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: powershell
+        run: |
+          $test = 'a_muse_batch_refusal_keeps_credentials_out_of_errors_notes_and_logs'
+          $scope = Join-Path $env:RUNNER_TEMP ('facade-muse.' + [IO.Path]::GetRandomFileName())
+          New-Item -ItemType Directory -Path $scope | Out-Null
+          $env:FACADE_HOME = Join-Path $scope 'home'
+          $env:TMP = $scope
+          $env:TEMP = $scope
+          $env:TMPDIR = $scope
+          $result = & cargo test --locked --color never -p facade-scenarios --test configuration $test -- --exact --test-threads=1 --format pretty --color never
+          $code = $LASTEXITCODE
+          $result
+          if ($code -ne 0) { exit $code }
+          if ($result -notcontains "test $test ... ok") {
+            throw "Expected a passing result for $test."
+          }
       # Its temporary folder is .test-temp, beside the checkout
       - name: Tests on Windows
         if: ${{ !cancelled() && runner.os == 'Windows' }}
