@@ -211,12 +211,12 @@ the SSH session uses can be several ms faster than ping, so both are recorded.
   `*_cpu_host_percent` divides that result by the number of online logical cores. The whole-machine CPU reading
   uses the newest baseline at least 1.5 seconds earlier and reports the window in `host_cpu_window_s`. Linux counts
   iowait as idle and checks every CPU field for a decrease. An invalid host window records a null percentage and
-  a `host_cpu_error` reason. Before sampling, register the PID and birth value of each expected service and agent,
-  including the echo probe, and verify the identity from the first snapshot. The probe contributes resources and the
-  load level counts the agents that carry the workload. A missing, shared or reused root PID makes its group's
-  resources null and records the reason in `*_root_errors`. Group CPU needs every registered
-  root at both ends of the interval. Ramp cooldown registers the daemon and keeper again after stopping the agents.
-  It continues reporting host counters after the services exit on idle (LIFE-39, LIFE-40).
+  a `host_cpu_error` reason. Before sampling, read each service identity from its lock and every agent identity,
+  including the echo probe, from the daemon's launch record. Verify the PID and birth value at registration and from
+  the first snapshot. The probe contributes resources and the load level counts the agents that carry the workload.
+  A missing, shared or reused root PID makes its group's resources null and records the reason in `*_root_errors`.
+  Group CPU needs every registered root at both ends of the interval. Ramp cooldown registers the daemon and keeper
+  again after stopping the agents. It continues reporting host counters after the services exit on idle (LIFE-39, LIFE-40).
   A failed table read is a failed sample. The process counts show the coverage of the other-process totals.
   The summary and table report p50, p95, peak and the number of complete and attempted samples for each resource.
   CPU baseline samples supply no CPU attempt.
