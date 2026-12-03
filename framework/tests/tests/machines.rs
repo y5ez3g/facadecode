@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Child, Stdio};
+use std::process::{Child, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -2083,8 +2083,13 @@ struct ObservedMachineLink {
     front_socket: facade_base::paths::ClientSocket,
     peer_socket: facade_base::paths::ClientSocket,
     pumps: Option<[std::thread::JoinHandle<()>; 2]>,
-    from_front: std::sync::mpsc::Receiver<Value>,
-    from_peer: std::sync::mpsc::Receiver<Value>,
+    from_front: std::sync::mpsc::Receiver<ObservedFrame>,
+    from_peer: std::sync::mpsc::Receiver<ObservedFrame>,
+}
+
+struct ObservedFrame {
+    at: Instant,
+    body: Value,
 }
 
 const LIVE_ADVERTISE_PROBE: u64 = 10_000;
@@ -2102,15 +2107,20 @@ fn advertises_route(frame: &Value, destination: &str) -> bool {
         })
 }
 
+fn forwards_call(frame: &Value, operation: &str) -> bool {
+    frame["method"] == "forward" && frame["params"]["params"]["op"] == operation
+}
+
 impl ObservedMachineLink {
     fn open(front: &TestHome, peer: &TestHome) -> Self {
-        Self::with_advertise_probe(front, peer, None)
+        Self::bridge(front, peer, None, None)
     }
 
-    fn with_advertise_probe(
+    fn bridge(
         front: &TestHome,
         peer: &TestHome,
         probe: Option<Arc<AdvertiseProbe>>,
+        unanswered_call: Option<&'static str>,
     ) -> Self {
         Self::handoff(
             front,
@@ -2118,6 +2128,7 @@ impl ObservedMachineLink {
             json!({ "kind": "temporary", "transport": { "kind": "bridge" } }),
             probe,
             None,
+            unanswered_call,
         )
     }
 
@@ -2127,6 +2138,7 @@ impl ObservedMachineLink {
         arguments: Value,
         probe: Option<Arc<AdvertiseProbe>>,
         legacy_route_error: Option<Value>,
+        unanswered_call: Option<&'static str>,
     ) -> Self {
         let mut outgoing = ManualReadClient::open(front);
         let transport = arguments["transport"]["kind"].clone();
@@ -2165,10 +2177,7 @@ impl ObservedMachineLink {
                     if let Some((pending, error)) = legacy_route_error.as_deref()
                         && let Some(id) = frame["id"].as_u64()
                     {
-                        if front
-                            && frame["method"] == "forward"
-                            && frame["params"]["params"]["op"] == "internal.ensure_route"
-                        {
+                        if front && forwards_call(&frame, "internal.ensure_route") {
                             pending.lock().unwrap().insert(id);
                         } else if !front
                             && frame.get("method").is_none()
@@ -2183,7 +2192,10 @@ impl ObservedMachineLink {
                             frame["method"].as_str(),
                             Some("connected" | "connect_failed")
                         );
-                    let _ = observed.send(frame.clone());
+                    let _ = observed.send(ObservedFrame {
+                        at: Instant::now(),
+                        body: frame.clone(),
+                    });
                     let live_table = frame["method"] == "advertise" && frame.get("id").is_none();
                     let control_reply = probe.is_some()
                         && front
@@ -2194,7 +2206,9 @@ impl ObservedMachineLink {
                         && probe
                             .as_ref()
                             .is_some_and(|probe| !probe.allow_live_tables.load(Ordering::SeqCst));
-                    if endpoint_notice || control_reply || held_table {
+                    let dropped_call =
+                        front && unanswered_call.is_some_and(|op| forwards_call(&frame, op));
+                    if endpoint_notice || control_reply || held_table || dropped_call {
                         continue;
                     }
                     if writeln!(target, "{frame}").is_err() {
@@ -2243,16 +2257,24 @@ impl Drop for ObservedMachineLink {
 }
 
 fn observed_frame(
-    frames: &std::sync::mpsc::Receiver<Value>,
+    frames: &std::sync::mpsc::Receiver<ObservedFrame>,
+    expected: &str,
+    matches: impl FnMut(&Value) -> bool,
+) -> Value {
+    timed_observed_frame(frames, expected, matches).body
+}
+
+fn timed_observed_frame(
+    frames: &std::sync::mpsc::Receiver<ObservedFrame>,
     expected: &str,
     mut matches: impl FnMut(&Value) -> bool,
-) -> Value {
-    let deadline = std::time::Instant::now() + LOADED_TIMEOUT;
+) -> ObservedFrame {
+    let deadline = Instant::now() + LOADED_TIMEOUT;
     loop {
         let frame = frames
-            .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .unwrap_or_else(|error| panic!("expected {expected}: {error}"));
-        if matches(&frame) {
+        if matches(&frame.body) {
             return frame;
         }
     }
@@ -2573,7 +2595,7 @@ fn initial_and_live_machine_advertisements_route_exact_calls() {
         allow_live_tables: AtomicBool::new(false),
         destination: later_id.clone(),
     });
-    let bridge = ObservedMachineLink::with_advertise_probe(&origin, &middle, Some(probe.clone()));
+    let bridge = ObservedMachineLink::bridge(&origin, &middle, Some(probe.clone()), None);
     let welcomed = observed_frame(&bridge.from_peer, "authenticated machine hello", |frame| {
         frame["id"] == 0 && frame["result"]["machine_id"] == middle_id
     });
@@ -3226,6 +3248,7 @@ fn released_builds_keep_saved_cold_dials_compatible() {
                 "transport": { "kind": "ssh", "ssh_destination": "peer", "remote_home": remote.path },
                 "expected_machine_id": peer_id,
             }),
+            None,
             None,
             None,
         );
@@ -4579,7 +4602,7 @@ fn an_unwaited_peer_failure_reports_one_qualified_notice_after_retry() {
     let mut replay = None;
     let mut forwarded = Vec::new();
     let deadline = Instant::now() + secs(8);
-    while let Ok(frame) = bridge
+    while let Ok(ObservedFrame { body: frame, .. }) = bridge
         .from_peer
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
     {
@@ -5427,7 +5450,7 @@ fn a_remote_childs_wait_notice_reaches_its_creator_once() {
             .from_peer
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         {
-            Ok(frame) => assert!(!is_notice(&frame), "repeated notice: {frame}"),
+            Ok(frame) => assert!(!is_notice(&frame.body), "repeated notice: {}", frame.body),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
             Err(error) => panic!("the holder link closed during the wait: {error}"),
         }
@@ -7178,6 +7201,7 @@ fn a_legacy_hop_cannot_publish_raw_ssh_details() {
             "code": -32000, "message": raw,
             "data": { "reason": "unavailable", "details": { "message": raw } },
         })),
+        None,
     );
     wait_for_route(&origin, &leaf_id, &[&middle_id, &leaf_id]);
     let observer = origin.start_named_fake("observer", &[]);
@@ -7240,44 +7264,63 @@ fn a_first_hop_that_needs_a_login_names_the_machine_behind_it() {
     );
 }
 
-/// A peer whose daemon stopped answering keeps its session open. `facade status` waits for its
-/// CLIs no longer than a query waits for an awake machine, 10 seconds, says why for that machine,
-/// and lists the others. SIGSTOP holds the daemon, so the test runs on Unix.
-#[cfg(unix)]
-#[test]
-fn status_lists_other_machines_when_one_session_stops_answering() {
+fn query_with_one_silent_machine(command: &str, operation: &'static str) -> Output {
     let origin = TestHome::new("silent-origin");
     let good = TestHome::new("silent-good");
     let silent = TestHome::new("silent-peer");
-    install_machine_ssh(
-        &[("origin", &origin), ("good", &good), ("silent", &silent)],
-        &test_binaries().facade,
-    );
     name_machine(&origin, "origin");
     let good_id = name_machine(&good, "good");
     let silent_id = name_machine(&silent, "silent");
-    add_saved(&origin, "good", &good);
-    add_saved(&origin, "silent", &silent);
+    let answering = ObservedMachineLink::open(&origin, &good);
+    // The query goes unanswered on an open link while the peer keeps pinging its keeper (KAPI-11).
+    let unanswered = ObservedMachineLink::bridge(&origin, &silent, None, Some(operation));
     wait_for_route(&origin, &good_id, &[&good_id]);
     wait_for_route(&origin, &silent_id, &[&silent_id]);
 
-    // The session stays open while the daemon behind it answers nothing.
-    let daemon = silent.lock_record("daemon").unwrap().0.to_string();
-    let signal = |name: &str| {
-        let sent = std::process::Command::new("kill")
-            .args([name, &daemon])
-            .status()
-            .unwrap();
-        assert!(sent.success(), "kill {name} {daemon}");
-    };
-    signal("-STOP");
-    let began = Instant::now();
-    let output = origin.run_facade(&["status"]);
-    let took = began.elapsed();
-    signal("-CONT");
+    let pid = silent.daemon_pid().expect("the silent peer's daemon");
+    let output = origin.run_facade(&[command]);
+    assert!(
+        output.status.success(),
+        "{}{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let query = |frame: &Value| forwards_call(frame, operation);
+    let sent = timed_observed_frame(
+        &unanswered.from_front,
+        "a query to the silent machine",
+        query,
+    );
+    let budget = &sent.body["params"]["time_left_ms"];
+    assert!(
+        budget.as_u64().is_some_and(|ms| (1..=10_000).contains(&ms)),
+        "{command} sent a query with budget {budget} ms"
+    );
+    let cancelled = timed_observed_frame(
+        &unanswered.from_front,
+        "cancellation of the timed-out query",
+        |frame| frame["method"] == "cancel" && frame["params"]["id"] == sent.body["id"],
+    );
+    // Allow the bridge to be scheduled after the daemon's 10-second deadline.
+    let waited = cancelled.at.duration_since(sent.at);
+    assert!(
+        waited < secs(25),
+        "{command} query took {waited:?} to cancel"
+    );
+    let request = observed_frame(&answering.from_front, "a query to the other machine", query);
+    observed_frame(&answering.from_peer, "the other machine's reply", |frame| {
+        frame["id"] == request["id"] && frame.get("result").is_some()
+    });
+    wait_for_route(&origin, &silent_id, &[&silent_id]);
+    assert_eq!(silent.daemon_pid(), Some(pid));
+    output
+}
 
+/// NET-26. `facade status` names an awake machine whose query timed out and lists the others.
+#[test]
+fn status_lists_other_machines_when_one_session_stops_answering() {
+    let output = query_with_one_silent_machine("status", "cli.list");
     let said = stdout(&output);
-    assert!(output.status.success(), "{said}{}", stderr(&output));
     let row = |name: &str| {
         said.lines()
             .find(|line| line.starts_with(&format!("{name} ")))
@@ -7289,49 +7332,13 @@ fn status_lists_other_machines_when_one_session_stops_answering() {
         "{said}"
     );
     assert!(!row("good").contains("could not be listed"), "{said}");
-    // The silent machine's 10 seconds and the other machine's listing. Without the limit, status
-    // would wait for as long as the daemon stays stopped.
-    assert!(took < secs(25), "status took {took:?}: {said}");
 }
 
-/// A peer whose daemon stopped answering keeps its session open. A person's `facade resume` waits
-/// for its sessions no longer than a query waits for an awake machine, 10 seconds, names that
-/// machine, and still hears from the others. SIGSTOP holds the daemon, so the test runs on Unix.
-#[cfg(unix)]
+/// NET-26. `facade resume` warns when an awake machine times out and receives the other machine's reply.
 #[test]
 fn resume_lists_other_machines_when_one_session_stops_answering() {
-    let origin = TestHome::new("resume-silent-origin");
-    let good = TestHome::new("resume-silent-good");
-    let silent = TestHome::new("resume-silent-peer");
-    install_machine_ssh(
-        &[("origin", &origin), ("good", &good), ("silent", &silent)],
-        &test_binaries().facade,
-    );
-    name_machine(&origin, "origin");
-    let good_id = name_machine(&good, "good");
-    let silent_id = name_machine(&silent, "silent");
-    add_saved(&origin, "good", &good);
-    add_saved(&origin, "silent", &silent);
-    wait_for_route(&origin, &good_id, &[&good_id]);
-    wait_for_route(&origin, &silent_id, &[&silent_id]);
-
-    // The session stays open while the daemon behind it answers nothing.
-    let daemon = silent.lock_record("daemon").unwrap().0.to_string();
-    let signal = |name: &str| {
-        let sent = std::process::Command::new("kill")
-            .args([name, &daemon])
-            .status()
-            .unwrap();
-        assert!(sent.success(), "kill {name} {daemon}");
-    };
-    signal("-STOP");
-    let began = Instant::now();
-    let output = origin.run_facade(&["resume"]);
-    let took = began.elapsed();
-    signal("-CONT");
-
+    let output = query_with_one_silent_machine("resume", "internal.resume_records");
     let said = stderr(&output);
-    assert!(output.status.success(), "{}{said}", stdout(&output));
     let warning = |name: &str| {
         said.lines()
             .find(|line| line.starts_with(&format!("warning: Could not query machine \"{name}\"")))
@@ -7340,7 +7347,4 @@ fn resume_lists_other_machines_when_one_session_stops_answering() {
     let silent_warning = warning("silent").unwrap_or_else(|| panic!("no silent warning: {said}"));
     assert!(silent_warning.contains("The request timed out."), "{said}");
     assert_eq!(warning("good"), None, "{said}");
-    // The silent machine's 10 seconds; the machines are asked at once. Without the limit, resume
-    // would wait for as long as the daemon stays stopped.
-    assert!(took < secs(25), "resume took {took:?}: {said}");
 }
