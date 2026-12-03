@@ -1,6 +1,7 @@
 Show Facade Framework or agent status.
 
-Without arguments, wakes Facade Framework and saved machines and lists the CLIs each can start.
+Without arguments, shows this machine and your saved machines, and the CLIs each can start.
+Starts Facade Framework on them if it is not running.
 Pass an agent to inspect its state, working directory, and launch details.
 
 Usage: facade status [AGENT]

@@ -45,8 +45,14 @@ pub(super) struct FailedAttempt {
     pub(super) sleeping: bool,
     cause: Option<SshCause>,
     pub(super) interaction: Option<SshInteraction>,
+    login_failure: Option<SavedLoginFailure>,
     person_message: Option<String>,
     install_help: Option<String>,
+}
+
+struct SavedLoginFailure {
+    recognized: bool,
+    timed_out: bool,
 }
 
 impl From<ErrorBody> for FailedAttempt {
@@ -56,6 +62,7 @@ impl From<ErrorBody> for FailedAttempt {
             sleeping: false,
             cause: None,
             interaction: None,
+            login_failure: None,
             person_message: None,
             install_help: None,
         }
@@ -69,6 +76,7 @@ impl FailedAttempt {
             sleeping: true,
             cause: None,
             interaction: None,
+            login_failure: None,
             person_message: None,
             install_help: None,
         }
@@ -105,6 +113,7 @@ impl FailedAttempt {
             interaction,
             sleeping: false,
             cause,
+            login_failure: None,
             person_message: None,
             install_help: None,
         }
@@ -154,16 +163,7 @@ impl FailedAttempt {
         error
     }
 
-    fn describe_saved_login(&mut self, destination: &str, recognized: bool, timed_out: bool) {
-        let destination = destination.strip_prefix("ssh://").unwrap_or(destination);
-        let address = destination
-            .rsplit_once('@')
-            .map_or(destination, |(_, host)| host);
-        let waiting_for = if recognized {
-            "the remote Facade bootstrap to report its home and build"
-        } else {
-            "the remote login to respond"
-        };
+    fn record_saved_login_failure(&mut self, recognized: bool, timed_out: bool) {
         if self.interaction.is_none() && (timed_out || self.cause.is_none()) {
             let cause = if timed_out {
                 SshCause::Timeout
@@ -173,6 +173,38 @@ impl FailedAttempt {
             self.error.message = cause.message().into();
             self.cause = Some(cause);
         }
+        self.login_failure = Some(SavedLoginFailure {
+            recognized,
+            timed_out,
+        });
+    }
+
+    /// NET-15, SEC-13. Prepare the shared local-person diagnostic once the saved name is known.
+    pub(super) fn describe_saved_login(&mut self, machine: &str, destination: &str) {
+        let Some(SavedLoginFailure {
+            recognized,
+            timed_out,
+        }) = self.login_failure.take()
+        else {
+            return;
+        };
+        let destination = destination.strip_prefix("ssh://").unwrap_or(destination);
+        if timed_out && !recognized && self.interaction.is_none() {
+            self.person_message = Some(format!(
+                "Could not connect to {machine} at {destination}: the login did not respond within {} seconds. \
+                 If its address changed, run 'facade machine add' again with the new address.",
+                wire::INTRODUCTION_TIMEOUT.as_secs()
+            ));
+            return;
+        }
+        let address = destination
+            .rsplit_once('@')
+            .map_or(destination, |(_, host)| host);
+        let waiting_for = if recognized {
+            "the remote Facade bootstrap to report its home and build"
+        } else {
+            "the remote login to respond"
+        };
         let cause = &self.error.message;
         let mut message = format!(
             "SSH to saved destination {address:?} failed while waiting for {waiting_for}. {cause}"
@@ -480,11 +512,7 @@ impl Pipes {
                     attempt.error.data.reason.as_str(),
                     "unavailable" | "ssh_interaction_required"
                 ) {
-                    attempt.describe_saved_login(
-                        &ssh.config.ssh_destination,
-                        recognized,
-                        timed_out,
-                    );
+                    attempt.record_saved_login_failure(recognized, timed_out);
                 }
                 Err(FailedLogin {
                     attempt,
@@ -970,7 +998,8 @@ mod tests {
             wire::error("unavailable", "SSH failed."),
             false,
         );
-        failure.describe_saved_login("user@saved-peer", false, false);
+        failure.record_saved_login_failure(false, false);
+        failure.describe_saved_login("lab-peer", "user@saved-peer");
         let agent = failure.for_caller(false);
         let person = failure.for_caller(true);
         assert_eq!(agent.data.reason, "ssh_interaction_required");
@@ -984,6 +1013,22 @@ mod tests {
             assert!(!response.contains("private-key-7"), "{response}");
             assert!(!response.contains("private-config-7"), "{response}");
         }
+    }
+
+    /// NET-15, SEC-13. A login timeout identifies the saved address only to the local person.
+    #[test]
+    fn a_saved_login_timeout_names_the_machine_and_address_for_the_person() {
+        let mut failure = FailedAttempt::from(wire::error("unavailable", "SSH failed."));
+        failure.record_saved_login_failure(false, true);
+        failure.describe_saved_login("lab-peer", "ssh://user@192.0.2.7");
+
+        let cause = "The SSH connection timed out.";
+        assert_eq!(failure.for_caller(false), wire::error("unavailable", cause));
+        assert_eq!(failure.ssh_error().as_deref(), Some(cause));
+        let diagnostic = "Could not connect to lab-peer at user@192.0.2.7: the login did not respond within 10 seconds. \
+                          If its address changed, run 'facade machine add' again with the new address.";
+        assert_eq!(failure.person_diagnostic().as_deref(), Some(diagnostic));
+        assert_eq!(failure.for_caller(true).message, diagnostic);
     }
 
     #[test]
