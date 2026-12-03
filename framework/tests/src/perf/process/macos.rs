@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::c_char;
 use std::io;
+use std::mem::{offset_of, size_of};
 use std::sync::OnceLock;
 
 use super::{Machine, Map, Process, Processes, Role, Value, json};
@@ -135,7 +136,19 @@ pub(in crate::perf) fn vm_stats() -> Option<libc::vm_statistics64> {
             &mut count,
         )
     };
-    (result == 0 && count == libc::HOST_VM_INFO64_COUNT).then_some(stats)
+    vm_reply_covers_sample(result, count).then_some(stats)
+}
+
+fn vm_reply_covers_sample(
+    result: libc::kern_return_t,
+    count: libc::mach_msg_type_number_t,
+) -> bool {
+    // Mach counts integer words. Older kernels return a shorter revision of this structure.
+    // The compressor count is the last field used by the memory and paging samples.
+    const MIN_COUNT: libc::mach_msg_type_number_t =
+        (offset_of!(libc::vm_statistics64, compressor_page_count) + size_of::<libc::natural_t>())
+            .div_ceil(size_of::<libc::integer_t>()) as libc::mach_msg_type_number_t;
+    result == libc::KERN_SUCCESS && (MIN_COUNT..=libc::HOST_VM_INFO64_COUNT).contains(&count)
 }
 
 pub(in crate::perf) fn physical_bytes() -> Option<u64> {
@@ -207,4 +220,23 @@ pub(in crate::perf) fn paging(vm: Option<&libc::vm_statistics64>) -> Map<String,
 pub(super) fn host() -> (Machine, Map<String, Value>) {
     let vm = vm_stats();
     (machine(vm.as_ref()), paging(vm.as_ref()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::vm_reply_covers_sample;
+
+    #[test]
+    fn vm_reply_length_must_cover_the_sampled_fields_and_fit_the_buffer() {
+        for count in [33, 36, 38, libc::HOST_VM_INFO64_COUNT] {
+            assert!(vm_reply_covers_sample(libc::KERN_SUCCESS, count), "{count}");
+        }
+        for count in [0, 32, libc::HOST_VM_INFO64_COUNT + 1] {
+            assert!(
+                !vm_reply_covers_sample(libc::KERN_SUCCESS, count),
+                "{count}"
+            );
+        }
+        assert!(!vm_reply_covers_sample(libc::KERN_FAILURE, 38));
+    }
 }

@@ -285,9 +285,11 @@ the SSH session uses can be several ms faster than ping, so both are recorded.
   assigns each process once to the daemon, keeper, relays, Windows console hosts, a CLI's process trees, or other
   processes. `facade_mb` covers the daemon, keeper and relays. `cli_<name>_mb` is a CLI's total and
   `agent_<name>_mb` is its median per-agent memory. The memory measure is physical footprint on macOS, PSS
-  on Linux and private working set with private commit on Windows. Process CPU counters are converted from Mach
-  ticks using the macOS timebase, from ticks at `_SC_CLK_TCK` on Linux, and from 100 ns units on Windows. Each
-  interval matches the PID and creation time at both ends. `*_cpu_percent` is relative to one logical core, and
+  on Linux and private working set with private commit on Windows. macOS host memory uses active, wired and
+  compressor pages. The Mach reply must include those counters and the paging counters and fit the supplied buffer.
+  Process CPU counters are converted from Mach ticks using the macOS timebase, from ticks at `_SC_CLK_TCK` on Linux,
+  and from 100 ns units on Windows. Each interval matches the PID and creation time at both ends.
+  `*_cpu_percent` is relative to one logical core, and
   `*_cpu_host_percent` divides that result by the number of online logical cores. The whole-machine CPU reading
   uses the newest baseline at least 1.5 seconds earlier and reports the window in `host_cpu_window_s`. Linux counts
   iowait as idle and checks every CPU field for a decrease. An invalid host window records a null percentage and
