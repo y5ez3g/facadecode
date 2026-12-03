@@ -48,11 +48,8 @@ flowchart TD
     twice.
 11. **MSG-11** A managed agent sees one `📨 Message mN from <sender>` line above the text. An agent or Guest
     sender appears as `Name (address)` when its name is known. A waiting Shell request shows
-    `from command line (cN@machine)`. A reply adds `· in reply to mK`. The line ends with
-    `· only send_message reaches the sender: answer with send_message(to="address", reply_to="mN", text=…)`.
-    The agent copies the sender address and the delivered message's own ID exactly and passes its answer as
-    `text`. A Shell message without a reply address shows
-    `from command line · no reply address: answer in your terminal`. A notice starts with
+    `from command line (cN@machine)`. A plain Shell message shows `from command line`. A reply adds
+    `· in reply to mK`. These headings are fixed to the format shipped in 0.0.2. A notice starts with
     `🔔 Facade (cannot reply) ·`.
 12. **MSG-12** `reply_to` must name a message in the replier's own inbox from the agent being answered; messages from
     the command line without a reply wait and notices take no reply.
@@ -252,7 +249,7 @@ at 80 ms.
 
 - You are an agent and call `send_message` to `a3@devbox`, which is working. Facade Framework saves the message,
   answers `waiting_in_inbox`, and pastes it as soon as a3's input box reads empty, mid-turn too. a3 sees
-  `📨 Message m42 from Ada (a2@devbox) · only send_message reaches the sender: answer with send_message(to="a2@devbox", reply_to="m42", text=…)`
+  `📨 Message m42 from Ada (a2@devbox)`
   and the text (MSG-1, MSG-11, MSG-38).
 - You run `facade send Nova "Check the build"` while a draft of yours sits in Nova's input. Facade Framework saves the
   message, never types over the draft, and withdraws the message 29.5 seconds later. You see
@@ -260,8 +257,8 @@ at 80 ms.
 - You run `facade send -w Nova "Check the build"`. Facade Framework waits for the outcome. You see
   `Delivered m7@laptop to Nova (a3@laptop).` or the reason it failed (MSG-2, MSG-35).
 - You run `facade send -r -t 120 a5@laptop "Run the tests and reply"`. The agent sees
-  `📨 Message m9 from command line (c9@laptop) · only send_message reaches the sender: answer with send_message(to="c9@laptop", reply_to="m9", text=…)`,
-  works, and calls the tool with those arguments and its answer. You see the reply's text,
+  `📨 Message m9 from command line (c9@laptop)`, works, and calls `send_message` with `to` set to
+  `c9@laptop`, `reply_to` set to `m9`, and its answer as `text`. You see the reply's text,
   or, after 120 seconds, `error: No reply to m9@laptop within 120 seconds. The message was delivered.` (MSG-13,
   MSG-14).
 - You are a Guest: you send, then call `read_messages` with `{"timeout_seconds":30}`. The reply comes back as a row;
@@ -341,7 +338,7 @@ proved unwrapped trailing blank rows when their total fits the number of Enters 
 | MSG-8 | IF the sender is a custom program, THEN THE daemon MUST refuse its send; IF the recipient is one, THEN THE daemon MUST refuse an MCP send and MUST save a Shell send and fail it as `unsupported`. | `framework/crates/daemon/src/delivery.rs` `check_message_sender()`, `framework/crates/daemon/src/records.rs` `lookup_matches()` | `framework/tests/tests/messages.rs` `messages_and_what_became_of_them_outlive_their_daemon` | implemented |
 | MSG-9 | WHEN a message is saved, THE recipient's daemon MUST number it from its own counter, MUST NOT reuse a number, and MUST delete the message after 30 days. | `framework/crates/daemon/src/store/messages.rs` `take_number()`, `framework/crates/daemon/src/messages/inbox.rs` `expire()` | `framework/crates/daemon/src/messages/tests.rs` `messages_older_than_30_days_are_deleted_and_numbers_go_on` | implemented |
 | MSG-10 | THE daemon MUST record a message before it is typed, a paste before it is written and a read before it is answered. | `framework/crates/daemon/src/messages/mod.rs` `post_with_route()`, `framework/crates/daemon/src/store/messages.rs` `begin_paste()` | `framework/crates/daemon/src/messages/tests.rs` `every_change_is_in_the_store_when_its_call_returns` | implemented |
-| MSG-11 | WHEN the typist delivers a message, THE daemon MUST paste one header line naming its number, sender and any `in reply to` reference, followed by the text. WHERE the sender has a reply address, THE header MUST end with `· only send_message reaches the sender: answer with send_message(to="address", reply_to="mN", text=…)` using the displayed address and the delivered message's own ID. THE caller MUST supply its answer as `text`. WHERE the sender has no reply address, THE header MUST end with `· no reply address: answer in your terminal`. WHEN recovering a begun paste, THE daemon MUST render its recorded header version. | `framework/crates/daemon/src/delivery.rs` `render_message_text()`, `framework/crates/daemon/src/recovery.rs` `begun_paste()` | `framework/tests/tests/messages.rs` `a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sender`, `shell_receives_only_the_first_linked_reply_from_the_managed_recipient`, `a_draft_with_a_version_two_header_is_submitted_after_a_restart` | implemented |
+| MSG-11 | WHEN the typist starts a paste, THE daemon MUST use the fixed 0.0.2 heading. A message starts with `📨 Message mN from <sender>` and includes its `· in reply to` reference when present, followed on the next line by the text. A notice starts with `🔔 Facade (cannot reply) ·`. WHEN recovering a begun paste, THE daemon MUST match the heading recorded for that paste. | `framework/crates/daemon/src/delivery.rs` `message_text()` and `render_message_text()`, `framework/crates/daemon/src/recovery.rs` `begun_paste()` | `framework/tests/tests/messages.rs` `a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sender`, `shell_receives_only_the_first_linked_reply_from_the_managed_recipient`, `a_draft_with_the_0_0_3_header_is_submitted_after_a_restart` | implemented |
 | MSG-12 | WHEN an agent-to-agent send names `reply_to`, THE daemon MUST require it in the sender's inbox and from the addressed agent, and MUST refuse a plain Shell message or a notice. WHEN the original waits for a Shell reply, MSG-13 applies. | `framework/crates/daemon/src/delivery.rs` `original_reply()` | `framework/tests/tests/messages.rs` `a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sender` | implemented |
 | MSG-13 | WHEN an agent sends to a command-reply address, THE daemon MUST accept it only from the original recipient with the original as `reply_to`, MUST hand the first reply to the waiting command and MUST NOT type it. | `framework/crates/daemon/src/delivery.rs` `send_command_reply()`, `framework/crates/daemon/src/command_replies.rs` `accept()` | `framework/tests/tests/messages.rs` `shell_receives_only_the_first_linked_reply_from_the_managed_recipient` | implemented |
 | MSG-14 | WHILE a `facade send -r` waits, THE daemon MUST end the reply wait at the delivery deadline's instant. | `framework/crates/daemon/src/delivery.rs` `finish_command_send()` | `framework/tests/tests/messages.rs` `a_guest_can_answer_shell_and_a_late_reply_exceeds_the_same_delivery_and_reply_budget` | implemented |

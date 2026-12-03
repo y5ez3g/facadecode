@@ -84,6 +84,9 @@ both results. For example, run just the published protocol and example checks on
 scripts/test-all.sh target/protocol-check.log -- -p facade-base --test protocol_files --test guide_examples
 ```
 
+The `messages` scenarios check the fixed 0.0.2 heading for fresh pastes and replay an in-progress
+0.0.3 draft after daemon restart (MSG-11, MSG-41). The draft is submitted once with its original heading.
+
 Run the acceptance policy tests and catalog from the repository root with Python 3.12. The catalog checks
 obligations, discovery and bindings. The [acceptance table](../../process/ci-acceptance.md) shows what is bound.
 On a PR the [shadow workflow](../../../.github/workflows/ci-acceptance.yml) also compares the catalog to the

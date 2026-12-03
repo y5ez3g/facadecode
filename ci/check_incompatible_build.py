@@ -270,9 +270,14 @@ def exercise(scope, output_dir, fake, sockets, processes, receipt):
     complete = [row["text"] for row in map(json.loads, (work / "fake.log").read_text().splitlines())
                 if isinstance(row.get("text"), str)]
     messages = ((original["message"]["message_id"], ORIGINAL), (sent["message"]["message_id"], FRESH))
+    # MSG-11: Both submissions use the older package's heading.
     assert complete in (
         [f"📨 Message {message_id} from command line\n{body}" for message_id, body in messages],
         [f"📨 Message from the command line · {message_id}\n{body}" for message_id, body in messages],
+        [
+            f"📨 Message {message_id} from command line · no reply address: answer in your terminal\n{body}"
+            for message_id, body in messages
+        ],
     ), complete
     final_keys = keys.read_bytes()
     assert final_keys.startswith(old_keys) and final_keys[len(old_keys):].count(FRESH.encode()) == 1

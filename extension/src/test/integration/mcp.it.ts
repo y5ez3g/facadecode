@@ -392,7 +392,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 			assert.strictEqual(machine, address.split('@')[1], JSON.stringify(receipt));
 			const reply = await until(`${child.name}'s reply at the parent terminal`, () =>
 				received(alias).find(text => text.endsWith(child.reply + ' ')));
-			assert.strictEqual(reply, `📨 Message ${replyId} from ${child.name} (${child.address}) · in reply to ${id} · only send_message reaches the sender: answer with send_message(to="${child.address}", reply_to="${replyId}", text=…)\n${child.reply} `);
+			assert.strictEqual(reply, `📨 Message ${replyId} from ${child.name} (${child.address}) · in reply to ${id}\n${child.reply} `);
 		}
 		const [reviewer, verifier] = references;
 		const typed = 'typed by its creator 中文 🚀';

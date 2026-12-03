@@ -252,9 +252,7 @@ fn a_guest_waits_for_the_reply_to_its_message() {
     let original = sent["data"]["id"].as_str().expect("the send receipt ID");
     let (inbox_id, _) = original.split_once('@').expect("the full message address");
     let guest_name = guest_row["name"].as_str().expect("the Guest's name");
-    let expected = format!(
-        "📨 Message {inbox_id} from {guest_name} ({guest_address}) · only send_message reaches the sender: answer with send_message(to=\"{guest_address}\", reply_to=\"{inbox_id}\", text=…)\n{request} "
-    );
+    let expected = format!("📨 Message {inbox_id} from {guest_name} ({guest_address})\n{request} ");
     assert!(
         wait_until(secs(10), || home.submitted_messages().contains(&expected)),
         "the fake terminal did not accept the Guest's message: {}",
@@ -757,9 +755,7 @@ fn a_started_agent_s_commands_act_for_it_not_for_the_guest_that_started_it() {
     );
     assert_eq!(
         home.submitted_messages(),
-        [
-            "📨 Message m1 from command line · no reply address: answer in your terminal\nfrom-the-helper "
-        ],
+        ["📨 Message m1 from command line\nfrom-the-helper "],
         "the message is the command line's, not the Guest's"
     );
 }

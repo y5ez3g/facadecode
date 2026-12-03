@@ -4064,7 +4064,7 @@ fn two_machines_start_message_attach_and_stop_the_same_agent() {
         "reply across machines"
     ));
     let expected = format!(
-        "📨 Message m1 from worker ({id}@second) · in reply to m1@second · only send_message reaches the sender: answer with send_message(to=\"{id}@second\", reply_to=\"m1\", text=…)\nreply across machines "
+        "📨 Message m1 from worker ({id}@second) · in reply to m1@second\nreply across machines "
     );
     assert_eq!(first.submitted_messages(), [expected]);
     let read = caller.call("read_messages", json!({ "last": 1 }));
@@ -4091,11 +4091,9 @@ fn two_machines_start_message_attach_and_stop_the_same_agent() {
     assert_eq!(
         second.submitted_messages(),
         [
+            format!("📨 Message m1 from caller ({from})\nrequest across machines "),
             format!(
-                "📨 Message m1 from caller ({from}) · only send_message reaches the sender: answer with send_message(to=\"{from}\", reply_to=\"m1\", text=…)\nrequest across machines "
-            ),
-            format!(
-                "📨 Message m2 from caller ({from}) · in reply to m1@first · only send_message reaches the sender: answer with send_message(to=\"{from}\", reply_to=\"m2\", text=…)\ncopied both addresses "
+                "📨 Message m2 from caller ({from}) · in reply to m1@first\ncopied both addresses "
             ),
         ]
     );
@@ -4500,9 +4498,7 @@ fn an_idless_peer_cancel_withdraws_a_pending_forwarded_send() {
     assert_eq!(next["id"], "m2@peer", "{next}");
     assert_eq!(next["recipient"]["reference"], target, "{next}");
     assert_eq!(next["message"]["delivery"]["status"], "success", "{next}");
-    let expected = [format!(
-        "📨 Message m2 from command line · no reply address: answer in your terminal\n{fresh} "
-    )];
+    let expected = [format!("📨 Message m2 from command line\n{fresh} ")];
     assert!(wait_until(secs(10), || peer.submitted_messages() == expected));
     let input = std::fs::read(&keys).unwrap();
     assert!(
@@ -6287,7 +6283,7 @@ fn shell_receives_a_linked_reply_from_a_managed_agent_across_machines() {
     assert_eq!(
         peer.submitted_messages(),
         [format!(
-            "📨 Message m1 from command line (c1@peer) · only send_message reaches the sender: answer with send_message(to=\"c1@peer\", reply_to=\"m1\", text=…)\n{request} "
+            "📨 Message m1 from command line (c1@peer)\n{request} "
         )]
     );
     // The fake CLI records the submission before the empty frame reaches the daemon.

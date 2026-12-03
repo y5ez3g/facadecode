@@ -483,8 +483,8 @@ What a model reads at Facade API v1's MCP entry point in `framework/crates/base/
   using `send_message` with the sender's address and the message number. It also explains the
   unnumbered `🔔` notices. The managed first line gives the whole reply rule in at most 250
   characters for Codex. A Guest repeats 30-second reads while awaiting replies and answers a new
-  message using the inbox row. A managed agent copies the address and ID from an addressed message's
-  reply clause and passes its answer as `text`. It answers an unaddressed message in its terminal.
+  message using the inbox row. A managed agent copies the sender's address and the delivered
+  message number and passes its answer as `text`. It answers a plain Shell message in its terminal.
   It omits `reply_to` for a new message and ends its turn while waiting for replies to arrive as input.
   The managed instructions end with the run's reach under its saved YOLO setting, address,
   creator, folder and machine.

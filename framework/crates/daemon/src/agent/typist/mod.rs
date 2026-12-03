@@ -3626,9 +3626,13 @@ mod tests {
 
     #[test]
     fn a_line_break_of_a_paste_goes_as_the_console_s_line_break_key_and_never_as_a_return() {
-        let text = "📨 Message m1 from s01 (a2@desk) · only send_message reaches the sender: answer with send_message(to=\"a2@desk\", reply_to=\"m1\", text=…)\none\r\ntwo\rthree\n\nfour";
+        let text = "📨 Message m1 from s01 (a2@desk)\none\r\ntwo\rthree\n\nfour";
         let lines = [
-            [key_down_records("📨"), b" Message m1 from s01 (a2@desk) \xc2\xb7 only send_message reaches the sender: answer with send_message(to=\"a2@desk\", reply_to=\"m1\", text=\xe2\x80\xa6)".to_vec()].concat(),
+            [
+                key_down_records("📨"),
+                b" Message m1 from s01 (a2@desk)".to_vec(),
+            ]
+            .concat(),
             b"one".to_vec(),
             b"two".to_vec(),
             b"three".to_vec(),
@@ -7311,14 +7315,14 @@ mod tests {
         let start = Instant::now();
         let (typing, number) = message(
             &post,
-            "📨 Message m5 from command line · no reply address: answer in your terminal\nhi",
+            "📨 Message m5 from command line\nhi",
             start + Duration::from_secs(30),
         );
         typist.deliver(typing);
         terminal.step(&mut typist, start, ANY);
         assert_eq!(
             terminal.write_all(),
-            "\x1b[200~📨 Message m5 from command line · no reply address: answer in your terminal\rhi \x1b[201~".as_bytes()
+            "\x1b[200~📨 Message m5 from command line\rhi \x1b[201~".as_bytes()
         );
         terminal.step(&mut typist, start + Duration::from_millis(10), ANY);
         terminal.reading = input(InputState::Draft, Some("[Pasted text #1 +1 lines]"));

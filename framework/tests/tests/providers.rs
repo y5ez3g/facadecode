@@ -1301,10 +1301,7 @@ fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
             let sent = guest.call("send_message", json!({"to": "ada", "text": body}));
             assert_eq!(sent["status"], "success", "{sent}");
             assert_eq!(sent["data"]["id"], format!("{id}@{machine}"), "{sent}");
-            let draft = format!(
-                "📨 Message {id} from {sender} ({address}) · only send_message reaches the \
-                 sender: answer with send_message(to=\"{address}\", reply_to=\"{id}\", text=…)\n{body} "
-            );
+            let draft = format!("📨 Message {id} from {sender} ({address})\n{body} ");
             expected_keys.push_str(&format!(
                 "\x1b[200~{}\x1b[201~\r",
                 draft.replace('\n', line_break)

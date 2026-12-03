@@ -49,15 +49,13 @@ Both use the same deadline.
 
 A managed terminal sees `📨 Message mN from <sender>` above the body. Replies add
 ` · in reply to mN`, with a machine selector when the original message is remote. A command-line
-request sent with a reply wait carries a `cN@machine` address. The header ends with the
-`send_message` call with the address and ID to copy and `text=…` for the answer, or with the instruction
-to answer in the terminal (MSG-11). A notice starts with `🔔 Facade (cannot reply) ·` on its first line.
-Its record number is available in the inbox.
+request sent with a reply wait carries a `cN@machine` address. A plain command-line message uses
+`command line` as its sender. A notice starts with `🔔 Facade (cannot reply) ·` on its first line.
+Its record number is available in the inbox (MSG-11).
 
-At paste start, the daemon records the header version alongside the paste number. Version 3 adds
-reply guidance. Version 2 added the notice sender label and the `cN@machine` command address.
-Recovery renders the recorded format before matching the draft or calculating
-how many keys erase it. Pastes without a version use the two older spellings. Older or revoked
+The daemon writes the fixed 0.0.2 heading and records the existing value 2 alongside the paste number.
+Recovery uses that value to match a draft or count the keys to erase it. It also recognizes pastes
+recorded by 0.0.3 under value 3, and the two older spellings for unmarked pastes. Older or revoked
 observations provide no authority to press a key. A Claude draft
 from an older run can show a typed header prefix before its
 paste placeholder. The recovery reader recognizes the prefix and matching placeholder as one

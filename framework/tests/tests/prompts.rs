@@ -101,9 +101,7 @@ fn crash(home: &TestHome) {
 
 /// boss's prompt as the child's CLI takes it.
 fn prompt(host: &str) -> String {
-    format!(
-        "📨 Message m1 from boss (a1@{host}) · only send_message reaches the sender: answer with send_message(to=\"a1@{host}\", reply_to=\"m1\", text=…)\nfix the bug"
-    )
+    format!("📨 Message m1 from boss (a1@{host})\nfix the bug")
 }
 
 /// The delivery facts in the result of a prompt the child ended before receiving.
@@ -149,8 +147,7 @@ fn start_agent_s_prompt_goes_first_without_a_success_notice() {
         home.submitted_messages(),
         [
             prompt(&host),
-            "📨 Message m3 from command line · no reply address: answer in your terminal\nnext "
-                .into()
+            "📨 Message m3 from command line\nnext ".into()
         ]
     );
 }
@@ -175,9 +172,7 @@ fn a_child_reading_its_initial_prompt_settles_it_silently() {
     assert_eq!(inbox["data"]["messages"], json!([]), "{inbox}");
     assert_eq!(
         home.submitted_messages(),
-        [
-            "📨 Message m3 from command line · no reply address: answer in your terminal\nafter the read "
-        ]
+        ["📨 Message m3 from command line\nafter the read "]
     );
 }
 
@@ -200,7 +195,7 @@ fn a_message_sent_while_the_prompt_waits_goes_after_it() {
     home.release_gate("before-prompt-delivery");
     let sent = send.wait_with_output().unwrap();
     assert!(sent.status.success(), "{}", stderr(&sent));
-    let message = "📨 Message m3 from command line · no reply address: answer in your terminal\nand then this ";
+    let message = "📨 Message m3 from command line\nand then this ";
     assert!(
         wait_for_submission(&home, message),
         "{:?}",
@@ -292,9 +287,7 @@ fn start_from_the_guest(home: &TestHome, guest: &mut McpTestClient, prompt: &str
 
 /// Whether the child's CLI took the guest's prompt, under the guest's address.
 fn prompted_by(home: &TestHome, guest: &str) -> bool {
-    let ending = format!(
-        " ({guest}) · only send_message reaches the sender: answer with send_message(to=\"{guest}\", reply_to=\"m1\", text=…)\nhello child"
-    );
+    let ending = format!(" ({guest})\nhello child");
     home.submitted_messages()
         .iter()
         .any(|text| text.starts_with("📨 Message m1 from ") && text.ends_with(&ending))
@@ -422,9 +415,7 @@ fn a_recovered_multiline_prompt_is_bracketed_even_without_the_saved_mode() {
     assert!(home.submitted_messages().is_empty());
     crash(&home);
 
-    let ending = format!(
-        " ({address}) · only send_message reaches the sender: answer with send_message(to=\"{address}\", reply_to=\"m1\", text=…)\n{body}"
-    );
+    let ending = format!(" ({address})\n{body}");
     assert!(
         wait_until(secs(40), || !home.submitted_messages().is_empty()),
         "{}",
@@ -447,7 +438,7 @@ fn a_recovered_multiline_prompt_is_bracketed_even_without_the_saved_mode() {
         home.submitted_messages(),
         [
             prompts[0].clone(),
-            "📨 Message m3 from command line · no reply address: answer in your terminal\nnext\nmessage ".into()
+            "📨 Message m3 from command line\nnext\nmessage ".into()
         ],
         "the recovered prompt and next message were each submitted once"
     );
@@ -518,7 +509,7 @@ fn a_prompt_waiting_for_the_tools_outlives_its_daemon_and_succeeds_silently() {
         home.submitted_messages(),
         [
             prompt(&host),
-            "📨 Message m3 from command line · no reply address: answer in your terminal\nafter the prompt ".into()
+            "📨 Message m3 from command line\nafter the prompt ".into()
         ]
     );
 }
@@ -595,7 +586,7 @@ fn a_terminal_start_s_prompt_comes_from_the_command_line_and_owes_no_result() {
     home.start_named_fake("boss", &[]);
     let solo = home.start_with_prompt("solo", "fake", "from the person", &[]);
     assert!(solo["result"].is_object(), "{solo}");
-    let person = "📨 Message m1 from command line · no reply address: answer in your terminal\nfrom the person";
+    let person = "📨 Message m1 from command line\nfrom the person";
     assert!(
         wait_for_submission(&home, person),
         "{:?}",
@@ -608,7 +599,7 @@ fn a_terminal_start_s_prompt_comes_from_the_command_line_and_owes_no_result() {
         &[("FACADE_AGENT", "a1")],
     );
     assert!(child["result"].is_object(), "{child}");
-    let boss = "📨 Message m2 from command line · no reply address: answer in your terminal\nfrom the boss's terminal";
+    let boss = "📨 Message m2 from command line\nfrom the boss's terminal";
     assert!(
         wait_for_submission(&home, boss),
         "{:?}",

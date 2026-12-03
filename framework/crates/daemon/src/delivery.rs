@@ -279,9 +279,9 @@ impl Daemon {
         }
     }
 
-    /// Projects durable machine IDs into the references read on this machine's terminal.
+    /// MSG-11: New messages use the fixed sender-label heading.
     pub(crate) fn message_text(&self, message: &Message) -> String {
-        self.render_message_text(message, PasteHeader::ReplyGuidance)
+        self.render_message_text(message, PasteHeader::SenderLabels)
     }
 
     /// MSG-11: Renders the heading used for this paste, including after daemon takeover.
