@@ -62,7 +62,8 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
     ends with a `Change: FW-<n>` trailer naming its record. The delivery report gives the head, the tests run with
     their results, real-device results and measured values with their method and environment. Without that evidence
     the item is not delivered.
-14. **REL-14** The RM rebases the waiting deliveries onto the release head one after another. For each, it uses
+14. **REL-14** The RM decides when to integrate, and integrates the deliveries waiting at that time together. It
+    rebases them onto the release head one after another. For each, it uses
     `git range-diff` to check that the rebase changed no patch. It then runs the merge gate once on the whole stack:
     the per-commit check, the Python CI tests and the Rust tests. A failing test runs again alone first (ENG-22). If
     it still fails, the RM finds the delivery that broke it with `git bisect`, returns that one to its DRI and

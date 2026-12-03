@@ -25,7 +25,7 @@ owner directly.
 1. Start each DRI through Facade Framework in its own worktree. Give it its record, the release head, this folder and
    its handbook. Tell it whom to report to.
 2. Check each DRI's draft of visible text against earlier approved wording. Send it to the TPM in the six-part form.
-3. Integrate the waiting deliveries together (REL-14):
+3. Integrate the waiting deliveries together, when you choose, and at the latest before code freeze (REL-14):
    1. Check each delivery report has its evidence (REL-13).
    2. In a temporary worktree, rebase the deliveries onto the release head one after another. Confirm each with
       `git range-diff` that no patch changed.
