@@ -166,8 +166,8 @@ instead.
 
 #### machine add
 
-If a saved SSH address changes, run `facade machine add` again with the new destination and the same remote Facade
-home. Reuse `--home` if you specified it. Facade Framework confirms the machine ID before updating the saved connection
+If a saved machine's address changes, run `facade machine add` again with the new address. If you used `--home`
+the first time, use it again. Facade Framework confirms the machine ID before updating the saved connection
 (NET-6, NET-33). A saved SSH connection failure names the saved destination and what it was waiting for (NET-15).
 
 #### machine connect
