@@ -923,16 +923,14 @@ export class FrameworkAgents implements vscode.Disposable {
 	}
 
 	private render(): void {
-		const { members, pins } = this.deps.workspace.snapshot();
+		const { pins } = this.deps.workspace.snapshot();
 		const byRef = new Map(pins.map(pin => [agentKey(referenceOfPin(pin)), pin]));
-		const listed = new Set(members.map(agentKey));
 		const next = new Map<RunId, RunFacts>();
 		for (const [run, record] of this.watchedRecords) {
 			if (record.type !== 'managed' || record.process === 'ended') { continue; }
 			const machine = record.reference.machine_id;
 			next.set(run, agentFacts(record, {
 				local: machine === this.deps.link.machineId,
-				member: listed.has(run),
 				machine: this.deps.machineName(machine),
 				disconnected: this.unreachable(record),
 				pin: byRef.get(run)

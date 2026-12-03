@@ -654,31 +654,15 @@ export class FrameworkWorkspace implements Disposable {
 
 	reconcile(records: readonly AgentInfo[], absent: readonly AgentRef[]): void {
 		const missing = new Set(absent.map(refKey));
-		const children = new Map<string, AgentRef[]>();
 		const observed = new Map<string, AgentInfo>();
 		for (const record of records) {
 			if (record.type === 'managed' && !record.unreachable) {
 				observed.set(refKey(record.reference), record);
 			}
-			if (!record.creator) { continue; }
-			const parent = refKey(record.creator);
-			const siblings = children.get(parent) ?? [];
-			siblings.push(identityOf(record.reference));
-			children.set(parent, siblings);
 		}
+		// An agent another agent started joins no roster: only the workspace's own starts, resumes and Pins do (AGENT-2)
 		this.edit(latest => {
-			const seen = new Set([...latest.members, ...latest.hidden].map(refKey));
-			const members = [...latest.members];
-			const ancestry = [...members, ...latest.hidden];
-			for (const parent of ancestry) {
-				for (const child of children.get(refKey(parent)) ?? []) {
-					const key = refKey(child);
-					if (seen.has(key)) { continue; }
-					seen.add(key);
-					members.push(child);
-					ancestry.push(child);
-				}
-			}
+			const members = latest.members;
 			const pinned = new Set(latest.pins.map(pin => refKey(refOf(pin))));
 			const exists = (ref: AgentRef) => !latest.imported || !missing.has(refKey(ref));
 			const pins = latest.pins.map(pin => {

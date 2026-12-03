@@ -3,7 +3,7 @@
 ## Guide
 
 Facade Extension shows every running agent that Facade Framework holds, and each workspace also keeps a list of its
-own: the agents it started or resumed, the agents those started, and its Pins. This document covers that list, the
+own: the agents it started or resumed, and its Pins. This document covers that list, the
 roster; what a person's start and resume add to it and what the window then shows; names and Rename Agent; Stop Agent;
 what an agent's end changes, and the one end that is notified, a crash; Pin and Unpin, what a Pin keeps and what
 removes it; and Pin restoration, which brings a workspace's pinned agents back when a window opens, the Pins carried
@@ -48,9 +48,10 @@ flowchart TD
    and saves the same roster, each change under its lock, and each window follows the others' changes as they are
    saved.
 2. **AGENT-2** An agent joins the roster when the workspace starts or resumes it: a person's start or resume in one of
-   its windows, a Resume from a crash notification, and Pin restoration. Every agent whose creator is on the roster
-   joins it too, at any depth, and so does every agent pinned there. Opening an agent, from its card or Go to Agent,
-   adds nothing, and neither does a report of it in the agents watch.
+   its windows, a Resume from a crash notification, and Pin restoration; so does every agent pinned there. An agent
+   another agent starts does not join for its creator, at any depth. Opening an agent, from its card or Go to Agent,
+   adds nothing, and neither does a report of it in the agents watch. Auto does not read the roster: it shows the
+   agents in the workspace's folders and its pinned agents ([PICK-11](pickers.md)).
 3. **AGENT-3** An agent stays on the roster until Facade Framework no longer has its record: it leaves once the
    complete list of its machine no longer holds it, or the agents watch reports its record removed or expired. It
    stays while its machine cannot be reached, and a pinned agent stays while its Pin does.
@@ -194,7 +195,7 @@ window keeps for itself, such as its filter and its tab places, is in VS Code's 
 
 | The roster holds | Joins | Leaves |
 | --- | --- | --- |
-| Members: the agents the workspace started or resumed, and their descendants | A person's start or resume in a window of the workspace; a crash notification's Resume; Pin restoration; any agent whose creator is a member; a Pin | Facade Framework's complete list of its machine no longer holds it, or the watch reports its record removed or expired; never while it is pinned or its machine is unreachable |
+| Members: the agents the workspace started or resumed, and its pinned agents | A person's start or resume in a window of the workspace; a crash notification's Resume; Pin restoration; a Pin | Facade Framework's complete list of its machine no longer holds it, or the watch reports its record removed or expired; never while it is pinned or its machine is unreachable |
 | Pins, in order | Pin Agent, the Pin button, the tab's pin | AGENT-21 |
 
 The roster's Pins are Auto's ② ([PICK-11](pickers.md)); its other members do not change what Auto shows. Opening an
@@ -356,7 +357,9 @@ restoration's and a tab's failed Pin or Unpin are written to the log too.
   reaches the file under one lock.
 - Opening an agent adds nothing, so Auto keeps what the workspace made: a look at another workspace's agent does not
   bring that agent into this one for good.
-- Descendants join, because helpers belong with the agent that started them, wherever they work.
+- An agent another agent starts does not join (owner, 2026-12-02): following creators brought a pinned
+  orchestrator's whole tree, on every machine, into the workspace and its Auto. A helper that works in the
+  workspace's folders shows there by its folder.
 - The person's Stop Agent removes the Pin and every other end keeps it (owner, 2026-11-30): a person who stops an
   agent does not want it back, and an agent that exited, crashed or was stopped elsewhere comes back when the
   workspace reopens.
@@ -396,7 +399,7 @@ restoration's and a tab's failed Pin or Unpin are written to the log too.
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | AGENT-1 | THE extension MUST keep one roster for each workspace, shared by every window of it, MUST read and save it under its lock, and WHEN another window saves it, MUST take the saved roster, watching its folder and, IF the watch fails, polling it every second. | `extension/src/host/framework/workspace.ts` `openFrameworkWorkspace`, `FrameworkWorkspace.edit`, `FrameworkWorkspace.watchRoster`, `FrameworkWorkspace.refresh` | `extension/src/test/host.frameworkWorkspace.test.ts` `keeps equal numbers distinct and removes records only from an authoritative machine view`, `…falls back and retries a transient roster read…`; `extension/src/test/integration/frameworkMultiWindow.ts` `sameWorkspace` | implemented |
-| AGENT-2 | WHEN Facade Framework accepts a start or resume of a window of the workspace, or restores one of its Pins, THE extension MUST add the agent to the roster; WHEN the agents watch reports an agent whose creator is on the roster, it MUST add that agent; WHEN an agent is pinned, it MUST add it; WHEN the person opens an agent, or the watch reports one otherwise, it MUST NOT add it. | `extension/src/host/framework/workspace.ts` `FrameworkWorkspace.show`, `FrameworkWorkspace.reconcile`, `FrameworkWorkspace.savePin`, `FrameworkWorkspace.replacePin`; `extension/src/host/framework/agents.ts` `FrameworkAgents.show`, `FrameworkAgents.open` | `extension/src/test/host.frameworkWorkspace.test.ts` `keeps equal numbers distinct and removes records only from an authoritative machine view`; `extension/src/test/integration/mcp.it.ts` `two helpers appear in their creator's workspace and reply through MCP`; `extension/src/test/integration/journey.it.ts` `…Auto shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing…`; `extension/src/test/integration/frameworkMultiWindow.ts` `frameworkMultiWindow` | implemented |
+| AGENT-2 | WHEN Facade Framework accepts a start or resume of a window of the workspace, or restores one of its Pins, THE extension MUST add the agent to the roster; WHEN an agent is pinned, it MUST add it; WHEN the person opens an agent, or the watch reports one, its creator on the roster included, it MUST NOT add it. | `extension/src/host/framework/workspace.ts` `FrameworkWorkspace.show`, `FrameworkWorkspace.reconcile`, `FrameworkWorkspace.savePin`, `FrameworkWorkspace.replacePin`; `extension/src/host/framework/agents.ts` `FrameworkAgents.show`, `FrameworkAgents.open` | `extension/src/test/host.frameworkWorkspace.test.ts` `keeps equal numbers distinct and removes records only from an authoritative machine view`; `extension/src/test/integration/journey.it.ts` `…Auto shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing…`; `extension/src/test/integration/frameworkMultiWindow.ts` `frameworkMultiWindow` | implemented |
 | AGENT-3 | WHEN a machine's complete agents list no longer holds an agent of the roster, or the agents watch reports its record removed or expired, THE extension MUST drop it from the roster unless it is pinned; WHILE its machine cannot be reached, THE extension MUST keep it. | `extension/src/host/framework/workspace.ts` `FrameworkWorkspace.reconcile`, `FrameworkWorkspace.forget`; `extension/src/host/framework/agents.ts` `FrameworkAgents.replaceRecords`, `FrameworkAgents.change`, `FrameworkAgents.reconcile` | `extension/src/test/host.frameworkWorkspace.test.ts` `keeps equal numbers distinct and removes records only from an authoritative machine view` | implemented |
 | AGENT-4 | WHEN Facade Framework accepts a person's New Agent start, THE extension MUST add the agent to the roster, select its card and open its tab in front with the focus; each start MUST carry a new `request_id`. | `extension/src/host/framework/agents.ts` `FrameworkAgents.start`, `FrameworkAgents.startRecord`, `FrameworkAgents.show`, `FrameworkAgents.attach`; `extension/src/ui/pickers/newAgent.ts` `newAgent` | `extension/src/test/integration/journey.it.ts` `New Agent with the preselected CLI creates the card and terminal at once, and its CLI runs in the folder`; `extension/src/test/host.frameworkStart.test.ts` `…only an accepted start updates the last CLI and, for a local start, the last folder` | implemented |
 | AGENT-5 | IF Facade Framework refuses a person's start, THEN THE extension MUST NOT show a card, add the agent to the roster or open a tab, and MUST show one error notification `Could not start {0}: {1}.` with the CLI's name and the reason, with `Edit in facade.json` IF the refusal is `configuration_invalid` for a start on this machine. | `extension/src/ui/pickers/newAgent.ts` `newAgent`; `extension/src/host/framework/index.ts` `activateFramework` (`withSettingsError`); `extension/src/host/human.ts` `WindowHuman.error` | `extension/src/test/pickers.test.ts` `…a start Facade Framework refuses selects no card…`; `extension/src/test/host.frameworkStart.test.ts` `…only an accepted start updates the last CLI and, for a local start, the last folder` | implemented |

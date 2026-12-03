@@ -83,7 +83,7 @@ names in the code that still differ; a change that touches one renames it.
 | Use | Means | Not these |
 | --- | --- | --- |
 | window | As [Facade Framework](../framework/glossary.md#windows-locations-and-folders): a VS Code window | - |
-| workspace | The VS Code context whose windows share its agents and Pins. It remembers the agents started or resumed there, their descendants and its Pins; opening an agent adds nothing ([AGENT-2](spec/workspace-agents.md)), where Facade Framework's [workspace](../framework/glossary.md#windows-locations-and-folders) says opened or started | logical window, member window |
+| workspace | The VS Code context whose windows share its agents and Pins. It remembers the agents started or resumed there and its Pins; opening an agent adds nothing ([AGENT-2](spec/workspace-agents.md)), where Facade Framework's [workspace](../framework/glossary.md#windows-locations-and-folders) says opened or started | logical window, member window |
 | Facade home, home folder | As [Facade Framework](../framework/glossary.md#settings) | root, base (for this) |
 | `Facade Code: Home` | The setting `facade.home`: a window's Facade home, over `FACADE_HOME` and `~/.facade` | Home (alone) |
 | extension folder | `extension/` in the Facade home: the extension's own files | - |

@@ -24,7 +24,6 @@ export function referenceOfPin(pin: FrameworkPin): AgentRef {
 
 interface AgentPresentation {
 	readonly local: boolean;
-	readonly member: boolean;
 	readonly machine?: string;
 	readonly disconnected: boolean;
 	readonly pin?: FrameworkPin;
@@ -114,7 +113,6 @@ export function agentFacts(info: AgentInfo, view: AgentPresentation): RunFacts {
 		...(info.model !== undefined ? { model: info.model } : {}),
 		...(info.effort !== undefined ? { effort: info.effort } : {}),
 		...(view.pin !== undefined ? { pin: view.pin.id } : {}),
-		...(view.member ? { member: true as const } : {}),
 		...(state === 'waiting_for_you' ? { blocker: { kind: detail?.kind ?? 'unknown', ...(detail?.text ? { text: detail.text } : {}) } } : {}),
 		...(state === 'error' && detail?.reason === 'not_ready' ? { notReady: true } : {}),
 		...(info.tools_reason === 'disconnected' ? { toolsProblem: 'disconnected' } : {}),

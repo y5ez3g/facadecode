@@ -258,8 +258,6 @@ export interface RunFacts {
 	 */
 	readonly pinnable?: boolean;
 	readonly pin?: string;
-	/** This workspace's roster lists it: started or resumed here, or descended from one that was (PICK-11's ②). */
-	readonly member?: true;
 	readonly id: RunId;
 	/** `#aN` (LIFE-1): unique across the client network and never reassigned. */
 	readonly alias: string;

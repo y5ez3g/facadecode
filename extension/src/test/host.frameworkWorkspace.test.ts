@@ -412,20 +412,21 @@ suite('Facade Framework workspace roster (AGENT-1)', () => {
 			first.show(peer);
 			assert.deepStrictEqual(first.snapshot().members, [localAgent, remote, peer]);
 
+			// The agents a member started, and theirs, join no roster (AGENT-2)
 			const known = [info(localAgent), info(peer), info(grandchild, child), info(child, remote)];
 			other.reconcile(known, []);
-			assert.deepStrictEqual(other.snapshot().members, [localAgent, remote, peer, child, grandchild]);
+			assert.deepStrictEqual(other.snapshot().members, [localAgent, remote, peer]);
 			other.reconcile(known, [remote]);
-			assert.deepStrictEqual(other.snapshot().members, [localAgent, peer, child, grandchild]);
+			assert.deepStrictEqual(other.snapshot().members, [localAgent, peer]);
 			first.forget(peer);
-			assert.deepStrictEqual(first.snapshot().members, [localAgent, child, grandchild]);
+			assert.deepStrictEqual(first.snapshot().members, [localAgent]);
 
 			const startedElsewhere = ref(gpu, 'a11');
 			first.show(startedElsewhere);
 			other.reconcile(known, []);
-			assert.deepStrictEqual(other.snapshot().members, [localAgent, child, grandchild, startedElsewhere]);
+			assert.deepStrictEqual(other.snapshot().members, [localAgent, startedElsewhere]);
 			other.reconcile([...known, info(startedElsewhere)], []);
-			assert.deepStrictEqual(other.snapshot().members, [localAgent, child, grandchild, startedElsewhere]);
+			assert.deepStrictEqual(other.snapshot().members, [localAgent, startedElsewhere]);
 
 			const pin = (target: AgentRef, id: string) => other.savePin({
 				id, machine_id: target.machine_id, agent: target.agent_id, location: 'folder', cwd: '/work', name: id,
