@@ -65,9 +65,6 @@ The machine-readable contracts stay with the code: `framework/protocol/protocol.
 | [Performance](quality/performance.md) | The measured baseline: latency, resources, soak and cold connect |
 | [Fixes, November 2026](quality/fixes-2026-11.md) | The fixes of that month, by area, with their commits |
 
-The [templates](templates/) folder holds the freeze template that [engineering](islands/engineering.md) uses for large
-changes.
-
 ### Releases: how a version is made
 
 | Document | Covers |

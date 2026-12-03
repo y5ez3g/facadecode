@@ -17,37 +17,11 @@ The code's design is in [architecture](architecture.md) and the other island pag
 
 ### Large changes
 
-Most items change one or two islands, and their DRI builds them alone
-([engineer handbook](../release/handbooks/engineer.md)). When an item changes the interfaces between several islands,
-its DRI splits it by island and builds it from the top down:
-
-1. **Freeze from the top down.** Before an island's children start, the parent writes a freeze document
-   ([template](../templates/freeze.md)): what each child owns, its interface with exact signatures, what it gets at
-   creation, how its siblings' traffic goes through the parent and in what order, and the two lines each island keeps:
-   what it keeps and what it never does. The Architecture Reviewer reviews every freeze; only blocker findings stop
-   the children. The parent's own layer may be written while its freeze is in review.
-2. **Start the children.** Each child is an Engineer in its own worktree: branch
-   `feature/<n>-<island path with dashes>`, in `facadecode.worktrees/<n>-<island path with dashes>` beside the
-   repository. Every child branches from the same commit, `<start>`. Only the islands that change start.
-3. **Build.** Each child commits as it likes while it works, then delivers **one commit** with only its own files. It
-   builds, and the tests of its island pass, in its worktree. Where another island needs a new interface first, its
-   parent delivers that as a small commit ahead of the rest.
-4. **Integrate from the bottom up.** A parent puts its children's commits on its own line, then its own commit last:
-
-   ```sh
-   git switch --detach <the line to build on>
-   git cherry-pick <start>..feature/<n>-<child-1> <start>..feature/<n>-<child-2>
-   git cherry-pick <the parent's own commit>
-   git branch -f feature/<n>-<parent> HEAD && git switch feature/<n>-<parent>
-   ```
-
-   Siblings own different files, so their commits apply cleanly. Only `framework/Cargo.toml`'s members and `Cargo.lock`
-   can conflict: keep both members, and let cargo write the lock again. The parent builds, runs its and its children's
-   tests, and, from a crate up, the scenario tests. The line stays straight: no merge commits.
-5. **Change an interface after its freeze** only through the parent, up to the item's DRI and the Architecture
-   Reviewer; once they agree, the DRI tells every island it touches.
-
-The DRI then delivers the item to the RM like any other (REL-13).
+Most items change one or two islands. An item that changes the interfaces between several islands is still one
+item with one DRI. The DRI changes the interfaces and the islands in one to three commits, each of which builds
+(ENG-3), and updates the [architecture](architecture.md) with them (ENG-10). The Architecture area of the release
+review checks the result ([review](../release/review.md#areas)). When the owner splits a large piece of work into
+several items, each has its own record and DRI, and the RM integrates them together (REL-14).
 
 ### Rules
 
@@ -75,7 +49,7 @@ The DRI then delivers the item to the RM like any other (REL-13).
 #### Islands
 
 5. **ENG-5** The rules between islands are in [architecture](architecture.md#rules-between-islands) (ARCH-1 to
-   ARCH-8). The Architecture Reviewer checks them in every freeze and at review with the
+   ARCH-8). The Architecture Reviewer checks them at review with the
    [reference checks](#reference-checks).
 6. **ENG-6** For the platform check, identify tests separately. The existing Shell platform branch selects the text of
    a [repair command](../../../framework/crates/facade/src/errors.rs) (`repair_command`). Its responsibility ends at formatting.
@@ -92,8 +66,8 @@ current compatibility boundaries.
 7. **ENG-7** Keep the database format, daemon API and keeper API versions independent. The application owns SQLite's
    `user_version`.
 8. **ENG-8** A change to a persisted schema, stored encoding, ID, receipt key, or published wire field or behavior
-   needs the repository owner's approval through the [interface freeze and change procedure](#from-a-spec-to-main).
-   Put the proposed boundary, supported builds, migration or refusal behavior, and verification plan in the freeze
+   needs the owner's approval ([approvals](../release/approvals.md#what-the-owner-decides)). Put the proposed
+   boundary, supported builds, migration or refusal behavior, and verification plan in the item's change record
    before approval. Record actual evidence at review, including the old and new artifact revisions and the isolated
    home. Internal refactoring that preserves the contract follows the ordinary island review.
 9. **ENG-9** Check each kind of contract as [Compatibility checks](#compatibility-checks) says: wire, storage and
@@ -196,10 +170,10 @@ current compatibility boundaries.
 | ENG-2 | A branch MUST be its base plus its commits in a straight line, one logical change per commit, with no merge, work-in-progress or `fixup!` commits. | `git rebase --autosquash` by the DRI; integration by the RM | none | implemented |
 | ENG-3 | WHEN a branch is delivered, EVERY commit MUST build AND leave `Cargo.lock` unchanged. | `framework/scripts/check-each-commit.sh` | the `each-commit` job ("Framework at each commit") in `.github/workflows/framework-check.yml` | implemented |
 | ENG-4 | THE commit title MUST be `<crate or module>: <what it does>`, AND commit messages, code and comments MUST NOT use process words or link planning files, apart from the `Change:` trailer. | review | none | implemented |
-| ENG-5 | WHEN a freeze or a release is reviewed, THE Architecture Reviewer MUST check the rules between islands with the reference checks. | [Reference checks](#reference-checks) | none | implemented |
+| ENG-5 | WHEN a release is reviewed, THE Architecture Reviewer MUST check the rules between islands with the reference checks. | [Reference checks](#reference-checks) | none | implemented |
 | ENG-6 | WHEN platform code appears outside base's platform, the keeper and the relay, THE reviewer MUST accept it only for formatting, as the repair-command text does. | `framework/crates/facade/src/errors.rs` `repair_command` | none | implemented |
 | ENG-7 | THE database format, daemon API and keeper API versions MUST stay independent, AND the application MUST own SQLite's `user_version`. | `framework/crates/daemon/src/store/mod.rs` `migrate`; `framework/crates/base/src/protocol/api_v1/` | `framework/crates/base/tests/protocol_files.rs` | implemented |
-| ENG-8 | WHEN a change touches a persisted schema, stored encoding, ID, receipt key or published wire field or behavior, THE change MUST have the repository owner's approval through the freeze. | review | none | implemented |
+| ENG-8 | WHEN a change touches a persisted schema, stored encoding, ID, receipt key or published wire field or behavior, THE change MUST have the owner's approval, recorded in its change record. | review | none | implemented |
 | ENG-9 | WHEN a contract changes, THE reviewer MUST run the wire, storage and custody checks that apply. | [Compatibility checks](#compatibility-checks) | `framework/crates/base/tests/protocol_files.rs`, `guide_examples.rs`; the real-build scenarios below | implemented |
 | ENG-10 | WHEN code changes its design or interface, THE same commit MUST update the island's page and the specs it affects; README changes MUST have the owner's prior approval. | review | none | implemented |
 | ENG-11 | THE working files MUST NOT be committed AND MUST be archived outside the repository when the work lands; the change register MUST be committed. | review | none | implemented |
@@ -293,7 +267,6 @@ The normal workspace suite skips these cases.
 
 ### Templates
 
-- [Freeze document](../templates/freeze.md): what a parent writes before its children start.
 - Each role's first reading: the [release handbooks](../release/README.md#files).
 - The progress tracker: [tracking](../release/tracking.md).
 
