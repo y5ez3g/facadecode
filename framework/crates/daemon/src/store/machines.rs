@@ -421,15 +421,17 @@ mod tests {
              );
              INSERT INTO saved_connections VALUES ('peer', 'lab', NULL, '[\"lab\"]');
              CREATE TABLE agents (agent_id TEXT PRIMARY KEY);
+             CREATE TABLE machine (singleton INTEGER PRIMARY KEY, machine_id TEXT, name TEXT);
+             INSERT INTO machine VALUES (1, 'local', 'lab');
              PRAGMA user_version = 7;",
         )
         .unwrap();
         // NET-54 and STORE-4. The saved default home continues to use discovery.
-        super::super::migrate(&mut db, Default::default).unwrap();
+        super::super::migrate(&mut db, None, Default::default).unwrap();
         assert_eq!(
             db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            8
+            super::super::SCHEMA_VERSION
         );
         let saved = db
             .query_row(

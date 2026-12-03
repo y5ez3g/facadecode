@@ -1,6 +1,7 @@
 //! The same-user relay socket and the process and session that establish its actor.
 
 mod bindings;
+use bindings::Ancestry;
 pub(super) use bindings::Bindings;
 
 use std::collections::BTreeMap;
@@ -68,6 +69,7 @@ struct CurrentActor {
 enum RelayRole<T> {
     Managed(T),
     AwaitingSession,
+    MissingNativeBinding,
     Guest,
     /// The relay presented a run credential that matches no run: never a Guest (SEC-19).
     UnknownCredential,
@@ -231,6 +233,9 @@ impl Daemon {
                                     (current, acquire)
                                 }
                                 RelayRole::AwaitingSession => return Err(native_session_mismatch()),
+                                RelayRole::MissingNativeBinding => {
+                                    return Err(native_reconnect_required());
+                                }
                                 RelayRole::UnknownCredential => {
                                     return Err(unknown_credential(&evidence));
                                 }
@@ -594,7 +599,12 @@ impl Daemon {
             };
             if credential.is_none() {
                 let proof = blocking_in_place(|| {
-                    self.native_relay_run(evidence, meta, [current.handle.clone()])
+                    self.native_relay_run(
+                        evidence,
+                        meta,
+                        [current.handle.clone()],
+                        &mut Ancestry::new(&evidence.process),
+                    )
                 })?;
                 if !matches!(proof, RelayRole::Managed(run)
                     if run.agent_id == actor.reference.agent_id
@@ -611,30 +621,38 @@ impl Daemon {
         if self.guests.member_of(&evidence.process).is_some() {
             return Ok(RelayRole::Guest);
         }
-        let proof = match credential {
-            Some(credential) => self
-                .runs
-                .verify_credential(credential)
-                .await?
-                .map_or(RelayRole::UnknownCredential, RelayRole::Managed),
-            None => blocking_in_place(|| {
-                self.relay_bindings
-                    .verify(&evidence.process, evidence.reconnect, |agent| match agent {
-                        Some(agent) => self.native_relay_run(evidence, meta, self.get_agent(agent)),
-                        None => self.native_relay_run(evidence, meta, self.agents()),
-                    })
-            })?,
+        let began = facade_base::perf_now!();
+        let (proof, needs_binding) = match credential {
+            Some(credential) => (
+                self.runs
+                    .verify_credential(credential)
+                    .await?
+                    .map_or(RelayRole::UnknownCredential, RelayRole::Managed),
+                false,
+            ),
+            None => blocking_in_place(|| self.prove_native_relay(evidence, meta))?,
         };
         let run = match proof {
             RelayRole::Managed(run) => run,
             RelayRole::AwaitingSession => return Ok(RelayRole::AwaitingSession),
+            RelayRole::MissingNativeBinding => return Ok(RelayRole::MissingNativeBinding),
             RelayRole::Guest => return Ok(RelayRole::Guest),
             RelayRole::UnknownCredential => return Ok(RelayRole::UnknownCredential),
         };
         let actor = BoundActor::managed(&run, &self.machine_id);
         let current = actor.current(self, &evidence.process)?;
-        if credential.is_none() {
+        if needs_binding {
             blocking_in_place(|| self.relay_bindings.remember(&evidence.process, &run))?;
+        }
+        if evidence.reconnect && credential.is_none() {
+            facade_base::perf_count!(
+                if needs_binding {
+                    "relay.native.legacy_reconnect_ns"
+                } else {
+                    "relay.native.saved_reconnect_ns"
+                },
+                facade_base::perf::now_ns().saturating_sub(began)
+            );
         }
         evidence.actor.set(actor).ok();
         current
@@ -649,17 +667,67 @@ impl Daemon {
         }))
     }
 
+    /// A saved binding names the only possible run. A relay from the pre-binding store may
+    /// establish its original run once, after the same live proof as a newly opened connection.
+    fn prove_native_relay(
+        &self,
+        evidence: &RelayEvidence,
+        meta: Option<&Value>,
+    ) -> Result<(RelayRole<RunIdentity>, bool), ErrorBody> {
+        let mut ancestry = Ancestry::new(&evidence.process);
+        if let Some(saved) = self
+            .relay_bindings
+            .table()
+            .find(&ancestry.relay)
+            .map_err(|_| native_session_mismatch())?
+        {
+            let proof = self.native_relay_run(
+                evidence,
+                meta,
+                self.get_agent(&saved.agent_id),
+                &mut ancestry,
+            )?;
+            let proof = match proof {
+                RelayRole::Managed(run)
+                    if run.agent_id == saved.agent_id && run.process == saved.process =>
+                {
+                    RelayRole::Managed(run)
+                }
+                _ => RelayRole::AwaitingSession,
+            };
+            return Ok((proof, false));
+        }
+        if evidence.reconnect {
+            let candidates = self.relay_bindings.legacy_candidates(&mut ancestry);
+            let proof = self.native_relay_run(
+                evidence,
+                meta,
+                candidates.iter().filter_map(|(id, _)| self.get_agent(id)),
+                &mut ancestry,
+            )?;
+            return Ok(match proof {
+                RelayRole::Managed(run)
+                    if candidates
+                        .iter()
+                        .any(|(id, process)| *id == run.agent_id && *process == run.process) =>
+                {
+                    (RelayRole::Managed(run), true)
+                }
+                RelayRole::AwaitingSession => (RelayRole::AwaitingSession, false),
+                _ => (RelayRole::MissingNativeBinding, false),
+            });
+        }
+        self.native_relay_run(evidence, meta, self.agents(), &mut ancestry)
+            .map(|proof| (proof, true))
+    }
+
     fn native_relay_run(
         &self,
         evidence: &RelayEvidence,
         meta: Option<&Value>,
         candidates: impl IntoIterator<Item = AgentHandle>,
+        ancestry: &mut Ancestry,
     ) -> Result<RelayRole<RunIdentity>, ErrorBody> {
-        let relay = ProcessIdentity {
-            pid: evidence.process.pid,
-            birth: evidence.process.birth.clone(),
-        };
-        let mut parents = Vec::new();
         let mut role = RelayRole::Guest;
         for handle in candidates {
             let (run, info) = handle.installed_record();
@@ -675,14 +743,8 @@ impl Daemon {
             let Some(chain) = rule.mcp.native_relay_chain.as_deref() else {
                 continue;
             };
-            while parents.len() <= chain.len() {
-                let child = parents.last().unwrap_or(&relay);
-                let Some(parent) = unix_process::parent_identity(child).ok().flatten() else {
-                    break;
-                };
-                parents.push(parent);
-            }
-            let Some(managed) = parents.get(chain.len()) else {
+            ancestry.read_through(chain.len() + 1);
+            let Some(managed) = ancestry.parents.get(chain.len()) else {
                 continue;
             };
             if info.pid != Some(managed.pid) {
@@ -698,7 +760,7 @@ impl Daemon {
             if kept.process != *managed
                 || !chain
                     .iter()
-                    .zip(parents[..chain.len()].iter().rev())
+                    .zip(ancestry.parents[..chain.len()].iter().rev())
                     .all(|(expected, observed)| native_host_matches(expected, observed, managed))
             {
                 continue;
@@ -711,7 +773,8 @@ impl Daemon {
             if !matches!(role, RelayRole::Guest) {
                 return Ok(RelayRole::AwaitingSession);
             }
-            role = if version_matches && native_session_matches(rule, &info, managed, &relay, meta)?
+            role = if version_matches
+                && native_session_matches(rule, &info, managed, &ancestry.relay, meta)?
             {
                 RelayRole::Managed(RunIdentity {
                     agent_id: info.agent_id,
@@ -938,6 +1001,15 @@ impl RelayLines for RelayConnection {
 
 fn native_session_mismatch() -> ErrorBody {
     ErrorBody::refused("this request does not match the relay's managed session")
+}
+
+fn native_reconnect_required() -> ErrorBody {
+    // Recovery guidance for a lost native binding (MCP-6, SEC-25).
+    ErrorBody::refused(
+        "Facade restarted and no longer recognizes this MCP connection. Reopen Facade's MCP server \
+         in this CLI (in Qoder: /mcp reload), or restart the agent with 'facade stop AGENT' and \
+         'facade resume -d AGENT'.",
+    )
 }
 
 /// The refusal of a tool call from a relay whose run credential matches no run (SEC-19), logged

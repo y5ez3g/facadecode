@@ -845,7 +845,7 @@ impl Daemon {
             screens: Screens::new(framework.join("screens")),
             windows: Windows::default(),
             guests: Guests::new(store.guest_table()),
-            relay_bindings: relays::Bindings::default(),
+            relay_bindings: relays::Bindings::new(store.native_relay_table()),
             #[cfg(unix)]
             login_inventory: command_line::LoginInventory::default(),
             results: mcp::results_folder(framework),

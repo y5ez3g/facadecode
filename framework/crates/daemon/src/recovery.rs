@@ -293,6 +293,16 @@ impl Daemon {
                     self.store.adopt_legacy_run(&id, &identity)?;
                     self.store.relay_run(&id)
                 })?;
+                if kept
+                    .as_ref()
+                    .is_some_and(|kept| kept.version == 3 && kept.process == identity)
+                    && record.pid == identity.pid
+                    && record.run_birth.as_deref() == Some(identity.birth.as_str())
+                    && !adopted_resume
+                {
+                    self.relay_bindings
+                        .remember_legacy_run(&id, &identity, record.rule.as_deref());
+                }
                 if let Some(kept) = kept.filter(|kept| kept.version == 3)
                     && let Some(digest) = kept.digest
                 {

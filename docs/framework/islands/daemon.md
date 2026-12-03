@@ -283,14 +283,14 @@ the live route. [Start transaction](../../../framework/crates/daemon/src/store/m
 
 #### Opening and upgrading a store
 
-The current database schema is `user_version = 8`. SQLite reserves this number for the application.
+The current database schema is `user_version = 9`. SQLite reserves this number for the application.
 The daemon and Keeper negotiate their API versions independently.
 
 Fresh stores initialize in their own transaction. The open path first refuses a nonempty development
 schema missing `saved_connections` before normal WAL setup. It disables checkpoint-on-close for that
 connection to preserve the existing database and WAL.
 
-Versions below 8 enter one migration transaction. For a version below 3, the daemon first snapshots known
+Versions below 9 enter one migration transaction. For a version below 3, the daemon first snapshots known
 machine names, adds normalized SSH arguments and last-seen timestamps, and creates the remembered-route and
 send-route tables and private receipt field. It adds Guest YOLO at version 0. Below 2 it adds the message
 withdrawal field and replaces the request index. Then it adds the agent start, launch, authentication and
@@ -313,8 +313,14 @@ discovery to that dial. Facade Framework 0.0.1 and 0.0.2 skip migration when `us
 above their own version and use named route columns, so they can reopen a stopped version 8 home.
 (NET-54, STORE-3, STORE-4, STORE-15)
 
+Below 9 the migration creates `native_relay_bindings`. A schema 8 home with a CLI still held by the
+keeper also records the process birth of the migrating daemon. This cutoff is kept with its process scope
+so a relay can still prove its original run if the first new daemon dies before that relay reconnects.
+The current daemon checks that the prior run record and the keeper agree before indexing it for that proof.
+(SEC-25, STORE-4)
+
 The migration writes `user_version` in the same transaction. A failed migration rolls back and open fails.
-Version 8 or higher proceeds to normal reads. A newer layout may reach the ordinary writers if those reads succeed.
+Version 9 or higher proceeds to normal reads. A newer layout may reach the ordinary writers if those reads succeed.
 Recovery keeps unreadable agent rows and reserves their IDs. Keep a consistent backup of the whole stopped home
 and its workspace state before a format change. Opening a migrated store with older code has no general rollback
 guarantee. Use the backup if the change's approved rollback procedure requires it.

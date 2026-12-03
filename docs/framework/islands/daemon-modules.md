@@ -413,8 +413,8 @@ available throughout.
 
 ### guests
 
-The relay boundary uses its socket peer PID and process birth. A relay joins as a Guest on its first
-tool call when it cannot establish a current managed run. The daemon commits its ID and this machine's
+The relay boundary uses its socket peer PID and process birth. A relay on its first connection joins
+as a Guest on its first tool call when it cannot establish a current managed run. The daemon commits its ID and this machine's
 YOLO snapshot before publishing it. It keeps the relay's environment for a Guest's starts and uses the
 running machine's login home when that Guest supplies no folder.
 When Oh My Pi's project relay joins as a Guest, and when it cannot find the original message for a
@@ -424,6 +424,21 @@ Guest relay must descend from a verified live Oh My Pi run in the same project.
 A surviving relay keeps its Guest ID and inbox across takeover. A sufficiently old record that lacks
 the YOLO snapshot takes the machine's migration-time setting once. A Guest's exit closes its online
 record and retires its inbox. Its sends use the same creation-tree and delivery rules as managed Agents.
+
+### native relay bindings
+
+`relays.rs` checks the live ancestry and session on a native relay's calls. `store/native_relays.rs`
+commits its first verified actor by the relay's scoped process identity. The saved row holds the
+agent ID and CLI process identity across daemon replacements. Reconnect reads one indexed binding and
+verifies the original run. On an established connection the relay verifies the live run directly
+without looking up its binding again (SEC-25, MCP-4).
+
+During schema 8 recovery, `recovery.rs` indexes committed native runs whose process identity agrees
+with the keeper and predates the saved migration cutoff. An unknown reconnect from before that cutoff
+checks the index by its live ancestor identities. Its rule still determines the exact parent, host
+executables and session evidence. After proof the daemon commits the same durable binding used for
+new native relays. The sweep releases rows for ended relay processes without retiring a live relay's
+binding when its managed run ends (STORE-13).
 
 ### lifecycle
 

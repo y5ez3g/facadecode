@@ -13,7 +13,7 @@ here is a published contract change.
 flowchart TD
   H["Facade home"] --> S["facade.json (settings)"]
   H --> F["framework/"]
-  F --> DB["facade.db: SQLite, WAL, user_version 8"]
+  F --> DB["facade.db: SQLite, WAL, user_version 9"]
   F --> SC["screens/AGENT/: checkpoints, logs, current, state"]
   F --> RU["runs/AGENT/RANDOM/: private run folder"]
   F --> LO["logs/daemon.log, logs/keeper.log"]
@@ -31,12 +31,12 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 2. **STORE-2** The store is `framework/facade.db`, SQLite in WAL mode with full synchronization, opened by the
    daemon that holds the home's service lock through one write connection. The Shell may open it read-only to name
    machines while no daemon runs. The daemon's connection uses a 2,000 KiB page-cache target on all three platforms.
-3. **STORE-3** The store's format version is SQLite's `user_version`, now 8. It is independent of the daemon and
+3. **STORE-3** The store's format version is SQLite's `user_version`, now 9. It is independent of the daemon and
    keeper API versions.
 4. **STORE-4** An older store migrates in one transaction that also writes the new `user_version`. A failed
    migration rolls back and the store does not open.
-5. **STORE-5** A store at version 8 or later opens without migration. A row this build cannot read stays as it is,
-   and its agent ID stays reserved. Version 7 code in 0.0.1 and 0.0.2 can reopen a stopped version 8 home.
+5. **STORE-5** A store at version 9 or later opens without migration. A row this build cannot read stays as it is,
+   and its agent ID stays reserved. Earlier releases read the tables and columns they understand.
 6. **STORE-6** A nonempty development store without `saved_connections` is refused before anything is written, and
    its database and WAL are left as they were.
 7. **STORE-7** Numbers only go up: an agent number or a message number is never handed out twice in a home, and a
@@ -118,9 +118,10 @@ alone because `original` may hold the person's keys.
 
 | Tables | Key | Keeps |
 | --- | --- | --- |
-| `machine`, `numbers`, `message_numbers` | singletons | This machine's UUID and name; the next agent and message numbers |
+| `machine`, `numbers`, `message_numbers` | singletons | This machine's UUID, name and optional native-relay migration cutoff. The next agent and message numbers. |
 | `agents`, `agent_removals` | `agent_id` | Managed runs: launch facts and options (`launch_options`, `launch_command`), session and its nullable native `session_name` (DAPI-17), creation tree, YOLO, exit, start receipt, run authentication (`run_auth_version`, birth, credential digest), `creator_stop`; removals marked expired or removed |
 | `guests` | `agent_id` | Guests: session, last heard, YOLO read when it joined |
+| `native_relay_bindings` | `(scope, relay_pid, relay_birth)` | The original agent ID and CLI process identity of a native MCP relay (SEC-25). The scope includes the boot ID and PID namespace on Linux, where process births are boot-relative. |
 | `messages`, `send_routes` | number; `(sender, request_id, target)` | Inbox, delivery, paste and result facts, reply markers; repeat-send routes for the request hour |
 | `saved_connections`, `known_machines`, `remembered_routes` | `machine_id` | SSH destination, remote home, normalized arguments and nullable `remote_reader` (`unix_command`, `unix_shell` or `windows_shell`); last name and contact; remembered hops. A null reader uses discovery on the next dial (NET-54). |
 | `windows`, `agent_windows`, `legacy_machines`, `integration_files` | logical IDs | Kept from earlier builds; `legacy_machines` is filled during old-format migration and has no current reader |
@@ -135,6 +136,7 @@ transaction (NET-4, STORE-2). Last contact advances for each remote peer with a 
 | Message and its delivery facts | 30 days from sending | Hourly sweep and daemon start |
 | Ended managed agent: record, screen, inbox | 30 days from its end | Hourly sweep |
 | Guest: record and inbox | Until it leaves or 30 days without a word | Its exit; hourly sweep; restore at daemon start |
+| Native relay binding | While the original relay process lives | Hourly sweep and daemon start after the process has ended or its scope has changed |
 | Start and send receipts by request ID | 1 hour (send routes: plus the longest delivery) | Lookups ignore older ones |
 | Run folder | While its agent's record exists, until the next resume | Resume, removal, recovery cleanup |
 | Log lines | 30 days | Hourly prune by each service |
@@ -151,23 +153,26 @@ transaction (NET-4, STORE-2). Last contact advances for each remote peer with a 
 | below 6 | `messages.notify_failure`, default false |
 | below 7 | `agents.creator_stop`, `messages.paste_header`, `messages.paste_draft` |
 | below 8 | 8 adds `saved_connections.remote_reader` and `agents.session_name`, both nullable (NET-54, DAPI-17) |
+| below 9 | `native_relay_bindings` and the nullable `machine.legacy_relay_scope` and `machine.legacy_relay_cutoff`. A version 8 home with a surviving keeper run saves the new daemon's process-birth cutoff for old relays (SEC-25). |
 
-The steps run in this order in one transaction (`migrate`), which then writes `user_version` 8.
+The steps run in this order in one transaction (`migrate`), which then writes `user_version` 9.
 A new store creates the first tables and then runs the same steps, so a new store and a migrated
 one have the same tables. A store at version 7 keeps its rows, and `agents.session_name` starts
 null until the daemon reads the name again.
-Facade Framework 0.0.1 and 0.0.2 skip that transaction for a store at or above their own
+Facade Framework 0.0.1 through 0.0.3 skip that transaction for a store at or above their own
 `user_version`. Their saved-route queries, and their `INSERT` and `UPDATE` statements on `agents`,
-name the columns they use, and they read agent rows by column name, so a stopped schema 8 store
-can be reopened by either release. A name such a release leaves is read again at the agent's next
-capture, turn end or end. (NET-54, DAPI-17, STORE-4, STORE-5, STORE-15)
+name the columns they use, and they read agent rows by column name. Use a backup of the stopped home for
+rollback. A native relay binding serves a daemon that understands schema 9. (NET-54, DAPI-17, STORE-4,
+STORE-5, STORE-15)
 
 ### Scenarios
 
-- You upgrade from a build whose store is version 4. One transaction migrates it to 8 and preserves your saved
+- You upgrade from a build whose store is version 4. One transaction migrates it to 9 and preserves your saved
   machines, sessions and message receipts.
 - You upgrade from Facade Framework 0.0.2 (version 7). Your ended agents keep their records; their session names
   stay empty until each is read again, at its resume's capture, a turn end or its end.
+- You upgrade a live Facade Framework 0.0.3 home (version 8). A surviving native relay can prove its original
+  run once. The next daemon uses the saved binding and verifies the same run again (SEC-25).
 - You stop an agent and come back after 31 days. Its record, screen and inbox are gone; its reference reads as
   expired.
 - Facade Framework crashes while writing a screen. On restart the agent's screen comes back from the last good

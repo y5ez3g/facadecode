@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use facade_base::model::machine::WindowDescription;
 use facade_base::model::message::MessageRef;
 use facade_base::process::{EndReason, ProcessExit, ProcessIdentity};
-use facade_base::{files, settings};
+use facade_base::{files, settings, unix_process};
 use facade_base::{model::machine::WindowRef, model::message::Message};
 use facade_rules::entries::{self, LaunchOptions};
 use rusqlite::config::DbConfig;
@@ -39,6 +39,7 @@ mod integrations;
 mod machines;
 mod membership;
 mod messages;
+mod native_relays;
 mod windows;
 
 pub(crate) use guests::{GuestRecord, GuestTable};
@@ -47,11 +48,12 @@ pub(crate) use messages::{
     CleanupProgress, CommandRequest, DraftDigest, DraftProof, Gone, InboxPage, Kept, KeptMessage,
     KeptPaste, MessageTable, PasteHeader, RequestId, SendRoute, SendRouteBinding, Settlement,
 };
+pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
 #[cfg(test)]
 use windows::WindowTable;
 
 /// The schema version written to SQLite's `user_version` after migration.
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 const FILE_NAME: &str = "facade.db";
 
 const SCHEMA: &str = "
@@ -255,6 +257,8 @@ pub(crate) struct OpenedStore {
 /// `facade.db`, with its one connection.
 pub(crate) struct Store {
     connection: Mutex<Connection>,
+    native_relay_scope: Option<String>,
+    legacy_relay_cutoff: Option<String>,
     #[cfg(test)]
     connection_locks: AtomicUsize,
 }
@@ -342,7 +346,14 @@ impl Store {
             initialize(&mut connection, held)
                 .map_err(|err| anyhow::anyhow!("could not initialize {}: {err}", path.display()))?;
         }
-        migrate(&mut connection, || {
+        let native_relay_scope = unix_process::birth_scope().ok();
+        let cutoff = (!held.is_empty())
+            .then(unix_process::own_identity)
+            .and_then(Result::ok);
+        let legacy_relays = native_relay_scope
+            .as_deref()
+            .zip(cutoff.as_ref().map(|process| process.birth.as_str()));
+        migrate(&mut connection, legacy_relays, || {
             settings::read().unwrap_or_else(|error| {
                 log(
                     "warn",
@@ -352,6 +363,10 @@ impl Store {
             })
         })
         .map_err(|err| anyhow::anyhow!("could not migrate {}: {err}", path.display()))?;
+        let legacy_relay_cutoff = match &native_relay_scope {
+            Some(scope) => native_relays::legacy_cutoff(&connection, scope).map_err(unreadable)?,
+            None => None,
+        };
         let (machine_id, machine_name) = connection
             .query_row(
                 "SELECT machine_id, name FROM machine WHERE singleton = 1",
@@ -363,6 +378,8 @@ impl Store {
         Ok(OpenedStore {
             store: Arc::new(Store {
                 connection: Mutex::new(connection),
+                native_relay_scope,
+                legacy_relay_cutoff,
                 #[cfg(test)]
                 connection_locks: AtomicUsize::new(0),
             }),
@@ -891,6 +908,10 @@ impl Store {
         GuestTable::new(self.clone())
     }
 
+    pub(crate) fn native_relay_table(self: &Arc<Self>) -> NativeRelayTable {
+        NativeRelayTable::new(self.clone())
+    }
+
     #[cfg(test)]
     pub(crate) fn window_table(self: &Arc<Self>) -> WindowTable {
         WindowTable::new(self.clone())
@@ -912,9 +933,11 @@ impl Store {
     pub(crate) fn in_memory() -> Arc<Store> {
         let mut connection = Connection::open_in_memory().unwrap();
         initialize(&mut connection, &[]).unwrap();
-        migrate(&mut connection, settings::Settings::default).unwrap();
+        migrate(&mut connection, None, settings::Settings::default).unwrap();
         Arc::new(Store {
             connection: Mutex::new(connection),
+            native_relay_scope: unix_process::birth_scope().ok(),
+            legacy_relay_cutoff: None,
             connection_locks: AtomicUsize::new(0),
         })
     }
@@ -1130,6 +1153,7 @@ fn initialize(connection: &mut Connection, held: &[String]) -> rusqlite::Result<
 /// already live in their own tables and remain the source for the legacy lookup.
 fn migrate(
     connection: &mut Connection,
+    legacy_relays: Option<(&str, &str)>,
     read_settings: impl FnOnce() -> settings::Settings,
 ) -> anyhow::Result<()> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -1178,6 +1202,11 @@ fn migrate(
         // DAPI-17, DAPI-22: the native session name Facade last read. A new store runs this
         // step too, after `initialize`, so new and migrated stores have the same table.
         transaction.execute("ALTER TABLE agents ADD COLUMN session_name TEXT", [])?;
+    }
+    if version < 9 {
+        // STORE-4, SEC-25: 0.0.3 used schema 8 and kept native bindings in memory. Only that
+        // migration can open the compatibility window, in the same transaction as the schema.
+        native_relays::add_table(&transaction, legacy_relays.filter(|_| version == 8))?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
@@ -1681,7 +1710,7 @@ pub(crate) mod tests {
             )
             .unwrap();
         membership::insert(&connection, &old.agent_id, &old.windows).unwrap();
-        migrate(&mut connection, || {
+        migrate(&mut connection, None, || {
             settings::parse(
                 r#"{"clis":{"claude":{"model":"sonnet","effort":"high","args":["--verbose"]}}}"#,
                 "facade.json",
@@ -1689,7 +1718,7 @@ pub(crate) mod tests {
             .unwrap()
         })
         .unwrap();
-        migrate(&mut connection, || {
+        migrate(&mut connection, None, || {
             panic!("a migrated store must keep its saved options")
         })
         .unwrap();
@@ -1929,7 +1958,7 @@ pub(crate) mod tests {
     }
 
     /// STORE-4, STORE-15, DAPI-17: a store Facade Framework 0.0.2 wrote (`user_version` 7, from
-    /// `framework/tests/tests/fixtures/store-v7.sql`) migrates to 8 and gains a null
+    /// `framework/tests/tests/fixtures/store-v7.sql`) migrates and gains a null
     /// `agents.session_name`; its rows stay, and its layout is a new store's.
     #[test]
     fn a_version_seven_store_gains_an_empty_session_name_and_matches_a_new_store() {
@@ -1970,10 +1999,10 @@ pub(crate) mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        assert_eq!((version, unnamed), (8, 1));
+        assert_eq!((version, unnamed), (SCHEMA_VERSION, 1));
         drop(db);
 
-        let new = framework("v8-session-name");
+        let new = framework("new-session-name");
         drop(Store::open(&new, &[]).unwrap());
         let migrated = layout(&old.join(FILE_NAME));
         assert!(

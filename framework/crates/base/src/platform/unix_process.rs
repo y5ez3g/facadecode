@@ -164,6 +164,35 @@ pub fn started_at(identity: &ProcessIdentity) -> io::Result<Option<SystemTime>> 
     Ok(while_same(identity, || Ok(os::started_at(&identity.birth)))?.flatten())
 }
 
+/// The scope for persisted process identities. Linux birth ticks start at boot and PIDs are
+/// local to their namespace. The other platforms record absolute process creation times.
+pub fn birth_scope() -> io::Result<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+        let namespace = std::fs::read_link("/proc/self/ns/pid")?;
+        let boot = boot.trim();
+        if boot.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "empty boot ID"));
+        }
+        Ok(format!("linux:{boot}:{}", namespace.display()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    Ok(std::env::consts::OS.to_owned())
+}
+
+/// Whether one kernel birth value strictly precedes another in the same scope. Linux can
+/// compare its ticks directly, without converting either value through the wall clock.
+pub fn born_before(birth: &str, cutoff: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    let at = |value: &str| value.parse::<u64>().ok();
+    #[cfg(not(target_os = "linux"))]
+    let at = os::started_at;
+    at(birth)
+        .zip(at(cutoff))
+        .is_some_and(|(birth, cut)| birth < cut)
+}
+
 /// This process's identity.
 pub fn own_identity() -> io::Result<ProcessIdentity> {
     let pid = std::process::id();
