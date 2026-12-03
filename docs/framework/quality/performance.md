@@ -232,8 +232,11 @@ waiting for the Store connection mutex took at most 0.7 µs at p95 across the fo
 - Under heavy load Facade sometimes cannot read a recipient's input line (one Oh My Pi agent of 100 on a busy
   6 vCPU machine). It then types nothing and withdraws the message at its deadline, so the sender is told it was
   not delivered and nothing is duplicated; the sender is not told why.
-- Agent start on Windows stays about 270 ms over the CLI's own start: most of it passes before the CLI starts
-  Facade's relay, in Windows process creation.
+- **Windows shared MCP startup.** With signed 0.0.3 packages, PowerShell took 189.5 ms p50 from its own
+  creation to the relay's creation across 16 Grok stand-in starts. The same interval was 201.7 ms p50 in
+  two real Devin starts. In 12 paired component trials on the same host, the signed relay took 187.2 ms
+  to return the tool list through PowerShell and 21.8 ms when started directly. This version starts the
+  Windows shared relay directly (SEC-21, SEC-43).
 - **Linux file-watch limit.** Each Linux user may open 128 inotify instances by default
   (`fs.inotify.max_user_instances`). Idle real CLIs hold 0-6 each (Antigravity 6, Copilot 4, OpenCode 3, Grok
   Build 3, Codex 2, Kiro 2, Claude Code 1, Qoder 1; Pi, Oh My Pi, Devin and Muse Code none), so about 78 agents of

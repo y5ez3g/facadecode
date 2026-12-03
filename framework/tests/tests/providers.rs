@@ -74,29 +74,6 @@ impl Given<'_> {
             .expect("the run's configuration")["mcpServers"]["facade"]
             .clone()
     }
-
-    /// The words that start Facade Framework's relay: the server's own, or the run's script's.
-    fn relay(&self, provider: &Provider) -> String {
-        let server = self.server(provider);
-        let words = server["args"].to_string();
-        match provider.native {
-            // On Windows the launcher of an entry the runs in a project share is an encoded
-            // PowerShell script, which names the credential argument.
-            #[cfg(windows)]
-            Native::Devin | Native::Grok | Native::Kiro => {
-                let args: Vec<_> = server["args"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|word| word.as_str().unwrap())
-                    .collect();
-                let program = server["command"].as_str().unwrap();
-                powershell_script(&format!("{program} {}", args.join(" ")))
-                    .expect("the shared entry's encoded launcher")
-            }
-            _ => words,
-        }
-    }
 }
 
 const UUID: fn(&str) -> String = |id| id.to_string();
@@ -591,12 +568,19 @@ impl Stand {
             without.is_empty() || words_found(args, without) == 0,
             "{args:?}"
         );
-        assert!(
-            given.relay(provider).contains("--run-credential"),
-            "{}'s run has a credential of its own",
-            provider.cli
-        );
         let server = given.server(provider);
+        if cfg!(windows) && matches!(provider.native, Native::Devin | Native::Grok | Native::Kiro) {
+            // SEC-21, SEC-43: a fresh Windows shared entry runs the relay itself.
+            let program = Path::new(server["command"].as_str().unwrap());
+            assert_eq!(program.file_name().unwrap(), "facade-mcp.exe");
+            assert_eq!(server["args"], json!(["--run-credential-from-env"]));
+        } else {
+            assert!(
+                server["args"].to_string().contains("--run-credential"),
+                "{}'s run has a credential of its own",
+                provider.cli
+            );
+        }
         if matches!(provider.native, Native::Devin | Native::Kiro) {
             // The entry the runs in the project share holds no run's identity: Devin's
             // and Kiro's environment carries the run's home and credential to its launcher.

@@ -10,6 +10,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use facade_base::system::{SYSTEM, System};
 use serde_json::{Map, Value, json};
 
 use super::servers::{RUN_TOKEN, SERVER, launcher};
@@ -21,13 +22,6 @@ use crate::formats::toml_string;
 /// gets them listed as references to its own; one that passes its environment on, as Devin, needs
 /// none, as does Kiro.
 const PASSED: [&str; 2] = [RUN_TOKEN, "FACADE_HOME"];
-
-/// The server of a project entry: a launcher of `program`, the relay, that takes the run's
-/// credential from the CLI's environment and starts no relay without it.
-pub(super) fn shared_server(program: &str) -> Value {
-    let (command, args) = launcher(program, true);
-    json!({ "command": command, "args": args })
-}
 
 /// How a project file holds the entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,9 +46,36 @@ pub struct ProjectEntry {
     format: EntryFormat,
     /// The server or, for a whole file, the entire entry.
     value: Value,
+    /// The entry written by 0.0.3 on Windows, which still belongs to this home (SEC-42).
+    previous: Option<Value>,
 }
 
 impl ProjectEntry {
+    /// SEC-21, SEC-43: a Windows relay validates the credential before connecting. Older entries
+    /// use PowerShell for the same gate and may still be in use by agents in the project.
+    pub(super) fn shared(
+        file: impl Into<PathBuf>,
+        format: EntryFormat,
+        program: &str,
+        entry: impl Fn(Value) -> Value,
+    ) -> Self {
+        let (command, args) = launcher(program, true);
+        let shell = entry(json!({ "command": command, "args": args }));
+        let (value, previous) = if SYSTEM == System::Windows {
+            let direct =
+                entry(json!({ "command": program, "args": ["--run-credential-from-env"] }));
+            (direct, Some(shell))
+        } else {
+            (shell, None)
+        };
+        Self {
+            file: file.into(),
+            format,
+            value,
+            previous,
+        }
+    }
+
     /// The entry of `server`, `{ "command": …, "args": [ … ] }`, under `mcpServers` in the JSON
     /// file `file`.
     pub fn json(file: impl Into<PathBuf>, server: Value) -> ProjectEntry {
@@ -62,6 +83,7 @@ impl ProjectEntry {
             file: file.into(),
             format: EntryFormat::Json,
             value: server,
+            previous: None,
         }
     }
 
@@ -71,6 +93,7 @@ impl ProjectEntry {
             file: file.into(),
             format: EntryFormat::Whole,
             value,
+            previous: None,
         }
     }
 
@@ -83,6 +106,7 @@ impl ProjectEntry {
             file: file.into(),
             format: EntryFormat::Toml,
             value: server,
+            previous: None,
         }
     }
 
@@ -152,7 +176,7 @@ impl ProjectEntry {
                     .as_object_mut()
                     .ok_or_else(|| refused("has an mcpServers that is not an object"))?;
                 match servers.get(SERVER) {
-                    Some(theirs) if *theirs == self.value => Ok(None),
+                    Some(theirs) if self.matches_value(theirs) => Ok(None),
                     Some(_) => Err(refused(&foreign())),
                     None => {
                         servers.insert(SERVER.into(), self.value.clone());
@@ -161,13 +185,13 @@ impl ProjectEntry {
                 }
             }
             EntryFormat::Toml => {
-                let block = self.toml_block();
+                let block = Self::toml_block(&self.value);
                 let Some(bytes) = bytes else {
                     return Ok(Some(block));
                 };
                 let (text, config) = toml_config(bytes).map_err(|why| refused(&why))?;
                 if facade_table(&config).is_some() {
-                    return if self.holds(&config) {
+                    return if self.matching_toml_block(&config).is_some() {
                         Ok(None)
                     } else {
                         Err(refused(&foreign()))
@@ -191,13 +215,13 @@ impl ProjectEntry {
     /// Whether `bytes` hold the entry, which then this Facade home wrote.
     pub fn is_in(&self, bytes: &[u8]) -> bool {
         match self.format {
-            EntryFormat::Json => {
-                plain_object(bytes).is_ok_and(|config| config["mcpServers"][SERVER] == self.value)
-            }
+            EntryFormat::Json => plain_object(bytes)
+                .is_ok_and(|config| self.matches_value(&config["mcpServers"][SERVER])),
             EntryFormat::Whole => {
-                serde_json::from_slice::<Value>(bytes).is_ok_and(|value| value == self.value)
+                serde_json::from_slice::<Value>(bytes).is_ok_and(|value| self.matches_value(&value))
             }
-            EntryFormat::Toml => toml_config(bytes).is_ok_and(|(_, config)| self.holds(&config)),
+            EntryFormat::Toml => toml_config(bytes)
+                .is_ok_and(|(_, config)| self.matching_toml_block(&config).is_some()),
         }
     }
 
@@ -209,7 +233,7 @@ impl ProjectEntry {
             EntryFormat::Json => {
                 let mut config = plain_object(bytes).ok()?;
                 let servers = config.get_mut("mcpServers")?.as_object_mut()?;
-                if servers.get(SERVER) != Some(&self.value) {
+                if !self.matches_value(servers.get(SERVER)?) {
                     return None;
                 }
                 servers.shift_remove(SERVER);
@@ -218,10 +242,7 @@ impl ProjectEntry {
             }
             EntryFormat::Toml => {
                 let (text, config) = toml_config(bytes).ok()?;
-                if !self.holds(&config) {
-                    return None;
-                }
-                let block = self.toml_block();
+                let block = self.matching_toml_block(&config)?;
                 let rest = match text.rfind(&block) {
                     Some(at) => {
                         let (before, after) = (&text[..at], &text[at + block.len()..]);
@@ -249,21 +270,30 @@ impl ProjectEntry {
         }
     }
 
-    /// Whether the TOML `config` holds the entry: a `facade` table of Facade's values, however
-    /// the file lays it out.
-    fn holds(&self, config: &toml::Table) -> bool {
-        let ours = self
-            .toml_block()
-            .parse::<toml::Table>()
-            .ok()
-            .and_then(|block| facade_table(&block).cloned());
-        facade_table(config).is_some_and(|theirs| Some(theirs) == ours.as_ref())
+    pub(super) fn matches_value(&self, value: &Value) -> bool {
+        &self.value == value || self.previous.as_ref() == Some(value)
+    }
+
+    /// The text of whichever of this home's entries the file holds, even if the CLI reformatted it.
+    fn matching_toml_block(&self, config: &toml::Table) -> Option<String> {
+        let theirs = facade_table(config)?;
+        std::iter::once(&self.value)
+            .chain(self.previous.as_ref())
+            .map(Self::toml_block)
+            .find(|block| {
+                block
+                    .parse::<toml::Table>()
+                    .ok()
+                    .as_ref()
+                    .and_then(facade_table)
+                    == Some(theirs)
+            })
     }
 
     /// The TOML table of the entry, as Facade appends it.
-    fn toml_block(&self) -> String {
-        let command = self.value["command"].as_str().unwrap_or_default();
-        let args: Vec<String> = self.value["args"]
+    fn toml_block(value: &Value) -> String {
+        let command = value["command"].as_str().unwrap_or_default();
+        let args: Vec<String> = value["args"]
             .as_array()
             .into_iter()
             .flatten()
@@ -313,6 +343,47 @@ fn facade_table(config: &toml::Table) -> Option<&toml::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn the_same_home_recognizes_and_removes_its_0_0_3_shared_entries() {
+        let program = r"C:\test\facade-mcp.exe";
+        for current in [
+            super::super::devin::project_entry(program),
+            super::super::grok::project_entry(program),
+            super::super::kiro::project_entry(program, r"C:\test\facade.exe"),
+        ] {
+            let previous = ProjectEntry {
+                value: current.previous.clone().unwrap(),
+                previous: None,
+                ..current.clone()
+            };
+            let format = current.format();
+            let file = &current.file;
+            let original = match format {
+                EntryFormat::Json => Some(br#"{"note":"mine"}"#.as_slice()),
+                EntryFormat::Toml => Some(b"note = \"mine\"\n".as_slice()),
+                EntryFormat::Whole => None,
+            };
+            let before = previous.add(file, original).unwrap().unwrap();
+            assert!(before.contains("powershell.exe"));
+            assert!(current.is_in(before.as_bytes()));
+            assert_eq!(current.add(file, Some(before.as_bytes())), Ok(None));
+            let (rest, empty) = current.take_out(before.as_bytes()).unwrap();
+            assert_eq!(empty, original.is_none());
+            assert_eq!(rest.contains("mine"), original.is_some());
+            assert!(!rest.contains("powershell.exe"));
+            let fresh = current.add(file, original).unwrap().unwrap();
+            assert!(fresh.contains("--run-credential-from-env"));
+            let foreign = super::super::grok::project_entry(r"C:\other\facade-mcp.exe");
+            if format == EntryFormat::Toml {
+                let saved =
+                    toml::to_string(&toml::from_str::<toml::Table>(&before).unwrap()).unwrap();
+                assert!(current.take_out(saved.as_bytes()).is_some());
+                assert!(foreign.take_out(saved.as_bytes()).is_none());
+            }
+        }
+    }
 
     const FORMATS: [(EntryFormat, &str); 2] = [
         (EntryFormat::Json, ".devin/mcp_config.local.json"),
@@ -520,7 +591,10 @@ mod tests {
                 format!("{theirs}\n{db}"),
             ),
         ] {
-            assert!(!saved.contains(&entry.toml_block()), "{saved}");
+            assert!(
+                !saved.contains(&ProjectEntry::toml_block(&entry.value)),
+                "{saved}"
+            );
             assert!(entry.is_in(saved.as_bytes()), "{saved}");
             assert_eq!(entry.add(file, Some(saved.as_bytes())), Ok(None), "shared");
             assert_eq!(entry.take_out(saved.as_bytes()), Some((rest, false)));

@@ -1847,9 +1847,14 @@ fn devin_prefers_the_run_relay_to_a_command_only_cursor_entry() {
     assert_eq!(entry.file, Path::new(".devin/mcp_config.local.json"));
     let added = entry.add(Path::new("f"), None).unwrap().unwrap();
     let server: Value = serde_json::from_str(&added).unwrap();
-    // On Windows the launcher is encoded PowerShell, which names the program once decoded.
-    let launcher = launcher_text(&server["mcpServers"]["facade"]);
-    assert!(launcher.contains("/opt/facade-mcp"), "{launcher}");
+    let relay = &server["mcpServers"]["facade"];
+    let launcher = launcher_text(relay);
+    if cfg!(windows) {
+        assert_eq!(relay["command"], "/opt/facade-mcp");
+        assert_eq!(launcher, "--run-credential-from-env");
+    } else {
+        assert!(launcher.contains("/opt/facade-mcp"), "{launcher}");
+    }
     assert!(!added.contains(RUN_TOKEN) && !launcher.contains(RUN_TOKEN));
     assert!(
         launch

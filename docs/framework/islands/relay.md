@@ -150,6 +150,11 @@ last line without a newline when the input ends is dropped.
 **CLIs.** A CLI runs the launcher `framework/bin/facade-mcp` from its MCP settings. The entries Facade Framework writes come from
 the wiring in [rules](rules.md); a person can also write one by hand with only the program's path.
 
+Windows shared entries for Devin, Grok Build and Kiro use `--run-credential-from-env` (SEC-21,
+SEC-22, SEC-43). The relay reads and clears `FACADE_RUN_TOKEN` before opening the daemon pipe.
+It exits silently for an absent or malformed token. A valid token reaches the owner-only pipe
+in the usual `--run-credential` hello argument, and the daemon verifies its digest.
+
 - Standard input and output: MCP, one JSON-RPC message per line.
 - Environment: `FACADE_HOME` overrides the relay's installation home. The home selection and fallback follow
   the [daemon API](../spec/interfaces/daemon-api.md). A nonempty relative `FACADE_HOME` exits 1. The whole UTF-8 environment goes into the hello.

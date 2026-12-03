@@ -180,3 +180,68 @@ fn facade_mcp_serves_a_line_with_words_this_build_does_not_know() {
         );
     }
 }
+
+/// SEC-14, SEC-21, SEC-22, SEC-43: the owner-only daemon pipe sees the credential only in the
+/// hello arguments. An absent, unexpanded or malformed token never opens that pipe.
+#[cfg(windows)]
+#[test]
+fn the_windows_shared_relay_clears_the_token_before_hello() {
+    use facade_base::sockets::DaemonListener;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let home = TestHome::new("relay-credential-environment");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        tokio::time::timeout(secs(15), async {
+            let mut listener = DaemonListener::bind(&home.daemon_socket()).unwrap();
+            let command = || {
+                let mut relay = tokio::process::Command::from(home.command(&test_binaries().mcp));
+                relay
+                    .arg("--run-credential-from-env")
+                    .env_remove("FACADE_RUN_TOKEN")
+                    .stdin(Stdio::piped())
+                    .kill_on_drop(true);
+                relay
+            };
+            let upper = "A".repeat(64);
+            for token in [None, Some("${FACADE_RUN_TOKEN}"), Some(upper.as_str())] {
+                let mut relay = command();
+                if let Some(token) = token {
+                    relay.env("FACADE_RUN_TOKEN", token);
+                }
+                let child = relay
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let output = child.wait_with_output().await.unwrap();
+                assert_eq!(output.status.code(), Some(1));
+                assert!(output.stdout.is_empty() && output.stderr.is_empty());
+            }
+            let token = "0123456789abcdef".repeat(4);
+            let mut relay = command().env("FACADE_RUN_TOKEN", &token).spawn().unwrap();
+            let connection = listener.accept().await.unwrap();
+            assert_eq!(connection.peer_pid(), relay.id());
+            let mut line = String::new();
+            BufReader::new(connection)
+                .read_line(&mut line)
+                .await
+                .unwrap();
+            let hello: Value = facade_scenarios::serde_json::from_str(&line).unwrap();
+            let arguments = &hello["params"]["args"];
+            assert_eq!(arguments, &json!(["--run-credential", token]));
+            let environment = hello["params"]["env"].as_object().unwrap();
+            assert!(
+                !environment
+                    .keys()
+                    .any(|key| key.eq_ignore_ascii_case("FACADE_RUN_TOKEN"))
+            );
+            relay.kill().await.unwrap();
+        })
+        .await
+        .unwrap();
+    });
+}

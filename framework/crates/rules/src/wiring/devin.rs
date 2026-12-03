@@ -13,7 +13,7 @@ use facade_base::system::{SYSTEM, System, env_var};
 use serde_json::{Map, Value, json};
 
 use super::config_files::{project_folders, read_config};
-use super::project_entry::{ProjectEntry, shared_server};
+use super::project_entry::{EntryFormat, ProjectEntry};
 use super::servers::{Entry, RUN_TOKEN, SERVER, is_server_program, runs_facade_mcp};
 use super::{MergedSettings, Server, Wiring};
 use crate::config_dirs::devin_config_dir;
@@ -107,7 +107,9 @@ fn object_at<'a>(
 /// The entry the Devin runs of `program` in a folder share. Devin passes its environment, with
 /// the run's credential, to the servers it starts in-process.
 pub(super) fn project_entry(program: &str) -> ProjectEntry {
-    ProjectEntry::json(PROJECT_ENTRY_FILE, shared_server(program))
+    ProjectEntry::shared(PROJECT_ENTRY_FILE, EntryFormat::Json, program, |server| {
+        server
+    })
 }
 
 /// `credential` is the run's, which the entry the runs in a folder share takes from Devin's
@@ -195,7 +197,7 @@ fn effective_relay(
                 continue;
             };
             if name == PROJECT_ENTRY_FILE
-                && config["mcpServers"][SERVER] == shared_server(entry.program)
+                && project_entry(entry.program).matches_value(&config["mcpServers"][SERVER])
             {
                 // The entry this installation's runs in the folder share.
                 return Ok((None, notes));
@@ -497,9 +499,13 @@ mod tests {
         let server_entry = &server_entry["mcpServers"][SERVER];
         assert!(server_entry.get("env").is_none(), "{server_entry}");
         assert!(!added.contains(&token));
-        // On Windows the launcher is encoded PowerShell, which names the program once decoded.
         let launcher = launcher_text(server_entry);
-        assert!(launcher.contains("facade-mcp"), "{launcher}");
+        if cfg!(windows) {
+            assert_eq!(server_entry["command"], server.program);
+            assert_eq!(launcher, "--run-credential-from-env");
+        } else {
+            assert!(launcher.contains("facade-mcp"), "{launcher}");
+        }
         assert!(!launcher.contains(&token), "{launcher}");
         assert_eq!(wiring.env, [(RUN_TOKEN.to_string(), token.clone())]);
         assert!(wiring.files.is_empty());
