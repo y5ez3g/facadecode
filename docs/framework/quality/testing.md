@@ -109,6 +109,12 @@ To run one scenario by name, use `cargo test --locked -p facade-scenarios --test
 
 ### Scripts
 
+The **Framework change register** workflow checks pull request commits from the repository root. To check local
+history, run `python3 -B ci/check_changes.py --base <base> --head <head>`. To also apply the release checks
+for a Ready pull request, pass `--pull-request <event.json>` with its GitHub event instead. See the
+[release process](../release/process.md#checks-to-build) for the checks and their scope.
+
+
 Run them from `framework/`, the `.ps1` ones from PowerShell on Windows. `check-each-commit.sh` runs on macOS or Linux,
 where every commit must build.
 

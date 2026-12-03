@@ -163,7 +163,7 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 | REL-14 | THE RM MUST rebase deliveries one at a time, check each with `git range-diff`, AND run the merge gate on the stack before a fast-forward. | process | none | implemented |
 | REL-15 | AFTER code freeze, THE release branch MUST take only verified review fixes and acceptance fixes. | review | none | implemented |
 | REL-16 | AFTER code freeze, THE four Reviewers MUST review the frozen head AND findings MUST be verified before they are fixed. | [the RM handbook](handbooks/rm.md#review) | none | implemented |
-| REL-17 | A record MUST become Verified only when its Verification passes on the release head. | `docs/framework/changes/README.md` | CI fails a release pull request with a record in scope that is not Verified | check planned |
+| REL-17 | A record MUST become Verified only when its Verification passes on the release head. | `docs/framework/changes/README.md` | The Framework change register check fails a Ready release pull request with a record in scope that is not Verified. Drafts can collect verification evidence. | implemented |
 | REL-18 | THE Pre-release MUST be prepared only from the release branch head, after every record in scope is Verified, the pull request is green and the owner approved the tag. | `extension/scripts/release.mjs` | `release.test.mjs` checks prepare against `release/framework-<version>` | implemented |
 | REL-19 | BEFORE the owner accepts, THE release MUST NOT be mirrored or published. | `.github/workflows/extension-release.yml` modes | none | implemented |
 | REL-20 | WHEN a Pre-release is rejected, IT MUST be deleted and tagged again only on the owner's word, AND every attempt MUST be recorded. | process | none | implemented |
@@ -226,13 +226,23 @@ review finds such text in an unlisted file, the RM adds the file here.
 
 ### Checks to build
 
-Review enforces the rules marked "check planned" until their checks land. The planned checks are:
+The **Framework change register** workflow runs `ci/check_changes.py` on every pull request using the event's base
+and head commits. It checks Framework changes made after the commit that introduced the check (REL-6, REL-13).
+A commit in scope requires a `Change: FW-<n>` trailer naming a version record. A release pull request uses its own
+version's records for implementation. The check reads the parent of the record's first implementation commit for
+its Approved status and dated approval (REL-10). Commits that only maintain the register cite an approved release
+process record, such as FW-201. Updating another record in that commit does not count as implementing it.
+Commits that touch a file on the user-facing files list need a named record that already quotes the owner or a TPM
+decision from precedent on the specific text or behavior (REL-11). Review checks that the recorded approval
+matches the change.
 
-- **`ci/` change check**, run on every pull request: each commit after the check's own commit carries a
-  `Change: FW-<n>` trailer naming a record (REL-6, REL-13); the record was Approved before the branch's first commit
-  (REL-10); a commit that changes a file on the [user-facing list](#user-facing-files)
-  names a record that quotes an owner approval (REL-11); a release pull request has every record of its version that is not Rejected or
-  Deferred Verified (REL-17), and its branch version equals `framework/Cargo.toml` (REL-1).
+Draft release pull requests run these commit checks and can collect CI evidence while records are Implemented.
+When the release pull request is marked Ready for review, the workflow also checks that its branch version
+matches `framework/Cargo.toml` (REL-1) and every record for that version is Verified, except Rejected and
+Deferred records (REL-17). Pull request #131 is the 0.0.4 release pull request under its original branch name
+`feature/210-framework-0.0.4`.
+
+Review enforces the remaining rules marked "check planned" until their checks land.
 
 The 0.0.4 branch predates REL-1. Before prepare, the RM also pushes the release head as `release/framework-0.0.4`,
 with the owner's approval.
