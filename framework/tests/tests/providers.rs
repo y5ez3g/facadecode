@@ -1038,6 +1038,116 @@ fn devin_starts_takes_messages_and_resumes_its_session() {
     starts_takes_messages_and_resumes_its_session(&DEVIN);
 }
 
+/// START-39, STORE-16, DAPI-8. Keep the original and give the local Shell a copy it can restore.
+#[test]
+fn project_configuration_is_kept_until_startup_can_restore_it() {
+    let stand = Stand::new(&DEVIN, "restore-config");
+    let config = stand.place.project.join(".devin/mcp_config.local.json");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let original = b"{ \"mcpServers\": {} }\n";
+    std::fs::write(&config, original).unwrap();
+    stand.start(None, None, (80, 24));
+    let managed = std::fs::read(&config).unwrap();
+    assert_ne!(managed, original);
+    let backups = files_in(&stand.home.path.join("framework/project-entries"));
+    let [backup] = backups.as_slice() else {
+        panic!("expected one backup, found {backups:?}");
+    };
+    let saved = std::fs::read(backup).unwrap();
+    let record: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(
+        facade_base::base64::decode(record["original"].as_str().unwrap()).unwrap(),
+        original
+    );
+
+    #[cfg(windows)]
+    let lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        // Allow reading the configuration but prevent replacing it while it is open.
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&config)
+            .unwrap()
+    };
+    #[cfg(unix)]
+    let blocked = {
+        let directory = config.with_extension("json.facade-tmp");
+        std::fs::create_dir(&directory).unwrap();
+        directory
+    };
+
+    stand.facade(&["stop", "ada"], &[]);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || stand.home.daemon_log().lines().any(
+            |line| { line.contains(" warn: ") && line.contains(&*config.to_string_lossy()) }
+        )),
+        "the daemon did not report the failed restore"
+    );
+    assert_eq!(
+        std::fs::read(backup).expect("the original must survive"),
+        saved
+    );
+    assert_eq!(std::fs::read(&config).unwrap(), managed);
+
+    let previous_pid = stand.home.daemon_pid().unwrap();
+    stand.home.kill_home_processes();
+    let retried = stand.run(&["list", "--local"], &[]);
+    assert!(retried.status.success(), "{}", stderr(&retried));
+    let restarted_pid = stand.home.daemon_pid().unwrap();
+    assert_ne!(restarted_pid, previous_pid);
+    let copy = backup.with_extension("original");
+    let prefix = format!(
+        "Could not restore the project configuration at {}: ",
+        config.display()
+    );
+    let suffix = format!(
+        ". The original is saved in {}; copy it back to restore it.",
+        copy.display()
+    );
+    assert!(
+        stderr(&retried).lines().any(|line| {
+            line.strip_prefix(&prefix)
+                .and_then(|reason| reason.strip_suffix(&suffix))
+                .is_some_and(|reason| !reason.is_empty())
+        }),
+        "the Shell did not report the failed restore: {}",
+        stderr(&retried)
+    );
+    assert!(!stdout(&retried).contains(&prefix));
+    assert!(!stand.home.daemon_log().contains(&suffix));
+    let mut editor = DaemonTestClient::open(&stand.home);
+    let hello = editor.hello("ide", DAEMON_API_VERSIONS, json!({}));
+    assert_eq!(hello["result"]["api_version"], 1);
+    assert!(hello["result"].get("project_restore_warnings").is_none());
+    drop(editor);
+    assert_eq!(std::fs::read(backup).unwrap(), saved);
+    assert_eq!(std::fs::read(&copy).unwrap(), original);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&copy).unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
+    assert_eq!(std::fs::read(&config).unwrap(), managed);
+
+    #[cfg(windows)]
+    drop(lock);
+    #[cfg(unix)]
+    std::fs::remove_dir(blocked).unwrap();
+    stand.home.kill_home_processes();
+    let restored = stand.run(&["list", "--local"], &[]);
+    assert!(restored.status.success(), "{}", stderr(&restored));
+    assert!(!stderr(&restored).contains(&prefix));
+    assert_ne!(stand.home.daemon_pid().unwrap(), restarted_pid);
+    assert_eq!(std::fs::read(config).unwrap(), original);
+    assert!(!backup.exists());
+    assert!(!copy.exists());
+}
+
 #[test]
 fn devin_asks_with_yolo_off() {
     asks_with_yolo_off(&DEVIN);

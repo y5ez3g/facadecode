@@ -141,6 +141,8 @@ pub struct HelloResult {
     pub keeper: Option<KeeperInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine: Option<MachineHelloResult>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_restore_warnings: Vec<String>,
 }
 
 pub fn decode_hello(params: Value) -> Result<HelloParams, ErrorBody> {

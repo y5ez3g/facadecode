@@ -367,6 +367,10 @@ impl Preparation {
         self.entries.unused();
     }
 
+    pub(super) fn project_restore_warnings(&self) -> Vec<String> {
+        self.entries.warnings()
+    }
+
     /// Starts a session follower for this run. Takes only the follower lock; commits go by event.
     pub(crate) fn follow_session(
         &self,
