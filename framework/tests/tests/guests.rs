@@ -9,7 +9,9 @@ use facade_scenarios::*;
 
 #[test]
 fn the_installed_shell_and_relay_select_their_own_facade_home() {
-    let installed = TestHome::new("installed-home");
+    let mut installed = TestHome::new("installed-home");
+    // An implicit relay resolves its installation before deriving the socket key (MCP-1, DAPI-2).
+    installed.path = facade_base::files::real_path(&installed.path).unwrap();
     let explicit = TestHome::new("explicit-home");
     let default = TestHome::new_default("default-home");
     let binaries = test_binaries();
