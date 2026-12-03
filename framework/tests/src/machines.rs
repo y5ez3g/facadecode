@@ -29,7 +29,7 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
     let shell = crate::shell();
     #[cfg(windows)]
     let shell = crate::git_install().join("usr/bin/sh.exe");
-    let utilities = shell_path(shell.parent().unwrap());
+    let utilities = shell_path_entry(shell.parent().unwrap());
     let shell = shell_path(&shell);
     #[cfg(unix)]
     let pause = Path::new("/bin/sleep").to_path_buf();
@@ -140,7 +140,7 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
             "#!/bin/sh\necho 'The SSH fixture has no download' >&2\nexit 64\n",
         );
         let unix_home = shell_literal(&unix_home);
-        let fixture_bin = shell_path(&home.fixture_bin());
+        let fixture_bin = shell_path_entry(&home.fixture_bin());
         writeln!(
             targets,
             "  {target}|*@{target}|{ip}|*@{ip})
@@ -416,6 +416,26 @@ fn shell_path(path: &Path) -> String {
     #[cfg(windows)]
     let path = &path.replace('\\', "/");
     shell_literal(path)
+}
+
+/// MSYS path lists use a colon as a separator and need `/c` drive roots.
+fn shell_path_entry(path: &Path) -> String {
+    #[cfg(unix)]
+    {
+        shell_path(path)
+    }
+    #[cfg(windows)]
+    {
+        let path = path
+            .to_str()
+            .expect("the test SSH path must be UTF-8")
+            .replace('\\', "/");
+        let path = match path.split_once(':') {
+            Some((drive, rest)) => format!("/{}{rest}", drive.to_ascii_lowercase()),
+            None => path,
+        };
+        shell_literal(&path)
+    }
 }
 
 fn shell_literal(value: &str) -> String {
