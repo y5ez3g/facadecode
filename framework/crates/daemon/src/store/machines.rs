@@ -204,6 +204,8 @@ impl Store {
                     path.execute(params![machine.machine_id, route])?;
                 }
             }
+            #[cfg(debug_assertions)]
+            crate::gate_for_test("before-topology-commit");
             Ok(())
         })
     }

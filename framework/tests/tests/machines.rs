@@ -5981,6 +5981,114 @@ fn a_lost_route_recovers_to_the_same_live_remote_terminal() {
     assert!(local.submitted_messages().is_empty());
 }
 
+/// NET-4, STORE-2. A daemon killed while publishing a route recovers the whole previous
+/// topology. Retrying the publication commits the new names, contact times and path together.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
+fn a_topology_publication_survives_a_daemon_crash_as_one_version() {
+    let origin = TestHome::new("topology-origin");
+    let old_hop = TestHome::new("topology-old");
+    let next_hop = TestHome::new("topology-next");
+    let leaf = TestHome::new("topology-leaf");
+    install_machine_ssh(
+        &[
+            ("origin", &origin),
+            ("old-hop", &old_hop),
+            ("next-hop", &next_hop),
+            ("leaf", &leaf),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let old_hop_id = name_machine(&old_hop, "old-hop");
+    let next_hop_id = name_machine(&next_hop, "quiet-hop");
+    let leaf_id = name_machine(&leaf, "old-leaf");
+    add_saved(&old_hop, "leaf", &leaf);
+    add_saved(&origin, "old-hop", &old_hop);
+    add_saved(&origin, "next-hop", &next_hop);
+
+    let db_path = origin.path.join("framework/facade.db");
+    let observe = |id: &str| -> Option<(String, String, Option<String>)> {
+        use rusqlite::{Connection, OpenFlags, OptionalExtension};
+        Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap()
+            .query_row(
+                "SELECT name, last_seen, route FROM known_machines
+                 LEFT JOIN remembered_routes USING (machine_id) WHERE machine_id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .unwrap()
+    };
+    let snapshot = || [&old_hop_id, &next_hop_id, &leaf_id].map(|id| observe(id).unwrap());
+    let old_path = json!([old_hop_id, leaf_id]).to_string();
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        observe(&leaf_id).is_some_and(|(_, _, path)| path.as_ref() == Some(&old_path))
+    }));
+    origin.kill_home_processes();
+    old_hop.kill_home_processes();
+    let old = snapshot();
+
+    // Make the route update spill uncommitted pages to the WAL before the test gate.
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE spill (pages BLOB);
+             CREATE TRIGGER spill_route_update AFTER UPDATE ON remembered_routes BEGIN
+                INSERT INTO spill VALUES (zeroblob(4194304));
+             END;",
+        )
+        .unwrap();
+    assert!(wait_until(LOADED_TIMEOUT, || machine_json(
+        &leaf,
+        &old_hop_id
+    )
+    .is_none_or(|row| row.get("route").is_none())));
+    name_machine(&leaf, "new-leaf");
+    name_machine(&next_hop, "next-hop");
+    add_saved(&next_hop, "leaf", &leaf);
+    wait_for_route(&next_hop, &leaf_id, &[&leaf_id]);
+
+    let gate = "before-topology-commit";
+    origin.start_facade_with(&[("FACADE_TEST_GATES", gate)]);
+    let _agent = origin.start_fake("kept-run");
+    let daemon = origin.daemon_pid().unwrap();
+    let wal = origin.path.join("framework/facade.db-wal");
+    let wal_size = || std::fs::metadata(&wal).map_or(0, |file| file.len());
+    let before = wal_size();
+    // Connecting into the origin leaves its saved contact untouched until it publishes the table.
+    let interrupted = MachineLink::open(&next_hop, "origin", &origin);
+    origin.wait_for_gate(gate);
+    assert!(
+        wal_size() > before,
+        "the route update did not spill to the WAL"
+    );
+    kill_process(daemon);
+    drop(interrupted);
+    let restarted = origin
+        .wait_for_daemon_after(daemon, LOADED_TIMEOUT)
+        .unwrap_or_else(|| panic!("daemon did not restart: {}", origin.keeper_log()));
+    assert_eq!(snapshot(), old);
+
+    let retry = MachineLink::open(&next_hop, "origin", &origin);
+    let new_path = json!([next_hop_id, leaf_id]).to_string();
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        observe(&leaf_id).is_some_and(|(_, _, path)| path.as_ref() == Some(&new_path))
+    }));
+    kill_process(restarted);
+    drop(retry);
+    origin
+        .wait_for_daemon_after(restarted, LOADED_TIMEOUT)
+        .unwrap_or_else(|| panic!("daemon did not restart: {}", origin.keeper_log()));
+    let [offline, next, leaf] = snapshot();
+    assert_eq!(offline, old[0]);
+    assert_eq!((&*next.0, &*leaf.0), ("next-hop", "new-leaf"));
+    assert_eq!(leaf.2, Some(new_path));
+    assert_eq!(next.1, leaf.1);
+    assert!(next.1 > old[1].1 && leaf.1 > old[2].1);
+}
+
 /// The authenticated route request opens the intermediate's saved hop before forwarding the call.
 #[test]
 fn ensure_route_reopens_the_intermediates_saved_hop() {
