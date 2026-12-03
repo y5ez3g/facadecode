@@ -91,9 +91,6 @@ these parts instead: **Opening**, **What it does**, **Install** and **Quick star
 Don't list the work that led up to the release, or compare it with versions that were never formally released. Mention
 another product only if people can already use the two together.
 
-For a prerelease, say on the first line that it is for testing. The commands without a version still install the
-stable version, so a prerelease must show only commands that name its version and build.
-
 ## Install commands
 
 Install Facade Framework on macOS, Linux or WSL:

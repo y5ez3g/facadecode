@@ -86,7 +86,7 @@ stateDiagram-v2
 | --- | --- | --- | --- |
 | Proposed | Awaiting a decision. | Editor | Every field required for the type is complete. |
 | Approved | Work may start. | Approver | — |
-| Implemented | Code, tests and documentation are on a branch. | Editor | Every commit names the record. The tests under Verification pass. |
+| Implemented | Code, tests and documentation are on a branch. | Editor | Every commit names the record. The delivery checks pass. |
 | Verified | Accepted. The branch may merge. | Approver, or CI when Verification names only CI tests | Verification passes on the branch head. |
 | Released | Shipped. | Editor | The release that contains the change is published (REL-24). |
 | Rejected | Will not be done. | Approver | History gives the reason. |
@@ -97,6 +97,10 @@ stateDiagram-v2
 3. When Problem, Change or Verification changes in substance after approval, the Editor MUST return the record to
    Proposed.
 4. When verification fails, the record returns to Approved. History records the failure.
+
+When behavior goes through a coding CLI, verify it using the real CLI after the TPM obtains the owner's approval
+(REL-17, REL-27). Use test CLIs in development and automated regression tests. The owner sets Verified for the
+manual real-CLI evidence.
 
 ## 4. Record format
 
@@ -120,7 +124,7 @@ Each change has one index row and one record section in its file.
 | Cause | `bugfix`, `security`, `performance` | The root cause, in Facade Framework or in the CLI's behavior. |
 | Change | All types | The behavior after the change and how the code achieves it. The spec rules it adds or changes. What stays the same, where that matters. |
 | Files | All types | The files to change, grouped by folder. |
-| Verification | All types | `CI:` and the tests that prove the change, or `Manual:` and numbered steps with the expected result, or both. |
+| Verification | All types | `CI:` and the automated checks, or `Manual:` and numbered steps with the expected result, or both. For coding CLI behavior, the verification names the real CLI and the expected result. |
 | Source | `bugfix`, `security` | Where and when the problem was found: a QA run and finding ID, an issue or a person's report. State if it was read from the code and not seen in use. |
 | Visible | All but reconstructed records | `No`, or `Yes` and what a person sees: every text quoted as the owner approved it, or marked as awaiting approval ([REL-11](../release/process.md#building)). |
 | DRI | Approved and later | The agent that owns the item, and its role ([REL-9](../release/process.md#scope)). |

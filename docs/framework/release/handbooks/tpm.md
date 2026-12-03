@@ -34,13 +34,12 @@ Before starting, read the
 
 1. When the Release Manager reports that review is complete, the release pull request is green on its head and every
    record in scope is Verified, ask the owner to approve the tag.
-2. Send the Pre-release to the owner with the stress rehearsal result when there was one. Relay the owner's
+2. Send the Pre-release to the owner with the results of any additional testing requested for that stage. Relay the owner's
    acceptance or rejection to the Release Manager (REL-22, REL-20).
 3. After the owner merges and publishes, check that the Release Manager has closed the version (REL-24). Record the
    version's durations and open the next release branch.
-4. After publish, get the formal stress-test results from its DRI when the scope includes one. Send the results
-   to the owner. Record problems in [backlog.md](../../changes/backlog.md) and ask the owner whether to make a
-   patch version (REL-29).
+4. Ask the owner which releases need additional testing and when to run it. Send that test's results and
+   findings from the DRI to the owner at the agreed stage (REL-29).
 
 ## Asking the owner
 
@@ -55,6 +54,10 @@ the scope, and once or twice for visible texts. Each question stands on its own 
 4. **The options.** Each with its measured data and cost.
 5. **The recommendation**, and the reason for it.
 6. **If not approved.** What happens, and what the agents do meanwhile.
+
+For a verification step that exercises a coding CLI, ask the owner to approve the real-CLI run (ENG-24, REL-27).
+Bring its evidence back for the owner's Verified decision. Test CLI output supports development and CI regression
+checks. Final verification of CLI behavior uses the real CLI (REL-17).
 
 The DRI drafts the text, and the Release Manager checks it against earlier approved wording before you ask. Work may
 continue with placeholder text, but no unapproved text lands on the release branch.
@@ -84,14 +87,14 @@ settle. For those, you decide and report afterwards.
   `2026-12-02 Approved by the TPM from precedent (keep visible addresses unchanged): option 1.`
 - Report each such decision to the owner with its exact text. The owner may reverse it.
 - Still ask the owner about scope, new features or visible behavior with no precedent, real-CLI runs, pushes,
-  tags, acceptance, merges, publish and mirror, repository settings, the top-level README, and security
+  tags, acceptance, merges, publish and mirror, repository settings, changes to the repository-root `README.md`, and security
   questions with no precedent.
 
 ## Tracking
 
 The tracker is a working file outside the repository (ENG-11). Give each item a row, and add rows for rebase onto
-`main`, code freeze, review, Pre-release, acceptance and publish. For a stress-test item, add rows for the
-rehearsal and the formal run (REL-29). The Release Manager updates the rows of its release while it is active.
+`main`, code freeze, review, Pre-release, acceptance and publish. Add rows for any additional testing the owner
+specifies (REL-29). The Release Manager updates the rows of its release while it is active.
 
 | Column | Content |
 | --- | --- |

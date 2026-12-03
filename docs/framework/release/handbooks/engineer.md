@@ -45,13 +45,10 @@ Fix verified findings in your code with new commits under the same record. Deliv
 
 ## Stress tests
 
-If you are the stress-test DRI, book the test machines and use isolated Facade homes. Ask the Release Manager to get the
-owner's approval through the TPM before either run starts real CLIs (ENG-24).
-
-1. After review ends and the release pull request is green on its head, rehearse the test once on that head with
-   a cheaper model. Record the result and evidence that the test works for the item's Verification (REL-17, REL-29).
-2. After publish, run the formal test on the published package. Record the package revision and send the TPM the
-   formal results and evidence. The TPM records problems in `backlog.md` and asks the owner about a patch (REL-29).
+If the owner assigns additional testing, follow its approved scope and timing, book the test machines and use
+isolated Facade homes. Ask the Release Manager to get the owner's approval through the TPM before running real
+CLIs (ENG-24). Use real CLIs for verification of CLI behavior (REL-17). Record the package revision, test
+conditions, results and evidence and send them to the TPM (REL-29).
 
 ## What not to do, and why
 

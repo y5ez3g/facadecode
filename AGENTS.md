@@ -173,6 +173,5 @@ documentation README says how its pages and rules are written: Writing these doc
 
 ## README approval
 
-Every `README.md` in this repository is protected, including the root file, nested files and translations.
-Obtain the repository owner's explicit prior approval before creating, editing, deleting, translating, renaming
-or moving any of them. This covers link-only, formatting and automated edits.
+Obtain the repository owner's explicit prior approval before making any change to the repository-root
+`README.md`, including link-only, formatting and automated edits. This approval rule applies only to that file.

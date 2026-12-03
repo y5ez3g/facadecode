@@ -12,14 +12,16 @@ The Technical Program Manager (TPM) coordinates the release. Each item has one d
 
 | Role | How many | Owns | Never does |
 | --- | --- | --- | --- |
-| Owner | 1, a person | The decisions in REL-27: scope, texts and behavior a person sees, real-CLI runs (ENG-24), pushes, tags, acceptance, merging into `main`, publish, mirror, repository settings, README files | — |
+| Owner | 1, a person | The decisions in REL-27: scope, texts and behavior a person sees, real-CLI runs (ENG-24), pushes, tags, acceptance, merging into `main`, publish, mirror, repository settings, and changes to the repository-root `README.md` | — |
 | TPM | 1 | Opens the product's release branches (REL-1, REL-2) and starts each Release Manager. Is the only agent that speaks to the owner. Batches questions for the owner, and decides those an earlier owner decision settles. Keeps the tracker and plans quota ([TPM handbook](handbooks/tpm.md)). Approves timing-only changes (REL-12) | Write product code; decide for the owner; merge, tag or publish |
 | Release Manager | 1 per release branch | Drafts the scope with the TPM and the owner. Assigns each item a DRI and a model. Keeps `changes/<version>.md` current. Integrates deliveries through the merge gate (REL-14). Keeps the release pull request green. Rebases onto `main` (REL-4). Runs the review (REL-16). Makes the Pre-release after the owner approves the tag (REL-18). Drafts the release notes | Write an item's code; add an item to the scope; approve text a person sees; push, tag or publish without the owner |
 | Senior Engineer | 1 per hard item | As DRI, owns an item that changes core behavior, has an unknown root cause or needs real-device verification. Finds the root cause and compares fixes with data (REL-12). Builds, tests and verifies on real devices. Delivers with evidence (REL-13). Fixes review findings in its code | Change another item's code; widen its item; put unapproved visible text in code; merge into the release branch itself |
 | Engineer | 1 per clear item | As DRI, owns a clear, small item, such as a text, a document, a test or an understood defect. Has the same duties as a Senior Engineer | As for a Senior Engineer |
 | Reviewer | 4 per release: User-facing, Correctness and security, Compatibility, Architecture and quality | Reviews the frozen head for its kind of defect; the review is read only (REL-16). Verifies each finding before reporting it. Reviews the fixes in one round | Change code or documents; approve or block a merge |
 
-When the scope includes a stress test, that test is an item with its own DRI (REL-29).
+When the owner requests additional testing for a release, give each test a record and DRI (REL-29). For behavior
+that goes through a coding CLI, the DRI provides evidence from a real CLI and the owner sets Verified. Test CLIs
+serve development and automated regression tests. The TPM brings the run to the owner for approval (REL-17, REL-27).
 
 ### Who decides, who does, who is told
 

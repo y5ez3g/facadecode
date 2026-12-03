@@ -83,8 +83,9 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
     DRI only after it has been verified. The DRI who wrote the code fixes it. The Release Manager pushes the fix
     head under the same approval. The same Reviewers review only the fixes in one round while CI runs on that head.
 17. **REL-17** A record becomes Verified when its Verification passes on the release branch head. CI sets the status
-    for records verified by CI alone. The owner sets it for records with manual steps. A stress-test item's
-    Verification is its rehearsal ([REL-29](#stress-tests)).
+    for records verified by CI alone. The owner sets it for records with manual steps. Count only runs of the real
+    coding CLI as verification for behavior that goes through that CLI. Use test CLIs for development and automated
+    regression tests. The TPM obtains the owner's approval for real CLI runs (ENG-24, REL-27).
 
 #### Pre-release
 
@@ -122,7 +123,7 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
     session of that CLI, since a running session keeps the old login.
 27. **REL-27** Only the owner approves the scope and additions to it, texts and behavior a person sees, real-CLI runs
     (ENG-24), pushes, tags and their deletion, the Pre-release's acceptance, merges into `main`, publish and mirror,
-    repository settings, and changes to any README file. Agents ask through the TPM. If an earlier owner
+    repository settings, and changes to the repository-root `README.md`. Agents ask through the TPM. If an earlier owner
     decision settles a question about text, behavior or an interface, the TPM decides it as the
     [TPM handbook](handbooks/tpm.md#decisions-from-precedent) describes.
 28. **REL-28** Committed text names no person's account, local path, machine address, signer or key location. A
@@ -131,14 +132,10 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 
 #### Stress tests
 
-29. **REL-29** When the scope includes a stress test, give it a record and a DRI. After review ends and the
-    release pull request's checks pass on the release head, the DRI rehearses the test once on that head with a
-    cheaper model. The rehearsal checks that the test itself works (REL-17).
-
-    After publish, the DRI runs the formal stress test on the published package. The DRI records it separately
-    from the rehearsal and sends its results and evidence to the TPM. The TPM reports the results to the owner.
-    If the test finds problems, the TPM records them in [backlog.md](../changes/backlog.md) and asks the owner
-    whether to make a patch version.
+29. **REL-29** The owner decides which releases need additional testing, such as a stress test, and sets its
+    scope and timing for each release. Give each requested test a record and a DRI. The DRI records the package,
+    conditions, results and evidence and sends them to the TPM for the owner. For tests of CLI behavior, use real
+    CLIs with the owner's approval (REL-17, REL-27). The TPM records findings for the owner to decide.
 
 ### Why it works this way
 
@@ -179,7 +176,7 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 | REL-14 | THE Release Manager MUST rebase deliveries one at a time, check each with `git range-diff`, AND run the merge gate on the stack before a fast-forward. | process | none | implemented |
 | REL-15 | AFTER code freeze, THE release branch MUST take only verified review fixes and acceptance fixes. | review | none | implemented |
 | REL-16 | AFTER code freeze, THE four Reviewers MUST review the frozen head AND findings MUST be verified before they are fixed. | [the Release Manager handbook](handbooks/release-manager.md#review) | none | implemented |
-| REL-17 | A record MUST become Verified only when its Verification passes on the release head. | `docs/framework/changes/README.md` | The Framework change register check fails a Ready release pull request with a record in scope that is not Verified. Drafts can collect verification evidence. | implemented |
+| REL-17 | A record MUST become Verified only when its Verification passes on the release head. Verification of coding CLI behavior MUST use the real CLI with owner approval. | `docs/framework/changes/README.md` | The Framework change register check fails a Ready release pull request with a record in scope that is not Verified. Drafts can collect verification evidence. | implemented |
 | REL-18 | THE Pre-release MUST be prepared only from the release branch head, after review ends, every record in scope is Verified, the pull request is green and the owner approved the tag. | `extension/scripts/release.mjs` | `release.test.mjs` checks prepare against `release/framework-<version>` | implemented |
 | REL-19 | BEFORE the owner accepts, THE release MUST NOT be mirrored or published. | `.github/workflows/extension-release.yml` modes | none | implemented |
 | REL-20 | WHEN a Pre-release is rejected, IT MUST be deleted and tagged again only on the owner's word, AND every attempt MUST be recorded. | process | none | implemented |
@@ -191,7 +188,7 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 | REL-26 | THE scope MUST name each role's and item's model and effort, AND sessions MUST be restarted after an account switch. | `changes/<version>.md` | none | implemented |
 | REL-27 | THE decisions REL-27 lists MUST be the owner's alone. | process | none | implemented |
 | REL-28 | Committed text MUST NOT name accounts, local paths, machine addresses, signers or key locations, AND unfixed vulnerabilities MUST stay private. | review | none | implemented |
-| REL-29 | WHEN the scope includes a stress test, ITS DRI MUST rehearse it once with a cheaper model on the release head after review ends and the pull request is green on that head, AND MUST run the formal test on the published package after publish and send its results to the TPM. The TPM MUST record problems in the backlog and ask the owner whether to make a patch version. | [Engineer handbook](handbooks/engineer.md#stress-tests) | none | implemented |
+| REL-29 | THE owner MUST decide additional testing for each release. WHEN the owner specifies a test, ITS DRI MUST follow that scope and timing and deliver its evidence to the TPM. | [Engineer handbook](handbooks/engineer.md#stress-tests) | none | implemented |
 
 ### What the owner decides
 
@@ -213,7 +210,7 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
   to decide whether the problem justifies that mechanism.
 - **Real-CLI runs.** The TPM asks the owner to approve the run (ENG-24).
 - **Releases and repository.** Pushes, tags and their deletion, acceptance of the Pre-release, merges into `main`,
-  publish, mirror, repository settings, and any change to a README file.
+  publish, mirror, repository settings, and changes to the repository-root `README.md`.
 
 The TPM decides, and reports afterwards: a change that only makes something faster, with a measured gain and no
 change to features, interfaces or stored data (REL-12); and a question that an earlier owner decision settles

@@ -31,7 +31,9 @@ of work into several items, each has its own record and DRI, and the Release Man
    Make the normal path excellent first. For a problem nobody has seen, add no code, test or mechanism
    (product principles, 2026-11-14). For a problem that has happened on a
    real device, in a stress run or in a failing test, find the root cause. Compare fixes using data on correctness,
-   scale and performance. Choose the best fix the data supports, even when it is larger (owner decision, 2026-12-02).
+   scale and performance. Check for related occurrences of the same problem. Address the full root cause with a
+   scalable fix that best serves the long-term architecture and maintenance (owner decisions, 2026-12-02 and
+   2026-12-03).
    Add complexity for a rare case only for a security hole or data lost on the normal path. Keep the edge cases
    that have already landed unless the owner says otherwise. See the [overview](../spec/overview.md#rules).
 
@@ -80,7 +82,7 @@ current compatibility boundaries.
 10. **ENG-10** The docs change with the code. The DRI whose change alters an island's design or interface updates its
     part of `docs/framework/islands/<crate>.md`, and the [specs](../spec/overview.md) and
     [architecture](architecture.md) it affects, in the same commit. The Architecture and quality Reviewer checks the
-    [glossary](../glossary.md). Changes to [framework/README](../../../framework/README.md) require prior owner approval
+    [glossary](../glossary.md). Changes to the [repository-root README.md](../../../README.md) require prior owner approval
     under the [repository rules](../../../AGENTS.md#readme-approval).
 11. **ENG-11** The working files, such as the freezes, the reviews, the tracker and the progress files, live in a
     folder that is never committed: `docs/plans/<feature>/`, or a folder outside the repository. Once the work is on
@@ -170,7 +172,7 @@ current compatibility boundaries.
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
-| ENG-1 | WHEN a trade-off is decided, THE agent MUST apply the owner's product principles. | the `product-principles` skill | none | implemented |
+| ENG-1 | WHEN a trade-off is decided, THE agent MUST apply the owner's product principles. WHEN fixing an observed problem, THE agent MUST look for related occurrences and choose a scalable fix for long-term architecture and maintenance using evidence. | the `product-principles` skill | none | implemented |
 | ENG-2 | A branch MUST be its base plus its commits in a straight line, one logical change per commit, with no merge, work-in-progress or `fixup!` commits. | `git rebase --autosquash` by the DRI; integration by the Release Manager | none | implemented |
 | ENG-3 | WHEN a branch is delivered, EVERY commit MUST build AND leave `Cargo.lock` unchanged. | `framework/scripts/check-each-commit.sh` | the `each-commit` job ("Framework at each commit") in `.github/workflows/framework-check.yml` | implemented |
 | ENG-4 | THE commit title MUST be `<crate or module>: <what it does>`, AND commit messages, code and comments MUST NOT use process words or link planning files, apart from the `Change:` trailer. | review | none | implemented |
@@ -179,7 +181,7 @@ current compatibility boundaries.
 | ENG-7 | THE database format, daemon API and keeper API versions MUST stay independent, AND the application MUST own SQLite's `user_version`. | `framework/crates/daemon/src/store/mod.rs` `migrate`; `framework/crates/base/src/protocol/api_v1/` | `framework/crates/base/tests/protocol_files.rs` | implemented |
 | ENG-8 | WHEN a change touches a persisted schema, stored encoding, ID, receipt key or published wire field or behavior, THE change MUST have the owner's approval, recorded in its change record. | review | none | implemented |
 | ENG-9 | WHEN a contract changes, THE Compatibility Reviewer MUST run the wire, storage and custody checks that apply. | [Compatibility checks](#compatibility-checks) | `framework/crates/base/tests/protocol_files.rs`, `guide_examples.rs`; the real-build scenarios below | implemented |
-| ENG-10 | WHEN code changes its design or interface, THE same commit MUST update the island's page and the specs it affects; README changes MUST have the owner's prior approval. | review | none | implemented |
+| ENG-10 | WHEN code changes its design or interface, THE same commit MUST update the island's page and the specs it affects; changes to the repository-root `README.md` MUST have the owner's prior approval. | review | none | implemented |
 | ENG-11 | THE working files MUST NOT be committed AND MUST be archived outside the repository when the work lands; the change register MUST be committed. | review | none | implemented |
 | ENG-12 | WHEN docs change, THE author MUST follow each changed link and anchor and verify the stated interface against its source. | review | none | implemented |
 | ENG-13 | WHEN a release is prepared, THE release MUST follow the release workflow and REL-18 to REL-23, with the Pre-release, tests and assets from one source tree. | `.github/workflows/` release workflows | none | implemented |
