@@ -4,8 +4,18 @@
 
 ### Changed
 
+- **Auto** shows the agents working in this workspace's folders and their worktrees, and the agents pinned in it.
+  An agent you unpin leaves **Auto** unless it works in one of those folders.
+  ([#132](https://github.com/y5ez3g/facadecode/pull/132))
 - **New Agent...** lists only the CLIs you can start. A problem in your settings file shows once in a notification
   with **Edit in facade.json**. ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+- An agent's details show its session name, or `-` until the CLI names the session.
+  ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+- When two agents share a name, the card keeps the name whole and shortens the agent reference after it.
+  ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+- Cards no longer show a focus frame. ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+- **Add Machine...** accepts `--bidirectional` anywhere in what you type.
+  ([#132](https://github.com/y5ez3g/facadecode/pull/132))
 
 ### Fixed
 

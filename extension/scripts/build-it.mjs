@@ -50,7 +50,7 @@ const common = { outdir: path.join(stage, 'dist'), bundle: true, sourcemap: true
 const observeResumePicker = {
 	name: 'resume-picker-fixture',
 	setup(build) {
-		const pickers = new Set(['resume.ts', 'stepping.ts'].map(file => path.join(root, 'src', 'ui', 'pickers', file)));
+		const pickers = new Set(['resume.ts', 'stepping.ts', 'filter.ts'].map(file => path.join(root, 'src', 'ui', 'pickers', file)));
 		const fixture = path.join(root, 'src', 'test', 'integration', 'resumePickerFixture.ts');
 		build.onResolve({ filter: /^vscode$/ }, args => pickers.has(path.normalize(args.importer)) ? { path: fixture } : undefined);
 	}

@@ -405,6 +405,16 @@ function machineStateText(state: MachineState): string {
 }
 
 type MachineRow = vscode.QuickPickItem & ({ readonly machine: MachineInfo } | { readonly add: true });
+
+/**
+ * `facade machine add`'s words from what was typed (PICK-49). Shell takes its own options before the SSH target and options and
+ * passes everything after them to ssh, so `--bidirectional`, which is Shell's, goes first wherever it was typed.
+ */
+export function addMachineArguments(typed: string): string[] {
+	const words = typed.trim().split(/\s+/u);
+	const bidirectional = words.includes('--bidirectional') ? ['--bidirectional'] : [];
+	return ['add', ...bidirectional, ...words.filter(word => word !== '--bidirectional')];
+}
 type MachineAction = vscode.QuickPickItem & { readonly does: 'signIn' | 'ssh' | 'rename' | 'remove' };
 
 /**
@@ -433,12 +443,13 @@ async function manageMachines(deps: AgentPickerDeps, flow: Flow): Promise<void> 
 			const typed = await flow.text({
 				title: vscode.l10n.t("Manage Machines · Add"), value: '', back: true,
 				placeholder: vscode.l10n.t("Enter SSH target and options, e.g. user@host -p 22"),
+				prompt: vscode.l10n.t("Add --bidirectional to let that machine connect back to this one"),
 				validate: value => value.trim() ? undefined : vscode.l10n.t("Enter an SSH destination")
 			});
 			if (typed === undefined) { return; }
 			if (typed === BACK) { continue; }
 			flow.close();
-			deps.facade.terminal(vscode.l10n.t("Add Machine"), ['add', ...typed.trim().split(/\s+/u)]);
+			deps.facade.terminal(vscode.l10n.t("Add Machine"), addMachineArguments(typed));
 			return;
 		}
 		last = row.machine.machine_id;

@@ -150,17 +150,9 @@ body.facade-modern {
 	outline-offset: -1px;
 }
 
-/*
- * The keyboard's card, outlined as VS Code's focused list row where the keys put it there, never by the pointer's click; the card a
- * menu is opened on gets no frame (VIEW-56).
- */
+/* No card is outlined or framed for the focus, the keyboard's card included (VIEW-56) */
 #list .item:focus {
 	outline: none;
-}
-
-#list .item:focus-visible {
-	outline: 1px solid var(--vscode-list-focusOutline, var(--vscode-focusBorder));
-	outline-offset: -1px;
 }
 
 .button {
@@ -633,7 +625,10 @@ body.vscode-reduce-motion .details.open {
 	border-left: 0;
 }
 
-/* The full reference keeps its whole width before the name gets any; only a line too narrow for it alone cuts it, at its end (VIEW-14) */
+/*
+ * The full reference after a repeated name has what the name leaves of the line, cut at its end; where that cannot hold its first
+ * character and an ellipsis, the page does not show it (VIEW-14)
+ */
 .short-id {
 	flex: 0 1 auto;
 	min-width: 0;

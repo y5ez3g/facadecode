@@ -170,25 +170,17 @@ export class PanelModel implements Disposable {
 	}
 
 	/**
-	 * PICK-11's Auto: ① it works in a workspace folder's location or a folder inside one, worktrees included; ② this
-	 * workspace's roster lists it, or it descends from one the roster lists; ③ it is pinned in this workspace.
+	 * PICK-11's Auto: ① it works in a workspace folder's location or a folder inside one, worktrees included; ② it is pinned in
+	 * this workspace. Where it was started, and by whom, is not asked.
 	 */
 	shownInThisWorkspace(facts: RunFacts): boolean {
-		const machine = facts.framework?.reference.machine_id;
-		const local = machine === this.deps.hostMachineId();
-		if (this.deps.locations.workspaceLocations().some(location => location.machine === machine
-			&& (local ? isEqualPath(facts.cwd, location.path) || isInsideFolder(facts.cwd, location.path) : facts.cwd === location.path))) {
-			return true;
-		}
 		if (facts.pin !== undefined) {
 			return true;
 		}
-		const seen = new Set<RunId>();
-		for (let at: RunFacts | undefined = facts; at && !seen.has(at.id); at = at.creator === undefined ? undefined : this.deps.agents.get(at.creator)) {
-			if (at.member) { return true; }
-			seen.add(at.id);
-		}
-		return false;
+		const machine = facts.framework?.reference.machine_id;
+		const local = machine === this.deps.hostMachineId();
+		return this.deps.locations.workspaceLocations().some(location => location.machine === machine
+			&& (local ? isEqualPath(facts.cwd, location.path) || isInsideFolder(facts.cwd, location.path) : facts.cwd === location.path));
 	}
 
 	/** The filter (PICK-11). */
@@ -393,8 +385,8 @@ export class PanelModel implements Disposable {
 		};
 		const cards = shown.map(id => {
 			const facts = byId.get(id)!;
-			// What the details name its session by: its CLI's name for it, else its title (VIEW-33)
-			const session = facts.sessionName?.trim() || facts.title;
+			// What the details name its session by: its CLI's name for it alone, never its terminal title, which names no session (VIEW-33)
+			const session = facts.sessionName?.trim() || undefined;
 			const place = this.deps.place(id);
 			return cardOf(facts, {
 				selected: id === this.selectedRun,

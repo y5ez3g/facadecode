@@ -1222,7 +1222,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				ui.native = native;
 				const { input, done } = open({ kind: 'workspace' }, false, { workspace: 0, all: 0 }, []);
 				assert.deepStrictEqual(input.items.map(item => [item.description, badgeOf(item)]), [
-					['Agents on all reachable machines', undefined], ['Agents in this workspace, started from it or pinned in it', undefined]
+					['Agents on all reachable machines', undefined], ['Agents in this workspace or pinned in it', undefined]
 				]);
 				input.hide();
 				await done;
@@ -1248,7 +1248,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				numbers.workspace = 4;
 				input.type('this machine');
 				assert.deepStrictEqual(input.items.filter(item => item.alwaysShow).map(item => item.label), ['shop']);
-				assert.strictEqual(input.item('Auto').description, 'Agents in this workspace, started from it or pinned in it · 3 agents');
+				assert.strictEqual(input.item('Auto').description, 'Agents in this workspace or pinned in it · 3 agents');
 			} finally {
 				NAMES.here = original;
 				input.hide();
@@ -1263,7 +1263,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			input.hide();
 			await done;
 			assert.deepStrictEqual(shown, ['Filter Agents', 'Select locations to show in the panel, type to filter', true, true, [
-				['All', 'Agents on all reachable machines · 7 agents'], ['Auto', 'Agents in this workspace, started from it or pinned in it · 3 agents'],
+				['All', 'Agents on all reachable machines · 7 agents'], ['Auto', 'Agents in this workspace or pinned in it · 3 agents'],
 				['m910q · Local', 'separator'], ['shop', '/ · 2 agents'],
 				['devbox', 'separator'], ['api', '/work · 1 agent']
 			], ['api']]);
@@ -1271,7 +1271,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			const singular = one.input.items.slice(0, 2).map(item => item.description);
 			one.input.hide();
 			await one.done;
-			assert.deepStrictEqual(singular, ['Agents on all reachable machines · 1 agent', 'Agents in this workspace, started from it or pinned in it · 1 agent']);
+			assert.deepStrictEqual(singular, ['Agents on all reachable machines · 1 agent', 'Agents in this workspace or pinned in it · 1 agent']);
 			assert.ok(one.input.items.every(item => !item.buttons?.length), 'no badges without the editor\'s update');
 			// An update that throws is as none
 			ui.native = 'throws';
@@ -1279,7 +1279,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			const fallback = broken.input.items.map(item => [item.description, item.buttons?.length ?? 0]);
 			broken.input.hide();
 			await broken.done;
-			assert.deepStrictEqual(fallback, [['Agents on all reachable machines · 7 agents', 0], ['Agents in this workspace, started from it or pinned in it · 3 agents', 0], [undefined, 0], ['/ · 2 agents', 0], [undefined, 0], ['/work · 1 agent', 0]]);
+			assert.deepStrictEqual(fallback, [['Agents on all reachable machines · 7 agents', 0], ['Agents in this workspace or pinned in it · 3 agents', 0], [undefined, 0], ['/ · 2 agents', 0], [undefined, 0], ['/work · 1 agent', 0]]);
 		});
 
 		test('PICK-8: with the editor\'s update, Filter Agents has no select-all box and each number is a round badge ending its row, every row button always visible', async () => {
@@ -1298,7 +1298,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				{ items: [{ handle: 0, buttons: [{ handle: 0, alwaysVisible: true }] }, { type: 'separator' }], visible: true }
 			]);
 			assert.deepStrictEqual(rows, [
-				['All', 'Agents on all reachable machines', '7 agents'], ['Auto', 'Agents in this workspace, started from it or pinned in it', '3 agents'],
+				['All', 'Agents on all reachable machines', '7 agents'], ['Auto', 'Agents in this workspace or pinned in it', '3 agents'],
 				['m910q · Local', 'separator', undefined], ['shop', '/', '2 agents'],
 				['devbox', 'separator', undefined], ['api', '/work', '1 agent']
 			]);
@@ -1585,18 +1585,32 @@ suite('Pickers: Go to Agent and Manage Machines (PICK-41, PICK-47)', () => {
 		await managing;
 	});
 
-	test('PICK-47: Add Machine... opens a terminal running Shell\'s own add with what was typed; this machine\'s step offers Rename... alone', async () => {
+	test('PICK-47, PICK-49: Add Machine... opens a terminal running Shell\'s own add with what was typed, --bidirectional first wherever it was typed; this machine\'s step offers Rename... alone', async () => {
 		const terminals: [string, readonly string[]][] = [];
 		const facade = { terminal: (name: string, args: readonly string[]) => { terminals.push([name, args]); } };
 		const adding = agentPickers({ machines: () => MACHINES, facade }).manageMachines();
 		await waitFor(() => ui.current?.title === 'Manage Machines');
 		ui.current!.accept('Add Machine...');
 		await waitFor(() => ui.current?.title === 'Manage Machines · Add');
-		assert.deepStrictEqual([ui.current!.placeholder, ui.current!.prompt], ['Enter SSH target and options, e.g. user@host -p 22', undefined]);
+		const prompt = 'Add --bidirectional to let that machine connect back to this one';
+		assert.deepStrictEqual([ui.current!.placeholder, ui.current!.prompt], ['Enter SSH target and options, e.g. user@host -p 22', prompt]);
 		ui.current!.type('me@gpu.lab -p 2222');
+		// The line under the box stays while the person types
+		assert.strictEqual(ui.current!.prompt, prompt);
 		ui.current!.accept();
 		await adding;
-		assert.deepStrictEqual(terminals, [['Add Machine', ['add', 'me@gpu.lab', '-p', '2222']]]);
+		const bidirectional = agentPickers({ machines: () => MACHINES, facade }).manageMachines();
+		await waitFor(() => ui.current?.title === 'Manage Machines');
+		ui.current!.accept('Add Machine...');
+		await waitFor(() => ui.current?.title === 'Manage Machines · Add');
+		ui.current!.type(' me@gpu.lab -p 2222 --bidirectional ');
+		ui.current!.accept();
+		await bidirectional;
+		assert.deepStrictEqual(terminals, [
+			['Add Machine', ['add', 'me@gpu.lab', '-p', '2222']],
+			['Add Machine', ['add', '--bidirectional', 'me@gpu.lab', '-p', '2222']]
+		]);
+		terminals.length = 0;
 
 		const local = agentPickers({ machines: () => MACHINES, facade }).manageMachines();
 		await waitFor(() => ui.current?.title === 'Manage Machines');

@@ -197,8 +197,8 @@ window keeps for itself, such as its filter and its tab places, is in VS Code's 
 | Members: the agents the workspace started or resumed, and their descendants | A person's start or resume in a window of the workspace; a crash notification's Resume; Pin restoration; any agent whose creator is a member; a Pin | Facade Framework's complete list of its machine no longer holds it, or the watch reports its record removed or expired; never while it is pinned or its machine is unreachable |
 | Pins, in order | Pin Agent, the Pin button, the tab's pin | AGENT-21 |
 
-The roster is Auto's ② and ③ ([PICK-11](pickers.md)): the agents of the workspace that work outside its folders. Opening
-an agent from its card or Go to Agent adds it to nothing, so a look at another workspace's agent leaves Auto as it was.
+The roster's Pins are Auto's ② ([PICK-11](pickers.md)); its other members do not change what Auto shows. Opening an
+agent from its card or Go to Agent adds it to nothing, so a look at another workspace's agent leaves Auto as it was.
 
 ### A start and a resume
 
