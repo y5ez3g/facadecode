@@ -95,11 +95,10 @@ flowchart LR
     U --> L["Framework: the website's marker,<br/>then GitHub's Latest"]
 ```
 
-9. **DEV-9** The workspace extension and the Window Component share the Extension's version. In `extension/package.json`,
-   `facadeFrameworkVersion` declares the bundled Framework release and must match the workspace version in
-   `framework/Cargo.toml`. Packaging refuses a Window Component of another version, a declared
-   version other than `framework/`'s, programs of another version, and a copy of the Framework protocol,
-   `src/base/frameworkProtocol.ts`, that differs from `framework/protocol/protocol.ts`.
+9. **DEV-9** The workspace extension and the Window Component share one release version. The `facadeFrameworkVersion`
+   field in `extension/package.json` declares the bundled Framework release. It must match the workspace version in
+   `framework/Cargo.toml`. Packaging checks both version matches and the bundled programs' version. It also checks that
+   `src/base/frameworkProtocol.ts` matches `framework/protocol/protocol.ts`.
    `node scripts/release.mjs version <product>/<version>` changes one product's manifests and lockfile.
 10. **DEV-10** Facade Framework's programs come from where `FACADE_FRAMEWORK_PROGRAMS` says:
 

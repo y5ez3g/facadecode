@@ -92,7 +92,7 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 			['📨 Maker: 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from agent Maker: 📨 Check the build'],
 			['📨 a2: 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from agent a2: 📨 Check the build'],
 			['📨 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from the command line: 📨 Check the build'],
-			['🔔 Maker requires permission', 'Ada, a1@devbox, Claude Code, Idle, Facade result: Maker requires permission']
+			['🔔 Maker requires permission', 'Ada, a1@devbox, Claude Code, Idle, Facade Code result: Maker requires permission']
 		]);
 	});
 

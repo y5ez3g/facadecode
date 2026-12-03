@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="../../../extension/media/icon.png" alt="Facade Extension" width="112">
+<img src="../../../extension/media/icon.png" alt="Facade Code" width="112">
 
-# Facade Extension
+# Facade Code
 
 **VS Code のためのマルチエージェント オーケストレーター。**
 
-ネイティブなエージェント CLI の実行、コード編集、変更内容のレビューを同じ IDE ウィンドウ内で行えます。自身のアカウントやサブスクリプションを使用し、ウィンドウやマシンを越えてエージェント同士を連携させましょう。
+同じ IDE ウィンドウで、各エージェントの CLI の実行、コードの編集、変更の確認ができます。自身のアカウントやサブスクリプションを使用し、ウィンドウやマシンを越えてエージェント同士を連携させましょう。
 
 [![ウェブサイト: facadecode.com](https://img.shields.io/badge/%E3%82%A6%E3%82%A7%E3%83%96%E3%82%B5%E3%82%A4%E3%83%88-facadecode.com-335e78?style=flat)](https://facadecode.com)
 [![VS Code Marketplace: インストール](https://img.shields.io/badge/VS%20Code%20Marketplace-%E3%82%A4%E3%83%B3%E3%82%B9%E3%83%88%E3%83%BC%E3%83%AB-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -35,41 +35,41 @@
 code --install-extension facade.facadecode
 ```
 
-または、[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) や [Open VSX](https://open-vsx.org/extension/facade/facadecode) から **Facade Extension** をインストールします。macOS (Apple silicon)、Linux (x64)、Windows (x64) で動作します。
+[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) または [Open VSX](https://open-vsx.org/extension/facade/facadecode) から **Facade Code** をインストールすることもできます。デスクトップ版の VS Code を使用してください。macOS、Linux、Windows 向けに、それぞれ x64 版と arm64 版のパッケージを用意しています。
 
-次に、使用予定のサポートされているエージェント CLI（Claude Code、Codex、Antigravity、Muse Code、OpenCode、Pi）をインストールしてサインインします。Facade Extension は各 CLI 独自のサインインとサブスクリプションを使用して起動します。
+拡張機能には Facade Framework が含まれています。エージェントを実行するマシンに、使用する CLI をインストールし、必要に応じてサインインしてください。[対応する CLI の種類](../../../extension/README.md#supported-agent-clis) を参照してください。
 
-> **エージェントはデフォルトで確認なしで実行されます。** `yolo` がデフォルトで有効になっているため、エージェントは確認を求めずにコマンドを実行しファイルを変更できます。これを無効にすると、各 CLI の標準の確認プロンプトに戻ります。[拡張機能の README](../../../extension/README.md#install) を参照してください。
+> **CLI が対応している場合、エージェントは既定で確認プロンプトなしに実行されます。** 実行先マシンで `yolo` をオフにすると、CLI 本来の確認プロンプトとサンドボックスが適用されます。設定は起動や再開のたびに読み込まれます。[拡張機能のインストール手順](../../../extension/README.md#install) を参照してください。
 
 ## Agent Panel
 
-**あなたとエージェント、そして IDE が同じウィンドウに。**
+**同じウィンドウでコードを編集し、エージェントを操作できます。**
 
-Facade Extension は、ファイルと同じエディターのターミナルタブ内でネイティブなエージェント CLI（Claude Code、Codex、Antigravity、Muse Code、OpenCode、Pi）を直接実行し、各 CLI 自身のコマンド、ツール、アカウント、サブスクリプションを使用します。パネル内のカードで各エージェントのステータスをリアルタイムに追跡できます。
+Facade Code は、ファイルを開くのと同じエディター領域のターミナルタブでエージェントの CLI を実行します。ツールやアカウントは CLI 本来のものを使います。パネルには、Facade Code が管理する実行中のエージェントのうち、現在のフィルターに一致するものが表示されます。
 
-- **コードの隣で作業。** 各エージェントはエディター領域内の専用ターミナルタブで実行されます。タブを閉じると表示が非表示になるだけで、エージェントはバックグラウンドで動き続けます。カードをクリックすればいつでも再び開きます。
-- **複数のエージェントのステータスを追跡。** カードには、各エージェントに最後に送信された内容と、作業中か、許可が必要か、エラーが発生したかが表示され、詳細にはタイトル、フォルダー、誰が起動したかが表示されます。エージェントはウィンドウの再読み込みや拡張機能の再起動を越えて実行を継続します。
-- **フォルダーと worktree。** 任意のワークスペースフォルダーでエージェントを実行するか、Git worktree をその場で作成してコードの変更を分離します。会話をピン留めしておけばワークスペースを再度開いたときに復元でき、履歴から過去のセッションを再開することも可能です。
+- **カードからターミナルを開く。** タブを閉じてもエージェントは動き続けます。Pin したタブを閉じると、そのワークスペースの Pin も解除されます。カードを選ぶとターミナルを開き直せます。
+- **各エージェントの状態を確認する。** カードにはエージェントの状態や、対応が必要な項目、エラー、直近の入力などが表示されます。詳細では、セッション名またはターミナルのタイトル、エージェント参照、開始時刻、作業場所を確認できます。ウィンドウを再読み込みしてもエージェントは動き続けます。
+- **フォルダーや作業ツリーを選ぶ。** 選んだフォルダーでエージェントを実行できます。変更を分けて作業する場合は Git の作業ツリーを作成できます。エージェントを **Pin** しておくと、ワークスペースを開き直したときにターミナルを再表示したり、セッションの復元を試みたりできます。保存済みセッションのない Pin では、現在の CLI エントリを使って新しいエージェントを起動することがあります。保存済みのセッションを再開するには **Resume Agent...** を選びます。[Pin と Resume の動作](../../../extension/GUIDE.md#resume-and-pin) を参照してください。
 
 ## Agent Use
 
-**あなたと同じように、エージェントに他のエージェントを操作させましょう。**
+**エージェントにタスクを任せ、連携させる。**
 
-MCP とターミナルプロトコルを介して、エージェントは他のエージェントの起動、停止、検出、メッセージのやり取り、ターミナル画面の読み取り、テキスト入力、キー送信を行うことができます。
+対応する CLI が Facade の MCP ツールに接続すると、エージェントは新しいエージェントを起動できます。アクセスできるエージェントに対しては、検索、停止、メッセージの送受信、ターミナル画面の読み取り、テキスト入力やキー操作も行えます。
 
-- **エージェントの起動と停止。** 任意のエージェントが、このコンピューター上の Facade Extension ウィンドウ内にある任意のフォルダーや新しい worktree で 6 つの CLI のいずれかを使用して他のエージェントを起動し、最初のタスクを与えることができます。同一のリクエスト ID による再試行リクエストで重複したエージェントが作成されることはありません。
-- **メッセージの送信。** エージェント同士でメッセージをやり取りしたり、あなたにメッセージを送信したりできます。Facade Extension はメッセージ全体を一度に貼り付けて送信します。未送信のテキストやプロンプトの質問が入力欄にある場合、入力欄が空くまで送信は待機します。
-- **ターミナルの制御。** エージェントは他のエージェントの画面を読み取り、コマンドを入力し、キーを送信してプロンプトに回答したり、ブロックされた仲間を助けたりできます。子エージェントが許可、回答、またはサインインを待って 20 秒が経過すると、それを起動したエージェントに通知されます。
+- **エージェントを起動する。** 別のエージェントで使う設定済み CLI、接続可能なマシン、フォルダーまたは新しい作業ツリーを選び、最初のタスクを渡すように依頼できます。
+- **メッセージを送る。** Facade Code はメッセージをまとめて貼り付けます。未送信の入力や応答待ちのプロンプトがあれば、入力欄が空くまで待ちます。送信できなかった場合は失敗を報告します。ターミナルの `facade send` からメッセージを送り、そのメッセージへの返信を待つこともできます。
+- **待機中のエージェントを手助けする。** ターミナルの内容を確認し、回答を入力できます。子エージェントが認識できる種類の入力を 30 秒待つか、エラー状態が 30 秒続くと、Facade Code は起動元のエージェントに通知します。
 
 ## Agent Mesh
 
-**ウィンドウ、マシン、拠点を越えてエージェントをつなぎます。**
+**複数のウィンドウやマシンでエージェントを連携させる。**
 
-Facade Extension は、このコンピューター上で開いている Facade Extension ウィンドウのエージェントをひとつのネットワークに接続します。[VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) ウィンドウを開くことで、その連携を別のマシンへと拡張できます。
+同じ Facade ホームを使うウィンドウは、同じ Framework のエージェント記録を参照します。別のマシンのエージェントと連携するには、**マシンの管理...** で接続します。
 
-- **ウィンドウを越えて。** `yolo` が有効な場合、エージェントはこのコンピューター上の各 Facade Extension ウィンドウ（ローカルと Remote - SSH の両方）のすべてのエージェントに到達できます。無効な場合、エージェントは自身が属するグループ（あなたが起動したエージェントおよびそこから起動されたエージェント）にのみ到達できます。
-- **SSH 経由で拡張。** [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) ウィンドウでは、エージェントはリモートマシンのツール、ファイル、アカウントを使用して直接そのマシン上で実行されます。ローカルのエージェントから Remote - SSH ウィンドウ内のエージェントを直接起動したり指示を出したりできます。
-- **スマートフォンから調整。** [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) を使用して、スマートフォンの Claude アプリをコンピューター上の Claude Code セッションに接続します。そのセッションが Facade Extension を通じて他のエージェントを調整し、進行状況をスマートフォンに報告します。
+- **ウィンドウ間で連携する。** 既定の **自動** フィルターには、現在のワークスペースに関連するエージェントが表示されます。**すべて** には、接続可能なマシンで Facade Code が管理している実行中のエージェントが表示されます。`yolo` がオンなら、エージェントは Framework がアクセスできるエージェントを操作できます。オフなら、自分と同じ起動ツリーに属するエージェントに限られます。
+- **リモートのワークスペースを使う。** [VS Code Remote - SSH](https://code.visualstudio.com/docs/remote/ssh) ウィンドウでは、ワークスペース拡張機能が SSH ホスト上で動作し、そのホストのファイル、ツール、アカウントを使います。別のマシンを利用するには、ワークスペースのホストから Facade で接続します。接続先では Facade Framework と使用する CLI があれば、VS Code をインストールせずに実行できます。[マシンへの接続手順](../../../extension/GUIDE.md#machines-and-remote-windows) を参照してください。
+- **スマートフォンから調整。** [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) を使用して、スマートフォンの Claude アプリをコンピューター上の Claude Code セッションに接続します。そのセッションが Facade Code を通じて他のエージェントを調整し、進行状況をスマートフォンに報告します。
 
 <sub>Remote Control には、サポートされているバージョンの Claude Code、対象のサブスクリプション、およびフルスコープでのサインインが必要です。[セットアップ要件](https://code.claude.com/docs/en/remote-control#requirements) を参照してください。</sub>
 
@@ -77,7 +77,7 @@ Facade Extension は、このコンピューター上で開いている Facade E
 
 **複数のプロジェクト。ひとつのウィンドウ。**
 
-専用のワークスペースバーでプロジェクト、機能 worktree、エージェントチームを整理します。エージェントをバックグラウンドで動かしたまま、関連するファイルやターミナルを備えたプロジェクト間を切り替えられます。
+専用のワークスペースバーでプロジェクト、機能開発用の作業ツリー、エージェントチームを整理します。プロジェクトを切り替えると、対応するファイルやターミナルも切り替わります。エージェントはバックグラウンドで動き続けます。
 
 IDE プレビュー版のダウンロード：[macOS (Apple silicon, .dmg)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-darwin-arm64.dmg) · [Windows (x64, .exe)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-win32-x64-user-setup.exe) · [Linux (Ubuntu x64, .deb)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-linux-x64.deb) · [すべてのリリース](https://github.com/y5ez3g/facadecode/releases)
 
@@ -88,15 +88,15 @@ IDE プレビュー版のダウンロード：[macOS (Apple silicon, .dmg)](http
 - **拡張機能：**コーディングエージェントに [`extension/AGENTS.md`](../../../extension/AGENTS.md) を渡してパッケージをビルドします。
 - **IDE：**コーディングエージェントに [`docs/ide/RELEASE.md`](../../ide/release.md) を渡してアプリケーションをビルドします。
 
-コントリビューションガイドラインとブランチのルールについては、[`CONTRIBUTING.md`](../../../CONTRIBUTING.md) および [`docs/ide/ENGINEERING.md`](../../ide/engineering.md) を参照してください。
+コントリビューションガイドラインとブランチのルールについては、[`CONTRIBUTING.md`](CONTRIBUTING.md) および [`docs/ide/ENGINEERING.md`](../../ide/engineering.md) を参照してください。
 
 ## フィードバック
 
-- **バグ報告とアイデア：**[GitHub Issues](https://github.com/y5ez3g/facadecode/issues)、または IDE の **ヘルプ > 問題の報告**。
-- **セキュリティの脆弱性：**[`SECURITY.md`](../../../SECURITY.md) に従って非公開で報告してください。
+- **バグ報告とアイデア：**[GitHub Issues](https://github.com/y5ez3g/facadecode/issues)、または IDE の **Help > Report Issue（ヘルプ > 問題の報告）**。
+- **セキュリティの脆弱性：**[`SECURITY.md`](SECURITY.md) に従って非公開で報告してください。
 
 ## ライセンス
 
-上流の VS Code と同じく MIT ライセンスです。Microsoft の著作権表記および Facade Code コントリビューターの表記については [`LICENSE.txt`](../../../LICENSE.txt) を参照してください。
+MIT ライセンスです。[`LICENSE.txt`](../../../LICENSE.txt) を参照してください。IDE は VS Code のフォークであり、VS Code の MIT 表記は [`ide/LICENSE.txt`](../../../ide/LICENSE.txt) に残されています。
 
-<sub>Facade Extension は独立した製品であり、表示されているサードパーティツールの提供元と提携、推奨、または後援の関係にはありません。すべてのサードパーティの商標およびロゴは、それぞれの所有者に帰属します。</sub>
+<sub>Facade Code は独立した製品であり、表示されているサードパーティツールの提供元と提携、推奨、または後援の関係にはありません。すべてのサードパーティの商標およびロゴは、それぞれの所有者に帰属します。</sub>

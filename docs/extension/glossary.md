@@ -35,8 +35,8 @@ names in the code that still differ; a change that touches one renames it.
 | robot | One of the 16 colored faces an icon can name, `facade-red` to `facade-graphite`; `facade-pearl` stands for a custom program. On a card its eyes follow the pointer | - |
 | dot | The mark at a card's avatar: green, yellow, red or none | light, badge (for this) |
 | second line | The line under a card's name: an error, `Reconnecting…`, what is required, `Starting…`, the last thing said, or the state | status line, subtitle |
-| details | The four facts a card's ⓘ opens: title, reference, start time and location | tooltip, hover |
-| card menu | The native menu a card's gear or a right-click opens | context menu (in a person's words), popover |
+| details | The session name or terminal title, reference, start time and location shown when you select the card's ⓘ | tooltip, hover |
+| card menu | The native menu opened from a card's gear, with Shift+F10, or with the menu key | context menu (in a person's words), popover |
 | badge | A count in a round label: the activity bar's count of shown cards whose dot is yellow or red, or a picker row's number of agents | - |
 | empty state | What the panel shows while it has no card to show, with its buttons | - |
 | failure page | The page in place of the cards when Facade Framework could not start | error view |

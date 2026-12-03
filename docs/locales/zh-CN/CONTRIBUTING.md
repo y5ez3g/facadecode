@@ -2,15 +2,15 @@
 
 > 本文是 [CONTRIBUTING.md](../../../CONTRIBUTING.md) 的译文。两者不一致时，以英文文件为准。
 
-感谢你的帮助。Facade Code 是 VS Code 的多 Agent 编排器：它在你的代码旁边运行 Claude Code、Codex 等 Agent CLI，并让它们跨窗口、跨机器协同工作。它在 [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) 上公开开发，分为三个产品：
+Facade Code 可以在你编写代码时运行 Claude Code、Codex 等 Agent CLI，并让 Agent 跨窗口、跨机器协作。我们在 [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) 上公开开发以下三个产品。
 
 | 产品 | 简介 | 代码 |
 | --- | --- | --- |
 | Facade Framework | 在你的各台机器上运行 Agent CLI，提供给人和脚本使用的 `facade`，以及给 Agent 和应用使用的 `facade-mcp` | `framework/`，用 Rust 编写 |
 | Facade Extension | 把这些 Agent 带进 VS Code：Agent 面板，以及各 Agent 的终端 | `extension/`，用 TypeScript 编写 |
-| Facade IDE | VS Code 的一个分支版本，带有用于项目、worktree 和 Agent 团队的工作区栏，目前为预览版 | `ide/`，用 TypeScript 编写 |
+| Facade IDE | VS Code 的一个分支版本，带有用于项目、工作树和 Agent 团队的工作区栏，目前为预览版 | `ide/`，用 TypeScript 编写 |
 
-本指南说明如何报告 bug 或提出建议、如何构建和测试每个产品，以及改动如何进入 `main`。安全漏洞请按 [SECURITY.md](SECURITY.md) 所述私下报告。编程 Agent 还要遵循 [AGENTS.md](../../../AGENTS.md)。
+本指南说明如何报告 bug、提出改进建议、构建和测试各产品，以及如何向 `main` 提交变更。请按照[安全策略](SECURITY.md)私下报告漏洞。编程 Agent 还需遵循 [AGENTS.md](../../../AGENTS.md)。
 
 ## Bug 和建议
 
@@ -37,7 +37,7 @@ Agent CLI 本身（例如 Claude Code 或 Codex）的问题归该 CLI 的厂商�
 
 ## 构建与测试
 
-每个产品都在自己的文件夹中独立构建。Facade Framework 和 Facade Extension 的测试是隔离的：它们使用临时的 Facade home 和编辑器配置文件，搭配假的 Agent CLI，因此绝不会动到你自己的 Agent、编辑器或 CLI 账户。手动试用构建结果时也请这样做：按 [framework/README.md](../../../framework/README.md#try-it-in-a-temporary-facade-home) 所示使用临时的 Facade home，并使用新的编辑器文件夹。
+每个产品都在自己的文件夹中独立构建。Facade Framework 和 Facade Extension 的测试是隔离的：它们使用临时的 Facade home 和编辑器配置文件，搭配模拟的 Agent CLI，因此绝不会动到你自己的 Agent、编辑器或 CLI 账户。手动试用构建结果时也请这样做：按 [framework/README.md](../../../framework/README.md#try-it-in-a-temporary-facade-home) 所示使用临时的 Facade home，并使用新的编辑器文件夹。
 
 ### Facade Framework
 
@@ -51,7 +51,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # 在 Windows 上，于 PowerShell 中：scripts\test-all.ps1
 ```
 
-`scripts/test-all.sh` 在它专属的临时文件夹中运行所有测试；只要有测试失败、写入主目录或遗留进程，它就会失败。[Framework 测试](../../framework/quality/testing.md#commands)介绍了其他检查，例如针对每个提交的构建检查和压力测试。
+`scripts/test-all.sh` 在隔离的临时目录中运行测试套件。若有测试未通过、隔离的用户主目录被写入，或测试结束后仍有残留进程，脚本会以失败状态退出。有关检查每个提交能否构建、运行压力测试等其他检查，请参见 [Framework 测试](../../framework/quality/testing.md#commands)。
 
 ### Facade Extension
 
@@ -68,7 +68,7 @@ npm run test:package
 npm run test:integration          # 在 Linux 上：xvfb-run -a npm run test:integration
 ```
 
-`npm run package` 从 `extension/package.json` 中 `facadeFrameworkVersion` 指定的发布版本获取 Facade Framework 的程序；如果你的改动涉及 `framework/`，请设置 `FACADE_FRAMEWORK_PROGRAMS=source`，以便从中构建这些程序。集成测试套件运行 `VSCODE_EXECUTABLE` 指定的官方 VS Code，并使用它自己的配置文件和假的 CLI。在 Linux 和 Windows 上请设置这个变量；在 macOS 上，默认使用标准安装的 VS Code。[Extension 测试](../../extension/quality/testing.md#commands)中有详细说明。
+`npm run package` 从 `extension/package.json` 中 `facadeFrameworkVersion` 指定的发布版本获取 Facade Framework 的程序；如果你的改动涉及 `framework/`，请设置 `FACADE_FRAMEWORK_PROGRAMS=source`，以便从中构建这些程序。集成测试套件运行 `VSCODE_EXECUTABLE` 指定的官方 VS Code，并使用它自己的配置文件和模拟的 CLI。在 Linux 和 Windows 上请设置这个变量；在 macOS 上，默认使用标准安装的 VS Code。[Extension 测试](../../extension/quality/testing.md#commands)中有详细说明。
 
 ### Facade IDE
 
@@ -122,13 +122,13 @@ npm run gulp -- hygiene
 在 Facade Framework 和 Facade Extension 中，分支是一条直线（[历史](../../framework/islands/engineering.md#history)）：
 
 - 分支由 `main` 加上它所改动的每个岛各一个提交组成：没有合并提交，没有未完成的提交，合并时也不留下 `fixup!`（ENG-2）。岛（island）是代码中拥有自己接口的一部分，列在各产品的架构文档中（[Framework](../../framework/islands/architecture.md#islands)、[Extension](../../extension/islands/architecture.md#islands)）；对一个岛的改动就是一个提交。
-- 在 `framework/` 中，每个提交都能成功构建，并且 Cargo 会让 `Cargo.lock` 保持原样（ENG-3）。对于改动了 `framework/` 的 pull request，CI 会构建其中的每个提交。
+- 在 `framework/` 中，每个提交都能成功构建，并且 Cargo 不会改动 `Cargo.lock`（ENG-3）。对于改动了 `framework/` 的 pull request，CI 会构建其中的每个提交。
 - 回应审查意见时，添加一个 `fixup! <title of the commit it fixes>` 提交，并在合并前用 `git rebase --autosquash <base>` 压缩这些 fixup。
 
 在 Facade IDE 中，分支采用合并方式（[分支规范](../../ide/engineering.md#branch-discipline)）：
 
 - 只合并，绝不 rebase，这样历史中能看出一个功能从哪里开始、在哪里结束。
-- 把 Facade IDE 自己的文件放在一起；在 VS Code 的文件中添加可选的钩子，而不是改写其逻辑，这样合并较新版本 VS Code 的成本才能保持低廉。每个功能都有开关，关闭时就是原版 VS Code；工作区是例外，它就是产品本身。升级到较新的 VS Code 是一项独立的、需经审查的改动，绝不作为某个功能的一部分。
+- 把 Facade IDE 自己的文件放在一起；在 VS Code 的文件中添加可选钩子，保留原有逻辑，以降低合并新版 VS Code 的成本。每个功能都有开关，关闭时就是原版 VS Code；工作区是例外，它就是产品本身。升级到较新的 VS Code 是一项独立的、需经审查的改动，绝不作为某个功能的一部分。
 
 一个分支不得同时改动 `ide/` 和 `framework/` 或 `extension/`。请把这样的改动拆成两个分支：一个改 `ide/`，另一个改其余部分，以便各自遵循自己的规则。
 

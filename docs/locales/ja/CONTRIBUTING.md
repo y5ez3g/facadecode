@@ -2,15 +2,15 @@
 
 > これは [CONTRIBUTING.md](../../../CONTRIBUTING.md) の翻訳です。両者が食い違う場合は、英語のファイルが優先されます。
 
-ご協力ありがとうございます。Facade Code は VS Code のためのマルチエージェント オーケストレーターです。Claude Code や Codex などのエージェント CLI をあなたのコードの隣で実行し、ウィンドウやマシンを越えて連携させます。[github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) で、次の 3 つの製品としてオープンに開発されています。
+Facade Code は、Claude Code や Codex などのエージェント CLI をコードと並行して実行し、エージェントがウィンドウやマシンをまたいで連携できるようにします。以下の 3 製品は [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) で公開開発しています。
 
 | 製品 | 概要 | コード |
 | --- | --- | --- |
 | Facade Framework | お使いの複数のマシンにまたがってエージェント CLI を実行します。人とスクリプト向けに `facade` を、エージェントとアプリ向けに `facade-mcp` を備えています | `framework/`、Rust で記述 |
 | Facade Extension | それらのエージェントを VS Code に取り込みます。エージェントのパネルと、各エージェントのターミナルです | `extension/`、TypeScript で記述 |
-| Facade IDE | プロジェクト、worktree、エージェントチームのためのワークスペース バーを備えた VS Code のフォークで、プレビュー版です | `ide/`、TypeScript で記述 |
+| Facade IDE | プロジェクト、作業ツリー、エージェントチームのためのワークスペースバーを備えた VS Code のフォークで、プレビュー版です | `ide/`、TypeScript で記述 |
 
-このガイドでは、バグの報告やアイデアの提案の方法、各製品のビルドとテストの方法、そして変更が `main` に入るまでの流れを説明します。セキュリティの脆弱性は、[SECURITY.md](SECURITY.md) に書かれているとおり非公開で報告してください。コーディングエージェントは [AGENTS.md](../../../AGENTS.md) にも従います。
+このガイドでは、バグを報告する方法、改善を提案する方法、各製品をビルドしてテストする方法、変更を `main` に提出する手順を説明します。脆弱性は[セキュリティポリシー](SECURITY.md)に従って非公開で報告してください。コーディングエージェントは [AGENTS.md](../../../AGENTS.md) にも従います。
 
 ## バグとアイデア
 
@@ -33,7 +33,7 @@ Issue はバグとアイデアのためのものです。Facade Code の仕組�
 
 アイデアの場合は、考えている変更だけでなく、何を実現したいのかを書いてください。
 
-Claude Code や Codex など、エージェント CLI そのものの問題は、その CLI の提供元が扱うものです。Facade Code が CLI を誤って起動した、誤って読み取った、または CLI に誤って入力した場合は、ここで報告してください。
+Claude Code や Codex など、エージェント CLI そのものの問題は、その CLI の提供元が扱うものです。Facade Code が CLI の起動、読み取り、または入力を誤った場合は、ここで報告してください。
 
 ## ビルドとテスト
 
@@ -51,7 +51,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # Windows の PowerShell では: scripts\test-all.ps1
 ```
 
-`scripts/test-all.sh` はすべてのテストを専用の一時フォルダーで実行し、テストが失敗したとき、ホームフォルダーに書き込んだとき、またはプロセスを残したときに失敗します。コミットごとのビルドチェックやストレステストなど、そのほかのチェックは [Framework のテスト](../../framework/quality/testing.md#commands)にあります。
+`scripts/test-all.sh` は、隔離された一時ディレクトリでテストスイートを実行します。テストが失敗した場合、隔離されたホームディレクトリへの書き込みがあった場合、または実行後にプロセスが残った場合は、スクリプトがエラーで終了します。コミットごとのビルド確認やストレステストなど、その他のチェックについては [Framework のテスト](../../framework/quality/testing.md#commands)を参照してください。
 
 ### Facade Extension
 
@@ -68,7 +68,7 @@ npm run test:package
 npm run test:integration          # Linux では: xvfb-run -a npm run test:integration
 ```
 
-`npm run package` は、`extension/package.json` の `facadeFrameworkVersion` で指定されているリリースから Facade Framework のプログラムを取得します。変更が `framework/` に及ぶ場合は、`FACADE_FRAMEWORK_PROGRAMS=source` を設定して、プログラムをそこからビルドしてください。統合テストスイートは、`VSCODE_EXECUTABLE` で指定された公式の VS Code を、専用のプロファイルとフェイクの CLI で実行します。Linux と Windows ではこの変数を設定してください。macOS では標準のインストールが既定で使われます。詳細は [Extension のテスト](../../extension/quality/testing.md#commands)にあります。
+`npm run package` は、`extension/package.json` の `facadeFrameworkVersion` で指定されているリリースから Facade Framework のプログラムを取得します。変更が `framework/` に及ぶ場合は、`FACADE_FRAMEWORK_PROGRAMS=source` を設定してソースからビルドしてください。統合テストスイートは、`VSCODE_EXECUTABLE` で指定された公式の VS Code を、専用のプロファイルとフェイクの CLI で実行します。Linux と Windows ではこの変数を設定してください。macOS では標準のインストールが既定で使われます。詳細は [Extension のテスト](../../extension/quality/testing.md#commands)にあります。
 
 ### Facade IDE
 
@@ -106,7 +106,7 @@ Windows では、同じフラグを付けた `scripts\code.bat` と、`scripts\t
 - **公開インターフェースと保存データの変更には、事前にリポジトリのオーナーの承認が必要です**。[互換性レビュー](../../framework/islands/engineering.md#compatibility-contracts)にあるとおり、これにはデーモンとキーパーのプロトコル、データベース、ID、各製品が保存するファイルが含まれます（ENG-8）。
 - **README ファイルには、事前にオーナーの承認が必要です**。[README の承認](../../../AGENTS.md#readme-approval)ルールにあるとおり、作成、編集、削除、翻訳、名前の変更、移動のいずれも、承認を得てから行ってください。
 - **依存関係のアップグレードはオーナーが始めます**。新しい依存関係や別の依存関係を必要とする変更では、その理由を述べ、ロックファイルの変更を同じコミットに含めます（DEV-6）。
-- **シンプルに保ってください**。レビューでは、オーナーの[製品の原則](../../framework/islands/engineering.md#product-principles)を適用します：まず正常系を優れたものにする。複雑さを加えるのは、セキュリティホールか、正常系でのデータ消失に対処するときだけにする。最もシンプルなバージョンを作り、最適化はストレステストが失敗してから行う。誰も遭遇していない問題のためのコードもテストも書かない。
+- **シンプルに保ってください**。レビューでは、オーナーの[製品の原則](../../framework/islands/engineering.md#product-principles)が適用されます。まず正常系を優れたものにし、複雑さを加えるのはセキュリティホールか正常系でのデータ消失に対処するときだけにします。最もシンプルなバージョンを作って最適化はストレステストが失敗してから行い、誰も遭遇していない問題のためのコードもテストも書きません。
 
 ### 仕様、コード、テストを一緒に
 
@@ -130,7 +130,7 @@ Facade IDE では、ブランチはマージを使います（[ブランチの�
 - リベースは決してせず、マージします。そうすることで、機能がどこで始まりどこで終わったかが履歴からわかります。
 - Facade IDE のファイルは一か所にまとめ、VS Code のファイルではロジックを書き換えずにオプションのフックを追加します。そうすることで、新しい VS Code をマージするコストを低く保てます。どの機能にもスイッチがあり、オフにすると素の VS Code になります。ただし、製品そのものであるワークスペースは例外です。新しい VS Code への移行は、それ自体がレビューを受ける独立した変更であり、決して機能の一部にはしません。
 
-1 つのブランチで、`ide/` を `framework/` や `extension/` と一緒に変更してはいけません。そのような変更は `ide/` 用のブランチとそれ以外用のブランチに分け、それぞれが自身のルールに従うようにします。
+1 つのブランチで、`ide/` を `framework/` や `extension/` と一緒に変更してはいけません。そのような変更は `ide/` 用のブランチとそれ以外のブランチに分け、それぞれが独自のルールに従うようにします。
 
 ### コミットメッセージ
 
@@ -156,8 +156,8 @@ A Guest keeps the YOLO it read when it joined until its connection ends, also wh
 
 - **Facade Extension** は、人が読むすべてのテキストを、英語と 11 の言語（`zh-cn`、`zh-tw`、`pt-br`、`es`、`ru`、`de`、`ja`、`fr`、`ko`、`tr`、`pl`）で、そのテキストを表示するコードと同じ変更の中で提供します（DEV-18）。テキストは `vscode.l10n.t` またはマニフェストの `%key%` を通して表示し、`node scripts/l10n.mjs export` を実行してから `extension/l10n/` で新しいテキストを翻訳し、`node scripts/l10n.mjs check` を実行します（DEV-19）。Facade Framework、Facade Extension、CLI、YOLO、および各 CLI の名前は翻訳しません（DEV-20）。
 - **Facade IDE** は、組み込みの言語パックを通じて同じ 11 の言語に対応しています。Facade の英語のテキストは `ide/locales/facade.i18n.en.json` に、各言語の翻訳は `ide/locales/<folder>/facade.i18n.json` にあります。[IDE のローカライズ](../../ide/localization.md)にあるとおり、`ide/` で実行する `node build/lib/facade/checkTranslations.ts` がそれらをチェックします。
-- **リポジトリのドキュメント：** [docs/locales/](../README.md) には、README、このガイド、セキュリティポリシーの翻訳があります。翻訳は英語のファイルに従い、両者が食い違う場合は英語のファイルが優先されます。
+- **リポジトリのドキュメント：**[docs/locales/](../README.md) には、README、このガイド、セキュリティポリシーの翻訳があります。翻訳は英語のファイルに従い、両者が食い違う場合は英語のファイルが優先されます。
 
 ## ライセンス
 
-コントリビュートすることにより、あなたは自分のコントリビューションがプロジェクトの [MIT ライセンス](../../../LICENSE.txt)の下でライセンスされることに同意します。署名すべきコントリビューターライセンス契約はなく、追加すべきサインオフもありません。
+コントリビュートすることにより、ご自身のコントリビューションがプロジェクトの [MIT ライセンス](../../../LICENSE.txt)の下でライセンスされることに同意します。署名すべきコントリビューターライセンス契約はなく、追加すべきサインオフもありません。

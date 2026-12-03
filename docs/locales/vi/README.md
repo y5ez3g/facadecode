@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="../../../extension/media/icon.png" alt="Facade Extension" width="112">
+<img src="../../../extension/media/icon.png" alt="Facade Code" width="112">
 
-# Facade Extension
+# Facade Code
 
 **Bộ điều phối đa agent cho VS Code.**
 
-Chạy các CLI agent chính hãng, chỉnh sửa code và xem lại các thay đổi trong cùng một cửa sổ IDE. Sử dụng các tài khoản và gói đăng ký của riêng bạn, đồng thời để các agent cộng tác giữa các cửa sổ và máy tính.
+Chạy CLI của từng agent, chỉnh sửa code và xem lại các thay đổi trong cùng một cửa sổ IDE. Sử dụng các tài khoản và gói đăng ký của riêng bạn, đồng thời để các agent cộng tác giữa các cửa sổ và máy tính.
 
 [![Trang web: facadecode.com](https://img.shields.io/badge/Trang%20web-facadecode.com-335e78?style=flat)](https://facadecode.com)
 [![VS Code Marketplace: cài đặt](https://img.shields.io/badge/VS%20Code%20Marketplace-c%C3%A0i%20%C4%91%E1%BA%B7t-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -35,41 +35,41 @@ Chạy các CLI agent chính hãng, chỉnh sửa code và xem lại các thay �
 code --install-extension facade.facadecode
 ```
 
-Hoặc cài đặt **Facade Extension** từ [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) hoặc [Open VSX](https://open-vsx.org/extension/facade/facadecode). Tiện ích chạy trên macOS (Apple silicon), Linux (x64) và Windows (x64).
+Bạn cũng có thể cài đặt **Facade Code** từ [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) hoặc [Open VSX](https://open-vsx.org/extension/facade/facadecode). Hãy dùng VS Code dành cho máy tính. macOS, Linux và Windows đều có gói cài đặt x64 và arm64.
 
-Tiếp theo, hãy cài đặt và đăng nhập vào bất kỳ CLI agent được hỗ trợ nào mà bạn định sử dụng: Claude Code, Codex, Antigravity, Muse Code, OpenCode hoặc Pi. Facade Extension khởi chạy từng CLI bằng tài khoản và gói đăng ký riêng của chính CLI đó.
+Tiện ích mở rộng đi kèm Facade Framework. Hãy cài CLI trên máy sẽ chạy agent và đăng nhập trên máy đó nếu CLI yêu cầu. Xem [các loại CLI được hỗ trợ](../../../extension/README.md#supported-agent-clis).
 
-> **Theo mặc định, các agent chạy mà không cần hỏi phê duyệt.** Với `yolo` được bật mặc định, các agent có thể thực thi lệnh và thay đổi tệp mà không cần hỏi trước. Hãy tắt tùy chọn này để khôi phục các câu hỏi phê duyệt tiêu chuẩn của từng CLI. Xem [README tiện ích](../../../extension/README.md#install).
+> **Theo mặc định, nếu CLI cho phép, agent chạy mà không cần hỏi phê duyệt.** Tắt `yolo` trên máy chạy agent để dùng cơ chế phê duyệt và môi trường cách ly của CLI. Mỗi lần khởi chạy hoặc tiếp tục, agent dùng cấu hình hiện tại. Xem [hướng dẫn cài tiện ích mở rộng](../../../extension/README.md#install).
 
 ## Agent Panel
 
-**Các agent và IDE của bạn, trong cùng một cửa sổ.**
+**Viết mã và làm việc với agent trong cùng một cửa sổ.**
 
-Facade Extension chạy các CLI agent chính hãng (Claude Code, Codex, Antigravity, Muse Code, OpenCode và Pi) trong các tab terminal biên tập bên cạnh các tệp của bạn, sử dụng các lệnh, công cụ, tài khoản và gói đăng ký riêng của từng CLI. Một thẻ trong bảng điều khiển sẽ theo dõi trạng thái của từng agent.
+Facade Code chạy CLI của từng agent trong một tab terminal ở vùng soạn thảo, ngay cạnh các tệp của bạn. Agent dùng công cụ và tài khoản của chính CLI đó. Bảng điều khiển hiển thị các agent đang chạy do Facade Code quản lý và phù hợp với bộ lọc hiện tại.
 
-- **Làm việc ngay cạnh mã nguồn.** Mỗi agent chạy trong tab terminal riêng ở khu vực soạn thảo. Việc đóng một tab chỉ ẩn nó đi trong khi agent vẫn tiếp tục chạy; bấm vào thẻ của nó để mở lại tab.
-- **Theo dõi trạng thái giữa các agent.** Các thẻ hiển thị nội dung gần nhất được gửi tới từng agent và liệu nó đang làm việc, cần cấp quyền hay gặp lỗi, cùng phần chi tiết cho biết tiêu đề, thư mục và ai đã khởi chạy nó. Các agent vẫn tiếp tục chạy xuyên suốt quá trình tải lại cửa sổ và khởi động lại tiện ích.
-- **Thư mục và worktree.** Chạy agent trong bất kỳ thư mục không gian làm việc nào hoặc tạo Git worktree nhanh chóng để tách biệt các thay đổi mã nguồn. Ghim một cuộc trò chuyện (Pin) để khôi phục khi bạn mở lại không gian làm việc, hoặc tiếp tục các phiên trước từ lịch sử.
+- **Mở terminal từ thẻ agent.** Agent tiếp tục chạy khi bạn đóng tab terminal. Khi đóng một tab đang được ghim, Pin của agent trong không gian làm việc đó cũng bị xóa. Chọn thẻ agent để mở lại terminal.
+- **Theo dõi trạng thái agent.** Thẻ agent hiển thị hoạt động, yêu cầu cần xử lý, lỗi hoặc nội dung nhập gần nhất. Phần chi tiết cho biết tên phiên hoặc tiêu đề terminal, mã tham chiếu agent, thời điểm khởi chạy và vị trí làm việc. Agent tiếp tục chạy khi bạn tải lại cửa sổ.
+- **Chọn thư mục hoặc worktree.** Chạy agent trong thư mục bạn chọn hoặc tạo một Git worktree để tách riêng các thay đổi. Dùng **Pin** để mở lại terminal hoặc thử khôi phục phiên khi mở lại không gian làm việc. Pin không có phiên đã lưu có thể khởi chạy agent mới theo mục CLI hiện tại. Để tiếp tục một phiên đã lưu, hãy chọn **Resume Agent...**. Xem [cách hoạt động của Pin và Resume](../../../extension/GUIDE.md#resume-and-pin).
 
 ## Agent Use
 
-**Để các agent điều khiển các agent khác, giống hệt như bạn.**
+**Giao việc và cho các agent phối hợp với nhau.**
 
-Thông qua MCP và giao thức terminal, các agent có thể khởi chạy, dừng, tìm kiếm và nhắn tin cho các agent khác, đọc màn hình terminal của nhau, nhập văn bản và nhấn phím.
+Khi một CLI được hỗ trợ kết nối với công cụ MCP của Facade, agent có thể khởi chạy các agent khác. Trong phạm vi truy cập của mình, agent cũng có thể tìm và dừng agent, trao đổi tin nhắn, đọc nội dung terminal, nhập văn bản hoặc nhấn phím.
 
-- **Khởi chạy và dừng agent.** Một agent có thể khởi chạy các agent khác bằng bất kỳ CLI nào trong số sáu CLI, trong bất kỳ thư mục hoặc worktree mới nào thuộc các cửa sổ Facade Extension trên máy tính này, và giao cho chúng nhiệm vụ đầu tiên. Một yêu cầu thử lại có cùng ID yêu cầu (request ID) sẽ không bao giờ khởi chạy agent thứ hai trùng lặp.
-- **Gửi tin nhắn.** Các agent trao đổi tin nhắn với nhau và có thể nhắn tin cho bạn. Facade Extension dán toàn bộ tin nhắn một lần và gửi đi. Nếu văn bản chưa gửi hoặc câu hỏi prompt đang chắn dòng nhập, việc gửi sẽ chờ cho đến khi ô nhập sẵn sàng.
-- **Điều khiển terminal.** Một agent có thể đọc màn hình của agent khác, nhập lệnh và nhấn phím để trả lời prompt hoặc hỗ trợ đồng đội đang bị kẹt. Khi một agent con chờ cấp quyền, câu trả lời hoặc đăng nhập quá 20 giây, agent đã khởi chạy nó sẽ nhận được thông báo.
+- **Khởi chạy agent.** Yêu cầu một agent chọn CLI đã cấu hình, máy có thể kết nối, cùng thư mục hoặc worktree mới cho agent khác, rồi giao nhiệm vụ đầu tiên.
+- **Gửi tin nhắn.** Facade Code dán toàn bộ tin nhắn trong một lần. Nếu có nội dung chưa gửi hoặc lời nhắc đang chờ trả lời, Facade Code đợi ô nhập trống. Nếu không gửi được, Facade Code báo lỗi. Trong terminal, bạn có thể dùng `facade send` để gửi tin nhắn và chờ câu trả lời cho tin đó nếu cần.
+- **Hỗ trợ agent đang chờ.** Bạn có thể đọc nội dung terminal hoặc nhập câu trả lời. Nếu một agent con chờ loại dữ liệu đầu vào mà Facade nhận biết hoặc ở trạng thái lỗi trong 30 giây, Facade Code sẽ báo cho agent đã khởi chạy nó.
 
 ## Agent Mesh
 
-**Kết nối các agent giữa các cửa sổ, máy tính và địa điểm.**
+**Phối hợp các agent trên nhiều cửa sổ và máy.**
 
-Facade Extension kết nối các agent trong các cửa sổ Facade Extension trên máy tính này thành một mạng lưới duy nhất. Mở một cửa sổ [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) để mở rộng sự cộng tác đó sang một máy khác.
+Các cửa sổ dùng chung thư mục Facade đọc cùng dữ liệu agent từ Framework. Để làm việc với agent trên máy khác, kết nối máy đó qua **Manage Machines...**.
 
-- **Giữa các cửa sổ.** Khi bật `yolo`, một agent có thể liên lạc với mọi agent trên các cửa sổ Facade Extension ở máy tính này, cả cục bộ lẫn Remote - SSH. Khi tắt, một agent chỉ tiếp cận nhóm của chính nó: agent do bạn khởi chạy và các agent được tạo từ đó.
-- **Mở rộng qua SSH.** Trong cửa sổ [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh), các agent chạy trực tiếp trên máy từ xa với đầy đủ công cụ, tệp và tài khoản ở đó. Các agent cục bộ có thể trực tiếp khởi chạy và gửi tin nhắn tới các agent trong cửa sổ Remote - SSH.
-- **Điều phối từ điện thoại.** Kết nối ứng dụng di động Claude với một phiên Claude Code trên máy tính của bạn bằng [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control). Phiên đó có thể điều phối các agent khác qua Facade Extension và báo cáo tiến độ trở lại điện thoại của bạn.
+- **Làm việc giữa các cửa sổ.** Bộ lọc mặc định **Auto** hiển thị các agent liên quan đến không gian làm việc hiện tại. **All** hiển thị các agent đang chạy do Facade Code quản lý trên những máy có thể kết nối. Khi bật `yolo`, agent có thể thao tác với các agent mà Framework của nó truy cập được. Khi tắt, phạm vi chỉ gồm các agent trong cùng cây khởi chạy.
+- **Dùng không gian làm việc từ xa.** Trong cửa sổ [VS Code Remote - SSH](https://code.visualstudio.com/docs/remote/ssh), tiện ích mở rộng chạy trên máy chủ SSH và sử dụng tệp, công cụ và tài khoản ở đó. Để truy cập một máy khác, hãy thiết lập kết nối Facade từ máy chủ của không gian làm việc. Máy đích có thể chạy Facade Framework và CLI đã chọn mà không cần VS Code. Xem [cách kết nối với máy khác](../../../extension/GUIDE.md#machines-and-remote-windows).
+- **Điều phối từ điện thoại.** Kết nối ứng dụng di động Claude với một phiên Claude Code trên máy tính của bạn bằng [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control). Phiên đó có thể điều phối các agent khác qua Facade Code và báo cáo tiến độ trở lại điện thoại của bạn.
 
 <sub>Remote Control yêu cầu phiên bản Claude Code được hỗ trợ, gói đăng ký đủ điều kiện và đăng nhập với đầy đủ quyền hạn. Xem [các yêu cầu thiết lập](https://code.claude.com/docs/en/remote-control#requirements).</sub>
 
@@ -88,15 +88,15 @@ IDE là một bản fork của VS Code, cài đặt độc lập bên cạnh tr�
 - **Tiện ích mở rộng:** Cung cấp [`extension/AGENTS.md`](../../../extension/AGENTS.md) cho agent lập trình của bạn để xây dựng gói tiện ích.
 - **IDE:** Cung cấp [`docs/ide/RELEASE.md`](../../ide/release.md) cho agent lập trình của bạn để xây dựng ứng dụng.
 
-Để biết các nguyên tắc đóng góp và quy tắc phân nhánh, hãy xem [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) và [`docs/ide/ENGINEERING.md`](../../ide/engineering.md).
+Để biết các nguyên tắc đóng góp và quy tắc phân nhánh, hãy xem [`CONTRIBUTING.md`](CONTRIBUTING.md) và [`docs/ide/ENGINEERING.md`](../../ide/engineering.md).
 
 ## Phản hồi
 
 - **Lỗi & ý tưởng:** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues), hoặc **Help > Report Issue** trong IDE.
-- **Lỗ hổng bảo mật:** Vui lòng báo cáo riêng tư theo hướng dẫn trong [`SECURITY.md`](../../../SECURITY.md).
+- **Lỗ hổng bảo mật:** Vui lòng báo cáo riêng tư theo hướng dẫn trong [`SECURITY.md`](SECURITY.md).
 
 ## Giấy phép
 
-MIT, tương tự VS Code gốc. Xem [`LICENSE.txt`](../../../LICENSE.txt) để biết thông báo bản quyền của Microsoft và các tác giả đóng góp cho Facade Code.
+Giấy phép MIT. Xem [`LICENSE.txt`](../../../LICENSE.txt). IDE là bản fork của VS Code và giữ thông báo giấy phép MIT của VS Code trong [`ide/LICENSE.txt`](../../../ide/LICENSE.txt).
 
-<sub>Facade Extension là một sản phẩm độc lập và không liên kết với, được xác nhận bởi, hoặc được tài trợ bởi các nhà cung cấp công cụ bên thứ ba được hiển thị. Tất cả các nhãn hiệu và logo của bên thứ ba đều thuộc về chủ sở hữu tương ứng.</sub>
+<sub>Facade Code là một sản phẩm độc lập và không liên kết với, được xác nhận bởi, hoặc được tài trợ bởi các nhà cung cấp công cụ bên thứ ba được hiển thị. Tất cả các nhãn hiệu và logo của bên thứ ba đều thuộc về chủ sở hữu tương ứng.</sub>

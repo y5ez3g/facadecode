@@ -1,8 +1,8 @@
 # Security policy
 
-This policy says what counts as a security vulnerability in Facade Code, how to report one, and what happens after you
-report it. Facade Code's three products, Facade Framework, Facade Extension and Facade IDE, are developed in the open
-at [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
+This policy explains what qualifies as a security vulnerability in Facade Code, how to report one, and how we respond.
+We develop Facade Framework, Facade Extension and Facade IDE in the open at
+[github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 **Please do not report security vulnerabilities through public issues or pull requests.** Report them privately, as
 [Report a vulnerability](#report-a-vulnerability) says.

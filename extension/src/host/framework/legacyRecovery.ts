@@ -15,7 +15,6 @@ interface LegacyRecovery {
 	readonly link: FrameworkLink;
 	readonly inspect: (reference: AgentInfo['reference']) => Promise<AgentInfo>;
 	readonly resume: (machine: string, target: ResumeCandidateTarget, folder: string) => Promise<AgentInfo>;
-	readonly restart: () => Promise<AgentInfo>;
 	readonly begin: (target?: LegacyResumeTarget) => Promise<boolean>;
 	readonly confirmedNoStart: () => Promise<void>;
 }
@@ -38,10 +37,7 @@ export async function recoverLegacyPin(pin: LegacySessionPin, recovery: LegacyRe
 		throw new Error(`The working location ${pin.cwd} is not available in this window.`);
 	}
 	const { link, inspect, resume } = recovery;
-	if (!session) {
-		if (pin.conversation.builtIn !== undefined || LEGACY_BUILT_INS.has(cli)) { await verifyBuiltIn(pin, link); }
-		return recovery.restart();
-	}
+	if (!session) { throw new Error('The legacy Pin has no saved session.'); }
 	const builtIn = await verifyBuiltIn(pin, link);
 	const alias = builtIn !== cli;
 	const machine = link.machineId;
@@ -105,7 +101,7 @@ export function matchesLegacyPin(pin: LegacySessionPin, machine: string, record:
 	const { cli, sessionId } = pin.conversation;
 	return record.type === 'managed' && !record.unreachable && record.reference.machine_id === machine
 		&& pin.conversation.environment === editorEnvironment() && record.cli === cli
-		&& (sessionId === undefined || record.session === sessionId) && isSameFolder(record.cwd, pin.cwd);
+		&& !!sessionId && record.session === sessionId && isSameFolder(record.cwd, pin.cwd);
 }
 
 /** An unkeyed request can reconcile only the exact target whose Facade Framework run changed after dispatch. */

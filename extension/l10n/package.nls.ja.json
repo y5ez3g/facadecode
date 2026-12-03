@@ -1,6 +1,6 @@
 {
-	"displayName": "Facade Code: 複数の AI コーディングエージェントを一緒に実行",
-	"description": "VS Code から Facade Code を使用できます。各マシンでコーディングエージェントを起動し、ファイルの隣にそのターミナルを開けます。",
+	"displayName": "Facade Code: 複数の AI コーディングエージェントを連携して実行",
+	"description": "VS Code から Facade Code を使用できます。各マシンでコーディングエージェントを起動し、ファイルの隣にターミナルを開けます。",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",
 	"command.newAgent": "新しいエージェント...",
@@ -26,15 +26,15 @@
 	"config.qoder.title": "Qoder",
 	"config.omp.title": "Oh My Pi",
 	"config.copilot.title": "GitHub Copilot CLI",
-	"windowDisplayName": "Facade Code ウィンドウ コンポーネント",
+	"windowDisplayName": "Facade Code ウィンドウコンポーネント",
 	"windowDescription": "リモートウィンドウの再接続時や拡張機能の再起動時に、残っている古い Facade Code ターミナルタブを閉じます。",
 	"command.filter": "エージェントをフィルター...",
 	"icon.newAgent": "新しいエージェントのアイコン",
-	"icon.robot": "CLI のロボット アバター",
+	"icon.robot": "CLI のロボットアバター",
 	"command.resumeAgent": "Resume Agent...",
 	"command.goToAgent": "エージェントに移動...",
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
-	"config.home": "このウィンドウで設定、エージェントの記録、旧バージョンからの移行に使う Facade Code のホームフォルダーです。ここで指定したパスは `FACADE_HOME` や既定の `~/.facade` より優先されます。\n\n[facade.json で編集](command:facade.openSettingsFile)で YOLO、候補の名前、CLI の起動方法を変更できます。",
+	"config.home": "このウィンドウで設定、エージェントの記録、旧バージョンからの移行に使用する Facade Code のホームフォルダーです。ここで指定したパスは `FACADE_HOME` や既定の `~/.facade` より優先されます。\n\n[facade.json で編集](command:facade.openSettingsFile) から、YOLO、名前の候補、CLI の起動方法を変更できます。",
 	"config.home.pattern": "パスは ~/ で始まるか、絶対パスである必要があります"
 }

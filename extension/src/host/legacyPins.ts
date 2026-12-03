@@ -39,7 +39,7 @@ export interface SharedPinRecovery {
 	refused(): Promise<void>;
 }
 
-export type LegacyPinOutcome = { readonly kind: 'deferred' } | { readonly kind: 'unconfirmed' }
+export type LegacyPinOutcome = { readonly kind: 'skipped' } | { readonly kind: 'deferred' } | { readonly kind: 'unconfirmed' }
 	| { readonly kind: 'confirmed'; readonly reference: AgentRef };
 
 export interface LegacyPinMigration {

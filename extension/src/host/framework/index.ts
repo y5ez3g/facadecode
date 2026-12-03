@@ -178,6 +178,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 		};
 		// The panel's Auto filter, once the panel exists: crash notifications show for its agents alone (AGENT-15, PICK-11)
 		let shownInThisWorkspace: ((facts: RunFacts) => boolean) | undefined;
+		let reportedWatchError: unknown;
 		const agents = new FrameworkAgents({
 			link, terminals, workspace, locations,
 			onDidChangeMachineNames: machineNames.event,
@@ -187,6 +188,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			shownInThisWorkspace: facts => shownInThisWorkspace?.(facts) ?? false,
 			// No action: a reload is offered only once a test shows it restores the updates (WIN-20)
 			updatesLost: error => {
+				reportedWatchError = error;
 				log.event(`Facade Code stopped receiving agent updates: ${error instanceof DaemonError ? error.english : messageOf(error)}`);
 				void showNotification('error', vscode.l10n.t("Facade Code stopped receiving agent updates: {0}.", clauseOf(messageOf(error))));
 			}
@@ -210,7 +212,10 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			await legacyUpgrade?.resume({ machineId: link.machineId, resume: candidate => agents.resume(candidate),
 				pinned: id => workspace.snapshot().pins.some(pin => pin.id === id && pin.agent !== undefined) });
 			await terminals.pinnedSequenceOver(knownRuns);
-		}).catch(notifyError).finally(() => agents.recheckLegacyPins());
+		}).catch(error => {
+			// WIN-20: a watch refused before its first snapshot also rejects readiness with the same error.
+			if (reportedWatchError === undefined || error !== reportedWatchError) { notifyError(error); }
+		}).finally(() => agents.recheckLegacyPins());
 		const settings = frameworkSettings({
 			status: () => link.call('daemon.status', {}),
 			listClis: () => link.call('cli.list', { scope: { kind: 'local' } })

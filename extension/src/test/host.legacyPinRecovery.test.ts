@@ -14,13 +14,12 @@ import type { LegacySessionPin } from '../host/legacyPins';
 import { PTYD_PROTOCOL, ptydSocketPath } from '../host/migration/supervisor';
 
 const OWNER = 'aaaaaaaaaaaaaaaa';
-const REFERENCE = { machine_id: 'machine', agent_id: 'a9' };
 
 /** A 0.1.5 Pin made before its CLI named a conversation: no session, only its ID, name, CLI and folder. */
 const SESSIONLESS: LegacySessionPin = { id: 'pin-x', cwd: '/work/a', location: '/work/a', name: 'Fixture', conversation: { cli: 'codex', environment: 'local' } };
 
-/** A released supervisor of this home listing `runs` of the workspace OWNER, none with a session, each naming the Pin `pin`. */
-async function supervisor(runs: readonly string[], pin: string) {
+/** A released supervisor of this home listing runs of the workspace OWNER, each naming the Pin `pin`. */
+async function supervisor(runs: readonly string[], pin: string, sessionId?: string) {
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fd-legacy-pin-'));
 	fs.chmodSync(home, 0o700);
 	const claim = path.join(home, 'claims', `${createHash('sha256').update(OWNER).digest('hex')}.json`);
@@ -53,7 +52,7 @@ async function supervisor(runs: readonly string[], pin: string) {
 					result = rows.map(row => ({
 						owner: OWNER, run: row.run, pid, cwd: SESSIONLESS.cwd, startedAt, claimedElsewhere: false,
 						...(row.ended ? { exited: { exitCode: 0 } } : {}),
-						meta: { environment: 'local', cli: 'codex', builtIn: 'codex', pin },
+						meta: { environment: 'local', cli: 'codex', builtIn: 'codex', pin, sessionId },
 					}));
 				} else if (method === 'terminate') {
 					const row = rows.find(each => each.run === params.run);
@@ -83,20 +82,27 @@ async function supervisor(runs: readonly string[], pin: string) {
 }
 
 suite('0.1.5 Pin recovery (WIN-30)', () => {
-	test('case 3: a sessionless Pin that several stopped legacy agents match starts a new agent rather than waiting for one of them', async () => {
+	test('a carried Pin without a saved session never starts a new agent (WIN-30, AGENT-31)', async () => {
 		const f = await supervisor(['run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'run-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'], SESSIONLESS.id);
 		try {
 			f.savePins([SESSIONLESS]);
 			const stop = await stopLegacyRuns(f.home, OWNER);
 			assert.deepStrictEqual([stop.stopped.length, stop.unconfirmed], [2, []], 'the upgrade stopped both legacy agents and confirmed their exits');
-			let started = 0;
-			const outcome = await legacyPinMigration(f.home, OWNER).recover(SESSIONLESS, () => ({ attempted: false }), async reservation => {
-				await reservation.begin();
-				started++;
-				return REFERENCE;
-			});
-			assert.deepStrictEqual([outcome, started], [{ kind: 'confirmed', reference: REFERENCE }, 1],
-				'the Pin goes on as unmatched, and one new agent starts with its name, CLI and folder');
+			const outcome = await legacyPinMigration(f.home, OWNER).recover(SESSIONLESS, () => ({ attempted: false }),
+				async () => assert.fail('a Pin without a saved session attempted recovery'));
+			assert.deepStrictEqual(outcome, { kind: 'skipped' });
+		} finally {
+			await f.dispose();
+		}
+	});
+
+	test('a stopped run remains eligible for resume if only its old Pin lacks the saved session (WIN-28)', async () => {
+		const run = 'run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+		const f = await supervisor([run], SESSIONLESS.id, 'saved-session');
+		try {
+			f.savePins([SESSIONLESS]);
+			const stop = await stopLegacyRuns(f.home, OWNER);
+			assert.deepStrictEqual(stop.stopped, [{ run, cli: 'codex', cwd: SESSIONLESS.cwd, sessionId: 'saved-session', pin: undefined }]);
 		} finally {
 			await f.dispose();
 		}

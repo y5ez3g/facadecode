@@ -68,16 +68,13 @@ function saidSource({ from, from_name, text }: NonNullable<AgentInfo['said']>): 
 	}
 }
 
-/** Card facts for a managed agent (VIEW-9). */
-/**
- * Its CLI's own name for the session, as the agents watch gives it to the editor (VIEW-33). Facade Framework 0.0.2 gives none: its
- * `AgentInfo` has no `session_name`, which it gives a Terminal's list and inspect alone (DAPI-17). A blank one is none.
- */
+/** The CLI's session name from the agents watch (VIEW-33, DAPI-17). */
 function sessionNameOf(info: AgentInfo): string | undefined {
-	const name: unknown = (info as AgentInfo & { readonly session_name?: unknown }).session_name;
+	const name: unknown = info.session_name;
 	return typeof name === 'string' && name.trim() ? name.trim() : undefined;
 }
 
+/** Card facts for a managed agent (VIEW-9). */
 export function agentFacts(info: AgentInfo, view: AgentPresentation): RunFacts {
 	const { reference, creator } = info;
 	const { agent_id, machine_id } = reference;

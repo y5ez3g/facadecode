@@ -1,6 +1,6 @@
 {
 	"displayName": "Facade Code：让多个 AI 编程 Agent 一起工作",
-	"description": "从 VS Code 使用 Facade Code。在各台机器上启动编码 Agent，将终端和文件并排打开。",
+	"description": "Facade Code 在 VS Code 中的入口。你可以在多台机器上启动编程 Agent，并在编辑器中打开它们的终端，与文件并排查看。",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",
 	"command.newAgent": "新建 Agent...",
@@ -35,6 +35,6 @@
 	"command.goToAgent": "转到 Agent...",
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
-	"config.home": "此窗口用于存放设置、Agent 记录和迁移旧版数据的 Facade Code 目录。此处设置的路径优先于 `FACADE_HOME` 和默认路径 `~/.facade`。\n\n[在 facade.json 中编辑](command:facade.openSettingsFile)可更改 YOLO、建议的名称和 CLI 的启动方式。",
+	"config.home": "此窗口的 Facade home 目录，用于存放设置和 Agent 记录，以及迁移旧版数据。此处设置的路径优先于 `FACADE_HOME` 和默认路径 `~/.facade`。\n\n[在 facade.json 中编辑](command:facade.openSettingsFile)可以更改 YOLO、建议名称和 CLI 的启动方式。",
 	"config.home.pattern": "路径必须以 ~/ 开头或是绝对路径"
 }

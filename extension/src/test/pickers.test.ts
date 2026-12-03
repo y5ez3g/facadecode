@@ -1076,8 +1076,9 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 					reads.push(read);
 					return read.promise;
 				},
-				resume: async row => { picked.push(row); return 'resumed'; },
-				select: () => undefined
+				// AGENT-8: the resume was accepted but its tab failed. No card is selected.
+				resume: async row => { picked.push(row); return undefined; },
+				select: () => assert.fail('a failed tab must leave the card unselected')
 			});
 			const done = resumeAgent();
 			await settle();
@@ -1152,19 +1153,23 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			await done;
 		});
 
-		test('PICK-38: all failed batches close the picker and report the local ended-agent error', async () => {
-			const errors: string[] = [];
-			const { resumeAgent } = agentPickers({
-				machines: watched,
-				listResumes: async args => {
-					throw new Error(args.scope?.kind === 'machine' && args.scope.machine === host ? 'local list unavailable.' : 'another failure.');
-				},
-				notifyError: text => errors.push(text)
+		for (const hasPeer of [true, false]) {
+			test(`PICK-38: all failed batches close the picker and report the local ended-agent error ${hasPeer ? 'with a peer' : 'without peers'}`, async () => {
+				const errors: string[] = [];
+				const { resumeAgent } = agentPickers({
+					machines: () => hasPeer ? watched() : watched().slice(0, 1),
+					listResumes: async args => {
+						throw new Error(args.scope?.kind === 'machine' && args.scope.machine === host ? 'local list unavailable.' : 'another failure.');
+					},
+					notifyError: text => errors.push(text)
+				});
+				const done = resumeAgent();
+				await settle();
+				assert.strictEqual(ui.current, undefined);
+				await done;
+				assert.deepStrictEqual(errors, ['Could not list agents to resume: local list unavailable.']);
 			});
-			await resumeAgent();
-			assert.strictEqual(ui.current, undefined);
-			assert.deepStrictEqual(errors, ['Could not list agents to resume: local list unavailable.']);
-		});
+		}
 	});
 
 	suite('Filter Agents', () => {
@@ -1198,7 +1203,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				ui.native = native;
 				const { input, done } = open({ kind: 'workspace' }, false, { workspace: 0, all: 0 }, []);
 				assert.deepStrictEqual(input.items.map(item => [item.description, badgeOf(item)]), [
-					['Agents on every machine', undefined], ['Agents in this workspace, started from it or pinned in it', undefined]
+					['Agents on all reachable machines', undefined], ['Agents in this workspace, started from it or pinned in it', undefined]
 				]);
 				input.hide();
 				await done;
@@ -1239,7 +1244,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			input.hide();
 			await done;
 			assert.deepStrictEqual(shown, ['Filter Agents', 'Select locations to show in the panel, type to filter', true, true, [
-				['All', 'Agents on every machine · 7 agents'], ['Auto', 'Agents in this workspace, started from it or pinned in it · 3 agents'],
+				['All', 'Agents on all reachable machines · 7 agents'], ['Auto', 'Agents in this workspace, started from it or pinned in it · 3 agents'],
 				['m910q · Local', 'separator'], ['shop', '/ · 2 agents'],
 				['devbox', 'separator'], ['api', '/work · 1 agent']
 			], ['api']]);
@@ -1247,7 +1252,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			const singular = one.input.items.slice(0, 2).map(item => item.description);
 			one.input.hide();
 			await one.done;
-			assert.deepStrictEqual(singular, ['Agents on every machine · 1 agent', 'Agents in this workspace, started from it or pinned in it · 1 agent']);
+			assert.deepStrictEqual(singular, ['Agents on all reachable machines · 1 agent', 'Agents in this workspace, started from it or pinned in it · 1 agent']);
 			assert.ok(one.input.items.every(item => !item.buttons?.length), 'no badges without the editor\'s update');
 			// An update that throws is as none
 			ui.native = 'throws';
@@ -1255,7 +1260,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			const fallback = broken.input.items.map(item => [item.description, item.buttons?.length ?? 0]);
 			broken.input.hide();
 			await broken.done;
-			assert.deepStrictEqual(fallback, [['Agents on every machine · 7 agents', 0], ['Agents in this workspace, started from it or pinned in it · 3 agents', 0], [undefined, 0], ['/ · 2 agents', 0], [undefined, 0], ['/work · 1 agent', 0]]);
+			assert.deepStrictEqual(fallback, [['Agents on all reachable machines · 7 agents', 0], ['Agents in this workspace, started from it or pinned in it · 3 agents', 0], [undefined, 0], ['/ · 2 agents', 0], [undefined, 0], ['/work · 1 agent', 0]]);
 		});
 
 		test('PICK-8: with the editor\'s update, Filter Agents has no select-all box and each number is a round badge ending its row, every row button always visible', async () => {
@@ -1274,7 +1279,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				{ items: [{ handle: 0, buttons: [{ handle: 0, alwaysVisible: true }] }, { type: 'separator' }], visible: true }
 			]);
 			assert.deepStrictEqual(rows, [
-				['All', 'Agents on every machine', '7 agents'], ['Auto', 'Agents in this workspace, started from it or pinned in it', '3 agents'],
+				['All', 'Agents on all reachable machines', '7 agents'], ['Auto', 'Agents in this workspace, started from it or pinned in it', '3 agents'],
 				['m910q · Local', 'separator', undefined], ['shop', '/', '2 agents'],
 				['devbox', 'separator', undefined], ['api', '/work', '1 agent']
 			]);

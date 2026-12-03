@@ -2,7 +2,7 @@
 
 > これは [SECURITY.md](../../../SECURITY.md) の翻訳です。両者が食い違う場合は、英語のファイルが優先されます。
 
-このポリシーでは、Facade Code において何がセキュリティの脆弱性にあたるか、それをどう報告するか、報告した後に何が起きるかを説明します。Facade Code の 3 つの製品である Facade Framework、Facade Extension、Facade IDE は、[github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) でオープンに開発されています。
+このポリシーでは、Facade Code の脆弱性に該当するもの、報告方法、報告後の対応について説明します。Facade Framework、Facade Extension、Facade IDE は [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) で公開開発しています。
 
 **セキュリティの脆弱性を、公開の Issue やプルリクエストで報告しないでください**。[脆弱性を報告する](#脆弱性を報告する)の説明に従って、非公開で報告してください。
 
@@ -11,7 +11,7 @@
 このポリシーは、このリポジトリがビルドしてリリースする形での Facade Code の製品を対象とします。
 
 - Facade Framework：`facade` と `facade-mcp` のプログラム、それらが実行するサービス、およびそのインストールスクリプト
-- Facade Extension：VS Code Marketplace、Open VSX、GitHub Releases で配布されるワークスペース拡張機能と、その Window Component（Facade Code ウィンドウ コンポーネント）
+- Facade Extension：VS Code Marketplace、Open VSX、GitHub Releases で配布されるワークスペース拡張機能と、その Window Component（Facade Code ウィンドウコンポーネント）
 - Facade IDE（同梱している VS Code のコードを含む）
 - それらをビルド、署名、リリースするワークフローと、`facadecode.com/install.sh`、`facadecode.com/install.ps1`、`facadecode.com/facade-framework-version.txt`、および `facadecode.com/releases/` 以下のファイルを配信するリリースミラー
 
@@ -19,7 +19,7 @@ facadecode.com サイトのそれ以外の部分は対象外です。
 
 Facade Framework の[セキュリティモデル](../../framework/spec/security.md)をはじめとする製品の仕様で、できないとされていることを誰かができてしまう場合は、何であれ報告してください。たとえば、次のような場合です。
 
-- 別の OS ユーザーが、あなたの Facade のサービス、そのソケットやパイプ、またはあなたのエージェントの実行ごとのファイルにアクセスできる
+- 別の OS ユーザーが、あなたの Facade のサービス、そのソケットやパイプ、またはエージェントの実行ごとのファイルにアクセスできる
 - エージェント、Guest、またはほかの MCP クライアントが別のエージェントとして振る舞える、または YOLO がオフのときに Facade のツールを通じて自身の作成ツリーの外にいるエージェントに到達できる
 - 実行トークンやその他の資格情報が、ストア、起動メモ、ログなど、セキュリティモデルで決して保持も表示もされないとされている場所で、保持または表示される
 - `facade machine` が、Facade 自身のものではない `authorized_keys` の行を追加または削除する
@@ -30,7 +30,7 @@ Facade Framework の[セキュリティモデル](../../framework/spec/security.
 次のものは脆弱性ではなく、文書化された設計です。セキュリティモデルの[対応していないこと](../../framework/spec/security.md#not-done)と[このように動作する理由](../../framework/spec/security.md#why-it-works-this-way)で説明しています。
 
 - **YOLO は既定でオン**。エージェントは CLI の承認プロンプトなしで実行され、どのエージェントも、Facade Code が到達できるすべての管理対象エージェントに対して、検索、メッセージの送信、停止、読み取り、入力を行えます。これが、エージェント同士が連携する仕組みです。各 CLI 独自の承認とサンドボックスを維持し、各エージェントを自身の作成ツリーに限定するには、Facade home の `facade.json` で `yolo` をオフにしてください。
-- **YOLO のオフはサンドボックスではありません**。YOLO をオフにすると、Facade のツールが制限されます。コマンドを実行できる CLI は、あなたとして動作する `facade` を引き続き実行できます。
+- **YOLO オフはサンドボックスではありません**。YOLO をオフにすると、Facade のツールが制限されます。コマンドを実行できる CLI は、あなたとして動作する `facade` を引き続き実行できます。
 - **あなたの OS ユーザーとして実行されるコード**。境界は OS ユーザーです。あなたとして実行されるプロセスはどれも、Facade のサービスを開き、その実行ごとのファイルを読むことができます。
 - **接続されたマシン**。接続したマシン同士は、互いの SSH ログインと同じだけ完全に信頼し合います。また、`facade machine add` がインストールするキーでは、完全なログインが可能です。
 - **サードパーティ製ソフトウェア**。Claude Code や Codex などのエージェント CLI、VS Code、ほかの拡張機能、依存関係は、それぞれの提供元の責任です。それらの問題は提供元に報告してください。Facade Code がその問題を悪用可能にしている場合や、影響を受けるバージョンを同梱している場合は、ここで報告してください。
@@ -87,4 +87,4 @@ Facade Code は協調的な開示に従います。アドバイザリが公開�
 
 ## クレジット
 
-名前を出さないよう依頼しない限り、アドバイザリではあなたを報告者としてクレジットします。
+名前を掲載しないようご依頼がない限り、アドバイザリではあなたを報告者としてクレジットします。

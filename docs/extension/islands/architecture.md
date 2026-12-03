@@ -43,8 +43,8 @@ no part of the editor:
 **Starting.** VS Code activates the workspace extension once the window has started. It finds the window's Facade
 home ([WIN-4](../spec/window.md)), runs the program it carries as `bin/facade daemon --takeover` ([WIN-2](../spec/window.md)), and connects
 through the home's launcher, `framework/bin/facade` ([WIN-3](../spec/window.md)). What `--takeover` does is Facade
-Framework's [install and upgrade](../../framework/spec/network.md#install-and-upgrade). The workspace manifest's
-`facadeFrameworkVersion` selects the bundled release ([DEV-9](engineering.md)). The connection is Facade
+Framework's [install and upgrade](../../framework/spec/network.md#install-and-upgrade). The workspace extension
+declares the bundled release in its `facadeFrameworkVersion` field ([DEV-9](engineering.md)). The connection is Facade
 Framework's [Daemon API](../../framework/spec/interfaces/daemon-api.md) v1 on the home's socket or pipe
 ([DAPI-1](../../framework/spec/interfaces/daemon-api.md)); the operations the extension uses are listed by
 [CALL-5](../spec/interfaces/framework.md). Only the workspace extension host connects: the Window Component and the page never do.

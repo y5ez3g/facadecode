@@ -1,8 +1,8 @@
 # Contributing to Facade Code
 
-Thank you for helping. Facade Code is a multi-agent orchestrator for VS Code: it runs agent CLIs such as Claude Code
-and Codex beside your code and lets them work together, across windows and machines. It is developed in the open at
-[github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) as three products:
+Facade Code runs agent CLIs such as Claude Code and Codex alongside your code and lets them work together across
+windows and machines. We develop three products in the open at
+[github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 | Product | What it is | Code |
 | --- | --- | --- |
@@ -10,8 +10,8 @@ and Codex beside your code and lets them work together, across windows and machi
 | Facade Extension | Brings those agents into VS Code: a panel of agents and their terminals | `extension/`, in TypeScript |
 | Facade IDE | A fork of VS Code with a workspace bar for projects, worktrees and agent teams, in preview | `ide/`, in TypeScript |
 
-This guide says how to report a bug or suggest an idea, how to build and test each product, and how a change reaches
-`main`. Report security vulnerabilities privately, as [SECURITY.md](SECURITY.md) says. Coding agents also follow
+This guide explains how to report bugs, suggest improvements, build and test each product, and submit changes to
+`main`. Follow [the security policy](SECURITY.md) to report vulnerabilities privately. Coding agents also follow
 [AGENTS.md](AGENTS.md).
 
 ## Bugs and ideas
@@ -61,9 +61,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # on Windows, in PowerShell: scripts\test-all.ps1
 ```
 
-`scripts/test-all.sh` runs every test in a temporary folder of its own, and fails when a test fails, writes to the home
-folder or leaves a process behind. [Framework testing](docs/framework/quality/testing.md#commands) has the other
-checks, such as the per-commit build check and the stress test.
+`scripts/test-all.sh` runs the test suite in an isolated temporary directory. It fails if a test fails, if anything
+writes to the isolated home directory, or if the run leaves a process behind. See
+[Framework testing](docs/framework/quality/testing.md#commands) for other checks, including the per-commit build check
+and the stress test.
 
 ### Facade Extension
 

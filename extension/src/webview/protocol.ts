@@ -79,7 +79,7 @@ export interface Scrolling {
 	readonly modernUI?: boolean;
 }
 
-/** How long ago, as Resume Agent's list says it: one word for now, and for each unit its one and its many. */
+/** The short ages used in Resume Agent's list and the panel's visible details. */
 export interface AgoWords {
 	readonly now: string;
 	readonly secs: string;
@@ -95,17 +95,6 @@ export interface AgoWords {
 	readonly mos: string;
 	readonly yr: string;
 	readonly yrs: string;
-	readonly seconds: string;
-	readonly minute: string;
-	readonly minutes: string;
-	readonly hour: string;
-	readonly hours: string;
-	readonly week: string;
-	readonly weeks: string;
-	readonly month: string;
-	readonly months: string;
-	readonly year: string;
-	readonly years: string;
 }
 
 export interface Strings {

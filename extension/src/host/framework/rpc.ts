@@ -58,7 +58,7 @@ export function startupFailureOf(error: unknown): StartupFailure {
 			const cause = error.cause as NodeJS.ErrnoException;
 			const { code, errno } = cause;
 			if (process.platform === 'win32' &&
-				[code, errno].some(value => ['ENOENT', '225', '226', '5', 'EACCES', 'EPERM'].includes(String(value)))) {
+				[code, errno].some(value => String(value) === '225' || String(value) === '226')) {
 				return { kind: 'windowsSecurity' };
 			}
 			if (code === 'ENOENT') { return { kind: 'missing' }; }

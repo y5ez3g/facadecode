@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="../../../extension/media/icon.png" alt="Facade Extension" width="112">
+<img src="../../../extension/media/icon.png" alt="Facade Code" width="112">
 
-# Facade Extension
+# Facade Code
 
 **L'orchestrateur multi-agents pour VS Code.**
 
-Exécutez des CLI natives d'agents, modifiez du code et relisez les modifications dans la même fenêtre d'IDE. Utilisez vos propres comptes et abonnements, et laissez les agents collaborer entre fenêtres et machines.
+Exécutez la CLI de chaque agent, modifiez le code et relisez les changements dans la même fenêtre de l'IDE. Utilisez vos propres comptes et abonnements, et laissez les agents collaborer entre fenêtres et machines.
 
 [![Site web: facadecode.com](https://img.shields.io/badge/Site%20web-facadecode.com-335e78?style=flat)](https://facadecode.com)
 [![VS Code Marketplace: installer](https://img.shields.io/badge/VS%20Code%20Marketplace-installer-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -35,43 +35,43 @@ Exécutez des CLI natives d'agents, modifiez du code et relisez les modification
 code --install-extension facade.facadecode
 ```
 
-Ou installez **Facade Extension** depuis le [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) ou [Open VSX](https://open-vsx.org/extension/facade/facadecode). Il fonctionne sous macOS (Apple silicon), Linux (x64) et Windows (x64).
+Vous pouvez aussi installer **Facade Code** depuis le [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) ou [Open VSX](https://open-vsx.org/extension/facade/facadecode). Utilisez la version de bureau de VS Code. Des paquets x64 et arm64 sont disponibles pour macOS, Linux et Windows.
 
-Ensuite, installez les CLI d'agents prises en charge que vous prévoyez d'utiliser et connectez-vous-y : Claude Code, Codex, Antigravity, Muse Code, OpenCode ou Pi. Facade Extension démarre chaque CLI en utilisant ses propres identifiants et abonnements.
+L'extension inclut Facade Framework. Installez la CLI de votre choix sur la machine qui exécutera l'agent et connectez-vous sur cette machine si la CLI l'exige. Consultez les [types de CLI pris en charge](../../../extension/README.md#supported-agent-clis).
 
-> **Les agents s'exécutent sans invite d'approbation par défaut.** Avec `yolo` activé par défaut, les agents peuvent exécuter des commandes et modifier des fichiers sans demander confirmation au préalable. Désactivez-le pour rétablir les invites d'approbation standard de chaque CLI. Consultez l'[extension README](../../../extension/README.md#install).
+> **Par défaut, les agents s'exécutent sans invite d'approbation lorsque la CLI le permet.** Désactivez `yolo` sur la machine d'exécution pour utiliser les demandes d'approbation et le bac à sable de la CLI. Chaque lancement ou reprise lit le réglage en vigueur. Consultez la [procédure d'installation de l'extension](../../../extension/README.md#install).
 
 ## Agent Panel
 
-**Vos agents et votre IDE, dans la même fenêtre.**
+**Vos agents et votre code dans la même fenêtre.**
 
-Facade Extension exécute les CLI natives d'agents (Claude Code, Codex, Antigravity, Muse Code, OpenCode et Pi) dans des onglets de terminal d'éditeur aux côtés de vos fichiers, en s'appuyant sur les commandes, les outils, les comptes et les abonnements propres à chaque CLI. Une carte dans le panneau suit l'état de chaque agent.
+Facade Code exécute la CLI propre à chaque agent dans un onglet de terminal à côté de vos fichiers, avec les outils et le compte de la CLI. Le panneau affiche les agents en cours d'exécution que Facade Code gère et qui correspondent au filtre actif.
 
-- **Travaillez aux côtés de votre code.** Chaque agent tourne dans son propre onglet de terminal au sein de la zone d'édition. Fermer un onglet le masque sans interrompre l'agent ; cliquer sur sa carte l'affiche à nouveau.
-- **Suivez l'état de l'ensemble des agents.** Les cartes indiquent ce qui a été envoyé en dernier à chaque agent et s'il travaille, attend une autorisation ou a rencontré une erreur, avec des détails affichant son titre, son dossier et qui l'a lancé. Les agents continuent de fonctionner lors des rechargements de fenêtre et des redémarrages de l'extension.
-- **Dossiers et worktrees.** Exécutez des agents dans n'importe quel dossier de l'espace de travail ou créez un worktree Git à la volée pour isoler les modifications de code. Épinglez une conversation pour la restaurer à la réouverture de l'espace de travail, ou reprenez des sessions passées depuis l'historique.
+- **Ouvrir le terminal depuis la carte.** Quand vous fermez un onglet de terminal, l'agent continue de s'exécuter. Fermer un onglet épinglé retire aussi le Pin de l'agent dans cet espace de travail. Sélectionnez sa carte pour rouvrir le terminal.
+- **Suivre l'état d'un agent.** Les cartes indiquent une activité, une demande d'intervention, une erreur ou la dernière saisie. Les détails donnent le nom de la session ou le titre du terminal, la référence de l'agent, l'heure de démarrage et son emplacement. Les agents continuent de s'exécuter quand vous rechargez la fenêtre.
+- **Choisir un dossier ou un worktree.** Lancez l'agent dans le dossier de votre choix ou créez un worktree Git pour isoler les modifications. Utilisez **Pin** pour rouvrir son terminal ou tenter de restaurer sa session à la prochaine ouverture de l'espace de travail. Un Pin sans session enregistrée peut lancer un nouvel agent avec l'entrée de CLI actuelle. Pour reprendre une session enregistrée, choisissez **Resume Agent...**. Consultez le [fonctionnement de Pin et Resume](../../../extension/GUIDE.md#resume-and-pin).
 
 ## Agent Use
 
-**Laissez les agents piloter d'autres agents, exactement comme vous.**
+**Déléguez des tâches et faites collaborer les agents.**
 
-Grâce à MCP et à un protocole de terminal, les agents peuvent démarrer, arrêter, trouver et contacter d'autres agents, lire leurs écrans de terminal, taper du texte et appuyer sur des touches.
+Une fois connecté aux outils MCP de Facade par une CLI compatible, un agent peut lancer d'autres agents. Dans la limite de ses accès, il peut aussi les trouver, les arrêter, leur envoyer des messages, lire leur terminal, saisir du texte et appuyer sur des touches.
 
-- **Démarrer et arrêter des agents.** Un agent peut démarrer d'autres agents avec n'importe laquelle des six CLI, dans n'importe quel dossier ou nouveau worktree de vos fenêtres Facade Extension sur cet ordinateur, et leur confier leur première tâche. Une requête réessayée avec le même identifiant de requête ne démarre jamais un deuxième agent.
-- **Envoyer des messages.** Les agents échangent des messages entre eux et peuvent vous envoyer des messages. Facade Extension colle le message entier en une seule fois et l'envoie. Si du texte non envoyé ou une question d'invite bloque la saisie, la transmission attend que la saisie soit libre.
-- **Contrôle du terminal.** Un agent peut lire l'écran d'un autre agent, taper des commandes et appuyer sur des touches pour répondre aux invites ou débloquer un pair. Lorsqu'un agent enfant attend une autorisation, une réponse ou une connexion pendant 20 secondes, l'agent qui l'a démarré est averti.
+- **Lancer un agent.** Demandez à un agent de choisir une CLI configurée, une machine accessible et un dossier ou un nouveau worktree pour un autre agent, puis de lui confier sa première tâche.
+- **Envoyer des messages.** Facade Code colle le message en un seul bloc. Si une saisie non envoyée ou une demande de réponse bloque le champ de saisie, Facade Code attend qu'il soit libre et signale un échec si le message ne peut pas partir. Vous pouvez utiliser `facade send` dans un terminal pour envoyer un message et, si besoin, attendre la réponse associée.
+- **Aider un agent en attente.** Consultez son terminal ou saisissez une réponse. Quand un agent enfant attend une saisie reconnue ou reste en erreur pendant 30 secondes, Facade Code avertit l'agent qui l'a lancé.
 
 ## Agent Mesh
 
-**Connectez des agents entre fenêtres, machines et environnements.**
+**Faites collaborer les agents entre fenêtres et machines.**
 
-Facade Extension connecte les agents de toutes vos fenêtres Facade Extension sur cet ordinateur au sein d'un même réseau. Ouvrez une fenêtre [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) pour étendre cette collaboration à une autre machine.
+Les fenêtres qui partagent le même répertoire Facade consultent les mêmes données d'agents dans Framework. Pour travailler avec les agents d'une autre machine, connectez-la depuis **Gérer les machines...**.
 
-- **Entre les fenêtres.** Avec `yolo` activé, un agent peut joindre tous les agents de vos fenêtres Facade Extension sur cet ordinateur, qu'ils soient locaux ou issus de Remote - SSH. Lorsqu'il est désactivé, un agent ne peut joindre que son propre groupe : l'agent que vous avez démarré et ceux lancés à partir de lui.
-- **Étendre via SSH.** Dans une fenêtre [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh), les agents tournent directement sur la machine distante avec les outils, fichiers et comptes présents sur place. Les agents locaux peuvent démarrer des agents et leur envoyer des messages directement dans les fenêtres Remote - SSH.
-- **Coordonner depuis votre téléphone.** Connectez l'application mobile Claude à une session Claude Code sur votre ordinateur à l'aide de [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control). Cette session peut coordonner d'autres agents via Facade Extension et transmettre l'avancement directement sur votre téléphone.
+- **Travailler entre fenêtres.** Par défaut, le filtre **Automatique** affiche les agents associés à l'espace de travail courant. **Tous** affiche les agents gérés en cours d'exécution sur les machines accessibles. Avec `yolo` activé, un agent peut agir sur les agents auxquels son Framework a accès. Quand `yolo` est désactivé, l'accès se limite à son arbre de création.
+- **Travailler à distance.** Dans une fenêtre [VS Code Remote - SSH](https://code.visualstudio.com/docs/remote/ssh), l'extension d'espace de travail s'exécute sur l'hôte SSH et utilise ses fichiers, ses outils et ses comptes. Pour accéder à une autre machine, établissez une connexion Facade depuis l'hôte de l'espace de travail. La machine distante peut exécuter Facade Framework et la CLI choisie sans VS Code. Consultez la [connexion à une machine](../../../extension/GUIDE.md#machines-and-remote-windows).
+- **Coordonner depuis votre téléphone.** Connectez l'application mobile Claude à une session Claude Code sur votre ordinateur à l'aide de [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control). Cette session peut coordonner d'autres agents via Facade Code et transmettre l'avancement directement sur votre téléphone.
 
-<sub>Remote Control nécessite une version prise en charge de Claude Code, un abonnement éligible et une connexion avec étendue complète. Consultez ses [conditions de configuration](https://code.claude.com/docs/en/remote-control#requirements).</sub>
+<sub>Remote Control nécessite une version prise en charge de Claude Code, un abonnement éligible et une connexion disposant de toutes les autorisations requises. Consultez ses [conditions de configuration](https://code.claude.com/docs/en/remote-control#requirements).</sub>
 
 ## Facade Code IDE (Preview)
 
@@ -88,15 +88,15 @@ L'IDE est un fork de VS Code qui s'installe aux côtés de votre éditeur exista
 - **Extension :** Fournissez [`extension/AGENTS.md`](../../../extension/AGENTS.md) à votre agent de code pour compiler le package.
 - **IDE :** Fournissez [`docs/ide/RELEASE.md`](../../ide/release.md) à votre agent de code pour compiler l'application.
 
-Pour consulter les directives de contribution et la discipline relative aux branches, reportez-vous à [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) et [`docs/ide/ENGINEERING.md`](../../ide/engineering.md).
+Pour consulter les directives de contribution et la discipline relative aux branches, reportez-vous à [`CONTRIBUTING.md`](CONTRIBUTING.md) et [`docs/ide/ENGINEERING.md`](../../ide/engineering.md).
 
 ## Retours
 
 - **Bugs et idées** : [GitHub Issues](https://github.com/y5ez3g/facadecode/issues), ou **Aide > Signaler un problème** dans l'IDE.
-- **Vulnérabilités de sécurité** : Veuillez les signaler de manière privée conformément à [`SECURITY.md`](../../../SECURITY.md).
+- **Vulnérabilités de sécurité** : Veuillez les signaler de manière privée conformément à [`SECURITY.md`](SECURITY.md).
 
 ## Licence
 
-MIT, identique à la version amont de VS Code. Consultez [`LICENSE.txt`](../../../LICENSE.txt) pour prendre connaissance de la notice de copyright de Microsoft et des avis des contributeurs de Facade Code.
+Licence MIT. Consultez [`LICENSE.txt`](../../../LICENSE.txt). L'IDE est un fork de VS Code et conserve la mention MIT de VS Code dans [`ide/LICENSE.txt`](../../../ide/LICENSE.txt).
 
-<sub>Facade Extension est un produit indépendant qui n'est ni affilié, ni approuvé, ni sponsorisé par les fournisseurs des outils tiers présentés. Toutes les marques et tous les logos de tiers appartiennent à leurs propriétaires respectifs.</sub>
+<sub>Facade Code est un produit indépendant qui n'est ni affilié, ni approuvé, ni sponsorisé par les fournisseurs des outils tiers présentés. Toutes les marques et tous les logos de tiers appartiennent à leurs propriétaires respectifs.</sub>

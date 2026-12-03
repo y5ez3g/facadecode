@@ -165,22 +165,27 @@ export function contrastAt(text: string, background: string, alpha: number): num
  * clock is ahead of the host's, which can supply no honest age, its date and time.
  */
 export function agoOf(time: number, now: number, words: AgoWords, full = false): string {
+	const language = document.documentElement.lang || undefined;
 	if (time > now) {
-		return new Intl.DateTimeFormat(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'medium' }).format(time);
+		return new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'medium' }).format(time);
 	}
 	const seconds = Math.round((now - time) / 1_000);
-	const count = (one: string, many: string, unit: number) => {
-		const n = Math.round(seconds / unit);
-		return (n === 1 ? one : many).replace('{0}', String(n));
+	if (seconds < 30) {
+		return words.now;
+	}
+	// Screen readers get full units with the editor language's plural forms (VIEW-39, EXT-14).
+	const long = full ? new Intl.RelativeTimeFormat(language) : undefined;
+	const age = (unit: Intl.RelativeTimeFormatUnit, unitSeconds: number, one: string, many = one): string => {
+		const count = Math.round(seconds / unitSeconds);
+		return long?.format(-count, unit) ?? (count === 1 ? one : many).replace('{0}', String(count));
 	};
-	// What a screen reader hears is each unit's full form (T083-T095); a day is the same in both
-	return seconds < 30 ? words.now : seconds < 60 ? (full ? words.seconds : words.secs).replace('{0}', String(seconds))
-		: seconds < 3_600 ? full ? count(words.minute, words.minutes, 60) : count(words.min, words.mins, 60)
-			: seconds < 86_400 ? full ? count(words.hour, words.hours, 3_600) : count(words.hr, words.hrs, 3_600)
-				: seconds < 604_800 ? count(words.day, words.days, 86_400)
-					: seconds < 2_592_000 ? full ? count(words.week, words.weeks, 604_800) : count(words.wk, words.wks, 604_800)
-						: seconds < 31_536_000 ? full ? count(words.month, words.months, 2_592_000) : count(words.mo, words.mos, 2_592_000)
-							: full ? count(words.year, words.years, 31_536_000) : count(words.yr, words.yrs, 31_536_000);
+	return seconds < 60 ? age('second', 1, words.secs)
+		: seconds < 3_600 ? age('minute', 60, words.min, words.mins)
+			: seconds < 86_400 ? age('hour', 3_600, words.hr, words.hrs)
+				: seconds < 604_800 ? age('day', 86_400, words.day, words.days)
+					: seconds < 2_592_000 ? age('week', 604_800, words.wk, words.wks)
+						: seconds < 31_536_000 ? age('month', 2_592_000, words.mo, words.mos)
+							: age('year', 31_536_000, words.yr, words.yrs);
 }
 
 /**

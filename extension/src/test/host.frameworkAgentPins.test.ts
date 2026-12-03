@@ -3,8 +3,11 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as assert from 'assert';
+import { EventEmitter } from 'events';
+import * as fs from 'fs';
 import type { AgentInfo } from '../base/frameworkProtocol';
 import type { FrameworkPin } from '../core/ports';
+import { tempDir } from './util';
 import { TestEmitter, withModules } from './withModules';
 
 const MACHINE = '00000000-0000-4000-8000-000000000001';
@@ -12,6 +15,70 @@ const REFERENCE = { machine_id: MACHINE, agent_id: 'a7' };
 const RUN = `${MACHINE}/a7`;
 
 suite('Facade Framework agents: Pins and native tab pins (AGENT-17)', () => {
+	for (const action of ['stop', 'restore'] as const) {
+		const behavior = action === 'stop' ? 'AGENT-13: Stop removes a Pin just saved by another window'
+			: 'AGENT-23: restoration skips a session unpinned by another window during inspection';
+		test(behavior + ', even before the roster watcher fires', async () => {
+			const temp = tempDir('fc-shared-pin-action-');
+			const disposal = () => ({ dispose: () => undefined });
+			const modules = withModules({
+				vscode: { EventEmitter: TestEmitter, env: {}, l10n: { t: (message: string) => message } },
+				fs: { ...fs, watch: () => Object.assign(new EventEmitter(), { close() {} }) }
+			});
+			const { FrameworkWorkspace } = modules<typeof import('../host/framework/workspace')>(require.resolve('../host/framework/workspace'));
+			const { FrameworkAgents } = modules<typeof import('../host/framework/agents')>(require.resolve('../host/framework/agents'));
+			const log = { event: (message: string) => assert.fail(message) };
+			const workspace = new FrameworkWorkspace(temp.dir, {}, log);
+			const other = new FrameworkWorkspace(temp.dir, {}, log);
+			const pin: FrameworkPin = { id: 'saved-pin', agent: REFERENCE.agent_id, machine_id: MACHINE, name: 'Ada', cwd: '/work', location: '/work',
+				conversation: { environment: 'local', cli: 'codex', sessionId: 'session-1' } };
+			const at = new Date(0).toISOString();
+			const record: AgentInfo = { reference: REFERENCE, root: REFERENCE, address: 'a7@here', type: 'managed', name: pin.name, cli: 'codex',
+				cwd: pin.cwd, args: [], session: 'session-1', process: 'running', state: 'idle', created_at: at, started_at: at, yolo: true, tools_state: 'available' };
+			const calls: string[] = [];
+			const agents = new FrameworkAgents({
+				link: { machineId: MACHINE, onDidConnect: disposal,
+					watch: (_topic: string, _: unknown, listener: { snapshot(view: unknown): void }) => {
+						listener.snapshot({ agents: action === 'stop' ? [record] : [], machines: [] });
+						return disposal();
+					},
+					call: async (op: string) => {
+						calls.push(op);
+						if (op === 'agent.stop') { other.savePin(pin); return { items: [{ status: 'stopped' }] }; }
+						if (op === 'agent.inspect') {
+							other.removePin(pin.id);
+							return { agent: { ...record, process: 'ended', state: 'ended' } };
+						}
+						assert.strictEqual(op, 'agent.resume');
+						return { agent: record };
+					} },
+				workspace, terminals: { onDidRequestRename: disposal, onDidPinTab: disposal, onDidCloseMarkedTab: disposal,
+					setLabels: () => undefined, pinnedOpened: () => undefined },
+				locations: { onDidChange: disposal }, onDidChangeMachineNames: disposal, machineName: () => undefined,
+				environment: () => ({}), notifyError: assert.fail, log
+			} as never);
+			try {
+				if (action === 'stop') {
+					await agents.stop(RUN);
+					assert.deepStrictEqual(calls, ['agent.stop']);
+				} else {
+					workspace.savePin(pin);
+					await agents.restorePins();
+					assert.deepStrictEqual(calls, ['agent.inspect']);
+				}
+				// Open again to read the durable roster independently of either window's missed watch.
+				const reopened = new FrameworkWorkspace(temp.dir, {}, log);
+				try { assert.deepStrictEqual(reopened.snapshot().pins, []); }
+				finally { reopened.dispose(); }
+			} finally {
+				agents.dispose();
+				other.dispose();
+				workspace.dispose();
+				temp.remove();
+			}
+		});
+	}
+
 	test('a Pin from either surface saves and updates the other; a marked close Unpins; a Pin or Unpin that cannot be saved is undone and said', async () => {
 		const record: AgentInfo = {
 			reference: REFERENCE, address: 'a7@here', type: 'managed', name: 'Fixture', cli: 'codex', args: [], cwd: '/work',

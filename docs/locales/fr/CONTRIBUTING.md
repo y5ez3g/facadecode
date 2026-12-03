@@ -2,13 +2,13 @@
 
 > Ceci est une traduction de [CONTRIBUTING.md](../../../CONTRIBUTING.md). En cas de divergence entre les deux, le fichier anglais fait foi.
 
-Merci de votre aide. Facade Code est un orchestrateur multi-agents pour VS Code : il exécute des CLI d'agents comme Claude Code et Codex aux côtés de votre code et leur permet de travailler ensemble, entre fenêtres et machines. Il est développé ouvertement sur [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode), sous la forme de trois produits :
+Facade Code exécute des CLI d’agents comme Claude Code et Codex aux côtés de votre code et permet aux agents de collaborer entre fenêtres et machines. Nous développons trois produits publiquement sur [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
-| Produit | Ce que c'est | Code |
+| Produit | Description | Code |
 | --- | --- | --- |
 | Facade Framework | Exécute les CLI d'agents sur vos machines, avec `facade` pour les personnes et les scripts, et `facade-mcp` pour les agents et les applications | `framework/`, en Rust |
-| Facade Extension | Amène ces agents dans VS Code : un panneau d'agents et leurs terminaux | `extension/`, en TypeScript |
-| Facade IDE | Un fork de VS Code doté d'une barre des espaces de travail pour les projets, les worktrees et les équipes d'agents, en préversion | `ide/`, en TypeScript |
+| Facade Extension | Intègre ces agents dans VS Code : un panneau d'agents et leurs terminaux | `extension/`, en TypeScript |
+| Facade IDE | Un fork de VS Code doté d'une barre d'espace de travail pour les projets, les worktrees et les équipes d'agents, en préversion | `ide/`, en TypeScript |
 
 Ce guide explique comment signaler un bug ou proposer une idée, comment compiler et tester chaque produit, et comment une modification arrive sur `main`. Signalez les vulnérabilités de sécurité en privé, comme l'indique [SECURITY.md](SECURITY.md). Les agents de code suivent également [AGENTS.md](../../../AGENTS.md).
 
@@ -23,7 +23,7 @@ Pour un bug, indiquez :
 - ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place ;
 - quel produit et quelle version, comme le montre le tableau ci-dessous, et votre système d'exploitation ;
 - pour un problème d'agent, quelle CLI d'agent et quelle version ;
-- les éventuelles lignes de journal qui montrent le problème, après en avoir retiré les jetons, les clés et les autres informations privées. Facade Framework conserve ses journaux dans `framework/logs/` à l'intérieur de votre Facade home, qui est `~/.facade` sauf si `FACADE_HOME` désigne un autre dossier.
+- les éventuelles lignes de journal qui montrent le problème, après en avoir retiré les jetons, les clés et les autres informations privées. Facade Framework conserve ses journaux dans `framework/logs/` à l'intérieur de votre dossier Facade home, qui est `~/.facade` sauf si `FACADE_HOME` désigne un autre dossier.
 
 | Produit | Où trouver sa version |
 | --- | --- |
@@ -37,7 +37,7 @@ Un problème propre à une CLI d'agent, comme Claude Code ou Codex, relève du f
 
 ## Compiler et tester
 
-Chaque produit se compile indépendamment, depuis son dossier. Les tests de Facade Framework et de Facade Extension sont isolés : ils utilisent des Facade homes et des profils d'éditeur temporaires, avec des CLI d'agents factices, de sorte qu'ils ne touchent jamais à vos propres agents, à votre éditeur ni à vos comptes de CLI. Faites de même lorsque vous essayez une build à la main : utilisez un Facade home temporaire, comme le montre [framework/README.md](../../../framework/README.md#try-it-in-a-temporary-facade-home), et de nouveaux dossiers d'éditeur.
+Chaque produit se compile indépendamment, depuis son dossier. Les tests de Facade Framework et de Facade Extension sont isolés : ils utilisent des dossiers Facade home et des profils d'éditeur temporaires, avec des CLI d'agents factices, de sorte qu'ils ne touchent jamais à vos propres agents, à votre éditeur ni à vos comptes de CLI. Faites de même lorsque vous testez une compilation à la main : utilisez un dossier Facade home temporaire, comme le montre [framework/README.md](../../../framework/README.md#try-it-in-a-temporary-facade-home), et de nouveaux dossiers d'éditeur.
 
 ### Facade Framework
 
@@ -51,7 +51,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # sous Windows, dans PowerShell : scripts\test-all.ps1
 ```
 
-`scripts/test-all.sh` exécute tous les tests dans son propre dossier temporaire, et échoue lorsqu'un test échoue, écrit dans le dossier personnel ou laisse un processus derrière lui. [Tests de Facade Framework](../../framework/quality/testing.md#commands) présente les autres vérifications, comme la vérification de compilation de chaque commit et le test de stress.
+`scripts/test-all.sh` exécute la suite de tests dans un dossier temporaire isolé. Le script échoue si un test échoue, si une écriture a lieu dans le dossier personnel isolé ou si l’exécution laisse un processus actif. Consultez [Tests de Facade Framework](../../framework/quality/testing.md#commands) pour les autres vérifications, notamment la compilation de chaque commit et le test de stress.
 
 ### Facade Extension
 
@@ -68,7 +68,7 @@ npm run test:package
 npm run test:integration          # sous Linux : xvfb-run -a npm run test:integration
 ```
 
-`npm run package` prend les programmes de Facade Framework dans la version que désigne `facadeFrameworkVersion` dans `extension/package.json` ; si votre modification touche `framework/`, définissez `FACADE_FRAMEWORK_PROGRAMS=source` pour les compiler à partir de ce dossier. La suite d'intégration exécute le VS Code officiel que désigne `VSCODE_EXECUTABLE`, avec son propre profil et des CLI factices. Définissez cette variable sous Linux et Windows ; sous macOS, l'installation standard est la valeur par défaut. [Tests de Facade Extension](../../extension/quality/testing.md#commands) donne les détails.
+`npm run package` récupère les programmes de Facade Framework depuis la version que désigne `facadeFrameworkVersion` dans `extension/package.json` ; si votre modification touche `framework/`, définissez `FACADE_FRAMEWORK_PROGRAMS=source` pour les compiler à partir de ce dossier. La suite d'intégration exécute le VS Code officiel que désigne `VSCODE_EXECUTABLE`, avec son propre profil et des CLI factices. Définissez cette variable sous Linux et Windows ; sous macOS, l'installation standard est la valeur par défaut. [Tests de Facade Extension](../../extension/quality/testing.md#commands) donne les détails.
 
 ### Facade IDE
 
@@ -104,7 +104,7 @@ Depuis la racine du dépôt, avec Python 3.12, `python3 -B ci/check_docs.py` vé
 
 - **Le comportement part de sa spécification.** Ouvrez d'abord une issue pour discuter d'une modification de comportement, ou indiquez la règle qu'elle met en œuvre. Facade Framework et Facade Extension spécifient leur comportement sous forme de règles numérotées, comme `NET-12` ou `PICK-3`, dans [docs/framework/](../../framework/README.md) et [docs/extension/](../../extension/README.md). Les fonctionnalités de Facade IDE sont spécifiées dans [docs/ide/](../../ide/).
 - **Les interfaces publiées et les données stockées exigent d'abord l'approbation du propriétaire du dépôt.** Cela couvre les protocoles du daemon et du keeper, la base de données, les identifiants et les fichiers que les produits enregistrent, comme l'indique la [revue de compatibilité](../../framework/islands/engineering.md#compatibility-contracts) (ENG-8).
-- **Les fichiers README exigent d'abord l'approbation du propriétaire**, avant que vous créiez, modifiiez, supprimiez, traduisiez, renommiez ou déplaciez un README, comme l'indique la règle [approbation des README](../../../AGENTS.md#readme-approval).
+- **Les fichiers README exigent d'abord l'approbation du propriétaire**, avant de créer, modifier, supprimer, traduire, renommer ou déplacer un README, comme l'indique la règle [approbation des README](../../../AGENTS.md#readme-approval).
 - **C'est le propriétaire qui lance les mises à jour de dépendances.** Une modification qui nécessite une dépendance nouvelle ou différente en explique la raison, et inclut dans le même commit la modification de son fichier de verrouillage (DEV-6).
 - **Faites simple.** Les revues appliquent les [principes produit](../../framework/islands/engineering.md#product-principles) du propriétaire : rendez d'abord le chemin normal excellent ; n'ajoutez de la complexité que pour une faille de sécurité ou une perte de données sur le chemin normal ; construisez la version la plus simple et n'optimisez qu'après l'échec d'un test de stress ; n'écrivez ni code ni test pour un problème que personne n'a constaté.
 
@@ -119,16 +119,16 @@ Depuis la racine du dépôt, avec Python 3.12, `python3 -B ci/check_docs.py` vé
 
 Créez votre branche à partir de `main` sous le nom `feature/<number>-<name>`, avec le prochain numéro qu'aucune branche locale ou distante n'utilise. `main` n'accepte que des fusions `--no-ff`, après revue, de sorte que chaque pull request arrive sous la forme d'un commit de fusion ([discipline de branches](../../ide/engineering.md#branch-discipline)). Les produits diffèrent par la forme que prennent les commits propres à une branche.
 
-Dans Facade Framework et Facade Extension, une branche est une ligne droite ([historique](../../framework/islands/engineering.md#history)) :
+Dans Facade Framework et Facade Extension, une branche est linéaire ([historique](../../framework/islands/engineering.md#history)) :
 
 - La branche se compose de `main` suivi d'un commit par îlot qu'elle modifie : aucun commit de fusion, aucun commit de travail en cours, et plus aucun `fixup!` au moment de la fusion (ENG-2). Un îlot (island) est une partie du code dotée de sa propre interface, répertoriée dans l'architecture de chaque produit ([Framework](../../framework/islands/architecture.md#islands), [Extension](../../extension/islands/architecture.md#islands)) ; la modification d'un îlot correspond à un commit.
 - Dans `framework/`, chaque commit se compile, et Cargo laisse `Cargo.lock` inchangé (ENG-3). La CI compile chaque commit d'une pull request qui modifie `framework/`.
-- Pour répondre à une revue, ajoutez un commit `fixup! <title of the commit it fixes>`, puis squashez les fixups avec `git rebase --autosquash <base>` avant la fusion.
+- Pour répondre à une revue, ajoutez un commit `fixup! <title of the commit it fixes>`, puis intégrez les fixups avec `git rebase --autosquash <base>` avant la fusion.
 
 Dans Facade IDE, une branche procède par fusions ([discipline de branches](../../ide/engineering.md#branch-discipline)) :
 
 - Fusionnez, ne rebasez jamais, pour que l'historique montre où une fonctionnalité a commencé et où elle s'est terminée.
-- Gardez les fichiers de Facade IDE regroupés et, dans les fichiers de VS Code, ajoutez des hooks optionnels plutôt que de réécrire leur logique, pour que la fusion d'une version plus récente de VS Code reste peu coûteuse. Chaque fonctionnalité a un interrupteur, et une fois celui-ci désactivé, on retrouve VS Code d'origine ; l'espace de travail, qui est le produit, fait exception. Le passage à une version plus récente de VS Code est une modification à part entière, soumise à revue, et ne fait jamais partie d'une fonctionnalité.
+- Gardez les fichiers de Facade IDE regroupés et, dans les fichiers de VS Code, ajoutez des hooks optionnels plutôt que de réécrire leur logique, pour que la fusion d'une version plus récente de VS Code reste peu coûteuse. Chaque fonctionnalité dispose d'un commutateur, et une fois celui-ci désactivé, on retrouve VS Code d'origine ; l'espace de travail, qui est le produit, fait exception. Le passage à une version plus récente de VS Code est une modification à part entière, soumise à revue, et ne fait jamais partie d'une fonctionnalité.
 
 Une branche ne doit pas modifier `ide/` en même temps que `framework/` ou `extension/`. Scindez une telle modification en une branche pour `ide/` et une branche pour le reste, afin que chacune suive sa propre règle.
 

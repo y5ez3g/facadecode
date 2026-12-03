@@ -277,6 +277,7 @@ suite('Facade Framework terminals', () => {
 		let missingSessionAttempted = false;
 		await restoreFrameworkPins([refusedPin, runningPin, crashedPin, expiredRecord, missingSession, deleted, missingRecord, offline,
 			early, restart, earlier, pending], {
+			isCurrent: () => true,
 			lookup: async pin => {
 				effects.push(['lookup', pin]);
 				if (pin === offline) { throw unavailable; }

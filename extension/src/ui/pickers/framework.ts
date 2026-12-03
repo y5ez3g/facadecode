@@ -32,7 +32,7 @@ export interface AgentPickerDeps {
 	readonly agents: Pick<Agents, 'get' | 'list'> & Pick<FrameworkCardActions, 'open' | 'stop' | 'rename' | 'setPinned'>;
 	/** The watch's first load; its rejection is why Go to Agent cannot list. */
 	readonly ready: Promise<unknown>;
-	readonly resume: (candidate: ResumeCandidate) => Promise<RunId>;
+	readonly resume: (candidate: ResumeCandidate) => Promise<RunId | undefined>;
 	readonly select: (run: RunId) => void;
 	readonly repeated: (run: RunId) => boolean;
 	readonly icons: (cli: string) => string;
@@ -72,7 +72,7 @@ export function createAgentPickers(deps: AgentPickerDeps): AgentPickers {
 
 export interface FrameworkPickerDeps extends LaunchPickerDeps {
 	readonly listResumes: (args: ResumeListArgs) => Promise<ResumeListResult>;
-	readonly resume: (candidate: ResumeCandidate) => Promise<RunId>;
+	readonly resume: (candidate: ResumeCandidate) => Promise<RunId | undefined>;
 	readonly facade: FacadeShell;
 	readonly renameMachine: (machine: string, name: string) => Promise<unknown>;
 	readonly removeMachine: (machine: string) => Promise<unknown>;
@@ -317,7 +317,8 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 			// Let this machine's ended records draw before its CLI history scan starts.
 			const savedRows = localRows.then(sessionRows, sessionRows).then(add(saved));
 			const [local, reachable, sessions] = await Promise.allSettled([localRows, peerRows, savedRows]);
-			if (local.status === 'rejected' && reachable.status === 'rejected' && sessions.status === 'rejected') {
+			// PICK-38: a batch with no peer to ask supplied no successful answer.
+			if (local.status === 'rejected' && (!peers.length || reachable.status === 'rejected') && sessions.status === 'rejected') {
 				throw new Error(vscode.l10n.t("Could not list agents to resume: {0}.", clauseOf(messageOf(local.reason))));
 			}
 			if (!seen.size) {
@@ -330,7 +331,8 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 		const row = picked.item as ResumeRow;
 		flow.close();
 		try {
-			deps.select(await deps.resume(row.candidate));
+			const run = await deps.resume(row.candidate);
+			if (run !== undefined) { deps.select(run); }
 		} catch (error) {
 			deps.notifyError(vscode.l10n.t("Could not resume {0}: {1}.", row.target, clauseOf(messageOf(error))), { settingsFile: settingsFileCaused(error) });
 		}

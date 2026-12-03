@@ -2,7 +2,7 @@
 
 > Esta es una traducción de [SECURITY.md](../../../SECURITY.md). Si ambos difieren, prevalece el archivo en inglés.
 
-Esta política indica qué se considera una vulnerabilidad de seguridad en Facade Code, cómo notificarla y qué ocurre después de notificarla. Los tres productos de Facade Code, Facade Framework, Facade Extension y Facade IDE, se desarrollan en abierto en [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
+Esta política explica qué se considera una vulnerabilidad de seguridad en Facade Code, cómo notificarla y cómo respondemos. Desarrollamos Facade Framework, Facade Extension y Facade IDE de forma abierta en [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 **Por favor, no notifique las vulnerabilidades de seguridad mediante issues ni pull requests públicas.** Notifíquelas de forma privada, como indica [Notificar una vulnerabilidad](#notificar-una-vulnerabilidad).
 
@@ -19,9 +19,9 @@ El resto del sitio facadecode.com queda fuera del alcance.
 
 Notifique cualquier cosa que permita a alguien hacer lo que, según las especificaciones de los productos, no puede hacer, empezando por el [modelo de seguridad](../../framework/spec/security.md) de Facade Framework. Por ejemplo:
 
-- otro usuario del sistema operativo accede a sus servicios de Facade, al socket o al pipe de estos, o a los archivos de ejecución de sus agentes;
-- un agente, un Guest u otro cliente MCP actúa con la identidad de otro agente, o llega a agentes fuera de su árbol de creación mediante las herramientas de Facade mientras YOLO está desactivado;
-- un token de ejecución u otra credencial se conserva o se muestra donde el modelo de seguridad dice que nunca está, como el almacén, las notas de inicio o los registros;
+- otro usuario del sistema operativo accede a sus servicios de Facade, a su socket o pipe, o a los archivos de ejecución de sus agentes;
+- un agente, un Guest u otro cliente MCP actúa con la identidad de otro agente, o accede a agentes fuera de su árbol de creación mediante las herramientas de Facade mientras YOLO está desactivado;
+- un token de ejecución u otra credencial se conserva o se muestra donde el modelo de seguridad establece que nunca debe estar, como el almacén, las notas de inicio o los registros;
 - `facade machine` añade o elimina una línea de `authorized_keys` que no es de Facade;
 - el panel de Facade Extension muestra palabras procedentes de una CLI, un agente o una carpeta como HTML o como enlace de comando en lugar de texto sin formato, o carga algo que no sean sus propios archivos empaquetados;
 - Facade Extension envía datos fuera de su máquina por una vía distinta de Facade Framework;
@@ -35,7 +35,7 @@ Lo siguiente es diseño documentado, no vulnerabilidades, como explican las secc
 - **Máquinas conectadas.** Las máquinas que conecta confían entre sí tan plenamente como lo hacen sus inicios de sesión SSH, y la clave que instala `facade machine add` permite un inicio de sesión completo.
 - **Software de terceros.** Las CLI de agentes como Claude Code y Codex, VS Code, otras extensiones y las dependencias son responsabilidad de sus proveedores: notifique al proveedor cualquier problema que tengan. Notifíquelo aquí cuando Facade Code lo haga explotable o distribuya una versión afectada.
 
-Las debilidades conocidas pero aún sin decidir figuran en la sección [Incoherencias y cuestiones abiertas](../../framework/spec/security.md#inconsistencies-and-open-questions) del modelo de seguridad, como los tokens de ejecución en las líneas de comandos. Notifique alguna de ellas cuando pueda mostrar más de lo que allí figura.
+Las debilidades conocidas pero pendientes de decisión figuran en la sección [Incoherencias y cuestiones abiertas](../../framework/spec/security.md#inconsistencies-and-open-questions) del modelo de seguridad, como los tokens de ejecución en las líneas de comandos. Notifique alguna de ellas cuando pueda mostrar más de lo que allí figura.
 
 ## Versiones con soporte
 

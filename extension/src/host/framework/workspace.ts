@@ -421,6 +421,12 @@ export class FrameworkWorkspace implements Disposable {
 		return { members: this.current.members, pins: this.current.pins };
 	}
 
+	/** AGENT-23: the roster watcher may still be delivering another window's Unpin during a restoration. */
+	hasPin(expected: FrameworkPin): boolean {
+		return withWorkspaceLock(this.file, () =>
+			readRoster(this.file)?.pins.some(pin => pin.id === expected.id && sameRef(refOf(pin), refOf(expected))) ?? false);
+	}
+
 	pendingLegacyPins(): readonly LegacySessionPin[] {
 		const recovery = this.readLegacyRecovery();
 		return recovery?.pending.filter(pin => !recovery.removed?.includes(pin.id)) ?? [];
@@ -704,10 +710,14 @@ export class FrameworkWorkspace implements Disposable {
 		return saved.pins.find(each => sameRef(refOf(each), ref))!;
 	}
 
-	removePin(id: string, explicitlyRemoved = true): void {
+	removePin(target: string | AgentRef, explicitlyRemoved = true): void {
 		this.edit(latest => {
-			this.discardLegacyPins(latest.pins.filter(pin => pin.id === id), explicitlyRemoved ? [id] : []);
-			return { ...latest, pins: latest.pins.filter(pin => pin.id !== id) };
+			// AGENT-13: Stop names the agent. Find its Pin in the same roster edit that removes it.
+			const matches = (pin: FrameworkPin) => typeof target === 'string' ? pin.id === target : sameRef(refOf(pin), target);
+			const removed = latest.pins.filter(matches);
+			const ids = typeof target === 'string' ? [target] : removed.map(pin => pin.id);
+			this.discardLegacyPins(removed, explicitlyRemoved ? ids : []);
+			return { ...latest, pins: latest.pins.filter(pin => !matches(pin)) };
 		});
 	}
 

@@ -403,10 +403,10 @@ async function reconcile(before: CutoverRecord, scan: Scan, relevant: (row: Obse
 	return { ...before, runs: [...runs.values()] };
 }
 
-/** The saved Pin that holds this run, by its Pin ID or its exact session. */
+/** WIN-28: a saved Pin can handle a stopped run's resume only if it has a saved session. */
 function pinOf(pins: readonly Pin[], identity: LegacyRunIdentity | undefined): Pin | undefined {
 	if (!identity) { return undefined; }
-	return pins.find(pin => pin.id === identity.pin && pin.conversation.environment === identity.environment)
+	return pins.find(pin => pin.conversation.sessionId && pin.id === identity.pin && pin.conversation.environment === identity.environment)
 		?? (identity.sessionId ? pins.find(pin => isLegacySessionPin(pin) && sameConversation(pin, identity)) : undefined);
 }
 
@@ -503,14 +503,11 @@ function sameConversation(pin: LegacySessionPin, identity: LegacyRunIdentity): b
 		&& (identity.cli === cli || (identity.builtIn ?? identity.cli) === (builtIn ?? cli));
 }
 
-/** A session holder in any cwd fences this Pin. A sessionless Pin needs its own scope or its exact Pin ID. */
-function affectsPin(pin: LegacySessionPin, owner: string, row: ObservedRun): boolean {
+/** A possibly live session holder fences restoration, including holders in another folder. */
+function affectsPin(pin: LegacySessionPin, row: ObservedRun): boolean {
 	const identity = row.identity;
-	if (!identity) { return row.owner === owner || !!pin.conversation.sessionId; }
-	return pin.id === identity.pin && identity.environment === pin.conversation.environment
-		|| sameConversation(pin, identity)
-		|| !pin.conversation.sessionId && row.owner === owner && identity.cli === pin.conversation.cli
-			&& identity.environment === pin.conversation.environment && isSameFolder(identity.cwd, pin.cwd);
+	return !identity || pin.id === identity.pin && identity.environment === pin.conversation.environment
+		|| sameConversation(pin, identity);
 }
 
 function exactPinRun(pin: LegacySessionPin, row: ObservedRun): boolean {
@@ -518,13 +515,12 @@ function exactPinRun(pin: LegacySessionPin, row: ObservedRun): boolean {
 	return !!row.incarnation && !!identity && identity.environment === pin.conversation.environment
 		&& identity.cli === pin.conversation.cli && isSameFolder(identity.cwd, pin.cwd)
 		&& (identity.builtIn ?? identity.cli) === (pin.conversation.builtIn ?? pin.conversation.cli)
-		&& (pin.conversation.sessionId ? sameConversation(pin, identity) : identity.pin === pin.id);
+		&& sameConversation(pin, identity);
 }
 
-function recoveryKey(pin: LegacySessionPin, owner: string, row: ObservedRun | undefined): string {
+function recoveryKey(pin: LegacySessionPin): string {
 	const { environment, cli, builtIn, sessionId } = pin.conversation;
-	return JSON.stringify(sessionId ? [environment, cli, builtIn ?? cli, normalizedFolder(pin.cwd), sessionId]
-		: row ? [row.incarnation, runKey(row)] : [owner, pin.id, environment, cli, builtIn ?? cli, normalizedFolder(pin.cwd)]);
+	return JSON.stringify([environment, cli, builtIn ?? cli, normalizedFolder(pin.cwd), sessionId]);
 }
 
 function sameReference(expected: AgentRef, actual: AgentRef | undefined): actual is AgentRef {
@@ -537,17 +533,16 @@ export function legacyPinMigration(home: string, owner: string): LegacyPinMigrat
 	return {
 		snapshot: () => frozenPins(readCutover(home), owner),
 		async recover(pin, previousAttempt, perform, reconcileAttempt, reconcilePrevious): Promise<LegacyPinOutcome> {
+			// WIN-30: a legacy Pin without a saved session cannot authorize a fresh launch.
+			if (!pin.conversation.sessionId) { return { kind: 'skipped' }; }
 			const select = (record: CutoverRecord): {
 				readonly key: string;
 				readonly runs: readonly string[];
 				readonly reference?: AgentRef;
 				readonly previous?: ReturnType<typeof previousAttempt>;
 			} | undefined => {
-				const matching = record.runs.filter(row => exactPinRun(pin, row));
-				// WIN-30 case 3: a sessionless Pin that several legacy runs match is none's alone. It goes on unmatched,
-				// so that a new agent starts with its name, CLI and folder.
-				const exact = !pin.conversation.sessionId && matching.length > 1 ? [] : matching;
-				const key = recoveryKey(pin, owner, exact[0]);
+				const exact = record.runs.filter(row => exactPinRun(pin, row));
+				const key = recoveryKey(pin);
 				const runs = exact.map(run => JSON.stringify([run.incarnation, runKey(run)]));
 				return { key, runs, reference: record.recoveries?.[key]?.reference };
 			};
@@ -563,7 +558,7 @@ export function legacyPinMigration(home: string, owner: string): LegacyPinMigrat
 				// The workspace inspects an already confirmed reference before adoption. No legacy effect is needed.
 				if (existing?.reference) { return existing; }
 				const fresh = await scan(home, before);
-				const relevant = (row: ObservedRun) => affectsPin(pin, owner, row);
+				const relevant = (row: ObservedRun) => affectsPin(pin, row);
 				const checked = await reconcile(before, fresh, relevant);
 				save(home, before, checked);
 				const current = select(checked);

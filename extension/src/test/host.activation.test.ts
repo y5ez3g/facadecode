@@ -281,12 +281,19 @@ suite('A window whose Facade Extension cannot start says what helps (WIN-32, WIN
 		assert.deepStrictEqual(logged, ['Facade Extension could not start: Could not set up the terminals. <- The terminals did not start.']);
 	});
 
-	test('a window whose Facade Framework Windows Security blocked says so and names the Learn More button it offers (WIN-17)', async () => {
-		const vscode = api();
+	test("a Windows block points Learn More to Microsoft's Protection History (WIN-17)", async () => {
+		const editor = api();
+		const opened: string[] = [];
+		const vscode = { ...editor,
+			env: { ...editor.env, openExternal: async (url: string) => { opened.push(url); return true; } },
+			Uri: { ...editor.Uri, parse: (url: string) => url }
+		};
 		const service = withModules({ vscode, './framework/rpc': { startupFailureOf: () => ({ kind: 'windowsSecurity' }) } })<typeof import('../host/service')>(require.resolve('../host/service'));
-		service.sayActivationFailed({ subscriptions: [] } as never, new Error('spawn facade.exe EACCES'), log);
+		choose = 'Learn More';
+		service.sayActivationFailed({ subscriptions: [] } as never, new Error('spawn facade.exe UNKNOWN'), log);
 		await new Promise(resolve => setImmediate(resolve));
-		assert.deepStrictEqual(shown, [{ text: 'Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings.', items: ['Learn More'] }]);
+		assert.deepStrictEqual(shown, [{ text: 'Windows blocked Facade Framework. Select Learn More to check Protection History.', items: ['Learn More'] }]);
+		assert.deepStrictEqual(opened, ['https://support.microsoft.com/en-us/windows/security/windows-security/protection-history-in-the-windows-security-app']);
 	});
 
 	test('Facade Extension: Home that the person set is this window\'s Facade home before anything reads it: FACADE_HOME for what the window starts, and for its terminals; never set, FACADE_HOME is left as it is (WIN-4, WIN-7)', async () => {

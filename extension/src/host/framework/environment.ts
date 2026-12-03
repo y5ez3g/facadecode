@@ -110,7 +110,7 @@ export class FacadeCommand implements vscode.Disposable {
 		return this.missing;
 	}
 
-	/** The modal of TAB-43, then the change; a failure: `Could not install the facade command in PATH: {0}.` */
+	/** The modal of TAB-43, then the change; a failure: `Could not install the 'facade' command in PATH: {0}.` */
 	async installFacadeCommand(): Promise<void> {
 		const windows = process.platform === 'win32';
 		const files = windows ? [] : this.startupFiles();
@@ -119,7 +119,7 @@ export class FacadeCommand implements vscode.Disposable {
 			: vscode.l10n.t("Add {0} to PATH in {1}. Open a new terminal to use 'facade'.", this.programFolder,
 				files.map(file => `~/${path.basename(file)}`).join(', '));
 		const install = vscode.l10n.t("Install");
-		const choice = await vscode.window.showInformationMessage(vscode.l10n.t("Install the facade command in PATH?"), { modal: true, detail }, install);
+		const choice = await vscode.window.showInformationMessage(vscode.l10n.t("Install the 'facade' command in PATH?"), { modal: true, detail }, install);
 		if (choice !== install) {
 			return;
 		}
@@ -136,7 +136,7 @@ export class FacadeCommand implements vscode.Disposable {
 				}
 			}
 		} catch (error) {
-			void showNotification('error', vscode.l10n.t("Could not install the facade command in PATH: {0}.", clauseOf(messageOf(error))));
+			void showNotification('error', vscode.l10n.t("Could not install the 'facade' command in PATH: {0}.", clauseOf(messageOf(error))));
 			return;
 		}
 		this.publish(false);

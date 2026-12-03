@@ -34,8 +34,8 @@ and New Agent's last choices.
 ### Rules
 
 1. **DATA-1** Facade Extension keeps its files in `extension/` in the Facade home, beside Facade Framework's
-   ([STORE-1](../../../framework/spec/interfaces/storage.md)): `~/.facade/extension` unless `FACADE_HOME` or Facade
-   Extension: Home names another home ([WIN-4](../window.md)). Each file is JSON, written whole as a new copy that is
+   ([STORE-1](../../../framework/spec/interfaces/storage.md)): `~/.facade/extension` unless `FACADE_HOME` or
+   **Facade Code: Home** names another home ([WIN-4](../window.md)). Each file is JSON, written whole as a new copy that is
    then renamed over the old one, so that a reader never sees half a write. On macOS and Linux a file it makes is
    readable by its user alone.
 2. **DATA-2** Each workspace has a folder `workspaces/<key>/`, its key 16 hexadecimal digits. The key is the one the
