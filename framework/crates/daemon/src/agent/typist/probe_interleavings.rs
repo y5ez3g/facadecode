@@ -169,6 +169,9 @@ impl<'a> Run<'a> {
                 BoxWrites::ObserveOnly
             },
             &|| InputObservation {
+                edit_waiting_for_write: false,
+                original_frame: false,
+                untouched_paste: false,
                 current: reading.clone(),
                 native_wait: None,
                 waits_for_frame: false,

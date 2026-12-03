@@ -3337,6 +3337,49 @@ async fn a_message_waits_for_keys_the_cli_has_not_drawn() {
     std::fs::remove_dir_all(&home).unwrap();
 }
 
+/// MSG-39. The live actor settles the person's Enter after its read turn, then wakes the
+/// typist to deliver the waiting message once.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_attached_draft_after_a_paste_yields_once_after_its_own_enter() {
+    let home = home("attached-draft-after-paste");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let first = harness.message_pasted("first message").await;
+
+    let draft = "my attached draft";
+    harness.type_bytes(draft.as_bytes()).await.unwrap();
+    harness.nothing_reaches_the_cli(Duration::from_millis(100), "the first paste is held");
+    harness.plain_claude_input("first message", " ");
+    assert_eq!(harness.cli_reads(1), b"\r", "the first automatic Enter");
+    harness.plain_claude_input("", "");
+    assert_delivered(first).await;
+    assert_eq!(harness.cli_reads(draft.len()), draft.as_bytes());
+
+    let second = harness
+        .queue_probe_message("second message", Duration::from_secs(20))
+        .await;
+    harness.nothing_reaches_the_cli(
+        SLOWEST_DRAW + Duration::from_millis(100),
+        "the draft is still on its way",
+    );
+    harness.plain_claude_input("", "");
+    harness.nothing_reaches_the_cli(Duration::from_millis(100), "the empty frame is older");
+    harness.plain_claude_input(draft, "");
+    harness.nothing_reaches_the_cli(Duration::from_millis(100), "the person owns the draft");
+    harness.type_bytes(b"\r").await.unwrap();
+    assert_eq!(harness.cli_reads(1), b"\r", "the person's Enter");
+    harness.plain_claude_input("", "");
+
+    harness.cli_reads_paste("second message");
+    harness.plain_claude_input("second message", " ");
+    assert_eq!(harness.cli_reads(1), b"\r", "the second automatic Enter");
+    harness.plain_claude_input("", "");
+    assert_delivered(second).await;
+    harness.nothing_reaches_the_cli(Duration::from_millis(300), "delivery has ended");
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
 /// A slow CLI still draws the line the person submitted, and then empties its input for it, while
 /// their next line is on its way: a message waits for that one.
 #[tokio::test(flavor = "multi_thread")]
@@ -3914,6 +3957,9 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
         old.note_erasure_write(written);
         old.step(now, written, written, modes, BoxWrites::Allowed, &|| {
             InputObservation {
+                edit_waiting_for_write: false,
+                original_frame: false,
+                untouched_paste: false,
                 current: facade_rules::read_box(&rule.input, &screen.view()),
                 native_wait: None,
                 waits_for_frame: false,

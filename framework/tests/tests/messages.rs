@@ -1870,6 +1870,56 @@ fn a_paste_in_the_input_when_its_daemon_crashes_goes_before_the_message_behind_i
     assert_eq!(home.submitted_messages(), pasted, "each once, in order");
 }
 
+/// MSG-39: a guarded multiline paste can submit when fully visible, and stays in the composer
+/// when the same CLI scrolls its beginning out of view.
+#[test]
+fn a_clipped_guarded_paste_stays_in_the_multiline_composer() {
+    let home = TestHome::new("guarded-clipped-paste");
+    home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "8000")]);
+    let keys = home.folder().join("keys");
+    let worker = home.start_named_fake(
+        "worker",
+        &[
+            ("FAKECLI_UNFOLD_PASTE", "1"),
+            ("FAKECLI_KEYS", keys.to_str().unwrap()),
+        ],
+    );
+
+    let send_after_clear = |number, text: &str| {
+        type_draft(&home, "worker", "my draft");
+        let send = begin_send(&home, "worker", text, None);
+        wait_pending(&home, number);
+        home.run_facade_ok(&["type", "worker", "--key", "Ctrl+C"]);
+        send.receipt()
+    };
+
+    let short = send_after_clear(1, "first line\nsecond line");
+    assert_eq!(delivery_of(&short), typed_in(), "{short}");
+    let submitted = "📨 Message m1 from command line\nfirst line\nsecond line ";
+    assert_eq!(home.submitted_messages(), [submitted]);
+
+    let long = "😀".repeat(8000);
+    let receipt = send_after_clear(2, &long);
+    assert_eq!(
+        delivery_of(&receipt),
+        (
+            json!("failure"),
+            json!("submission_unconfirmed"),
+            json!("full"),
+            Value::Null
+        ),
+        "{receipt}",
+    );
+    assert_eq!(receipt["message"]["delivery"]["enter_written"], false);
+    assert_eq!(home.submitted_messages(), [submitted]);
+    let written = std::fs::read(keys).unwrap();
+    let paste = format!("\x1b[200~📨 Message m2 from command line\r{long} \x1b[201~");
+    assert!(written.ends_with(paste.as_bytes()), "{:?}", written.last());
+    let screen = home.screen(&worker.address);
+    assert!(screen.contains("😀"), "{screen}");
+    assert!(!screen.contains("Message m2"), "{screen}");
+}
+
 /// A message whose paste's beginning was recorded when its daemon crashed, but none of it written,
 /// is never typed: the next daemon holds the input for it until its deadline, when it fails as
 /// unconfirmed, what of it was typed unknown. As its paste began, no read takes it.

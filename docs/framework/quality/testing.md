@@ -192,6 +192,27 @@ The generated input state is independent of the probe's verdict. Both the actor 
 generated schedules check that a paint of Space alone cannot mark a draft usable. A failure
 reports a shortest reproducing sub-sequence for its seed and failure kind.
 
+The actor delivery tests delay composer redraws after Attach input and structured typing, before
+and after an automatic paste begins. They check the draft, the keys that reach the terminal and
+the one delivery after clearing or submitting the draft. Further cases draw the earlier drafts
+and empty frames first, or draw only the empty composer after Backspace. The attached-input
+scenario also runs the actor's event loop through the wake after a person's Enter (MSG-39).
+Other cases check an overlapping edit when the composer looked empty before the paste. They check
+the terminal bytes and the receipt when a complete frame shows mixed text, when that frame arrives
+after an Enter was offered to the terminal, and when the CLI still shows a draft at retry time.
+The PTY controls compare actual query replies before, between and after split focus bytes.
+Replies from queries between the bytes follow the complete sequence in arrival order and count
+against the same input limit. The actor also wakes at the original escape deadline when there is
+no new output or delivery. A person's key followed by a repaint of the old draft still holds
+automatic submission.
+The visible-text cases exercise line-end padding on either side of the comparison and an extra
+visible character. The PTY cases also cover a single size-matched paste placeholder, a placeholder
+beside more text, two placeholders, an incorrect size, and a draft that has scrolled out of view.
+The cases with no exact size cover edits before the paste, a key after it, and a person's paste
+after clearing the composer. Both raw and structured input are exercised. A split focus report
+and a cursor-position reply leave a complete marker eligible when the composer stays unchanged
+(MSG-39).
+
 Startup deadline tests use a controlled clock for START-44 through START-46. They cover a silent
 resume with a verified relay, five-second renewals, and expiry with stalled and continuously active
 CLIs. For START-63, exercise competing starts, a cancelled waiter, a declined model call and a

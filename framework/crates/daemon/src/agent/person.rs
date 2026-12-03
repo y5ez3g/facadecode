@@ -54,6 +54,8 @@ pub(super) struct PersonInput {
     pub(super) clears: bool,
     /// The Enter they end with.
     pub(super) enter: Option<Enter>,
+    /// Composer changes in the order in which the packet writes them.
+    pub(super) composer: Vec<ComposerKey>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +83,14 @@ impl PersonInput {
         }
     }
 
+    fn follow_edit(&mut self, key: ComposerKey) {
+        ComposerKey::append(&mut self.composer, key);
+    }
+
+    fn follow_text(&mut self, bytes: &[u8]) {
+        ComposerKey::append_text(&mut self.composer, bytes);
+    }
+
     fn partial_at(&mut self, index: usize, carried: usize) {
         self.edits = true;
         self.partial_start = Some(KeyOffset::from_index(index, carried));
@@ -102,6 +112,12 @@ pub(super) struct Enter {
     pub(super) at: usize,
     /// The texts the person pasted since their last Enter, earliest first.
     pub(super) pastes: Vec<String>,
+}
+
+enum PacketKey {
+    None,
+    Partial,
+    Complete,
 }
 
 /// Follows the person's keys through bracketed pastes: a carriage return outside a paste, and not
@@ -159,13 +175,16 @@ impl PersonKeys {
                 let key = &rest[..length];
                 if !is_report(key) {
                     let leaves = sequence_leaves(key);
-                    found.edited_at(
-                        i..i + length,
-                        carried.len(),
-                        leaves != Leaves::AsItWas || sequence_changes_text(key),
-                    );
                     // Alt+Enter is a line break of the draft's.
-                    if key != b"\x1b" || rest.get(1) != Some(&b'\r') {
+                    let line_break = key == b"\x1b" && rest.get(1) == Some(&b'\r');
+                    let edits_draft = leaves != Leaves::AsItWas || sequence_changes_text(key);
+                    found.edited_at(i..i + length, carried.len(), edits_draft);
+                    found.follow_edit(if line_break {
+                        ComposerKey::Edit
+                    } else {
+                        ComposerKey::sequence(key, leaves, edits_draft)
+                    });
+                    if !line_break {
                         found.clears |= self.goes_in(leaves, now);
                     }
                 }
@@ -191,11 +210,18 @@ impl PersonKeys {
                 });
                 break;
             }
-            found.edited_at(
-                i..i + 1,
-                carried.len(),
-                leaves != Leaves::AsItWas || changes_character(byte.into()),
-            );
+            let line_break = byte == b'\r' && after_escape && !self.pasting;
+            let edits_draft = leaves != Leaves::AsItWas || changes_character(byte.into());
+            found.edited_at(i..i + 1, carried.len(), edits_draft);
+            if self.pasting || (leaves == Leaves::Draft && byte >= 0x20) {
+                found.follow_text(&[byte]);
+            } else {
+                found.follow_edit(if line_break {
+                    ComposerKey::Edit
+                } else {
+                    ComposerKey::character(u32::from(byte), leaves)
+                });
+            }
             if self.pasting && self.paste.len() < MAX_INPUT_BYTES {
                 self.paste.push(byte);
             }
@@ -204,26 +230,63 @@ impl PersonKeys {
         found
     }
 
+    /// A structured key uses the same classification as Attach, with its known stroke end.
+    pub(super) fn written_key(bytes: &[u8]) -> Vec<ComposerKey> {
+        let mut person = Self::default();
+        let mut input = person.read(bytes);
+        if input.enter.is_some() {
+            input.follow_edit(ComposerKey::Clear);
+        } else if person.lone_escape() {
+            input.follow_edit(ComposerKey::Edit);
+        }
+        input.composer
+    }
+
     /// Whether `keys`, the person's next, hold more than reports of their terminal's own.
     pub(super) fn edits(&self, keys: &[u8]) -> bool {
+        !matches!(self.packet_key(keys), PacketKey::None)
+    }
+
+    /// A split escape prefix holds writes until the actor can tell a key from a terminal report.
+    pub(super) fn has_complete_key(&self, keys: &[u8]) -> bool {
+        matches!(self.packet_key(keys), PacketKey::Complete)
+    }
+
+    fn packet_key(&self, keys: &[u8]) -> PacketKey {
+        if self.pasting {
+            return PacketKey::Complete;
+        }
         let carried = match self.escape_expired(Instant::now()) {
             true => &[][..],
             false => &self.partial[..],
         };
         let bytes = following(carried, keys);
         let mut rest = bytes.as_ref();
-        while rest.first() == Some(&0x1b)
-            && let Some(length) = sequence(rest)
-            && is_report(&rest[..length])
-        {
+        while rest.first() == Some(&0x1b) {
+            let Some(length) = sequence(rest) else {
+                return PacketKey::Partial;
+            };
+            if !is_report(&rest[..length]) {
+                return PacketKey::Complete;
+            }
             rest = &rest[length..];
         }
-        self.pasting || !rest.is_empty()
+        if rest.is_empty() {
+            PacketKey::None
+        } else {
+            PacketKey::Complete
+        }
     }
 
     /// Whether an incomplete escape sequence outside a paste has reached its wait bound.
     fn escape_expired(&self, now: Instant) -> bool {
-        !self.pasting && self.partial_deadline().is_some_and(|until| now >= until)
+        self.pending_escape_deadline()
+            .is_some_and(|until| now >= until)
+    }
+
+    /// The classification deadline for a raw escape outside a paste, even once due.
+    pub(super) fn pending_escape_deadline(&self) -> Option<Instant> {
+        self.partial_deadline().filter(|_| !self.pasting)
     }
 
     /// Finishes an incomplete escape sequence as an editing key once its following bytes are due.
@@ -286,6 +349,11 @@ impl PersonKeys {
         self.unshown.sees(reading, Instant::now());
     }
 
+    /// A new complete frame has accounted for the input through the last edit.
+    pub(super) fn edit_shown(&mut self) {
+        self.unshown = Unshown::default();
+    }
+
     /// Until when the input may not show all the person's keys yet, where it may not.
     pub(super) fn unshown_until(&self) -> Option<Instant> {
         self.unshown.until().filter(|until| Instant::now() < *until)
@@ -331,6 +399,125 @@ enum Leaves {
     Nothing,
     /// What was there: it moves along the draft or takes a character from it.
     AsItWas,
+}
+
+/// A composer change classified by the same input reader for Attach and structured keys.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ComposerKey {
+    /// The bytes that may have entered the composer, or an opaque insertion.
+    Text(Option<Vec<u8>>),
+    Backspace,
+    Clear,
+    /// Delete to the start of the line, which can leave text on the other side of the caret.
+    ClearToStart,
+    /// A key that can bring text back, including a history or completion selection.
+    Recall,
+    Edit,
+    Move,
+}
+
+impl ComposerKey {
+    pub(super) fn append(keys: &mut Vec<Self>, key: Self) {
+        if let (Some(Self::Text(before)), Self::Text(more)) = (keys.last_mut(), &key) {
+            if let (Some(before), Some(more)) = (before.as_mut(), more)
+                && before.len() + more.len() <= MAX_INPUT_BYTES
+            {
+                before.extend_from_slice(more);
+            } else {
+                *before = None;
+            }
+        } else {
+            keys.push(key);
+        }
+    }
+
+    pub(super) fn append_text(keys: &mut Vec<Self>, bytes: &[u8]) {
+        let known = bytes.len() <= MAX_INPUT_BYTES
+            && bytes
+                .iter()
+                .all(|byte| matches!(byte, 0x20..=0x7e | 0x80..=0xf4));
+        if let Some(Self::Text(before)) = keys.last_mut() {
+            if let Some(before) = before.as_mut()
+                && known
+                && before.len() + bytes.len() <= MAX_INPUT_BYTES
+            {
+                before.extend_from_slice(bytes);
+            } else {
+                *before = None;
+            }
+        } else {
+            keys.push(Self::Text(known.then(|| bytes.to_vec())));
+        }
+    }
+
+    fn character(value: u32, leaves: Leaves) -> Self {
+        match value {
+            8 | 127 => return Self::Backspace,
+            3 | 13 => return Self::Clear,
+            0x15 => return Self::ClearToStart,
+            9 | 14 | 16 => return Self::Recall,
+            4 | 11 | 23 => return Self::Edit,
+            _ => {}
+        }
+        match leaves {
+            Leaves::Draft if value >= 0x20 => Self::Text(
+                char::from_u32(value).map(|ch| ch.encode_utf8(&mut [0; 4]).as_bytes().to_vec()),
+            ),
+            Leaves::Draft => Self::Text(None),
+            Leaves::Nothing => Self::Edit,
+            Leaves::AsItWas if changes_character(value) => Self::Edit,
+            Leaves::AsItWas => Self::Move,
+        }
+    }
+
+    fn sequence(bytes: &[u8], leaves: Leaves, edits_draft: bool) -> Self {
+        if matches!(bytes, b"\x1bOA" | b"\x1bOB") {
+            return Self::Recall;
+        }
+        if let Some((last, parameters)) = control_sequence(bytes) {
+            let value = parameter(parameters, 0, 0);
+            match last {
+                b'A' | b'B' => return Self::Recall,
+                b'Z' => return Self::Edit,
+                b'_' => {
+                    let character = parameter(parameters, 2, 0);
+                    if matches!(character, 9 | 13) && parameter(parameters, 4, 0) & 0x1f != 0 {
+                        return Self::Edit;
+                    }
+                    if character != 0 {
+                        return Self::character(character, leaves);
+                    }
+                    return match value {
+                        8 => Self::Backspace,
+                        38 | 40 => Self::Recall,
+                        35..=37 | 39 => Self::Move,
+                        _ => Self::Edit,
+                    };
+                }
+                b'u' => {
+                    let modifiers = parameter(parameters, 1, 0).saturating_sub(1) & 0b11_1111;
+                    return match (value, modifiers) {
+                        (key @ (65..=90 | 97..=122), 4) => {
+                            let control = key & 31;
+                            Self::character(control, character_leaves(control))
+                        }
+                        (8 | 9 | 13 | 127, 0) => Self::character(value, leaves),
+                        (key, 0 | 1) if (0x20..57344).contains(&key) && key != 127 => {
+                            Self::character(key, leaves)
+                        }
+                        _ => Self::Edit,
+                    };
+                }
+                _ => {}
+            }
+        }
+        match leaves {
+            Leaves::Draft => Self::Text(None),
+            Leaves::Nothing => Self::Edit,
+            Leaves::AsItWas if edits_draft => Self::Edit,
+            Leaves::AsItWas => Self::Move,
+        }
+    }
 }
 
 /// What the input has yet to show of the person's keys: a draft after their text, and nothing after

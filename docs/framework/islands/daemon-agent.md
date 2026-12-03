@@ -140,7 +140,9 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     its run releases this reservation so following messages can reach the composer. The actor
     gives back input that must wait for room and refuses input that is too large to fit on its own.
   - Quiet replies once issued input has drained and the last reads have gone through the screen
-    log. At clean takeover, a first paste still awaiting issue releases its durable reservation.
+    log. A reply held behind a raw escape can still follow its tail while the quiet actor owns
+    the terminal. EOF discards the held replies along with the terminal's unwritten input.
+    At clean takeover, a first paste still awaiting issue releases its durable reservation.
     Recovery can offer that message again under its original deadline. `LetGoBeforeStop` releases
     the signal pipe.
 - **Never does:** touch the database; know other agents; decide when a run starts or ends; type into a terminal that is not Facade Framework's.
@@ -314,6 +316,12 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     If the check changes an empty input to an ambiguous one, the typist can probe before the
     first write. The message keeps the same reservation, queue position and deadline (MSG-31).
     The probe uses the ordinary priority for a person's input.
+  - Attach keys and structured typing share the actor's edit check (MSG-39). An automatic write
+    waits for a complete composer frame after the edit's terminal write. The actor follows
+    clears and drafts in input order when the CLI displays earlier lines first. A complete empty
+    frame can account for typed text and the Backspaces that undo it, using the CLI rule's erase
+    unit. A later history key needs evidence of its own frame. The actor continues to read the
+    evidence for an Enter that was already issued.
   - An ordinary message paste carries one trailing ASCII space when the message ends in a non-whitespace
     character. The stored message and initial prompt use their original text.
   - The submission key goes over a complete reading of the draft once it has shown for the CLI's settle
@@ -324,7 +332,17 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     submission from a prompt composer, a complete unstyled draft with its caret at the end can
     supply the evidence when its entire literal text matches and the completed paste is still
     the terminal's last input (MSG-34). Recovery matches the text or paste placeholder.
-    An external edit ends automatic submission and cleanup authority.
+    A delivery that overlaps a possible composer edit needs a complete frame with the original draft
+    or one paste placeholder. An exact size must match. A placeholder without an exact size also
+    needs the last composer write to end at the paste's last byte. The actor keeps this requirement
+    after the pending edit has drawn, checks for a frame after the last actual composer or delivery
+    byte, and checks the available output again at terminal handoff. Replies to terminal
+    queries and recognized input reports leave the composer boundary in place. The actor keeps query
+    replies in arrival order within the input limit while a raw
+    Attach escape awaits classification. It queues the reply after the escape's remaining bytes
+    or when the existing classification deadline expires, even without further output.
+    The same evidence is needed to retry Enter, even under `retry_undrawn`. At the deadline the actor
+    leaves an unconfirmed draft in place and settles the sender's receipt (MSG-39).
     A person's Enter can still prove that they submitted the whole message. If the draft disappears
     while the actor checks that Enter, the delivery stays pending (MSG-35, MSG-39). Unread frames keep
     settle time running. A partial redraw ending inside the same live paste marker also keeps

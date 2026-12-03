@@ -26,6 +26,20 @@ impl PasteRule {
         }
     }
 
+    /// The prefix one Backspace leaves when the editor's erase unit is known. ASCII has
+    /// the same boundary in each unit. A lower bound for cleanup cannot confirm an edit.
+    pub fn after_backspace<'a>(&self, text: &'a str) -> Option<&'a str> {
+        let end = if text.is_ascii() {
+            text.len().checked_sub(1)
+        } else {
+            match self.backspace_unit? {
+                BackspaceUnit::CodePoint => code_point_backspaces(text).next(),
+                unit => self.grapheme_backspaces(text, unit).next(),
+            }
+        }?;
+        Some(&text[..end])
+    }
+
     /// An editor with an unknown unit can need another batch after its next complete drawing.
     pub fn rechecks_cleanup(&self) -> bool {
         self.backspace_unit.is_none()
@@ -166,7 +180,23 @@ pub fn shows_paste_placeholder(paste: &PasteRule, draft: &str, text: &str) -> bo
     paste
         .placeholders
         .iter()
-        .any(|placeholder| draws_placeholder(placeholder, draft, None, text))
+        .any(|placeholder| draws_placeholder(placeholder, draft, None, text, false))
+}
+
+/// Whether the whole draft is one marker, with a size match when the rule gives an exact count.
+pub(super) fn shows_single_placeholder(
+    paste: &PasteRule,
+    draft: &str,
+    text: &str,
+    untouched_paste: bool,
+) -> bool {
+    paste
+        .placeholders
+        .iter()
+        .filter(|placeholder| {
+            !placeholder.after_first_character && (untouched_paste || placeholder.count.is_exact())
+        })
+        .any(|placeholder| draws_placeholder(placeholder, draft, None, text, untouched_paste))
 }
 
 /// Whether this CLI draws the reading as a paste marker, independent of its number or size.
@@ -353,7 +383,7 @@ pub fn is_legacy_split_paste(paste: &PasteRule, draft: &str, prefix: &str, paste
         && paste
             .placeholders
             .iter()
-            .any(|placeholder| draws_placeholder(placeholder, draft, Some(prefix), pasted))
+            .any(|placeholder| draws_placeholder(placeholder, draft, Some(prefix), pasted, false))
 }
 
 /// Whether a complete recovered box shows the original paste in a layout the rule recognizes.
@@ -434,10 +464,9 @@ pub fn with_paste_text(paste: &PasteRule, draft: &str, texts: &[String]) -> Stri
                 .all(|(other, _)| span.end <= other.start || other.end <= span.start)
         };
         let fits = |span: &Range<usize>| {
-            paste
-                .placeholders
-                .iter()
-                .any(|placeholder| draws_placeholder(placeholder, &draft[span.clone()], None, text))
+            paste.placeholders.iter().any(|placeholder| {
+                draws_placeholder(placeholder, &draft[span.clone()], None, text, false)
+            })
         };
         if let Some(span) = spans.iter().find(|span| free(span) && fits(span)) {
             taken.push((span.clone(), text));
@@ -499,6 +528,7 @@ fn matches_count(count: PasteCount, number: Option<usize>, text: &str) -> bool {
         }
         (PasteCount::Utf16, Some(n)) => n == one_ending().encode_utf16().count(),
         (PasteCount::Kilobytes, Some(n)) => n == one_ending().len() / 1000,
+        (PasteCount::Megabytes, Some(n)) => n == one_ending().len() / 1_000_000,
         (PasteCount::VisibleUtf16, Some(n)) => {
             let units = one_ending()
                 .chars()
@@ -551,6 +581,7 @@ fn draws_placeholder(
     draft: &str,
     legacy_prefix: Option<&str>,
     text: &str,
+    untouched_paste: bool,
 ) -> bool {
     let draft = placeholder_spacing(placeholder, draft);
     let prefix = legacy_prefix
@@ -578,7 +609,11 @@ fn draws_placeholder(
         return false;
     };
     let number = found.get(1).and_then(|size| size.as_str().parse().ok());
-    matches_count(placeholder.count, number, text)
+    found
+        .get(0)
+        .is_some_and(|matched| matched.as_str() == shown)
+        && (matches_count(placeholder.count, number, text)
+            || (untouched_paste && !placeholder.count.has_number() && number.is_none()))
 }
 
 #[cfg(test)]
@@ -587,6 +622,57 @@ mod tests {
 
     fn rule(name: &str) -> &'static PasteRule {
         &crate::find(name).unwrap().unwrap().paste
+    }
+
+    #[test]
+    fn a_guarded_marker_without_an_exact_size_needs_the_last_paste_write() {
+        let unmeasured: PasteRule = serde_json::from_value(serde_json::json!({
+            "bracketed": true, "enter_ms": 0,
+            "placeholders": [{"pattern": r"^\[Paste #\d+\]$", "count": "unmeasured", "spaced": true}]
+        }))
+        .unwrap();
+        let megabytes: PasteRule = serde_json::from_value(serde_json::json!({
+            "bracketed": true, "enter_ms": 0,
+            "placeholders": [{"pattern": r"^\[Paste (\d+) MB\]$", "count": "megabytes", "spaced": true}]
+        }))
+        .unwrap();
+        let single_line = "x".repeat(1234);
+        let multiline = format!("Header\n{single_line}");
+        let megabyte = "x".repeat(1_000_024);
+        for (paste, marker, text) in [
+            (rule("claude"), "[Pasted text #1]", single_line.as_str()),
+            (rule("claude"), "[Pasted text #1]", multiline.as_str()),
+            (rule("grok"), "[Pasted: 1 KB]", single_line.as_str()),
+            (&unmeasured, "[Paste #1]", multiline.as_str()),
+            (&megabytes, "[Paste 1 MB]", megabyte.as_str()),
+        ] {
+            assert!(shows_single_placeholder(paste, marker, text, true));
+            assert!(!shows_single_placeholder(paste, marker, text, false));
+            assert!(!shows_single_placeholder(
+                paste,
+                &format!("{marker}x"),
+                text,
+                true
+            ));
+            assert!(!shows_single_placeholder(
+                paste,
+                &format!("{marker} {marker}"),
+                text,
+                true
+            ));
+        }
+        assert!(!shows_single_placeholder(
+            rule("grok"),
+            "[Pasted: 2 KB]",
+            &single_line,
+            true,
+        ));
+        assert!(shows_single_placeholder(
+            rule("claude"),
+            "[Pasted text #1 +1 lines]",
+            &multiline,
+            false,
+        ));
     }
 
     #[test]
@@ -686,6 +772,10 @@ mod tests {
         let unknown = PasteRule::default();
         let decomposed = "helloe\u{301}!";
         assert_eq!(pi.backspace_count(decomposed), 7);
+        assert_eq!(pi.after_backspace("e\u{301}"), Some(""));
+        assert_eq!(code_point.after_backspace("e\u{301}"), Some("e"));
+        assert_eq!(unknown.after_backspace("e\u{301}"), None);
+        assert_eq!(unknown.after_backspace("x"), Some(""));
         assert_eq!(
             pi.remaining_cleanup(decomposed, 2, |text| text == "hello"),
             Some(5)

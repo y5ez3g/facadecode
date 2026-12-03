@@ -353,7 +353,7 @@ enum BackspaceUnit {
 #[serde(deny_unknown_fields)]
 pub struct PastePlaceholder {
     /// The placeholder without its spaces, or with each run of them as one where `spaced` is
-    /// true. A numbered count has one capture for the size shown. A single-line form has none.
+    /// true. A numbered count has one capture for the size shown. An unmeasured form has none.
     pub pattern: Pattern,
     pub count: PasteCount,
     /// The CLI types a paste's first character itself where it is not ASCII, and shows the
@@ -377,6 +377,8 @@ pub enum PasteCount {
     LinesAfterFirst,
     /// A paste without a line break uses a placeholder with no size count.
     SingleLine,
+    /// The placeholder identifies the paste without displaying its size.
+    Unmeasured,
     /// Its characters, as code points or as UTF-16 units.
     Chars,
     /// Its characters, as Unicode scalar values. A differing UTF-16 unit count is rejected.
@@ -389,6 +391,21 @@ pub enum PasteCount {
     VisibleUtf16,
     /// Its UTF-8 bytes in whole thousands, rounded down, as Grok Build's `[Pasted: N KB]`.
     Kilobytes,
+    /// Its UTF-8 bytes in whole millions, rounded down, as Grok Build's `[Pasted: N MB]`.
+    Megabytes,
+}
+
+impl PasteCount {
+    fn has_number(self) -> bool {
+        !matches!(self, Self::SingleLine | Self::Unmeasured)
+    }
+
+    fn is_exact(self) -> bool {
+        !matches!(
+            self,
+            Self::SingleLine | Self::Unmeasured | Self::Kilobytes | Self::Megabytes
+        )
+    }
 }
 
 /// What every command line of the CLI adds.
@@ -1132,7 +1149,7 @@ impl PasteRule {
 
     fn check(&self) -> Result<(), String> {
         for (index, each) in self.placeholders.iter().enumerate() {
-            let expected = usize::from(each.count != PasteCount::SingleLine);
+            let expected = usize::from(each.count.has_number());
             if each.pattern.captures_len() != expected + 1 {
                 return Err(format!(
                     "paste.placeholders[{index}].pattern must have {expected} captures for {:?}",

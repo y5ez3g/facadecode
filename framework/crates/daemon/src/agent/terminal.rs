@@ -41,6 +41,15 @@ pub(crate) enum TerminalWait {
     WriteOnly,
 }
 
+/// How queued terminal bytes affect the proof of what is in the composer.
+#[derive(Clone, Copy)]
+pub(super) enum InputWrite {
+    Composer,
+    Report,
+    /// PersonKeys holds delivery until it distinguishes a terminal report from a key.
+    EscapePrefix,
+}
+
 /// Bytes delivery proposes to write once the already admitted input has drained.
 pub(super) struct DeliveryInput<'a> {
     pub bytes: &'a [u8],
@@ -48,6 +57,7 @@ pub(super) struct DeliveryInput<'a> {
     pub read_through: &'a mut Option<u64>,
     pub deadline: Instant,
     pub pastes: bool,
+    pub protects_draft: bool,
     /// Whether the rest of this input belongs to the same terminal frame.
     pub framed: bool,
 }
@@ -181,11 +191,16 @@ pub(crate) struct Terminal {
     output_read: u64,
     delivery_output: Option<DeliveryOutput>,
     paste: Option<OutputBoundary>,
+    /// End of the current paste in the terminal's write order.
+    paste_end: Option<u64>,
     probe: Option<ProbeWrite>,
     probe_erase: Option<ProbeErase>,
     cleanup: Option<OutputBoundary>,
     draft_edit: Option<OutputBoundary>,
     partial_draft_edit: Option<OutputBoundary>,
+    composer_edit: Option<OutputBoundary>,
+    original_draft: Option<OutputBoundary>,
+    composer_input_through: u64,
     submissions: VecDeque<SubmissionOrder>,
     /// The current automatic submission or erase, with the first external key after it.
     delivery_write: Option<SubmissionOrder>,
@@ -208,11 +223,15 @@ impl Terminal {
             output_read: 0,
             delivery_output: None,
             paste: None,
+            paste_end: None,
             probe: None,
             probe_erase: None,
             cleanup: None,
             draft_edit: None,
             partial_draft_edit: None,
+            composer_edit: None,
+            original_draft: None,
+            composer_input_through: 0,
             submissions: VecDeque::new(),
             delivery_write: None,
         };
@@ -229,11 +248,14 @@ impl Terminal {
         self.output_read = 0;
         self.delivery_output = None;
         self.paste = None;
+        self.paste_end = None;
         self.probe = None;
         self.probe_erase = None;
         self.cleanup = None;
         self.delivery_write = None;
         self.clear_draft_edits();
+        self.composer_edit = None;
+        self.original_draft = None;
         self.stop_observing_submission();
         Ok(())
     }
@@ -315,6 +337,7 @@ impl Terminal {
                         read_through,
                         deadline,
                         pastes: false,
+                        protects_draft: false,
                         framed: true,
                     },
                     true,
@@ -335,7 +358,9 @@ impl Terminal {
         let head = &delivery.bytes[..delivery.bytes.len().min(MAX_WRITE_BYTES)];
         let issued = OnceLock::new();
         let check = WriteCheck {
-            defer_for_output: tool_start || delivery.read_through.is_none(),
+            defer_for_output: tool_start
+                || delivery.read_through.is_none()
+                || (delivery.protects_draft && !delivery.pastes && delivery.framed),
             deadline: Some(delivery.deadline.into_std()),
             issued: &issued,
         };
@@ -366,8 +391,8 @@ impl Terminal {
             DeliveryEvent::Issued => {
                 if !tool_start {
                     self.mark_delivery_write(
-                        delivery.pastes,
-                        !delivery.framed,
+                        &delivery,
+                        head.len(),
                         issued.get().copied().flatten(),
                     );
                 }
@@ -392,11 +417,7 @@ impl Terminal {
             }
             DeliveryEvent::Written(Ok(Some(n))) if n > 0 => {
                 if !tool_start {
-                    self.mark_delivery_write(
-                        delivery.pastes,
-                        !delivery.framed,
-                        issued.get().copied().flatten(),
-                    );
+                    self.mark_delivery_write(&delivery, n, issued.get().copied().flatten());
                 }
                 let offset = self.sent;
                 if delivery.framed {
@@ -453,18 +474,28 @@ impl Terminal {
         }
     }
 
-    fn mark_delivery_write(&mut self, pastes: bool, erases: bool, before: Option<usize>) {
+    fn mark_delivery_write(
+        &mut self,
+        delivery: &DeliveryInput<'_>,
+        written: usize,
+        before: Option<usize>,
+    ) {
         let first = self.sent + 1;
-        if pastes {
+        if delivery.pastes {
             self.clear_draft_edits();
             self.observe_paste_from(first);
+            self.paste_end = Some(self.sent + delivery.bytes.len() as u64);
         } else {
             self.observe_delivery_write(first);
         }
-        if erases {
+        if delivery.framed {
+            // The paste, reveal or submission can gain a guard after its write has started.
+            self.watch_original_draft(self.sent + delivery.bytes.len() as u64);
+        } else {
+            self.clear_original_draft();
             self.observe_cleanup_through(first);
         }
-        self.mark_output(first, before);
+        self.mark_output(self.sent + written as u64, before);
     }
 
     /// Waits until output can be read (only with `ReadAndWrite`) or queued input can be written, and does one of them.
@@ -592,6 +623,8 @@ impl Terminal {
                         .chain(&mut self.cleanup)
                         .chain(&mut self.draft_edit)
                         .chain(&mut self.partial_draft_edit)
+                        .chain(&mut self.composer_edit)
+                        .chain(&mut self.original_draft)
                         .chain(
                             self.submissions
                                 .iter_mut()
@@ -750,6 +783,8 @@ impl Terminal {
             .chain(&self.cleanup)
             .chain(self.draft_edit.iter())
             .chain(self.partial_draft_edit.iter())
+            .chain(&self.composer_edit)
+            .chain(&self.original_draft)
             .chain(
                 self.submissions
                     .iter()
@@ -778,6 +813,8 @@ impl Terminal {
             .draft_edit
             .iter_mut()
             .chain(self.partial_draft_edit.iter_mut())
+            .chain(&mut self.composer_edit)
+            .chain(&mut self.original_draft)
         {
             if edit.in_write(self.sent, end) {
                 edit.before = before;
@@ -931,8 +968,19 @@ impl Terminal {
     }
 
     /// Queues input after what waits, without writing or waiting.
-    pub(crate) fn push(&mut self, bytes: &[u8]) {
+    pub(super) fn push_input(&mut self, bytes: &[u8], kind: InputWrite) {
+        if bytes.is_empty() {
+            return;
+        }
         self.input.extend(bytes);
+        if matches!(kind, InputWrite::Composer) {
+            self.composer_input_through = self.sent + self.input.len() as u64;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn push(&mut self, bytes: &[u8]) {
+        self.push_input(bytes, InputWrite::Composer);
     }
 
     /// Drops the queued input, but for what a write under way was given.
@@ -951,11 +999,14 @@ impl Terminal {
         self.input.truncate(self.writing);
         self.delivery_output = None;
         self.paste = None;
+        self.paste_end = None;
         self.probe = None;
         self.probe_erase = None;
         self.cleanup = None;
         self.delivery_write = None;
         self.clear_draft_edits();
+        self.composer_edit = None;
+        self.original_draft = None;
         self.stop_observing_submission();
     }
 
@@ -1042,7 +1093,7 @@ impl Terminal {
     /// the actual write attempt. Its slot keeps later input positions stable.
     pub(super) fn push_probe_erase(&mut self, key: u8) {
         debug_assert!(self.probe_erase.is_none());
-        self.input.push_back(key);
+        self.push_input(&[key], InputWrite::Composer);
         self.probe_erase = Some(ProbeErase {
             through: self.sent + self.input.len() as u64,
             output_read: None,
@@ -1185,6 +1236,75 @@ impl Terminal {
         }
     }
 
+    /// Separates the composer output already waiting from output after an external edit (MSG-39).
+    pub(super) fn observe_composer_edit(&mut self, through: u64) {
+        debug_assert!(through > self.sent);
+        self.composer_edit = Some(OutputBoundary {
+            input: through,
+            before: None,
+        });
+    }
+
+    pub(super) fn output_follows_composer_edit(&self) -> bool {
+        self.composer_edit
+            .as_ref()
+            .is_some_and(|edit| self.latest_output_follows(edit))
+    }
+
+    pub(super) fn composer_edit_output_start(&self) -> Option<u64> {
+        self.composer_edit.as_ref().and_then(|edit| edit.before)
+    }
+
+    /// The completed write may have supplied a newer boundary after a partial write.
+    pub(super) fn composer_edit_precedes(&self, frame_end: u64) -> bool {
+        self.composer_edit_output_start()
+            .is_some_and(|before| before < frame_end)
+    }
+
+    pub(super) fn finish_observing_composer_edit(&mut self) {
+        self.composer_edit = None;
+    }
+
+    /// Tracks frames drawn after the last byte of the delivery or a possible composer edit.
+    pub(super) fn watch_original_draft(&mut self, through: u64) {
+        debug_assert!(through > self.sent);
+        self.composer_input_through = through;
+        self.original_draft = Some(OutputBoundary {
+            input: through,
+            before: None,
+        });
+    }
+
+    pub(super) fn clear_original_draft(&mut self) {
+        self.original_draft = None;
+        self.paste_end = None;
+    }
+
+    pub(super) fn original_draft_write(&self) -> Option<(u64, u64)> {
+        let boundary = self.original_draft.as_ref()?;
+        Some((boundary.input, boundary.before?))
+    }
+
+    /// Reports and protocol replies share terminal byte order without moving the composer
+    /// boundary. Delivery is still held while an external escape is unclassified.
+    pub(super) fn original_draft_follows_current_input(&self, write: (u64, u64)) -> bool {
+        self.original_draft_write() == Some(write)
+            && self.composer_input_through == write.0
+            && self.sent >= write.0
+    }
+
+    /// An unmeasured marker needs the paste to be the last complete composer write. Terminal
+    /// reports and replies share its byte order without moving the composer boundary.
+    pub(super) fn paste_is_last_composer_write(&self) -> bool {
+        self.paste_end
+            .is_some_and(|end| end == self.composer_input_through && self.sent >= end)
+    }
+
+    pub(super) fn original_draft_output(&self) -> Option<(u64, u64)> {
+        self.original_draft_write()
+            .filter(|&(_, before)| self.output_read_start() >= before)
+    }
+
     /// The latest possible edit of an active delivery draft, independent of the Enter queue.
     pub(super) fn watch_draft_edit(&mut self, input: u64, provisional: bool) {
         debug_assert!(input > self.sent);
@@ -1231,6 +1351,8 @@ impl Terminal {
         self.draft_edit
             .iter()
             .chain(self.partial_draft_edit.iter())
+            .chain(&self.composer_edit)
+            .chain(&self.original_draft)
             .any(|edit| edit.before == Some(start))
     }
 
@@ -1478,6 +1600,7 @@ mod tests {
                     read_through: &mut read_through,
                     deadline: Instant::now() + Duration::from_secs(5),
                     pastes: false,
+                    protects_draft: false,
                     framed: false,
                 }),
                 |_| Ok(false),
@@ -1529,6 +1652,7 @@ mod tests {
             read_through: &mut through,
             deadline: Instant::now() + Duration::from_secs(5),
             pastes: false,
+            protects_draft: false,
             framed: true,
         };
         assert!(matches!(
@@ -1556,6 +1680,33 @@ mod tests {
         ));
         assert_eq!(terminal.output(), &ready[b"frame".len()..]);
         assert_eq!(terminal.written(), 0);
+    }
+
+    #[test]
+    fn an_original_draft_frame_must_follow_the_last_paste_byte() {
+        let mut terminal = Terminal::new(None).unwrap();
+        let mut read_through = None;
+        let delivery = DeliveryInput {
+            bytes: b"paste",
+            read_through: &mut read_through,
+            deadline: Instant::now() + Duration::from_secs(5),
+            pastes: true,
+            protects_draft: true,
+            framed: true,
+        };
+        terminal.mark_delivery_write(&delivery, 1, Some(2));
+        terminal.sent = 1;
+        terminal.record_read(2);
+        assert_eq!(terminal.original_draft_output(), None);
+
+        terminal.mark_output(5, Some(4));
+        terminal.sent = 5;
+        assert_eq!(terminal.read_limit(), 4);
+        terminal.record_read(4);
+        assert_eq!(terminal.original_draft_output(), None);
+
+        terminal.record_read(1);
+        assert_eq!(terminal.original_draft_output(), Some((5, 6)));
     }
 
     #[tokio::test]

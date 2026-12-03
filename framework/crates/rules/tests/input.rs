@@ -3137,6 +3137,28 @@ fn grok_reads_its_input_between_the_sides_of_its_box() {
     }
 }
 
+/// MSG-39. Only a terminal-marked continuation proves the two rows form one literal line.
+#[test]
+fn literal_draft_matching_keeps_unproved_line_breaks() {
+    let rule = &find("grok").unwrap().unwrap().input;
+    let mut view = grok_screen("typed-wrapped");
+    let reading = read_box(rule, &view);
+    let shown = reading.draft.as_deref().unwrap();
+    let (before, after) = shown.split_once('\n').unwrap();
+    let single_line = format!("{before}{after}");
+    let crlf = format!("{before}\r\n{after}");
+    assert!(reading.matches_literal_draft(&crlf));
+    assert!(!reading.matches_literal_draft(&single_line));
+
+    let second = reading.line.as_ref().unwrap().row + 1;
+    view.continues.resize(view.rows.len(), false);
+    view.continues[second] = true;
+    let reading = read_box(rule, &view);
+    assert_eq!(reading.draft.as_deref(), Some(shown));
+    assert!(reading.matches_literal_draft(&single_line));
+    assert!(!reading.matches_literal_draft(&crlf));
+}
+
 /// MSG-34. Grok Build 2.0.6 on macOS word-wraps a real message's header and body in its frame.
 #[test]
 fn grok_recognizes_the_recorded_wrapped_delivery() {

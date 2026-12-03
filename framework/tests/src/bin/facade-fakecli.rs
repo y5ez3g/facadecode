@@ -16,6 +16,7 @@
 //! process ID to `<file>`. `FAKECLI_KEYLOG=<file>` notes when each read of input arrives and when
 //! the frame it drew is written (`note_key_time`). `FAKECLI_READ_GATE=<file>` holds input reads
 //! until the test creates the file.
+//! `FAKECLI_UNFOLD_PASTE=1` draws the original paste in the composer, whose top can scroll out.
 //! `FAKECLI_UNANNOUNCED_PASTE=1` accepts bracketed paste without reporting the mode, as seen by
 //! a daemon that lost that output in a crash.
 //! `FAKECLI_COMPOSER_GATE=<file>` lets keys through while keeping the composer hidden until the test
@@ -133,7 +134,7 @@ use anyhow::Context;
 use facade_scenarios::{
     Native, Reporter, mcp_command, option_value, save_grok_session, save_kiro_session,
 };
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
@@ -506,6 +507,8 @@ struct FakeCli {
     hint: Option<String>,
     /// `FAKECLI_DRAFT_AT_START`: the draft after the cursor, drawn in color.
     after_cursor: String,
+    /// `FAKECLI_UNFOLD_PASTE`: shows a paste's text instead of its size marker.
+    unfold_paste: bool,
     /// `FAKECLI_NO_LEADING_SPACE`: spaces where the input starts are not drawn.
     no_leading_space: bool,
     /// `FAKECLI_SPACE_SUGGESTS`: drawn under the input while it starts with a space.
@@ -598,6 +601,7 @@ impl FakeCli {
                     format!("[Pasted Content {} chars]", text.chars().count())
                 }
                 InputSegment::Text(text) => text.clone(),
+                InputSegment::Paste { text, .. } if self.unfold_paste => text.clone(),
                 InputSegment::Paste { number, text } if self.native.is_some() => self
                     .native
                     .and_then(|native| native.placeholder(*number, text))
@@ -1163,12 +1167,21 @@ impl FakeCli {
             let _ = out.flush();
             return;
         }
+        let shown = self.displayed_draft();
+        if self.unfold_paste && shown.contains('\n') {
+            draw_multiline_draft(&mut frame, &shown, cols, rows);
+            if self.sync {
+                frame.push_str("\x1b[?2026l");
+            }
+            let _ = out.write_all(frame.as_bytes());
+            let _ = out.flush();
+            return;
+        }
         frame.push_str(&format!(
             "\x1b[{};1H\x1b[2m{}\x1b[0m",
             input_row,
             "─".repeat(cols)
         ));
-        let shown = self.displayed_draft();
         let codex = self.codex_input || look == RelayLook::Codex;
         let (prompt, footer) = if self.agy {
             (">", "? for shortcuts")
@@ -1224,6 +1237,31 @@ impl FakeCli {
         let _ = out.write_all(frame.as_bytes());
         let _ = out.flush();
     }
+}
+
+/// Draws the indented continuation rows, keeping the last rows and the real caret visible.
+fn draw_multiline_draft(frame: &mut String, draft: &str, cols: usize, rows: usize) {
+    let lines: Vec<_> = draft
+        .split('\n')
+        .flat_map(|line| wrapped(line, cols.saturating_sub(3).max(1)))
+        .collect();
+    let hidden = lines.len().saturating_sub(rows.saturating_sub(5).max(1));
+    let lines = &lines[hidden..];
+    let top = rows.saturating_sub(lines.len() + 2).max(2);
+    let bar = "─".repeat(cols);
+    frame.push_str(&format!("\x1b[{};1H\x1b[J\x1b[2m{bar}\x1b[0m", top - 1));
+    if hidden == 0 {
+        frame.push_str(&format!("\x1b[{top};1H❯ "));
+    }
+    for (index, line) in lines.iter().enumerate() {
+        frame.push_str(&format!("\x1b[{};3H{line}", top + index));
+    }
+    frame.push_str(&format!(
+        "\x1b[{};1H\x1b[2m{bar}\r\n  Enter to send\x1b[0m",
+        top + lines.len()
+    ));
+    let cursor = 3 + lines.last().map_or(0, |line| line.width());
+    frame.push_str(&format!("\x1b[{};{cursor}H", top + lines.len() - 1));
 }
 
 impl FakeCli {
@@ -2267,6 +2305,7 @@ fn run() -> anyhow::Result<()> {
             .map(|title| (title, false)),
         hint: std::env::var("FAKECLI_HINT").ok(),
         after_cursor: std::env::var("FAKECLI_DRAFT_AT_START").unwrap_or_default(),
+        unfold_paste: std::env::var("FAKECLI_UNFOLD_PASTE").as_deref() == Ok("1"),
         no_leading_space: std::env::var("FAKECLI_NO_LEADING_SPACE").is_ok_and(|v| v == "1"),
         space_suggests: std::env::var("FAKECLI_SPACE_SUGGESTS").ok(),
         hint_after: None,
