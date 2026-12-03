@@ -102,14 +102,14 @@
       "idempotentHint": false,
       "openWorldHint": false
     },
-    "description": "Send one message to an agent or Guest.\nTo answer a 📨 line that ends with \"only send_message reaches the sender: answer with send_message(to=…, reply_to=…, text=…)\", pass exactly that to and reply_to. Omit reply_to to start a new conversation.\nReturns once the message is in the recipient's inbox; delivery has a 30-second deadline, and a failed delivery sends you a notice. A managed agent ends its turn to receive replies; a Guest receives them with read_messages. data.id is the full message address.",
+    "description": "Send one message to an agent or Guest.\nTo answer a 📨 message, pass the address in its parentheses as to and its message number as reply_to. Omit reply_to to start a new conversation.\nReturns once the message is in the recipient's inbox; delivery has a 30-second deadline, and a failed delivery sends you a notice. A managed agent ends its turn to receive replies; a Guest receives them with read_messages. data.id is the full message address.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "to": {
           "type": "string",
           "minLength": 1,
-          "description": "The address to send to. To answer, copy the to from the 📨 line exactly. For a new message: an agent's ID, full address or name, as list_agents shows it."
+          "description": "The address to send to. To answer, copy the address in parentheses from the 📨 line. For a new message: an agent's ID, full address or name, as list_agents shows it."
         },
         "text": {
           "type": "string",

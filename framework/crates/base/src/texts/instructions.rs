@@ -3,7 +3,8 @@
 use crate::model::terminal::display_name;
 
 // MSG-11, MCP-2, MCP-11, MCP-12: Codex shows the first line when it defers the tool group.
-const MANAGED: &str = r#"Facade managed agent. Each 📨 line ends with how to answer: "only send_message reaches the sender: answer with send_message(to=…, reply_to=…, text=…)" means call it so, your answer as text; "no reply address" means answer in your terminal.
+const MANAGED: &str = r#"Facade managed agent. To answer a 📨 message whose sender shows an address in parentheses, call send_message(to=that address, reply_to=its message number, text=your answer): only send_message reaches the sender.
+A 📨 from plain "command line", with no address, is answered in your terminal.
 A 🔔 line is a Facade notice: use it for your task and never reply to it. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies; judge its result from its work.
 To start a conversation, call send_message without reply_to. When you have sent a message or started an agent and need the answer, end your turn: replies arrive as input and resume the same task. Do not call read_messages to wait. Keep track of the replies you expect and finish when all have arrived.
 Call read_messages only after a notice says a message could not be typed into your input. send_message returns once the message is queued; start_agent returns at launch. If your client has tool search, load the Facade tools you need in one search."#;
@@ -67,16 +68,12 @@ pub fn qualify_managed_tools(instructions: &str, prefix: &str) -> String {
     let Some(facts) = instructions.strip_prefix(MANAGED) else {
         return instructions.to_owned();
     };
-    // The quote names the literal on the pasted line. Only the tool calls use the server prefix.
-    let (quoted_header, guidance) = MANAGED
-        .split_once(" means call it ")
-        .expect("managed reply rule");
     let qualified = ["send_message", "read_messages", "start_agent"]
         .into_iter()
-        .fold(guidance.to_owned(), |text, tool| {
+        .fold(MANAGED.to_owned(), |text, tool| {
             text.replace(tool, &format!("{prefix}{tool}"))
         });
-    format!("{quoted_header} means call {prefix}send_message {qualified}{facts}")
+    qualified + facts
 }
 
 #[cfg(test)]
@@ -85,13 +82,17 @@ mod tests {
 
     /// MCP-2: Codex shows at most 250 characters of the first line before it loads the tools.
     #[test]
-    fn the_first_line_gives_codex_the_complete_reply_rule() {
-        let first = MANAGED.lines().next().unwrap();
+    fn the_first_line_gives_codex_the_addressed_reply_rule() {
+        let mut lines = MANAGED.lines();
+        let first = lines.next().unwrap();
         assert!(first.chars().count() <= 250, "{first}");
         assert!(first.contains(
-            r#""only send_message reaches the sender: answer with send_message(to=…, reply_to=…, text=…)" means call it so, your answer as text"#
+            "call send_message(to=that address, reply_to=its message number, text=your answer): only send_message reaches the sender."
         ));
-        assert!(first.ends_with(r#""no reply address" means answer in your terminal."#));
+        assert_eq!(
+            lines.next().unwrap(),
+            r#"A 📨 from plain "command line", with no address, is answered in your terminal."#
+        );
     }
 
     /// MCP-2, MCP-12: The Guest learns to use its inbox both to wait for replies and to answer.
@@ -118,7 +119,7 @@ mod tests {
         let instructions = format!("{MANAGED}\nThe working directory is /tmp/send_message.");
         let text = qualify_managed_tools(&instructions, "mcp__facade_managed__");
         assert!(text.contains(
-            r#""only send_message reaches the sender: answer with send_message(to=…, reply_to=…, text=…)" means call mcp__facade_managed__send_message so, your answer as text"#
+            "call mcp__facade_managed__send_message(to=that address, reply_to=its message number, text=your answer): only mcp__facade_managed__send_message reaches the sender."
         ));
         assert!(text.contains("mcp__facade_managed__read_messages"));
         assert!(text.contains("mcp__facade_managed__start_agent"));
@@ -211,7 +212,7 @@ mod tests {
             yolo: false,
         };
         assert_eq!(
-            for_managed("a3@devbox", &run).lines().nth(1),
+            for_managed("a3@devbox", &run).lines().nth(2),
             Some(
                 "A 🔔 line is a Facade notice: use it for your task and never reply to it. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies; judge its result from its work."
             )
