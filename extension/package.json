@@ -3,7 +3,7 @@
 	"displayName": "%displayName%",
 	"description": "%description%",
 	"version": "0.1.6",
-	"facadeFrameworkVersion": "0.0.3",
+	"facadeFrameworkVersion": "0.0.4",
 	"private": true,
 	"publisher": "facade",
 	"repository": {
