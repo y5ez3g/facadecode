@@ -27,12 +27,16 @@ Before starting, read the version file `changes/<version>.md`,
 4. Read each change for dead code, duplication and mechanisms without evidence.
 5. For each change, find the test that covers it at its entry point. A test that failed during the release must have
    been run again alone before it was called flaky (ENG-22).
-6. Run `framework/scripts/check-each-commit.sh <previous tag> <head>`. Check that the CI workflow covers each
-   changed platform and path.
-7. Write each finding in the [finding format](#writing-a-finding). Report to the Release Manager: the head, and the
-   findings by severity.
+6. Check that the release pull request's **Framework at each commit** job passed on the frozen head. Continue
+   other review work while it runs. If it did not run on that head, run
+   `framework/scripts/check-each-commit.sh <base> <head>` using the merge base with the release pull request's
+   target. Report any missing, skipped or failed CI result. Check that CI covers each changed platform and path.
+7. Send the Release Manager the [review report](#writing-a-finding).
 
 ## Writing a finding
+
+Report the head you reviewed, what you checked and how, and any checks you could not make and why. Give the
+findings by severity. Report your coverage even if you found no defects.
 
 Write each finding in your working file in this form:
 

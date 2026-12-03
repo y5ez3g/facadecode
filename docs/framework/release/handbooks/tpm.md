@@ -9,7 +9,9 @@ Before starting, read the
 1. When the previous version is merged into `main`, ask the owner to approve pushing the new release branch. Open
    `release/framework-<version>` from `main`, set the version in its first commit, push it and open the draft release
    pull request (REL-1, REL-2).
-2. Start the Release Manager with this folder, the version file and the tracker's location.
+2. Start the Release Manager with this folder, the version file, the release head and the tracker's location.
+   Give the goal and how to check the result. Say what to leave alone, when to ask for a decision, whom to report
+   to and where to keep the progress file.
 3. Draft the scope with the Release Manager in `changes/<version>.md`. Include each item's record, evidence, DRI and
    model. Plan the quota (see [Quota](#quota)).
 4. Ask the owner to approve the scope as [Asking the owner](#asking-the-owner) says. This approval is the scope freeze
@@ -49,6 +51,7 @@ the scope, and once or twice for visible texts. Each question stands on its own 
 2. **Why.** The problem a person faces today, with evidence: where, when and how often it was seen, or that it was read
    from the code.
 3. **The exact text or behavior.** Quote it in full. Explain every placeholder and say where a person will see it.
+   Name the reader, a person or a model. Check that the reader can take each action the text suggests.
 4. **The options.** Each with its measured data and cost.
 5. **The recommendation**, and the reason for it.
 6. **If not approved.** What happens, and what the agents do meanwhile.
@@ -61,9 +64,12 @@ continue with placeholder text, but no unapproved text lands on the release bran
 - Add a line to the record's History with the date, the decision and, for text, the exact approved wording, such as
   `2026-12-02 Approved by the owner: "Waiting for other agents on this machine to start."`
 - An approval covers one text or behavior. It does not cover later changes or similar text elsewhere.
+- Show the exact words and record the decision on them, even if the owner has already approved the direction.
 - "It shipped in an earlier version" and "a reviewer accepted it" are not approvals. Anyone who says a text was
   approved must be able to point to the decision.
 - Record a rejection or deferral the same way, with the owner's reason.
+- When the owner makes or changes a decision, record where it applies. Check the affected rules and handbooks
+  at that point. Correct conflicting guidance within your authority or bring it to the owner.
 
 ## Decisions from precedent
 
@@ -73,6 +79,7 @@ settle. For those, you decide and report afterwards.
 - Decide when an earlier owner decision clearly settles the question. Examples: keep what a person sees unchanged;
   leave a rare problem nobody has seen to the product principles; word a text in the style of the existing texts; add
   an interface field that older versions tolerate when an approved behavior needs it.
+- Use the newest decision that applies. Ask the owner when you cannot tell whether a precedent covers the question.
 - Write in the record's History the decision, the precedent and the exact text, such as
   `2026-12-02 Approved by the TPM from precedent (keep visible addresses unchanged): option 1.`
 - Report each such decision to the owner with its exact text. The owner may reverse it.
@@ -82,9 +89,9 @@ settle. For those, you decide and report afterwards.
 
 ## Tracking
 
-The tracker is a working file outside the repository (ENG-11). Give each item a row, and add rows for the release's own
-steps: rebase onto `main`, code freeze, review, Pre-release, acceptance and publish. The Release Manager updates the
-rows of its release.
+The tracker is a working file outside the repository (ENG-11). Give each item a row, and add rows for rebase onto
+`main`, code freeze, review, Pre-release, acceptance and publish. For a stress-test item, add rows for the
+rehearsal and the formal run (REL-29). The Release Manager updates the rows of its release while it is active.
 
 | Column | Content |
 | --- | --- |
@@ -94,11 +101,14 @@ rows of its release.
 | Status | The record's status, and in a few words what is happening now |
 | Waiting for | A person, a machine, a CI run or nothing |
 | Started | Time from `date` when the DRI began |
-| Estimate | A range, and the recorded duration it is based on |
+| Estimate | A range or the Release Manager's time box, and the recorded duration it is based on |
 | Done | Time from `date` when the item was integrated |
 | Took | Done minus Started |
 
 Write every time from `date`, never from memory. Update a row when its status changes, not on a schedule.
+
+Record the Release Manager's time box when it assigns the item. If the time box ends before delivery, bring
+the Release Manager's evidence and options to the owner.
 
 ## Estimates
 

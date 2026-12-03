@@ -11,14 +11,23 @@ the TPM and the agents working on your release, never to the owner directly.
 2. List every known issue in the Facade Framework documents. Get the owner's decision on each before code freeze
    (REL-8).
 
+## Starting agents
+
+Give each agent the goal, how to check the result, and the record and head to work from. Say what it must
+leave alone, when to stop and ask, whom to report to and where to keep its progress file.
+
 ## Building
 
-1. Start each DRI through Facade Framework in its own worktree. Give it its record, the release head, this folder and
-   its handbook. Tell it whom to report to.
+1. Start each DRI through Facade Framework in its own worktree. Give it the [brief](#starting-agents), this folder
+   and its handbook. When you assign an item with an unknown root cause or a change to core correctness, set a
+   time box based on recorded durations and give it to the TPM (REL-25). If the time box ends before delivery,
+   take the DRI's evidence and options to the owner through the TPM.
 2. Check each DRI's draft of visible text against earlier approved wording. Send it to the TPM, who asks the owner or
-   decides from precedent.
+   decides from precedent. Send each request to run a real CLI to the TPM, who asks the owner (ENG-24).
 3. Integrate the waiting deliveries together, when you choose, and at the latest before code freeze (REL-14):
-   1. Check each delivery report has its evidence (REL-13).
+   1. Check each delivery report has its evidence (REL-13). Read its changes to
+      [user-facing files](../process.md#user-facing-files) and check that the record quotes each required approval
+      (REL-11).
    2. In a temporary worktree, rebase the deliveries onto the release head one after another. Confirm each with
       `git range-diff` that no patch changed.
    3. Run the merge gate once on the stack: `framework/scripts/check-each-commit.sh <base> <head>`,
@@ -43,7 +52,7 @@ verified review findings and for problems the owner finds in the Pre-release.
    Give each Reviewer its handbook:
    [User-facing](reviewer-user-facing.md), [Correctness and security](reviewer-correctness-security.md),
    [Compatibility](reviewer-compatibility.md) and [Architecture and quality](reviewer-architecture-quality.md).
-   Give each the head, the previous release's tag and the location of its working file.
+   Give each the [brief](#starting-agents), the head, the previous release's tag and the location of its working file.
 2. Give Reviewers the most capable model at the highest effort. When quota allows, use a different model family from
    the code's author. Nobody reviews code it wrote or integrated. Record each Reviewer's name, model and head in the
    version file.

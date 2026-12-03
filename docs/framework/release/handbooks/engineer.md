@@ -7,18 +7,24 @@ report to the Release Manager. Before starting, read your record in `changes/<ve
 ## Doing the item
 
 1. Branch `feature/<number>-<name>` from the release head, in your own worktree (REL-5). Keep the branch local.
-2. Find the root cause and write it down with its evidence before you change code.
-3. When there is more than one way to fix the problem, measure each option. Send the Release Manager the options,
+2. In your progress file, describe the item's goal and its Verification in your own words. If either is unclear,
+   ask the Release Manager before changing code. Keep the full approved scope. Route proposed additions or
+   reductions through the Release Manager (REL-7).
+3. Find the root cause and write it down with its evidence before you change code.
+4. When there is more than one way to fix the problem, measure each option. Send the Release Manager the options,
    their data and your recommendation (REL-12).
-4. Implement the best fix the comparison supports, with no complexity for a problem nobody has seen (ENG-1). Change
+5. Implement the best fix the comparison supports, with no complexity for a problem nobody has seen (ENG-1). Change
    the documents with the code (ENG-10).
-5. Use a placeholder for any new text a person sees, and ask for its exact words through the Release Manager (REL-11).
-6. Test it: unit tests with the code (ENG-17), at the entry point that exposes the behavior, through
+6. Use a placeholder for any new text a person sees, and ask for its exact words through the Release Manager (REL-11).
+7. Test it: unit tests with the code (ENG-17), at the entry point that exposes the behavior, through
    `framework/scripts/test-all.sh`. Run a failing test again alone before concluding anything (ENG-22).
-7. Verify the change on real devices when the record requires it. Ask the Release Manager to get the owner's
+8. Verify the change on real devices when the record requires it. Ask the Release Manager to get the owner's
    approval through the TPM before starting a real CLI (ENG-24). Book the machine first. Measure performance on the
    packages CI builds.
-8. Keep a progress file, so that you or a successor can resume after a stop (ENG-32).
+9. Keep a progress file, so that you or a successor can resume after a stop (ENG-32).
+
+If the time box ends before delivery or new evidence overturns the chosen fix, stop and report to the
+Release Manager. Give the evidence, the options with their data, and what you need to continue.
 
 ## Delivering
 
@@ -28,8 +34,10 @@ report to the Release Manager. Before starting, read your record in `changes/<ve
    CI tests.
 3. Report to the Release Manager: the head, the commits, what changed, the tests and their results, real-device
    results, measured values with method and environment, the actual duration, and anything still open.
-4. After integration, delete your build folder by literal path. Once the Release Manager confirms, delete your
-   worktree by literal path (ENG-15).
+   Give the evidence in [Testing](../../quality/testing.md#checking-a-regression-fix) and any untested cells
+   with their reasons.
+4. After integration, delete your build folder by literal path (ENG-15). The Release Manager checks that the
+   work landed and removes the worktree after you end (ENG-28).
 
 ## After code freeze
 
@@ -57,7 +65,7 @@ owner's approval through the TPM before either run starts real CLIs (ENG-24).
 | Use the owner's Facade home, editor windows or agents, or run tests outside an isolated Facade home. | A test in the owner's home can stop or confuse the agents the owner is using (ENG-23). |
 | Measure performance on a lab build. | A lab build's C library differed from the released packages, and its numbers did not hold. |
 | Push your work branch, except briefly for CI. | Dozens of pushed work branches were left without pull requests, and nobody could tell which mattered (REL-5). |
-| Leave finished worktrees and build folders behind. | They filled the disk, and builds failed (ENG-15). |
+| Leave your finished build folder behind. | Unused build folders filled the disk, and builds failed (ENG-15). |
 | Share a build folder with a worktree at another commit. | Tests ran against a stale build and passed falsely. |
 | Run tests with a long temporary path. | Socket and session tests failed for that reason alone. Use a short `TMPDIR`. |
 | Start an all-core build on a machine another agent is timing. | It skewed that agent's measurements. Check the machine schedule first. |

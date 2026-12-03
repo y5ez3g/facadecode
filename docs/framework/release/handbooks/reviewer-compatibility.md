@@ -32,9 +32,12 @@ Before starting, read the version file `changes/<version>.md`, ENG-8 and ENG-9 a
 6. Use the previous release's Shell and editor against the new daemon. Check the same operations.
 7. Run the compatibility checks that apply to the changed contracts.
 8. Write each finding in the [finding format](#writing-a-finding), with the two builds' versions and the
-   steps. Report to the Release Manager: the head, the cells you checked, and the findings by severity.
+   steps. Send the Release Manager the review report and give the cells you checked.
 
 ## Writing a finding
+
+Report the head you reviewed, what you checked and how, and any checks you could not make and why. Give the
+findings by severity. Report your coverage even if you found no defects.
 
 Write each finding in your working file in this form:
 

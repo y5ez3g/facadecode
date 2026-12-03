@@ -34,9 +34,12 @@ Before starting, read the version file `changes/<version>.md`, the
    from the code". It is then recorded and not fixed, unless it is a security hole or loses data on the normal path
    (ENG-1).
 7. Write each finding in the [finding format](#writing-a-finding).
-8. Report to the Release Manager: the head, and the findings by severity.
+8. Send the Release Manager the [review report](#writing-a-finding).
 
 ## Writing a finding
+
+Report the head you reviewed, what you checked and how, and any checks you could not make and why. Give the
+findings by severity. Report your coverage even if you found no defects.
 
 Write each finding in your working file in this form:
 

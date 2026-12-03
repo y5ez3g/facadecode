@@ -34,9 +34,12 @@ Every change since the previous release that a person or a model sees:
    file is added.
 7. Write one row per change in your working file: what changed, where, the approval quoted, and whether it matches.
    Write each mismatch as a finding in the [finding format](#writing-a-finding), quoting both texts.
-8. Report to the Release Manager: the head, the number of changes checked, and the findings by severity.
+8. Send the Release Manager the [review report](#writing-a-finding) and give the number of changes checked.
 
 ## Writing a finding
+
+Report the head you reviewed, what you checked and how, and any checks you could not make and why. Give the
+findings by severity. Report your coverage even if you found no defects.
 
 Write each finding in your working file in this form:
 
