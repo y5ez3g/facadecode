@@ -23,6 +23,7 @@ use facade_base::api_v1::{
 use facade_base::model::terminal::display_name;
 use facade_base::paths::{ClientSocket, shutdown_write_if_supported};
 use facade_base::ssh::{self, BootstrapAction, RemoteLoginShell, RemoteSystem, SshMode};
+use serde::Deserialize;
 
 use crate::errors::{self, Problem, ServeFailure, about_connection, repair_command};
 use crate::{MachineAction, ServeArgs, SshTarget};
@@ -179,16 +180,22 @@ enum RevocationFailure {
 fn revoke_key(machine_id: &str) -> Result<bool, RevocationFailure> {
     let file = ssh::authorization_file().map_err(RevocationFailure::Other)?;
     file.revoke_peer(machine_id).map_err(|error| {
-        let elevation = format!(
-            "writing {} requires an elevated Administrator terminal",
-            file.path().display()
-        );
-        if file.administrators() && error.to_string() == elevation {
-            RevocationFailure::Elevate(file.path().to_owned())
+        if let Some(elevation) = error.downcast_ref::<ssh::AuthorizationRequiresAdministrator>() {
+            RevocationFailure::Elevate(elevation.path().to_owned())
         } else {
             RevocationFailure::Other(error)
         }
     })
+}
+
+/// SEC-36: the daemon finished the route operation before its Administrators file refused it.
+fn removed_route(error: &anyhow::Error) -> Option<MachineRemoveResult> {
+    let error = error.downcast_ref::<facade_base::api_v1::ErrorBody>()?;
+    if error.data.reason != "unavailable" {
+        return None;
+    }
+    let removed = error.data.details.as_ref()?.get("removed")?;
+    MachineRemoveResult::deserialize(removed).ok()
 }
 
 struct MachinePrelude {

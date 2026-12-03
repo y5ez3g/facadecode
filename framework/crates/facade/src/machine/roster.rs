@@ -16,7 +16,7 @@ use serde::Deserialize;
 use crate::errors::about_machine;
 use crate::{single_line, table};
 
-use super::{RevocationFailure, print_removed, revoke_key, saved_ssh};
+use super::{RevocationFailure, print_removed, removed_route, revoke_key, saved_ssh};
 
 pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
     let listed = daemon.call::<MachineList>(NoArgs {})?;
@@ -86,9 +86,19 @@ pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
 }
 
 pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Result<i32> {
-    let removed = remove_route(daemon, &machine)
-        .map_err(|error| edit_error(daemon, &machine, None, error))?;
+    let (removed, incomplete) = match remove_route(daemon, &machine) {
+        Ok(removed) => (removed, None),
+        Err(error) => match removed_route(&error) {
+            Some(removed) => (removed, Some(error)),
+            None => return Err(edit_error(daemon, &machine, None, error)),
+        },
+    };
     let authorization = revoke_key(&removed.machine_id);
+    if matches!(&authorization, Err(RevocationFailure::Elevate(_)))
+        && let Some(error) = incomplete
+    {
+        return Err(error);
+    }
     let name = print_removed(&removed, &machine);
     match authorization {
         Ok(_) => Ok(0),

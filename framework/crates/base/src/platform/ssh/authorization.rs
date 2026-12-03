@@ -1,6 +1,6 @@
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::{fmt, fs};
 
 use anyhow::{Context, ensure};
 
@@ -11,6 +11,28 @@ pub struct AuthorizationFile {
     path: PathBuf,
     access: Access,
 }
+
+/// SEC-33: an Administrators authorization file needs a different process token to update it.
+#[derive(Debug)]
+pub struct AuthorizationRequiresAdministrator(PathBuf);
+
+impl AuthorizationRequiresAdministrator {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl fmt::Display for AuthorizationRequiresAdministrator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "writing {} requires an elevated Administrator terminal",
+            self.0.display()
+        )
+    }
+}
+
+impl std::error::Error for AuthorizationRequiresAdministrator {}
 
 pub fn authorization_file() -> anyhow::Result<AuthorizationFile> {
     let (path, access) = os::authorization_path()?;
@@ -106,10 +128,7 @@ impl AuthorizationFile {
                     || matches!(error.raw_os_error(), Some(1300 | 1307 | 1314))
             })
         {
-            anyhow::bail!(
-                "writing {} requires an elevated Administrator terminal",
-                self.path.display()
-            );
+            return Err(AuthorizationRequiresAdministrator(self.path.clone()).into());
         }
         result.with_context(|| format!("updating {}", self.path.display()))
     }
