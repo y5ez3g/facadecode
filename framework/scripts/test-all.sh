@@ -47,7 +47,7 @@ echo "== start $(date '+%Y-%m-%d %H:%M') $(git rev-parse --short HEAD) changed-f
 run_cargo() { HOME=$tmp/home FACADE_HOME=$tmp/home/.facade TMPDIR=$tmp cargo test "$@"; }
 if "$progress"; then
 	HOME=$tmp/home FACADE_HOME=$tmp/home/.facade TMPDIR=$tmp \
-		python3 "$framework/scripts/test-progress.py" "$log.full" cargo test "$@" -- -Z unstable-options --format=json
+		python3 -B "$framework/scripts/test-progress.py" "$log.full" cargo test "$@" -- -Z unstable-options --format=json
 elif "$selected"; then
 	run_cargo "$@" > "$log.full" 2> "$log.stderr"
 else
