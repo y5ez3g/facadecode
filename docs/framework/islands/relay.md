@@ -76,11 +76,16 @@ It never does these:
 4. Read what is ready. A read from the CLI that ends or fails ends the input. A read from the daemon that ends or
    fails ends the link. A failed write to standard output stops the relay with 1.
 
-On Windows, the same loop waits on a completion port instead of `poll`. The standard-input thread posts each read,
-including the end of input, to the port. The loop keeps one daemon read outstanding; its buffer and `OVERLAPPED`
-stay in place until completion. Dropping a link cancels its read and waits before freeing that storage. Each
-connection has its own completion key, so the loop ignores any old cancelled read's packet. Writes and the hello
-use an event with completion-port notification suppressed, and block until their overlapped I/O finishes.
+On Windows, the loop waits for one I/O completion at a time. A separate reader blocks on the CLI's inherited
+stdin and posts up to 64 KiB or EOF per read. Inherited anonymous pipes support synchronous reads, so the
+separate reader lets the loop keep handling daemon responses while stdin is empty. The line reader uses
+the same 64 KiB chunk size on every platform. [Windows relay I/O](../../../framework/crates/relay/src/windows.rs) · [Win32 anonymous pipes](https://learn.microsoft.com/windows/win32/ipc/anonymous-pipe-operations)
+
+The loop keeps one overlapped daemon read outstanding. Its buffer and `OVERLAPPED` stay in place until
+completion. Dropping a link cancels its read and waits before freeing that storage. Each connection has
+its own completion key, so the loop ignores cancelled read packets from earlier connections. Writes and
+the hello use an event with completion-port notification suppressed and block until their overlapped I/O
+finishes.
 
 **The daemon's state** is one enum:
 

@@ -18,16 +18,6 @@ mod windows;
 #[cfg(windows)]
 use windows as imp;
 
-/// How many bytes a terminal takes per millisecond of a paste: the wait before a paste's Enter is
-/// counted from it. A pseudo console takes a paste far slower than a PTY.
-#[cfg(unix)]
-pub const PASTE_BYTES_PER_MS: usize = 4_096;
-
-/// How many bytes a terminal takes per millisecond of a paste: the wait before a paste's Enter is
-/// counted from it. A pseudo console takes a paste far slower than a PTY.
-#[cfg(windows)]
-pub const PASTE_BYTES_PER_MS: usize = 64;
-
 /// The side of an agent's terminal that Facade Framework holds. Unix: the PTY master. Windows: the input
 /// pipe's write end, the output pipe's read end, the signal pipe's write end until it is let go
 /// of, and the CLI's job.

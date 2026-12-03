@@ -61,8 +61,9 @@ sequenceDiagram
 10. **KAPI-10** The keeper reports each end with an id-less `changed` of kind `exit`. On Unix only the keeper that
     started a CLI knows its code or signal; on Windows any keeper holding the process handle can read the code.
 11. **KAPI-11** The daemon pings once a second after `hello`. After 15 seconds without one the keeper kills the
-    daemon. A keeper holding CLIs starts the daemon again with a delay of 0.5 seconds, doubling to 30, reset after
-    60 seconds of running; a keeper holding none exits when the daemon ends.
+    daemon. After a crash or watchdog stop, a keeper holding CLIs restarts the daemon with a delay of 0.5 seconds,
+    doubling up to 30 seconds and resetting after 60 seconds of running. A keeper holding no CLIs exits when the
+    daemon ends. [Verified clean takeovers](../../islands/keeper.md#when-the-daemon-changes)
 
 ### API versions
 

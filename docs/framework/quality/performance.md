@@ -194,6 +194,9 @@ The daemon uses a 2,000 KiB SQLite page-cache target on macOS, Linux and Windows
 one write connection and one cache shared by its agents. The paired scale trials change the cache
 target with the worker count and blocking policy held fixed. [Storage](../spec/interfaces/storage.md#rules)
 
+Each platform's sizing trials held its native I/O and startup mechanisms fixed. The architecture records the
+parameters for those mechanisms. [Native process and I/O parameters](../islands/architecture.md#native-process-and-io-parameters)
+
 ### SQLite writes during local delivery
 
 A successful local delivery writes four times. Each transaction records facts the daemon knows

@@ -143,6 +143,13 @@ startup attempt until hello, and `facade start -d` returns the agent ID after st
 The startup deadline is the earlier of 75 seconds without progress and 180 seconds from the first claim.
 For a proved startup attempt, that deadline already applies when the caller opens its first hello.
 An explicit caller deadline still applies. Slow starts report the current startup stage on standard error.
+
+During cold-start observation, macOS and Linux recheck progress at 100 ms intervals. Windows can wait for a
+directory change for up to one second at a time. A notification can arrive when the publisher creates its
+temporary file, so the observer gives the rename up to 50 ms to arrive with it. Windows uses the same 100 ms
+poll interval if the notification fails. The startup deadline bounds both paths, and the final transport
+probes use the shared 25 ms retry interval. [Shell observation](../../../framework/crates/facade/src/daemon_client.rs) · [Windows notification](../../../framework/crates/base/src/platform/startup/wait/windows.rs) · [Win32 notification API](https://learn.microsoft.com/en-us/windows/desktop/api/fileapi/nf-fileapi-findfirstchangenotificationw)
+
 An exit before readiness preserves its startup stage, reason and service log for the next command seeking
 readiness. Lock-only detach can return for a living successor while that earlier diagnosis is pending.
 The installer's `facade daemon --takeover` entry selects an eligible program set in a sleeping home and leaves
@@ -270,9 +277,15 @@ oldest retained row after it falls out. Scrolling clears the selection. Typing, 
 history, a full redraw or a change in mouse ownership brings back the live view. Focus reports are not typing.
 
 Base captures native Windows wheel events for local browsing and CLI mouse tracking, and reports native pointer
-actions for local selection. When the CLI tracks mouse input, Attach forwards its raw mouse reports and
-Screen encodes native wheels in the CLI's mouse format. Windows uses deferred wrapping during
-Attach so cursor moves after a full row follow the same geometry as the agent's screen.
+actions for local selection. One Windows console read takes up to 64 input records, including resize events.
+On Unix, Attach reads up to 8 KiB of stdin bytes and a separate thread follows `SIGWINCH` and termination
+signals. The corresponding Windows signal iterator ends immediately because resize comes through the console
+reader. [Unix console](../../../framework/crates/base/src/platform/console/unix.rs) · [Windows console](../../../framework/crates/base/src/platform/console/windows.rs)
+
+Windows supplies a native wheel delta of 120 units per full step. Attach uses that unit for local browsing.
+When the CLI tracks the mouse, Attach forwards its raw reports and Screen encodes native wheel steps in the
+CLI's mouse format. Windows uses deferred wrapping so cursor moves after a full row follow the agent's screen
+geometry. [Wheel encoding](../../../framework/crates/screen/src/mouse.rs)
 
 At the end of an attachment, Attach leaves the alternate screen if it entered it, returning to the shell page,
 cursor and scrollback. Before the receipt, it restores the terminal modes and any measured foreground, background
