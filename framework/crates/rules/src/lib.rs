@@ -373,6 +373,8 @@ pub enum PasteCount {
     Lines,
     /// Its lines after trimming whitespace from both ends.
     TrimmedLines,
+    /// The drawn line count after normalizing CRLF, bare CR, and Unicode line separators.
+    GrokLines,
     /// Its lines after the first.
     LinesAfterFirst,
     /// A paste without a line break uses a placeholder with no size count.
@@ -389,7 +391,9 @@ pub enum PasteCount {
     Utf16,
     /// Its characters other than control characters, as UTF-16 units, each tab as four spaces.
     VisibleUtf16,
-    /// Its UTF-8 bytes in whole thousands, rounded down, as Grok Build's `[Pasted: N KB]`.
+    /// Its bytes in UTF-8, with CRLF counted as one line ending.
+    Utf8Bytes,
+    /// Its normalized UTF-8 length in whole thousands of bytes, rounded down.
     Kilobytes,
     /// Its UTF-8 bytes in whole millions, rounded down, as Grok Build's `[Pasted: N MB]`.
     Megabytes,

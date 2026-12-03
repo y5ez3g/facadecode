@@ -2,6 +2,7 @@
 //! indented as the CLI's rows draw it, or the placeholder the CLI draws for a paste of its size. A
 //! message's submission key goes only over its own draft.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::time::Duration;
 
@@ -506,12 +507,30 @@ fn line_count(text: &str) -> usize {
     1 + text.replace("\r\n", "\n").matches(['\n', '\r']).count()
 }
 
+/// Grok's terminal paste counts CRLF, bare CR, and Unicode line separators as LF.
+fn grok_paste_text(text: &str) -> Cow<'_, str> {
+    if !text.contains(['\r', '\u{2028}', '\u{2029}']) {
+        return Cow::Borrowed(text);
+    }
+    let mut normalized = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        normalized.push(match ch {
+            '\r' if chars.peek() == Some(&'\n') => continue,
+            '\r' | '\u{2028}' | '\u{2029}' => '\n',
+            ch => ch,
+        });
+    }
+    Cow::Owned(normalized)
+}
+
 /// Whether the placeholder's size count, if present, matches the paste.
 fn matches_count(count: PasteCount, number: Option<usize>, text: &str) -> bool {
     let one_ending = || text.replace("\r\n", "\n");
     match (count, number) {
         (PasteCount::Lines, Some(n)) => n == line_count(text),
         (PasteCount::TrimmedLines, Some(n)) => n == line_count(text.trim()),
+        (PasteCount::GrokLines, Some(n)) => n == grok_paste_text(text).lines().count(),
         (PasteCount::LinesAfterFirst, Some(n)) => n == line_count(text) - 1,
         (PasteCount::SingleLine, None) => !text.contains(['\n', '\r']),
         // CLIs count either code points or UTF-16 units.
@@ -527,7 +546,8 @@ fn matches_count(count: PasteCount, number: Option<usize>, text: &str) -> bool {
                 .sum::<usize>()
         }
         (PasteCount::Utf16, Some(n)) => n == one_ending().encode_utf16().count(),
-        (PasteCount::Kilobytes, Some(n)) => n == one_ending().len() / 1000,
+        (PasteCount::Utf8Bytes, Some(n)) => n == one_ending().len(),
+        (PasteCount::Kilobytes, Some(n)) => n == grok_paste_text(text).len() / 1000,
         (PasteCount::Megabytes, Some(n)) => n == one_ending().len() / 1_000_000,
         (PasteCount::VisibleUtf16, Some(n)) => {
             let units = one_ending()
@@ -893,6 +913,87 @@ mod tests {
             Duration::from_millis(3 * 45)
         );
         assert_eq!(settle_time(rule("muse"), "a"), Duration::from_millis(120));
+    }
+
+    #[test]
+    fn codex_paste_markers_allow_repeated_sizes_and_count_only_scalars() {
+        let codex = rule("codex");
+        // Codex 0.172.0 painted these labels after three equal-length pastes.
+        let text = format!("🙂{}FWEND", "m".repeat(1200));
+        for marker in [
+            "[Pasted Content 1206 chars]",
+            "[Pasted Content 1206 chars] #2",
+            "[Pasted Content 1206 chars] #3",
+        ] {
+            assert!(is_own_draft(codex, marker, &text, None));
+            assert!(shows_single_placeholder(codex, marker, &text, false));
+        }
+        assert!(!shows_single_placeholder(
+            codex,
+            "[Pasted Content 1206 chars] [Pasted Content 1206 chars] #2",
+            &text,
+            false,
+        ));
+        assert!(!shows_single_placeholder(
+            codex,
+            "[Pasted Content 1207 chars] #2",
+            &text,
+            false,
+        ));
+        assert!(!shows_single_placeholder(
+            codex,
+            "[Pasted Content 1206 chars] #1",
+            &text,
+            false,
+        ));
+    }
+
+    #[test]
+    fn grok_paste_sizes_follow_the_composers_line_endings() {
+        let grok = rule("grok");
+        let fits = |marker, text| shows_paste_placeholder(grok, marker, text);
+        let fits_guarded = |marker, text, untouched_paste| {
+            shows_single_placeholder(grok, marker, text, untouched_paste)
+        };
+        // Grok Build 2.0.9 painted these labels for these terminal pastes.
+        let trailing_blank = "a\nb\nc\n\n";
+        assert!(fits("[Pasted: 4 lines]", trailing_blank));
+        assert!(!fits("[Pasted: 3 lines]", trailing_blank));
+        let mixed = "a\r\nb\rc\u{2028}d\u{2029}\n";
+        assert!(fits("[Pasted: 5 lines]", mixed));
+        assert!(!fits("[Pasted: 4 lines]", mixed));
+        assert!(fits_guarded("[Pasted: 5 lines]", mixed, false));
+        assert!(!fits_guarded("[Pasted: 4 lines]", mixed, false));
+
+        let prefix = "é".repeat(5498);
+        let crlf = format!("{prefix}\r\nzz");
+        assert!(fits("[Pasted: 10 KB]", &crlf));
+        assert!(!fits("[Pasted: 11 KB]", &crlf));
+        assert!(fits_guarded("[Pasted: 10 KB]", &crlf, true));
+        assert!(!fits_guarded("[Pasted: 10 KB]", &crlf, false));
+        let next_crlf = format!("{prefix}\r\nzzz");
+        assert!(fits("[Pasted: 11 KB]", &next_crlf));
+        let lf = format!("{prefix}é\nz");
+        assert!(fits("[Pasted: 11 KB]", &lf));
+        let separators = format!("{prefix}\u{2028}\u{2029}z");
+        assert!(fits("[Pasted: 10 KB]", &separators));
+        assert!(!fits("[Pasted: 11 KB]", &separators));
+    }
+
+    #[test]
+    fn devin_single_line_paste_markers_count_utf8_bytes() {
+        let devin = rule("devin");
+        // Source-derived sample, pending native capture and CI package replay.
+        let text = "é".repeat(2501);
+        let marker = "[Pasted text #1 (5002 chars)]";
+        assert!(is_own_draft(devin, marker, &text, None));
+        assert!(shows_single_placeholder(devin, marker, &text, false));
+        assert!(!shows_single_placeholder(
+            devin,
+            "[Pasted text #1 (2501 chars)]",
+            &text,
+            false,
+        ));
     }
 
     #[test]
