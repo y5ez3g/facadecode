@@ -231,6 +231,16 @@ Facade Framework reason and recovery guidance (NET-11, NET-12).
 | Wake (`WakeInstalled`) | queries, operations, every machine on the way | `facade machine serve` | started | refused (NET-11) | served as it is | refused (NET-12) | `framework/crates/daemon/src/machine_service.rs` `Daemon::ensure_machine_route()`, `framework/crates/daemon/src/network/wake.rs` `Network::wake_installed_route()` |
 | Full wake (`Wake`) | a start or resume onto X over a direct route | `facade machine serve` | started | installs this machine's build | upgrades to this machine's build, also over an open session (NET-48); a failure fails the start or resume (NET-49) | refused (NET-12) | `framework/crates/daemon/src/machine_service.rs` `Daemon::ensure_route_to_run()`, `framework/crates/daemon/src/network/saved.rs` `Network::saved_attempt()`, `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()` |
 
+### Agent addresses in lists
+
+Agent lists derive their addresses from the daemon's current view of machines (LIFE-2). A machine rename
+or a new name conflict refreshes the affected addresses in open `agents` watches and in later snapshots
+(DAPI-19). The records keep the same agent and machine IDs.
+
+An address copied before a refresh keeps its old spelling. If the original machine is renamed and its
+old name becomes a unique match for another reachable machine, a new send using the old address can
+reach the agent with the same number on that machine (LIFE-5, NET-27).
+
 ### Commands
 
 Agent lookups (NET-27) come first for every command that names an agent. For the local machine, every command

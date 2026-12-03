@@ -44,10 +44,17 @@ impl AgentAddresses {
         if let Some(selector) = self.selectors.get(machine_id) {
             return Ok(addresses::format_agent_address(agent_id, selector));
         }
+        Ok(addresses::format_agent_address(
+            agent_id,
+            &self.selector(machine_id)?,
+        ))
+    }
+
+    pub(crate) fn selector(&mut self, machine_id: &str) -> Result<String, ErrorBody> {
         let selector = machine_address_part(machine_id, &self.visible)?;
-        let address = addresses::format_agent_address(agent_id, &selector);
-        self.selectors.insert(machine_id.to_owned(), selector);
-        Ok(address)
+        self.selectors
+            .insert(machine_id.to_owned(), selector.clone());
+        Ok(selector)
     }
 }
 
@@ -739,7 +746,7 @@ pub(crate) fn machine_address_part(
     })
 }
 
-fn identities(rows: &[wire::MachineInfo]) -> Vec<MachineIdentity> {
+pub(crate) fn identities(rows: &[wire::MachineInfo]) -> Vec<MachineIdentity> {
     rows.iter()
         .map(|row| MachineIdentity {
             machine_id: row.machine_id.clone(),

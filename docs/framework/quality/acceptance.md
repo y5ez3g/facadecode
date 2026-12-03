@@ -218,6 +218,11 @@ For a topology publication, check the names and remembered paths from the same s
 of each online peer and the number of store transactions. Interrupt a write in an isolated home, restart the
 daemon and verify it recovers a complete version of the topology (NET-4, STORE-2).
 
+With an agents watch open, add a peer that shares a machine name, then rename one of the peers. Verify
+that the existing watch and a new watch show the current addresses for the same agent references. Check
+that a send to the refreshed address reaches the intended agent, and that a conflict involving the local
+machine refreshes its rows as well (LIFE-2, NET-27, DAPI-19).
+
 ### R5 Performance and stability
 
 Use the same representative CLI, action and input for local and remote measurements. Measure direct LAN, direct

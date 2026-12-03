@@ -403,6 +403,12 @@ The session releases its background agents watch after reading or queuing its fi
 with a 500 ms grace from activation (NET-55). The watch uses the same selected peer for the wait and
 the request. The editor's remote view is pending until the complete holder snapshot arrives (DAPI-19).
 
+Each remote subscription keeps the holder's current address selector alongside its cached records. A
+topology publication updates the selector and the cached addresses together. An existing subscription
+can publish the refreshed records with `machine_state` over the same route. The local `agents` watch
+checks its own selector when the machine view changes and publishes the affected local records with
+`updated` (LIFE-2, DAPI-19).
+
 On a foreground SSH reconnect, publish the newly authenticated route immediately. Remove older
 links to the same peer boot with the same local SSH destination, arguments and home from route
 selection while a passive request verifies each earlier stream. Each link can supply routes again

@@ -2308,6 +2308,117 @@ fn synced_agent_records(viewer: &DaemonTestClient, watch: &Value, holder_id: &st
     records.unwrap()
 }
 
+/// LIFE-2, NET-27, DAPI-19. Existing and new watches show selectable addresses after a
+/// remote rename or name collision, even when the affected agent records have not changed.
+#[test]
+fn agent_watches_refresh_addresses_after_a_machine_rename_or_collision() {
+    let origin = TestHome::new("address-origin");
+    let intended = TestHome::new("address-intended");
+    let replacement = TestHome::new("address-replacement");
+    let origin_id = name_machine(&origin, "viewer");
+    let intended_id = name_machine(&intended, "workbench");
+    let replacement_id = name_machine(&replacement, "workbench");
+    let local = origin.start_fake("local");
+    origin.run_facade_ok(&["stop", &local.address]);
+    let target = intended.start_fake("intended");
+    let other = replacement.start_fake("replacement");
+    assert_eq!(target.id, other.id);
+    let (viewer, watch) = editor_agent_watch(&origin);
+    let watch_id = watch["watch"].as_u64().unwrap();
+    let short_address = format!("{}@viewer", local.id);
+    assert_eq!(watch["snapshot"]["agents"][0]["address"], short_address);
+
+    let _target_link = ObservedMachineLink::open(&origin, &intended);
+    let original = synced_agent_records(&viewer, &watch, &intended_id);
+    assert_eq!(original[0]["address"], format!("{}@workbench", target.id));
+
+    let mut next_event = 0;
+    let mut wait_for_update = |machine_id: &str, agent_id: &str, address: &str| {
+        let matches = |agent: &Value| {
+            agent["reference"]["machine_id"] == machine_id
+                && agent["reference"]["agent_id"] == agent_id
+                && agent["address"] == address
+        };
+        assert!(
+            wait_until(LOADED_TIMEOUT, || {
+                let changes = viewer.changes(watch_id);
+                let found = changes
+                    .iter()
+                    .enumerate()
+                    .skip(next_event)
+                    .find(|(_, event)| {
+                        let change = &event["change"];
+                        if machine_id == origin_id {
+                            matches(&change["agent"])
+                        } else {
+                            change["machine"]["agents"]
+                                .as_array()
+                                .is_some_and(|agents| agents.iter().any(matches))
+                        }
+                    });
+                if let Some((index, _)) = found {
+                    next_event = index + 1;
+                }
+                found.is_some()
+            }),
+            "the watch did not publish {address}: {:?}",
+            viewer.changes(watch_id)
+        );
+    };
+    let fallback_address = |machine_id: &str, agent_id: &str, name: &str| {
+        let mut selector = None;
+        assert!(wait_until(LOADED_TIMEOUT, || {
+            selector = machine_json(&origin, machine_id).and_then(|row| {
+                row["selector"]
+                    .as_str()
+                    .filter(|value| *value != name)
+                    .map(str::to_owned)
+            });
+            selector.is_some()
+        }));
+        format!("{agent_id}@{}", selector.unwrap())
+    };
+    let rename = |home: &TestHome, machine_id: &str, name: &str| {
+        home.run_facade_ok(&["machine", "rename", &machine_id.replace('-', ""), name]);
+    };
+
+    let _other_link = ObservedMachineLink::open(&origin, &replacement);
+    wait_for_route(&origin, &replacement_id, &[&replacement_id]);
+    let alternate = fallback_address(&intended_id, &target.id, "workbench");
+    wait_for_update(&intended_id, &target.id, &alternate);
+
+    rename(&intended, &intended_id, "renamed");
+    let current_address = format!("{}@renamed", target.id);
+    wait_for_update(&intended_id, &target.id, &current_address);
+    let (new_viewer, new_watch) = editor_agent_watch(&origin);
+    let current = synced_agent_records(&new_viewer, &new_watch, &intended_id);
+    assert_eq!(current[0]["address"], current_address);
+    let text = "message to the refreshed address";
+    connect(&origin).call_ok(
+        "agent.send",
+        json!({ "to": current_address, "text": text, "wait_for": "inbox" }),
+    );
+    assert!(wait_until(LOADED_TIMEOUT, || intended
+        .submitted_messages()
+        .iter()
+        .any(|message| message.trim_end().ends_with(text))));
+    assert!(replacement.submitted_messages().is_empty());
+
+    rename(&replacement, &replacement_id, "viewer");
+    let alternate = fallback_address(&origin_id, &local.id, "viewer");
+    wait_for_update(&origin_id, &local.id, &alternate);
+    rename(&replacement, &replacement_id, "spare");
+    wait_for_update(&origin_id, &local.id, &short_address);
+    rename(&origin, &origin_id, "renamed-viewer");
+    let new_local_address = format!("{}@renamed-viewer", local.id);
+    wait_for_update(&origin_id, &local.id, &new_local_address);
+    let (_, new_watch) = editor_agent_watch(&origin);
+    assert_eq!(
+        new_watch["snapshot"]["agents"][0]["address"],
+        new_local_address
+    );
+}
+
 /// NET-55 and DAPI-19: an idle route still syncs all of the holder's records for editor Pins.
 #[test]
 fn an_idle_route_syncs_active_and_ended_agent_records() {
