@@ -127,6 +127,10 @@ The takeover test stops a screen with a waiting request and releases both occupi
 quiet acknowledgement. The retry test confirms an already published generation with a full log
 and checks that the next output reaches the new generation.
 
+The NET-26 `status` and `resume` scenarios drop one query on an open machine link. They check its advertised
+deadline and time the matching cancellation from the outgoing query. They also observe the other machine's reply
+and check that the silent peer's daemon still answers locally.
+
 The stress test is `facade-stress`; [framework/README](../../../framework/README.md) says how to run it.
 
 ### Where tests live
