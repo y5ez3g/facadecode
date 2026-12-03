@@ -25,14 +25,16 @@ owner directly.
 1. Start each DRI through Facade Framework in its own worktree. Give it its record, the release head, this folder and
    its handbook. Tell it whom to report to.
 2. Check each DRI's draft of visible text against earlier approved wording. Send it to the TPM in the six-part form.
-3. Integrate one delivery at a time (REL-14):
-   1. Check the delivery report has its evidence (REL-13).
-   2. If the release head moved, rebase the delivery in a temporary worktree and confirm with `git range-diff` that no
-      patch changed.
-   3. Run the merge gate: `framework/scripts/check-each-commit.sh <base> <head>`, `python3 -B -m unittest discover -s
-      ci`, and the tests of the crates it changes through `framework/scripts/test-all.sh`, with a short `TMPDIR` and an
-      isolated `FACADE_HOME`.
-   4. Fast-forward the release branch. Set the record to Implemented with its commits and record the duration. Tell
+3. Integrate the waiting deliveries together (REL-14):
+   1. Check each delivery report has its evidence (REL-13).
+   2. In a temporary worktree, rebase the deliveries onto the release head one after another. Confirm each with
+      `git range-diff` that no patch changed.
+   3. Run the merge gate once on the stack: `framework/scripts/check-each-commit.sh <base> <head>`,
+      `python3 -B -m unittest discover -s ci`, and the Rust tests through `framework/scripts/test-all.sh`, with a short
+      `TMPDIR` and an isolated `FACADE_HOME`.
+   4. Run a failing test again alone (ENG-22). If it still fails, find the delivery that broke it with `git bisect`,
+      return it to its DRI, and integrate the others.
+   5. Fast-forward the release branch. Set each record to Implemented with its commits and record the durations. Tell
       every DRI still working the new head.
 4. When `main` moves, rebase the release branch onto it before code freeze (REL-4).
 

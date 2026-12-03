@@ -67,7 +67,7 @@ flowchart LR
 | Item | One change in a version's scope, with one record in the change register and one DRI. |
 | DRI | Directly responsible individual: the one agent that owns an item from start to delivery. |
 | Scope freeze | The owner's approval of the version's item list. Nothing is added afterwards unless the owner names it. |
-| Merge gate | The checks a delivery passes before the RM fast-forwards the release branch to it. |
+| Merge gate | The checks the stacked deliveries pass, once, before the RM fast-forwards the release branch to them. |
 | Code freeze | The point after which the release branch takes only review and acceptance fixes. |
 | Pre-release | The GitHub Pre-release of tag `framework/<version>`, with signed assets, built from the release branch head. There is no separate candidate tag. |
 | Acceptance | The owner's statement that the Pre-release may be published. |

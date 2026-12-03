@@ -62,10 +62,12 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
     ends with a `Change: FW-<n>` trailer naming its record. The delivery report gives the head, the tests run with
     their results, real-device results and measured values with their method and environment. Without that evidence
     the item is not delivered.
-14. **REL-14** The RM integrates one delivery at a time. It uses `git range-diff` to check that a rebase changed no
-    patch. It runs the merge gate: the per-commit check, the Python CI tests and the tests of the crates the delivery
-    changes. It then fast-forwards the release branch and sets the record to Implemented, with its commits. It tells
-    every DRI still working the new head.
+14. **REL-14** The RM rebases the waiting deliveries onto the release head one after another. For each, it uses
+    `git range-diff` to check that the rebase changed no patch. It then runs the merge gate once on the whole stack:
+    the per-commit check, the Python CI tests and the Rust tests. A failing test runs again alone first (ENG-22). If
+    it still fails, the RM finds the delivery that broke it with `git bisect`, returns that one to its DRI and
+    integrates the rest. It then fast-forwards the release branch and sets each record to Implemented, with its
+    commits. It tells every DRI still working the new head.
 
 #### Code freeze and review
 
@@ -154,7 +156,7 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 | REL-11 | WHEN a change touches text or behavior a person sees, THE code MUST NOT land on the release branch before the exact text or behavior is approved by the owner or, from precedent, by the TPM. | [approvals.md](approvals.md) | CI fails a commit that changes a listed user-facing file under a record without an owner approval | check planned |
 | REL-12 | WHEN fix options differ in behavior, interface, stored data or complexity, THE owner MUST choose; timing-only gains MAY be approved by the TPM. | process | none | implemented |
 | REL-13 | EVERY delivered commit MUST build AND MUST end with a `Change: FW-<n>` trailer, AND the delivery MUST include its evidence. | `framework/scripts/check-each-commit.sh` | CI fails a commit without a known `Change:` trailer | check planned |
-| REL-14 | THE RM MUST integrate one delivery at a time through the merge gate, by fast-forward. | process | none | implemented |
+| REL-14 | THE RM MUST rebase deliveries one at a time, check each with `git range-diff`, AND run the merge gate on the stack before a fast-forward. | process | none | implemented |
 | REL-15 | AFTER code freeze, THE release branch MUST take only verified review fixes and acceptance fixes. | review | none | implemented |
 | REL-16 | AFTER code freeze, THE seven review areas MUST be covered AND findings MUST be verified before they are fixed. | [review.md](review.md) | none | implemented |
 | REL-17 | A record MUST become Verified only when its Verification passes on the release head. | `docs/framework/changes/README.md` | CI fails a release pull request with a record in scope that is not Verified | check planned |
