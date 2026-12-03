@@ -2,6 +2,7 @@
 	"the previous start could not be confirmed": "önceki başlatma doğrulanamadı",
 	"{0} is no longer running. Start a new agent or resume a previous session.": "{0} artık çalışmıyor. Yeni bir aracı başlatın veya önceki bir oturuma devam edin.",
 	"the workspace closed before Facade Code could reconnect": "Facade Code yeniden bağlanamadan çalışma alanı kapatıldı",
+	"Waiting to start: this machine is already starting {0} agents.": "Başlatma bekleniyor: bu makine zaten {0} aracıyı başlatıyor.",
 	"no saved session was found": "kayıtlı oturum bulunamadı",
 	"Facade Code unpinned {0} because its saved session is no longer available. Start a new agent.": "Kayıtlı oturumu artık kullanılamadığından Facade Code, {0} için Unpin yaptı. Yeni bir aracı başlatın.",
 	"Unpin": "Unpin",

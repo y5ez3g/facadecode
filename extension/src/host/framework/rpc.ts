@@ -10,10 +10,11 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { connectWithin, type Reached } from '../../base/connect';
-import type { ChangedParams, ErrorBody, WatchEndedParams } from '../../base/frameworkProtocol';
+import type { ChangedParams, ErrorBody, StartQueuedParams, WatchEndedParams } from '../../base/frameworkProtocol';
 import { clauseOf, messageOf } from '../../base/errors';
 import { lineReader } from '../../base/lines';
 import { DaemonError } from './daemonTypes';
+import type { StartupNotice } from './types';
 
 export interface DaemonOptions {
 	readonly home: string;
@@ -269,10 +270,11 @@ function startupCommand(
 }
 /** What a response settles a request with. */
 type Outcome = { readonly result: unknown; readonly error?: undefined } | { readonly error: DaemonError };
+type PendingCall = { readonly settle: (outcome: Outcome) => void; queued?: StartupNotice };
 
 /** One socket to the daemon, with the requests waiting on it. It ends them all with an error once the socket closes. */
 export class Connection {
-	private readonly pending = new Map<number, (outcome: Outcome) => void>();
+	private readonly pending = new Map<number, PendingCall>();
 	private nextId = 1;
 
 	constructor(private readonly socket: net.Socket, private readonly on: {
@@ -291,7 +293,7 @@ export class Connection {
 			this.on.closed();
 			const waiting = [...this.pending.values()];
 			this.pending.clear();
-			for (const settle of waiting) {
+			for (const { settle } of waiting) {
 				settle({ error: connectionClosed() });
 			}
 		});
@@ -302,19 +304,21 @@ export class Connection {
 	}
 
 	/** Sends a request and answers with its response: `settle` runs as the response is read, before any later line is. */
-	send(method: string, params: object, settle: (outcome: Outcome) => void, written?: (error?: Error | null) => void): void {
+	send(method: string, params: object, settle: (outcome: Outcome) => void,
+		written?: (error?: Error | null) => void, queued?: StartupNotice): void {
 		if (!this.active) {
 			written?.(connectionClosed());
 			settle({ error: connectionClosed() });
 			return;
 		}
 		const id = this.nextId++;
-		this.pending.set(id, settle);
+		this.pending.set(id, { settle, queued });
 		this.write({ jsonrpc: '2.0', id, method, params }, written);
 	}
 
-	ask(method: string, params: object, waitMs?: number): Promise<unknown> {
-		const answer = new Promise((resolve, reject) => this.send(method, params, outcome => outcome.error ? reject(outcome.error) : resolve(outcome.result)));
+	ask(method: string, params: object, waitMs?: number, queued?: StartupNotice): Promise<unknown> {
+		const answer = new Promise((resolve, reject) =>
+			this.send(method, params, outcome => outcome.error ? reject(outcome.error) : resolve(outcome.result), undefined, queued));
 		if (waitMs === undefined) {
 			return answer;
 		}
@@ -360,10 +364,21 @@ export class Connection {
 			this.on.watchEnded(message.params as WatchEndedParams);
 		} else if (message.method === 'closing') {
 			this.on.closing();
+		} else if (message.method === 'start_queued') {
+			// CALL-15: progress belongs to the request on this connection.
+			const params = message.params as StartQueuedParams | undefined;
+			if (params && Number.isSafeInteger(params.id) && Number.isSafeInteger(params.limit) && params.limit > 0) {
+				const waiting = this.pending.get(params.id);
+				if (waiting?.queued) {
+					const queued = waiting.queued;
+					waiting.queued = undefined;
+					queued(params.limit);
+				}
+			}
 		} else if (message.method === undefined && typeof message.id === 'number' && Number.isSafeInteger(message.id)) {
-			const settle = this.pending.get(message.id);
+			const waiting = this.pending.get(message.id);
 			this.pending.delete(message.id);
-			settle?.(message.error ? { error: errorOf(message.error) } : { result: message.result });
+			waiting?.settle(message.error ? { error: errorOf(message.error) } : { result: message.result });
 		} else if (message.error) {
 			this.on.log(`Facade Framework refused a request without an ID: ${message.error.message}`);
 		}

@@ -2,6 +2,7 @@
 	"the previous start could not be confirmed": "이전 시작을 확인할 수 없었습니다",
 	"{0} is no longer running. Start a new agent or resume a previous session.": "{0}이(가) 더 이상 실행 중이 아닙니다. 새 에이전트를 시작하거나 이전 세션을 계속하세요.",
 	"the workspace closed before Facade Code could reconnect": "Facade Code가 다시 연결되기 전에 작업 영역이 닫혔습니다",
+	"Waiting to start: this machine is already starting {0} agents.": "시작 대기 중: 이 컴퓨터에서는 이미 에이전트 {0}개가 시작 중입니다.",
 	"no saved session was found": "저장된 세션을 찾을 수 없습니다",
 	"Facade Code unpinned {0} because its saved session is no longer available. Start a new agent.": "저장된 세션을 더 이상 사용할 수 없어 Facade Code에서 {0}을(를) Unpin했습니다. 새 에이전트를 시작하세요.",
 	"Unpin": "Unpin",

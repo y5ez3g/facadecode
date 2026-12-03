@@ -2,6 +2,7 @@
 	"the previous start could not be confirmed": "предыдущий запуск не удалось подтвердить",
 	"{0} is no longer running. Start a new agent or resume a previous session.": "{0} больше не работает. Запустите нового агента или продолжите предыдущую беседу.",
 	"the workspace closed before Facade Code could reconnect": "рабочая область была закрыта до того, как Facade Code смог переподключиться",
+	"Waiting to start: this machine is already starting {0} agents.": "Ожидание запуска: на этой машине уже идёт запуск агентов ({0}).",
 	"no saved session was found": "сохранённая беседа не найдена",
 	"Facade Code unpinned {0} because its saved session is no longer available. Start a new agent.": "Facade Code выполнил Unpin для {0}, поскольку сохранённая беседа больше недоступна. Запустите нового агента.",
 	"Unpin": "Unpin",

@@ -86,8 +86,8 @@ pub(crate) fn start(
         effort: None,
     };
     let requested = facade_base::perf_now!();
-    let (started, _) = client
-        .call_with_request_id::<AgentStart>(args, false)
+    let started = client
+        .call_reporting_start::<AgentStart>(args, waiting_to_start)
         .map_err(|error| {
             errors::start_failed(cli, selected.as_deref(), worktree.as_deref(), error)
         })?;
@@ -105,6 +105,11 @@ pub(crate) fn start(
         println_or_end!("Worktree: {}", single_line(&started.agent.cwd));
     }
     Ok(None)
+}
+
+/// START-63: Shell reports the destination's wait while the original call stays open.
+fn waiting_to_start(limit: u32) {
+    eprintln!("Waiting to start: this machine is already starting {limit} agents.");
 }
 
 fn available_clis(
@@ -195,15 +200,18 @@ pub(crate) fn resume(
     let mut env = terminal_environment(terminal);
     env.insert("PWD".into(), current_dir()?);
     let resumed = client
-        .call::<AgentResume>(ResumeArgs {
-            target: ResumeTarget::Selector {
-                selector: reference.clone(),
-                scope: None,
-                folder: None,
+        .call_reporting_start::<AgentResume>(
+            ResumeArgs {
+                target: ResumeTarget::Selector {
+                    selector: reference.clone(),
+                    scope: None,
+                    folder: None,
+                },
+                env: Some(env),
+                size: Size { cols, rows },
             },
-            env: Some(env),
-            size: Size { cols, rows },
-        })
+            waiting_to_start,
+        )
         .map_err(|error| errors::agent_failed(AgentCommand::Resume, &reference, error))?;
     let cli = &resumed.agent.cli;
     if terminal.view.is_some() {

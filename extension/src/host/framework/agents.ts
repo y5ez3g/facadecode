@@ -20,7 +20,7 @@ import { agentFacts, agentKey, referenceOf, referenceOfPin } from './agentFacts'
 import { restoreFrameworkPins } from './pinRestore';
 import { confirmsLegacyResume, LegacySessionGone, matchesLegacyPin, recoverLegacyPin, verifyLegacyRestart } from './legacyRecovery';
 import { TerminalAgentError, type FrameworkTerminals } from './terminals';
-import { DaemonError, type FrameworkLink } from './types';
+import { DaemonError, type FrameworkLink, type StartupNotice } from './types';
 import type { FrameworkWorkspace, WorkspacePinFailure } from './workspace';
 
 type AgentInfo = DaemonOperations['agent.inspect']['result']['agent'];
@@ -193,7 +193,8 @@ export class FrameworkAgents implements vscode.Disposable {
 	}
 
 	async start(input: StartArgs, onStarted: (agent: Pick<AgentInfo, 'reference' | 'address' | 'cwd'>) => void): Promise<RunId | undefined> {
-		const record = await this.startRecord(input, `start-${randomBytes(16).toString('hex')}`);
+		const requestId = `start-${randomBytes(16).toString('hex')}`;
+		const record = await this.waitingToStart(queued => this.startRecord(input, requestId, queued));
 		const model = record.model ?? input.model;
 		const effort = record.effort ?? input.effort;
 		const run = agentKey(record.reference);
@@ -210,18 +211,38 @@ export class FrameworkAgents implements vscode.Disposable {
 		return this.show(record);
 	}
 
-	private async startRecord(input: StartArgs, requestId: string): Promise<AgentInfo> {
+	private async startRecord(input: StartArgs, requestId: string, queued?: StartupNotice): Promise<AgentInfo> {
 		const args: StartArgs = {
 			...input,
 			env: input.scope?.kind === 'machine' ? undefined : this.deps.environment(input.folder),
 			request_id: requestId
 		};
-		return (await this.deps.link.call('agent.start', args)).agent;
+		return (await this.deps.link.call('agent.start', args, queued)).agent;
 	}
 
 	async resume({ target, machine_id, folder }: ResumeCandidate): Promise<RunId | undefined> {
 		// TAB-39: the row carries the destination folder for both an ended agent and a saved session.
-		return this.show(await this.resumeOn(machine_id, target, folder));
+		const record = await this.waitingToStart(queued => this.resumeOn(machine_id, target, folder, queued));
+		return this.show(record);
+	}
+
+	/** CALL-15: a queued foreground launch keeps its progress until its original call settles. */
+	private async waitingToStart<T>(run: (queued: StartupNotice) => Promise<T>): Promise<T> {
+		let finish = () => {};
+		const finished = new Promise<void>(resolve => { finish = resolve; });
+		let shown = false;
+		try {
+			return await run(limit => {
+				if (shown) { return; }
+				shown = true;
+				void vscode.window.withProgress({
+					location: vscode.ProgressLocation.Notification,
+					title: vscode.l10n.t('Waiting to start: this machine is already starting {0} agents.', limit)
+				}, () => finished);
+			});
+		} finally {
+			finish();
+		}
 	}
 
 	/** WIN-28: expose the resumed identity even when only opening its tab fails. */
@@ -757,15 +778,15 @@ export class FrameworkAgents implements vscode.Disposable {
 		}
 	}
 
-	private async resumeOn(machineId: string, target: ResumeTarget, folder?: string): Promise<AgentInfo> {
-		return (await this.requestResume(machineId, target, folder)).agent;
+	private async resumeOn(machineId: string, target: ResumeTarget, folder?: string, queued?: StartupNotice): Promise<AgentInfo> {
+		return (await this.requestResume(machineId, target, folder, queued)).agent;
 	}
 
-	private requestResume(machineId: string, target: ResumeTarget, folder?: string): Promise<DaemonOperations['agent.resume']['result']> {
+	private requestResume(machineId: string, target: ResumeTarget, folder?: string, queued?: StartupNotice): Promise<DaemonOperations['agent.resume']['result']> {
 		return this.deps.link.call('agent.resume', {
 			target, size: INITIAL_TERMINAL_SIZE,
 			...(machineId === this.deps.link.machineId ? { env: this.deps.environment(folder) } : {})
-		});
+		}, queued);
 	}
 
 	/** The running managed agent with this machine, CLI and session, as the watch last reported it (AGENT-25 case 2). */
@@ -914,7 +935,9 @@ export class FrameworkAgents implements vscode.Disposable {
 		if (chosen === resume) {
 			let resumed: AgentInfo;
 			try {
-				resumed = await this.resumeOn(record.reference.machine_id, { kind: 'agent', reference: record.reference }, record.cwd);
+				resumed = await this.waitingToStart(queued => this.resumeOn(
+					record.reference.machine_id, { kind: 'agent', reference: record.reference }, record.cwd, queued
+				));
 			} catch (error) {
 				this.notifyError(failureText('resume', target, error));
 				return;

@@ -16,7 +16,7 @@ import {
 } from './rpc';
 import {
 	DaemonError, type AttachListener, type AttachWatchArgs, type EditorCalls, type EditorTopic,
-	type FrameworkLink, type RawInputArgs, type ResizeAttach, type WatchListener
+	type FrameworkLink, type RawInputArgs, type ResizeAttach, type StartupNotice, type WatchListener
 } from './types';
 
 /** How long one connection to the socket may take. */
@@ -118,7 +118,7 @@ class Link implements FrameworkLink {
 		await this.reach(START_WAIT_MS);
 	}
 
-	async call<Op extends keyof EditorCalls>(op: Op, args: EditorCalls[Op]['args']): Promise<EditorCalls[Op]['result']> {
+	async call<Op extends keyof EditorCalls>(op: Op, args: EditorCalls[Op]['args'], queued?: StartupNotice): Promise<EditorCalls[Op]['result']> {
 		const machine = this.machine;
 		let afterGeneration = 0;
 		for (; ;) {
@@ -134,7 +134,7 @@ class Link implements FrameworkLink {
 			if (!this.hello?.ops.includes(op)) { throw unsupported(); }
 			const generation = this.generation;
 			try {
-				return await connection.ask('call', { op, args }) as EditorCalls[Op]['result'];
+				return await connection.ask('call', { op, args }, undefined, queued) as EditorCalls[Op]['result'];
 			} catch (err) {
 				if (!(err instanceof DaemonError && err.reason === 'upgrading')) {
 					throw err;
