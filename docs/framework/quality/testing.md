@@ -143,6 +143,12 @@ for that ID with the same test home. Check both a saved route and a machine whos
 absent. The elevated Shell must remove only that machine's marked lines. The test uses process-local
 paths and leaves the machine's OpenSSH configuration untouched.
 
+For a general revocation I/O error (SEC-36, DAPI-38), the machines scenario
+`authorization::remove_reports_a_failed_revocation_with_the_completed_route` puts a directory at the test
+authorization lock path. It checks the error receipt for an IDE client with a saved route and a Terminal client
+after that route is gone. It retries from the Shell with the same full machine ID before and after repairing the
+lock, and checks the authorization file after each operation.
+
 The TERM-48 checkpoint tests release a slot with multiple screens waiting, then give the later
 screen repeated output. The earlier request gets the slot and publishes without further output.
 The full-log test verifies that a required checkpoint starts while both optional slots are in use.

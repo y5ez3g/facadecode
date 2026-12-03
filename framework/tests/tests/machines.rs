@@ -4033,6 +4033,53 @@ mod authorization {
         );
     }
 
+    /// SEC-36, DAPI-38: a revocation error preserves the completed route result and the ID
+    /// the local Shell needs to retry.
+    #[test]
+    fn remove_reports_a_failed_revocation_with_the_completed_route() {
+        let local = TestHome::new("revoke-source");
+        let remote = TestHome::new("revoke-receiver");
+        let (local_id, _, _, remote_keys) = pair(&local, &remote);
+        let added = add_pair(&local, &remote);
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        kept_key(&local, &remote_keys, "laptop", &local_id);
+        let original = fs::read(&remote_keys.authorized).unwrap();
+        let lock = remote_keys.authorized.with_extension("facade-lock");
+        fs::remove_file(&lock).unwrap();
+        fs::create_dir(&lock).unwrap();
+
+        for (kind, had_route) in [("ide", true), ("terminal", false)] {
+            let mut wire = DaemonTestClient::open(&remote);
+            let welcome = wire.request(
+                "hello",
+                json!({ "api_versions": DAEMON_API_VERSIONS, "build": "test", "kind": kind }),
+            );
+            assert_eq!(welcome["result"]["api_version"], 1, "{welcome}");
+            let reply = wire.call("machine.remove", json!({ "machine": local_id }));
+            assert_eq!(error_reason(&reply), "unavailable", "{reply}");
+            assert_eq!(
+                reply["error"]["message"],
+                "Could not revoke SSH authorization for laptop on this machine"
+            );
+            let receipt = &reply["error"]["data"]["details"]["removed"];
+            assert_eq!(receipt["machine_id"], local_id, "{receipt}");
+            assert_eq!(receipt.get("transport").is_some(), had_route, "{receipt}");
+            assert_eq!(fs::read(&remote_keys.authorized).unwrap(), original);
+        }
+
+        let retry = remote.run_facade(&["machine", "remove", &local_id]);
+        assert_eq!(retry.status.code(), Some(1), "{}", stderr(&retry));
+        assert_eq!(fs::read(&remote_keys.authorized).unwrap(), original);
+        fs::remove_dir(&lock).unwrap();
+        let retry = remote.run_facade(&["machine", "remove", &local_id]);
+        assert_eq!(retry.status.code(), Some(0), "{}", stderr(&retry));
+        assert_eq!(stdout(&retry), "No saved connection to laptop.\n");
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial
+        );
+    }
+
     /// SEC-36: a machine that added this one with a password keeps no key here once it is
     /// removed, though this machine never saved a connection to it.
     #[test]

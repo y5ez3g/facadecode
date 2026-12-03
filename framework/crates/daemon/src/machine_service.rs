@@ -63,6 +63,12 @@ pub(crate) enum MachineStream {
     Foreground(FrontConnection, WorkGuard),
 }
 
+pub(crate) enum AuthorizationRevocation {
+    Complete,
+    RequiresAdministrator,
+    Failed,
+}
+
 pub(crate) fn agent_caller(info: &ManagedAgent) -> wire::Caller {
     wire::Caller::Agent {
         agent: api::wire_ref(&info.reference()),
@@ -585,7 +591,7 @@ impl Daemon {
     pub(crate) async fn remove_machine(
         &self,
         args: wire::MachineRemoveArgs,
-    ) -> Result<(wire::MachineRemoveResult, bool), ErrorBody> {
+    ) -> Result<(wire::MachineRemoveResult, AuthorizationRevocation), ErrorBody> {
         let _changing = self.machine_changes.lock().await;
         let (id, name, known) = if let Some(id) = args.expected_machine_id {
             if !is_uuid_v4(&id) {
@@ -628,7 +634,7 @@ impl Daemon {
         if saved.is_some() {
             self.network.remove_saved(machine_id);
         }
-        let authorization_requires_administrator = self.revoke_ssh_authorization(machine_id, &name);
+        let authorization = self.revoke_ssh_authorization(machine_id, &name);
         let route = self
             .network
             .machines()
@@ -651,13 +657,13 @@ impl Daemon {
             reachable,
             via,
         };
-        Ok((removed, authorization_requires_administrator))
+        Ok((removed, authorization))
     }
 
     /// SEC-36: revokes the lines this account's authorized_keys keeps for `machine_id`, under the
-    /// file's own lock, replacing the file whole with its permissions kept. Returns whether an
-    /// Administrators file must be updated from an elevated process (SEC-33).
-    fn revoke_ssh_authorization(&self, machine_id: &str, name: &str) -> bool {
+    /// file's own lock, replacing the file whole with its permissions kept. An Administrators file
+    /// that requires elevation reports that separately from other failures (SEC-33).
+    fn revoke_ssh_authorization(&self, machine_id: &str, name: &str) -> AuthorizationRevocation {
         let revoked = blocking_in_place(|| {
             let file = facade_base::ssh::authorization_file()?;
             let revoked = file.revoke_peer(machine_id)?;
@@ -679,10 +685,14 @@ impl Daemon {
                         "could not revoke the SSH authorization of machine {name} ({machine_id}): {error:#}"
                     ),
                 );
-                return error.is::<AuthorizationRequiresAdministrator>();
+                return if error.is::<AuthorizationRequiresAdministrator>() {
+                    AuthorizationRevocation::RequiresAdministrator
+                } else {
+                    AuthorizationRevocation::Failed
+                };
             }
         }
-        false
+        AuthorizationRevocation::Complete
     }
 
     pub(crate) async fn rename_local_machine(

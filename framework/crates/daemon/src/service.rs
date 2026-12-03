@@ -19,6 +19,7 @@ use facade_base::model::message::{Message, sender_role_label};
 use facade_base::model::terminal::DEFAULT_SCREEN_LINES;
 use facade_base::model::terminal::MAX_SCREEN_LINES;
 use facade_base::model::terminal::TerminalColors;
+use facade_base::model::terminal::display_name;
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::sockets::{ServerReader, ServerWriter};
 use facade_base::start::LaunchColors;
@@ -41,7 +42,7 @@ use crate::agent::{AgentCommand, AgentHandle, Input, MAX_INPUT_BYTES, Typing, Ty
 use crate::api;
 use crate::delivery::{InputWait, SendControl};
 use crate::lifecycle::{Work, WorkGuard};
-use crate::machine_service::{AgentAddresses, MachineStream};
+use crate::machine_service::{AgentAddresses, AuthorizationRevocation, MachineStream};
 use crate::network_operations::{
     LIST_DEADLINE, QueriedAgents, Query, machine_query_result, machine_selector, require_person,
 };
@@ -418,29 +419,34 @@ impl Daemon {
             }
             if let wire::DaemonCall::MachineRemove(args) = call {
                 require_person(caller).map_err(api::project_error)?;
-                let (removed, authorization_requires_administrator) = self
+                let (removed, authorization) = self
                     .remove_machine(args)
                     .await
                     .map_err(api::project_error)?;
-                if authorization_requires_administrator {
-                    // SEC-33, SEC-36: only the local person can receive the saved route receipt.
-                    let mut error = api::error(
-                        "unavailable",
-                        format!(
-                            "Could not revoke SSH authorization. Run 'facade machine remove {}' in an Administrator terminal.",
-                            removed.machine_id
-                        ),
-                    );
-                    if incoming.is_none() && caller.machine_id() == self.machine_id {
-                        error
-                            .data
-                            .details
-                            .get_or_insert_default()
-                            .insert("removed".into(), value_of(removed));
+                let message = match authorization {
+                    AuthorizationRevocation::Complete => {
+                        return Ok(CallResult::serialized(removed));
                     }
-                    return Err(error);
+                    AuthorizationRevocation::RequiresAdministrator => format!(
+                        "Could not revoke SSH authorization. Run 'facade machine remove {}' in an Administrator terminal.",
+                        removed.machine_id
+                    ),
+                    AuthorizationRevocation::Failed => {
+                        let name =
+                            display_name(removed.name.as_deref().unwrap_or(&removed.machine_id));
+                        format!("Could not revoke SSH authorization for {name} on this machine")
+                    }
+                };
+                let mut error = api::error("unavailable", message);
+                // SEC-36, DAPI-38: only the local person can receive the saved route receipt.
+                if incoming.is_none() && caller.machine_id() == self.machine_id {
+                    error
+                        .data
+                        .details
+                        .get_or_insert_default()
+                        .insert("removed".into(), value_of(removed));
                 }
-                return Ok(CallResult::serialized(removed));
+                return Err(error);
             }
             let deadline = send.deadline.or_else(|| {
                 incoming

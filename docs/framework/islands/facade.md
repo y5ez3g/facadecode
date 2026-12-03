@@ -338,7 +338,7 @@ session keeps for 10 idle minutes, with the
 `machine connect` command for this target. A relative `--home` is refused before SSH runs.
 
 `remove` deletes the local saved connection and revokes Facade Framework-marked local authorization for the other machine
-with zero SSH. If Windows requires elevation for the authorization file, the daemon's error carries the
+with zero SSH. If revocation fails, the local daemon error carries the
 completed route receipt and the Shell retries revocation in its own process using that machine ID
 (SEC-33, SEC-36, DAPI-38). `remove --bidirectional` first uses the saved SSH login to confirm the remote machine ID and
 request reciprocal cleanup. The remote side checks authorization even when a saved return connection is absent.
