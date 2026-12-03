@@ -194,8 +194,10 @@ machine to assess startup latency and the concurrency limit.
 For the old v1 route and Shell checks, set `FACADE_TEST_RELEASE_003` to the absolute path of the
 verified 0.0.3 `facade` program with its adjacent relay. Run the ignored startup queue cases in
 `machines` and `prompts` through `cargo test -- --ignored --exact`, in an isolated home as for
-the other real-build checks. The previous intermediary's method refusal must leave the final
-start reply intact.
+the other real-build checks. The old Shell scenario stamps the candidate with the workspace
+version and a dated build. It checks the daemon PID and build before and after filling the slot
+and again after the prior Shell receives its reply. The previous intermediary's method refusal
+must leave the final start reply intact.
 
 ### How to add a test
 

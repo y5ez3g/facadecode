@@ -153,8 +153,12 @@ fn an_old_shell_finishes_a_start_queued_by_the_current_daemon() {
     let facade = candidate.join("facade");
     copy_executable(&programs.facade, &facade);
     install_program(&candidate, "facade-mcp", &programs.mcp);
-    // A published build otherwise ranks ahead of a debug build with no source date.
-    let build = "0.0.3+framework.2000000000.a6a6a6a6";
+    // Keep the workspace version so its Shell can fill and release the slot on this daemon.
+    // A dated build also ranks ahead of the published build if their versions match.
+    let build = format!(
+        "{}+framework.2000000000.a6a6a6a6",
+        env!("CARGO_PKG_VERSION")
+    );
     std::fs::write(candidate.join("facade.test-build"), format!("{build}\n")).unwrap();
     let daemon = home
         .command(facade)
@@ -163,8 +167,22 @@ fn an_old_shell_finishes_a_start_queued_by_the_current_daemon() {
         .output()
         .unwrap();
     assert!(daemon.status.success(), "{}", stderr(&daemon));
-    assert_eq!(home.hello_result().unwrap()["build"], build);
+    let daemon_identity = || {
+        let hello = home
+            .hello_result()
+            .expect("the candidate daemon answers hello");
+        let pid = hello["pid"].as_u64().expect("the daemon PID");
+        let build = hello["build"].as_str().expect("the daemon build");
+        (pid, build.to_owned())
+    };
+    let initial_daemon = daemon_identity();
+    assert_eq!(initial_daemon.1, build);
     let holder = home.start_named_fake("holder", &[("FAKECLI_MCP_DELAY_MS", "120000")]);
+    assert_eq!(
+        daemon_identity(),
+        initial_daemon,
+        "filling the slot replaced the daemon"
+    );
     let mut shell = home
         .command(old)
         .args(["start", "-d", "-n", "older-shell", "fake"])
@@ -180,7 +198,11 @@ fn an_old_shell_finishes_a_start_queued_by_the_current_daemon() {
     assert!(answer.status.success(), "{}", stderr(&answer));
     assert!(stdout(&answer).starts_with("Started older-shell "));
     assert!(!stderr(&answer).contains("Waiting to start:"));
-    assert_eq!(home.hello_result().unwrap()["build"], build);
+    assert_eq!(
+        daemon_identity(),
+        initial_daemon,
+        "the old Shell finished on a different daemon"
+    );
 }
 
 /// START-63 and ENG-9: the current Shell honors an older daemon's ordinary start reply.
