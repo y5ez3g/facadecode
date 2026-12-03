@@ -164,7 +164,7 @@
 			"Root": ["FrameworkAgents"]
 		},
 		"host/framework/catalog.ts": {
-			"Root": ["LaunchLocationHistory", "FrameworkLocations"]
+			"Root": ["LaunchLocationHistory", "FrameworkLocations", "folderGone", "isFolderOnDisk"]
 		},
 		"host/framework/connection.ts": {
 			"Root": ["connectFramework"]

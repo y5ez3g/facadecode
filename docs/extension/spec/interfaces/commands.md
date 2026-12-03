@@ -106,7 +106,7 @@ The same actions have other ways in, which do not run these commands but do what
 | Pin Agent, Unpin Agent | The card's Pin button ([VIEW-12](../panel.md)) |
 | Show Agent Details | The card's ⓘ ([VIEW-32](../panel.md)) |
 | Open Settings | New Agent's `No Usable CLI` row ([PICK-20](../pickers.md)); the notification of an unusable `facade.home` opens the same tab at that setting ([WIN-6](../window.md)) |
-| Edit in facade.json | The link in `facade.home`'s description; an error notification the settings file caused ([EXT-11](../overview.md)); New Agent's `Invalid Configuration` row ([PICK-20](../pickers.md)) |
+| Edit in facade.json | The link in `facade.home`'s description; an error notification the settings file caused ([EXT-11](../overview.md)); the warning New Agent shows for a problem of the settings file ([PICK-20](../pickers.md)) |
 
 Each menu groups its items as the editor draws groups, with a line between groups:
 

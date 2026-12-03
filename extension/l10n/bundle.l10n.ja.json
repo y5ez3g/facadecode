@@ -200,8 +200,6 @@
 	"No CLI is available on {0}. Install or configure one on that machine.": "{0} で使用できる CLI がありません。そのマシンに CLI をインストールするか、構成してください。",
 	"No Usable CLI": "使用できる CLI がありません",
 	"Open Settings to add a CLI": "設定を開いて CLI を追加",
-	"Invalid Configuration": "無効な構成",
-	"{0} · Edit in facade.json to resolve": "{0} · facade.json で編集して解決",
 	"Select a CLI to start a new agent, type to filter": "新しいエージェントを起動する CLI を選択 (入力してフィルター)",
 	"Could not start {0}: {1}.": "{0} を起動できませんでした: {1}。",
 	"New Agent · Name": "新しいエージェント · 名前",

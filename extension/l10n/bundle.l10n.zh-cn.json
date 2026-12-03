@@ -200,8 +200,6 @@
 	"No CLI is available on {0}. Install or configure one on that machine.": "{0} 上没有可用的 CLI。请在该机器上安装或配置 CLI。",
 	"No Usable CLI": "没有可用的 CLI",
 	"Open Settings to add a CLI": "打开设置以添加 CLI",
-	"Invalid Configuration": "配置无效",
-	"{0} · Edit in facade.json to resolve": "{0} · 请编辑 facade.json 以解决此问题",
 	"Select a CLI to start a new agent, type to filter": "选择 CLI 以启动新的 Agent，输入即可筛选",
 	"Could not start {0}: {1}.": "无法启动 {0}：{1}。",
 	"New Agent · Name": "新建 Agent · 名称",

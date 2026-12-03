@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Changed
+
+- **New Agent...** lists only the CLIs you can start. A problem in your settings file shows once in a notification
+  with **Edit in facade.json**. ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+
+### Fixed
+
+- **New Agent...** and its **Location** step work in a window whose workspace folder was deleted.
+  ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+
 ## 0.1.6
 
 Facade Extension 0.1.6 includes Facade Framework 0.0.3.

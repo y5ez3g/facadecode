@@ -295,6 +295,8 @@ export function pickLoaded<T extends vscode.QuickPickItem>(flow: Flow, deps: { r
 	readonly accepts?: (row: T) => boolean;
 	readonly back?: boolean;
 	readonly matchesHidden?: (row: T, query: string) => boolean;
+	/** Whether a failed load leaves the step up with the rows it has, rather than going back or ending the flow (PICK-25). */
+	readonly staysOnFailure?: boolean;
 }) {
 	return flow.pick<T>({
 		title: options.title, placeholder: options.placeholder, items: options.initial ?? [], busy: true,
@@ -319,7 +321,9 @@ export function pickLoaded<T extends vscode.QuickPickItem>(flow: Flow, deps: { r
 			const search = matchesHidden && picker.onDidChangeValue(showRows);
 			const failed = (error: unknown) => {
 				if (open) {
-					if (options.back) { goBack(); } else { flow.close(); }
+					if (options.staysOnFailure) { picker.busy = false; }
+					else if (options.back) { goBack(); }
+					else { flow.close(); }
 					deps.notifyError(error);
 				}
 			};

@@ -134,15 +134,18 @@ the picker has the look, else in the description (PICK-6, PICK-8). `nativeLook` 
 `alwaysVisible`; it answers false where `update` is missing or throws.
 
 **New Agent.** `newAgent` shows one busy step and fills it once (`pickLoaded`). `initialTarget` takes this machine's
-last folder where `stat` finds a folder there, else the workspace's first folder, else the home folder; its location
+last folder where `isFolder` finds a folder there, else the workspace's first folder it finds there, else the home
+folder; its location
 comes from `locationAt`, else from one `readFolder` (PICK-16, PICK-17). Its CLI list comes from `CliLists`: one kept
 for that machine and folder is drawn at once and asked for again, the answer kept for the next New Agent; with none
 kept, one `cli.list` is asked before drawing. The step keeps its list while the person names the agent or goes back,
 and a chosen location's list comes the same way (PICK-18). `prefetchClis` keeps the start folder's list once the
-workspace has loaded. `cliRows` draws the usable CLIs; on this machine, `No Usable CLI` where none is usable, and a
-row from `settingsProblemRow` for each entry with a problem of its own and for a problem of the whole file; the
+workspace has loaded. `cliRows` draws the usable CLIs; on this machine, `No Usable CLI` where none is usable; the
 placeholder where the location or its CLIs cannot be read, or another machine has no usable CLI; and the Options rows
-(PICK-18, PICK-20). `Location` runs `chooseLocation`, which shows the step at once through `pickLoaded` with this
+(PICK-18, PICK-20). The settings file's problems on this machine, each entry's own and the whole file's
+(`settingsProblemsOf`), are no rows: `CliLists.unsaid` keeps those the window has said, and `settingsProblem` says
+each new one in a warning with Edit in facade.json. `Location` runs `chooseLocation`, which shows the step at once
+through `pickLoaded` with this
 machine's rows from memory, then adds, as each answers, the rows of the workspace's read and those of the other
 machines' agents' folders, reading on its machine one that memory does not know (`readPeers`), each listed worktree's
 repository with them (PICK-24, PICK-25). `New Location...` asks for the machine where the machines watch lists
@@ -171,6 +174,8 @@ Exports other islands use, from `extension/islands.json` `interfaces`:
 | --- | --- | --- | --- |
 | `FrameworkLocations` | `host/framework/catalog.ts` | Root, and through it Panel and pickers as `LocationCatalog` | The window's locations: the workspace's catalog and each folder read |
 | `LaunchLocationHistory` | `host/framework/catalog.ts` | Root, which gives it to New Agent as its `preferences` | The last CLI and this machine's last folder, in the workspace's state |
+| `folderGone` | `host/framework/catalog.ts` | Root, which gives it to `FrameworkLocations` as its `gone` | Whether a workspace folder whose read failed is gone from this machine's disk (PICK-56) |
+| `isFolderOnDisk` | `host/framework/catalog.ts` | Root, which gives it to New Agent as its `isFolder` | Whether a path is a folder on this machine's disk, for the start folder (PICK-16) |
 | `startEnvironment` | `host/framework/environment.ts` | Root | The `env` of a start, resume or CLI list on this machine |
 | `facadeInTerminals` | `host/framework/environment.ts` | Root | The window's terminals' variables |
 | `FacadeCommand` | `host/framework/environment.ts` | Root | Install 'facade' Command in PATH and its context key |

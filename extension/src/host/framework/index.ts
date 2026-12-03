@@ -22,7 +22,7 @@ import { FACADE_PROGRAM } from './daemonTypes';
 import { optionalTerminalOwner } from '../windowComponent';
 import { agentKey } from './agentFacts';
 import { FrameworkAgents } from './agents';
-import { LaunchLocationHistory, FrameworkLocations } from './catalog';
+import { LaunchLocationHistory, FrameworkLocations, folderGone, isFolderOnDisk } from './catalog';
 import { connectFramework } from './connection';
 import { facadeShell } from './machines';
 import { FrameworkTerminals } from './terminals';
@@ -134,7 +134,8 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			onDidChangeFolders: listener => vscode.workspace.onDidChangeWorkspaceFolders(() => listener(undefined)),
 			list: args => link.call('location.list', args),
 			hostMachineId: () => link.machineId,
-			log
+			log,
+			gone: folderGone
 		});
 		disposables.push(locations);
 		const launchHistory = new LaunchLocationHistory(context.workspaceState, log, () => link.machineId);
@@ -228,6 +229,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 				hostMachineId: () => link.machineId,
 				machines: () => [...machines.values()],
 				preferences: launchHistory,
+				isFolder: isFolderOnDisk,
 				agentFolders: () => agents.list().filter(run => run.framework)
 					.map(run => ({ machine: run.framework!.reference.machine_id, folder: run.cwd })),
 				listClis: args => {
@@ -244,6 +246,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 				resume: candidate => withSettingsError(candidate.machine_id === link.machineId, () => agents.resume(candidate)),
 				isSettingsError: error => error instanceof HostSettingsError,
 				human: { error: reportError },
+				settingsProblem: problem => human.warning(problem, { settingsFile: true }),
 				notifyError,
 				icons: icon
 			},

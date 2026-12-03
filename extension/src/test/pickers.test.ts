@@ -199,7 +199,8 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				onDidChange: unexpected,
 				workspaceLocations: unexpected, placeOf: unexpected, locationAt: unexpected, readFolder: unexpected
 			},
-			preferences: { preferences: () => ({}) }, agentFolders: () => [], isSettingsError: () => false, human: { error: unexpected },
+			// The tests' workspace folders are paths alone: each counts as a folder on the disk unless a test says otherwise
+			preferences: { preferences: () => ({}) }, isFolder: async () => true, agentFolders: () => [], isSettingsError: () => false, human: { error: unexpected }, settingsProblem: unexpected,
 			hostMachineId: () => 'local-id', machines: () => [],
 			listClis: unexpected, listResumes: unexpected, start: unexpected, resume: unexpected,
 			select: unexpected, notifyError: unexpected, icons: cli => cli, facade: { terminal: unexpected }, renameMachine: unexpected, removeMachine: unexpected,
@@ -297,7 +298,8 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 						{ ...shared, source_folder: DOCS.path }
 					] };
 				},
-				log: { event: assert.fail }
+				log: { event: assert.fail },
+				gone: async () => false
 			});
 			try {
 				await locations.refresh();
@@ -444,7 +446,8 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 					assert.ok(found);
 					return { locations: [{ location_id: 'loc-home', path: found.home, label: 'Login home', kind: 'folder' }] };
 				},
-				log: { event: assert.fail }
+				log: { event: assert.fail },
+				gone: async () => false
 			});
 			try {
 				const { newAgent } = frameworkPickers({
@@ -509,8 +512,10 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 		const online = (machine_id: string, name: string, state: MachineInfo['state'] = 'online'): MachineInfo => ({ machine_id, short_id: machine_id.slice(0, 8), name, selector: name, state, connections: [] });
 		const codex = { cli: 'codex', display_name: 'Codex', available: true, overrides: { model: false, effort: false } };
 
-		test('PICK-16 to PICK-18: New Agent checks the saved local folder on disk, reads only unknown kinds and lists CLIs once per open', async () => {
+		test('PICK-16 to PICK-18: New Agent checks the saved local folder and each workspace folder on disk, reads only unknown kinds and lists CLIs once per open', async () => {
 			const root = fs.mkdtempSync(path.join(os.tmpdir(), 'facade-picker-'));
+			/** The workspace folders this test has deleted; every other path is checked on the disk. */
+			const deleted = new Set<string>();
 			const last = path.join(root, 'last');
 			const file = path.join(root, 'file');
 			fs.mkdirSync(last);
@@ -530,6 +535,8 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 					}
 				},
 				preferences: { preferences: () => ({ ...preferences, ...legacy }) },
+				isFolder: async folder => [SHOP.path, DOCS.path].includes(folder) ? !deleted.has(folder)
+					: fs.promises.stat(folder).then(info => info.isDirectory(), () => false),
 				machines: () => [online('local-id', 'mbp'), online('gpu-id', 'gpu')],
 				listClis: async args => {
 					asked.push(['clis', args.scope, args.folder]);
@@ -555,6 +562,11 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				await opensAt(SHOP.path, true);
 				preferences = { ...preferences, localFolder: file };
 				await opensAt(SHOP.path, true);
+				// A workspace folder deleted since the window opened is passed over for the next one, then the home folder
+				deleted.add(SHOP.path);
+				await opensAt(DOCS.path, true);
+				deleted.add(DOCS.path);
+				await opensAt(os.homedir(), true);
 				folders = [];
 				await opensAt(os.homedir(), true);
 			} finally {
@@ -644,7 +656,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			await done;
 		});
 
-		test('PICK-25: Location draws local memory first, adds complete peer and new workspace rows, and keeps its cursor', async () => {
+		test('PICK-25: Location draws local memory first, adds complete peer and new workspace rows, and keeps its cursor; a failed read of the workspace\'s folders says why and leaves it up with its rows', async () => {
 			ui.native = true;
 			let answer = Promise.resolve();
 			let workspaceReads = 0;
@@ -722,8 +734,14 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			answer = Promise.reject(new Error('workspace unavailable'));
 			ui.current!.accept('Location');
 			await settle();
-			assert.deepStrictEqual(ui.current!.labels(), ['Codex', 'Options', 'Location', 'Name']);
+			// The step stays up, no longer busy, with what memory has and New Location...; Back returns to New Agent as it was
+			const failed = ui.current!;
+			assert.deepStrictEqual([failed.title, failed.busy, failed.labels().includes('shop'), failed.labels().slice(-2)],
+				['New Agent · Location', false, true, ['Options', 'New Location...']]);
 			assert.deepStrictEqual(errors, ['Could not read locations: workspace unavailable.']);
+			failed.back();
+			await settle();
+			assert.deepStrictEqual(ui.current!.labels(), ['Codex', 'Options', 'Location', 'Name']);
 			assert.deepStrictEqual([workspaceReads, cliFolders], [2, [SHOP.path]]);
 			ui.current!.hide();
 			await done;
@@ -743,7 +761,8 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 					if (args.folders?.includes(DOCS.path)) { throw new Error('the folder /docs does not exist'); }
 					return { locations: [{ location_id: MAIN.id, path: SHOP.path, label: SHOP.name, kind: 'main', source_folder: SHOP.path }] };
 				},
-				log: { event: () => undefined }
+				log: { event: () => undefined },
+				gone: async folder => folder === DOCS.path
 			});
 			const { newAgent } = frameworkPickers({ locations, listClis: async () => ({ clis: [codex] }), human: { error: text => errors.push(text) } });
 			try {
@@ -838,8 +857,8 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			]);
 		});
 
-		test('PICK-18, SET-9: New Agent shows each local entry problem and opens facade.json when chosen', async () => {
-			const starts: StartArgs[] = [];
+		test('PICK-18, PICK-20, SET-9: New Agent lists only the usable CLIs and says each local entry problem once in this window, in Facade Framework\'s words', async () => {
+			const said: string[] = [];
 			const invalid = 'clis["Work $(wrench)"].args[2] must be a string; received true';
 			const missing = 'clis.Staging.program was not found on PATH';
 			const { newAgent } = frameworkPickers({
@@ -854,26 +873,23 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 					]
 				}),
 				preferences: { preferences: () => ({ cli: 'muse' }) },
-				start: async args => { starts.push(args); return 'run'; }
+				settingsProblem: problem => said.push(problem)
 			});
-			const done = newAgent();
-			try {
+			// Drawn fresh, then kept: the same rows, and the problems said the first time alone
+			for (const drawn of ['fresh', 'kept']) {
+				const done = newAgent();
 				await settle();
 				const picker = ui.current!;
-				assert.deepStrictEqual(picker.labels(), ['Codex', 'Muse Code', 'Work \\$(wrench)', 'Staging', 'Options', 'Location', 'Name']);
-				assert.strictEqual(picker.activeItems[0]?.label, 'Muse Code');
-				assert.strictEqual(picker.item('Work \\$(wrench)').description, 'clis["Work \\$(wrench)"].args[2] must be a string; received true · Edit in facade.json to resolve');
-				assert.strictEqual(picker.item('Staging').description, `${missing} · Edit in facade.json to resolve`);
-				picker.accept('Work \\$(wrench)');
-				await done;
-				assert.deepStrictEqual([ui.current, ui.commands, starts], [undefined, [['facade.openSettingsFile']], []]);
-			} finally {
-				ui.current?.hide();
+				assert.deepStrictEqual(picker.labels(), ['Codex', 'Muse Code', 'Options', 'Location', 'Name'], drawn);
+				assert.strictEqual(picker.activeItems[0]?.label, 'Muse Code', drawn);
+				picker.hide();
 				await done;
 			}
+			// A built-in that is not installed is no problem of the file's
+			assert.deepStrictEqual([said, ui.commands], [[invalid, missing], []]);
 		});
 
-		test('PICK-18: in a window where no CLI was used yet, New Agent\'s cursor stays on the first CLI, never on a settings problem row, and Enter starts that CLI - its list drawn fresh or kept', async () => {
+		test('PICK-18: in a window where no CLI was used yet, New Agent\'s cursor stays on the first CLI and Enter starts that CLI - its list drawn fresh or kept', async () => {
 			const starts: StartArgs[] = [];
 			const { newAgent } = frameworkPickers({
 				locations: launchCatalog(() => [SHOP]),
@@ -883,13 +899,14 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				}),
 				preferences: { preferences: () => ({}) },
 				start: async args => { starts.push(args); return 'run'; },
+				settingsProblem: () => undefined,
 				select: () => undefined
 			});
 			for (const drawn of ['fresh', 'kept']) {
 				const done = newAgent();
 				await settle();
 				const picker = ui.current!;
-				assert.deepStrictEqual(picker.labels(), ['Codex', 'Staging', 'Invalid Configuration', 'Options', 'Location', 'Name'], drawn);
+				assert.deepStrictEqual(picker.labels(), ['Codex', 'Options', 'Location', 'Name'], drawn);
 				assert.ok(!picker.activeItems.length || picker.activeItems[0]?.label === 'Codex', `${drawn}: the cursor is on ${picker.activeItems[0]?.label}`);
 				picker.accept();
 				await done;
@@ -897,18 +914,20 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			}
 		});
 
-		test('PICK-19, PICK-20: New Agent\'s rows show $(…) in a CLI\'s name, a machine\'s, a folder\'s, a typed name and a settings problem as text, never as an icon', async () => {
+		test('PICK-19, PICK-20: New Agent\'s rows show $(…) in a CLI\'s name, a machine\'s, a folder\'s and a typed name as text, never as an icon; a problem of the whole settings file is said in Facade Framework\'s words, not listed', async () => {
 			const folder: WorkspaceFolderInfo = { ...SHOP, name: '$(rocket) shop', path: '/$(rocket) shop' };
+			const said: string[] = [];
 			const { newAgent } = frameworkPickers({
 				locations: launchCatalog(() => [folder]),
 				machines: () => [online('local-id', '$(zap) mbp')],
-				listClis: async () => ({ clis: [{ ...codex, display_name: '$(beaker) Codex' }], settings_problem: 'facade.json line 3: $(error) is no CLI' })
+				listClis: async () => ({ clis: [{ ...codex, display_name: '$(beaker) Codex' }], settings_problem: 'facade.json line 3: $(error) is no CLI' }),
+				settingsProblem: problem => said.push(problem)
 			});
 			const done = newAgent();
 			await settle();
+			assert.deepStrictEqual(said, ['facade.json line 3: $(error) is no CLI']);
 			assert.deepStrictEqual(ui.current!.items.map(item => [item.label, item.description]), [
 				['\\$(beaker) Codex', undefined],
-				['Invalid Configuration', 'facade.json line 3: \\$(error) is no CLI · Edit in facade.json to resolve'],
 				['Options', undefined],
 				['Location', '\\$(rocket) shop · / · \\$(zap) mbp'],
 				['Name', 'Auto-assign']

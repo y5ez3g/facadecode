@@ -200,8 +200,6 @@
 	"No CLI is available on {0}. Install or configure one on that machine.": "Não há nenhuma CLI disponível em {0}. Instale ou configure uma CLI nessa máquina.",
 	"No Usable CLI": "Nenhuma CLI utilizável",
 	"Open Settings to add a CLI": "Abra as configurações para adicionar uma CLI",
-	"Invalid Configuration": "Configuração inválida",
-	"{0} · Edit in facade.json to resolve": "{0} · Editar no facade.json para resolver",
 	"Select a CLI to start a new agent, type to filter": "Selecione uma CLI para iniciar um novo agente; digite para filtrar",
 	"Could not start {0}: {1}.": "Não foi possível iniciar {0}: {1}.",
 	"New Agent · Name": "Novo agente · Nome",

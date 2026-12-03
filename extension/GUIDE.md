@@ -66,8 +66,8 @@ folder or, if no folder is open, your home folder. Use the controls below the li
 
 Choosing a CLI starts the agent, selects its card and opens its terminal. If the CLI asks whether to trust the
 folder, answer it in that terminal. A start that is refused says why, with **Edit in facade.json** where
-your settings file caused it. New Agent shows **No Usable CLI** where this machine has no CLI it can start,
-and **Invalid Configuration** where your settings file has a problem.
+your settings file caused it. New Agent shows **No Usable CLI** where this machine has no CLI it can start.
+A problem in your settings file shows once in a notification with **Edit in facade.json**.
 
 If the connection drops during a start, check **Go to Agent...** for the agent before starting it again.
 

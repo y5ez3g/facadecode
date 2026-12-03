@@ -49,7 +49,8 @@ flowchart LR
   open details and menu.
 - The pickers Filter Agents, Resume Agent, Go to Agent and Manage Machines, and Rename Agent's Input Box.
 - An entry's icon read from `facade.json` (`entryIcon`), the opening of `facade.json` and of the editor's Settings
-  (`frameworkSettings`, `openFacadeSettings`, `openSettingsOf`), the person's error notifications (`WindowHuman`)
+  (`frameworkSettings`, `openFacadeSettings`, `openSettingsOf`), the person's error and warning notifications
+  (`WindowHuman`)
   and the terminal that runs Shell's `facade machine add` (`facadeShell`).
 
 It writes no file. Where Edit in facade.json finds no `facade.json`, it reads this machine's `cli.list` first, so that
@@ -132,7 +133,7 @@ asked.
 | `ui/commands/agent.ts` | `targetOf`: the agent a command is about; `agentActions`: Rename Agent's Input Box, Stop Agent, Pin and Unpin, each failure said in one sentence |
 | `host/framework/machines.ts` | `facadeShell`: an editor terminal running Shell's `facade machine add` with the window's Facade home, for Add Machine and Sign In |
 | `host/framework/settings.ts` | `entryIcon`; `frameworkSettings`: Edit in facade.json, reading this machine's `cli.list` first where the file is missing; `openFacadeSettings` and `openSettingsOf`: the editor's Settings at the extension's section; `shownFile` |
-| `host/human.ts` | `WindowHuman`: one error notification, offering Edit in facade.json where the settings file caused it |
+| `host/human.ts` | `WindowHuman`: one error or warning notification, offering Edit in facade.json where the settings file caused it |
 
 ## Reference
 
