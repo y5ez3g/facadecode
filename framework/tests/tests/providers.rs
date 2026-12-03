@@ -1117,6 +1117,9 @@ fn project_configuration_is_kept_until_startup_can_restore_it() {
     );
     assert!(!stdout(&retried).contains(&prefix));
     assert!(!stand.home.daemon_log().contains(&suffix));
+    let status = stand.run(&["status"], &[]);
+    assert!(status.status.success(), "{}", stderr(&status));
+    assert_eq!(stderr(&status), stderr(&retried));
     let mut editor = DaemonTestClient::open(&stand.home);
     let hello = editor.hello("ide", DAEMON_API_VERSIONS, json!({}));
     assert_eq!(hello["result"]["api_version"], 1);
