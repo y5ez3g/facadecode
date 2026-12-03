@@ -38,6 +38,15 @@ pub fn birth(pid: u32) -> io::Result<Option<String>> {
     birth_of(process.as_handle()).map(Some)
 }
 
+pub(super) fn cpu_time(identity: &ProcessIdentity) -> io::Result<Option<Duration>> {
+    let Some(process) = open(identity.pid, PROCESS_QUERY_LIMITED_INFORMATION)? else {
+        return Ok(None);
+    };
+    let (created, ticks) = process_times(process.as_handle())?;
+    Ok((created.to_string() == identity.birth)
+        .then(|| Duration::from_nanos(ticks.saturating_mul(100))))
+}
+
 pub(super) fn started_at(birth: &str) -> Option<SystemTime> {
     const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
     const TICKS_PER_SECOND: u64 = 10_000_000;
@@ -262,6 +271,11 @@ fn open(pid: u32, access: u32) -> io::Result<Option<OwnedHandle>> {
 
 /// The birth value of `process`: its creation time in 100-nanosecond intervals since 1601.
 fn birth_of(process: BorrowedHandle<'_>) -> io::Result<String> {
+    Ok(process_times(process)?.0.to_string())
+}
+
+/// The creation time and accumulated CPU time, both in 100-nanosecond intervals.
+fn process_times(process: BorrowedHandle<'_>) -> io::Result<(u64, u64)> {
     let zero = FILETIME {
         dwLowDateTime: 0,
         dwHighDateTime: 0,
@@ -280,8 +294,9 @@ fn birth_of(process: BorrowedHandle<'_>) -> io::Result<String> {
     if read == 0 {
         return Err(io::Error::last_os_error());
     }
-    let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
-    Ok(ticks.to_string())
+    let ticks =
+        |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+    Ok((ticks(created), ticks(kernel).saturating_add(ticks(user))))
 }
 
 fn has_ended(process: BorrowedHandle<'_>) -> io::Result<bool> {

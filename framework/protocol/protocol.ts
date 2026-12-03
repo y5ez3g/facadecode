@@ -762,6 +762,12 @@ export interface StartOutcome {
 	readonly prompt: PromptOutcome;
 }
 
+/** START-63: the pending launch with this RPC ID is waiting for a slot on its destination. */
+export interface StartQueuedParams {
+	readonly id: number;
+	readonly limit: number;
+}
+
 export interface StartResult {
 	readonly agent: AgentInfo;
 	readonly prompt?: Message;

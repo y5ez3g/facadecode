@@ -7,7 +7,8 @@ use crate::address::mcp::{exact_machine_selector, format_reference, parse_machin
 use crate::process::ProcessState;
 
 use super::agent::{
-    ANSWER_WAIT, AgentRef, ManagedAgent, ManagedAgentState, ToolsState, error_words, exit_words,
+    ANSWER_WAIT, AgentRef, ManagedAgent, ManagedAgentState, StateReason, ToolsState, error_words,
+    exit_words,
 };
 use super::machine::WindowRef;
 use super::terminal::{CUT_MARK, display_name, first_control};
@@ -251,7 +252,12 @@ pub fn start_result_text_at(
         (ToolsState::Connecting, _) => lines.push("Its Facade tools are still connecting.".into()),
         (ToolsState::Unavailable, Some(reason)) => lines.push(format!(
             "Its Facade tools are unavailable: {}.",
-            reason.words()
+            agent
+                .state_detail
+                .as_ref()
+                .filter(|detail| detail.reason == Some(StateReason::ToolsUnavailable))
+                .and_then(|detail| detail.text.as_deref())
+                .unwrap_or_else(|| reason.words())
         )),
         (ToolsState::Unavailable | ToolsState::NotInjected, _) => {
             lines.push("Its Facade tools are unavailable.".into())

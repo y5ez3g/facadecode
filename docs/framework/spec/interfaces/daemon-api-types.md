@@ -521,6 +521,9 @@ guide says.
 | <a id="startoutcome"></a>`StartOutcome` | | object | |  |
 | | `agent` | `AgentInfo` | yes |  |
 | | `prompt` | `PromptOutcome` | yes |  |
+| <a id="startqueuedparams"></a>`StartQueuedParams` | | object | | START-63: the pending launch with this RPC ID is waiting for a slot on its destination. |
+| | `id` | `number` | yes | The pending start or resume's ID on this connection. |
+| | `limit` | `number` | yes | The simultaneous startup limit on its destination machine. |
 | <a id="startresult"></a>`StartResult` | | object | |  |
 | | `agent` | `AgentInfo` | yes |  |
 | | `prompt` | `Message` | no |  |
@@ -529,7 +532,7 @@ guide says.
 | | `repeated` | `boolean` | no |  |
 | <a id="statedetail"></a>`StateDetail` | | object | | More about an agent's state. |
 | | `kind` | `WaitKind` | no | What the CLI waits for, on `waiting_for_you`. |
-| | `text` | `string` | no | The CLI's own words where it gave any, on `waiting_for_you` and on an `error` the CLI reported. Untrusted text on one line. |
+| | `text` | `string` | no | The CLI's words on a wait or error, or Facade's explanation of its startup error. Untrusted text on one line. |
 | | `how` | `HowEnded` | no | How the process ended, on `ended`. Omitted when its exit status is unavailable and Facade Framework did not stop it; `exit.reason` says what is known. |
 | | `reason` | `StateReason` | no | Why nothing shows what the CLI is doing, on `unknown`, or what Facade Framework found wrong, on an `error` it found: a start that showed nothing, or tools the CLI cannot use. |
 | <a id="statereason"></a>`StateReason` | | `'not_shown' \| 'asked' \| 'taken_back' \| 'unrecognized' \| 'not_ready' \| 'tools_unavailable'` | | Why nothing shows what an agent's CLI is doing, or what Facade Framework found wrong with it. |

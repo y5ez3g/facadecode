@@ -381,6 +381,16 @@ pub struct ChangedParams {
     pub change: Value,
 }
 
+/// START-63: the pending launch with this RPC ID is waiting for a slot on its destination.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StartQueuedParams {
+    /// The pending start or resume's ID on this connection.
+    pub id: u64,
+    /// The simultaneous startup limit on its destination machine.
+    pub limit: u32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct WatchEndedParams {
     pub watch: u64,
