@@ -299,6 +299,13 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     - `is_full_draft(draft, text, hidden) -> bool` compares the fully revealed draft with the
       paste, allowing layout whitespace differences.
     - `settle_time(&PasteRule, text) -> Duration` gives the base wait plus the wait for each line.
+    - `console_typing(&Rule)` adds a pre-submission wait for Windows CLIs that read native console records.
+      The extra time is 3 ms per UTF-16 code unit for Codex and Grok Build and 1 ms for Muse Code.
+      macOS and Linux use the CLI's ordinary settle time. Windows sends line breaks as Shift+Enter for
+      Codex and Muse Code and Alt+Enter for Grok Build, because a pasted return can submit a partial draft
+      when native keys arrive far apart. For automatic delivery, these console rules and OpenCode's
+      Windows paste rule require evidence that the end of the draft has appeared.
+      [Console rule conversion](../../../framework/crates/rules/src/lib.rs) · [Daemon typist](../../../framework/crates/daemon/src/agent/typist/mod.rs) · [Delivery rules](../spec/messaging.md#per-cli)
     - `PasteRule::submit_clear_time() -> Option<Duration>` gives the hold limit once the submission key
       reaches the terminal. Where measured, `submit_clear_ms` uses the larger of the idle and working
       p99.9 times from key write to complete empty input under load, rounded up to a millisecond.

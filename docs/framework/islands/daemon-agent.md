@@ -241,7 +241,8 @@ The terminal, as a `PtyIo`, and the input waiting for it.
     inotify capacity in the background and adds the result to the existing detail text while the
     same run still has that startup error. Each failing run confirms that the kernel refuses
     another instance for the account. Concurrent failures share a count of visible inotify
-    descriptors for the daemon's account.
+    descriptors for the daemon's account for up to one second. The diagnosis relies on the Linux
+    inotify limit and `/proc`. [Startup diagnosis](../../../framework/crates/daemon/src/agent/startup_diagnostic.rs)
   - At startup the actor reads the first complete screen with a usable composer as soon as the
     input and tool gates are open (START-42, START-44, START-45, START-46). Other screen status reads
     are scheduled 200 ms after the first pending output.

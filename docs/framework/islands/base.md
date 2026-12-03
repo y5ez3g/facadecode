@@ -102,6 +102,40 @@ There are no handles or events: each part is plain functions and types, and a pa
 another only by the one-way imports above. The one thread is platform's terminal I/O thread on
 Windows.
 
+### Native I/O parameters
+
+- On Windows, one completion thread serves all the daemon's terminal handles. Its I/O completion port
+  allows one active waiter and returns up to 64 completions per wait. The daemon uses Tokio's descriptor
+  reactor directly on macOS and Linux. [Terminal I/O thread](../../../framework/crates/base/src/platform/io_thread.rs)
+- The daemon uses up to 64 KiB for one terminal read or write on all three platforms. Base also caps a Windows
+  overlapped terminal operation at 64 KiB. A Unix write that would block waits 5 ms because a full PTY can
+  still be reported as writable. A Windows read waits 1 ms if the zero-byte readiness operation completes
+  and the pipe has no bytes to read. [Unix terminal](../../../framework/crates/base/src/platform/terminal/unix.rs) · [Windows terminal](../../../framework/crates/base/src/platform/terminal/windows.rs)
+- An established Unix socket reports peer closure as a readiness event. When waiting for peer closure on a
+  Windows server pipe, Base checks its state every 100 ms and leaves the input bytes for the reader. Windows
+  requests 64 KiB per direction for these pipes, while the kernel supplies the Unix socket queues.
+  [Windows sockets](../../../framework/crates/base/src/platform/sockets/windows.rs) · [Win32 pipe buffer sizes](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-createnamedpipew)
+- A macOS client creating a Unix socket retries a busy fork lock at intervals of up to 1 ms, within the
+  connection deadline. The lock protects the new descriptor from inheritance during a concurrent fork.
+  For a startup report, Unix waits for readiness on the report pipe. Windows checks its inherited anonymous
+  pipe for data or EOF at 10 ms intervals, capped by the caller's deadline. A background reaper waits for a
+  Unix service child to exit. Windows releases the process handle.
+  [Client sockets](../../../framework/crates/base/src/platform/socket_paths.rs) · [Startup report and child reaping](../../../framework/crates/base/src/platform/service.rs) · [Windows report pipe](../../../framework/crates/base/src/platform/service/windows.rs)
+- Keeper link lines use 64 KiB read chunks on all three platforms. The Unix ancillary receive buffer holds
+  up to 253 descriptors on Linux and 512 on macOS, sized by the respective kernel's rights limits. This
+  gives Base room to close excess descriptors. Windows transfers duplicates of the terminal's native handles.
+  The Unix open-file limit attempts are 65,536, 10,240 and 4,096, bounded by the hard limit.
+  [Descriptor receiver](../../../framework/crates/base/src/platform/descriptors.rs) · [Linux rights limit](https://github.com/torvalds/linux/blob/master/include/net/scm.h) · [XNU rights limit](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/uipc_usrreq.c) · [Open-file limit](../../../framework/crates/base/src/platform/limits.rs)
+- Base's process observation helpers share a 250 ms check interval. A Unix helper checks process state
+  between descriptor waits or checks the process record when Linux has no pidfd. The asynchronous Windows
+  helper checks the process handle at that interval if its wait packet fails. Keeper uses its own native
+  exit notifications and watchdog. [Base process observation](../../../framework/crates/base/src/platform/unix_process.rs) · [Windows process observation](../../../framework/crates/base/src/platform/unix_process/windows.rs) · [Keeper loop](keeper.md#the-loop)
+- Local startup deadlines use `CLOCK_MONOTONIC_RAW` on macOS, `CLOCK_MONOTONIC` on Linux and
+  `QueryPerformanceCounter` on Windows. The relay reads the same clock as Base on each system. The raw
+  Darwin clock gives startup records the editor's time base. Performance records use `CLOCK_UPTIME_RAW`
+  on macOS to match Rust's `Instant` and keep the same Linux and Windows clocks.
+  [Startup clock](../../../framework/crates/base/src/platform/startup.rs) · [Performance clock](../../../framework/crates/base/src/platform/clock.rs)
+
 ## Reference
 
 ### Interface
@@ -184,10 +218,11 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   Facade's end and has not been read; no read holds output that this count misses. On Windows the
   `PtyIo` is the output pipe's only reader. It keeps just a zero-byte read under way, which completes
   once output waits and takes none; a sized read then takes waiting bytes and completes at once, so
-  `PeekNamedPipe` gives the count. On Unix it uses a zero-timeout poll for hangup and `FIONREAD` for
-  the byte count. A closed peer can still leave bytes; the end comes once none is left.
+  `PeekNamedPipe` gives the count. On Unix it uses a zero-timeout poll for hangup. Linux counts with
+  `FIONREAD`. macOS uses `TIOCOUTQ` and requires read readiness because the queue can contain flow-stopped
+  bytes. A closed peer can still leave bytes to read.
   `stop_reading` leaves no read under way, and output not read stays for the next reader.
-  `PASTE_BYTES_PER_MS` estimates paste time.
+  The daemon uses the [CLI input rules](rules-input.md#reference) for paste timing.
   `KeyRecord` and `key_down_records` encode console keys. `KeyRecord::press_len` and
   `key_down_records_len` count the encoded bytes. `test_terminal` gives tests both sides of a terminal.
 - `terminal_lines::{LineSender, LineReceiver}` carry keeper lines and their optional terminal.
@@ -230,9 +265,12 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   A higher remote build requires a local upgrade. The bootstrap writes `ready` before running
   machine serve on the same streams. The authenticated machine hello checks API compatibility
   and identity. A passive attempt uses `--no-start` and recognizes exit 3 as sleeping.
-  The Windows bootstrap waits for available input before reading the decision from an OpenSSH
-  pipe. The client sends the decision after seeing the version on that login. CMD receives a
-  bootstrap above its line limit in parts, which PowerShell joins and clears from its environment.
+  After the version report, the Windows bootstrap checks an OpenSSH pipe every 20 ms while it is empty.
+  Waiting for available input avoids a stall in the native pipe. It reads the decision line, up to eight
+  bytes before the newline, and leaves the following frames to the program that owns them. CMD's line limit
+  is 8,191 characters including the exit suffix. CMD receives a longer bootstrap in 4,000-byte Base64
+  parts, which PowerShell joins and clears from its environment.
+  [Windows bootstrap reader](../../../framework/crates/base/src/platform/ssh/windows-bootstrap-input.ps1) · [CMD bootstrap assembly](../../../framework/crates/base/src/platform/ssh.rs) · [CMD line limit](https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/command-line-string-limitation)
   On Windows, the foreground command keeps its output capture pipes private before starting the
   process that holds the saved SSH link.
   `system::hostname` and `system::login_environment` supply the host name and login environment.

@@ -30,7 +30,7 @@ requests over SSH when the target agent runs on another machine.
 
 | Process | Program | Lives | Threads |
 | --- | --- | --- | --- |
-| Command | `facade <command>` | One command. It connects to the daemon and starts services when the command permits | Blocking client. A cold start adds a process reaper. Attach and the foreground SSH bridge add workers for terminal I/O and forwarding. [Startup](../../../framework/crates/facade/src/daemon_client.rs) (`reach_daemon`) · [Attach](../../../framework/crates/facade/src/attach.rs) (`attach`) · [SSH client bridge](../../../framework/crates/facade/src/machine.rs) (`foreground`) |
+| Command | `facade <command>` | One command. It connects to the daemon and starts services when the command permits | Blocking client. A cold start can add a child reaper on macOS and Linux. Attach and the foreground SSH bridge add workers for terminal I/O and forwarding. [Startup](../../../framework/crates/facade/src/daemon_client.rs) (`reach_daemon`) · [Attach](../../../framework/crates/facade/src/attach.rs) (`attach`) · [SSH client bridge](../../../framework/crates/facade/src/machine.rs) (`foreground`) |
 | Hook | `facade hook …`, run by a CLI | One hook call. It uses the run's files and exits 0 | The command and a worker for the [bounded stdin read](../../../framework/crates/facade/src/hooks.rs) (`read_json`) |
 | Keeper | `facade keeper` | While it holds a CLI or a daemon runs | One, around one `poll`, or on Windows one I/O completion port: no tokio, no locks |
 | Daemon | `facade daemon` | Until 30 seconds pass with no running agent, local client, open machine session or unfinished work | A tokio runtime (below) |
@@ -71,8 +71,9 @@ own. The keeper and daemon retain native terminal copies, and the agent actor us
 can adopt a live CLI and watch it exit. The [Keeper API](../spec/interfaces/keeper-api.md)
 defines native custody and the platform details. A terminal outlives either service:
 
-- When the daemon ends, the keeper starts another, after 0.5 seconds, doubling after repeated failures up to 30
-  seconds. The new daemon takes the terminals back and recovers each screen from its log.
+- When the daemon ends, the keeper starts another. The restart backoff starts at 0.5 seconds and doubles after
+  repeated failures up to 30 seconds. Windows starts a verified clean takeover immediately. The new daemon takes
+  the terminals back and recovers each screen from its log. [Keeper supervision](keeper.md#when-the-daemon-changes)
 - When the keeper ends, the daemon keeps every terminal and starts another keeper, which takes the CLIs over.
 - The daemon pings the keeper every second. A daemon silent for 15 seconds is killed and started again; a daemon
   still starting has the shared startup budget until its first ping.
@@ -133,17 +134,18 @@ The keeper's loop and its [Windows completion port](keeper.md#on-windows) are de
 
 ### Native process and I/O parameters
 
-Daemon runtime and SQLite sizing are shared policies. The remaining differences follow each
-operating system's process, terminal and transport APIs (ARCH-6).
+Daemon runtime and SQLite sizing are shared across all three platforms. So are the keeper's crash
+backoff and the relay's 100 ms to 2 s reconnect backoff. Native wait intervals below apply to the
+events available on each operating system (ARCH-6).
 
 | Area | macOS and Linux | Windows |
 | --- | --- | --- |
-| Keeper and process exits | A poll loop handles signals and waits for adopted processes using kqueue on macOS and pidfds on Linux. Linux polls the process record every 250 ms when a pidfd is unavailable. | One IOCP loop uses process wait packets and reads up to 64 completions per turn. The daemon polls process handles every 250 ms if the exit notification fails. |
-| Terminal I/O | A nonblocking PTY uses file-descriptor readiness. Full writes retry after 5 ms. macOS retries the PTY allocation once after `ENXIO` and uses `TIOCOUTQ` for unread output. Linux uses `FIONREAD`. | ConPTY uses 128 KiB pipes in each direction and 64 KiB terminal I/O chunks. One shared daemon IOCP thread reads up to 64 completions per turn. A read that repeatedly wakes without bytes waits 1 ms. |
+| Keeper and process exits | A poll loop handles child signals and observes adopted exits with kqueue on macOS and pidfds on Linux. If no exit notification is available for a daemon, the keeper relies on its pings. | One IOCP loop uses process wait packets and reads up to 64 completions per turn. If it cannot arm the daemon's exit wait, the keeper relies on its pings. [Keeper supervision](keeper.md#the-daemon) |
+| Terminal I/O | A nonblocking PTY uses file-descriptor readiness. Full writes retry after 5 ms. macOS retries PTY allocation once after `ENXIO` and uses `TIOCOUTQ` for unread output. Linux uses `FIONREAD`. | ConPTY requests 128 KiB for each direction and uses up to 64 KiB per I/O operation. One shared daemon IOCP thread reads up to 64 completions per wait. After a read wakes without bytes, it waits 1 ms before retrying. [Base I/O](base.md#native-io-parameters) |
 | Terminal custody | The keeper passes descriptors using `SCM_RIGHTS`. Receive buffers allow 253 descriptors on Linux and 512 on macOS, according to the native limits. | The keeper duplicates native handles and puts each CLI in its own job. |
 | Local transport and identity | Unix sockets report closure through readiness. macOS uses `getpeereid` and `LOCAL_PEERPID` for the peer and waits up to 1 ms per retry for its fork lock before opening a client socket. Linux uses `SO_PEERCRED`. | Named pipes use 64 KiB buffers, an account SID ACL and process and token verification. A 100 ms non-consuming probe checks closure. |
-| Relay | One poll loop reads stdin and the daemon socket. Its startup worker signals through a wake pipe. | The relay waits on an IOCP. An extra thread reads inherited blocking stdin in 64 KiB chunks and posts bytes or EOF. Its startup worker wakes the same IOCP. |
-| Startup records | The client periodically checks the service and the startup record. | The client also watches the startup directory for up to a second at a time. Its notification waits up to 50 ms after a change to observe the temporary-file creation and rename together, within the startup deadline. |
+| Relay | One poll loop reads stdin and the daemon socket. Its startup worker signals through a wake pipe. | The relay waits on an IOCP. An extra thread reads inherited blocking stdin in chunks of up to 64 KiB and posts bytes or EOF. Its startup worker wakes the same IOCP. [Relay loop](relay.md#how-it-works) |
+| Startup records | Shell checks the service and startup record every 100 ms during the cold-start observation phase. | Shell waits up to one second for a directory notification and up to 50 ms after a change to observe the file creation and rename together. If the notification fails, Shell uses the 100 ms interval. [Shell startup](facade.md#connections-and-installation) |
 | Open-file limit | For each service the requested soft limit is 65,536, then 10,240 or 4,096 if the larger values are unavailable. | The services use native handles. |
 
 The underlying parameters are in
