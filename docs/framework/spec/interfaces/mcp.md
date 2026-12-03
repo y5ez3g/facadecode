@@ -230,3 +230,18 @@ ignore case.
   - A Copilot child that a run starts into another Facade home keeps the parent's instructions folder beside its own
     (START-57).
   - An explicitly empty `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` gets an empty first entry before the run's folder.
+- Known issues of 0.0.4 (owner decision 2026-12-02: keep them, work on them in 0.0.5). Each CLI ran its cheapest
+  model, about 5 runs per case on 2026-12-02. In brackets: 0.0.3 on the same day, machine and model.
+  - Some CLIs answer an addressed 📨 message in their terminal instead of calling send_message, so the sender gets no
+    reply. Replies through send_message:
+    - Kiro (qwen3-coder-next, low effort): from an agent 0 of 5 (5 of 5); from the Shell with a reply address 0 of 5
+      (5 of 5). With high effort: 1 of 5 and 0 of 5. As a Guest: 4 of 5 (5 of 5).
+    - OpenCode (mimo-v2.6-flash, free): from an agent 3 of 5 (5 of 5); from the Shell 0 of 5 (4 of 5).
+    - Muse (muse-ember-1.0, its default max effort): from the Shell 2 of 5 (5 of 5).
+    - Claude Code (claude-haiku-5-5, low effort): from the Shell 2 of 5 (4 of 4).
+    - Oh My Pi (gpt-6-luna, low effort): from the Shell 0 of 2 (2 of 2).
+  - Devin (swe-2-flash-medium) sometimes does not load Facade's tools in the turn, so it has no send_message and
+    answers in its terminal. Replies through send_message: from an agent 4 of 5 (5 of 5); from the Shell 3 of 5
+    (5 of 5).
+  - Codex (gpt-6-luna, low effort) takes "command line" for an address. For a Shell message without a reply address,
+    it called send_message to "command line" in 4 of 5 runs (0 of 5), and Facade refused the call.
