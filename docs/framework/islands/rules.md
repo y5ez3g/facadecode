@@ -532,8 +532,8 @@ sign-in, sessions, trust and memory with it. The run's instructions go in `--rul
 import off (`GROK_CLAUDE_MCPS_ENABLED` or `GROK_CURSOR_MCPS_ENABLED` set to `0`), so that the
 person's entry does not start a second server beside the run's. Facade Framework picks a new
 session's ID and gives it with `-s` (`session.capture: launch`); a resume uses `--resume`. Grok Build
-replaces its first MCP connection when it opens the session; its rule enables startup reconnect
-tracking (`reconnects_on_startup`).
+replaces its first MCP connection when it starts working. Its rule enables the first catalog's 500 ms
+reconnect grace (`reconnects_on_startup`, START-46).
 Qoder takes a session MCP file and a settings overlay with `SessionStart` and `UserPromptSubmit` hooks.
 Qoder can fire `SessionStart` before a person trusts a new folder. The first prompt after trust reports the
 session in that case. A single `facade-mcp` entry named `facade` in the project's `.mcp.json`

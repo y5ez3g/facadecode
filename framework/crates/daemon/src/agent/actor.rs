@@ -184,6 +184,10 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
     };
     if recovered {
         tracker.recovered(Instant::now());
+    } else if tracker.allows_catalog_reload() {
+        links
+            .tools
+            .send_modify(ToolsConnections::allow_catalog_reload);
     }
     let mut input_gate = InputGate::default();
     input_gate.report(tracker.native_wait());
@@ -2402,9 +2406,11 @@ impl Actor {
         self.record_title();
         // Input bound to the ended run is refused from now on, also for senders waiting for room.
         self.run = run;
-        self.links
-            .tools
-            .send_replace(ToolsConnections::new(run, false));
+        let mut tools = ToolsConnections::new(run, false);
+        if self.state.allows_catalog_reload() {
+            tools.allow_catalog_reload();
+        }
+        self.links.tools.send_replace(tools);
         self.links.shared.run.store(run, Ordering::SeqCst);
         self.stop_input(&format!("{} is resuming", self.id));
         self.pending_size = None;

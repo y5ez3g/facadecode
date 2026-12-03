@@ -227,7 +227,7 @@ impl Daemon {
                                             prepare_tool_presence(
                                                 current.handle.clone(),
                                                 generation,
-                                                ToolsStage::Listed,
+                                                ToolsStage::AssumedListed,
                                             )
                                         });
                                     (current, acquire)
@@ -319,7 +319,7 @@ impl Daemon {
                         let tools = if deferred_tool_list(&handle) {
                             None
                         } else {
-                            handle.hold_tools_connection(run, ToolsStage::Listed)
+                            handle.hold_tools_connection(run, ToolsStage::AssumedListed)
                         };
                         let Some(tools) = tools else {
                             return calling.await;
@@ -435,12 +435,12 @@ impl Daemon {
                     // A relay can reconnect before a CLI that defers its catalog has listed its
                     // tools. Its reconnect is a live initializer; the run's state knows whether
                     // the CLI listed them.
-                    let stage = if deferred_tool_list(&handle)
-                        && matches!(event, CatalogEvent::Reconnect)
-                    {
-                        ToolsStage::Initialized
-                    } else {
-                        ToolsStage::Listed
+                    let stage = match event {
+                        CatalogEvent::Listed => ToolsStage::Listed,
+                        CatalogEvent::Reconnect if deferred_tool_list(&handle) => {
+                            ToolsStage::Initialized
+                        }
+                        CatalogEvent::Reconnect => ToolsStage::AssumedListed,
                     };
                     Ok(Some(prepare_tool_presence(handle, generation, stage)))
                 })

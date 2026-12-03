@@ -597,11 +597,7 @@ impl AgentHandle {
                 if connections.run != run || !connections.accepting {
                     return false;
                 }
-                *connections.count(stage) += 1;
-                connections.verified = true;
-                if matches!(stage, ToolsStage::Listed) {
-                    connections.listed_at.get_or_insert_with(Instant::now);
-                }
+                connections.connect(stage);
                 true
             })
             .then(|| ToolsConnection {
@@ -635,10 +631,13 @@ impl AgentHandle {
     /// Records a verified tool request on the live run.
     pub(crate) fn note_tool_use(&self, run: u64) {
         self.tools.send_if_modified(|connections| {
-            if connections.run != run || !connections.accepting || connections.used {
+            if connections.run != run
+                || !connections.accepting
+                || matches!(connections.catalog_reload, CatalogReload::Spent)
+            {
                 return false;
             }
-            connections.used = true;
+            connections.catalog_reload = CatalogReload::Spent;
             true
         });
     }
@@ -671,7 +670,20 @@ impl AgentHandle {
 pub(crate) enum ToolsStage {
     Initialized,
     Listed,
+    /// Live presence inferred from a reconnect or verified call.
+    AssumedListed,
 }
+
+/// START-46: one replacement of the first verified catalog, before any tool call.
+#[derive(Clone, Copy)]
+enum CatalogReload {
+    AwaitingList,
+    Listed,
+    GraceUntil(Instant),
+    Spent,
+}
+
+const CATALOG_RELOAD_GRACE: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy)]
 struct ToolsConnections {
@@ -682,8 +694,7 @@ struct ToolsConnections {
     listed: usize,
     /// Keeps proof of a connection even if it closed before the actor read the watch.
     verified: bool,
-    /// A verified tool request has used this run's MCP connection.
-    used: bool,
+    catalog_reload: CatalogReload,
     /// When this run's first Facade Framework relay connected to the daemon.
     connected_at: Option<Instant>,
     /// When this run's tools were first listed: verified and usable.
@@ -698,16 +709,44 @@ impl ToolsConnections {
             initialized: 0,
             listed: 0,
             verified: false,
-            used: false,
+            catalog_reload: CatalogReload::Spent,
             connected_at: None,
             listed_at: None,
+        }
+    }
+
+    fn allow_catalog_reload(&mut self) {
+        self.catalog_reload = CatalogReload::AwaitingList;
+    }
+
+    fn connect(&mut self, stage: ToolsStage) {
+        *self.count(stage) += 1;
+        self.verified = true;
+        if matches!(stage, ToolsStage::Listed | ToolsStage::AssumedListed) {
+            self.listed_at.get_or_insert_with(Instant::now);
+        }
+        self.catalog_reload = match (self.catalog_reload, stage) {
+            (CatalogReload::AwaitingList, ToolsStage::Listed) => CatalogReload::Listed,
+            (CatalogReload::GraceUntil(_), _) => CatalogReload::Spent,
+            (reload, _) => reload,
+        };
+    }
+
+    fn disconnect(&mut self, stage: ToolsStage, now: Instant) {
+        *self.count(stage) -= 1;
+        if self.accepting
+            && self.listed == 0
+            && self.initialized == 0
+            && matches!(self.catalog_reload, CatalogReload::Listed)
+        {
+            self.catalog_reload = CatalogReload::GraceUntil(now + CATALOG_RELOAD_GRACE);
         }
     }
 
     fn count(&mut self, stage: ToolsStage) -> &mut usize {
         match stage {
             ToolsStage::Initialized => &mut self.initialized,
-            ToolsStage::Listed => &mut self.listed,
+            ToolsStage::Listed | ToolsStage::AssumedListed => &mut self.listed,
         }
     }
 }
@@ -725,7 +764,7 @@ impl Drop for ToolsConnection {
             if connections.run != self.run {
                 return false;
             }
-            *connections.count(self.stage) -= 1;
+            connections.disconnect(self.stage, Instant::now());
             true
         });
     }

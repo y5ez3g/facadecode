@@ -19,7 +19,7 @@ use facade_screen::{BlockKind, ReportedState, Screen, StatusEvent, StatusReport}
 use serde::{Deserialize, Serialize};
 use tokio::{sync::watch, time::Instant};
 
-use super::{START_TIMEOUT, Submission, ToolsConnections};
+use super::{CatalogReload, START_TIMEOUT, Submission, ToolsConnections};
 use crate::ToolsGiven;
 
 const WORK_HOLD: Duration = Duration::from_secs(1);
@@ -130,11 +130,17 @@ impl StateTracker {
         let start_deadline = self.question.deadline(self.started);
         let tools_pending = self.tools_hold_start(tools);
         let starting = now < start_deadline && (!self.evidence.shown || tools_pending);
+        let tools_deadline = match self.connection {
+            Connection::Reconnecting(until) if tools == ToolsState::Connecting => Some(until),
+            Connection::Pending if tools_pending && !self.question.pauses_start => {
+                Some(self.question.deadline(self.tools_since))
+            }
+            _ => None,
+        };
         reading.wake = [
             held_until,
             (starting && !self.question.pauses_start).then_some(start_deadline),
-            (tools_pending && !self.question.pauses_start)
-                .then(|| self.question.deadline(self.tools_since)),
+            tools_deadline,
         ]
         .into_iter()
         .flatten()
@@ -426,6 +432,10 @@ impl StateTracker {
         self.saved.tools
     }
 
+    pub(super) fn allows_catalog_reload(&self) -> bool {
+        self.rule.is_some_and(|rule| rule.mcp.reconnects_on_startup)
+    }
+
     /// Records that readiness could not start the CLI's tool server.
     pub(crate) fn tools_not_started(&mut self) {
         self.saved.tools_not_started = true;
@@ -459,10 +469,10 @@ impl StateTracker {
                 Connection::Listed
             } else if connections.initialized > 0 {
                 Connection::Initialized
+            } else if let CatalogReload::GraceUntil(until) = connections.catalog_reload {
+                Connection::Reconnecting(until)
             } else if connections.verified {
-                Connection::Lost {
-                    used: connections.used,
-                }
+                Connection::Lost
             } else {
                 Connection::Pending
             };
@@ -490,14 +500,8 @@ impl StateTracker {
             match self.connection {
                 Connection::Listed => return (ToolsState::Available, None),
                 Connection::Initialized => return (ToolsState::Connecting, None),
-                Connection::Lost { used: false }
-                    if (self.question.pauses_start
-                        || now < self.question.deadline(self.started))
-                        && self.rule.is_some_and(|rule| rule.mcp.reconnects_on_startup) =>
-                {
-                    None
-                }
-                Connection::Lost { .. } => Some(ToolsReason::Disconnected),
+                Connection::Reconnecting(until) if now < until => None,
+                Connection::Reconnecting(_) | Connection::Lost => Some(ToolsReason::Disconnected),
                 Connection::Pending if self.question.pauses_start => None,
                 Connection::Pending if self.saved.tools_not_started => {
                     Some(ToolsReason::NotStarted)
@@ -580,7 +584,8 @@ enum Connection {
     Pending,
     Initialized,
     Listed,
-    Lost { used: bool },
+    Reconnecting(Instant),
+    Lost,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -909,6 +914,7 @@ pub(crate) fn instant_of(at: SystemTime) -> Instant {
 
 #[cfg(test)]
 mod tests {
+    use crate::agent::{CATALOG_RELOAD_GRACE, FIRST_RUN, ToolsStage};
     use crate::{HUMAN, Sender};
     use facade_screen::Screen;
 
@@ -1277,7 +1283,7 @@ mod tests {
     }
 
     #[test]
-    fn a_native_catalog_reconnect_uses_the_existing_startup_deadline() {
+    fn the_first_unused_catalog_disconnect_has_one_grace_after_startup() {
         let started = Instant::now();
         let mut agent = StateTracker::new(
             Some(grok_rule()),
@@ -1286,41 +1292,73 @@ mod tests {
             None,
             None,
         );
-        agent.evidence.observe(Some(ScreenState::Idle));
-        agent.tools_connection(true);
-        let read = |agent: &mut StateTracker, at| agent.read(at, Viewing::Unwatched);
-        assert_eq!(read(&mut agent, started).tools, ToolsState::Available);
-
-        let during_start = started + Duration::from_secs(4);
-        agent.tools_connection(false);
-        let reading = read(&mut agent, during_start);
+        agent.evidence.observe(Some(ScreenState::Working));
+        let mut connections = ToolsConnections::new(FIRST_RUN, true);
+        connections.allow_catalog_reload();
+        let closed = started + START_TIMEOUT * 2;
+        connections.connect(ToolsStage::Listed);
+        connections.disconnect(ToolsStage::Listed, closed);
+        // A watch can deliver the list and disconnect together when the actor is busy.
+        agent.tools_connections(connections);
+        let reading = agent.read(closed, Viewing::Unwatched);
         assert_eq!(
+            (reading.state, reading.tools, reading.wake),
             (
-                reading.state,
-                reading.tools,
-                reading.tools_reason,
-                reading.wake
-            ),
-            (
-                ManagedAgentState::Starting,
+                ManagedAgentState::Working,
                 ToolsState::Connecting,
-                None,
-                Some(started + START_TIMEOUT),
+                Some(closed + CATALOG_RELOAD_GRACE),
             )
         );
 
-        agent.tools_connection(true);
-        let reading = read(&mut agent, during_start);
+        let replaced = closed + Duration::from_millis(100);
+        connections.connect(ToolsStage::Listed);
+        agent.tools_connections(connections);
+        let reading = agent.read(replaced, Viewing::Unwatched);
         assert_eq!(
             (reading.state, reading.tools),
-            (ManagedAgentState::Idle, ToolsState::Available)
+            (ManagedAgentState::Working, ToolsState::Available)
         );
 
-        agent.tools_connection(false);
-        let reading = read(&mut agent, started + START_TIMEOUT);
+        connections.disconnect(ToolsStage::Listed, replaced);
+        agent.tools_connections(connections);
+        let reading = agent.read(replaced, Viewing::Unwatched);
         assert_eq!(
             (reading.state, reading.tools_reason),
             (ManagedAgentState::Error, Some(ToolsReason::Disconnected))
+        );
+    }
+
+    #[test]
+    fn a_catalog_disconnect_becomes_unavailable_when_the_grace_ends() {
+        let started = Instant::now();
+        let closed = started + START_TIMEOUT * 2;
+        let deadline = closed + CATALOG_RELOAD_GRACE;
+        let mut agent = StateTracker::new(
+            Some(grok_rule()),
+            started,
+            Kept::new_run(ToolsGiven::Injected),
+            None,
+            None,
+        );
+        agent.evidence.observe(Some(ScreenState::Idle));
+        let mut connections = ToolsConnections::new(FIRST_RUN, true);
+        connections.allow_catalog_reload();
+        connections.connect(ToolsStage::Listed);
+        connections.disconnect(ToolsStage::Listed, closed);
+        agent.tools_connections(connections);
+        let reading = agent.read(deadline - Duration::from_millis(1), Viewing::Unwatched);
+        assert_eq!(
+            (reading.tools, reading.wake),
+            (ToolsState::Connecting, Some(deadline))
+        );
+        let reading = agent.read(deadline, Viewing::Unwatched);
+        assert_eq!(
+            (reading.tools, reading.tools_reason, reading.wake),
+            (
+                ToolsState::Unavailable,
+                Some(ToolsReason::Disconnected),
+                None
+            )
         );
     }
 
@@ -1335,13 +1373,14 @@ mod tests {
             None,
         );
         agent.evidence.observe(Some(ScreenState::Idle));
-        agent.tools_connection(true);
-        agent.tools_connections(ToolsConnections {
-            verified: true,
-            used: true,
-            ..ToolsConnections::new(crate::agent::FIRST_RUN, true)
-        });
-        let reading = agent.read(started + Duration::from_secs(4), Viewing::Unwatched);
+        let mut connections = ToolsConnections::new(FIRST_RUN, true);
+        connections.allow_catalog_reload();
+        connections.connect(ToolsStage::Listed);
+        connections.catalog_reload = CatalogReload::Spent;
+        let closed = started + Duration::from_secs(4);
+        connections.disconnect(ToolsStage::Listed, closed);
+        agent.tools_connections(connections);
+        let reading = agent.read(closed, Viewing::Unwatched);
         assert_eq!(
             (reading.state, reading.tools, reading.tools_reason),
             (
