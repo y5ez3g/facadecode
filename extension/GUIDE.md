@@ -175,14 +175,14 @@ of the window's machine. See the [settings in the README](README.md#settings) fo
 
 When you first open a workspace from 0.1.5 in the updated extension, Facade Code stops that workspace's running
 legacy agents. After confirming each exit, it tries to resume the same saved session in Facade Framework. This
-includes pinned and unpinned agents. Pins with restored sessions carry over. A legacy Pin without a saved session
-is skipped. A new process resumes the conversation, so commands that were running during the upgrade may have
-been interrupted.
+includes pinned and unpinned agents. An agent without a saved session starts again in the same folder, with the same
+CLI and name. Pins carry over. A new process resumes the conversation, so commands that were running during the
+upgrade may have been interrupted.
 
-The notification reports how many agents resumed and how many failed. Check the `Facade Code` log in the Output
-panel for details, including any exit the upgrade could not confirm. If the log confirms that an agent stopped, you can look
-for its session in **Resume Agent...**. Other workspaces upgrade independently. Windows showing the same workspace
-share one migration.
+The notification reports how many agents resumed, including those started again, and how many failed. Check the
+`Facade Code` log in the Output panel for details, including any exit the upgrade could not confirm. If the log
+confirms that an agent stopped, you can look for its session in **Resume Agent...**. Other workspaces upgrade
+independently. Windows showing the same workspace share one migration.
 
 ## When something goes wrong
 

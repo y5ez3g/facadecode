@@ -19,6 +19,8 @@
 
 ### Fixed
 
+- Upgrading from 0.1.5 starts an agent without a saved session again, in the same folder with the same CLI and
+  name, and keeps its Pin. ([#132](https://github.com/y5ez3g/facadecode/pull/132))
 - **New Agent...** and its **Location** step work in a window whose workspace folder was deleted.
   ([#132](https://github.com/y5ez3g/facadecode/pull/132))
 

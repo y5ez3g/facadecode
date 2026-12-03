@@ -179,6 +179,77 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
+	test('a carried Pin without a saved session, or whose session is gone, starts again by AGENT-26 with its CLI, folder and name (AGENT-31)', async () => {
+		const folder = fs.realpathSync(os.tmpdir());
+		const sessionless: LegacySessionPin = { id: 'pin-new', cwd: folder, location: folder, name: 'Ion', conversation: { cli: 'codex', environment: 'local' } };
+		const gone: LegacySessionPin = { ...pin('pin-gone', 'gone-session'), cwd: folder, location: folder };
+		let pending = [sessionless, gone];
+		const { FrameworkAgents } = withModules({
+			vscode: { env: {}, workspace: {}, EventEmitter: TestEmitter, l10n: { t: (text: string) => text } },
+		})<typeof import('../host/framework/agents')>(require.resolve('../host/framework/agents'));
+		const disposal = () => ({ dispose: () => undefined });
+		const saved: FrameworkPin[] = [];
+		const begun: string[][] = [];
+		const starts: Record<string, unknown>[] = [];
+		const agents = new FrameworkAgents({
+			link: {
+				machineId: REFERENCE.machine_id, onDidConnect: disposal, watch: disposal,
+				call: async (operation: string, args: Record<string, unknown>) => {
+					if (operation === 'agent.list') { return { agents: [] }; }
+					// The gone session is not among the folder's saved sessions
+					if (operation === 'agent.resume_list') { return { items: [] }; }
+					assert.strictEqual(operation, 'agent.start');
+					starts.push(args);
+					const reference = { machine_id: REFERENCE.machine_id, agent_id: `a${starts.length}` };
+					return { agent: {
+						reference, address: `a${starts.length}@this-machine`, type: 'managed', name: args.name, cli: args.cli, args: [],
+						cwd: args.folder, process: 'running', state: 'idle', created_at: new Date(0).toISOString(),
+						started_at: new Date(0).toISOString(), root: reference, yolo: true, tools_state: 'available',
+					} };
+				},
+			},
+			environment: () => ({}),
+			workspace: {
+				onDidChange: disposal, snapshot: () => ({ members: [], pins: [...saved] }), hasPin: () => false,
+				pendingLegacyPins: () => pending,
+				legacyPinMigration: () => ({
+					held: async () => false,
+					recover: async (_pin: LegacySessionPin, _previous: unknown, perform: (reservation: unknown) => Promise<unknown>) =>
+						({ kind: 'confirmed', reference: await perform({ begin: assert.fail, refused: assert.fail }) }),
+				}),
+				legacyPinProgress: () => ({ attempted: false }),
+				legacyPinRestart: () => undefined,
+				beginLegacyPinRestart: (carried: LegacySessionPin, requestId: string) => { begun.push([carried.id, requestId]); return true; },
+				clearLegacyPinRestart: assert.fail,
+				restorePinsOnce: async (restore: () => Promise<unknown>) => ({ performed: true, failures: await restore() }),
+				importLegacyPin: (previous: LegacySessionPin, confirmed: FrameworkPin) => {
+					saved.push(confirmed);
+					pending = pending.filter(each => each.id !== previous.id);
+					return true;
+				},
+				reportLegacyPinFailure: (_pin: LegacySessionPin, reason: string) => assert.fail(reason),
+			},
+			locations: { onDidChange: disposal, snapshot: () => ({ locations: [] }) },
+			terminals: { onDidRequestRename: disposal, onDidPinTab: disposal, onDidCloseMarkedTab: disposal, setLabels: () => undefined, pinnedOpened: () => undefined },
+			onDidChangeMachineNames: disposal, machineName: () => undefined,
+			notifyError: assert.fail, log: { event: assert.fail },
+		} as never);
+		try {
+			await agents.restorePins();
+			assert.deepStrictEqual(starts.map(({ cli, folder, name }) => ({ cli, folder, name })),
+				[{ cli: 'codex', folder, name: 'Ion' }, { cli: 'codex', folder, name: 'Fixture' }], 'each starts its CLI again, in its folder, with its name');
+			assert.deepStrictEqual(begun, [[sessionless.id, starts[0].request_id], [gone.id, starts[1].request_id]],
+				'each start’s request ID is saved before it is sent');
+			assert.ok(starts.every(start => /^start-\d+-[0-9a-f]{32}$/u.test(String(start.request_id))), 'a request ID records when it was sent');
+			assert.deepStrictEqual(saved.map(each => [each.id, each.agent, each.name, each.conversation.sessionId]),
+				[[sessionless.id, 'a1', 'Ion', undefined], [gone.id, 'a2', 'Fixture', undefined]],
+				'each carried Pin becomes an ordinary Pin of the new agent, with its ID, and keeps no gone session');
+			assert.deepStrictEqual(pending, []);
+		} finally {
+			agents.dispose();
+		}
+	});
+
 	test('stops this workspace’s agents at the released home-suffixed supervisor without any registry (WIN-24)', async () => {
 		const f = await fixture(false);
 		const other = await fixture(false);

@@ -210,8 +210,17 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			const knownRuns = members.map(reference => ({ run: agentKey(reference), reference }));
 			// A pending legacy roster can already have local Pins available for recovery.
 			if (imported || pins.length || workspace.pendingLegacyPins().length) { await agents.restorePins(); }
-			await legacyUpgrade?.resume({ machineId: link.machineId, resume: candidate => agents.resume(candidate),
-				pinned: id => workspace.snapshot().pins.some(pin => pin.id === id && pin.agent !== undefined) });
+			await legacyUpgrade?.resume({
+				machineId: link.machineId,
+				resume: candidate => agents.resume(candidate),
+				isMissingSession: error => error instanceof DaemonError && error.reason === 'session_not_found',
+				start: async ({ cli, folder, name }) => {
+					let address = '';
+					await agents.start({ cli, folder, size: { cols: 80, rows: 24 }, ...name ? { name } : {} }, agent => { address = agent.address; });
+					return address;
+				},
+				pinned: id => workspace.snapshot().pins.some(pin => pin.id === id && pin.agent !== undefined)
+			});
 			await terminals.pinnedSequenceOver(knownRuns);
 		}).catch(error => {
 			// WIN-20: a watch refused before its first snapshot also rejects readiness with the same error.

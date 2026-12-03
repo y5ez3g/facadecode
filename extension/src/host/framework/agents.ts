@@ -12,12 +12,12 @@ import type { AgentRef, DaemonOperations, DaemonTopics } from '../../base/framew
 import type { LocationPort, LogPort, RunChange, RunFacts, RunId, FrameworkPin, Pin, PinLaunch } from '../../core/ports';
 import { cardStateOf, dotOf } from '../../core/status';
 import { agentTarget } from '../../ui/presentation';
-import type { LegacyResumeTarget } from '../legacyPins';
+import type { LegacyPinMigration, LegacyResumeTarget, LegacySessionPin } from '../legacyPins';
 import { showNotification } from '../notify';
 import { errorOf, isConnectionError } from './rpc';
 import { agentFacts, agentKey, referenceOf, referenceOfPin } from './agentFacts';
 import { restoreFrameworkPins } from './pinRestore';
-import { confirmsLegacyResume, matchesLegacyPin, recoverLegacyPin } from './legacyRecovery';
+import { confirmsLegacyResume, LegacySessionGone, matchesLegacyPin, recoverLegacyPin, verifyLegacyRestart } from './legacyRecovery';
 import { TerminalAgentError, type FrameworkTerminals } from './terminals';
 import { DaemonError, type FrameworkLink } from './types';
 import type { FrameworkWorkspace, WorkspacePinFailure } from './workspace';
@@ -40,6 +40,17 @@ class PinResumeError extends Error {}
 
 function unconfirmedPinStart(): Error {
 	return new PinResumeError(vscode.l10n.t('its previous start did not complete'));
+}
+
+/** A carried Pin's saved session is gone: not among its folder's saved sessions, or Facade Framework says so (AGENT-31). */
+function legacySessionGone(error: unknown): boolean {
+	return error instanceof LegacySessionGone || error instanceof DaemonError && error.reason === 'session_not_found';
+}
+
+/** The carried Pin as it starts again: a new agent holds none of its earlier session. */
+function withoutSession(pin: LegacySessionPin): LegacySessionPin {
+	const { sessionId: _gone, ...conversation } = pin.conversation;
+	return { ...pin, conversation };
 }
 
 /** Whether a failed call may have run: the connection failed, or Facade Framework reports the outcome unknown (CALL-14). */
@@ -182,7 +193,7 @@ export class FrameworkAgents implements vscode.Disposable {
 		this.deps.workspace.reorderPins(ids);
 	}
 
-	async start(input: StartArgs, onStarted: (agent: Pick<AgentInfo, 'reference' | 'cwd'>) => void): Promise<RunId | undefined> {
+	async start(input: StartArgs, onStarted: (agent: Pick<AgentInfo, 'reference' | 'address' | 'cwd'>) => void): Promise<RunId | undefined> {
 		const record = await this.startRecord(input, `start-${randomBytes(16).toString('hex')}`);
 		const model = record.model ?? input.model;
 		const effort = record.effort ?? input.effort;
@@ -563,71 +574,92 @@ export class FrameworkAgents implements vscode.Disposable {
 			let checkingReference = false;
 			try {
 				let launchedFromSession = false;
-				let confirmed: AgentInfo | undefined;
-				const recover = (begin: (target?: LegacyResumeTarget) => Promise<boolean>, refused: () => Promise<void>) =>
-					recoverLegacyPin(pin, {
-						link,
-						inspect: target => this.inspect(target),
-						resume: async (machine, target, folder) => {
-							const result = await this.requestResume(machine, target, folder);
-							launchedFromSession = target.kind === 'session' && result.from_saved_session === true;
-							return result.agent;
-						},
-						begin,
-						confirmedNoStart: refused,
-					});
-				const outcome = await migration.recover(pin, () => workspace.legacyPinProgress(pin), async reservation => {
-					const begin = async (target?: LegacyResumeTarget) => {
-						if (this.disposed || !workspace.pendingLegacyPins().some(each => each.id === pin.id)) { return false; }
-						await reservation.begin(target);
-						if (!this.disposed && workspace.beginLegacyPinResume(pin)) {
-							reconcileAttempt = target !== undefined;
-							return true;
+				let record: AgentInfo | undefined;
+				// AGENT-31: a carried Pin without a saved session, or whose saved session is gone, starts again
+				let restarted = !pin.conversation.sessionId;
+				if (!restarted) {
+					try {
+						let confirmed: AgentInfo | undefined;
+						const recover = (begin: (target?: LegacyResumeTarget) => Promise<boolean>, refused: () => Promise<void>) =>
+							recoverLegacyPin(pin, {
+								link,
+								inspect: target => this.inspect(target),
+								resume: async (machine, target, folder) => {
+									const result = await this.requestResume(machine, target, folder);
+									launchedFromSession = target.kind === 'session' && result.from_saved_session === true;
+									return result.agent;
+								},
+								begin,
+								confirmedNoStart: refused,
+							});
+						const outcome = await migration.recover(pin, () => workspace.legacyPinProgress(pin), async reservation => {
+							const begin = async (target?: LegacyResumeTarget) => {
+								if (this.disposed || !workspace.pendingLegacyPins().some(each => each.id === pin.id)) { return false; }
+								await reservation.begin(target);
+								if (!this.disposed && workspace.beginLegacyPinResume(pin)) {
+									reconcileAttempt = target !== undefined;
+									return true;
+								}
+								await reservation.refused();
+								return false;
+							};
+							const refused = async () => {
+								reconcileAttempt = false;
+								workspace.clearLegacyPinAttempt(pin);
+								await reservation.refused();
+							};
+							confirmed = await recover(begin, refused);
+							return confirmed.reference;
+						}, async attempt => {
+							const observed = await this.inspect(attempt.reference).catch(() => undefined);
+							if (!observed || !confirmsLegacyResume(pin, link.machineId, attempt, observed)) { return; }
+							confirmed = observed;
+							return observed.reference;
+						}, async reference => {
+							const observed = await this.inspect(reference).catch(() => undefined);
+							if (!observed || agentKey(observed.reference) !== agentKey(reference)
+								|| !matchesLegacyPin(pin, link.machineId, observed)
+								|| (observed.process !== 'running' && observed.process !== 'ended')) { return; }
+							confirmed = observed;
+							return observed.reference;
+						});
+						if (outcome.kind === 'deferred') {
+							this.deferredLegacyPins.add(pin.id);
+							continue;
 						}
-						await reservation.refused();
-						return false;
-					};
-					const refused = async () => {
-						reconcileAttempt = false;
-						workspace.clearLegacyPinAttempt(pin);
-						await reservation.refused();
-					};
-					confirmed = await recover(begin, refused);
-					return confirmed.reference;
-				}, async attempt => {
-					const observed = await this.inspect(attempt.reference).catch(() => undefined);
-					if (!observed || !confirmsLegacyResume(pin, link.machineId, attempt, observed)) { return; }
-					confirmed = observed;
-					return observed.reference;
-				}, async reference => {
-					const observed = await this.inspect(reference).catch(() => undefined);
-					if (!observed || agentKey(observed.reference) !== agentKey(reference)
-						|| !matchesLegacyPin(pin, link.machineId, observed)
-						|| (observed.process !== 'running' && observed.process !== 'ended')) { return; }
-					confirmed = observed;
-					return observed.reference;
-				});
-				if (outcome.kind === 'deferred') {
-					this.deferredLegacyPins.add(pin.id);
-					continue;
+						if (outcome.kind === 'skipped' || this.disposed) {
+							this.deferredLegacyPins.delete(pin.id);
+							continue;
+						}
+						if (outcome.kind === 'unconfirmed') {
+							// The existing attempt is already durable. Framework refuses a repeated resume if the original is running.
+							confirmed = this.runningWithSession(link.machineId, pin.conversation.cli, pin.conversation.sessionId)
+								?? await recover(async () => !this.disposed && workspace.pendingLegacyPins().some(each => each.id === pin.id), async () => {});
+						}
+						const reference = outcome.kind === 'confirmed' ? outcome.reference : confirmed!.reference;
+						checkingReference = true;
+						record = confirmed ?? await this.inspect(reference);
+						checkingReference = false;
+						if (agentKey(record.reference) !== agentKey(reference) || !matchesLegacyPin(pin, link.machineId, record)) {
+							this.deferredLegacyPins.delete(pin.id);
+							continue;
+						}
+					} catch (error) {
+						if (!legacySessionGone(error)) { throw error; }
+						restarted = true;
+					}
 				}
-				if (outcome.kind === 'skipped' || this.disposed) {
-					this.deferredLegacyPins.delete(pin.id);
-					continue;
+				if (restarted) {
+					record = await this.restartLegacyPin(pin, migration);
+					if (!record) {
+						this.deferredLegacyPins.add(pin.id);
+						continue;
+					}
 				}
-				if (outcome.kind === 'unconfirmed') {
-					// The existing attempt is already durable. Framework refuses a repeated resume if the original is running.
-					confirmed = this.runningWithSession(link.machineId, pin.conversation.cli, pin.conversation.sessionId)
-						?? await recover(async () => !this.disposed && workspace.pendingLegacyPins().some(each => each.id === pin.id), async () => {});
-				}
-				const reference = outcome.kind === 'confirmed' ? outcome.reference : confirmed!.reference;
-				checkingReference = true;
-				const record = confirmed ?? await this.inspect(reference);
-				checkingReference = false;
 				this.deferredLegacyPins.delete(pin.id);
-				if (agentKey(record.reference) !== agentKey(reference) || !matchesLegacyPin(pin, link.machineId, record)) { continue; }
+				if (!record) { continue; }
 				this.remember(record);
-				const recovered = this.pinFor(record, pin);
+				const recovered = this.pinFor(record, restarted ? withoutSession(pin) : pin);
 				if (!workspace.importLegacyPin(pin, recovered)) { continue; }
 				if (launchedFromSession) { await this.restoreLegacyPinName(recovered, pin.name); }
 				if (background && this.currentPin(recovered) && record.process === 'running') {
@@ -652,6 +684,19 @@ export class FrameworkAgents implements vscode.Disposable {
 		}
 		// The pinned tabs it opened in the background, all open: the selection moves once, to the last (TAB-36)
 		if (background) { this.deps.terminals.pinnedOpened(); }
+	}
+
+	/**
+	 * AGENT-31: a carried Pin without a saved session starts its CLI again on this machine, in its folder, with its name, by
+	 * AGENT-26's procedure, once no legacy agent may still hold it. Answers nothing while one may (WIN-30).
+	 */
+	private async restartLegacyPin(pin: LegacySessionPin, migration: LegacyPinMigration): Promise<AgentInfo | undefined> {
+		const { workspace, link } = this.deps;
+		if (await migration.held(pin)) { return undefined; }
+		await verifyLegacyRestart(pin, link);
+		return this.startPinned(pin, link.machineId, undefined,
+			requestId => workspace.beginLegacyPinRestart(pin, requestId),
+			requestId => workspace.clearLegacyPinRestart(pin, requestId), workspace.legacyPinRestart(pin));
 	}
 
 	private async restoreLegacyPinName(recovered: FrameworkPin, savedName: string): Promise<void> {

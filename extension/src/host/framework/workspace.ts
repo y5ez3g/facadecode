@@ -52,6 +52,8 @@ interface LegacyPinRecovery {
 	readonly reports?: readonly LegacyPinReport[];
 	readonly commits?: readonly { readonly id: string; readonly reference: AgentRef }[];
 	readonly removed?: readonly string[];
+	/** The request ID each carried Pin without a saved session starts again with (AGENT-26, AGENT-31). */
+	readonly restarts?: readonly { readonly id: string; readonly requestId: string }[];
 }
 
 interface LegacyPinReport {
@@ -288,7 +290,9 @@ function readLegacyPinRecovery(file: string): LegacyPinRecovery | undefined {
 			isJsonObject(report) && isIdentity(report.id) && typeof report.reason === 'string'))
 		|| value.commits !== undefined && (!Array.isArray(value.commits) || !value.commits.every(commit =>
 			isJsonObject(commit) && isIdentity(commit.id) && isRef(commit.reference)))
-		|| value.removed !== undefined && (!Array.isArray(value.removed) || !value.removed.every(isIdentity))) {
+		|| value.removed !== undefined && (!Array.isArray(value.removed) || !value.removed.every(isIdentity))
+		|| value.restarts !== undefined && (!Array.isArray(value.restarts) || !value.restarts.every(restart =>
+			isJsonObject(restart) && isIdentity(restart.id) && isIdentity(restart.requestId)))) {
 		throw invalidPinRecord(file);
 	}
 	return value as unknown as LegacyPinRecovery;
@@ -479,6 +483,37 @@ export class FrameworkWorkspace implements Disposable {
 			}
 			this.writeLegacyRecovery({ ...recovery, attempts: [...recovery.attempts, pin.id] });
 			return true;
+		});
+	}
+
+	/** The request ID a carried Pin without a saved session last started again with, if any (AGENT-26). */
+	legacyPinRestart(pin: LegacySessionPin): string | undefined {
+		return this.readLegacyRecovery()?.restarts?.find(restart => restart.id === pin.id)?.requestId;
+	}
+
+	/** Reserve a carried Pin's start without a session, or confirm that the same DAPI-28 request ID still belongs to it (AGENT-26). */
+	beginLegacyPinRestart(pin: LegacySessionPin, requestId: string): boolean {
+		return withWorkspaceLock(this.file, () => {
+			const roster = readRoster(this.file) ?? EMPTY;
+			const recovery = this.readLegacyRecovery();
+			if (!recovery?.pending.some(each => each.id === pin.id && sameLegacyIntent(each, pin))
+				|| recovery.removed?.includes(pin.id) || roster.pins.some(each => each.id === pin.id)) {
+				return false;
+			}
+			const saved = recovery.restarts?.find(restart => restart.id === pin.id);
+			if (saved) { return saved.requestId === requestId; }
+			this.writeLegacyRecovery({ ...recovery, restarts: [...recovery.restarts ?? [], { id: pin.id, requestId }] });
+			return true;
+		});
+	}
+
+	/** A refusal of the start itself frees the carried Pin for the next opening (AGENT-26). */
+	clearLegacyPinRestart(pin: LegacySessionPin, requestId: string): void {
+		withWorkspaceLock(this.file, () => {
+			const recovery = this.readLegacyRecovery();
+			if (recovery?.restarts?.some(restart => restart.id === pin.id && restart.requestId === requestId)) {
+				this.writeLegacyRecovery({ ...recovery, restarts: recovery.restarts.filter(restart => restart.id !== pin.id) });
+			}
 		});
 	}
 
@@ -810,6 +845,7 @@ export class FrameworkWorkspace implements Disposable {
 				reports: recovery.reports?.filter(report => !ids.has(report.id)),
 				commits: recovery.commits?.filter(commit => !ids.has(commit.id)),
 				removed: recovery.removed?.filter(id => !ids.has(id)),
+				restarts: recovery.restarts?.filter(restart => !ids.has(restart.id)),
 			});
 		}
 	}

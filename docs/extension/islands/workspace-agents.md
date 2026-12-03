@@ -120,8 +120,8 @@ Exports other islands use, from `extension/islands.json` `interfaces`:
 | `resolveWorkspaceRecord` | `record/workspace.ts` | migration (`host/implementation.ts`) | The key a URI resolves to, without writing |
 
 Between the island's own parts: `FrameworkWorkspace` and `WorkspacePinFailure` (Roster and Pins to Agent operations);
-`restoreFrameworkPins`, `recoverLegacyPin`, `matchesLegacyPin` and `confirmsLegacyResume` (Pin recovery to Agent
-operations).
+`restoreFrameworkPins`, `recoverLegacyPin`, `matchesLegacyPin`, `confirmsLegacyResume`, `verifyLegacyRestart` and
+`LegacySessionGone` (Pin recovery to Agent operations).
 
 `FrameworkAgents` as other islands see it:
 

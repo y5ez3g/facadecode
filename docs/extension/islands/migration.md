@@ -98,19 +98,21 @@ its workspace key, process, folder and session.
 1. Reconcile what each supervisor lists with the record (`reconcile`). An agent is confirmed exited where the
    supervisor lists it exited, its process is gone or another process holds its PID, or a queued protocol-17 agent
    left its supervisor's list.
-2. Where an agent of this workspace still runs, copy the workspace's Pins into the record, once.
+2. Where an agent of this workspace still runs, copy the workspace's Pins into the record, once; a Pin without a
+   session takes the session of the one agent it holds.
 3. At each verified protocol-17 supervisor with such agents, send `claim` with the workspace's next claim, then, for
    each agent, record the stop and send `terminate` with a 2-second grace. A supervisor of another protocol is only
    noted in the log.
-4. Scan and reconcile again. Each agent now confirmed is stopped, with its CLI, folder, session and Pin; each asked
+4. Scan and reconcile again. Each agent now confirmed is stopped, with its CLI, folder, session, Pin and name; each asked
    but not confirmed is unconfirmed, its session fenced.
 
-**The resume** (`resumeStopped`), once the workspace's Pins are restored: an agent without a session fails; a pinned
-one counts as resumed where its Pin now holds an agent; any other is resumed as a saved session of this machine.
+**The resume** (`resumeStopped`), once the workspace's Pins are restored: a pinned agent counts as resumed, once for
+its Pin, where its Pin now holds an agent; any other is resumed as a saved session of this machine; one without a
+session, or whose session Facade Framework answers is gone, starts again with its CLI, in its folder, with its name.
 The extension then shows one informational notification with the results.
 
-**A carried Pin** (`legacyPinMigration`). Pin restoration asks `recover` for each 0.1.5 Pin. It skips Pins without
-a saved session. The key includes the environment, CLI, built-in type, folder and session. Where the record already
+**A carried Pin** (`legacyPinMigration`). Pin restoration asks `recover` for each 0.1.5 Pin with a saved session; for
+one without, it asks `held` and starts the Pin again itself once no legacy agent may hold it. The key includes the environment, CLI, built-in type, folder and session. Where the record already
 holds the key's Facade Framework agent, the Pin takes it. Where a legacy agent that may hold the session still
 runs, its exit is unconfirmed, or a supervisor could not be read, the answer is `deferred`. Pin restoration asks
 again later. Otherwise the recovery takes the lock
@@ -129,12 +131,14 @@ agent. A stopped run with session metadata can still be resumed when its old Pin
 | `host/legacyPins.ts` | `LegacyMigrationSource` | Root, Roster and Pins |
 | `host/legacyPins.ts` | `LEGACY_STATE_FILE`, `LegacyPinMigration`, `LegacySessionPin`, `isFrameworkPin`, `isLegacySessionPin`, `isLegacyWorkspaceKey`, `legacyStateFile`, `readLegacyPins` | Roster and Pins |
 | `host/legacyPins.ts` | `LegacyResumeAttempt`, `LegacyResumeTarget`, `LegacySessionPin` | Pin recovery |
-| `host/legacyPins.ts` | `LegacyResumeTarget` | Agent operations |
+| `host/legacyPins.ts` | `LegacyPinMigration`, `LegacyResumeTarget`, `LegacySessionPin` | Agent operations |
 
 `stopLegacyAgents(home, predecessor, log)` answers nothing where it stopped nothing and left nothing unconfirmed,
 else `{resume(deps)}`, which the root calls once Pin restoration has run, with this machine's ID, a resume of a saved
-session, and whether a Pin now holds an agent. `legacyPinMigration(home, owner)` answers `snapshot()`, the frozen
-Pins, and `recover(...)`, whose outcome is `confirmed` with an agent reference, `skipped`, `deferred` or `unconfirmed`.
+session, whether an error says that session is gone, a start of a CLI again in a folder with a name, and whether a Pin
+now holds an agent. `legacyPinMigration(home, owner)` answers `snapshot()`, the frozen Pins, `held(pin)`, whether a
+legacy agent may still hold a Pin, and `recover(...)`, whose outcome is `confirmed` with an agent reference, `skipped`
+for a Pin without a saved session, `deferred` or `unconfirmed`.
 
 The supervisor's requests this island sends:
 
@@ -151,7 +155,7 @@ Each request waits 2 seconds for its answer, `claim` and `terminate` 8 seconds.
 
 | Field | Holds |
 | --- | --- |
-| `runs` | Each legacy agent seen: its supervisor's socket and protocol, `run`, `owner`, `pid` and its process's start, the supervisor's incarnation, its identity (CLI, folder, session, Pin), `stop` (`requested` or `confirmed`) |
+| `runs` | Each legacy agent seen: its supervisor's socket and protocol, `run`, `owner`, `pid` and its process's start, the supervisor's incarnation, its identity (CLI, folder, session, Pin, name), `stop` (`requested` or `confirmed`) |
 | `snapshots` | Each workspace's frozen Pins, by workspace key |
 | `unrecognizedPins` | Each workspace's saved entries that are not a Pin, kept as they were |
 | `recoveries` | Each carried Pin's shared recovery: a resume under way, its attempt, and the agent it got |

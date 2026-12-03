@@ -177,7 +177,7 @@
 			"Root": ["FacadeCommand", "facadeInTerminals", "startEnvironment"]
 		},
 		"host/framework/legacyRecovery.ts": {
-			"Agent operations": ["confirmsLegacyResume", "matchesLegacyPin", "recoverLegacyPin"]
+			"Agent operations": ["LegacySessionGone", "confirmsLegacyResume", "matchesLegacyPin", "recoverLegacyPin", "verifyLegacyRestart"]
 		},
 		"host/framework/machines.ts": {
 			"Root": ["facadeShell"]
@@ -220,7 +220,7 @@
 			"Root": ["legacyPinMigration"]
 		},
 		"host/legacyPins.ts": {
-			"Agent operations": ["LegacyResumeTarget"],
+			"Agent operations": ["LegacyPinMigration", "LegacyResumeTarget", "LegacySessionPin"],
 			"Pin recovery": ["LegacyResumeAttempt", "LegacyResumeTarget", "LegacySessionPin"],
 			"Root": ["LegacyMigrationSource"],
 			"Roster and Pins": ["LEGACY_STATE_FILE", "LegacyMigrationSource", "LegacyPinMigration", "LegacySessionPin", "isFrameworkPin", "isLegacySessionPin", "isLegacyWorkspaceKey", "legacyStateFile", "readLegacyPins"]
