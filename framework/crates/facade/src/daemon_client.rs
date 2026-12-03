@@ -81,10 +81,14 @@ pub(super) fn connect_or_start_for_ssh() -> anyhow::Result<DaemonClient> {
 
 fn shell_connection(deadline: Option<Instant>) -> anyhow::Result<DaemonClient> {
     let client = first_connection(deadline).map_err(unreachable)?;
+    report_project_restore_warnings(&client);
+    Ok(client)
+}
+
+pub(super) fn report_project_restore_warnings(client: &DaemonClient) {
     for warning in &client.hello_result.project_restore_warnings {
         eprintln!("{warning}");
     }
-    Ok(client)
 }
 
 fn first_connection(deadline: Option<Instant>) -> Result<DaemonClient, ConnectFailure> {

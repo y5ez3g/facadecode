@@ -1082,25 +1082,26 @@ fn project_configuration_is_kept_until_startup_can_restore_it() {
     let restarted_pid = stand.home.daemon_pid().unwrap();
     assert_ne!(restarted_pid, previous_pid);
     let copy = backup.with_extension("original");
-    let prefix = format!(
-        "Could not restore the project configuration at {}: ",
-        config.display()
-    );
-    let suffix = format!(
-        ". The original is saved in {}; copy it back to restore it.",
-        copy.display()
-    );
-    assert!(
-        stderr(&retried).lines().any(|line| {
-            line.strip_prefix(&prefix)
-                .and_then(|reason| reason.strip_suffix(&suffix))
-                .is_some_and(|reason| !reason.is_empty())
-        }),
-        "the Shell did not report the failed restore: {}",
-        stderr(&retried)
-    );
-    assert!(!stdout(&retried).contains(&prefix));
-    assert!(!stand.home.daemon_log().contains(&suffix));
+    let prefix = "Could not restore the project configuration at ";
+    let instruction = "; copy it back to restore it.";
+    let diagnostics = stderr(&retried);
+    let (warning, (failure, reported_copy)) = diagnostics
+        .lines()
+        .find_map(|line| {
+            let body = line.strip_prefix(prefix)?.strip_suffix(instruction)?;
+            Some((line, body.split_once(". The original is saved in ")?))
+        })
+        .unwrap_or_else(|| panic!("the Shell did not report the failed restore: {diagnostics}"));
+    let (reported_config, reason) = failure.split_once(": ").unwrap();
+    // Path equality accepts both directory separators on Windows.
+    assert_eq!(Path::new(reported_config), config.as_path());
+    assert_eq!(Path::new(reported_copy), copy.as_path());
+    assert!(!reason.is_empty());
+    assert!(!stdout(&retried).contains(prefix));
+    assert!(!stand.home.daemon_log().contains(instruction));
+    let status = stand.run(&["status"], &[]);
+    assert!(status.status.success(), "{}", stderr(&status));
+    assert!(stderr(&status).lines().any(|line| line == warning));
     let mut editor = DaemonTestClient::open(&stand.home);
     let hello = editor.hello("ide", DAEMON_API_VERSIONS, json!({}));
     assert_eq!(hello["result"]["api_version"], 1);
@@ -1125,7 +1126,7 @@ fn project_configuration_is_kept_until_startup_can_restore_it() {
     stand.home.kill_home_processes();
     let restored = stand.run(&["list", "--local"], &[]);
     assert!(restored.status.success(), "{}", stderr(&restored));
-    assert!(!stderr(&restored).contains(&prefix));
+    assert!(!stderr(&restored).contains(prefix));
     assert_ne!(stand.home.daemon_pid().unwrap(), restarted_pid);
     assert_eq!(std::fs::read(config).unwrap(), original);
     assert!(!backup.exists());
