@@ -2364,7 +2364,9 @@ impl Typist {
         match (seen.native_wait, info.state) {
             (Some(_), _) | (_, InputState::Interaction) => DeliveryFailure::InputInteraction,
             (_, InputState::Draft) if seen.draft_after_menu => DeliveryFailure::InputDraft,
-            (_, _) if seen.waits_for_frame || self.watches_late_probe_restore() => {
+            (_, _) if seen.waits_for_frame => DeliveryFailure::InputUnknown,
+            // MSG-19, MSG-32. Only a usable reading lacks proof while Backspace is pending.
+            (_, InputState::Usable) if self.watches_late_probe_restore() => {
                 DeliveryFailure::InputUnknown
             }
             (_, InputState::Usable) if may_write => DeliveryFailure::Timeout,
