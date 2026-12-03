@@ -9,14 +9,11 @@ assignees: ''
 
 <!-- ⚠️⚠️ Do Not Delete This! bug_report_template ⚠️⚠️ -->
 <!-- 🔎 Search existing issues first: https://github.com/y5ez3g/facadecode/issues -->
-<!-- 💡 In Facade IDE, Help > Report Issue fills in the versions below for you. -->
 <!-- 🔒 A security vulnerability goes privately instead: see SECURITY.md. -->
 
-- Product and version: Facade Framework (`facade --version` prints `facade <build>`), Facade Extension (the version of Facade Code in VS Code's Extensions view) or Facade IDE (Help > About):
+- Product and version: Facade Framework (`facade --version` prints `facade <build>`) or Facade Extension (the version of Facade Code in VS Code's Extensions view):
 - OS version:
 - For an agent problem, the agent CLI and its version:
-- Facade IDE only: does it also happen with all extensions disabled (`facade --disable-extensions`)? Yes/No
-- Facade IDE only: does it also happen in VS Code? Yes/No/Not tried
 
 Steps to reproduce:
 

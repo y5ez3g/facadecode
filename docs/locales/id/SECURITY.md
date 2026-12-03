@@ -2,7 +2,7 @@
 
 > Ini adalah terjemahan dari [SECURITY.md](../../../SECURITY.md). Jika keduanya berbeda, yang berlaku adalah berkas bahasa Inggris.
 
-Kebijakan ini menjelaskan apa yang dianggap sebagai kerentanan keamanan di Facade Code, cara melaporkannya, dan cara kami menanggapinya. Kami mengembangkan Facade Framework, Facade Extension, dan Facade IDE secara terbuka di [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
+Kebijakan ini menjelaskan apa yang dianggap sebagai kerentanan keamanan di Facade Code, cara melaporkannya, dan cara kami menanggapinya. Kami mengembangkan Facade Framework dan Facade Extension secara terbuka di [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 **Mohon jangan melaporkan kerentanan keamanan melalui issue atau pull request publik.** Laporkan secara privat, seperti yang dijelaskan di [Melaporkan kerentanan](#melaporkan-kerentanan).
 
@@ -12,7 +12,6 @@ Kebijakan ini mencakup produk-produk Facade Code sebagaimana dibangun dan dirili
 
 - Facade Framework: program `facade` dan `facade-mcp`, layanan yang dijalankannya, dan skrip instalasinya;
 - Facade Extension: ekstensi ruang kerja dan Window Component-nya, di VS Code Marketplace, Open VSX, dan GitHub Releases;
-- Facade IDE, termasuk kode VS Code yang disertakannya;
 - workflow yang membangun, menandatangani, dan merilisnya, serta mirror rilis yang menyajikan `facadecode.com/install.sh`, `facadecode.com/install.ps1`, `facadecode.com/facade-framework-version.txt`, dan berkas-berkas di bawah `facadecode.com/releases/`.
 
 Bagian lain dari situs facadecode.com berada di luar cakupan.
@@ -45,7 +44,6 @@ Perbaikan keamanan hadir dalam rilis baru dari setiap produk yang terdampak. Han
 | --- | --- | --- |
 | Facade Framework | rilis stabil terbaru | [GitHub Releases](https://github.com/y5ez3g/facadecode/releases), juga melalui skrip instalasinya |
 | Facade Extension | rilis stabil terbaru | VS Code Marketplace, Open VSX, dan GitHub Releases |
-| Facade IDE (pratinjau) | rilis stabil terbaru | GitHub Releases |
 
 Setiap paket Facade Extension membawa rilis Facade Framework yang disebutkan oleh manifesnya, sehingga pengguna Facade Extension mendapatkan perbaikan Facade Framework dalam rilis Facade Extension yang baru.
 

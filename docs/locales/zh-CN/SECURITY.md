@@ -2,7 +2,7 @@
 
 > 本文是 [SECURITY.md](../../../SECURITY.md) 的译文。两者不一致时，以英文文件为准。
 
-本策略说明 Facade Code 中哪些情况属于安全漏洞、如何报告，以及我们如何回应。我们在 [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) 上公开开发 Facade Framework、Facade Extension 和 Facade IDE。
+本策略说明 Facade Code 中哪些情况属于安全漏洞、如何报告，以及我们如何回应。我们在 [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) 上公开开发 Facade Framework 和 Facade Extension。
 
 **请不要通过公开的 issue 或 pull request 报告安全漏洞。** 请按[报告漏洞](#报告漏洞)所述私下报告。
 
@@ -12,7 +12,6 @@
 
 - Facade Framework：`facade` 和 `facade-mcp` 程序、它们运行的服务，以及它们的安装脚本；
 - Facade Extension：工作区扩展及其 Window Component（Facade Code 窗口组件），发布于 VS Code Marketplace、Open VSX 和 GitHub Releases；
-- Facade IDE，包括它所附带的 VS Code 代码；
 - 构建、签名和发布它们的工作流，以及提供 `facadecode.com/install.sh`、`facadecode.com/install.ps1`、`facadecode.com/facade-framework-version.txt` 和 `facadecode.com/releases/` 下各文件的发布镜像。
 
 facadecode.com 网站的其余部分不在范围内。
@@ -45,7 +44,6 @@ facadecode.com 网站的其余部分不在范围内。
 | --- | --- | --- |
 | Facade Framework | 最新的稳定版本 | [GitHub Releases](https://github.com/y5ez3g/facadecode/releases)，也通过其安装脚本发布 |
 | Facade Extension | 最新的稳定版本 | VS Code Marketplace、Open VSX 和 GitHub Releases |
-| Facade IDE（预览版） | 最新的稳定版本 | GitHub Releases |
 
 每个 Facade Extension 包都附带其清单所指定的 Facade Framework 版本，因此 Facade Extension 的用户会通过新的 Facade Extension 版本获得 Facade Framework 的修复。
 

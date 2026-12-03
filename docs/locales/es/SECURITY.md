@@ -2,7 +2,7 @@
 
 > Esta es una traducción de [SECURITY.md](../../../SECURITY.md). Si ambos difieren, prevalece el archivo en inglés.
 
-Esta política explica qué se considera una vulnerabilidad de seguridad en Facade Code, cómo notificarla y cómo respondemos. Desarrollamos Facade Framework, Facade Extension y Facade IDE de forma abierta en [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
+Esta política explica qué se considera una vulnerabilidad de seguridad en Facade Code, cómo notificarla y cómo respondemos. Desarrollamos Facade Framework y Facade Extension de forma abierta en [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 **Por favor, no notifique las vulnerabilidades de seguridad mediante issues ni pull requests públicas.** Notifíquelas de forma privada, como indica [Notificar una vulnerabilidad](#notificar-una-vulnerabilidad).
 
@@ -12,7 +12,6 @@ Esta política abarca los productos de Facade Code tal como este repositorio los
 
 - Facade Framework: los programas `facade` y `facade-mcp`, los servicios que ejecutan y sus scripts de instalación;
 - Facade Extension: la extensión del área de trabajo y su Window Component (Componente de ventana de Facade Code), en VS Code Marketplace, Open VSX y GitHub Releases;
-- Facade IDE, incluido el código de VS Code que distribuye;
 - los workflows que los compilan, firman y publican, y el espejo de versiones que sirve `facadecode.com/install.sh`, `facadecode.com/install.ps1`, `facadecode.com/facade-framework-version.txt` y los archivos bajo `facadecode.com/releases/`.
 
 El resto del sitio facadecode.com queda fuera del alcance.
@@ -45,7 +44,6 @@ Las correcciones de seguridad llegan en una nueva versión de cada producto afec
 | --- | --- | --- |
 | Facade Framework | la última versión estable | [GitHub Releases](https://github.com/y5ez3g/facadecode/releases), también mediante su script de instalación |
 | Facade Extension | la última versión estable | VS Code Marketplace, Open VSX y GitHub Releases |
-| Facade IDE (versión previa) | la última versión estable | GitHub Releases |
 
 Cada paquete de Facade Extension incluye la versión de Facade Framework que indica su manifiesto, de modo que los usuarios de Facade Extension reciben una corrección de Facade Framework en una nueva versión de Facade Extension.
 

@@ -1,10 +1,9 @@
 # Facade Code documentation
 
-Facade Code is the brand of three products. **Facade Framework** runs coding CLIs such as Claude Code and Codex as
+Facade Code includes two maintained products. **Facade Framework** runs coding CLIs such as Claude Code and Codex as
 agents across your machines: it keeps each CLI in a terminal, delivers messages between agents and gives every CLI
 its tools over MCP. **Facade Extension** brings those agents into VS Code: a panel of agents and their terminals.
-**Facade Code IDE** is the editor product, specified in [ide/](ide/). [Product](product.md) describes what the
-Framework and the Extension do for a person.
+[Product](product.md) describes what the Framework and the Extension do.
 
 ## How the products connect
 
@@ -29,18 +28,16 @@ models to SSH access, is in the [Framework overview](framework/spec/overview.md)
 | Know what the products do | [Product](product.md) |
 | Use or change Facade Framework | [Framework docs](framework/README.md): reading order, spec, islands and quality |
 | Use or change Facade Extension | [Extension docs](extension/README.md) |
-| Work on the IDE | [IDE docs](ide/) and [IDE engineering](ide/engineering.md) |
+| Find the retired standalone editor | [Facade IDE archive](https://github.com/y5ez3g/facade-ide) |
 | Run CI or a release | [CI](process/ci.md), [CI acceptance](process/ci-acceptance.md), [Release](process/release.md) |
 | Read the translated README, contribution guide and security policy | [Locales](locales/README.md) |
 
-IDE source and development commands live in `../ide/`; extension source belongs in `../extension/`; Framework
-source is in `../framework/`.
+Extension source is in `../extension/` and Framework source is in `../framework/`.
 
 ## How these docs are organized
 
 - **By product, then by purpose.** Each product has `spec/` (what it does, including its interfaces), `islands/` (how
-  it is built) and `quality/` (how it is proven: tests, performance and acceptance). Facade Framework is organized
-  this way now; Facade Extension and the IDE follow as their own changes land.
+  it is built) and `quality/` (how it is proven: tests, performance and acceptance).
 - **One fact in one place.** Other documents link to it or cite its rule ID instead of repeating it.
 - **Two halves.** Each document has a Guide for people, then a Reference for AI agents: rules in EARS with their code
   and tests, invariants, a change guide, pitfalls and open questions.

@@ -2,7 +2,7 @@
 
 > Это перевод [SECURITY.md](../../../SECURITY.md). Если тексты расходятся, приоритет имеет английский файл.
 
-Эта политика объясняет, что считается уязвимостью безопасности в Facade Code, как о ней сообщить и как мы реагируем на такие сообщения. Мы открыто разрабатываем Facade Framework, Facade Extension и Facade IDE в репозитории [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
+Эта политика объясняет, что считается уязвимостью безопасности в Facade Code, как о ней сообщить и как мы реагируем на такие сообщения. Мы открыто разрабатываем Facade Framework и Facade Extension в репозитории [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 **Пожалуйста, не сообщайте об уязвимостях безопасности через публичные issue или pull request.** Сообщайте о них конфиденциально, как описано в разделе [Как сообщить об уязвимости](#как-сообщить-об-уязвимости).
 
@@ -12,7 +12,6 @@
 
 - Facade Framework: программы `facade` и `facade-mcp`, службы, которые они запускают, и их установочные скрипты;
 - Facade Extension: расширение рабочей области и его Window Component (Оконный компонент Facade Code) в VS Code Marketplace, Open VSX и GitHub Releases;
-- Facade IDE, включая код VS Code, который она поставляет;
 - workflow, которые их собирают, подписывают и выпускают, а также зеркало релизов, которое отдаёт `facadecode.com/install.sh`, `facadecode.com/install.ps1`, `facadecode.com/facade-framework-version.txt` и файлы в `facadecode.com/releases/`.
 
 Остальная часть сайта facadecode.com в область действия не входит.
@@ -45,7 +44,6 @@
 | --- | --- | --- |
 | Facade Framework | последний стабильный релиз | [GitHub Releases](https://github.com/y5ez3g/facadecode/releases), а также через свой установочный скрипт |
 | Facade Extension | последний стабильный релиз | VS Code Marketplace, Open VSX и GitHub Releases |
-| Facade IDE (превью) | последний стабильный релиз | GitHub Releases |
 
 Каждый пакет Facade Extension содержит релиз Facade Framework, указанный в его манифесте, поэтому пользователи Facade Extension получают исправление Facade Framework в новом релизе Facade Extension.
 

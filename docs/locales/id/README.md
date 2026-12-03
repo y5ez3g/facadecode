@@ -11,7 +11,6 @@ Jalankan CLI masing-masing agen, edit kode, dan tinjau perubahan dalam jendela I
 [![Situs web: facadecode.com](https://img.shields.io/badge/Situs%20web-facadecode.com-335e78?style=flat)](https://facadecode.com)
 [![VS Code Marketplace: pasang](https://img.shields.io/badge/VS%20Code%20Marketplace-pasang-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
 [![Open VSX: pasang](https://img.shields.io/badge/Open%20VSX-pasang-335e78?style=flat)](https://open-vsx.org/extension/facade/facadecode)
-[![Releases: unduh IDE](https://img.shields.io/badge/Releases-unduh%20IDE-335e78?style=flat)](https://github.com/y5ez3g/facadecode/releases)
 [![Issues: laporkan bug](https://img.shields.io/badge/Issues-laporkan%20bug-335e78?style=flat)](https://github.com/y5ez3g/facadecode/issues)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · **Bahasa Indonesia** · [Français](../fr/README.md) · [한국어](../ko/README.md) · [Türkçe](../tr/README.md) · [Tiếng Việt](../vi/README.md) · [Polski](../pl/README.md)
@@ -73,30 +72,23 @@ Jendela yang menggunakan direktori Facade yang sama membaca data agen yang sama 
 
 <sub>Remote Control memerlukan versi Claude Code yang didukung, langganan yang memenuhi syarat, dan proses masuk dengan cakupan penuh. Lihat [persyaratan penyiapannya](https://code.claude.com/docs/en/remote-control#requirements).</sub>
 
-## Facade Code IDE (Preview)
+## Facade Code IDE (Pemeliharaan dihentikan)
 
-**Banyak proyek. Satu jendela.**
-
-Atur proyek, worktree fitur, dan tim agen dalam bilah ruang kerja khusus. Beralih antar proyek beserta berkas dan terminal yang relevan, sementara agen terus bekerja di latar belakang.
-
-Unduh pratinjau IDE: [macOS (Apple silicon, .dmg)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-darwin-arm64.dmg) · [Windows (x64, .exe)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-win32-x64-user-setup.exe) · [Linux (Ubuntu x64, .deb)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-linux-x64.deb) · [Semua rilis](https://github.com/y5ez3g/facadecode/releases)
-
-IDE ini adalah fork dari VS Code yang dipasang berdampingan dengan editor Anda yang sudah ada dan tidak berbagi apa pun dengannya: pengaturan, ekstensi, dan perintah `facade` sepenuhnya terpisah. Ekstensinya berasal dari [Open VSX](https://open-vsx.org); beberapa ekstensi berpemilik Microsoft, seperti Remote Development dan C/C++, hanya dapat berjalan di build resmi Microsoft. Arsitektur dan spesifikasi tersedia di [`docs/ide/`](../../ide/).
+Pemeliharaan IDE mandiri telah dihentikan. Kode sumber dan dokumentasinya tersedia di [arsip Facade IDE](https://github.com/y5ez3g/facade-ide). Penginstal terakhir tersedia di [rilis asli 0.1.2](https://github.com/y5ez3g/facadecode/releases/tag/facade/0.1.2).
 
 ## Membangun dari Sumber
 
 - **Ekstensi:** Berikan [`extension/AGENTS.md`](../../../extension/AGENTS.md) kepada agen coding Anda untuk membangun paket.
-- **IDE:** Berikan [`docs/ide/RELEASE.md`](../../ide/release.md) kepada agen coding Anda untuk membangun aplikasi.
 
-Untuk panduan kontribusi dan aturan branch, lihat [`CONTRIBUTING.md`](CONTRIBUTING.md) dan [`docs/ide/ENGINEERING.md`](../../ide/engineering.md).
+Untuk panduan kontribusi dan aturan branch, lihat [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Masukan
 
-- **Bug & ide**: [GitHub Issues](https://github.com/y5ez3g/facadecode/issues), atau **Help > Report Issue** di IDE.
+- **Bug & ide**: [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
 - **Kerentanan keamanan**: Harap laporkan secara privat sesuai dengan [`SECURITY.md`](SECURITY.md).
 
 ## Lisensi
 
-Berlisensi MIT. Lihat [`LICENSE.txt`](../../../LICENSE.txt). IDE ini merupakan fork dari VS Code dan mempertahankan pemberitahuan lisensi MIT VS Code di [`ide/LICENSE.txt`](../../../ide/LICENSE.txt).
+Berlisensi MIT. Lihat [`LICENSE.txt`](../../../LICENSE.txt).
 
 <sub>Facade Code adalah produk independen dan tidak berafiliasi dengan, didukung oleh, atau disponsori oleh penyedia alat pihak ketiga yang ditampilkan. Semua merek dagang dan logo pihak ketiga adalah milik pemiliknya masing-masing.</sub>

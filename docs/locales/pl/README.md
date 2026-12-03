@@ -11,7 +11,6 @@ Uruchamiaj CLI poszczególnych agentów, edytuj kod i przeglądaj zmiany w tym s
 [![Witryna: facadecode.com](https://img.shields.io/badge/Witryna-facadecode.com-335e78?style=flat)](https://facadecode.com)
 [![VS Code Marketplace: zainstaluj](https://img.shields.io/badge/VS%20Code%20Marketplace-zainstaluj-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
 [![Open VSX: zainstaluj](https://img.shields.io/badge/Open%20VSX-zainstaluj-335e78?style=flat)](https://open-vsx.org/extension/facade/facadecode)
-[![Wydania: pobierz IDE](https://img.shields.io/badge/Wydania-pobierz%20IDE-335e78?style=flat)](https://github.com/y5ez3g/facadecode/releases)
 [![Zgłoszenia: zgłoś błąd](https://img.shields.io/badge/Zg%C5%82oszenia-zg%C5%82o%C5%9B%20b%C5%82%C4%85d-335e78?style=flat)](https://github.com/y5ez3g/facadecode/issues)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · [한국어](../ko/README.md) · [Türkçe](../tr/README.md) · [Tiếng Việt](../vi/README.md) · **Polski**
@@ -73,30 +72,23 @@ Okna korzystające z tego samego katalogu Facade odczytują z Framework te same 
 
 <sub>Remote Control wymaga obsługiwanej wersji Claude Code, odpowiedniej subskrypcji i logowania z pełnymi uprawnieniami. Zobacz [wymagania konfiguracyjne](https://code.claude.com/docs/en/remote-control#requirements).</sub>
 
-## Facade Code IDE (Preview)
+## Facade Code IDE (Zakończenie wsparcia)
 
-**Wiele projektów. Jedno okno.**
-
-Organizuj projekty, drzewa robocze funkcji i zespoły agentów na dedykowanym pasku obszaru roboczego. Przełączaj się między projektami z odpowiednimi plikami i terminalami, podczas gdy agenci kontynuują pracę w tle.
-
-Pobierz wersję zapoznawczą IDE: [macOS (Apple silicon, .dmg)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-darwin-arm64.dmg) · [Windows (x64, .exe)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-win32-x64-user-setup.exe) · [Linux (Ubuntu x64, .deb)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-linux-x64.deb) · [Wszystkie wydania](https://github.com/y5ez3g/facadecode/releases)
-
-IDE to fork programu VS Code, który instaluje się obok Twojego obecnego edytora i niczego z nim nie współdzieli: ustawienia, rozszerzenia i polecenie `facade` są całkowicie niezależne. Rozszerzenia pochodzą z [Open VSX](https://open-vsx.org); niektóre własnościowe rozszerzenia firmy Microsoft, takie jak Remote Development czy C/C++, działają wyłącznie w oficjalnych kompilacjach Microsoft. Architektura i specyfikacje znajdują się w [`docs/ide/`](../../ide/).
+Zakończono utrzymanie samodzielnego edytora. Kod źródłowy i dokumentacja są dostępne w [archiwum Facade IDE](https://github.com/y5ez3g/facade-ide). Ostatnie instalatory są dostępne w [oryginalnym wydaniu 0.1.2](https://github.com/y5ez3g/facadecode/releases/tag/facade/0.1.2).
 
 ## Kompilacja ze źródeł
 
 - **Rozszerzenie:** Przekaż [`extension/AGENTS.md`](../../../extension/AGENTS.md) swojemu agentowi kodującemu, aby zbudować pakiet.
-- **IDE:** Przekaż [`docs/ide/RELEASE.md`](../../ide/release.md) swojemu agentowi kodującemu, aby zbudować aplikację.
 
-Wytyczne dotyczące wnoszenia wkładu i dyscypliny gałęzi znajdują się w [`CONTRIBUTING.md`](CONTRIBUTING.md) oraz [`docs/ide/ENGINEERING.md`](../../ide/engineering.md).
+Wytyczne dotyczące wnoszenia wkładu i dyscypliny gałęzi znajdują się w [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Opinie i wsparcie
 
-- **Błędy i pomysły:** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues) lub **Pomoc > Zgłoś problem** w IDE.
+- **Błędy i pomysły:** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
 - **Luki bezpieczeństwa:** Prosimy zgłaszać poufnie zgodnie z wytycznymi w [`SECURITY.md`](SECURITY.md).
 
 ## Licencja
 
-Licencja MIT. Zobacz [`LICENSE.txt`](../../../LICENSE.txt). IDE jest forkiem VS Code i zachowuje jego notę licencyjną MIT w pliku [`ide/LICENSE.txt`](../../../ide/LICENSE.txt).
+Licencja MIT. Zobacz [`LICENSE.txt`](../../../LICENSE.txt).
 
 <sub>Facade Code jest niezależnym produktem i nie jest powiązany, wspierany ani sponsorowany przez dostawców prezentowanych narzędzi innych firm. Wszystkie znaki towarowe i logo innych firm należą do ich odpowiednich właścicieli.</sub>
