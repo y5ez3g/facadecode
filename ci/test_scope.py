@@ -33,6 +33,8 @@ class PilotScopeTests(unittest.TestCase):
             'release mirror': (('.github/release-mirror/worker.mjs',), both),
             'design': (('docs/process/ci.md',), both),
             'framework code and editor binaries': (('framework/crates/daemon/src/lib.rs',), both),
+            'generated protocol copy': (('extension/src/base/frameworkProtocol.ts',), both),
+            'independent Extension base input': (('extension/src/base/lines.ts',), ('extension',)),
             'shared names': (('extension/src/base/names.ts',), both),
             'extension source': (('extension/src/extension.ts',), ('extension',)),
             'extension packaging': (('extension/package.json',), ('extension',)),

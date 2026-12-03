@@ -131,9 +131,10 @@ where every commit must build.
 From `extension/`, run `node --test scripts/release.test.mjs` with Node 24 to verify the release branch head and
 `main` ancestry checks (REL-18 and REL-23) through the release tool, using disposable Git and release fixtures.
 
-A pull request that changes `framework/` runs the workflow `Facade Framework checks`: clippy and the tests on macOS, Linux and Windows,
-each on arm64 and x64, with `test-all.sh`, or `test-all.ps1` on Windows; `cargo fmt --check`, `ssh-check.sh` and
-`check-each-commit.sh` on Linux x64.
+The `Framework checks` workflow runs on changes to `framework/` and to the generated
+`extension/src/base/frameworkProtocol.ts` copy. It runs Clippy and the tests on macOS, Linux and Windows,
+each on arm64 and x64, using `test-all.sh` on macOS and Linux and `test-all.ps1` on Windows.
+The Linux x64 runner also runs `cargo fmt --check`, `ssh-check.sh` and `check-each-commit.sh`.
 
 For Windows SEC-33, SEC-36 and DAPI-38, test the protected authorization file in an isolated
 test tree. A non-elevated daemon must report the SSH revocation failure and the exact completed

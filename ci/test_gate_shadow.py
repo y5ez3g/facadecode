@@ -271,6 +271,13 @@ class GateShadowTests(GateFixture, unittest.TestCase):
         self.assertEqual(select_workflows(('extension/src/base/names.ts',)),
                          ('framework', ('framework', 'extension'), (SHADOW, FRAMEWORK, EXTENSION)))
 
+    def test_generated_protocol_copy_selects_both_products_and_matches_their_workflows(self):
+        self.prepare('extension/src/base/frameworkProtocol.ts')
+        self.assertEqual(self.plan['route'], 'framework')
+        self.assertEqual(self.plan['products'], ('framework', 'extension'))
+        self.assertEqual(set(self.plan['workflows']), {SHADOW, FRAMEWORK, EXTENSION})
+        self.assertEqual(self.plan['unsupported_workflows'], {})
+
     def test_installer_route_uses_the_current_product_workflows(self):
         self.prepare('framework/install.ps1')
         self.assertEqual(self.plan['route'], 'expanded')

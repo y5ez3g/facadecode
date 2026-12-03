@@ -24,7 +24,6 @@ LEGACY_RELEASE = (131, 'feature/210-framework-0.0.4', '0.0.4')
 APPROVAL_PAGES = ('docs/framework/release/process.md', 'docs/framework/release/approvals.md')
 SHARED_FRAMEWORK_PATHS = {
     '.github/workflows/framework-change-check.yml',
-    'extension/src/schema/protocol.ts',
     'extension/scripts/framework.mjs',
     'extension/scripts/native-package-evidence.mjs',
     'extension/scripts/release-mirror.mjs',

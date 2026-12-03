@@ -144,7 +144,7 @@ class FrameworkChangeTests(unittest.TestCase):
         revision = self.commit('merge adds unregistered Framework changes')
         self.assert_failure(self.check(), f'REL-13 {revision[:12]}')
 
-    def test_pure_ide_and_extension_changes_are_exempt_but_mixed_and_shared_commits_are_not(self):
+    def test_pure_ide_and_extension_changes_are_exempt_but_mixed_commits_are_not(self):
         self.write('ide/src/editor.ts', 'IDE only')
         self.commit('independent IDE change')
         self.write('extension/l10n/messages.json', 'Extension only')
@@ -153,11 +153,18 @@ class FrameworkChangeTests(unittest.TestCase):
         self.write('ide/src/editor.ts', 'mixed')
         self.write('docs/framework/quality/example.md', 'Framework docs')
         mixed = self.commit('mixed product change')
-        self.write('extension/src/schema/protocol.ts', 'shared protocol')
-        shared = self.commit('shared input')
-        result = self.check()
-        self.assert_failure(result, 'REL-13', mixed[:12], shared[:12])
-        self.assertEqual(result.stderr.count('missing Change:'), 2)
+        self.assert_failure(self.check(), f'REL-13 {mixed[:12]}: missing Change:')
+
+    def test_draft_release_checks_the_generated_protocol_copy(self):
+        release = {'number': 131, 'branch': 'feature/210-framework-0.0.4'}
+        path = 'extension/src/base/frameworkProtocol.ts'
+        self.write(path, 'shared protocol')
+        revision = self.commit('change only the generated protocol copy')
+        self.assert_failure(self.check(**release), f'REL-13 {revision[:12]}: missing Change:')
+
+        self.write(path, 'registered shared protocol')
+        self.commit('register the generated protocol copy change', 'Change: FW-202')
+        self.assert_pass(self.check(base=revision, **release), 1)
 
     def test_git_trailer_validation_includes_multiple_values(self):
         self.write('framework/example', 'one')

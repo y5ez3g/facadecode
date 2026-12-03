@@ -22,6 +22,10 @@ POLICY_PATHS = {
     '.github/workflows/extension-remote.yml',
     '.github/workflows/extension-release.yml',
 }
+SHARED_PRODUCT_INPUTS = {
+    'extension/src/base/frameworkProtocol.ts',
+    'extension/src/base/names.ts',
+}
 # Editor journeys run with Claude Code alone, so no runner can bind the editor's configuration cases
 # of the other built-in CLIs. They stay pending without counting against the pending limit.
 UNBINDABLE = re.compile(r'extension/configuration-framework/(?:adapter|built-in)/(?!claude$|custom$)[^/]+')
@@ -30,7 +34,7 @@ PRODUCT_GUIDES = {'framework/README.md', 'framework/AGENTS.md', 'extension/READM
 
 def affected_products(paths):
     changes = set(paths) - PRODUCT_GUIDES
-    if changes & POLICY_PATHS or 'extension/src/base/names.ts' in changes:
+    if changes & POLICY_PATHS or changes & SHARED_PRODUCT_INPUTS:
         return PRODUCTS
     if any(path.startswith(('framework/', 'ci/', '.github/release-mirror/')) for path in changes):
         return PRODUCTS
