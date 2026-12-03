@@ -2,13 +2,13 @@
 
 ## Guide
 
-This folder is the single description of how a Facade Framework version is planned, built, reviewed and released, and
-of what each role does. Every agent that works on a release reads this page, then its handbook, before it does
-anything else. Where another page of the repository disagrees with this folder about release work, this folder wins.
+This folder defines how to plan, build, review and release a Facade Framework version. It also defines each role's
+responsibilities. Before doing anything else on a release, every agent reads this page and then its handbook. These
+pages take precedence when other repository documents describe release work differently.
 
-The engineering rules that apply to all work, such as builds, tests, safety and compatibility, stay in
-[Framework engineering](../islands/engineering.md); this folder cites them and does not repeat them. The records of
-each version's changes are in the [change register](../changes/README.md).
+The rules for builds, tests, safety and compatibility apply to all work. They remain in
+[Framework engineering](../islands/engineering.md), and this folder cites them without repeating them. The
+[change register](../changes/README.md) records each version's changes.
 
 ### The flow
 
@@ -76,11 +76,11 @@ flowchart LR
 ### Scope of this process
 
 This process covers Facade Framework. Facade Extension and Facade IDE keep their own release pages until they adopt
-it.
+this process.
 
-Version 0.0.4 began before this process. Its release branch is `feature/210-framework-0.0.4` with pull request #131,
-and its records in the change register were reconstructed from the history. It follows these rules from the commit
-that adds them; the checks that enforce them apply to the commits after the commit that adds each check.
+Version 0.0.4 began before this process. Its release branch is `feature/210-framework-0.0.4`, with pull request #131.
+Its change records were reconstructed from the history. The rules apply from the commit that adds them. Each check
+applies to commits after the commit that adds that check.
 
 ## Reference
 

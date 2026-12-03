@@ -1,7 +1,7 @@
 # Reviewer handbook
 
-You review a frozen release branch for the areas the RM gave you. Read [review.md](../review.md), the version file
-`changes/<version>.md` and [approvals.md](../approvals.md) first. You report to the RM.
+You review the frozen release branch in the areas assigned by the RM. Before starting, read [review.md](../review.md),
+the version file `changes/<version>.md` and [approvals.md](../approvals.md). You report to the RM.
 
 ## Never
 
@@ -12,16 +12,16 @@ You review a frozen release branch for the areas the RM gave you. Read [review.m
 
 ## Doing the review
 
-1. Note the release head you review; every finding names a commit.
-2. Read the scope: what each record means to change and what the owner approved.
+1. Record the release head you review. Name a commit in every finding.
+2. Read the scope to understand each intended change and what the owner approved.
 3. Read the changes in your areas, using each area's list in [review.md](../review.md#areas). For User-facing changes,
    compare every visible text with the owner approval its record quotes, word for word.
-4. For each suspected defect, build the evidence: a reproduction, or the code path from entry to failure. Check it
-   again at the head. Drop it if it does not hold.
+4. For each suspected defect, gather evidence: a reproduction or the code path from entry to failure. Check it again
+   at the release head. Drop it if it does not hold.
 5. Write each finding in the [finding format](../review.md#finding-format) to your working file.
-6. Report to the RM: the head, the number of findings by severity, and where the file is.
+6. Report the head, the number of findings by severity and the file's location to the RM.
 
 ## After fixes
 
-Check each fix at the new head. Close the finding when the defect is gone and the fix adds nothing your areas would
-flag; otherwise reopen it with the new evidence.
+Check each fix at the new head. Close the finding when the defect is gone and the fix introduces no problem in your
+areas. Otherwise, reopen it with the new evidence.

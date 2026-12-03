@@ -1,6 +1,6 @@
 # Facade Framework backlog
 
-Work on branches that no release branch holds, as of 2026-12-02 18:20 PST.
+Work on branches whose changes are not in any release branch, as of 2026-12-02 18:20 PST.
 
 The records in this file were reconstructed from the Git history. See [Files](README.md#1-files).
 
@@ -18,12 +18,12 @@ The records in this file were reconstructed from the Git history. See [Files](RE
 
 ### FW-179 · Measure the stages of a CLI start on Windows
 
-**Problem.** The time that each stage of a CLI start takes on Windows was not measured.
+**Problem.** No measurements showed how long each stage of a CLI start took on Windows.
 
-**Change.** The keeper records QPC timestamps for command and environment preparation, ConPTY, `CreateProcessW`, job
-assignment and resume, and tags them with the CLI's PID so that process traces join the start (KAPI-4). The commit turns
-on `perf` in the `facade` and relay crates for a signed diagnostic package; release timings use a separate shipping
-package.
+**Change.** The keeper records QPC timestamps for command and environment preparation, ConPTY,
+`CreateProcessW`, job assignment and resume. It tags them with the CLI's PID to match process traces to the
+start (KAPI-4). The commit turns on `perf` in the `facade` and relay crates for a signed diagnostic package.
+Release timings use a separate shipping package.
 
 **Files.** `crates/keeper/src/windows/`: `console.rs`, `requests.rs`; `crates/facade/Cargo.toml`,
 `crates/relay/Cargo.toml`; `docs/framework/quality/performance.md`.
@@ -34,13 +34,13 @@ package.
 
 ### FW-181 · Show the supported form of `facade type --enter` in help
 
-**Problem.** The help and the specs do not show the single-text form of `facade type --enter`, or which text may contain
-tabs and line breaks.
+**Problem.** The help and specs do not show the single-text form of `facade type --enter`. They also do not
+explain which text may contain tabs and line breaks.
 
-**Change.** Shell help shows the single-text form with an example and says which text may contain tabs and line breaks.
-The help snapshot and the specs match (TERM-13, TERM-16, SHELL-16).
-[FW-186](#fw-186--remove-the-option-that-presses-enter-after-typed-text), on a later branch, prepares the removal of
-this option.
+**Change.** Shell help shows the single-text form with an example and says which text may contain tabs and
+line breaks. The help snapshot and the specs match (TERM-13, TERM-16, SHELL-16).
+[FW-186](0.0.4.md#fw-186--remove-the-option-that-presses-enter-after-typed-text), on a later branch, prepares the
+removal of this option.
 
 **Files.** `crates/facade/src/help.rs`; `docs/framework/spec/`: `interfaces/shell.md`, `terminals.md`.
 
@@ -50,13 +50,14 @@ this option.
 
 ### FW-182 · Check that new pastes keep the header version 0.0.3 reads
 
-**Problem.** No test checked that new pastes keep the header version that Framework 0.0.3 understands, and the spec did
-not say what happens when 0.0.2 opens a home with a newer paste in flight.
+**Problem.** No test checked that new pastes keep the header version understood by Facade Framework 0.0.3. The
+spec did not explain what happens when 0.0.2 opens a Facade home with a newer paste in flight.
 
-**Change.** A test asserts that new pastes use the header version 0.0.3 understands. The storage spec gives the
-compatible recovery paths for version 3, and the unconfirmed receipt when 0.0.2 opens a home with a version 3 paste
-still in flight (MSG-11, MSG-41). [FW-188](#fw-188--write-new-message-headers-in-the-002-format-again), on a later
-branch, writes the 0.0.2 header for new drafts instead.
+**Change.** A test asserts that new pastes use the header version 0.0.3 understands. The storage spec explains
+the compatible recovery paths for version 3. It also describes the unconfirmed receipt when 0.0.2 opens a
+Facade home with a version 3 paste still in flight (MSG-11, MSG-41).
+[FW-188](0.0.4.md#fw-188--write-new-message-headers-in-the-002-format-again), on a later branch, writes the 0.0.2
+header for new drafts instead.
 
 **Files.** `crates/daemon/src/store/messages.rs`; `docs/framework/spec/interfaces/storage.md`;
 `docs/framework/quality/performance.md`.
@@ -67,17 +68,17 @@ branch, writes the 0.0.2 header for new drafts instead.
 
 ### FW-183 · Deliver long Grok Build drafts on Windows through its prompt editor
 
-**Problem.** On a fully loaded Windows machine, a message over about 500 characters to Grok Build cannot be typed within
-the delivery limit and fails. Pull request #127 listed this as a known limit of 0.0.3.
+**Problem.** On a fully loaded Windows machine, a message over about 500 characters to Grok Build cannot be
+typed within the delivery limit and fails. Pull request #127 listed this as a known limit of 0.0.3.
 
-**Cause.** Grok Build on Windows receives keys, not a paste, so Facade types a message key by key
-([FW-158](0.0.3.md#fw-158--type-into-grok-build-on-windows-key-by-key)), and its input box can show only part of a long
-draft.
+**Cause.** Grok Build on Windows receives keys, not a paste. Facade Framework therefore types each message key
+by key ([FW-158](0.0.3.md#fw-158--type-into-grok-build-on-windows-key-by-key)). Its input box can show only
+part of a long draft.
 
-**Change.** Facade puts a long draft into Grok Build's prompt editor and reads the whole draft back before it offers
-Enter, however much of it fits on the screen. Facade serves as the run's private editor and passes manual editing on to
-the user's own editor command. Input from the user revokes an automatic edit, and an erase requires the complete draft
-to match (MSG-33, MSG-34, MSG-37, MSG-39).
+**Change.** Facade Framework puts a long draft into Grok Build's prompt editor. It reads the whole draft back
+before offering Enter, regardless of how much fits on the screen. Facade Framework serves as the run's private
+editor and passes manual editing to the person's own editor command. Input from the person revokes an
+automatic edit. An erase requires the complete draft to match (MSG-33, MSG-34, MSG-37, MSG-39).
 
 **Files.** `crates/daemon/src/`: `agent/actor.rs`, `agent/mod.rs`, `agent/typist/editor.rs`, `agent/typist/mod.rs`,
 `grok_editor.rs`, `lib.rs`, `operations.rs`, `recovery.rs`, `runs/mod.rs`, `runs/preparation/environment.rs`,
@@ -96,10 +97,10 @@ to match (MSG-33, MSG-34, MSG-37, MSG-39).
 
 ### FW-185 · Tell a CLI how to reopen a relay that lost its binding
 
-**Problem.** When a CLI's MCP relay reconnects without its native binding, the CLI gets no way to recover its Facade
-tools.
+**Problem.** When a CLI's MCP relay reconnects without its native binding, the CLI has no way to recover its
+Facade Framework tools.
 
-**Change.** The relay's client gets the commands that recover it (MCP-6, SEC-25).
+**Change.** The relay's client receives commands to recover the relay (MCP-6, SEC-25).
 
 **Files.** `crates/daemon/src/`: `relays.rs`, `relays/bindings.rs`; `docs/framework/spec/interfaces/mcp.md`.
 

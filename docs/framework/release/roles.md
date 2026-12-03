@@ -2,26 +2,26 @@
 
 ## Guide
 
-Who does what in a Facade Framework release. Each agent holds one role, starts through Facade Framework in its own
-worktree (no in-process subagents), and reads its [handbook](README.md#files) before it starts. "Owner" always means
-the repository owner, a person; no agent is called an owner.
+Each agent has one role in a Facade Framework release. Start agents through Facade Framework, each in its own
+worktree, with no in-process subagents. Each agent reads its [handbook](README.md#files) before starting work.
+"Owner" always means the repository owner, a person. No agent is called an owner.
 
 ### Roles
 
 | Role | How many | Owns | Never does |
 | --- | --- | --- | --- |
 | Owner | 1, a person | The decisions in REL-27: scope, texts and behavior a person sees, pushes, tags, acceptance, merging into `main`, publish, mirror, repository settings, README files | — |
-| TPM | 1 | The release branches of the product: opens them (REL-1, REL-2), starts each RM, is the only agent that speaks to the owner, batches the owner's questions ([approvals.md](approvals.md)), keeps the tracker and plans quota ([tracking.md](tracking.md)), approves timing-only changes (REL-12) | Write product code; decide for the owner; merge, tag or publish |
-| Release Manager (RM) | 1 per release branch | Drafts the scope with the TPM and the owner; assigns a DRI and a model to each item; keeps `changes/<version>.md` current; integrates deliveries through the merge gate (REL-14); keeps the release pull request green; rebases onto `main` (REL-4); runs the review (REL-16); makes the Pre-release after the owner approves the tag (REL-18); drafts the release notes | Write an item's code; add an item to the scope; approve text a person sees; push, tag or publish without the owner |
-| Senior Engineer | 1 per hard item | As DRI: an item that changes core behavior, has an unknown root cause or needs real-device verification. Finds the root cause, compares fixes with data (REL-12), builds, tests, verifies on real devices, delivers with evidence (REL-13), fixes review findings in its code | Change another item's code; widen its item; put unapproved visible text in code; merge into the release branch itself |
-| Engineer | 1 per clear item | As DRI: a clear, small item, such as a text, a document, a test or an understood defect. Same duties as a Senior Engineer | As for a Senior Engineer |
-| Reviewer | 1 per review area, or one for several areas | After code freeze, reviews its areas read only ([review.md](review.md)); verifies each finding before reporting it; checks each fix | Change code or documents; approve or block a merge |
+| TPM | 1 | Opens the product's release branches (REL-1, REL-2) and starts each RM. Is the only agent that speaks to the owner. Batches questions for the owner ([approvals.md](approvals.md)). Keeps the tracker and plans quota ([tracking.md](tracking.md)). Approves timing-only changes (REL-12) | Write product code; decide for the owner; merge, tag or publish |
+| Release Manager (RM) | 1 per release branch | Drafts the scope with the TPM and the owner. Assigns each item a DRI and a model. Keeps `changes/<version>.md` current. Integrates deliveries through the merge gate (REL-14). Keeps the release pull request green. Rebases onto `main` (REL-4). Runs the review (REL-16). Makes the Pre-release after the owner approves the tag (REL-18). Drafts the release notes | Write an item's code; add an item to the scope; approve text a person sees; push, tag or publish without the owner |
+| Senior Engineer | 1 per hard item | As DRI, owns an item that changes core behavior, has an unknown root cause or needs real-device verification. Finds the root cause and compares fixes with data (REL-12). Builds, tests and verifies on real devices. Delivers with evidence (REL-13). Fixes review findings in its code | Change another item's code; widen its item; put unapproved visible text in code; merge into the release branch itself |
+| Engineer | 1 per clear item | As DRI, owns a clear, small item, such as a text, a document, a test or an understood defect. Has the same duties as a Senior Engineer | As for a Senior Engineer |
+| Reviewer | 1 per review area, or one for several areas | Reviews its areas after code freeze; the review is read only ([review.md](review.md)). Verifies each finding before reporting it. Checks each fix | Change code or documents; approve or block a merge |
 
-The stress test, when the scope has one, is an item with its own DRI.
+When the scope includes a stress test, that test is an item with its own DRI.
 
 ### Who decides, who does, who is told
 
-R does the work, A approves, C is consulted before, I is told after.
+R does the work. A approves it. C is consulted before the work. I is told afterwards.
 
 | Activity | Owner | TPM | RM | DRI | Reviewer |
 | --- | --- | --- | --- | --- | --- |
@@ -43,18 +43,18 @@ R does the work, A approves, C is consulted before, I is told after.
 
 ### Models and effort
 
-The version file names the model and effort for each role and item (REL-26). Give the most capable model at the
-highest effort to the RM, Senior Engineers and Reviewers; an Engineer may use a cheaper setting. A Reviewer should use
-a different model family from the code's author when quota allows, so that the review does not repeat the author's
-assumptions. One account's quota is shared by every agent that uses it, so check it before starting agents.
+The version file names the model and effort for each role and item (REL-26). Give the RM, Senior Engineers and
+Reviewers the most capable model at the highest effort. An Engineer may use a cheaper setting. When quota allows,
+a Reviewer should use a different model family from the code's author to avoid repeating the author's assumptions.
+All agents on an account share its quota. Check the remaining quota before starting agents.
 
 ### Messages and handovers
 
 - Agents talk through Facade Framework's messages. The owner talks only to the TPM.
-- Every report says what was done, what remains, the evidence, and what needs a decision.
-- Every handover is written to a file as well as sent, because a stopped agent keeps no message (ENG-32). When an
-  agent is replaced, it writes a handover file first; its successor confirms in a message what it understood before
-  the first agent is stopped.
+- Every report states what was done, what remains and what needs a decision. It includes the evidence.
+- Write every handover to a file as well as sending it, because an agent keeps no message that arrives while it is stopped (ENG-32). An agent
+  being replaced writes its handover file first. Its successor confirms its understanding in a message before the
+  first agent is stopped.
 
 ## Reference
 

@@ -2,13 +2,13 @@
 
 ## Guide
 
-How a release's progress is tracked, how time is estimated, and how quota is planned. The tracker is a working file
-(ENG-11): it lives outside the repository, and only its format is fixed here. The TPM owns it; the RM updates the rows
-of its release.
+This page explains how to track release progress, estimate time and plan quota. The tracker is a working file
+(ENG-11) and lives outside the repository. This page defines only its format. The TPM maintains it. The RM updates
+the rows for its release.
 
 ### The tracker
 
-One row per item, plus rows for the release's own steps: rebase onto `main`, code freeze, review, Pre-release,
+Give each item a row. Add rows for the release's own steps: rebase onto `main`, code freeze, review, Pre-release,
 acceptance and publish.
 
 | Column | Content |
@@ -27,9 +27,9 @@ Write every time from `date`, never from memory. Update a row when its status ch
 
 ### Estimates
 
-An estimate cites a recorded duration of comparable work and names it (REL-25), such as "45 minutes: the 0.0.4 rebase
-onto `main` took 45 minutes on 2026-12-02". When nothing comparable is recorded, say so and give a wide range. When an
-item finishes, its Took column is the record the next estimate uses.
+An estimate names comparable work and cites its recorded duration (REL-25), such as "45 minutes: the 0.0.4 rebase
+onto `main` took 45 minutes on 2026-12-02". When nothing comparable is recorded, say so and give a wide range. A finished
+item's Took column supplies the duration for the next estimate.
 
 Durations recorded so far:
 
@@ -45,19 +45,19 @@ Durations recorded so far:
 
 ### Quota
 
-- With the scope, the version file names the model and effort for every role and item (REL-26). Use the cheaper
-  settings for clear items, and keep the most capable for the RM, Senior Engineers and Reviewers.
-- One account's quota is shared by all its agents. Thirty agents of the most capable model once used five hours of
-  quota in under one. Check the remaining quota before starting agents and at each milestone.
-- When quota runs low, tell the owner before it runs out, with the remaining share and the hourly rate measured from
+- Plan quota with the scope. The version file names the model and effort for every role and item (REL-26). Use
+  cheaper settings for clear items. Keep the most capable settings for the RM, Senior Engineers and Reviewers.
+- All agents on an account share its quota. Thirty agents using the most capable model once used five hours of quota
+  in under one. Check the remaining quota before starting agents and at each milestone.
+- When quota runs low, tell the owner before it runs out. Give the remaining share and the hourly rate measured from
   two readings.
-- After an account is switched, restart every running session of that CLI: a running session keeps the old login and
+- After switching an account, restart every running session of that CLI. A running session keeps the old login and
   fails when it next refreshes it.
 
 ### Machines
 
-Real-device work books machine time in the working machine schedule before it starts, and frees it when it ends.
-Builds that use every core on a shared machine skew another agent's timing runs; check for them first.
+Before starting real-device work, book machine time in the working machine schedule. Free that time when the work
+ends. Builds that use every core on a shared machine skew another agent's timing runs. Check for them first.
 
 ## Reference
 
