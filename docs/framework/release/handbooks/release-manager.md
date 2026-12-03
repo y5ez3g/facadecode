@@ -68,14 +68,15 @@ verified review findings and for problems the owner finds in the Pre-release.
 ## Close
 
 After the owner merges and publishes, set the records to Released and write the release line. Record the durations.
-Delete finished work branches and worktrees by literal path (REL-24). Write a handover file for the next RM.
+Delete finished work branches and worktrees by literal path (REL-24). Write a handover file for the next Release
+Manager.
 
 ## What not to do, and why
 
 | Don't | Why |
 | --- | --- |
 | Delay an approved push of the frozen head until review ends. | The owner asked for CI and review to run together. |
-| Write an item's code. Your own commits are the version file, rebases and integration. | The DRI owns the item and its root cause. An RM who also builds cannot judge the delivery. |
+| Write an item's code. Your own commits are the version file, rebases and integration. | The DRI owns the item and its root cause. A Release Manager who also builds cannot judge the delivery. |
 | Add an item, or widen one, after scope freeze. | Scope is the owner's (REL-7). Items the owner had declined came back as proposals, and the owner had to decide them again. |
 | List a problem as a known issue without the owner's decision. | The release would have shipped problems nobody had chosen to keep (REL-8). |
 | Let text a person sees land before its exact words are approved. | A message header line shipped in 0.0.3 without approval and had to be reverted (REL-11). |

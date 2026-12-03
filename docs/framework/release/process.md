@@ -22,10 +22,11 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 3. **REL-3** The release branch is a straight line: no merge commits, no work-in-progress commits, no `fixup!` left.
    Every commit builds, and cargo leaves the committed `Cargo.lock` as it is (ENG-3). The version commit of REL-1
    changes `Cargo.lock` on purpose.
-4. **REL-4** When `main` moves, the RM rebases the release branch onto the new `main` before code freeze. It resolves
-   conflicts in favor of rules and texts the owner approved. It renames rule IDs that `main` renamed, then runs the
-   per-commit check and the docs check. It pushes with `--force-with-lease` only after the owner approves the push.
-   The RM keeps a local backup branch of the old head until the release is published.
+4. **REL-4** When `main` moves, the Release Manager rebases the release branch onto the new `main` before code
+   freeze. It resolves conflicts in favor of rules and texts the owner approved. It renames rule IDs that `main`
+   renamed, then runs the per-commit check and the docs check. It pushes with `--force-with-lease` only after the
+   owner approves the push. The Release Manager keeps a local backup branch of the old head until the release is
+   published.
 5. **REL-5** A DRI works on `feature/<number>-<name>`, started from the release branch head, in its own worktree. The
    branch stays local. It is pushed only to run CI on a platform the DRI cannot run locally, and the remote branch is
    deleted once that run ends.
@@ -62,42 +63,43 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
     ends with a `Change: FW-<n>` trailer naming its record. The delivery report gives the head, the tests run with
     their results, real-device results and measured values with their method and environment. Without that evidence
     the item is not delivered.
-14. **REL-14** The RM decides when to integrate, and integrates the deliveries waiting at that time together. It
-    rebases them onto the release head one after another. For each, it uses
-    `git range-diff` to check that the rebase changed no patch. It then runs the merge gate once on the whole stack:
-    the per-commit check, the Python CI tests and the Rust tests. A failing test runs again alone first (ENG-22). If
-    it still fails, the RM finds the delivery that broke it with `git bisect`, returns that one to its DRI and
-    integrates the rest. It then fast-forwards the release branch and sets each record to Implemented, with its
-    commits. It tells every DRI still working the new head.
+14. **REL-14** The Release Manager decides when to integrate, and integrates the deliveries waiting at that time
+    together. It rebases them onto the release head one after another. For each, it uses `git range-diff` to check
+    that the rebase changed no patch. It then runs the merge gate once on the whole stack: the per-commit check, the
+    Python CI tests and the Rust tests. A failing test runs again alone first (ENG-22). If it still fails, the
+    Release Manager finds the delivery that broke it with `git bisect`, returns that one to its DRI and integrates
+    the rest. It then fast-forwards the release branch and sets each record to Implemented, with its commits. It
+    tells every DRI still working the new head.
 
 #### Code freeze and review
 
 15. **REL-15** Code freeze begins when every item in scope is integrated. After it, the release branch takes only fixes
     for verified review findings and for problems the owner finds in the Pre-release.
-16. **REL-16** At code freeze, the RM asks the TPM to get one owner approval covering the frozen head and the
-    heads with fixes from that review. The RM pushes the frozen head and starts four Reviewers on it while the
-    release pull request's checks run. The Reviewers work in parallel across four areas: User-facing,
-    Correctness and security, Compatibility, and Architecture and quality ([RM handbook](handbooks/rm.md#review)).
-    The review is read only. A finding reaches a DRI only after it has been verified. The DRI who wrote the code
-    fixes it. The RM pushes the fix head under the same approval. The same Reviewers review only the fixes in one
-    round while CI runs on that head.
+16. **REL-16** At code freeze, the Release Manager asks the TPM to get one owner approval covering the frozen head
+    and the heads with fixes from that review. The Release Manager pushes the frozen head and starts four Reviewers
+    on it while the release pull request's checks run. The Reviewers work in parallel across four areas:
+    User-facing, Correctness and security, Compatibility, and Architecture and quality
+    ([Release Manager handbook](handbooks/release-manager.md#review)). The review is read only. A finding reaches a
+    DRI only after it has been verified. The DRI who wrote the code fixes it. The Release Manager pushes the fix
+    head under the same approval. The same Reviewers review only the fixes in one round while CI runs on that head.
 17. **REL-17** A record becomes Verified when its Verification passes on the release branch head. CI sets the status
     for records verified by CI alone. The owner sets it for records with manual steps. A stress-test item's
     Verification is its rehearsal ([REL-29](#stress-tests)).
 
 #### Pre-release
 
-18. **REL-18** The RM makes the Pre-release after review ends. Every record in scope, meaning every record of the
-    version except Rejected or Deferred records, must be Verified. Every check of the release pull request must
-    pass on the exact head, and the owner must approve the tag. The RM tags `framework/<version>` at the
-    release branch head and runs the release workflow's prepare. Prepare checks the tag's commit against GitHub's
+18. **REL-18** The Release Manager makes the Pre-release after review ends. Every record in scope, meaning every
+    record of the version except Rejected or Deferred records, must be Verified. Every check of the release pull
+    request must pass on the exact head, and the owner must approve the tag. The Release Manager tags
+    `framework/<version>` at the release branch head and runs the release workflow's prepare. Prepare checks the tag's commit against GitHub's
     `release/framework-<version>` branch head before the build and again when preparing the candidate. It builds and
     signs the assets, then attaches them to a GitHub Pre-release.
 19. **REL-19** Nothing is mirrored or published before the owner accepts the Pre-release.
-20. **REL-20** When the owner rejects a Pre-release, and only on the owner's word, the RM deletes the Pre-release and its
-    tag. The fixes go through REL-13 and REL-14, and the fixed head is tagged again under REL-18. The version file
-    records each attempt: the commit, the date, the SHA-256 of every asset and the reason it was rejected.
-21. **REL-21** The RM drafts the release notes from the version's records, as the
+20. **REL-20** When the owner rejects a Pre-release, and only on the owner's word, the Release Manager deletes the
+    Pre-release and its tag. The fixes go through REL-13 and REL-14, and the fixed head is tagged again under
+    REL-18. The version file records each attempt: the commit, the date, the SHA-256 of every asset and the reason
+    it was rejected.
+21. **REL-21** The Release Manager drafts the release notes from the version's records, as the
     [release notes rules](../../process/release.md) describe; the owner approves them on the Pre-release.
 
 #### Acceptance and publish
@@ -106,9 +108,9 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 23. **REL-23** The owner merges the release pull request into `main`. Publish checks that the tagged commit is
     reachable from GitHub's `main` before mirroring as part of publish and before promotion. It promotes the accepted
     Pre-release's assets unchanged. The mirror runs after the owner approves it.
-24. **REL-24** After publish, the RM sets every record to Released and writes the release line in the version file.
-    It records every item's actual duration in the tracker. It deletes finished work branches and worktrees by their
-    literal paths. The TPM then opens the next release branch (REL-1).
+24. **REL-24** After publish, the Release Manager sets every record to Released and writes the release line in the
+    version file. It records every item's actual duration in the tracker. It deletes finished work branches and
+    worktrees by their literal paths. The TPM then opens the next release branch (REL-1).
 
 #### Throughout
 
@@ -164,7 +166,7 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 | REL-1 | WHEN a version is merged into `main`, THE TPM MUST open `release/framework-<next>` from `main` with the version set in its first commit. | process | CI fails a release pull request whose branch version differs from `framework/Cargo.toml` | check planned |
 | REL-2 | WHEN a release branch is opened, THE TPM MUST open its draft pull request into `main`. | process | none | implemented |
 | REL-3 | THE release branch MUST be linear, AND every commit MUST build without cargo changing the committed `Cargo.lock`. | `framework/scripts/check-each-commit.sh` | the `each-commit` job in `.github/workflows/framework-check.yml` | implemented |
-| REL-4 | WHEN `main` moves before code freeze, THE RM MUST rebase the release branch onto it AND MUST force-push only with the owner's approval. | process | none | implemented |
+| REL-4 | WHEN `main` moves before code freeze, THE Release Manager MUST rebase the release branch onto it AND MUST force-push only with the owner's approval. | process | none | implemented |
 | REL-5 | THE DRI MUST work on a local branch from the release head AND MUST delete any remote copy after its CI run. | process | none | implemented |
 | REL-6 | EVERY item MUST have a record in `changes/<version>.md` before work starts. | `docs/framework/changes/` | CI fails a commit whose `Change:` trailer names no record | check planned |
 | REL-7 | AFTER scope freeze, THE scope MUST change only when the owner names an item. | review | none | implemented |
@@ -174,9 +176,9 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 | REL-11 | WHEN a change touches text or behavior a person sees, THE code MUST NOT land on the release branch before the exact text or behavior is approved by the owner or, from precedent, by the TPM. | [what the owner decides](#what-the-owner-decides) | CI fails a commit that changes a listed user-facing file under a record without an owner approval | check planned |
 | REL-12 | WHEN fix options differ in behavior, interface, stored data or complexity, THE owner MUST choose; timing-only gains MAY be approved by the TPM. | process | none | implemented |
 | REL-13 | EVERY delivered commit MUST build AND MUST end with a `Change: FW-<n>` trailer, AND the delivery MUST include its evidence. | `framework/scripts/check-each-commit.sh` | CI fails a commit without a known `Change:` trailer | check planned |
-| REL-14 | THE RM MUST rebase deliveries one at a time, check each with `git range-diff`, AND run the merge gate on the stack before a fast-forward. | process | none | implemented |
+| REL-14 | THE Release Manager MUST rebase deliveries one at a time, check each with `git range-diff`, AND run the merge gate on the stack before a fast-forward. | process | none | implemented |
 | REL-15 | AFTER code freeze, THE release branch MUST take only verified review fixes and acceptance fixes. | review | none | implemented |
-| REL-16 | AFTER code freeze, THE four Reviewers MUST review the frozen head AND findings MUST be verified before they are fixed. | [the RM handbook](handbooks/rm.md#review) | none | implemented |
+| REL-16 | AFTER code freeze, THE four Reviewers MUST review the frozen head AND findings MUST be verified before they are fixed. | [the Release Manager handbook](handbooks/release-manager.md#review) | none | implemented |
 | REL-17 | A record MUST become Verified only when its Verification passes on the release head. | `docs/framework/changes/README.md` | The Framework change register check fails a Ready release pull request with a record in scope that is not Verified. Drafts can collect verification evidence. | implemented |
 | REL-18 | THE Pre-release MUST be prepared only from the release branch head, after review ends, every record in scope is Verified, the pull request is green and the owner approved the tag. | `extension/scripts/release.mjs` | `release.test.mjs` checks prepare against `release/framework-<version>` | implemented |
 | REL-19 | BEFORE the owner accepts, THE release MUST NOT be mirrored or published. | `.github/workflows/extension-release.yml` modes | none | implemented |
@@ -184,7 +186,7 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 | REL-21 | THE release notes MUST be drafted from the version's records. | [release notes rules](../../process/release.md) | none | implemented |
 | REL-22 | THE owner MUST accept the Pre-release before publish. | process | none | implemented |
 | REL-23 | Publish MUST run only when the tagged commit is reachable from `main` AND MUST promote the accepted assets unchanged. | `extension/scripts/release.mjs` | `release.test.mjs` checks publish ancestry and unchanged assets | implemented |
-| REL-24 | AFTER publish, THE RM MUST close the records, record durations and remove finished branches and worktrees. | process | none | implemented |
+| REL-24 | AFTER publish, THE Release Manager MUST close the records, record durations and remove finished branches and worktrees. | process | none | implemented |
 | REL-25 | EVERY estimate MUST cite a recorded comparable duration or say that none exists. | [TPM handbook](handbooks/tpm.md#estimates) | none | implemented |
 | REL-26 | THE scope MUST name each role's and item's model and effort, AND sessions MUST be restarted after an account switch. | `changes/<version>.md` | none | implemented |
 | REL-27 | THE decisions REL-27 lists MUST be the owner's alone. | process | none | implemented |
@@ -215,14 +217,14 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 
 The TPM decides, and reports afterwards: a change that only makes something faster, with a measured gain and no
 change to features, interfaces or stored data (REL-12); and a question that an earlier owner decision settles
-([decisions from precedent](handbooks/tpm.md#decisions-from-precedent)). The RM decides test-only changes and when
-and in what order to integrate (REL-14).
+([decisions from precedent](handbooks/tpm.md#decisions-from-precedent)). The Release Manager decides test-only
+changes and when and in what order to integrate (REL-14).
 
 ### User-facing files
 
 A change to one of these paths must name a record that quotes an owner approval (REL-11). Text a person sees needs
 approval wherever it lives. This list helps catch changes that need approval; it does not define the full set. When
-review finds such text in an unlisted file, the RM adds the file here.
+review finds such text in an unlisted file, the Release Manager adds the file here.
 
 | Path | Holds |
 | --- | --- |
@@ -260,8 +262,8 @@ Deferred records (REL-17). Pull request #131 is the 0.0.4 release pull request u
 
 Review enforces the remaining rules marked "check planned" until their checks land.
 
-The 0.0.4 branch predates REL-1. Before prepare, the RM also pushes the release head as `release/framework-0.0.4`,
-with the owner's approval.
+The 0.0.4 branch predates REL-1. Before prepare, the Release Manager also pushes the release head as
+`release/framework-0.0.4`, with the owner's approval.
 
 ### Change guide
 

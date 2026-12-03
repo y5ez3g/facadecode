@@ -2,7 +2,7 @@
 
 You check that people can upgrade to this release, and that it works with machines, Shells and editors of the
 previous release. You are one of the four Reviewers ([roles](../roles.md#roles)) and report to the
-RM.
+Release Manager.
 
 Before starting, read the version file `changes/<version>.md`, ENG-8 and ENG-9 and the
 [compatibility checks](../../islands/engineering.md#compatibility-checks) in engineering.
@@ -21,8 +21,8 @@ Before starting, read the version file `changes/<version>.md`, ENG-8 and ENG-9 a
 ## Doing the review
 
 1. Record the frozen head with `git rev-parse HEAD` at the top of your working file. Book the machines you need with
-   the RM. Ask the RM to get the owner's approval through the TPM before starting real CLIs in steps 2, 5 and 6
-   (ENG-24).
+   the Release Manager. Ask the Release Manager to get the owner's approval through the TPM before starting real
+   CLIs in steps 2, 5 and 6 (ENG-24).
 2. Install the previous release's package in an isolated Facade home. Start agents, send and reply, save a
    connection and change a setting, as a person would.
 3. Upgrade to the frozen head's CI package. Check that every agent, message, connection, setting and history entry is
@@ -32,7 +32,7 @@ Before starting, read the version file `changes/<version>.md`, ENG-8 and ENG-9 a
 6. Use the previous release's Shell and editor against the new daemon. Check the same operations.
 7. Run the compatibility checks that apply to the changed contracts.
 8. Write each finding in the [finding format](#writing-a-finding), with the two builds' versions and the
-   steps. Report to the RM: the head, the cells you checked, and the findings by severity.
+   steps. Report to the Release Manager: the head, the cells you checked, and the findings by severity.
 
 ## Writing a finding
 
@@ -61,8 +61,8 @@ fixed, unless it is a security hole or loses data on the normal path (ENG-1).
 
 ## After the fixes
 
-The RM gives you a new head. Repeat only the cells the fix commits touch, in one round. Close a finding when the
-upgrade or pairing works or refuses as documented.
+The Release Manager gives you a new head. Repeat only the cells the fix commits touch, in one round. Close a finding
+when the upgrade or pairing works or refuses as documented.
 
 ## What not to do, and why
 
@@ -72,4 +72,4 @@ upgrade or pairing works or refuses as documented.
 | Upgrade the owner's own installation. | Use isolated Facade homes. The owner's agents keep working while you test (ENG-23). |
 | Ask to support a version pair outside the published support window. | Compatibility beyond the window is a scope decision for the owner. Report it as a note. |
 | Change code, documents or branches. | The DRI owns the fix. |
-| Review wording, correctness or architecture. | Another Reviewer covers each. Report what you notice to the RM as a note. |
+| Review wording, correctness or architecture. | Another Reviewer covers each. Report what you notice to the Release Manager as a note. |

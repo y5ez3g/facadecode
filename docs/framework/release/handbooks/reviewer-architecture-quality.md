@@ -1,7 +1,7 @@
 # Architecture and quality Reviewer handbook
 
 You check that the release's code is in the right place, simple, documented and properly tested. You are one of the
-four Reviewers ([roles](../roles.md#roles)) and report to the RM.
+four Reviewers ([roles](../roles.md#roles)) and report to the Release Manager.
 
 Before starting, read the version file `changes/<version>.md`,
 [Facade Framework engineering](../../islands/engineering.md) and the [architecture](../../islands/architecture.md).
@@ -29,7 +29,7 @@ Before starting, read the version file `changes/<version>.md`,
    been run again alone before it was called flaky (ENG-22).
 6. Run `framework/scripts/check-each-commit.sh <previous tag> <head>`. Check that the CI workflow covers each
    changed platform and path.
-7. Write each finding in the [finding format](#writing-a-finding). Report to the RM: the head, and the
+7. Write each finding in the [finding format](#writing-a-finding). Report to the Release Manager: the head, and the
    findings by severity.
 
 ## Writing a finding
@@ -59,8 +59,8 @@ fixed, unless it is a security hole or loses data on the normal path (ENG-1).
 
 ## After the fixes
 
-The RM gives you a new head. Check only the fix commits, in one round. Close a finding when the defect is gone and
-the fix adds no problem of this kind.
+The Release Manager gives you a new head. Check only the fix commits, in one round. Close a finding when the defect
+is gone and the fix adds no problem of this kind.
 
 ## What not to do, and why
 
@@ -70,4 +70,4 @@ the fix adds no problem of this kind.
 | Ask for tests that hunt for a suspected problem. | Tests cover behavior that exists, not problems nobody has seen (ENG-1, ENG-16). |
 | Report style the formatter and Clippy accept. | CI enforces the style. A finding must name a defect. |
 | Change code, documents or branches. | The DRI owns the fix. |
-| Review wording, correctness or compatibility. | Another Reviewer covers each. Report what you notice to the RM as a note. |
+| Review wording, correctness or compatibility. | Another Reviewer covers each. Report what you notice to the Release Manager as a note. |

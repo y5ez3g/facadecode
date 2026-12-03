@@ -21,7 +21,7 @@ Most items change one or two islands. An item that changes the interfaces betwee
 one DRI. The DRI changes the interfaces and the islands in one to three commits, each of which builds (ENG-3), and
 updates the [architecture](architecture.md) with them (ENG-10). The release's Architecture and quality Reviewer checks
 the result ([its handbook](../release/handbooks/reviewer-architecture-quality.md)). When the owner splits a large piece
-of work into several items, each has its own record and DRI, and the RM integrates them together (REL-14).
+of work into several items, each has its own record and DRI, and the Release Manager integrates them together (REL-14).
 
 ### Rules
 
@@ -84,8 +84,9 @@ current compatibility boundaries.
     under the [repository rules](../../../AGENTS.md#readme-approval).
 11. **ENG-11** The working files, such as the freezes, the reviews, the tracker and the progress files, live in a
     folder that is never committed: `docs/plans/<feature>/`, or a folder outside the repository. Once the work is on
-    the release branch, the RM packs the folder into an archive outside the repository, checks that the archive opens,
-    and deletes the folder. The [change register](../changes/README.md) is not a working file: it is committed.
+    the release branch, the Release Manager packs the folder into an archive outside the repository, checks that the
+    archive opens, and deletes the folder. The [change register](../changes/README.md) is not a working file: it is
+    committed.
 12. **ENG-12** For documentation changes, follow each changed link and anchor from the published location and verify
     the stated interface, effect order or command against its source. Run the
     [docs check](../../extension/islands/engineering.md#rules) (DEV-23) when changing the editor
@@ -127,7 +128,7 @@ current compatibility boundaries.
 23. **ENG-23** Tests and trials run in isolated Facade homes. Nobody touches the owner's `~/.facade`, editor windows
     or agents.
 24. **ENG-24** Real CLIs run only in isolated state and only after the owner approves the run. In Facade Framework
-    release work, the DRI or Reviewer asks the RM, who gets the owner's approval through the TPM.
+    release work, the DRI or Reviewer asks the Release Manager, who gets the owner's approval through the TPM.
     Automated tests use the fake CLI. No real Qwen probes.
 25. **ENG-25** Nobody kills processes by name. End only the processes your run started: those with your own Facade
     home, as `framework/scripts/leftovers.sh` finds them.
@@ -147,9 +148,9 @@ current compatibility boundaries.
 #### When agents stop
 
 32. **ENG-32** Facade Framework can restart, and an account can reach its limit. Agents keep no message that arrived
-    while they were stopped. Afterwards, the TPM or the RM lists the agents, reads each one's screen, and wakes each
-    stopped agent with a message that says its task again and points to the files that hold its progress. Every
-    important handover is in a file as well as in a message.
+    while they were stopped. Afterwards, the TPM or the Release Manager lists the agents, reads each one's screen,
+    and wakes each stopped agent with a message that says its task again and points to the files that hold its
+    progress. Every important handover is in a file as well as in a message.
 
 ### Why it works this way
 
@@ -170,7 +171,7 @@ current compatibility boundaries.
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | ENG-1 | WHEN a trade-off is decided, THE agent MUST apply the owner's product principles. | the `product-principles` skill | none | implemented |
-| ENG-2 | A branch MUST be its base plus its commits in a straight line, one logical change per commit, with no merge, work-in-progress or `fixup!` commits. | `git rebase --autosquash` by the DRI; integration by the RM | none | implemented |
+| ENG-2 | A branch MUST be its base plus its commits in a straight line, one logical change per commit, with no merge, work-in-progress or `fixup!` commits. | `git rebase --autosquash` by the DRI; integration by the Release Manager | none | implemented |
 | ENG-3 | WHEN a branch is delivered, EVERY commit MUST build AND leave `Cargo.lock` unchanged. | `framework/scripts/check-each-commit.sh` | the `each-commit` job ("Framework at each commit") in `.github/workflows/framework-check.yml` | implemented |
 | ENG-4 | THE commit title MUST be `<crate or module>: <what it does>`, AND commit messages, code and comments MUST NOT use process words or link planning files, apart from the `Change:` trailer. | review | none | implemented |
 | ENG-5 | WHEN a release is reviewed, THE Architecture and quality Reviewer MUST check the rules between islands with the reference checks. | [Reference checks](#reference-checks) | none | implemented |
@@ -200,7 +201,7 @@ current compatibility boundaries.
 | ENG-29 | WHILE the owner is away, THE agent SHOULD decide small details and record each in its progress file. | process | none | implemented |
 | ENG-30 | WHILE the owner is away, THE agent MUST wait for the owner on product decisions, the decisions of REL-27 and deletions that cannot be recovered. | process | none | implemented |
 | ENG-31 | WHEN an agent writes a time, IT MUST run `date` first, AND an estimate MUST cite a recorded comparable duration. | process | none | implemented |
-| ENG-32 | WHEN agents stop, THE TPM or the RM MUST list them, read their screens and wake each with its task and progress files. | process | none | implemented |
+| ENG-32 | WHEN agents stop, THE TPM or the Release Manager MUST list them, read their screens and wake each with its task and progress files. | process | none | implemented |
 
 ### Reference checks
 

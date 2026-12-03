@@ -60,7 +60,7 @@ change.
 | Role | Held by | Responsibilities |
 | --- | --- | --- |
 | Approver | The owner | Approves, rejects or defers records. Performs manual verification. |
-| Editor | The release's RM for `<version>.md`; the TPM for `backlog.md` | The only writer of its file. Writes records, enters the Approver's decisions with their dates and keeps each status current. |
+| Editor | The release's Release Manager for `<version>.md`; the TPM for `backlog.md` | The only writer of its file. Writes records, enters the Approver's decisions with their dates and keeps each status current. |
 | Implementer | The item's DRI | Implements an Approved record on a work branch and names it in every commit. |
 
 These roles follow the [release process](../release/roles.md), which defines how to scope, approve, integrate and

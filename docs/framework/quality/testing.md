@@ -47,8 +47,9 @@ A fix for a real regression is checked at four points of the [release process](.
    control on the CI package of the delivery head. The report records the head's full SHA from `git rev-parse HEAD`,
    the package and executable hashes, the installed `facade` and `facade-mcp` builds, the CLI version, the launch
    source, and the terminal and platform. Editor tests also record the companion Facade Extension build.
-2. **By the RM, at integration (REL-14).** The merge gate runs once on the stack of deliveries. `git range-diff`
-   shows that the rebase changed no patch, so the DRI's evidence carries forward to the rebased commits.
+2. **By the Release Manager, at integration (REL-14).** The merge gate runs once on the stack of deliveries.
+   `git range-diff` shows that the rebase changed no patch, so the DRI's evidence carries forward to the rebased
+   commits.
 3. **By the Reviewers, after code freeze (REL-16).** The Correctness and security Reviewer reproduces each suspected
    defect at the frozen head. The Compatibility Reviewer checks upgrades and mixed versions on real devices.
 4. **On the release head (REL-17).** The record's Verification passes on the release head, and the owner tries the

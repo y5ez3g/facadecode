@@ -305,8 +305,8 @@ For each assertion record the action, precondition, environment, expected and ob
 candidate SHAs. Check the original artifact hashes and evidence against the proposed scope. Review the actual
 diff between the SHAs along the whole path, including the CLI rules, config composition, permissions,
 model-facing instructions, terminal, routing, dependencies and packaging. Carry a result forward only when
-the assertion, relevant inputs and exercised path are equivalent. The RM accepts that mapping at integration
-(REL-14).
+the assertion, relevant inputs and exercised path are equivalent. The Release Manager accepts that mapping at
+integration (REL-14).
 
 A limited pass carries only its observed scope. Preserve non-reproduction with its original setup and sample
 count. Rerun failures, unresolved reviews, missing coverage and every assertion affected by the diff.

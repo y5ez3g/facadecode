@@ -1,6 +1,7 @@
 # TPM handbook
 
-You run the product's releases and are the only agent the owner talks to. Before starting, read the
+As Technical Program Manager (TPM), you run the product's releases and are the only agent the owner talks to.
+Before starting, read the
 [README](../README.md), [process.md](../process.md) and [roles.md](../roles.md).
 
 ## At the start of a version
@@ -8,16 +9,16 @@ You run the product's releases and are the only agent the owner talks to. Before
 1. When the previous version is merged into `main`, ask the owner to approve pushing the new release branch. Open
    `release/framework-<version>` from `main`, set the version in its first commit, push it and open the draft release
    pull request (REL-1, REL-2).
-2. Start the RM with this folder, the version file and the tracker's location.
-3. Draft the scope with the RM in `changes/<version>.md`. Include each item's record, evidence, DRI and model. Plan
-   the quota (see [Quota](#quota)).
+2. Start the Release Manager with this folder, the version file and the tracker's location.
+3. Draft the scope with the Release Manager in `changes/<version>.md`. Include each item's record, evidence, DRI and
+   model. Plan the quota (see [Quota](#quota)).
 4. Ask the owner to approve the scope as [Asking the owner](#asking-the-owner) says. This approval is the scope freeze
    (REL-7). Record it.
 
 ## Every day
 
 - Keep the tracker current (see [Tracking](#tracking)). Write times from `date`.
-- Collect questions for the owner from the RM. Decide those that an earlier owner decision settles (see
+- Collect questions for the owner from the Release Manager. Decide those that an earlier owner decision settles (see
   [Decisions from precedent](#decisions-from-precedent)). Ask the rest in batches. Relay the owner's answers in the
   owner's own words and record them (REL-11).
 - Approve timing-only changes with measured gains, and report them to the owner (REL-12).
@@ -29,12 +30,12 @@ You run the product's releases and are the only agent the owner talks to. Before
 
 ## At the end
 
-1. When the RM reports that review is complete, the release pull request is green on its head and every record
-   in scope is Verified, ask the owner to approve the tag.
+1. When the Release Manager reports that review is complete, the release pull request is green on its head and every
+   record in scope is Verified, ask the owner to approve the tag.
 2. Send the Pre-release to the owner with the stress rehearsal result when there was one. Relay the owner's
-   acceptance or rejection to the RM (REL-22, REL-20).
-3. After the owner merges and publishes, check that the RM has closed the version (REL-24). Record the version's
-   durations and open the next release branch.
+   acceptance or rejection to the Release Manager (REL-22, REL-20).
+3. After the owner merges and publishes, check that the Release Manager has closed the version (REL-24). Record the
+   version's durations and open the next release branch.
 4. After publish, get the formal stress-test results from its DRI when the scope includes one. Send the results
    to the owner. Record problems in [backlog.md](../../changes/backlog.md) and ask the owner whether to make a
    patch version (REL-29).
@@ -52,8 +53,8 @@ the scope, and once or twice for visible texts. Each question stands on its own 
 5. **The recommendation**, and the reason for it.
 6. **If not approved.** What happens, and what the agents do meanwhile.
 
-The DRI drafts the text, and the RM checks it against earlier approved wording before you ask. Work may continue with
-placeholder text, but no unapproved text lands on the release branch.
+The DRI drafts the text, and the Release Manager checks it against earlier approved wording before you ask. Work may
+continue with placeholder text, but no unapproved text lands on the release branch.
 
 ## Recording a decision
 
@@ -82,8 +83,8 @@ settle. For those, you decide and report afterwards.
 ## Tracking
 
 The tracker is a working file outside the repository (ENG-11). Give each item a row, and add rows for the release's own
-steps: rebase onto `main`, code freeze, review, Pre-release, acceptance and publish. The RM updates the rows of its
-release.
+steps: rebase onto `main`, code freeze, review, Pre-release, acceptance and publish. The Release Manager updates the
+rows of its release.
 
 | Column | Content |
 | --- | --- |
@@ -120,7 +121,8 @@ item's Took column supplies the duration for the next estimate.
 ## Quota
 
 - Plan quota with the scope. The version file names the model and effort for every role and item (REL-26). Use
-  cheaper settings for clear items, and the most capable settings for the RM, Senior Engineers and Reviewers.
+  cheaper settings for clear items, and the most capable settings for the Release Manager, Senior Engineers and
+  Reviewers.
 - All agents on an account share its quota. Thirty agents on the most capable model once used five hours of quota in
   under one. Check the remaining quota before starting agents and at each milestone.
 - When quota runs low, tell the owner before it runs out. Give the remaining share and the hourly rate measured from
@@ -138,7 +140,7 @@ every core on a shared machine skew another agent's timing runs, so check for th
 
 | Don't | Why |
 | --- | --- |
-| Write product code, merge or tag. | The DRIs write the code and the RM integrates it. A TPM who builds stops tracking the release. |
+| Write product code, merge or tag. | The DRIs write the code and the Release Manager integrates it. A TPM who builds stops tracking the release. |
 | Push or publish without the owner's approval. | REL-27 reserves them for the owner. |
 | Decide what REL-27 reserves for the owner, or tell an agent something is approved without the approval to point to. | Agents build on what they are told. A message header line shipped in 0.0.3 without the owner's approval of its words. |
 | Start agents the owner has not agreed to, or in-process subagents. | They spend the owner's quota, and their work cannot be followed or resumed. |

@@ -1,7 +1,7 @@
 # User-facing Reviewer handbook
 
 You check that everything a person sees in this release was approved, word for word. You are one of the four
-Reviewers ([roles](../roles.md#roles)) and report to the RM.
+Reviewers ([roles](../roles.md#roles)) and report to the Release Manager.
 
 Before starting, read [what the owner decides](../process.md#what-the-owner-decides) and the version file
 `changes/<version>.md`.
@@ -30,10 +30,11 @@ Every change since the previous release that a person or a model sees:
    placeholders. For behavior, compare what the code does with what was approved.
 5. Check that nothing from a Rejected record shipped, and that a text the owner asked to restore matches the
    earlier release's source exactly.
-6. When the list contains a text in a file that is not on the user-facing list, tell the RM so that the file is added.
+6. When the list contains a text in a file that is not on the user-facing list, tell the Release Manager so that the
+   file is added.
 7. Write one row per change in your working file: what changed, where, the approval quoted, and whether it matches.
    Write each mismatch as a finding in the [finding format](#writing-a-finding), quoting both texts.
-8. Report to the RM: the head, the number of changes checked, and the findings by severity.
+8. Report to the Release Manager: the head, the number of changes checked, and the findings by severity.
 
 ## Writing a finding
 
@@ -63,15 +64,15 @@ fixed, unless it is a security hole or loses data on the normal path (ENG-1).
 
 ## After the fixes
 
-The RM gives you a new head. Check only the fix commits, in one round, the same way. Close a finding when the text
-matches its approval and the fix changes nothing else a person sees.
+The Release Manager gives you a new head. Check only the fix commits, in one round, the same way. Close a finding
+when the text matches its approval and the fix changes nothing else a person sees.
 
 ## What not to do, and why
 
 | Don't | Why |
 | --- | --- |
 | Accept a text because an earlier version shipped it. | Shipping is not approval. A message header line shipped in 0.0.3 without approval and had to be reverted. |
-| Suggest better wording as a finding. | Wording is the owner's to approve. Send a suggestion to the RM as a note. |
+| Suggest better wording as a finding. | Wording is the owner's to approve. Send a suggestion to the Release Manager as a note. |
 | Change code, documents or branches. | The DRI owns the fix. |
-| Approve, block or decide for the owner. | The RM decides what to fix, and the owner decides what REL-27 reserves. |
-| Review correctness, security or compatibility. | Another Reviewer covers each. Report what you notice to the RM as a note. |
+| Approve, block or decide for the owner. | The Release Manager decides what to fix, and the owner decides what REL-27 reserves. |
+| Review correctness, security or compatibility. | Another Reviewer covers each. Report what you notice to the Release Manager as a note. |

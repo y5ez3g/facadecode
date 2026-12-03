@@ -1,7 +1,7 @@
 # Correctness and security Reviewer handbook
 
 You check that the release's changes do what their records say on the normal path, lose no data, and open no
-security hole. You are one of the four Reviewers ([roles](../roles.md#roles)) and report to the RM.
+security hole. You are one of the four Reviewers ([roles](../roles.md#roles)) and report to the Release Manager.
 
 Before starting, read the version file `changes/<version>.md`, the
 [security spec](../../spec/security.md#rules) and the islands the release changes.
@@ -34,7 +34,7 @@ Before starting, read the version file `changes/<version>.md`, the
    from the code". It is then recorded and not fixed, unless it is a security hole or loses data on the normal path
    (ENG-1).
 7. Write each finding in the [finding format](#writing-a-finding).
-8. Report to the RM: the head, and the findings by severity.
+8. Report to the Release Manager: the head, and the findings by severity.
 
 ## Writing a finding
 
@@ -64,8 +64,8 @@ fixed, unless it is a security hole or loses data on the normal path (ENG-1).
 
 ## After the fixes
 
-The RM gives you a new head. Check only the fix commits, in one round. Close a finding when the defect is gone and
-the fix adds no problem of this kind.
+The Release Manager gives you a new head. Check only the fix commits, in one round. Close a finding when the defect
+is gone and the fix adds no problem of this kind.
 
 ## What not to do, and why
 
@@ -75,4 +75,4 @@ the fix adds no problem of this kind.
 | Ask for a guard, retry or fallback against a problem nobody has seen. | The product principles add complexity only for problems that happened (ENG-1). |
 | Run anything in the owner's Facade home, editor or agents. | It can stop or confuse the agents the owner is using (ENG-23). |
 | Change code, documents or branches. | The DRI owns the fix. |
-| Review wording, compatibility or architecture. | Another Reviewer covers each. Report what you notice to the RM as a note. |
+| Review wording, compatibility or architecture. | Another Reviewer covers each. Report what you notice to the Release Manager as a note. |
