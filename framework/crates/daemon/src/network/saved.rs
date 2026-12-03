@@ -1,5 +1,6 @@
 //! Runs demand-driven attempts for saved SSH connections.
 
+use std::borrow::Cow;
 use std::time::SystemTime;
 
 use facade_base::address::selector::exact_machine_selector;
@@ -328,6 +329,11 @@ impl Network {
             return;
         };
         saved.connecting = false;
+        let name = saved
+            .name
+            .as_deref()
+            .map_or_else(|| Cow::Owned(saved.selector()), Cow::Borrowed);
+        failure.describe_saved_login(&name, &config.ssh_destination);
         if failure.sleeping {
             wire::detail(
                 &mut failure.error,
@@ -338,7 +344,7 @@ impl Network {
         if failure.error.data.reason == "unavailable" {
             let identity = MachineIdentity {
                 machine_id: config.machine_id.clone(),
-                name: saved.name.clone().unwrap_or_else(|| saved.selector()),
+                name: name.into_owned(),
             };
             wire::detail(
                 &mut failure.error,
