@@ -224,6 +224,7 @@ guide says.
 | | `topics` | `string[]` | yes |  |
 | | `keeper` | `KeeperInfo` | no |  |
 | | `machine` | `MachineHelloResult` | no |  |
+| | `project_restore_warnings` | `string[]` | no |  |
 | <a id="hiddenrows"></a>`HiddenRows` | | object | | Rows of a draft scrolled out of the CLI's input, as the CLI marks them. |
 | | `above` | `number` | yes | Rows hidden above the visible input, or 1 where the CLI marks hidden rows without counting them. |
 | | `below` | `number` | yes | Rows hidden below the visible input, or 1 where the CLI marks hidden rows without counting them. |

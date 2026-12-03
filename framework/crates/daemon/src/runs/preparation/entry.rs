@@ -6,7 +6,7 @@
 //! exist before Facade's first write goes. A record of each write in the Facade home lets a daemon
 //! that starts again, or a newer build that takes over, do the same.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -22,6 +22,8 @@ pub(super) struct Entries {
     state: Mutex<State>,
     /// The records of Facade's writes: `framework/project-entries/` in the home.
     records: PathBuf,
+    /// Failed retries waiting for the local Shell to show how to restore the file.
+    warnings: Mutex<BTreeMap<PathBuf, String>>,
 }
 
 #[derive(Default)]
@@ -87,7 +89,12 @@ impl Entries {
         Entries {
             state: Mutex::default(),
             records,
+            warnings: Mutex::default(),
         }
+    }
+
+    pub(super) fn warnings(&self) -> Vec<String> {
+        self.warnings.lock().unwrap().values().cloned().collect()
     }
 
     /// Has run `id` in `cwd` use `entry`, adding it where its file does not hold it. Returns why
@@ -95,6 +102,15 @@ impl Entries {
     pub(super) fn hold(&self, id: &str, cwd: &Path, entry: &ProjectEntry) -> Result<(), String> {
         let file = file_of(cwd, entry)?;
         let mut state = self.state.lock().unwrap();
+        entry.check_links(&file)?;
+        // STORE-16. A new write must not replace an unused backup whose restore still fails.
+        if !state.written.contains_key(&file)
+            && let Some(written) = self.read_record(&file)
+            && !state.users.values().any(|(used, _)| used == &file)
+        {
+            self.restore_unused(&written)
+                .map_err(|error| format!("{} could not be written: {error}", file.display()))?;
+        }
         let (before, text) = added(&file, entry)?;
         if let Some(text) = text {
             let earlier = state.written.get(&file).cloned();
@@ -162,39 +178,55 @@ impl Entries {
     }
 
     /// After recovery: a recorded file that no running run uses lost its last run while no daemon
-    /// ran. It gets back what it held where nobody changed it since Facade's write, and its record
-    /// goes. A record this build cannot read stays.
+    /// ran, or its restore failed. Retry the restore where nobody changed it since Facade's write.
+    /// Failed restores and records this build cannot read stay (STORE-16).
     pub(super) fn unused(&self) {
         let state = self.state.lock().unwrap();
         let Ok(records) = fs::read_dir(&self.records) else {
             return;
         };
         for record in records.flatten() {
-            let Some(written) = read_record_file(&record.path()) else {
+            let path = record.path();
+            if path.extension().is_none_or(|extension| extension != "json") {
+                continue;
+            }
+            let Some(written) = read_record_file(&path) else {
                 continue;
             };
             let file = &written.file;
-            if record.path() != self.record_path(file)
-                || state.users.values().any(|(used, _)| used == file)
+            if path != self.record_path(file) || state.users.values().any(|(used, _)| used == file)
             {
                 continue;
             }
-            match fs::read(file) {
-                Ok(current) if written.left(&current) => log_failure(file, restore(&written)),
-                Ok(_) => log_kept(file),
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => {
-                    log_unread(file, &error);
-                    continue;
-                }
-            }
-            self.drop_record(file);
+            let _ = self.restore_unused(&written);
         }
+    }
+
+    fn restore_unused(&self, written: &Written) -> io::Result<()> {
+        let file = &written.file;
+        let done = match fs::read(file) {
+            Ok(current) if written.left(&current) => restore(written),
+            Ok(_) => {
+                log_kept(file);
+                Ok(())
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => {
+                log_unread(file, &error);
+                self.warn_failed_restore(written, &error);
+                return Err(error);
+            }
+        };
+        if let Err(error) = &done {
+            self.warn_failed_restore(written, error);
+        }
+        self.finish_cleanup(file, done)
     }
 
     /// Run `id` is done with its entry. After the last run using it, the file gets back what it
     /// held before Facade's latest write where nobody changed it since; otherwise only Facade's
-    /// entry comes out. A file and folder go only where Facade made them, and the record goes.
+    /// entry comes out. Only files and folders Facade made are removed. A failed restore keeps
+    /// the record (STORE-16).
     pub(super) fn released(&self, id: &str) {
         let mut state = self.state.lock().unwrap();
         let Some((file, entry)) = state.users.remove(id) else {
@@ -241,8 +273,15 @@ impl Entries {
                 }
             }
         };
-        log_failure(&file, done);
-        self.drop_record(&file);
+        let _ = self.finish_cleanup(&file, done);
+    }
+
+    fn finish_cleanup(&self, file: &Path, done: io::Result<()>) -> io::Result<()> {
+        match &done {
+            Ok(()) => self.drop_record(file),
+            Err(error) => log_failure(file, error),
+        }
+        done
     }
 
     fn record_path(&self, file: &Path) -> PathBuf {
@@ -254,24 +293,79 @@ impl Entries {
         read_record_file(&self.record_path(file)).filter(|written| written.file == file)
     }
 
-    /// Keeps `written` as its file's record, whole or not at all, readable by its user alone.
+    /// STORE-16. The recovery copy contains the original bytes the person can copy back.
+    fn warn_failed_restore(&self, written: &Written, error: &io::Error) {
+        let Some(original) = written.original.as_deref() else {
+            return;
+        };
+        let file = &written.file;
+        let backup = self.record_path(file).with_extension("original");
+        let copied = base64::decode(original)
+            .map_err(io::Error::other)
+            .and_then(|bytes| {
+                if fs::read(&backup).is_ok_and(|saved| saved == bytes) {
+                    Ok(())
+                } else {
+                    keep_private(&backup, &bytes)
+                }
+            });
+        if let Err(error) = copied {
+            facade_base::log::write(
+                "daemon",
+                "warn",
+                &format!("{} could not be recorded: {error}", backup.display()),
+            );
+            return;
+        }
+        let warning = format!(
+            "Could not restore the project configuration at {}: {error}. \
+             The original is saved in {}; copy it back to restore it.",
+            file.display(),
+            backup.display(),
+        );
+        self.warnings.lock().unwrap().insert(file.clone(), warning);
+    }
+
     fn keep_record(&self, written: &Written) -> io::Result<()> {
         create_private_folder_all(&self.records)?;
         let path = self.record_path(&written.file);
-        let staged = path.with_extension("json.facade-tmp");
-        let mut record = private_options()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&staged)?;
-        record.write_all(&serde_json::to_vec(written).map_err(io::Error::other)?)?;
-        record.sync_all()?;
-        fs::rename(&staged, &path)
+        keep_private(
+            &path,
+            &serde_json::to_vec(written).map_err(io::Error::other)?,
+        )
     }
 
     fn drop_record(&self, file: &Path) {
-        let _ = fs::remove_file(self.record_path(file));
+        self.warnings.lock().unwrap().remove(file);
+        let record = self.record_path(file);
+        match fs::remove_file(record.with_extension("original")) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            // Keep the record so startup can retry removing a recovery copy still in use.
+            Err(_) => return,
+        }
+        let _ = fs::remove_file(record);
     }
+}
+
+/// Publishes a complete record or copy, readable by its user alone.
+fn keep_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let staged = path.with_added_extension("facade-tmp");
+    let _ = fs::remove_file(&staged);
+    let saved = private_options()
+        .write(true)
+        .create_new(true)
+        .open(&staged)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&staged, path)
+        });
+    if saved.is_err() {
+        let _ = fs::remove_file(&staged);
+    }
+    saved
 }
 
 /// A record this build can use: of its format and naming an absolute file.
@@ -314,17 +408,15 @@ fn log_unread(file: &Path, error: &io::Error) {
     );
 }
 
-fn log_failure(file: &Path, done: io::Result<()>) {
-    if let Err(error) = done {
-        facade_base::log::write(
-            "daemon",
-            "warn",
-            &format!(
-                "could not take the facade server out of {}: {error}",
-                file.display()
-            ),
-        );
-    }
+fn log_failure(file: &Path, error: &io::Error) {
+    facade_base::log::write(
+        "daemon",
+        "warn",
+        &format!(
+            "could not take the facade server out of {}: {error}",
+            file.display()
+        ),
+    );
 }
 
 /// The entry's file for runs in `cwd`, under the folder's real path, so that runs naming one
@@ -335,10 +427,8 @@ fn file_of(cwd: &Path, entry: &ProjectEntry) -> Result<PathBuf, String> {
 }
 
 /// The file's bytes, None where it does not exist, and its text with the entry added, None where
-/// it holds the entry already; or why it cannot have the entry. Rules say why for its content; a
-/// symbolic link stays as it is, as Facade's write would put a copy in its place.
+/// it holds the entry already; or why it cannot have the entry. Rules say why for its content.
 fn added(file: &Path, entry: &ProjectEntry) -> Result<(Option<Vec<u8>>, Option<String>), String> {
-    entry.check_links(file)?;
     let before = match fs::read(file) {
         Ok(bytes) => Some(bytes),
         Err(error) if error.kind() == ErrorKind::NotFound => None,

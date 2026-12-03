@@ -316,6 +316,7 @@ export interface HelloResult {
 	readonly topics: string[];
 	readonly keeper?: KeeperInfo;
 	readonly machine?: MachineHelloResult;
+	readonly project_restore_warnings?: string[];
 }
 
 /** Rows of a draft scrolled out of the CLI's input, as the CLI marks them. */

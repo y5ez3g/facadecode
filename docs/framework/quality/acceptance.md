@@ -151,6 +151,12 @@ was exercised. End only the services and agents owned by the test. The
 [`leftovers.sh`](../../../framework/scripts/leftovers.sh) and
 [`leftovers.ps1`](../../../framework/scripts/leftovers.ps1) scripts can inspect the temporary scope.
 
+For a failed project configuration restore (START-39, STORE-16), block replacement of a project file the run
+changed. End the run and confirm its backup still holds the original. Restart with the file still blocked and
+check that the local Shell's standard error names a private copy with the original bytes. Let replacement
+succeed and restart again. Check that the file has its original bytes and the backup and copy are gone.
+On Windows the automated check holds the file open.
+
 ### One 80 × 24 journey per CLI
 
 Confirm that the real terminal has 24 rows and 80 columns. Use Terminal.app on macOS. On macOS or Linux,

@@ -2125,6 +2125,12 @@
         },
         "machine": {
           "$ref": "#/$defs/MachineHelloResult"
+        },
+        "project_restore_warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [

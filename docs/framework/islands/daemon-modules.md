@@ -278,8 +278,11 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   someone changed stays. Only a file that did not exist just before Facade's latest write goes, and
   any empty parent folders Facade made. The daemon logs an unreadable file at release.
   Recovery reads the write records (STORE-16). After recovering the active runs, startup restores the
-  project files whose last participating run ended during downtime. Active runs keep their entries
-  until they end. A workspace plugin Facade Framework 0.0.1
+  project files whose last participating run ended during downtime and retries restores that failed.
+  A failed restore keeps its record. If the retry fails, `Entries::warn_failed_restore` saves a private copy
+  of the original bytes and makes the warning available to the local Terminal hello (DAPI-8). Active runs
+  keep their entries until they end.
+  A workspace plugin Facade Framework 0.0.1
   placed goes only after the last recovered run using it ends, and only when its ownership record
   and current files still match.
   A run-owned workspace file has
