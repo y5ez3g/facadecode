@@ -126,15 +126,19 @@ which must equal what `python3 -B ci/acceptance.py table` prints. On Windows, ru
 ### Branches and history
 
 Branch from `main` as `feature/<number>-<name>`, with the next number that no local or remote branch uses. `main` takes
-only `--no-ff` merges after review, so every pull request lands as a merge commit.
+only `--no-ff` merges after review, so every pull request lands as a merge commit. A Facade Framework version is
+assembled on its release branch first: the release manager brings a Framework pull request's commits onto the open
+release branch, keeping their authors, and closes the pull request with a note of the commit and version
+([releases](docs/framework/release/README.md)).
 
 In Facade Framework and Facade Extension, a branch is a straight line
 ([history](docs/framework/islands/engineering.md#history)):
 
-- The branch is `main` and then one commit per island it changes: no merge commits, no work-in-progress commits, and
-  no `fixup!` left when it merges (ENG-2). An island is a part of the code with its own interface, listed in each
-  product's architecture ([Framework](docs/framework/islands/architecture.md#islands),
-  [Extension](docs/extension/islands/architecture.md#islands)); a change to one island is one commit.
+- The branch is its base and then small commits, each holding one logical change, within one island where it can:
+  no merge commits, no work-in-progress commits, and no `fixup!` left when it merges (ENG-2). An island is a part of
+  the code with its own interface, listed in each product's architecture
+  ([Framework](docs/framework/islands/architecture.md#islands),
+  [Extension](docs/extension/islands/architecture.md#islands)).
 - In `framework/`, every commit builds, and Cargo leaves `Cargo.lock` as it is (ENG-3). CI builds each commit of a pull
   request that changes `framework/`.
 - To answer a review, add a `fixup! <title of the commit it fixes>` commit, and squash the fixups with

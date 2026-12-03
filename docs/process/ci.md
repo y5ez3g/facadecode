@@ -310,8 +310,10 @@ main and release heartbeats every five minutes. It alerts on overdue candidate r
 GitHub visibility, or a missed daily matrix at 24 hours. Exercise loss of schedule and loss of workflow
 visibility. The clock and alert path need to work when the monitored workflows do not.
 
-Use the existing prepare, mirror and owner-approved publish transaction. Resolve a release tag to an accepted
-commit reachable from protected `main` with eligible source and main evidence. A tag push or manual prepare
+Use the existing prepare, mirror and owner-approved publish transaction. A Facade Framework tag is prepared at the
+head of its release branch and published only once that commit is reachable from protected `main`
+([REL-18, REL-23](../framework/release/process.md#pre-release)); other tags resolve to an accepted commit reachable from
+protected `main` with eligible source and main evidence. A tag push or manual prepare
 requests work. Both route to the same protected main release workflow and have no signing authority of their
 own. The Facade Extension PR and manual check workflows build unsigned artifacts or use a test certificate.
 Remove the manual `sign` path's production credential access when the protected path takes over.

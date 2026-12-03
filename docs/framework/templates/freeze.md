@@ -1,10 +1,10 @@
 # Freeze: <island path>
 
-<!-- A parent writes this before its children start; the bar raiser reviews it. Replace every <…>. A section that does
+<!-- A parent writes this before its children start; the Architecture Reviewer reviews it. Replace every <…>. A section that does
 not apply says so in one line. -->
 
 Owner: <name and agent ID>. Written <`date` output>. Branch `feature/<n>-<island path>`, worktree
-`facadecode.worktrees/<n>-<island path>`, from `<start commit>`. Review: <where the bar raiser's review is>.
+`facadecode.worktrees/<n>-<island path>`, from `<start commit>`. Review: <where the Architecture Reviewer's review is>.
 
 What the spec asks of this island: <one paragraph, in the spec's words where they are clear>.
 
@@ -44,7 +44,7 @@ the handle.
 
 ## 5 What changes
 
-- Behavior that changes, and who decided it: <the spec, the owner, the General TL>.
+- Behavior that changes, and who decided it: <the owner, the item's DRI>.
 - The checks from [ENGINEERING](../islands/engineering.md#islands), run on the layer's code: each line of the first check marked
   as a shared value, a handle or a dependency; any line of the others explained.
 - The layer's build, `cargo clippy -- -D warnings` and its tests: <results, or "not written yet">.
@@ -61,5 +61,5 @@ the handle.
   [ARCHITECTURE](../islands/architecture.md#rules-between-islands), or "does not apply": branching by operating system; agents
   and messages known by their numbers, never a process ID or a local path; what clients show comes through the
   protocol; the Linux code stays.
-- **New words**: <words the glossary lacks; send them to the bar raiser first>.
+- **New words**: <words the glossary lacks; send them to the Architecture Reviewer first>.
 - **Renames**: <old name → new name, and the callers that change with it>.

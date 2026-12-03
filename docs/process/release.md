@@ -48,6 +48,10 @@ This example shows the format only. Its entries are not real changes.
 
 ## How to write an entry
 
+For Facade Framework, the entries come from the version's records in the
+[change register](../framework/changes/README.md): each listed record gives one entry, `**Component:** Title`, under
+the section its type names ([REL-21](../framework/release/process.md#pre-release)).
+
 - Put one change in each entry, in one sentence where possible. Aim for 25 words or fewer.
 - Start with a verb: Add, Show, Fix, Remove. Describe what the person will notice, then stop. Leave the cause and
   design to the pull request.

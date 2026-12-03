@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # Each product's documents and the prefixes of the rules they define.
 SPECS = {
     'docs/framework': ('OVR', 'START', 'MSG', 'TERM', 'NET', 'LIFE', 'SEC', 'SHELL', 'MCP', 'DAPI', 'KAPI', 'STORE',
-                       'SET', 'ARCH', 'ENG'),
+                       'SET', 'ARCH', 'ENG', 'REL'),
     'docs/extension': ('EXT', 'VIEW', 'PICK', 'AGENT', 'TAB', 'WIN', 'CMD', 'DATA', 'CALL', 'ISL', 'DEV'),
 }
 OWNER = {prefix: spec for spec, prefixes in SPECS.items() for prefix in prefixes}

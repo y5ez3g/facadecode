@@ -128,20 +128,28 @@ documentation README says how its pages and rules are written: Writing these doc
 
 ## Branches, commits and pull requests
 
-- Work on a `feature/<number>-<name>` branch from `main`. Take the next number that no local or remote branch uses;
-  the branch sequence is independent of pull request numbering.
+- Work on a `feature/<number>-<name>` branch. Take the next number that no local or remote branch uses; the branch
+  sequence is independent of pull request numbering. Facade Framework branches start from the open release branch,
+  `release/framework-<version>`, and all Framework work follows [releases](docs/framework/release/README.md): the
+  scope, the roles, what the owner approves, and how a version reaches `main`. Facade Extension branches start from
+  `main`.
 - Stage, commit, push, open a pull request, merge or release only when asked. Merging into `main`, pushing, releasing
-  and deleting a remote branch wait for the owner (ENG-30). `main` takes only `--no-ff` merges, after review.
-- **Facade Framework and Facade Extension:** a branch is `main` and then one commit per island, in a straight line,
-  with no merge commits, no work in progress and no `fixup!` left (ENG-2). In `framework/`, every commit builds and
-  leaves `Cargo.lock` as it is (ENG-3). Fix a commit with `fixup! <its title>`, then squash with
-  `git rebase --autosquash <base>`.
+  and deleting a remote branch wait for the owner (ENG-30). `main` takes only `--no-ff` merges, after review; Facade
+  Framework reaches `main` only through its release pull request.
+- **Facade Framework:** a branch is its base and then its commits in a straight line, one to three per item, with no
+  merge commits, no work in progress and no `fixup!` left (ENG-2). Every commit builds and leaves `Cargo.lock` as it
+  is (ENG-3), and ends with a `Change: FW-<n>` trailer naming its record in the
+  [change register](docs/framework/changes/README.md) (REL-13). Text a person sees enters code only after the owner
+  approves its exact words (REL-11).
+- **Facade Extension:** a branch is `main` and then one commit per island, in a straight line, with no merge commits,
+  no work in progress and no `fixup!` left.
+- In both, fix a commit with `fixup! <its title>`, then squash with `git rebase --autosquash <base>`.
 - **Commit messages** for Facade Framework and Facade Extension: the title is `<crate or module>: <what it does>`,
   such as `daemon: …`, `panel: …`, `extension tests: …` or `docs/extension: …`. The body says what the changed part
   owns, how it is split and what behavior changed, citing the rule IDs. Like code and comments, it says what the code
   does, with no process words such as island, freeze, spec or step, and no links to planning files (ENG-4).
 - Working files, such as plans, freezes, reviews and progress notes, stay in `docs/plans/<feature>/` and are never
-  committed (ENG-11).
+  committed (ENG-11). The Framework change register, `docs/framework/changes/`, is committed.
 - By the paths a pull request changes, CI runs the workflows `Framework checks`, `Extension checks`,
   `Extension Remote SSH` and `CI acceptance shadow`.
 

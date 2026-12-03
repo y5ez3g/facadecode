@@ -2,53 +2,37 @@
 
 ## Guide
 
-How a team of agents builds Facade Framework: who does what, the way from a spec to `main`, the rules every agent
-keeps, the compatibility rules for published interfaces and stored data, and how the product principles reach the
-code. The owner writes a spec and starts a General TL; the General TL starts everyone else and runs the work to the
-end.
+How Facade Framework is built: the rules every agent keeps, the compatibility rules for published interfaces and stored
+data, and how the product principles reach the code. Who does what in a release, and the way from a scope to `main`,
+are in [releases](../release/README.md); this page holds the engineering rules those steps rely on.
 
 The code's design is in [architecture](architecture.md) and the other island pages; its words are in the
 [glossary](../glossary.md). How tests are organized and run is in [testing](../quality/testing.md). This page is about the work.
 
-### Roles
-
-| Role | How many | Owns | Never does | Agent |
-| --- | --- | --- | --- | --- |
-| Owner | 1, the person | The spec; product decisions; trying the result; merging, pushing and releasing | — | — |
-| General TL | 1 | The root island: the spec's plan, which islands change, the crates' interfaces and the protocols, starting every other agent, integrating the crates into the root branch, deciding interface changes after a freeze, the status file | Write an island's code; merge, push or release without the owner | Claude Code, Opus, max effort |
-| Bar raiser TL | 1 | The bar: the [glossary](../glossary.md) and the rules between islands. Reviews every freeze and every interface change, with a veto; checks the docs' words | Write code; decide behavior or design, which are the General TL's | Claude Code, Opus, max effort |
-| Review TL | 1 | The whole review once everything is integrated: correctness, simplicity, the product principles. Checks the docs against the code | Change code or docs: sends each finding to the island that wrote it | Claude Code, Opus, max effort |
-| QA lead | 1 | The scenario tests and the fake CLI; moving tests to new interfaces; normal-path system tests for the spec's features; the full test runs and the stress test | Change product code; hunt for edge cases | Claude Code, Opus, high effort |
-| Island owner | One per island with children | Freezing its children's interfaces and the wiring between them; starting its children; its layer's code; integrating its children; keeping its island working | Change a child's inside | Claude Code, Opus, high effort |
-| Engineer | One per island without children | Its island's code, to the frozen interface | Touch a sibling; write new tests | Claude Code, Opus, high effort, or Codex, high effort |
+### Agents
 
 - Every agent starts through Facade Framework, in its own worktree, so the owner can watch it. No in-process subagents.
-- The agents that write code and the agents that write tests are different agents.
-- One Claude account's limits are shared by all its agents. Thirty Opus agents can use up five hours of quota in under
-  one: put engineers on Codex, keep Opus for the TLs, owners and reviews, and keep progress in files, not messages.
+- The roles, their models and who decides what are in [release roles](../release/roles.md).
+- One account's limits are shared by all its agents ([quota](../release/tracking.md#quota)).
 
-### From a spec to main
+### Large changes
 
-1. **The owner writes a spec**: what the feature is, why, and how to tell it works. The owner starts a General TL with
-   it and the status file's location.
-2. **The General TL plans.** It reads this page, [ARCHITECTURE](architecture.md) and the docs of the islands the spec
-   touches, and lists what changes in which island. It creates the root branch, `feature/<n>-<name>` from `main`. If
-   the crates' interfaces or the protocols change, it writes the root freeze. It starts the bar raiser, the review TL
-   and the QA lead.
-3. **Freeze from the top down.** Before an island's children start, its owner writes a freeze document
+Most items change one or two islands, and their DRI builds them alone
+([engineer handbook](../release/handbooks/engineer.md)). When an item changes the interfaces between several islands,
+its DRI splits it by island and builds it from the top down:
+
+1. **Freeze from the top down.** Before an island's children start, the parent writes a freeze document
    ([template](../templates/freeze.md)): what each child owns, its interface with exact signatures, what it gets at
    creation, how its siblings' traffic goes through the parent and in what order, and the two lines each island keeps:
-   what it keeps and what it never does. The bar raiser reviews every freeze; only "must fix" findings block. The
-   owner's own layer may be written while its freeze is in review.
-4. **Start the islands.** Each owner starts its children's agents ([briefs](../templates/briefs.md)), each in its own
-   worktree: branch `feature/<n>-<island path with dashes>`, in `facadecode.worktrees/<n>-<island path with dashes>`
-   beside the repository. Every island branches from the same commit, `<start>`: the General TL's own commit on the
-   root branch where it has one, else the commit of `main` the root branch began at. Only the islands that change
-   start.
-5. **Build.** Each island commits as it likes while it works, then delivers **one commit** with only its own files. It
+   what it keeps and what it never does. The Architecture Reviewer reviews every freeze; only blocker findings stop
+   the children. The parent's own layer may be written while its freeze is in review.
+2. **Start the children.** Each child is an Engineer in its own worktree: branch
+   `feature/<n>-<island path with dashes>`, in `facadecode.worktrees/<n>-<island path with dashes>` beside the
+   repository. Every child branches from the same commit, `<start>`. Only the islands that change start.
+3. **Build.** Each child commits as it likes while it works, then delivers **one commit** with only its own files. It
    builds, and the tests of its island pass, in its worktree. Where another island needs a new interface first, its
-   owner delivers that as a small commit ahead of the rest.
-6. **Integrate from the bottom up.** A parent puts its children's commits on its own line, then its own commit last:
+   parent delivers that as a small commit ahead of the rest.
+4. **Integrate from the bottom up.** A parent puts its children's commits on its own line, then its own commit last:
 
    ```sh
    git switch --detach <the line to build on>
@@ -59,24 +43,11 @@ The code's design is in [architecture](architecture.md) and the other island pag
 
    Siblings own different files, so their commits apply cleanly. Only `framework/Cargo.toml`'s members and `Cargo.lock`
    can conflict: keep both members, and let cargo write the lock again. The parent builds, runs its and its children's
-   tests, and, from a crate up, the scenario tests; then it reports its head to its own parent. The General TL
-   integrates the crates into the root branch the same way, in dependency order. The line stays straight: no merge
-   commits.
-7. **Change an interface after its freeze** only through the chain: the island asks its parent, up to the General TL and
-   the bar raiser; once they agree, the General TL tells every island it touches.
-8. **Review, QA and stress**, once everything is integrated. The review TL reviews the whole; the QA lead runs every
-   test, adds normal-path system tests where a feature has none, and runs the stress test once. Each problem goes back
-   to the island that wrote the code. Its fix comes as a `fixup! <title of that island's commit>` on the root branch,
-   made from the root branch's head on a branch of its own.
-9. **Squash and check.** The General TL puts the fixups on the root branch and squashes them once with
-   `git rebase --autosquash <the commit before the first island's>`. Then it runs the workspace tests and
-   `scripts/check-each-commit.sh <base> <head>` from `framework/` on macOS or Linux.
-10. **The owner tries it.** Build, install in an isolated home, tell the owner where it is, and wait. Problems the owner
-    finds go back to the islands that wrote the code, as in step 8. Ask the owner before merging into `main`, pushing
-    or releasing.
+   tests, and, from a crate up, the scenario tests. The line stays straight: no merge commits.
+5. **Change an interface after its freeze** only through the parent, up to the item's DRI and the Architecture
+   Reviewer; once they agree, the DRI tells every island it touches.
 
-A small feature that touches a few islands takes the same steps: freeze only what changes, and start only those
-islands' agents.
+The DRI then delivers the item to the RM like any other (REL-13).
 
 ### Rules
 
@@ -90,19 +61,21 @@ islands' agents.
 
 #### History
 
-2. **ENG-2** The root branch is `main` and the islands' commits after it: one commit per island, in a straight line.
-   No merge commits, no work in progress, no `fixup!` left.
+2. **ENG-2** A branch is its base and then its commits, in a straight line. Each commit holds one logical change and
+   stays within one island where it can. No merge commits, no work in progress, no `fixup!` left. A release branch is
+   `main`, its version commit and its items' commits ([REL-3](../release/process.md#release-branch)).
 3. **ENG-3** Every commit builds, and cargo leaves its `Cargo.lock` as it is: `framework/scripts/check-each-commit.sh`
    checks both. If cargo changes a lockfile after a squash, run `cargo metadata --offline` from the workspace at that
    revision, stage the resulting lockfile and amend that commit.
 4. **ENG-4** A commit's title is `<crate or module>: <what it does>`. Its body says what the island owns, how it is
    split, and what behavior changed. Commit messages, code and comments say what the code does: no process words,
-   such as island, freeze, spec or step, and no links to planning files.
+   such as island, freeze, spec or step, and no links to planning files. The one exception is the trailer
+   `Change: FW-<n>`, which names the commit's record in the [change register](../changes/README.md) (REL-13).
 
 #### Islands
 
 5. **ENG-5** The rules between islands are in [architecture](architecture.md#rules-between-islands) (ARCH-1 to
-   ARCH-8). The bar raiser checks them in every freeze and every delivery with the
+   ARCH-8). The Architecture Reviewer checks them in every freeze and at review with the
    [reference checks](#reference-checks).
 6. **ENG-6** For the platform check, identify tests separately. The existing Shell platform branch selects the text of
    a [repair command](../../../framework/crates/facade/src/errors.rs) (`repair_command`). Its responsibility ends at formatting.
@@ -128,24 +101,25 @@ current compatibility boundaries.
 
 #### Docs and working files
 
-10. **ENG-10** The docs change with the code. An island owner whose design or interface changes updates its part of
-    `docs/framework/islands/<crate>.md`, and the crate's owner commits the doc with the crate's commit. The General TL
-    keeps [architecture](architecture.md) and the [specs](../spec/overview.md) current, and the bar raiser maintains
-    the [glossary](../glossary.md). Changes to [framework/README](../../../framework/README.md) require prior owner approval
+10. **ENG-10** The docs change with the code. The DRI whose change alters an island's design or interface updates its
+    part of `docs/framework/islands/<crate>.md`, and the [specs](../spec/overview.md) and
+    [architecture](architecture.md) it affects, in the same commit. The Architecture Reviewer checks the
+    [glossary](../glossary.md). Changes to [framework/README](../../../framework/README.md) require prior owner approval
     under the [repository rules](../../../AGENTS.md#readme-approval).
-11. **ENG-11** The working files, such as the spec, the freezes, the reviews and the progress files, live in a folder
-    of the root worktree that is never committed: `docs/plans/<feature>/`. Once the feature's commits are on the root
-    branch, the General TL packs the folder into an archive outside the repository, checks that the archive opens, and
-    deletes the folder.
+11. **ENG-11** The working files, such as the freezes, the reviews, the tracker and the progress files, live in a
+    folder that is never committed: `docs/plans/<feature>/`, or a folder outside the repository. Once the work is on
+    the release branch, the RM packs the folder into an archive outside the repository, checks that the archive opens,
+    and deletes the folder. The [change register](../changes/README.md) is not a working file: it is committed.
 12. **ENG-12** For documentation changes, follow each changed link and anchor from the published location and verify
     the stated interface, effect order or command against its source. Run the
     [docs check](../../extension/islands/engineering.md#rules) (DEV-23) when changing the editor
     specification. It checks the rule IDs and links of that specification. The Facade Framework workflow's
     path filters can skip changes under `docs/framework/`, so record the documentation review on the proposed
     revision.
-13. **ENG-13** Follow the [release workflow](../../extension/islands/engineering.md#packaging-and-release)
-    for prepare, mirror and owner-approved publish. Keep the candidate, native tests and release assets tied to the
-    same source tree.
+13. **ENG-13** Release through the [release workflow](../../extension/islands/engineering.md#packaging-and-release):
+    prepare from the release branch head, then mirror and publish only after the owner accepts the Pre-release and
+    merges it ([REL-18 to REL-23](../release/process.md#pre-release)). Keep the Pre-release, native tests and release
+    assets tied to the same source tree.
 
 #### Builds and disk
 
@@ -187,30 +161,30 @@ current compatibility boundaries.
 
 #### While the owner is away
 
-29. **ENG-29** Decide small details yourself and write each decision in the status file's "For the owner" section.
-30. **ENG-30** Wait for the owner on: product decisions, merging into `main`, pushing, releasing, deleting a remote
-    branch, and deleting anything that cannot be recovered.
-31. **ENG-31** Run `date` before writing a time. Never estimate one.
+29. **ENG-29** Decide small details yourself and write each decision in your progress file, for the TPM to report.
+30. **ENG-30** Wait for the owner on: product decisions, every decision [REL-27](../release/process.md#throughout)
+    lists, deleting a remote branch, and deleting anything that cannot be recovered.
+31. **ENG-31** Run `date` before writing a time. An estimate cites a recorded duration of comparable work, or says that
+    none exists ([REL-25](../release/process.md#throughout)).
 
 #### When agents stop
 
 32. **ENG-32** Facade Framework can restart, and an account can reach its limit. Agents keep no message that arrived
-    while they were stopped. Afterwards, the General TL lists the agents, reads each one's screen, and wakes each
+    while they were stopped. Afterwards, the TPM or the RM lists the agents, reads each one's screen, and wakes each
     stopped agent with a message that says its task again and points to the files that hold its progress. Every
     important handover is in a file as well as in a message.
 
 ### Why it works this way
 
-- **One commit per island, integrated bottom up.** Siblings own different files, so their commits apply cleanly and
-  each line builds; a reviewer reads one commit per island.
-- **Freezes before code.** Children start only when their interfaces are fixed, so siblings can work in parallel and a
-  change of interface goes through the people it touches.
-- **Separate writers of code and tests.** A test written by the code's author tends to repeat its assumptions.
+- **Small commits in a straight line.** Each commit builds and holds one change, so a reviewer reads the release one
+  commit at a time and a bad commit can be found and reverted alone.
+- **Freezes before code, for large changes.** Children start only when their interfaces are fixed, so siblings can work
+  in parallel and a change of interface goes through the people it touches.
 
 ### Not done
 
 - No in-process subagents: every agent starts through Facade Framework, where the owner can watch it.
-- No merge commits on the root branch, and no merging, pushing or releasing without the owner.
+- No merge commits on a release or work branch, and no merging, pushing or releasing without the owner.
 
 ## Reference
 
@@ -219,18 +193,18 @@ current compatibility boundaries.
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | ENG-1 | WHEN a trade-off is decided, THE agent MUST apply the owner's product principles. | the `product-principles` skill | none | implemented |
-| ENG-2 | THE root branch MUST be `main` plus one commit per island in a straight line, with no merge, work-in-progress or `fixup!` commits. | `git rebase --autosquash` by the General TL | none | implemented |
+| ENG-2 | A branch MUST be its base plus its commits in a straight line, one logical change per commit, with no merge, work-in-progress or `fixup!` commits. | `git rebase --autosquash` by the DRI; integration by the RM | none | implemented |
 | ENG-3 | WHEN a branch is delivered, EVERY commit MUST build AND leave `Cargo.lock` unchanged. | `framework/scripts/check-each-commit.sh` | the `each-commit` job ("Framework at each commit") in `.github/workflows/framework-check.yml` | implemented |
-| ENG-4 | THE commit title MUST be `<crate or module>: <what it does>`, AND commit messages, code and comments MUST NOT use process words or link planning files. | review | none | implemented |
-| ENG-5 | WHEN a freeze or delivery is reviewed, THE bar raiser MUST check the rules between islands with the reference checks. | [Reference checks](#reference-checks) | none | implemented |
+| ENG-4 | THE commit title MUST be `<crate or module>: <what it does>`, AND commit messages, code and comments MUST NOT use process words or link planning files, apart from the `Change:` trailer. | review | none | implemented |
+| ENG-5 | WHEN a freeze or a release is reviewed, THE Architecture Reviewer MUST check the rules between islands with the reference checks. | [Reference checks](#reference-checks) | none | implemented |
 | ENG-6 | WHEN platform code appears outside base's platform, the keeper and the relay, THE reviewer MUST accept it only for formatting, as the repair-command text does. | `framework/crates/facade/src/errors.rs` `repair_command` | none | implemented |
 | ENG-7 | THE database format, daemon API and keeper API versions MUST stay independent, AND the application MUST own SQLite's `user_version`. | `framework/crates/daemon/src/store/mod.rs` `migrate`; `framework/crates/base/src/protocol/api_v1/` | `framework/crates/base/tests/protocol_files.rs` | implemented |
 | ENG-8 | WHEN a change touches a persisted schema, stored encoding, ID, receipt key or published wire field or behavior, THE change MUST have the repository owner's approval through the freeze. | review | none | implemented |
 | ENG-9 | WHEN a contract changes, THE reviewer MUST run the wire, storage and custody checks that apply. | [Compatibility checks](#compatibility-checks) | `framework/crates/base/tests/protocol_files.rs`, `guide_examples.rs`; the real-build scenarios below | implemented |
-| ENG-10 | WHEN code changes its design or interface, THE same commit MUST update the island's page; README changes MUST have the owner's prior approval. | review | none | implemented |
-| ENG-11 | THE working files of a feature MUST live in `docs/plans/<feature>/`, never committed, and be archived outside the repository when the feature lands. | review | none | implemented |
+| ENG-10 | WHEN code changes its design or interface, THE same commit MUST update the island's page and the specs it affects; README changes MUST have the owner's prior approval. | review | none | implemented |
+| ENG-11 | THE working files MUST NOT be committed AND MUST be archived outside the repository when the work lands; the change register MUST be committed. | review | none | implemented |
 | ENG-12 | WHEN docs change, THE author MUST follow each changed link and anchor and verify the stated interface against its source. | review | none | implemented |
-| ENG-13 | WHEN a release is prepared, THE release MUST follow the release workflow, with candidate, tests and assets from one source tree. | `.github/workflows/` release workflows | none | implemented |
+| ENG-13 | WHEN a release is prepared, THE release MUST follow the release workflow and REL-18 to REL-23, with the Pre-release, tests and assets from one source tree. | `.github/workflows/` release workflows | none | implemented |
 | ENG-14 | WHILE many islands build at once, THE builds SHOULD use `CARGO_INCREMENTAL=0` and `CARGO_BUILD_JOBS=2`. | environment | none | implemented |
 | ENG-15 | WHEN an island is integrated and its agent has ended, THE parent MUST delete its worktree; free disk MUST be checked before a long build. | review | none | implemented |
 | ENG-16 | WHILE code is being written, THE agents MUST NOT write new tests or optimize in advance. | review | none | implemented |
@@ -246,14 +220,14 @@ current compatibility boundaries.
 | ENG-26 | EVERY `rm -rf` MUST use guarded variables. | process | none | implemented |
 | ENG-27 | THE agents MUST NOT use `git stash`. | process | none | implemented |
 | ENG-28 | AN agent MUST NOT delete the worktree it runs in. | process | none | implemented |
-| ENG-29 | WHILE the owner is away, THE agent SHOULD decide small details and record each in the status file. | process | none | implemented |
-| ENG-30 | WHILE the owner is away, THE agent MUST wait for the owner on product decisions, merging into `main`, pushing, releasing and deletions that cannot be recovered. | process | none | implemented |
-| ENG-31 | WHEN an agent writes a time, IT MUST run `date` first and MUST NOT estimate one. | process | none | implemented |
-| ENG-32 | WHEN agents stop, THE General TL MUST list them, read their screens and wake each with its task and progress files. | process | none | implemented |
+| ENG-29 | WHILE the owner is away, THE agent SHOULD decide small details and record each in its progress file. | process | none | implemented |
+| ENG-30 | WHILE the owner is away, THE agent MUST wait for the owner on product decisions, the decisions of REL-27 and deletions that cannot be recovered. | process | none | implemented |
+| ENG-31 | WHEN an agent writes a time, IT MUST run `date` first, AND an estimate MUST cite a recorded comparable duration. | process | none | implemented |
+| ENG-32 | WHEN agents stop, THE TPM or the RM MUST list them, read their screens and wake each with its task and progress files. | process | none | implemented |
 
 ### Reference checks
 
-The bar raiser runs these from the worktree's root (ENG-5):
+The Architecture Reviewer runs these from the worktree's root (ENG-5):
 
 ```sh
 # References that leave an island: run for each child's folder or file. Each line must be a shared value,
@@ -320,8 +294,8 @@ The normal workspace suite skips these cases.
 ### Templates
 
 - [Freeze document](../templates/freeze.md): what a parent writes before its children start.
-- [Briefs](../templates/briefs.md): the first message for each role.
-- [Status file](../templates/status.md): what the owner reads.
+- Each role's first reading: the [release handbooks](../release/README.md#files).
+- The progress tracker: [tracking](../release/tracking.md).
 
 ### Change guide
 
@@ -335,7 +309,7 @@ The normal workspace suite skips these cases.
 ### Pitfalls
 
 - **Quota.** One Claude account's limits are shared by all its agents; thirty Opus agents used five hours of quota in
-  under one (see [Roles](#roles)).
+  under one (see [quota](../release/tracking.md#quota)).
 - **Disk.** The 36 worktrees of the rewrite into islands took about 26 GB (ENG-15).
 - **Messages lost while stopped.** Agents keep no message that arrived while they were stopped (ENG-32).
 
