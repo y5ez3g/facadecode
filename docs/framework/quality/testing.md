@@ -108,6 +108,13 @@ A pull request that changes `framework/` runs the workflow `Facade Framework che
 each on arm64 and x64, with `test-all.sh`, or `test-all.ps1` on Windows; `cargo fmt --check`, `ssh-check.sh` and
 `check-each-commit.sh` on Linux x64.
 
+For Windows SEC-33, SEC-36 and DAPI-38, test the protected authorization file in an isolated
+test tree. A non-elevated daemon must report the SSH revocation failure and the exact completed
+route operation to Terminal and IDE clients. From an Administrator terminal, repeat the removal
+for that ID with the same test home. Check both a saved route and a machine whose route is already
+absent. The elevated Shell must remove only that machine's marked lines. The test uses process-local
+paths and leaves the machine's OpenSSH configuration untouched.
+
 The TERM-48 checkpoint tests release a slot with multiple screens waiting, then give the later
 screen repeated output. The earlier request gets the slot and publishes without further output.
 The full-log test verifies that a required checkpoint starts while both optional slots are in use.

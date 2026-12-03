@@ -23,7 +23,9 @@ mod os;
 #[path = "ssh/windows.rs"]
 mod os;
 
-pub use authorization::{AuthorizationChange, AuthorizationFile, authorization_file};
+pub use authorization::{
+    AuthorizationChange, AuthorizationFile, AuthorizationRequiresAdministrator, authorization_file,
+};
 pub use keys::{
     DedicatedIdentity, HostTrust, HostTrustCleanupUnconfirmed, SshKeyProof, dedicated_identity,
     host_public_keys, trust_host_keys,

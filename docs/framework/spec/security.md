@@ -104,8 +104,9 @@ flowchart LR
     and the logout warning.
 36. **SEC-36** `machine remove` uses no SSH. The daemon removes the saved connection and revokes the other
     machine's key lines here, for the Shell and Facade Extension alike, and also for a known machine with no saved
-    connection. It leaves this machine's key on the other machine. Where the daemon cannot write the file, the Shell
-    tries again and says what to do.
+    connection. It leaves this machine's key on the other machine. On Windows, if writing the Administrators file
+    requires elevation, the daemon reports the revocation failure and the completed route operation. An elevated
+    Shell can then finish the revocation for the same machine ID.
 37. **SEC-37** `machine remove --bidirectional` also has the other machine's daemon remove its return connection and
     revoke this machine's key there. It confirms that machine's ID first and reports each side. When the other machine
     refuses this machine's own key, as after it removed this machine itself, the Shell says its side could not be
@@ -238,16 +239,23 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
   plugin works the same way, though each run loads its own copy (open question 8).
 - **Machines trust each other fully.** A saved connection is an SSH login to the account, which can already run any
   command there. A limit inside Facade Framework would not stop it, so the trust note says "even with YOLO off".
+- **An installed SSH key signs in as the account (SEC-32, SEC-38).** Facade appends a public key and
+  a marker, like a plain key installed with `ssh-copy-id`. Subject to the account's SSH policy, that key
+  permits a shell and commands until revoked. Facade uses the account's normal SSH login for platform
+  and login probes, installation and upgrades, `machine serve`, `ssh-admin` and the Windows bootstrap.
+  A `command=` restriction would replace the requested shell or command. Supporting those operations
+  through a forced command would require a command dispatcher on every receiving machine and migration
+  of existing key entries. [OpenSSH authorized keys](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT)
+  [OpenSSH ssh-copy-id](https://github.com/openssh/openssh-portable/blob/master/contrib/ssh-copy-id.1)
 - **One marked key per Facade home.** The marker names the machine ID, so removal and rollback touch only Facade's
   lines. Credentials that already work are used first, so often nothing is written at all.
-- **The daemon revokes.** Every client removes a machine through the daemon, so the revocation lives there. The
-  Shell still revokes again, because on Windows only an elevated process can write
-  `administrators_authorized_keys`, and the daemon usually is not one.
+- **The daemon revokes.** Every client removes a machine through the daemon. On Windows, if the daemon cannot
+  update `administrators_authorized_keys` because it needs elevation, the error gives the command to run from an
+  Administrator terminal. The Shell uses the machine ID to retry the local key update.
 
 ### Not done
 
 - YOLO off is not a sandbox. A `facade` command typed in an agent's terminal acts as the person.
-- Installed authorized_keys lines carry no `command=`, `from=` or `restrict` options. The key allows a full login.
 - No per-machine or per-agent permissions exist between connected machines. A forwarded caller is not checked beyond
   its route.
 - With YOLO off, Facade Framework approves none of the CLI's own work prompts. They wait for the person. It answers a
@@ -300,7 +308,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 | SEC-33 | WHERE the account is in the Windows Administrators group, THE SSH code MUST use `%ProgramData%\ssh\administrators_authorized_keys`, creating it when missing with owner Administrators and access for Administrators and SYSTEM only, and MUST say "writing <path> requires an elevated Administrator terminal" on access errors; otherwise it MUST use `~/.ssh/authorized_keys`, created with an owner-only list. | `framework/crates/base/src/platform/ssh/windows.rs` `authorization_path`, `descriptor`; `framework/crates/base/src/platform/ssh/authorization.rs` `AuthorizationFile::with_path_context` | none | implemented |
 | SEC-34 | WHEN `--bidirectional` follows a confirmed forward, THE other machine MUST dial `<account>@<source address>` on the default SSH port with its own credentials first, else send its key for this machine to append and prove; IF the return fails, THEN THE Shell MUST roll back the key it appended, THE SSH helper MUST roll back the host trust it added, and THE Shell MUST keep the forward connection and exit 1. | `framework/crates/facade/src/machine/admin.rs` `link`, `enroll_return`, `prepare_return`, `ReturnAttempt::try_batch`, `ReturnAttempt::save`; `framework/crates/base/src/platform/ssh/keys.rs` `trust_host_keys` | `framework/tests/tests/machines.rs` `authorization::bidirectional_add_proves_each_key_then_removes_only_the_paired_authorizations`, `authorization::failed_return_proof_rolls_back_just_the_return_and_leaves_the_forward_saved` | implemented |
 | SEC-35 | WHEN a connection is saved for the first time or a foreground connection meets a new machine, THE Shell MUST print the trust note; WHEN an add is one-way, THE Shell MUST print the one-way note with the `machine connect` command; WHEN a key is installed, THE Shell MUST say which account it lets log in where. | `framework/crates/facade/src/machine.rs` `print_trust`, `one_way_note`, `print_logout_cleanup`; `framework/crates/facade/src/machine/admin.rs` `Receipt::print`, `AuthorizationScope::target`; `framework/crates/daemon/src/machine_service.rs` `Daemon::keep_ssh` | `framework/tests/tests/machines.rs` `a_one_way_add_says_how_to_keep_a_connection_open` | implemented |
-| SEC-36 | WHEN `machine.remove` names a machine known here, THE daemon MUST remove any saved connection to it and revoke this account's authorized_keys lines marked with its ID, also when no connection was saved (answering then without a transport), MUST log a revocation it cannot write, and MUST refuse a machine never seen here; WHEN the Shell removes without `--bidirectional`, THE Shell MUST NOT use SSH, MUST revoke again itself, and WHERE writing needs elevation, MUST print a cleanup note and exit 0. | `framework/crates/daemon/src/machine_service.rs` `Daemon::remove_machine`, `Daemon::revoke_ssh_authorization`; `framework/crates/facade/src/machine/roster.rs` `remove`; `framework/crates/facade/src/machine.rs` `revoke_key`, `print_removed` | `framework/tests/tests/machines.rs` `authorization::a_remove_at_the_daemon_boundary_revokes_the_removed_machine_s_key`, `authorization::removing_a_machine_without_a_saved_connection_revokes_its_key`, `authorization::failed_return_proof_rolls_back_just_the_return_and_leaves_the_forward_saved` | implemented |
+| SEC-36 | WHEN `machine.remove` names a machine known here, THE daemon MUST remove any saved connection to it and revoke this account's authorized_keys lines marked with its ID, also when no connection was saved (answering then without a transport), MUST log a revocation it cannot write, and MUST refuse a machine never seen here. WHERE updating the Windows Administrators file requires elevation, THE daemon MUST report the revocation failure and give the local person the completed route result in `error.data.details.removed`. WHEN the Shell removes without `--bidirectional`, THE Shell MUST use no SSH and MUST retry revocation in its own process for that exact machine ID. A Shell receiving this error MUST only report success if its local revocation completes. | `framework/crates/daemon/src/machine_service.rs` `Daemon::remove_machine`, `Daemon::revoke_ssh_authorization`; `framework/crates/facade/src/machine/roster.rs` `remove`; `framework/crates/facade/src/machine.rs` `revoke_key`, `print_removed` | `framework/tests/tests/machines.rs` `authorization::a_remove_at_the_daemon_boundary_revokes_the_removed_machine_s_key`, `authorization::removing_a_machine_without_a_saved_connection_revokes_its_key`, `authorization::failed_return_proof_rolls_back_just_the_return_and_leaves_the_forward_saved` | implemented |
 | SEC-37 | WHEN `machine remove --bidirectional` runs, THE Shell MUST log in over the saved connection, confirm the remote machine ID, have the SSH helper ask its own daemon to remove the return connection and revoke this machine's lines (the helper revoking again itself), then clean up locally, and MUST exit 1 if either side is unconfirmed; IF the saved connection logs in with Facade Framework's own key alone and the other machine refuses that login, THEN THE Shell MUST report that the other machine's side could not be checked, clean up locally and exit 0. | `framework/crates/facade/src/machine/admin.rs` `remove`, `remove_here`, `remove_exactly`, `AdminClient::confirm`; `framework/crates/base/src/platform/ssh.rs` `uses_dedicated_key` | `framework/tests/tests/machines.rs` `authorization::bidirectional_add_proves_each_key_then_removes_only_the_paired_authorizations`, `authorization::a_remove_at_the_daemon_boundary_revokes_the_removed_machine_s_key`, `authorization::bidirectional_remove_confirms_peer_identity_before_revoking_remote_authorization` | implemented |
 | SEC-38 | WHEN revoking a peer, THE SSH code MUST remove only lines `ssh-ed25519 <key> # facade:<name>:<that ID>` in canonical form, and WHEN rolling back, only the lines that attempt appended. | `framework/crates/base/src/platform/ssh/authorization.rs` `AuthorizationFile::revoke_peer`, `belongs_to`; `framework/crates/base/src/platform/ssh/files.rs` `AppendedLines::remove` | `framework/tests/tests/machines.rs` `authorization::bidirectional_add_proves_each_key_then_removes_only_the_paired_authorizations` | implemented |
 | SEC-39 | WHEN a forwarded call arrives, THE daemon MUST accept it only if the caller's machine is the authenticated peer or one the peer routes to, the route starts here, and its hops are UUIDv4 IDs with no repeat and no return to the origin; THE daemon MUST then serve it as that caller. | `framework/crates/daemon/src/network/mod.rs` `Network::receive` | none | implemented |
@@ -404,21 +412,8 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
    parent run instead of joining as a Guest. This is read from the code, not tested. Options: keep the environment
    route; remove the variable from what the CLI's own commands inherit, where the CLI allows it; check that a relay
    with a token descends from its run's process.
-8. **The installed key allows a full login (known issue).**
-   `framework/crates/base/src/platform/ssh/authorization.rs` `AuthorizationFile::authorize` appends
-   `<key> # facade:<name>:<ID>` with no `restrict`, `command=` or `from=` option. Until a remove revokes it, the other
-   machine can open a shell here with that key. Restricting it is a separate change: a forced command would have to
-   allow installs, upgrades, login probes, `machine serve`, `ssh-admin` and the Windows bootstrap, and existing lines
-   would need migrating. Options: keep it; or restrict the line with a command gate.
-9. **A removal through the daemon alone cannot revoke on Windows Administrators accounts (known issue).**
-    `framework/crates/daemon/src/machine_service.rs` `Daemon::revoke_ssh_authorization` runs in the daemon, which is
-    usually not elevated, so it cannot write `administrators_authorized_keys`. A remove from Facade Extension or another
-    protocol client then only logs it, and the removed machine keeps its key there. The Shell's remove tries again and
-    prints the elevation note. Options: report the outcome in `machine.remove`'s result for the client to show; keep
-    it.
-10. **Rules with no test:** SEC-14 (Unix socket folder),
+8. **Rules with no test:** SEC-14 (Unix socket folder),
     SEC-15 (the relay's peer process check), SEC-17 (an unreadable relay process), SEC-20 (restoring a digest after a
-    restart), SEC-23 (redaction), SEC-33 and the Windows elevation path of SEC-36 (`administrators_authorized_keys`;
-    scenario tests run SSH on Unix only, so a real Windows device checks it) and SEC-39 (checks on forwarded
+    restart), SEC-23 (redaction), SEC-33 (Windows Administrators authorization file creation), and SEC-39 (checks on forwarded
     routes). Options: add tests where a change would otherwise go
     unnoticed; keep the project's rule against tests written only to hunt for suspected problems.

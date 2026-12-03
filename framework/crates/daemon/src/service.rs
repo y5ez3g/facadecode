@@ -368,6 +368,32 @@ impl Daemon {
                     .await
                     .map(CallResult::serialized);
             }
+            if let wire::DaemonCall::MachineRemove(args) = call {
+                require_person(caller).map_err(api::project_error)?;
+                let (removed, authorization_requires_administrator) = self
+                    .remove_machine(args)
+                    .await
+                    .map_err(api::project_error)?;
+                if authorization_requires_administrator {
+                    // SEC-33, SEC-36: only the local person can receive the saved route receipt.
+                    let mut error = api::error(
+                        "unavailable",
+                        format!(
+                            "Could not revoke SSH authorization. Run 'facade machine remove {}' in an Administrator terminal.",
+                            removed.machine_id
+                        ),
+                    );
+                    if incoming.is_none() && caller.machine_id() == self.machine_id {
+                        error
+                            .data
+                            .details
+                            .get_or_insert_default()
+                            .insert("removed".into(), value_of(removed));
+                    }
+                    return Err(error);
+                }
+                return Ok(CallResult::serialized(removed));
+            }
             let deadline = send.deadline.or_else(|| {
                 incoming
                     .as_ref()
@@ -505,10 +531,6 @@ impl Daemon {
                     .map(|machine| api::project_machine(machine, disclose))
                     .collect();
                 Ok(CallResult::Machines(wire::MachineListResult { machines }))
-            }
-            MachineRemove(args) => {
-                require_person(caller)?;
-                Ok(CallResult::serialized(self.remove_machine(args).await?))
             }
             MachineRename(args) => {
                 require_person(caller)?;

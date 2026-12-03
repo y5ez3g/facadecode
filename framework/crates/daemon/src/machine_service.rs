@@ -12,7 +12,7 @@ use facade_base::model::agent::ManagedAgent;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::MachineQueryResult;
 use facade_base::sockets::{ServerReader, ServerWriter};
-use facade_base::ssh::parse_ssh_destination;
+use facade_base::ssh::{AuthorizationRequiresAdministrator, parse_ssh_destination};
 use facade_base::{
     model::agent::AgentRef,
     model::machine::{MachineIdentity, MachineQueryStatus},
@@ -574,7 +574,7 @@ impl Daemon {
     pub(crate) async fn remove_machine(
         &self,
         args: wire::MachineRemoveArgs,
-    ) -> Result<wire::MachineRemoveResult, ErrorBody> {
+    ) -> Result<(wire::MachineRemoveResult, bool), ErrorBody> {
         let _changing = self.machine_changes.lock().await;
         let (id, name, known) = if let Some(id) = args.expected_machine_id {
             if !is_uuid_v4(&id) {
@@ -617,7 +617,7 @@ impl Daemon {
         if saved.is_some() {
             self.network.remove_saved(machine_id);
         }
-        self.revoke_ssh_authorization(machine_id, &name);
+        let authorization_requires_administrator = self.revoke_ssh_authorization(machine_id, &name);
         let route = self
             .network
             .machines()
@@ -629,7 +629,7 @@ impl Daemon {
             .filter(|route| route.len() > 1)
             .and_then(|route| self.machine_address_part(&route[0]).ok());
         self.publish_machine_table();
-        Ok(wire::MachineRemoveResult {
+        let removed = wire::MachineRemoveResult {
             machine_id: id.clone(),
             name: Some(name),
             transport: saved.map(|saved| wire::SshTransport {
@@ -639,14 +639,14 @@ impl Daemon {
             }),
             reachable,
             via,
-        })
+        };
+        Ok((removed, authorization_requires_administrator))
     }
 
     /// SEC-36: revokes the lines this account's authorized_keys keeps for `machine_id`, under the
-    /// file's own lock, replacing the file whole with its permissions kept. Where the daemon
-    /// cannot write it, as a Windows Administrators file it is not elevated for, it logs why; the
-    /// Shell's remove then tries again and says what to do.
-    fn revoke_ssh_authorization(&self, machine_id: &str, name: &str) {
+    /// file's own lock, replacing the file whole with its permissions kept. Returns whether an
+    /// Administrators file must be updated from an elevated process (SEC-33).
+    fn revoke_ssh_authorization(&self, machine_id: &str, name: &str) -> bool {
         let revoked = blocking_in_place(|| {
             let file = facade_base::ssh::authorization_file()?;
             let revoked = file.revoke_peer(machine_id)?;
@@ -661,13 +661,17 @@ impl Daemon {
                 ),
             ),
             Ok((false, _)) => {}
-            Err(error) => crate::log(
-                "warn",
-                &format!(
-                    "could not revoke the SSH authorization of machine {name} ({machine_id}): {error:#}"
-                ),
-            ),
+            Err(error) => {
+                crate::log(
+                    "warn",
+                    &format!(
+                        "could not revoke the SSH authorization of machine {name} ({machine_id}): {error:#}"
+                    ),
+                );
+                return error.is::<AuthorizationRequiresAdministrator>();
+            }
         }
+        false
     }
 
     pub(crate) async fn rename_local_machine(

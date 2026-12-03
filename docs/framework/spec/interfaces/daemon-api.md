@@ -446,7 +446,11 @@ Each detail below belongs to the rule named at its end.
 {"jsonrpc":"2.0","id":32,"result":{"machines":[{"machine_id":"22222222-2222-4222-8222-222222222222","short_id":"22222222","name":"devbox","selector":"devbox","state":"ssh_interaction_required","connections":[{"machine_id":"22222222-2222-4222-8222-222222222222","initiator_machine_id":"11111111-1111-4111-8111-111111111111","kind":"saved","state":"ssh_interaction_required","ssh_interaction":{"message":"The SSH host key could not be verified.","command":["facade","machine","add"]}}]}]}}
 ```
 
-- You remove a machine. No SSH runs; the result gives the saved connection that was removed.
+- You remove a machine. The daemon uses the local table and returns the saved connection it removed. On
+  Windows, if updating the Administrators authorization file requires elevation, the daemon returns an
+  `unavailable` error with `error.data.details.removed` containing a `MachineRemoveResult`. It describes the
+  completed route operation, with transport only if a saved connection was removed. A local Shell with
+  sufficient permissions can finish revocation for that exact machine ID. The editor displays the error.
 
 ```jsonl daemon-local
 {"jsonrpc":"2.0","id":31,"method":"call","params":{"op":"machine.remove","args":{"machine":"devbox"}}}
