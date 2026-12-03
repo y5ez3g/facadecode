@@ -573,7 +573,6 @@ export class FrameworkAgents implements vscode.Disposable {
 							launchedFromSession = target.kind === 'session' && result.from_saved_session === true;
 							return result.agent;
 						},
-						restart: () => this.startPinned(pin, link.machineId, undefined, () => begin(), refused),
 						begin,
 						confirmedNoStart: refused,
 					});
@@ -612,15 +611,13 @@ export class FrameworkAgents implements vscode.Disposable {
 					this.deferredLegacyPins.add(pin.id);
 					continue;
 				}
-				if (this.disposed) {
+				if (outcome.kind === 'skipped' || this.disposed) {
 					this.deferredLegacyPins.delete(pin.id);
 					continue;
 				}
 				if (outcome.kind === 'unconfirmed') {
-					const { cli, sessionId } = pin.conversation;
-					if (!sessionId) { throw unconfirmedPinStart(); }
 					// The existing attempt is already durable. Framework refuses a repeated resume if the original is running.
-					confirmed = this.runningWithSession(link.machineId, cli, sessionId)
+					confirmed = this.runningWithSession(link.machineId, pin.conversation.cli, pin.conversation.sessionId)
 						?? await recover(async () => !this.disposed && workspace.pendingLegacyPins().some(each => each.id === pin.id), async () => {});
 				}
 				const reference = outcome.kind === 'confirmed' ? outcome.reference : confirmed!.reference;

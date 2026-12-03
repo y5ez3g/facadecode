@@ -109,13 +109,14 @@ its workspace key, process, folder and session.
 one counts as resumed where its Pin now holds an agent; any other is resumed as a saved session of this machine.
 The extension then shows one informational notification with the results.
 
-**A carried Pin** (`legacyPinMigration`). Pin restoration asks `recover` for each 0.1.5 Pin. The Pin's key is its
-session, or, without one, its legacy agent. Where the record already holds the key's Facade Framework agent, the Pin
-takes it. Where a legacy agent that may hold the session still runs, its exit is unconfirmed, or a supervisor could
-not be read, the answer is `deferred`, and Pin restoration asks again later. Otherwise the recovery takes the lock
+**A carried Pin** (`legacyPinMigration`). Pin restoration asks `recover` for each 0.1.5 Pin. It skips Pins without
+a saved session. The key includes the environment, CLI, built-in type, folder and session. Where the record already
+holds the key's Facade Framework agent, the Pin takes it. Where a legacy agent that may hold the session still
+runs, its exit is unconfirmed, or a supervisor could not be read, the answer is `deferred`. Pin restoration asks
+again later. Otherwise the recovery takes the lock
 `claims/legacy-pin-<hash of the key>` in the extension folder, notes in the record that a resume is under way, lets
 Pin restoration resume, and records the agent it got, so that every window and every Pin of that key gets the same
-agent. A sessionless Pin that several legacy agents match is keyed to none of them, so it starts a new agent.
+agent. A stopped run with session metadata can still be resumed when its old Pin lacks a saved session.
 
 ## Reference
 
@@ -133,7 +134,7 @@ agent. A sessionless Pin that several legacy agents match is keyed to none of th
 `stopLegacyAgents(home, predecessor, log)` answers nothing where it stopped nothing and left nothing unconfirmed,
 else `{resume(deps)}`, which the root calls once Pin restoration has run, with this machine's ID, a resume of a saved
 session, and whether a Pin now holds an agent. `legacyPinMigration(home, owner)` answers `snapshot()`, the frozen
-Pins, and `recover(...)`, whose outcome is `confirmed` with an agent reference, `deferred` or `unconfirmed`.
+Pins, and `recover(...)`, whose outcome is `confirmed` with an agent reference, `skipped`, `deferred` or `unconfirmed`.
 
 The supervisor's requests this island sends:
 

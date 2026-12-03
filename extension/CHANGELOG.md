@@ -4,7 +4,7 @@
 
 ## 0.1.6
 
-Facade Extension 0.1.6 includes Facade Framework 0.0.2.
+Facade Extension 0.1.6 includes Facade Framework 0.0.3.
 
 ### Added
 
@@ -29,8 +29,9 @@ Facade Extension 0.1.6 includes Facade Framework 0.0.2.
 
 ### Changed
 
-- When you first open a workspace with 0.1.6, Facade Code stops its 0.1.5 agents, resumes those with a session,
-  keeps their Pins, and reports how many resumed.
+- When you first open a workspace with 0.1.6, Facade Code stops its running 0.1.5 agents and tries to resume their
+  saved sessions after confirming they exited. This includes pinned and unpinned agents. Legacy Pins without a
+  saved session are skipped.
 - Close an agent's tab to hide it: the agent keeps running, and its card opens the tab again. Closing a pinned tab also
   unpins the agent.
 - **Stop Agent** stops the agent at once and removes its Pin, and **Resume Agent...** can bring it back. A card leaves

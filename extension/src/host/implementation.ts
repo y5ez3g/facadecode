@@ -15,7 +15,7 @@ import { stopLegacyRuns, type LegacyStop } from './legacyCutover';
 import { isLegacyWorkspaceKey, type LegacyPredecessor } from './legacyPins';
 import { showNotification } from './notify';
 
-const UPGRADE_PAGE = 'https://facadecode.com/upgrade';
+const UPGRADE_PAGE = 'https://github.com/y5ez3g/facadecode/blob/main/extension/GUIDE.md#upgrading-your-workspace';
 /** The workspace keys VS Code's storage keeps for a window: the released build's, and the one a window without a folder records. */
 const WORKSPACE_KEY = 'facade.workspaceKey';
 const EMPTY_WORKSPACE_KEY = 'facade.orchestratorEmptyWorkspaceKey';

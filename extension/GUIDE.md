@@ -164,11 +164,18 @@ of the window's machine. See the [settings in the README](README.md#settings) fo
 - A start from your window on this machine takes the environment the editor's terminals have, including
   `terminal.integrated.env` and the default profile's `env`.
 
-## Upgrading from 0.1.5
+## Upgrading your workspace
 
-Facade Code upgrades a workspace the first time you open it with Facade Extension 0.1.6. It stops the workspace's
-0.1.5 agents, resumes those with a session, and keeps their Pins. A notification reports how many agents resumed
-and how many failed to resume. Agents in other workspaces keep running until you open their workspaces in 0.1.6.
+When you first open a workspace from 0.1.5 in the updated extension, Facade Code stops that workspace's running
+legacy agents. After confirming each exit, it tries to resume the same saved session in Facade Framework. This
+includes pinned and unpinned agents. Pins with restored sessions carry over. A legacy Pin without a saved session
+is skipped. A new process resumes the conversation, so commands that were running during the upgrade may have
+been interrupted.
+
+The notification reports how many agents resumed and how many failed. Check the **Facade Code** output log for
+details, including any exit the upgrade could not confirm. If the log confirms that an agent stopped, you can look
+for its session in **Resume Agent...**. Other workspaces upgrade independently. Windows showing the same workspace
+share one migration.
 
 ## When something goes wrong
 
