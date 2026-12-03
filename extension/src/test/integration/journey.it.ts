@@ -8,26 +8,26 @@ import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { DatabaseSync } from 'node:sqlite';
 import * as vscode from 'vscode';
-import { BUILT_IN_NAMES } from '../../base/names';
 import type { PanelState } from '../../webview/protocol';
-import type { Pin } from '../../core/ports';
-import { linesOf } from '../detailLines';
 import { unspun } from '../../base/tabSpinner';
-import { observeAcceptanceImplementation } from './acceptanceImplementation';
-import { frameworkSocket } from './editors';
-import { fixturePid, pidGone, windowsProcessStart } from './journeyProcess';
+import { agentNumber, observeAcceptanceImplementation } from './acceptanceImplementation';
+import { frameworkCall } from './editors';
+import { everyWorkspacePins } from './frameworkWindowDriver';
+import { fixturePid } from './journeyProcess';
 import { RESUME_PICKER_STATE, type ResumePickerState } from './resumePickerFixture';
 
 const RECORD = process.env.FACADE_IT_RECORD!;
+/** The run's Facade home: its Facade Framework, and the workspace's saved Pins. */
+const HOME = process.env.FACADE_HOME!;
 const CLI = process.env.FACADE_IT_CLI ?? 'claude';
 const AVATAR = process.env.FACADE_IT_AVATAR ?? `avatar-${CLI}.png`;
 /** The home folder the suite's settings give agents' terminals (`terminal.integrated.env.*`). */
 const AGENTS_HOME = process.env.FACADE_IT_AGENTS_HOME;
 
 /**
- * The arguments each built-in is started with in a folder with YOLO on, the default (CLIS-1.3, 3.3), after its Facade Framework tools' own,
- * which the tools' journey checks (CLIS-3.2); Claude Code's and Codex's are checked apart.
- * The suite's program starts with exactly its args (CONFIGURATION-2.3).
+ * The arguments each built-in is started with in a folder with YOLO on, the default (START-11, START-12), after its Facade Framework tools' own,
+ * which the tools' journey checks (START-7); Claude Code's and Codex's are checked apart.
+ * The suite's program starts with exactly its args (START-24).
  */
 const ARGUMENTS: { readonly [cli: string]: readonly string[] } = {
 	agy: ['--mode', 'accept-edits', '--dangerously-skip-permissions'],
@@ -36,13 +36,11 @@ const ARGUMENTS: { readonly [cli: string]: readonly string[] } = {
 	pi: [],
 	'my-cli': ['--from-custom', 'two words']
 };
-/** Whether the windows run on the Facade Framework: framework starts each CLI with its own wiring rather than the extension's run files. */
 // Session fixture layout read by the Rust Pi integration.
 function piSessionFolderName(cwd: string): string {
 	return `--${path.resolve(cwd).replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`;
 }
 
-const FRAMEWORK = process.env.FACADE_IT_IMPLEMENTATION === 'framework';
 /** Whether this run's CLI is the suite's program rather than a built-in. */
 const CUSTOM = CLI === 'my-cli';
 const WAIT_MS = 20_000;
@@ -101,11 +99,9 @@ async function state(): Promise<PanelState> {
 	return await vscode.commands.executeCommand<PanelState>('facade.state');
 }
 
-/** The fake CLI's record uses a leading hash on either implementation. */
-function fixtureAlias(card: PanelState['cards'][number]): string | undefined {
-	const alias = card.alias;
-	if (!(FRAMEWORK ? /^a\d+$/ : /^#a\d+$/).test(alias)) { return undefined; }
-	return FRAMEWORK ? `#${alias}` : alias;
+/** The fake CLI's records name an agent `#aN` (fakeCli.ts), from the number of its card's full reference. */
+function fixtureAlias(card: PanelState['cards'][number]): string {
+	return `#${agentNumber(card)}`;
 }
 
 async function until<T>(what: string, probe: () => Promise<T | undefined>, ms = WAIT_MS): Promise<T> {
@@ -127,17 +123,14 @@ async function newCard(): Promise<PanelState['cards'][number]> {
 	const before = new Set((await state()).cards.map(card => card.runId));
 	const launch = vscode.commands.executeCommand('facade.newAgent');
 	// The picker shows once its CLIs are found: accepted as soon as it is there, however long that takes. A new card goes last
-	// (PANEL-2.1): it is the one not there before.
+	// (VIEW-41): it is the one not there before.
 	const card = until('a new card', async () => {
 		const now = await state();
 		const added = now.cards.find(card => !before.has(card.runId));
-		// On the Facade Framework its short ID comes with framework's answer to the start (RULES-2.2): the card is the test's once it has it
-		if (added && fixtureAlias(added)) {
+		if (added) {
 			return added;
 		}
-		if (!added) {
-			await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
-		}
+		await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
 		return undefined;
 	});
 	// The watch can show a managed card before the launch command finishes opening its terminal.
@@ -145,16 +138,33 @@ async function newCard(): Promise<PanelState['cards'][number]> {
 	return added;
 }
 
-/** Clear the stopped fixture after checking its lifecycle. */
-async function removeStoppedCard(runId: string): Promise<void> {
-	await vscode.commands.executeCommand('facade.deleteAgent', { run_id: runId });
-	await until('the stopped card to be removed', async () =>
+/** A card leaves once its agent's end is confirmed (AGENT-14, VIEW-9). */
+async function cardLeft(runId: string): Promise<void> {
+	await until('the stopped card to leave', async () =>
 		(await state()).cards.every(card => card.runId !== runId) ? true : undefined);
 }
 
 async function stopAndRemove(runId: string): Promise<void> {
 	await vscode.commands.executeCommand('facade.stopAgent', { run_id: runId });
-	if (FRAMEWORK) { await removeStoppedCard(runId); }
+	await cardLeft(runId);
+}
+
+/** An agent Facade Framework starts for a terminal in `folder`, not for this window (PICK-11 ②): its full reference. */
+async function startForTerminal(folder: string, name: string): Promise<string> {
+	fs.mkdirSync(folder, { recursive: true });
+	const user = path.join(path.dirname(RECORD), 'terminal-agent-home');
+	fs.mkdirSync(user, { recursive: true });
+	// The Windows Node fixture needs SystemRoot to initialize its random number generator
+	const systemRoot = process.platform === 'win32' ? process.env.SystemRoot : undefined;
+	const { agent } = await frameworkCall(HOME, 'agent.start', {
+		cli: CLI, name, folder, size: { cols: 80, rows: 24 },
+		env: {
+			...(systemRoot ? { SystemRoot: systemRoot } : {}),
+			PATH: process.env.PATH ?? '', HOME: user, USERPROFILE: user, FACADE_HOME: HOME,
+			CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR!, FACADE_IT_RECORD: RECORD
+		}
+	});
+	return agent.address;
 }
 
 function alive(pid: number): boolean {
@@ -195,9 +205,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		const pidFile = `${RECORD}.${alias}`;
 		const pid = await until('the fake CLI to start', async () => fixturePid(pidFile));
 		assert.ok(alive(pid));
-		const windowsLegacy = !FRAMEWORK && process.platform === 'win32';
-		const creation = windowsLegacy ? await windowsProcessStart(pid) : undefined;
-		// A built-in's maker avatar; a program's white robot, on its card and its tab (PANEL-1.3, LIFECYCLE-2.2, CONFIGURATION-2.4)
+		// A built-in's maker avatar; a program's white robot, on its card and its tab (VIEW-15, TAB-13, VIEW-16)
 		if (CUSTOM) {
 			assert.deepStrictEqual(card.avatar, { file: 'robot-pearl-face.svg', eyes: 'robot-eyes.svg' });
 			assert.strictEqual(((terminal.creationOptions as vscode.TerminalOptions).iconPath as vscode.ThemeIcon).id, 'facade-robot-pearl');
@@ -213,8 +221,8 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		} else if (CLI === 'codex') {
 			assert.ok(launch.args.includes('--dangerously-bypass-approvals-and-sandbox'), launch.args.join(' '));
 			const folderTrusted = launch.args.some(arg => arg.startsWith('projects={ ') && arg.includes('trust_level = "trusted"'));
-			assert.strictEqual(folderTrusted, !FRAMEWORK, 'folder trust for a person starting Codex');
-		} else if (CLI === 'claude' && FRAMEWORK) {
+			assert.strictEqual(folderTrusted, false, 'folder trust for a person starting Codex');
+		} else if (CLI === 'claude') {
 			// Facade Framework's own wiring: its tools and its SessionStart hook come inline, in one `--settings`, and its plugin and MCP files are its run's
 			const settingsAt = launch.args.indexOf('--settings');
 			assert.ok(settingsAt >= 0 && launch.args.filter(arg => arg === '--settings').length === 1, 'one --settings carries the native session hook');
@@ -222,42 +230,28 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			assert.match(settings.hooks.SessionStart[0].hooks[0].command, /hook session-start/);
 			assert.ok(launch.args.includes('--mcp-config'));
 			assert.ok(launch.args.includes('--dangerously-skip-permissions'));
-		} else if (CLI === 'claude') {
-			const settingsAt = launch.args.indexOf('--settings');
-			assert.ok(settingsAt >= 0, 'the native session hooks accompany the MCP configuration');
-			assert.strictEqual(launch.args.filter(arg => arg === '--settings').length, 1);
-			assert.ok(launch.args.includes('--mcp-config'));
-			// Its run settings are a file of the run, given by its path, never inline (CONFIGURATION-4.2)
-			const file = launch.args[settingsAt + 1];
-			assert.ok(path.isAbsolute(file) && path.basename(file) === 'claude-settings.json', file);
-			const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
-			assert.deepStrictEqual(settings.env, { CLAUDE_CODE_DISABLE_TERMINAL_TITLE: '' });
-			assert.ok(settings.hooks.SessionStart[0].hooks[0].command.includes('hook.cjs'));
-			assert.match(launch.args[launch.args.indexOf('--session-id') + 1], /^[0-9a-f-]{36}$/);
-			assert.ok(launch.args.includes('--dangerously-skip-permissions'));
 		} else if (CUSTOM) {
 			assert.deepStrictEqual(launch.args, ARGUMENTS[CLI]);
 		} else {
 			for (const arg of ARGUMENTS[CLI]) { assert.ok(launch.args.includes(arg), `missing native argument ${arg}`); }
 		}
 		if (CLI === 'muse') {
-			assert.strictEqual(launch.args.includes('--trust-workspace'), !FRAMEWORK, 'folder trust for a person starting Muse');
+			assert.strictEqual(launch.args.includes('--trust-workspace'), false, 'folder trust for a person starting Muse');
 		} else if (CLI === 'pi') {
-			assert.strictEqual(launch.args.includes('--approve'), !FRAMEWORK, 'startup approvals for a person starting Pi');
+			assert.strictEqual(launch.args.includes('--approve'), false, 'startup approvals for a person starting Pi');
 		}
-		// Check the folder trust in Antigravity's isolated settings (CLIS-3.3).
+		// Check the folder trust in Antigravity's isolated settings (START-12).
 		if (CLI === 'agy') {
-			// Facade Framework gives the run's settings by file, or inline in earlier builds; the legacy implementation updates the CLI's settings file.
+			// Facade Framework gives the run's settings by file, or inline in earlier builds
 			const argument = launch.args[launch.args.indexOf('--settings') + 1];
-			const text = FRAMEWORK ? (fs.existsSync(argument) ? fs.readFileSync(argument, 'utf8') : argument)
-				: fs.readFileSync(path.join(AGENTS_HOME!, '.gemini', 'antigravity-cli', 'settings.json'), 'utf8');
+			const text = fs.existsSync(argument) ? fs.readFileSync(argument, 'utf8') : argument;
 			const settings = JSON.parse(text) as { trustedWorkspaces?: string[] };
 			const folderTrusted = settings.trustedWorkspaces?.some(folder => sameFolder(folder, launch.cwd)) ?? false;
-			assert.strictEqual(folderTrusted, !FRAMEWORK, 'folder trust for a person starting Antigravity');
+			assert.strictEqual(folderTrusted, false, 'folder trust for a person starting Antigravity');
 		}
 		// The CLI asked whether its terminal takes reports, was answered by ptyd and reported idle - or, Muse Code reporting nothing,
-		// its screen showed its empty input: the card says not working, without a dot (CLIS-2.3). Until then it was
-		// starting, never red (CLIS-2.3)
+		// its screen showed its empty input: the card says not working, without a dot (VIEW-23). Until then it was
+		// starting, never red (VIEW-23)
 		const dots = new Set([card.dot]);
 		const reported = await until('its idle report', async () => {
 			const now = (await state()).cards.find(each => each.runId === card.runId);
@@ -273,40 +267,22 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			await new Promise(resolve => setTimeout(resolve, 1_000));
 			const shown = (await state()).cards.find(each => each.runId === card.runId);
 			assert.ok(shown);
-			const said = [shown.line, ...linesOf(shown)];
+			// The card's lines and accessible label never say a title (VIEW-25); the details' title line is the CLI's own (VIEW-33)
+			const said = [shown.name, shown.line, shown.label];
 			assert.deepStrictEqual(said.filter(line => /Checking responsive layout|检查标题更新|Plain activity title/.test(line)), [], JSON.stringify(shown));
-			if (FRAMEWORK) { assert.strictEqual(shown.details.summary?.id, 'session'); }
 			assert.strictEqual(unspun(terminal.name), card.name, 'CLI titles never change the native terminal name');
 			await until('the name-only editor tab', async () => vscode.window.tabGroups.all.flatMap(group => group.tabs)
 				.some(tab => tab.input instanceof vscode.TabInputTerminal && unspun(tab.label) === card.name) ? true : undefined);
 		}
 
 		await vscode.commands.executeCommand('facade.stopAgent', { run_id: card.runId });
-		if (!FRAMEWORK) {
-			assert.ok(!(await state()).cards.some(each => each.runId === card.runId), 'Stop Agent removes the card at once');
-		}
-		const deadline = Date.now() + WAIT_MS;
-		let nextProbe = 0;
-		let lastCreation: string | undefined;
 		try {
-			await until('the process to end in the background', async () => {
-				if (!windowsLegacy) { return alive(pid) ? undefined : true; }
-				if (pidGone(pid)) { return true; }
-				const now = Date.now();
-				if (now < nextProbe || now >= deadline) { return undefined; }
-				const observedCreation = await windowsProcessStart(pid, Math.min(2_000, deadline - now));
-				lastCreation = observedCreation ?? lastCreation;
-				nextProbe = Date.now() + 1_000;
-				return creation && observedCreation && creation !== observedCreation && Date.now() <= deadline ? true : undefined;
-			});
+			await until('the process to end in the background', async () => alive(pid) ? undefined : true);
 		} catch (error) {
-			const identity = windowsLegacy ? ` Windows creation before Stop ${creation ?? 'unavailable'}, last ${lastCreation ?? 'unavailable'}.` : '';
-			throw new Error(`${error.message}. Run ${card.runId}, fixture PID ${pid}.${identity}`, { cause: error });
+			throw new Error(`${error.message}. Run ${card.runId}, fixture PID ${pid}.`, { cause: error });
 		}
-		if (FRAMEWORK) {
-			await until('Stop to retain the ended card', async () => (await state()).cards.find(each => each.runId === card.runId && each.orchestrator?.running === false));
-			await removeStoppedCard(card.runId);
-		}
+		// Its card leaves once the end is confirmed, as every ended agent's does (AGENT-14)
+		await cardLeft(card.runId);
 		firstRun = undefined;
 	});
 
@@ -332,7 +308,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		}
 	});
 
-	test('LIFECYCLE-2.2: a person types English, Chinese and emoji in an agent terminal, unchanged and without submitting', async function () {
+	test('TAB-15: a person types English, Chinese and emoji in an agent terminal, unchanged and without submitting', async function () {
 		if (CUSTOM) { this.skip(); }
 		const card = await newCard();
 		let watching: vscode.Disposable | undefined;
@@ -353,12 +329,6 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			// Read the same output that draws this terminal, on either implementation.
 			watching = pty.onDidWrite(data => { screen += data; });
 			const file = `${RECORD}.bytes.${alias}`;
-			if (!FRAMEWORK && CLI === 'agy') {
-				// The legacy implementation can finish its startup MCP probe after the fake CLI reports Idle.
-				const probe = Buffer.from('\x1b[200~/mcp\x1b[201~\r\x1b');
-				await until('the MCP panel close key to reach the fake CLI', async () =>
-					fs.existsSync(file) && fs.readFileSync(file).includes(probe) || undefined);
-			}
 			const offset = fs.existsSync(file) ? fs.statSync(file).size : 0;
 			const received = () => fs.existsSync(file) ? fs.readFileSync(file).subarray(offset) : Buffer.alloc(0);
 			const text = 'hello 中文 🚀';
@@ -376,12 +346,12 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		}
 	});
 
-	test('LIFECYCLE-2.2: a split of an agent\'s tab becomes, in the new group, an ordinary terminal in the agent\'s folder; the agent stays in its group, no agent starts, and no empty tab is left', async function () {
+	test('TAB-10: a split of an agent\'s tab becomes, in the new group, an ordinary terminal in the agent\'s folder; the agent stays in its group, no agent starts, and no empty tab is left', async function () {
 		if (CLI !== 'claude') { this.skip(); }
 		this.timeout(90_000);
 		const seen = () => JSON.stringify({
 			groups: vscode.window.tabGroups.all.map(group => ({ column: group.viewColumn, active: group.isActive, tabs: group.tabs.map(tab => [tab.input instanceof vscode.TabInputTerminal ? 'terminal' : 'other', unspun(tab.label), tab.isActive]) })),
-			// What the editor says of each terminal's start: a copy has neither a shell nor a pseudoterminal of its own (LIFECYCLE-2.2)
+			// What the editor says of each terminal's start: a copy has neither a shell nor a pseudoterminal of its own (TAB-10)
 			terminals: vscode.window.terminals.map(each => [each.name, Object.fromEntries(Object.entries(each.creationOptions).map(([key, value]) => [key, key === 'env' ? (value ? 'set' : value) : key === 'pty' ? 'pty' : value]))])
 		});
 		const cards: string[] = [];
@@ -398,7 +368,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			const copied = await until('a copy, or none', async () => opened.length ? true : undefined, 5_000).catch(() => false);
 			if (!copied) {
 				listening.dispose();
-				// No copy reported, so none to put a terminal in place of: the agent stays as it was, alone (LIFECYCLE-2.2). Only an editor
+				// No copy reported, so none to put a terminal in place of: the agent stays as it was, alone (TAB-10). Only an editor
 				// before 1.144 may make none - 1.105 opens an empty group - so that a later one making none is a regression seen
 				const [major, minor] = vscode.version.split('.').map(Number);
 				assert.ok(major === 1 && minor < 144, `VS Code ${vscode.version} copies a terminal tab it splits, and no copy was seen: ${seen()}`);
@@ -431,7 +401,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		}
 	});
 
-	test('PANEL-3.3: native Modern UI settings reach the webview initially and on live changes, with a traditional fallback on older editors', async function () {
+	test('VIEW-67: native Modern UI settings reach the webview initially and on live changes, with a traditional fallback on older editors', async function () {
 		if (CLI !== 'claude') { this.skip(); }
 		const setting = 'workbench.experimental.modernUI';
 		const configuration = vscode.workspace.getConfiguration();
@@ -459,35 +429,42 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		}
 	});
 
-	test('Resuming opens the saved cwd and exact session ID, with the implementation\'s Pin behavior', async function () {
+	test('AGENT-6, TAB-27: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab\'s follow each other both ways', async function () {
 		if (CUSTOM) { this.skip(); }
 		const folder = vscode.workspace.workspaceFolders![0].uri.fsPath;
-		// Facade Framework matches the exact queried folder. The old history picker includes descendants.
-		const cwd = FRAMEWORK ? folder : path.join(folder, 'nested');
+		// Facade Framework matches the exact queried folder
+		const cwd = folder;
 		fs.mkdirSync(cwd, { recursive: true });
 		const fixture = resumeFixture(cwd);
+		// PICK-35: a Resume row shows a session's title cut after 36 characters, with `…`
+		const characters = [...fixture.title];
+		const label = characters.length > 36 ? `${characters.slice(0, 36).join('')}…` : fixture.title;
 		const before = new Set((await state()).cards.map(each => each.runId));
 		const started = async () => (await state()).cards.filter(each => !before.has(each.runId));
-		const history = vscode.commands.executeCommand(FRAMEWORK ? 'facade.resumeAgent' : 'facade.continueSession');
+		const history = vscode.commands.executeCommand('facade.resumeAgent');
 		void history.then(undefined, () => undefined);
 		try {
 			let lastPicker: ResumePickerState | undefined;
-			await until('the Resume fixture ' + fixture.title + ' to be selected', async () => {
+			await until('the Resume fixture ' + label + ' to be selected', async () => {
 				const picker = await vscode.commands.executeCommand<ResumePickerState>(RESUME_PICKER_STATE).then(value => value, () => undefined);
 				lastPicker = picker;
 				if (!picker || picker.busy || picker.active < 0) { return undefined; }
-				const target = picker.labels.indexOf(fixture.title);
+				const target = picker.labels.indexOf(label);
 				if (target < 0) { return undefined; }
-				assert.strictEqual(picker.labels.lastIndexOf(fixture.title), target, 'the Resume fixture title identifies one row');
+				assert.strictEqual(picker.labels.lastIndexOf(label), target, 'the Resume fixture title identifies one row');
 				if (target === picker.active) { return true; }
 				await vscode.commands.executeCommand(target < picker.active ? 'workbench.action.quickOpenSelectPrevious' : 'workbench.action.quickOpenSelectNext');
 				return undefined;
 			}).catch(error => { throw new Error(`${(error as Error).message}; picker: ${JSON.stringify(lastPicker)}`); });
+			// The CLI's own saved session is listed under its separator (PICK-33)
+			assert.strictEqual(lastPicker?.title, 'Resume Agent');
+			const savedAt = lastPicker!.labels.indexOf('Saved CLI Sessions');
+			assert.ok(savedAt >= 0 && savedAt < lastPicker!.labels.indexOf(label), `the saved session under Saved CLI Sessions: ${JSON.stringify(lastPicker)}`);
 			await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
 			await history;
-			// On the Facade Framework its short ID and name come with framework's answer to the start.
-			const card = await until('the resumed card', async () => (await started()).find(fixtureAlias));
-			assert.ok(BUILT_IN_NAMES.includes(card.name), `Resume assigns a short name, not the history title: ${card.name}`);
+			// A saved session's new agent is named by Facade Framework (AGENT-6)
+			const card = await until('the resumed card', async () => (await started())[0]);
+			assert.ok(/^[A-Z][a-z]{2,7}$/.test(card.name) && card.name !== fixture.title, `Resume assigns a short name, not the history title: ${card.name}`);
 			const alias = fixtureAlias(card);
 			assert.ok(alias);
 			observeAcceptanceImplementation(this, card);
@@ -496,49 +473,41 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			const resumeAt = launch.args.indexOf(fixture.args[0]);
 			assert.ok(resumeAt >= 0, 'the native resume option accompanies the MCP configuration');
 			assert.deepStrictEqual(launch.args.slice(resumeAt, resumeAt + 2), fixture.args);
-			const pinnable = await until('the native session identity', async () => (await state()).cards.find(each => each.runId === card.runId && each.menu.pin));
+			const pinnable = await until('the native session identity', async () => (await state()).cards.find(each => each.runId === card.runId && each.pinnable));
 			await vscode.commands.executeCommand('facade.pinAgent', { run_id: card.runId });
 			await until('the pinned card', async () => (await state()).cards.find(each => each.runId === card.runId && each.pinned)).catch(async error => {
 				console.error('Resumed Pin state', JSON.stringify({ before: pinnable, after: (await state()).cards.find(each => each.runId === card.runId) ?? null }));
 				throw error;
 			});
-			if (FRAMEWORK) {
-				await vscode.commands.executeCommand('facade.unpinAgent', { run_id: card.runId });
-				await until('the unpinned workspace card', async () => (await state()).cards.find(each => each.runId === card.runId && !each.pinned));
-				await vscode.commands.executeCommand('workbench.action.pinEditor');
-				await until('the native tab to be marked', async () => vscode.window.tabGroups.all.flatMap(group => group.tabs)
-					.find(tab => tab.input instanceof vscode.TabInputTerminal && unspun(tab.label) === card.name && tab.isPinned));
-				const nativeOnly = (await state()).cards.find(each => each.runId === card.runId);
-				assert.ok(nativeOnly && !nativeOnly.pinned, 'native tab pinning leaves the workspace Pin alone');
-				return;
-			}
-			await until('the pinned native tab', async () => vscode.window.tabGroups.all.flatMap(group => group.tabs).some(tab => unspun(tab.label).startsWith(card.name) && tab.isPinned) ? true : undefined).catch(error => {
-				console.error('Native Pin state', JSON.stringify({ terminal: vscode.window.activeTerminal?.name, tabs: vscode.window.tabGroups.all.flatMap(group => group.tabs).map(tab => ({ label: tab.label, pinned: tab.isPinned, active: tab.isActive, groupActive: tab.group.isActive })) }));
-				throw error;
+			const agentTab = (pinned: boolean) => vscode.window.tabGroups.all.flatMap(group => group.tabs)
+				.some(tab => tab.input instanceof vscode.TabInputTerminal && unspun(tab.label) === card.name && tab.isPinned === pinned);
+			const tabs = () => JSON.stringify(vscode.window.tabGroups.all.flatMap(group => group.tabs).map(tab => ({ label: tab.label, pinned: tab.isPinned, active: tab.isActive, groupActive: tab.group.isActive })));
+			// TAB-27: a Pin from either surface saves the same intent and updates the other; Unpin synchronizes too
+			await until('the Pin to mark its native tab', async () => agentTab(true) || undefined).catch(error => {
+				throw new Error(`${(error as Error).message}: ${tabs()}`);
 			});
 			await vscode.commands.executeCommand('facade.unpinAgent', { run_id: card.runId });
-			// LIFECYCLE-3.4: the tab-change event can precede completion of Facade Extension's own mark command. Observe the unpinned state across
-			// two polls before issuing a separate native action; one early observation can still be inside that command's event guard.
+			// The tab-change event can come before Facade Extension's own mark command ends: the unpinned state is seen twice before a native action
 			let unpinned = 0;
 			await until('the unpinned card and tab to settle', async () => {
-				const agreed = !(await state()).cards.find(each => each.runId === card.runId)?.pinned && vscode.window.tabGroups.all.flatMap(group => group.tabs).some(tab => unspun(tab.label).startsWith(card.name) && !tab.isPinned);
+				const agreed = !(await state()).cards.find(each => each.runId === card.runId)?.pinned && agentTab(false);
 				unpinned = agreed ? unpinned + 1 : 0;
 				return unpinned >= 2 ? true : undefined;
-			});
-			// A native action acts on the active group's front tab alone and saves the same restoration intent.
-			await vscode.commands.executeCommand('facade.revealAgent', { run_id: card.runId });
-			await until('the resumed terminal in front for native Pin', async () => {
+			}).catch(error => { throw new Error(`${(error as Error).message}: ${tabs()}`); });
+			// A native pin acts on the active group's front tab alone
+			await vscode.commands.executeCommand('facade.openAgent', { run_id: card.runId });
+			await until('the resumed terminal in front for a native pin', async () => {
 				const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
-				return tab?.input instanceof vscode.TabInputTerminal && unspun(tab.label).startsWith(card.name) && !tab.isPinned ? true : undefined;
+				return tab?.input instanceof vscode.TabInputTerminal && unspun(tab.label) === card.name && !tab.isPinned ? true : undefined;
 			});
 			await vscode.commands.executeCommand('workbench.action.pinEditor');
-			try {
-				await until('the card and tab following a native Pin', async () => (await state()).cards.find(each => each.runId === card.runId)?.pinned && vscode.window.tabGroups.all.flatMap(group => group.tabs).some(tab => unspun(tab.label).startsWith(card.name) && tab.isPinned) ? true : undefined);
-			} catch (error) {
-				console.error('Native Pin synchronization', JSON.stringify({ cards: (await state()).cards.map(each => ({ runId: each.runId, name: each.name, pinned: each.pinned })),
-					tabs: vscode.window.tabGroups.all.flatMap(group => group.tabs).map(tab => ({ label: tab.label, pinned: tab.isPinned, active: tab.isActive, groupActive: tab.group.isActive })) }));
-				throw error;
-			}
+			await until('the card to follow the native pin', async () => (await state()).cards.find(each => each.runId === card.runId)?.pinned && agentTab(true) ? true : undefined)
+				.catch(async error => {
+					throw new Error(`${(error as Error).message}: ${JSON.stringify((await state()).cards.map(each => ({ runId: each.runId, name: each.name, pinned: each.pinned })))} ${tabs()}`);
+				});
+			await vscode.commands.executeCommand('workbench.action.unpinEditor');
+			await until('the card to follow the native unpin', async () => !(await state()).cards.find(each => each.runId === card.runId)?.pinned && agentTab(false) ? true : undefined)
+				.catch(error => { throw new Error(`${(error as Error).message}: ${tabs()}`); });
 		} finally {
 			await vscode.commands.executeCommand('workbench.action.closeQuickOpen');
 			await history.then(undefined, () => undefined);
@@ -547,142 +516,128 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		}
 	});
 
-	test('PANEL-1.2, 2.3: a card\'s location filter keeps the count; with no card left the page says none is in its location, and its Clear Filter shows every agent again', async function () {
+	test('VIEW-21: a card\'s Pin button pins and unpins only its own agent\'s session', async function () {
+		// Once, with the first built-in: the button is the panel's, whatever the CLI
+		if (CLI !== 'claude') {
+			this.skip();
+		}
+		const cards: PanelState['cards'][number][] = [];
+		/** The two agents' sessions: their Pins, in whichever workspace of this home saves them (a cross run has two). */
+		const sessions: string[] = [];
+		const selector = (run: string, pinned: boolean) =>
+			'.agent[data-run=' + JSON.stringify(run) + '] .pin-button:not([hidden])[data-look="' + (pinned ? 'filled' : 'outline') + '"]';
+		const rendered = async (run: string, pinned: boolean) =>
+			(await vscode.commands.executeCommand<string[]>('facade.probe', { op: 'read', selector: selector(run, pinned) }))?.length === 1;
+		const changePin = async (run: string, wasPinned: boolean, wanted: readonly string[]) => {
+			const before = await state();
+			await until('the exact rendered Pin button', async () => await rendered(run, wasPinned) || undefined);
+			assert.strictEqual(await vscode.commands.executeCommand('facade.probe', { op: 'click', selector: selector(run, wasPinned) }), true);
+			return until('the new state and saved Pins for the expected sessions', async () => {
+				const now = await state();
+				const saved = everyWorkspacePins().map(pin => pin.conversation.sessionId).filter(session => session !== undefined && sessions.includes(session));
+				const card = now.cards.find(each => each.runId === run);
+				return now.revision > before.revision && card && !!card.pinned !== wasPinned && await rendered(run, !wasPinned)
+					&& JSON.stringify(saved) === JSON.stringify(wanted) ? saved : undefined;
+			});
+		};
+		try {
+			cards.push(await newCard());
+			cards.push(await newCard());
+			const [first, second] = cards;
+			observeAcceptanceImplementation(this, first);
+			const [firstSession, secondSession] = await Promise.all(cards.map(card => until('its exact native conversation can be pinned', async () => {
+				const session = (await frameworkCall(HOME, 'agent.inspect', { target: card.reference })).agent.session;
+				return session && (await state()).cards.some(each => each.runId === card.runId && each.pinnable) ? session : undefined;
+			})));
+			assert.notStrictEqual(firstSession, secondSession);
+			sessions.push(firstSession, secondSession);
+			assert.deepStrictEqual(everyWorkspacePins().filter(pin => sessions.includes(pin.conversation.sessionId ?? '')), []);
+			await changePin(first.runId, false, [firstSession]);
+			assert.ok(await rendered(second.runId, false), 'the neighboring card remains unpinned');
+			await changePin(second.runId, false, [firstSession, secondSession]);
+			await changePin(first.runId, true, [secondSession]);
+			assert.ok(await rendered(second.runId, true), 'the neighboring card keeps its Pin');
+		} finally {
+			await Promise.all(cards.map(card => stopAndRemove(card.runId)));
+		}
+	});
+
+	// Last in the suite, as it leaves the filter at All
+	test('VIEW-6, VIEW-7, PICK-11, PICK-45: Auto shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing; the filtered empty page counts the others and Show All Agents shows them; with none left, No running agents', async function () {
 		// Once, with the first built-in: the filter is the panel's, whatever the CLI
 		if (CLI !== 'claude') {
 			this.skip();
 		}
-		const card = await newCard();
-		observeAcceptanceImplementation(this, card);
-		// Filter by Working Location..., as the person takes the card's location: in this window of one folder, the item after its
-		// whole folder
-		// The picker lists its locations once the window's locations are read, later in a remote window: a key before that accepts the
-		// first item, every agent, which closes the picker - so it is opened again and given its time before the keys
-		const filtered = await until('the filter', async () => {
-			const now = await state();
-			if (now.filter) {
-				return now;
-			}
-			void vscode.commands.executeCommand('facade.filter');
-			await new Promise(resolve => setTimeout(resolve, 2_500));
-			await vscode.commands.executeCommand('workbench.action.quickOpenSelectNext');
-			if (FRAMEWORK) { await vscode.commands.executeCommand('workbench.action.quickPickManyToggle'); }
-			await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
-			await new Promise(resolve => setTimeout(resolve, 500));
-			return (await state()).filter ? await state() : undefined;
-		}, 60_000);
-		await stopAndRemove(card.runId);
-		const left = await until('the filtered empty panel', async () => { const now = await state(); return now.empty === 'noMatch' ? now : undefined; });
-		const said = await until('the page to say so', async () => {
-			const text = await vscode.commands.executeCommand<string[]>('facade.probe', { op: 'read', selector: '#empty p' });
-			return text?.length ? text : undefined;
-		});
-		assert.strictEqual(await vscode.commands.executeCommand('facade.probe', { op: 'click', selector: '#empty button', index: 0 }), true);
-		const cleared = await until('Clear Filter', async () => { const now = await state(); return now.filter === undefined ? now : undefined; });
-		assert.deepStrictEqual([filtered.filter?.kind, filtered.cards.map(each => each.runId), filtered.cardCount, left.cardCount, said, cleared.empty], [
-			FRAMEWORK ? 'agents' : 'location', [card.runId], 1, 0,
-			[FRAMEWORK ? 'No agents match the selected filters.' : `No agents found in "${filtered.filter?.label}".`], 'noAgents'
-		]);
-	});
-
-	if (!FRAMEWORK && CLI === 'claude') {
-		test('PANEL-1.3: the Webview Pin and Unpin buttons persist only the exact card’s native session', async function () {
-			const cards: PanelState['cards'][number][] = [];
-			const home = path.join(process.env.FACADE_HOME!, 'extension');
-			const uri = vscode.workspace.workspaceFolders![0].uri.toString();
-			const ledgerKey = process.platform === 'linux' ? uri : uri.toLowerCase();
-			const readJson = <T>(file: string): T | undefined => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) as T : undefined;
-			const saved = (): readonly Pin[] => {
-				const workspace = readJson<{ bindings: Record<string, string> }>(path.join(home, 'workspace-uris.json'))?.bindings[ledgerKey];
-				if (!workspace) { return []; }
-				const file = path.join(home, 'workspaces', workspace, 'workspace-state.json');
-				return readJson<{ 'facade.pins'?: readonly Pin[] }>(file)?.['facade.pins'] ?? [];
-			};
-			const selector = (run: string, pinned: boolean) =>
-				'.agent[data-run=' + JSON.stringify(run) + '] .pin-button:not([hidden])[data-look="' + (pinned ? 'filled' : 'outline') + '"]';
-			const rendered = async (run: string, pinned: boolean) =>
-				(await vscode.commands.executeCommand<string[]>('facade.probe', { op: 'read', selector: selector(run, pinned) }))?.length === 1;
-			const changePin = async (run: string, wasPinned: boolean, wanted: readonly string[]) => {
-				const before = await state();
-				await until('the exact rendered Pin button', async () => await rendered(run, wasPinned) || undefined);
-				assert.strictEqual(await vscode.commands.executeCommand('facade.probe', { op: 'click', selector: selector(run, wasPinned) }), true);
-				return until('the new Webview state and saved Pins for the expected sessions', async () => {
-					const now = await state();
-					const pins = saved();
-					const card = now.cards.find(each => each.runId === run);
-					if (now.revision > before.revision && card && !!card.pinned !== wasPinned && await rendered(run, !wasPinned) &&
-						pins.length === wanted.length && pins.every((pin, index) => pin.conversation.sessionId === wanted[index])) {
-						return pins;
-					}
-					return undefined;
-				});
-			};
-			try {
-				cards.push(await newCard());
-				cards.push(await newCard());
-				const [first, second] = cards;
-				observeAcceptanceImplementation(this, first);
-				const [firstSession, secondSession] = await Promise.all(cards.map(card => until('its exact native conversation can be pinned', async () => {
-					const session = readJson<{ session_id?: string }>(path.join(home, 'runs', card.runId + '.session.json'))?.session_id;
-					return typeof session === 'string' && session && (await state()).cards.some(each => each.runId === card.runId && each.menu.pin)
-						? session : undefined;
-				})));
-				assert.notStrictEqual(firstSession, secondSession);
-				assert.deepStrictEqual(saved(), []);
-				await changePin(first.runId, false, [firstSession]);
-				assert.ok(await rendered(second.runId, false), 'the neighboring card remains unpinned');
-				const both = await changePin(second.runId, false, [firstSession, secondSession]);
-				const remaining = await changePin(first.runId, true, [secondSession]);
-				assert.deepStrictEqual(remaining, [both[1]], 'Unpin preserves the neighboring card’s exact Pin');
-				assert.ok(await rendered(second.runId, true), 'the Webview still renders its neighboring Pin');
-				console.log('  Webview Pin observation ' + JSON.stringify({
-					target: { run: first.runId, session: firstSession, pin: both[0].id },
-					retained: { run: second.runId, session: secondSession, pin: remaining[0].id },
-				}));
-			} finally {
-				await Promise.all(cards.map(card => stopAndRemove(card.runId)));
-			}
-		});
-	}
-
-	test('CLIS-4.1, ARCHITECTURE-3.3: Show Agent Command Line shows each CLI as a start in this folder would have it, starting none; Show Agents Log shows the log', async function () {
-		// Once, with the first built-in: the documents are the window's, whatever the CLI
-		if (CLI !== 'claude') {
-			this.skip();
-		}
-		const before = (await state()).cardCount;
-		// The Facade Framework has no Show Agent Command Line (the specification takes it away); its log is framework's own
-		if (!FRAMEWORK) {
-			const showing = vscode.commands.executeCommand('facade.showAgentLaunch');
-			const launch = await until('the launch document', async () => {
-				const document = vscode.workspace.textDocuments.find(document => document.uri.scheme === 'facade-launch');
-				if (document) { return document; }
-				await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
-				return undefined;
+		this.timeout(120_000);
+		const workspace = vscode.workspace.workspaceFolders![0].uri.fsPath;
+		const subfolder = path.join(workspace, 'subfolder-agent');
+		const elsewhere = path.join(path.dirname(RECORD), 'elsewhere-agent');
+		const started: string[] = [];
+		const page = async () => (await vscode.commands.executeCommand<string[]>('facade.probe', { op: 'read', selector: '#empty p' })) ?? [];
+		try {
+			const inSubfolder = await startForTerminal(subfolder, 'Subfolder agent');
+			started.push(inSubfolder);
+			const outside = await startForTerminal(elsewhere, 'Elsewhere agent');
+			started.push(outside);
+			// ① counts the workspace's folders and every folder inside them, whoever started the agent; the other agent holds none of ①-③
+			const shown = await until('Auto with the subfolder\'s agent', async () => {
+				const now = await state();
+				return now.cards.some(card => card.reference === inSubfolder) && now.hidden === 1 ? now : undefined;
 			});
-			await showing;
-			assert.strictEqual(launch.uri.path, '/Agent Command Line');
-			const text = launch.getText();
-			assert.match(text, /^Agent command line in /);
-			assert.match(text, /^YOLO: on, from yolo in .*facade\.json; applies to newly started agents$/m);
-			for (const name of ['Claude Code (claude, clis.claude)', 'Codex (codex, clis.codex)', 'Pi (pi, clis.pi)']) {
-				assert.ok(text.includes(`\n${name}\n  State: available\n`), `${name} available in:\n${text}`);
+			assert.ok(!shown.cards.some(card => card.reference === outside), 'the agent elsewhere is not under Auto');
+			assert.strictEqual(shown.filter, 'workspace', 'Auto, the default');
+			const card = shown.cards.find(each => each.reference === inSubfolder)!;
+			observeAcceptanceImplementation(this, card);
+
+			// Go to Agent lists every running agent, grouped by machine, this machine first, and opens the one chosen
+			const going = vscode.commands.executeCommand('facade.goToAgent');
+			void going.then(undefined, () => undefined);
+			let picker: ResumePickerState | undefined;
+			await until('Go to Agent on the agent elsewhere', async () => {
+				picker = await vscode.commands.executeCommand<ResumePickerState>(RESUME_PICKER_STATE).then(value => value, () => undefined);
+				if (!picker || picker.title !== 'Go to Agent' || picker.busy || picker.active < 0) { return undefined; }
+				const target = picker.labels.indexOf('Elsewhere agent');
+				if (target < 0) { return undefined; }
+				if (target === picker.active) { return true; }
+				await vscode.commands.executeCommand(target < picker.active ? 'workbench.action.quickOpenSelectPrevious' : 'workbench.action.quickOpenSelectNext');
+				return undefined;
+			}).catch(error => { throw new Error(`${(error as Error).message}; picker: ${JSON.stringify(picker)}`); });
+			assert.match(picker!.labels[0], / · Local$/u, `this machine's group first: ${JSON.stringify(picker)}`);
+			assert.ok(picker!.labels.includes('Subfolder agent'), 'every running agent is listed');
+			await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
+			await going;
+			await until('the agent elsewhere\'s tab in front', async () => {
+				const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+				return tab?.input instanceof vscode.TabInputTerminal && unspun(tab.label) === 'Elsewhere agent' ? true : undefined;
+			});
+			const opened = await state();
+			assert.deepStrictEqual([opened.cards.some(each => each.reference === outside), opened.hidden], [false, 1], 'Go to Agent adds nothing to Auto');
+
+			// The filtered empty page: no card here while an agent runs elsewhere
+			await stopAndRemove(card.runId);
+			started.shift();
+			const filtered = await until('the filtered empty panel', async () => { const now = await state(); return now.empty === 'noMatch' ? now : undefined; });
+			assert.deepStrictEqual([filtered.cards.length, filtered.hidden], [0, 1]);
+			const saidFiltered = await until('the page to say so', async () => { const text = await page(); return text.length ? text.join('\n') : undefined; });
+			assert.ok(saidFiltered.includes('No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one.'), saidFiltered);
+			// Show All Agents, the primary button, sets All
+			assert.strictEqual(await vscode.commands.executeCommand('facade.probe', { op: 'click', selector: '#empty button', index: 0 }), true);
+			const all = await until('All', async () => { const now = await state(); return now.cards.some(each => each.reference === outside) ? now : undefined; });
+			assert.deepStrictEqual([all.filter, all.empty], ['all', undefined], 'Show All Agents sets All');
+
+			// With no agent anywhere, the other empty page
+			const last = all.cards.find(each => each.reference === outside)!;
+			await stopAndRemove(last.runId);
+			started.shift();
+			const none = await until('the empty panel', async () => { const now = await state(); return now.empty === 'noAgents' ? now : undefined; });
+			assert.strictEqual(none.hidden, 0);
+			const saidNone = await until('the page to say so', async () => { const text = await page(); return text.join('\n').includes('No agents are running.') ? text : undefined; });
+			assert.ok(saidNone.length);
+		} finally {
+			await vscode.commands.executeCommand('workbench.action.closeQuickOpen');
+			for (const reference of started) {
+				await frameworkCall(HOME, 'agent.stop', { selection: { kind: 'targets', targets: [reference] } }).then(undefined, () => undefined);
 			}
-			assert.ok(text.includes('\n    --dangerously-skip-permissions\n'), text);
-			assert.strictEqual((await state()).cardCount, before, 'showing the launch does not start an agent');
 		}
-		const card = await newCard();
-		firstRun = card.runId;
-		observeAcceptanceImplementation(this, card);
-		const pidFile = `${RECORD}.${fixtureAlias(card)}`;
-		const pid = await until('the logged fake CLI', async () => fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8').trim()) : undefined);
-		await until('the log to contain a known event from this Facade Extension root', async () => {
-			await vscode.commands.executeCommand('facade.showAgentsLog');
-			const document = vscode.window.activeTextEditor?.document;
-			if (document?.uri.scheme !== 'facade-agents-log') { return undefined; }
-			const logged = document.getText();
-			return (FRAMEWORK ? logged.includes(`listening on ${frameworkSocket(process.env.FACADE_HOME!)}`)
-				: logged.includes(`Started ${card.alias} (${CLI}) pid ${pid}`)) || undefined;
-		});
 	});
 });

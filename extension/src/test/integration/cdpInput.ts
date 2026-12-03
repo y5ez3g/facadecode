@@ -477,11 +477,11 @@ export class Workbench {
 	}
 
 	/**
-	 * A shortcut, its modifier held through it: Cmd with a digit or a letter, or Ctrl+Tab. Ctrl+Tab's picker accepts its selection as
-	 * Control is let go, a moment later, as a person's hand does.
+	 * A shortcut, its modifier held through it: Cmd with a digit or a letter - Ctrl outside macOS, where the editor binds the same
+	 * commands to Ctrl - or Ctrl+Tab. Ctrl+Tab's picker accepts its selection as Control is let go, a moment later, as a person's hand does.
 	 */
 	async chord(name: `cmd+${string}` | 'ctrl+tab'): Promise<void> {
-		const modifier = name === 'ctrl+tab' ? MODIFIERS.ctrl : MODIFIERS.meta;
+		const modifier = name === 'ctrl+tab' || process.platform !== 'darwin' ? MODIFIERS.ctrl : MODIFIERS.meta;
 		const { bit, ...held } = modifier;
 		const last = name.slice(-1);
 		const main = name === 'ctrl+tab' ? { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 }

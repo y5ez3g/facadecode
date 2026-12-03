@@ -2,13 +2,13 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The first line's measured name (PANEL-1.3). The full name stays in the card's state, its details and its accessible label.
+// The first line's measured name (VIEW-14). The full name stays in the card's state, its details and its accessible label.
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 /**
  * Where text is measured as the page draws it - its fonts and their fallbacks, which a canvas can choose otherwise for CJK text, so
- * that a label's width is the width of what it shows (PANEL-1.3). Hidden, out of the layout of the list, and read for a text only once.
+ * that a label's width is the width of what it shows (VIEW-14). Hidden, out of the layout of the list, and read for a text only once.
  */
 const probe = document.createElement('span');
 probe.style.cssText = 'position:absolute;left:0;top:0;white-space:pre';
@@ -49,7 +49,7 @@ function measureIn(element: HTMLElement): (text: string) => number {
 	};
 }
 
-/** Whole graphemes from the start and an ellipsis, as many as fit; nothing where not even the ellipsis does (PANEL-1.3). */
+/** Whole graphemes from the start and an ellipsis, as many as fit; nothing where not even the ellipsis does (VIEW-14). */
 function end(text: string, width: number, measure: (text: string) => number): string {
 	if (measure(text) <= width) {
 		return text;
@@ -93,7 +93,7 @@ function show(element: HTMLElement, fitted: FittedText): void {
 
 /**
  * Fit one card's name from its original string, so widening or updating it never truncates an already shortened value: as much of
- * `fullName` as fits beside what else is on the line - its short ID and Pin, whole - ending in an ellipsis where it is cut (PANEL-1.3).
+ * `fullName` as fits beside what else is on the line - its short ID and Pin, whole - ending in an ellipsis where it is cut (VIEW-14).
  */
 export function fitCardTop(top: HTMLElement, name: HTMLElement, fullName: string): void {
 	// Not laid out - its view hidden - a card keeps what it shows, or its whole name, until it is
@@ -106,12 +106,13 @@ export function fitCardTop(top: HTMLElement, name: HTMLElement, fullName: string
 	const measureName = measureIn(name);
 	const line = getComputedStyle(top);
 	const gap = parseFloat(line.columnGap) || 0;
-	// The Pin and the buttons sit over the line's end at the card's corner, out of its flow: its padding keeps their room (PANEL-1.3)
+	// The Pin and the buttons sit over the line's end at the card's corner, out of its flow: its padding keeps their room (VIEW-14)
 	let reserved = (parseFloat(line.paddingLeft) || 0) + (parseFloat(line.paddingRight) || 0);
 	for (const other of top.children) {
 		const style = getComputedStyle(other);
 		if (other !== name && style.position !== 'absolute' && other.getClientRects().length) {
-			reserved += other.getBoundingClientRect().width + (parseFloat(style.marginRight) || 0) + gap;
+			// Its whole width, though the line may cut it: the name gives way first (VIEW-14)
+			reserved += Math.max(other.getBoundingClientRect().width, other.scrollWidth) + (parseFloat(style.marginRight) || 0) + gap;
 		}
 	}
 	const shownName = fullName.replace(/\s+/g, ' ');

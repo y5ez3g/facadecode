@@ -6,9 +6,9 @@ import inventory_extension
 
 
 ROOT = Path(__file__).resolve().parent.parent
-UI = inventory_extension.UI
+PANEL_UI = inventory_extension.PANEL_UI
 FRAMEWORK_NEW_AGENT = "extension/vscode-framework/command/facade.newAgent"
-NEW_AGENT_REGISTRATION = "vscode.commands.registerCommand(COMMANDS.newAgent, () => pickers.newAgent())"
+NEW_AGENT_REGISTRATION = "vscode.commands.registerCommand(COMMANDS.newAgent, () => launch.newAgent())"
 
 
 class ExtensionCommandInventoryTests(unittest.TestCase):
@@ -17,7 +17,7 @@ class ExtensionCommandInventoryTests(unittest.TestCase):
 
         def changed(root, path):
             source = read(root, path)
-            if path == UI:
+            if path == PANEL_UI:
                 self.assertEqual(source.count(NEW_AGENT_REGISTRATION), 1)
                 return source.replace(NEW_AGENT_REGISTRATION, replacement)
             return source
@@ -28,7 +28,7 @@ class ExtensionCommandInventoryTests(unittest.TestCase):
         expected = inventory_extension.discover(ROOT)
         with self.mutate_registration(NEW_AGENT_REGISTRATION.replace("(", "( ", 1)):
             actual = inventory_extension.discover(ROOT)
-        self.assertEqual(actual[FRAMEWORK_NEW_AGENT], UI)
+        self.assertEqual(actual[FRAMEWORK_NEW_AGENT], PANEL_UI)
         self.assertEqual(actual, expected)
 
     def test_literal_bracket_member_preserves_framework_registration(self):
@@ -38,14 +38,14 @@ class ExtensionCommandInventoryTests(unittest.TestCase):
                 NEW_AGENT_REGISTRATION.replace(".registerCommand", member)
             ):
                 actual = inventory_extension.discover(ROOT)
-                self.assertEqual(actual[FRAMEWORK_NEW_AGENT], UI)
+                self.assertEqual(actual[FRAMEWORK_NEW_AGENT], PANEL_UI)
                 self.assertEqual(actual, expected)
 
     def test_unfamiliar_serving_registration_is_rejected(self):
         changed = NEW_AGENT_REGISTRATION.replace("COMMANDS.newAgent", "commandForNewAgent()")
         with self.mutate_registration(changed):
             with self.assertRaisesRegex(
-                ValueError, r"ui/commands/index\.ts: unrecognized framework serving command registration .*commandForNewAgent"
+                ValueError, r"ui/commands/panel\.ts: unrecognized framework serving command registration .*commandForNewAgent"
             ):
                 inventory_extension.discover(ROOT)
 

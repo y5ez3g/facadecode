@@ -162,6 +162,11 @@ async function request(url, options = {}) {
 		fs.writeFileSync(file, options.body);
 		return Response.json({ success: true });
 	}
+	if (hostname === 'github.com') {
+		assert.match(pathname, /^\/y5ez3g\/facadecode\/releases\/download\/framework\/\d+\.\d+\.\d+\/facade-framework-version\.txt$/);
+		log('github download ' + pathname.split('/download/')[1]);
+		return new Response(process.env.FACADE_RELEASE_TEST_FRAMEWORK_BUILD + '\n');
+	}
 	assert.equal(hostname, 'facadecode.com');
 	log('website get ' + pathname);
 	if (pathname === '/' + marker) stableMarkerReads++;

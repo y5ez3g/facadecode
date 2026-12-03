@@ -1,5 +1,5 @@
-//! YOLO, folder trust, creation trees and reach (RULES-2.2, 4.2, 4.3; CLIS-1.3, 3.3; MCP-3.1;
-//! CONFIGURATION-1.4, 4.1): each launch reads `yolo` from Facade Framework's settings file, `facade.json`, as
+//! YOLO, folder trust, creation trees and reach (LIFE-1, LIFE-2, LIFE-29, LIFE-24, LIFE-25, SET-16, SEC-1, SEC-8, MCP-16; SEC-2, START-11, START-12, START-13, SEC-4; ;
+//! SET-4, SEC-1, START-14, LIFE-9, SET-5, SET-9, SET-13, SET-17, SEC-45): each launch reads `yolo` from Facade Framework's settings file, `facade.json`, as
 //! it is accepted, and keeps it for its run; a file that cannot be read as it must refuses it; with
 //! YOLO on its CLI runs without asking. An authenticated Agent start can answer Claude Code's
 //! trust question when the target home permits it. An agent's record says who started it and the
@@ -100,7 +100,7 @@ fn each_launch_reads_yolo_from_the_settings_file_and_keeps_it_for_its_run() {
 
 /// A settings file Facade Framework cannot read as it must refuses every start that uses what is wrong:
 /// `yolo`, which every start reads, `facade start` and `start_agent` alike, saying each of its
-/// problems with the file's path, line and column, and nothing starts (CONFIGURATION-4.1). Fixed,
+/// problems with the file's path, line and column, and nothing starts (SET-5, SET-9, SET-13, SET-17, SEC-45). Fixed,
 /// the next start goes.
 #[test]
 fn a_settings_file_that_cannot_be_read_refuses_every_start() {

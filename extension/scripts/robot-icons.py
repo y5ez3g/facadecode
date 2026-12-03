@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild Facade Extension's robot icons (CONFIGURATION-2.4, LIFECYCLE-2.2).
+"""Rebuild Facade Extension's robot icons (VIEW-15, TAB-13).
 
 A robot is a round face in a gradient with two black eyes; `"icon": "facade-<id>"`
 picks one, and a custom entry without an icon shows facade-pearl. Each of ROBOTS is

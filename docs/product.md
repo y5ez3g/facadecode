@@ -105,30 +105,34 @@ The eight tools agents and external applications use through `facade-mcp`, with 
 
 ## VS Code extension
 
-Running Managed Agents visible to Facade Framework appear in the panel, including starts from Shell and other windows.
-A workspace remembers agents started or opened there and shares its Pins across its windows.
+Running managed agents of every reachable machine appear in the panel, including starts from Shell and other windows;
+Auto, the default filter, shows the workspace's. A workspace remembers agents started or resumed there and
+shares its Pins across its windows.
 
-- **Panel.** A card shows the agent's name, CLI, state and recent input. Open details to see the session,
-  reference, start time and folder. Click the card to open the terminal. Its tab can close while the agent runs.
-- **Card actions.** Pin a card, or use the menu to rename or move it. Use **Stop Agent…** to end a process.
-- **Find an agent.** Click a running agent's card to open its terminal. **Resume Agent…** lists
-  resumable agents and saved sessions from Facade Framework.
-- **Start.** Change Location offers open folders, worktrees, recent locations and path entry on the selected
-  machine. Use the panel's **New Worktree…** to create a worktree before starting an agent.
+- **Panel.** A card shows the agent's name and CLI, a dot - yellow when it requires attention, red on an error - and
+  what it is doing. Open details to see the title its CLI set, its reference, start time and location. Click the card
+  to open the terminal. Its tab can close while the agent runs. **Filter Agents...** shows All, Auto (this
+  workspace's agents) or the locations you choose.
+- **Card actions.** Pin a card with its Pin button, or use its menu to rename, move or stop it. **Stop Agent** ends a
+  process at once, and its card leaves the panel.
+- **Find an agent.** Click a running agent's card, or use **Go to Agent...** for any running agent. **Resume Agent...**
+  lists ended agents from every reachable machine and the CLIs' saved sessions in this workspace.
+- **Start.** **New Agent...** starts the chosen CLI at once at the location it shows. Its Location lists the
+  workspace's locations and the folders where agents run, by machine; New Location reaches any other folder and, in a
+  Git repository, can make a worktree as the agent starts.
 - **Reopen.** The extension resumes pinned agents that are stopped, including after a crash. It tries once
-  per reopen and shows a failure on the card. Unpin an agent before stopping it if you want it to stay
-  stopped. An expired unpinned record drops its card. For an expired pinned record, the extension can create a
-  new agent from the saved CLI session. If the session is gone, it removes the Pin and tells you.
-- **Remote windows.** In a Remote SSH window, the extension uses Facade Framework on its extension host.
-  Run `facade machine add` there to make other machines reachable from that window.
+  per reopen and says why in a notification when it fails. Stop Agent removes the agent's Pin, so an agent you
+  stop stays stopped. If the saved session is gone, it removes the Pin and tells you.
+- **Machines.** **Manage Machines...** adds, signs in to, renames and removes machines through Shell's own
+  `facade machine` commands. In a Remote SSH window, the extension uses Facade Framework on its extension host.
+- **Terminal command.** **Install 'facade' Command in PATH** adds `facade` to your terminals when they cannot find it.
 - **Window Component.** The component supplied with the extension cleans up terminal tabs left by a previous
   extension host after a reconnect or restart.
-- **Extension implementation.** The [Extension product guide](extension/product.md) describes Facade Framework activation
-  and the transition of legacy Pins.
-- **Other actions.** Use Shell for machine administration and sending messages as a person. Use Git to remove
-  a worktree.
+- **Extension implementation.** The extension's [overview](extension/spec/overview.md) and the pages it links describe
+  Facade Framework activation and the upgrade from the legacy implementation.
+- **Other actions.** Use Shell to send messages as a person. Use Git to remove a worktree.
 
-The [VS Code product guide](extension/product.md) explains the editor entry in more detail. The
+The extension's [overview](extension/spec/overview.md) explains the editor entry in more detail. The
 [Glossary](framework/glossary.md) defines shared terms such as Attach, Guest, Pin, Resume and YOLO.
 
 ## Common workflows

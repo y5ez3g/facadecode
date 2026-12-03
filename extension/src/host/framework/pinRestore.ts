@@ -15,15 +15,20 @@ export interface PinRestoreDeps {
 	resumeExisting(agent: AgentInfo): Promise<AgentInfo>;
 	resumeSession(pin: FrameworkPin): Promise<AgentInfo>;
 	restart(pin: FrameworkPin): Promise<AgentInfo>;
-	unconfirmedStart(pin: FrameworkPin): Error;
 	opened(pin: FrameworkPin, agent: AgentInfo): Promise<void>;
 	removed(pin: FrameworkPin): void;
 	expired(pin: FrameworkPin): void;
 	failed(pin: FrameworkPin, error: unknown): void;
 	isMissingSession(error: unknown): boolean;
+	/** The running managed agent of the watch with the Pin's machine, CLI and session, if any (AGENT-25 case 2). */
+	runningWithSession(pin: FrameworkPin): AgentInfo | undefined;
+	/** Resolves after the next connection's first `agents` snapshot; rejects once the window's agents are disposed. */
+	reconnected(): Promise<void>;
+	/** Whether a failed call may have run: no answer in time, or the connection closed - not a refusal. */
+	isUncertain(error: unknown): boolean;
 }
 
-/** Restore Pins in saved order, once each, using the running machine's facts (RULES-6.4). */
+/** Restore Pins in saved order, once each, using the running machine's facts (AGENT-24). */
 export async function restoreFrameworkPins(pins: readonly FrameworkPin[], deps: PinRestoreDeps): Promise<void> {
 	for (const pin of pins) {
 		let result: PinRecord;
@@ -43,11 +48,14 @@ export async function restoreFrameworkPins(pins: readonly FrameworkPin[], deps: 
 			if (agent?.process === 'running') {
 				record = agent;
 			} else if (pin.restartAttempt) {
-				throw deps.unconfirmedStart(pin);
+				record = await deps.restart(pin);
 			} else if (agent?.session) {
-				record = await deps.resumeExisting(agent);
+				const sessionPin = pin.conversation.sessionId ? pin : {
+					...pin, conversation: { ...pin.conversation, sessionId: agent.session }
+				};
+				record = await resumePin(sessionPin, () => deps.resumeExisting(agent), deps);
 			} else if (pin.conversation.sessionId) {
-				record = await deps.resumeSession(pin);
+				record = await resumePin(pin, () => deps.resumeSession(pin), deps);
 			} else {
 				record = await deps.restart(pin);
 			}
@@ -65,4 +73,17 @@ export async function restoreFrameworkPins(pins: readonly FrameworkPin[], deps: 
 			deps.failed(pin, error);
 		}
 	}
+}
+
+/** Reconcile a lost resume reply against the next agents snapshot (AGENT-25). */
+async function resumePin(pin: FrameworkPin, resume: () => Promise<AgentInfo>, deps: PinRestoreDeps): Promise<AgentInfo> {
+	const running = deps.runningWithSession(pin);
+	if (running) { return running; }
+	try {
+		return await resume();
+	} catch (error) {
+		if (!deps.isUncertain(error)) { throw error; }
+	}
+	await deps.reconnected();
+	return deps.runningWithSession(pin) ?? resume();
 }

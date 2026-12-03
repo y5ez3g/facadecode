@@ -7,7 +7,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 // Every unit-test process gets its own Facade Extension root, and with it its own Facade Extension directory, so no test can touch a person's real data
-// (ARCHITECTURE-5.3).
+// (DEV-29).
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'facade-test-'));
 process.env.FACADE_HOME = home;
 process.on('exit', () => fs.rmSync(home, { recursive: true, force: true }));

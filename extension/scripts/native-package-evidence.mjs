@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { frameworkArchive, frameworkPrograms } from '../../framework/scripts/package-framework.mjs';
-import { FRAMEWORK, FRAMEWORK_BUILD_FILE, declaredFrameworkVersion, parseFrameworkBuild, sourceBuild, workspaceVersion } from './framework.mjs';
+import { FRAMEWORK, FRAMEWORK_BUILD_FILE, declaredFrameworkVersion, parseFrameworkBuild, releasedFrameworkBuild, sourceBuild, workspaceVersion } from './framework.mjs';
 import { filesOfZip, packageTarget } from './native.mjs';
 import { fileFor, nativeTargets, parseChecksums, sha256, targetsFor, verifyVsix } from './release-assets.mjs';
 import { verifyTimestampedSignatures } from './sign.mjs';
@@ -133,7 +133,11 @@ export function captureNativePackage(directory, target, version, source, {
 	assert.equal(parsed?.version, frameworkVersion ?? version, label + ' BUILD differs from the Framework version');
 	assert.ok(parsed.time, label + ' has no dated BUILD');
 	if (!editor || frameworkVersion !== undefined) assert.ok(parsed.framework, label + ' BUILD has no Framework release marker');
-	assert.equal(parsed?.revision, source.revision, label + ' BUILD differs from the source revision');
+	// An Extension that declares its Framework may carry that Framework's release, of another commit: its exact build is checked
+	// by whoever records or releases it (DEV-15)
+	if (!editor || frameworkVersion === undefined) {
+		assert.equal(parsed?.revision, source.revision, label + ' BUILD differs from the source revision');
+	}
 	assert.equal(marker, build + '\n', 'Invalid ' + label + ' BUILD marker');
 	const record = { target, version, build, source, files };
 	if (verifySignatures || signing !== undefined) {
@@ -195,7 +199,7 @@ function head(ref) {
 	return execFileSync('git', ['rev-parse', '--verify', ref], { encoding: 'utf8' }).trim();
 }
 
-function main(args) {
+async function main(args) {
 	const { values, positionals } = parseArgs({
 		args, allowPositionals: true, options: {
 			target: { type: 'string' }, product: { type: 'string', default: 'extension' }, version: { type: 'string' }, revision: { type: 'string' },
@@ -219,7 +223,10 @@ function main(args) {
 		const record = captureNativePackage(directory, values.target, version, source, {
 			product, frameworkVersion, verifySignatures: values.sign, macSigning, verifyMacSignatures: macReceipt !== undefined,
 		});
-		assert.equal(record.build, sourceBuild(frameworkVersion ?? version), 'Native package BUILD differs from its source commit');
+		// The programs packaging took (DEV-14): an Extension's declared Framework release unless CI built framework/
+		const released = frameworkVersion !== undefined && process.env.FACADE_FRAMEWORK_PROGRAMS !== 'source';
+		assert.equal(record.build, released ? await releasedFrameworkBuild(frameworkVersion) : sourceBuild(frameworkVersion ?? version),
+			released ? `Native package BUILD differs from the release framework/${frameworkVersion}` : 'Native package BUILD differs from its source commit');
 		fs.writeFileSync(path.join(directory, evidenceFile), JSON.stringify(record, null, 2) + '\n');
 		console.log('Recorded native package evidence for ' + values.target + ' on ' + source.tree);
 		return;
@@ -231,6 +238,6 @@ function main(args) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-	try { main(process.argv.slice(2)); }
+	try { await main(process.argv.slice(2)); }
 	catch (error) { console.error(error.message); process.exitCode = 1; }
 }

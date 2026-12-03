@@ -10,9 +10,9 @@ acceptance criteria determine when the design is in service.
 
 ## Scope and baseline
 
-This policy covers [Facade Framework](../framework/spec/overview.md) and the [standalone VS Code extension](../extension/product.md), including each implementation and native target that the extension supports. For
+This policy covers [Facade Framework](../framework/spec/overview.md) and the [standalone VS Code extension](../extension/spec/overview.md), including each implementation and native target that the extension supports. For
 an IDE-only change, CI records an empty Facade Framework and Facade Extension test plan. Product behavior and version support
-come from their owning specifications. Use [Facade Framework compatibility review](../framework/islands/engineering.md#compatibility-contracts) and [Facade Extension verification](../extension/engineering/verification.md#52-verify-upgrade-and-compatibility-against-the-previous-build) when changing a compatibility boundary.
+come from their owning specifications. Use [Facade Framework compatibility review](../framework/islands/engineering.md#compatibility-contracts) and [Facade Extension acceptance](../extension/quality/acceptance.md#the-previous-build) when changing a compatibility boundary.
 
 | Observed at `6a35d3ee` | Consequence for this design |
 | --- | --- |
@@ -46,7 +46,7 @@ candidate.
 | Facade Framework MCP | [Tool catalog](../../framework/crates/base/src/texts/tools.json), [stdio transport](../../framework/crates/daemon/src/mcp/lines.rs) | Exercise the same advertised tool catalog from Shell and the editor. Check the managed and Guest behavior. |
 | Facade Extension commands | [VS Code contributions](../../extension/package.json) and [command handlers](../../extension/src/ui/commands/index.ts) | Invoke each supported command through VS Code. Check the handler for each implementation in which the command appears and assert the user-visible or persisted result. |
 | Facade Extension process and UI boundaries | [Island map](../../extension/islands.json), [native window contract](../../extension/src/base/windowIdentity.ts), [released supervisor reader](../../extension/src/host/migration/supervisor.ts), [panel host](../../extension/src/ui/panel.ts) and [webview receiver](../../extension/src/webview/panel.ts) | Check named interfaces, native session and terminal identity, legacy retirement, page generation and exact card targets. |
-| Configuration and reload | [Facade Framework settings reader](../../framework/crates/base/src/settings.rs), [VS Code settings](../../extension/package.json) and [Facade Extension settings schema](../../extension/media/settings.schema.json) | Exercise the readers for `facade.json` and `facade.home`. Verify defaults, malformed input, scoped home and reload. Verify legacy cutover using the previous build under VERIFICATION-5.2. |
+| Configuration and reload | [Facade Framework settings reader](../../framework/crates/base/src/settings.rs), [VS Code settings](../../extension/package.json) and [Facade Extension settings schema](../../extension/media/settings.schema.json) | Exercise the readers for `facade.json` and `facade.home`. Verify defaults, malformed input, scoped home and reload. Verify legacy cutover using the previous build under WIN-22. |
 
 Cover each registered, supported entry with at least one observed behavior. A read needs the expected data
 and identity. A mutation needs corroborating observation of the intended state or effect. An event needs its
@@ -85,7 +85,7 @@ missing individual case even when other cases in the same journey are present.
 | `framework/p0/attach` Shell Attach and exit | Attach streams the selected process. Detach restores native terminal state and keeps the process alive. A foreground exit returns the child status. Reconnect uses the same run. Returning from an alternate screen restores the same host page and scrollback. | PR · [Attach scenarios](../../framework/tests/tests/attach.rs), [Shell command cases](../../framework/tests/tests/commands.rs) | `stream`, `detach-reconnect`, `foreground-exit`, `alternate-screen` |
 | `framework/p0/input-draft` Input and draft protection | Type the expected Unicode and keys. A mixed sequence stays ordered ahead of subsequent input. Rejected input has zero unintended effect. A person's new input cancels a pending probe and draft-safe send leaves the draft intact. | PR · [MCP cases](../../framework/tests/tests/mcp.rs), [probe scenarios](../../framework/tests/tests/probes.rs) | `type`, `invalid-batch`, `draft-protection`, `ordered-sequence` |
 | `framework/p0/message-receipt` Message and receipt | Delivery reaches one target with the expected sender and receipt. A deliberately lost response followed by retry with the original ID settles once. Disconnect during raw input reports the supported partial or unknown result. Check immediate inbox acceptance, explicit delivery waits, zero-budget MCP and a linked Shell reply across machines. | PR · [message scenarios](../../framework/tests/tests/messages.rs), [reliability cases](../../framework/tests/tests/reliability.rs) | `delivery`, `lost-reply`, `raw-disconnect`, `acceptance-and-delivery`, `mcp-zero-wait`, `shell-linked-reply` |
-| `framework/p0/guest-reply` Guest reply | A Guest sends and receives through the real MCP connection. Verify the reply points to the original request, arrives once, and cannot be fetched by a different caller. A Guest can retry a timed-out inbox read with the same original message ID. | PR · [MCP scenarios](../../framework/tests/tests/mcp.rs), [MCP contract](../extension/engineering/mcp.md#7-mcp-through-facade-framework) | `correlated-reply`, `wrong-caller` |
+| `framework/p0/guest-reply` Guest reply | A Guest sends and receives through the real MCP connection. Verify the reply points to the original request, arrives once, and cannot be fetched by a different caller. A Guest can retry a timed-out inbox read with the same original message ID. | PR · [MCP scenarios](../../framework/tests/tests/mcp.rs), [MCP contract](../framework/spec/interfaces/mcp.md) | `correlated-reply`, `wrong-caller` |
 | `framework/p0/authority` Authority and peer identity | Verify authorized and refused callers, a mismatched machine identity, and same names on different machines. Refusal preserves the relevant files, agents, routes and inboxes. Claude trust remains with the person for Shell and IDE starts. An agent start confirms only a recognized choice permitted by the destination. | PR · [authority cases](../../framework/tests/tests/yolo.rs), [machine cases](../../framework/tests/tests/machines.rs) | `authorized`, `permission-denied`, `wrong-peer`, `person-claude-trust`, `agent-claude-trust` |
 | `framework/p0/remote-execution` Discovery and remote execution | Discover and choose the expected machine. Create a worktree from the remote HEAD, run the CLI in it and reach the same process from Shell and the Facade Extension. Verify route loss and recovery and that the local repository remained intact. Resolve an eligible bare agent name through a saved route. Deliberately lose a cross-machine reply after delivery, then retry with the original ID. Check the same settlement and exactly one delivery. Exercise a real SSH transport on SSH-sensitive changes. | PR and targeted native · [machine scenarios](../../framework/tests/tests/machines.rs), [SSH smoke](../../framework/scripts/ssh-check.sh) | `remote-worktree`, `route-recovery`, `saved-agent-lookup`, `retry-lost-reply`, `real-ssh` |
 | `framework/p0/watch` Watch lifecycle | Watch the initial state and a subsequent correlated update. Unwatch releases resources and ends delivery for that watch. Reconnect gives a fresh snapshot and discards stale events. | PR · [protocol scenarios](../../framework/tests/tests/protocol.rs), [terminal and watch scenarios](../../framework/tests/tests/attach.rs) | `snapshot-update`, `unwatch`, `reconnect` |
@@ -125,7 +125,7 @@ login smoke run daily and for affected native PRs. Facade Extension PRs run `npm
 shards, `node scripts/l10n.mjs check`, the spec audit, bundling and isolated editor cases. Package changes
 and candidates run `npm run package` and `npm run test:package`. Changes to release scripts run `node --test
 scripts/release.test.mjs` before merge. The complete Mocha, native packaging and editor suites run at
-milestones and in their scheduled lanes. [Facade Framework engineering](../framework/islands/engineering.md#tests) · [Required Facade Extension checks](../extension/engineering/architecture.md#51-required-checks)
+milestones and in their scheduled lanes. [Facade Framework engineering](../framework/islands/engineering.md#tests) · [Required Facade Extension checks](../extension/islands/engineering.md#required-checks)
 
 Use Linux x64 with a pinned current VS Code build as the routine smoke lane. Run platform-specific
 obligations on their actual platform. Express each supported combination in the versioned support table with
@@ -142,12 +142,12 @@ the highest-fidelity required lane.
 The support table uses the repository's advertised compatibility windows and reviewed exceptions. Align
 every included or deferred pairing with the actual contract. Pre-provision disposable native and remote
 fixtures under test-only credentials. The required run uses an isolated test host and scoped test data. A
-required fixture that is unavailable remains an explicit pending or failed obligation. [Facade Framework compatibility inputs](../framework/islands/engineering.md#compatibility-contracts) · [Facade Extension compatibility inputs](../extension/engineering/verification.md#52-verify-upgrade-and-compatibility-against-the-previous-build) · [Current Facade Framework targets](../../.github/workflows/framework-check.yml) · [Current Facade Extension targets](../../.github/workflows/extension-check.yml)
+required fixture that is unavailable remains an explicit pending or failed obligation. [Facade Framework compatibility inputs](../framework/islands/engineering.md#compatibility-contracts) · [Facade Extension compatibility inputs](../extension/quality/acceptance.md#the-previous-build) · [Current Facade Framework targets](../../.github/workflows/framework-check.yml) · [Current Facade Extension targets](../../.github/workflows/extension-check.yml)
 · [VS Code test hosts](https://code.visualstudio.com/api/working-with-extensions/testing-extension) · [Rust target-tier practice](https://doc.rust-lang.org/rustc/platform-support.html)
 
 The owner supplies the native CLI release checks and user walkthroughs required by the Facade Extension
 specification. Use isolated accounts or recorded captures as the scenario specifies. Record the exact
-candidate, host and CLI versions with the owner's observed outcome. [Facade Extension verification](../extension/engineering/verification.md#22-coverage-matrix)
+candidate, host and CLI versions with the owner's observed outcome. [Facade Extension platforms](../extension/quality/acceptance.md#platforms)
 
 Run the standalone `facade-stress` program on a reserved, comparable Linux x64 runner nightly, on release
 candidates and after merges that affect scheduling, terminal throughput or delivery. Use the optimized
@@ -284,7 +284,7 @@ Reuse `framework/scripts/test-all.sh` or `test-all.ps1`, the existing daemon and
 Facade Extension's `test:integration` and `test:remote` harnesses. The new runner exposes each selected case and
 its reproduction command. Keep raw first-attempt summaries and the consolidated case ledger for at least 90
 days. Maintain one weekly report of first failures, slowest cases, queue wait, cold/warm timing and
-unexplained skips. Redact credentials and user content before upload. [Facade Framework test runner guidance](../framework/islands/engineering.md#tests) · [Facade Extension verification evidence](../extension/engineering/verification.md#12-evidence-format)
+unexplained skips. Redact credentials and user content before upload. [Facade Framework test runner guidance](../framework/islands/engineering.md#tests) · [Facade Extension evidence](../extension/quality/acceptance.md#recording-a-result)
 
 ## Main and release health
 
@@ -587,7 +587,7 @@ It requires a binding for every new obligation and sends intentional catalog cha
 review. It rehashes the original shadow and native archives, reconciles exact shadow case proofs,
 typed runtime case records and two release fixture case records, and verifies all six unsigned native
 package sets and their paired VSIX bytes. The Linux x64 cutover evidence binds the published 0.1.5 pair
-and the candidate pair to the six [packaged upgrade journeys](../extension/engineering/verification.md#52-verify-upgrade-and-compatibility-against-the-previous-build).
+and the candidate pair to the six [packaged upgrade journeys](../extension/quality/acceptance.md#the-previous-build).
 Each of the six native editor logs must meet the reviewed 61-pass baseline and
 record completed profile cleanup. The verifier checks the current
 PR, base, workflows and local checkout again before reporting success. Drafts can be reviewed.

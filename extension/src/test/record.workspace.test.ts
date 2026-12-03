@@ -7,12 +7,11 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { keepWindowKey, keepWorkspaceUri, workspaceRecord } from '../record/workspace';
-import { nextOwnerClaim, writeAsOwner } from '../record/ownership';
+import { keepWorkspaceUri, workspaceRecord } from '../record/workspace';
 import { facadeHome } from '../record/paths';
-import { tempDir } from './util';
+import { tempDir, writeWindowRecord } from './util';
 
-suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3.1)', () => {
+suite('Record: the workspace a window claims its runs under (DATA-2)', () => {
 	let temp: ReturnType<typeof tempDir>;
 
 	setup(() => {
@@ -20,7 +19,7 @@ suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3
 	});
 	function moving(key: string, previousUri: string): { token: string; folders: string[] } {
 		const window = { token: crypto.randomUUID(), folders: ['file:///work'] };
-		keepWindowKey(window.token, key, window.folders, temp.dir, Date.now(), previousUri);
+		writeWindowRecord(window.token, key, window.folders, temp.dir, previousUri);
 		return window;
 	}
 	function windowKeyOf(token: string, folders: readonly string[], home: string, uri = folders[0] ?? 'untitled:test'): string | undefined {
@@ -29,7 +28,7 @@ suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3
 
 	test('valid JSON that is not a record cannot break activation', () => {
 		const key = workspaceRecord('file:///work/shop', temp.dir).key;
-		keepWindowKey('window', key, ['file:///work/shop'], temp.dir);
+		writeWindowRecord('window', key, ['file:///work/shop'], temp.dir);
 		const file = path.join(temp.dir, 'windows', `${crypto.createHash('sha256').update('window').digest('hex').slice(0, 16)}.json`);
 		for (const value of ['null', '[]', '7', '"record"']) {
 			fs.writeFileSync(file, value);
@@ -38,7 +37,7 @@ suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3
 	});
 	teardown(() => temp.remove());
 
-	test('a workspace\'s key comes from its URI, the same for every window of it; one the workspace kept wins - a folder window that became a multi-root workspace keeps the folder\'s (ARCHITECTURE-2.2)', () => {
+	test('a workspace\'s key comes from its URI, the same for every window of it; one the workspace kept wins - a folder window that became a multi-root workspace keeps the folder\'s (DATA-2)', () => {
 		const folder = workspaceRecord('file:///work/shop', temp.dir);
 		const again = workspaceRecord('file:///work/shop/', temp.dir);
 		const other = workspaceRecord('file:///work/docs', temp.dir);
@@ -49,7 +48,7 @@ suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3
 		assert.match(folder.key, /^[0-9a-f]{16}$/);
 	});
 
-	test('a window without folders, which starts no agent, keeps no ledger entry for its URI - a new one each session - and keeps its key across its reloads (RULES-5.3, ARCHITECTURE-2.4)', () => {
+	test('a window without folders, which starts no agent, keeps no ledger entry for its URI - a new one each session - and keeps its key across its reloads (DATA-2, DATA-3)', () => {
 		const first = workspaceRecord('untitled:session-1', temp.dir, undefined, { token: 'empty-window', folders: [] });
 		keepWorkspaceUri('untitled:session-1', first, temp.dir);
 		const reloaded = workspaceRecord('untitled:session-2', temp.dir, first.key, { token: 'empty-window', folders: [] });
@@ -62,7 +61,7 @@ suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3
 		const saved = 'file:///work/shop.code-workspace';
 		const original = workspaceRecord(folder, temp.dir);
 		keepWorkspaceUri(folder, original, temp.dir);
-		keepWindowKey('moving-window', original.key, [folder], temp.dir, Date.now(), folder);
+		writeWindowRecord('moving-window', original.key, [folder], temp.dir, folder);
 		const moved = workspaceRecord(saved, temp.dir, undefined, { token: 'moving-window', folders: [folder, 'file:///work/docs'] });
 		assert.strictEqual(moved.handedOver, original.key);
 		keepWorkspaceUri(saved, moved, temp.dir);
@@ -75,8 +74,8 @@ suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3
 		const a = 'file:///work/a.code-workspace', b = 'file:///work/b.code-workspace';
 		const original = workspaceRecord(a, temp.dir);
 		keepWorkspaceUri(a, original, temp.dir);
-		keepWindowKey('old-a-window', original.key, ['file:///work'], temp.dir, Date.now(), a);
-		keepWindowKey('legacy-a-window', original.key, ['file:///work'], temp.dir);
+		writeWindowRecord('old-a-window', original.key, ['file:///work'], temp.dir, a);
+		writeWindowRecord('legacy-a-window', original.key, ['file:///work'], temp.dir);
 		const moved = workspaceRecord(b, temp.dir, undefined, moving(original.key, a));
 		keepWorkspaceUri(b, moved, temp.dir);
 		const reopened = workspaceRecord(a, temp.dir, original.key);
@@ -93,7 +92,7 @@ suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3
 	test('canonical binding wins over a stale kept key and a pre-ledger window token; a proven move wins over the destination', () => {
 		const a = 'file:///work/a', b = 'file:///work/b';
 		const first = workspaceRecord(a, temp.dir), second = workspaceRecord(b, temp.dir);
-		keepWindowKey('legacy', second.key, ['file:///work'], temp.dir);
+		writeWindowRecord('legacy', second.key, ['file:///work'], temp.dir);
 		keepWorkspaceUri(a, first, temp.dir);
 		keepWorkspaceUri(b, second, temp.dir);
 		const moved = workspaceRecord(b, temp.dir, second.key, moving(first.key, a));
@@ -105,7 +104,7 @@ suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3
 		assert.notStrictEqual(workspaceRecord(b, temp.dir, second.key).key, second.key);
 	});
 
-	test('registration rejects a concurrent binding/move and a former owner cannot write the ledger', () => {
+	test('registration rejects a concurrent binding/move', () => {
 		const a = 'file:///work/a', b = 'file:///work/b';
 		const one = workspaceRecord(a, temp.dir), two = workspaceRecord(b, temp.dir);
 		keepWorkspaceUri(a, one, temp.dir);
@@ -116,10 +115,6 @@ suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3
 		assert.throws(() => keepWorkspaceUri(b, stale, temp.dir), /ownership changed/);
 		assert.strictEqual(fs.readFileSync(file, 'utf8'), before);
 		const current = workspaceRecord(b, temp.dir, undefined, moving(one.key, a));
-		const old = nextOwnerClaim(one.key, temp.dir);
-		nextOwnerClaim(one.key, temp.dir);
-		writeAsOwner(old, temp.dir, () => keepWorkspaceUri(b, current, temp.dir));
-		assert.strictEqual(fs.readFileSync(file, 'utf8'), before);
 		assert.throws(() => keepWorkspaceUri(a, current, temp.dir), /does not match/);
 	});
 
@@ -153,9 +148,9 @@ suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3
 		}
 	});
 
-	test('ARCHITECTURE-2.2: a window whose extensions restart finds the key it claimed its runs under, by its editor session, while it still has the folder it had first; another session, another window\'s folders or a broken record find none', () => {
+	test('DATA-9: a window whose extensions restart finds the key it claimed its runs under, by its editor session, while it still has the folder it had first; another session, another window\'s folders or a broken record find none', () => {
 		const key = workspaceRecord('file:///work/shop', temp.dir).key;
-		keepWindowKey('session-1', key, ['file:///work/shop'], temp.dir);
+		writeWindowRecord('session-1', key, ['file:///work/shop'], temp.dir);
 		const broken = path.join(temp.dir, 'windows', 'broken.json');
 		fs.writeFileSync(broken, '{');
 		assert.deepStrictEqual([
@@ -164,18 +159,14 @@ suite('Record: the workspace a window claims its runs under (ARCHITECTURE-2.2, 3
 			windowKeyOf('session-1', ['file:///work/docs'], temp.dir),
 			windowKeyOf('session-1', [], temp.dir)
 		], [key, undefined, undefined, undefined]);
-		// What a window said a month ago goes when another says something
-		fs.utimesSync(broken, new Date(Date.now() - 31 * 24 * 60 * 60_000), new Date(Date.now() - 31 * 24 * 60 * 60_000));
-		keepWindowKey('session-2', key, ['file:///work/docs'], temp.dir);
-		assert.deepStrictEqual([fs.existsSync(broken), windowKeyOf('session-2', ['file:///work/docs'], temp.dir)], [false, key]);
 	});
 });
 
-suite('Record: the Facade Extension directory (ARCHITECTURE-3.1)', () => {
+suite('Record: the Facade Extension directory (DATA-1)', () => {
 	test('FACADE_HOME names an absolute folder; a relative one is refused, never read as the person\'s own ~/.facade, and an empty one is unset', () => {
 		const absolute = path.resolve('facade-root');
 		assert.strictEqual(facadeHome({ FACADE_HOME: absolute }), path.join(absolute, 'extension'));
-		assert.throws(() => facadeHome({ FACADE_HOME: path.join('tests', 'facade') }), /FACADE_HOME must name an absolute folder/);
+		assert.throws(() => facadeHome({ FACADE_HOME: path.join('tests', 'facade') }), /FACADE_HOME must be an absolute path/);
 		assert.strictEqual(facadeHome({ FACADE_HOME: '' }), path.join(os.homedir(), '.facade', 'extension'));
 	});
 });

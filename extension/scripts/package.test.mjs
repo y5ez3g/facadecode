@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { test } from 'node:test';
-import { checkSources, declaredFrameworkVersion, frameworkTriple, namesDynamicLinker, programProblems, protocolProblems, versionProblems, withWorkspaceVersion, workspaceVersion, zipModes } from './framework.mjs';
+import { checkSources, declaredFrameworkVersion, frameworkTriple, namesDynamicLinker, parseFrameworkBuild, programProblems, protocolProblems, versionProblems, withWorkspaceVersion, workspaceVersion, zipModes } from './framework.mjs';
 import { binaryTarget, filesOfZip, hostTarget, nativeProblems, packageTarget } from './native.mjs';
 import { packageReadme } from './readme.mjs';
 
@@ -29,7 +28,7 @@ test('malformed README markers fail instead of silently discarding product conte
 	}
 });
 
-test('the bundled extension loads with every module it needs inside it: nothing it requires at run time is left out of the package (UX-3.2)', () => {
+test('the bundled extension loads with every module it needs inside it: nothing it requires at run time is left out of the package (ISL-14)', () => {
 	// Its top level runs with a stand-in for the editor's API - each name @types/vscode declares, taking any use - so that a module
 	// the bundle left to a run-time require fails here, as a dependency's UMD wrapper would, and not in a person's editor
 	const local = createRequire(import.meta.url);
@@ -65,17 +64,17 @@ test('the staged product has usable README links and preserves both product and 
 	assert.doesNotMatch(notices, /^None$/m);
 });
 
-test('production manifest and executable bundles include Stop and Dismiss and exclude integration commands and the CLI fixture (UX-3.2)', () => {
+test('production manifest and executable bundles include Stop and exclude integration commands and the CLI fixture (DEV-8)', () => {
 	const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
 	const extension = fs.readFileSync(path.join(stage, 'dist', 'extension.js'), 'utf8');
 	const contributed = new Set(manifest.contributes.commands.map(command => command.command));
 	// Every command the bundle registers is a catalog command; test commands and retired IDs are absent
 	const registered = new Set([...extension.matchAll(/["'](_?facade\.[A-Za-z.]+)["']/g)].map(match => match[1]).filter(id => !/^facade\.(yolo|claude|codex|antigravity|muse|opencode|pi|locations|lastLaunch|panel)\b/.test(id)));
-	for (const id of ['facade.stopAgent', 'facade.dismissAgent']) {
+	for (const id of ['facade.stopAgent']) {
 		assert.ok(contributed.has(id), `Missing shipped command: ${id}`);
 		assert.ok(registered.has(id), `Missing from the production bundle: ${id}`);
 	}
-	for (const id of ['facade.state', 'facade.selectRow', 'facade.probe', 'facade.nextAgent', 'facade.startAgent']) {
+	for (const id of ['facade.state', 'facade.selectRow', 'facade.openAgent', 'facade.probe', 'facade.nextAgent', 'facade.startAgent']) {
 		assert.ok(!contributed.has(id), `Not a shipped command: ${id}`);
 		assert.ok(!registered.has(id), `Registered in the production bundle: ${id}`);
 	}
@@ -86,11 +85,11 @@ test('production manifest and executable bundles include Stop and Dismiss and ex
 	}
 	const page = fs.readFileSync(path.join(stage, 'dist', 'webview', 'webview.js'), 'utf8');
 	assert.ok(!page.includes('FACADE_PROBE'), 'Test probe in the shipped page');
-	// The page's folder, the webview's one resource root in dist/, holds the page alone (PANEL-3.2)
+	// The page's folder, the webview's one resource root in dist/, holds the page alone (VIEW-63)
 	assert.deepStrictEqual(fs.readdirSync(path.join(stage, 'dist', 'webview')).filter(file => !file.endsWith('.map')).sort(), ['webview.js']);
 });
 
-test('the staged product carries the font of New Agent\'s own icon and the Codicons notice it needs (PANEL-1.1)', () => {
+test('the staged product carries the font of New Agent\'s own icon and the Codicons notice it needs (VIEW-2)', () => {
 	const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
 	const { fontPath } = manifest.contributes.icons['facade-new-agent'].default;
 	// A WOFF of its own, beside the manifest
@@ -195,12 +194,12 @@ function assertColorIcons(manifest, ids) {
 	}
 }
 
-test('all built-in terminal logos are packaged native icons with color layers and monochrome outlines (LIFECYCLE-2.2)', () => {
+test('all built-in terminal logos are packaged native icons with color layers and monochrome outlines (TAB-13)', () => {
 	const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
 	assertColorIcons(manifest, ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi'].map(cli => `facade-cli-${cli}`));
 });
 
-test('the 16 robots an entry\'s icon can name are packaged: tab glyphs in a font of their own from U+E200 in their order, with color layers and monochrome outlines, and the images of pickers and cards (CONFIGURATION-2.4)', () => {
+test('the 16 robots an entry\'s icon can name are packaged: tab glyphs in a font of their own from U+E200 in their order, with color layers and monochrome outlines, and the images of pickers and cards (TAB-13)', () => {
 	const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
 	const robots = ['red', 'orange', 'amber', 'lime', 'green', 'teal', 'sky', 'blue', 'violet', 'pink', 'aurora', 'sunset', 'ocean', 'orchid', 'pearl', 'graphite'];
 	const ids = robots.map(robot => `facade-robot-${robot}`);
@@ -370,7 +369,7 @@ test('the window matches the Extension version and the Framework matches the dec
 	checkSources();
 });
 
-test('a package carries framework\'s programs, executable on Unix, static on Linux, and with ConPTY on Windows (ARCHITECTURE-4.3)', () => {
+test('a package carries framework\'s programs, executable on Unix, static on Linux, and with ConPTY on Windows (DEV-12)', () => {
 	const modes = names => new Map(names.map(name => [name, 0o755]));
 	const pty = { name: 'extension/node_modules/node-pty/prebuilds/x/pty.node', bytes: Buffer.alloc(0) };
 	const mac = ['facade', 'facade-mcp'].map(program => ({ name: `extension/bin/${program}`, bytes: machO(ARM64) }));
@@ -409,11 +408,12 @@ test('the packaged workspace extension carries its declared Framework build for 
 	assert.deepEqual(programs.map(each => each.name).sort(), target.startsWith('win32-')
 		? ['extension/bin/VERSION', 'extension/bin/conpty/OpenConsole.exe', 'extension/bin/conpty/conpty.dll', 'extension/bin/facade-mcp.exe', 'extension/bin/facade.exe']
 		: ['extension/bin/VERSION', 'extension/bin/facade', 'extension/bin/facade-mcp']);
-	const revision = spawnSync('git', ['show', '-s', '--format=%ct.%H', 'HEAD'], { cwd: root, encoding: 'utf8' });
-	assert.equal(revision.status, 0, revision.stderr);
-	assert.match(revision.stdout.trim(), /^\d+\.[0-9a-f]{40}$/);
-	assert.equal(programs.find(each => each.name === 'extension/bin/VERSION').bytes.toString('utf8'),
-		`${facadeFrameworkVersion}+framework.${revision.stdout.trim()}\n`);
+	// Whichever programs packaging took (DEV-10), it records their build, of the declared Framework version
+	const marker = programs.find(each => each.name === 'extension/bin/VERSION').bytes.toString('utf8');
+	const build = parseFrameworkBuild(marker.trimEnd());
+	assert.ok(build?.framework && build.time && build.revision, `bin/VERSION names no dated Framework build: ${marker}`);
+	assert.equal(build.version, facadeFrameworkVersion);
+	assert.equal(marker, fs.readFileSync(path.join(root, 'bin', 'VERSION'), 'utf8'));
 	assert.deepEqual(nativeProblems(files, target), []);
 	const manifest = JSON.parse(files.find(each => each.name === 'extension/package.json').bytes.toString('utf8'));
 	assert.equal(declaredFrameworkVersion(manifest), facadeFrameworkVersion);

@@ -5,7 +5,7 @@
 import * as assert from 'assert';
 import { composeEnvironment, setVariable, variableOf, withHostVariables } from '../base/terminalEnvironment';
 
-suite('CLIs: the environment composer (CLIS-1.2)', () => {
+suite('CLIs: the environment composer (TAB-39)', () => {
 
 	test('each layer over the one before: a string sets, null removes, an omitted name inherits; ${env:NAME} reads the host, an unset one empty', () => {
 		const env = composeEnvironment({
@@ -37,7 +37,7 @@ suite('CLIs: the environment composer (CLIS-1.2)', () => {
 		assert.deepStrictEqual(base, { TERM_PROGRAM: 'vscode', COLORTERM: 'truecolor', FACADE_AGENT: 'mine' });
 	});
 
-	test('the host\'s environment is inherited as VS Code\'s integrated terminal inherits it: without the editor\'s own variables, nor an earlier session\'s - a configured layer still sets them (CLIS-1.2)', () => {
+	test('the host\'s environment is inherited as VS Code\'s integrated terminal inherits it: without the editor\'s own variables, nor an earlier session\'s - a configured layer still sets them (TAB-39)', () => {
 		const host = {
 			PATH: '/bin', HOME: '/home/me', FACADE_HOME: '/tmp/facade', TMUX: '/tmp/tmux-1/default,1,0',
 			// The editor's own, as its extension host has them

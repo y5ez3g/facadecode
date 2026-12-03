@@ -131,13 +131,13 @@ guide says.
 | <a id="changedparams"></a>`ChangedParams` | | object | |  |
 | | `watch` | `number` | yes |  |
 | | `change` | `AgentsChange \| MachinesChange \| ScreenChange` | yes |  |
-| <a id="cliinfo"></a>`CliInfo` | | object | | A CLI a start can run: an entry of Facade Framework's settings file (CONFIGURATION-2.1). |
+| <a id="cliinfo"></a>`CliInfo` | | object | | A CLI a start can run: an entry of Facade Framework's settings file (SET-6, SET-8, SET-17). |
 | | `cli` | `string` | yes | The name a start gives: a built-in's, such as `claude`, or the name of a CLI the settings file adds. |
 | | `display_name` | `string` | yes | The name people know it by: a built-in's, such as `Claude Code`, or an added CLI's own. |
 | | `available` | `boolean` | yes | Whether it can be started: its entry is right and its program is found. |
 | | `problem` | `string` | no | Why it cannot be started: what is wrong with its entry, or that its program cannot run where it would start, each said by its setting. Omitted where it can. |
 | | `not_installed` | `boolean` | no | A built-in CLI whose entry has no problem and names no program of its own, and whose program is not found where the start would run: not installed. Only with `available` false. A client may leave it out of its list instead of showing it as one that cannot start. Omitted otherwise. |
-| | `overrides` | `Overrides` | yes | Whether a start can choose its model and its effort (CLIS-1.4). |
+| | `overrides` | `Overrides` | yes | Whether a start can choose its model and its effort (SET-12). |
 | <a id="clilistargs"></a>`CliListArgs` | | object | |  |
 | | `scope` | `SingleMachineScope` | no |  |
 | | `folder` | `string` | no |  |

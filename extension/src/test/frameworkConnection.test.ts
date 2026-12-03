@@ -13,7 +13,6 @@ import type { ScreenChange, ScreenSnapshot, WatchParams } from '../base/framewor
 import { connectWithin } from '../base/connect';
 import { lineReader } from '../base/lines';
 import type { ResizeAttach } from '../host/framework/types';
-import { daemonSocketPath } from '../host/framework/rpc';
 import { FACADE_PROGRAM } from '../host/framework/daemonTypes';
 import { ptydPlace } from './ptydPlace';
 import { tempDir, waitFor } from './util';
@@ -21,6 +20,14 @@ import { withModules } from './withModules';
 
 const build = '0.1.7';
 const machine = '00000000-0000-4000-8000-000000000001';
+const vscode = {
+	l10n: {
+		t: (text: string, ...args: unknown[]) => {
+			const translated = text === 'Facade Code did not respond in {0} seconds' ? 'No response in {0} seconds (localized)' : text;
+			return translated.replace(/\{(\d+)\}/g, (_, index: string) => String(args[Number(index)]));
+		},
+	},
+};
 type Connect = typeof import('../host/framework/connection').connectFramework;
 type TestRequest = { readonly id?: number; readonly method: string; readonly params: unknown };
 
@@ -50,7 +57,7 @@ async function withDaemon(
 		if (endpoint) { server.listen(endpoint); } else { server.listen(0, '127.0.0.1'); }
 		await once(server, 'listening');
 		const port = (server.address() as net.AddressInfo).port;
-		const modules: Record<string, unknown> = {};
+		const modules: Record<string, unknown> = { vscode };
 		const load = withModules(modules);
 		const rpc = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 		modules['./rpc'] = {
@@ -89,19 +96,32 @@ const welcome = {
 	ops: ['agent.inspect', 'future.operation'], topics: ['agents', 'attach', 'machines', 'future.topic'],
 };
 
-suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
+suite('Facade Framework connection (WIN-10)', () => {
+	test('DAPI-38, NET-4: a refusal that gives the command to repair it says that command, quoted where a word needs it; others say Facade Framework\'s message alone', () => {
+		const { errorOf } = withModules({ vscode })<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
+		const signIn = errorOf({ code: -32000, message: 'SSH needs interaction.', data: { reason: 'ssh_interaction_required', details: {
+			message: 'Host key verification failed.', command: ['facade', 'machine', 'add', '--home', '/srv/my facade', 'me@lab']
+		} } });
+		const unreached = errorOf({ code: -32000, message: 'lab is not reachable.', data: { reason: 'unavailable', details: { unreached: ['lab-id'] } } });
+		assert.deepStrictEqual([signIn.message, signIn.english, signIn.reason], [
+			'SSH needs interaction. Run \'facade machine add --home "/srv/my facade" me@lab\'.',
+			'SSH needs interaction. Run \'facade machine add --home "/srv/my facade" me@lab\'.', 'ssh_interaction_required'
+		]);
+		assert.deepStrictEqual([unreached.message, unreached.reason], ['lab is not reachable.', 'unavailable']);
+	});
+
 	test('carries typed startup refusal and planned restart details through the editor adapter', async () => {
 		const home = tempDir('facade-startup-report-');
 		try {
 			const program = path.join(home.dir, FACADE_PROGRAM);
 			for (const reason of ['refused', 'protocol_incompatible'] as const) {
 				const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
-				const load = withModules({ child_process: { spawn: (file: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
+				const load = withModules({ vscode, child_process: { spawn: (file: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
 					assert.deepStrictEqual([file, args], [program, ['daemon', '--takeover']]);
 					assert.deepStrictEqual([options.env.FACADE_HOME, options.env.FACADE_EDITOR_STARTUP_REPORT], [home.dir, '1']);
 					return child;
 				} } });
-				const { startDaemon } = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
+				const { startDaemon, startupFailureOf } = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 				const { DaemonError } = load<typeof import('../host/framework/daemonTypes')>(require.resolve('../host/framework/daemonTypes'));
 				const data = { reason, details: { next: 'Plan a restart before retrying.' } };
 				const body = { code: -32000, message: 'Plan a restart before retrying.', data };
@@ -111,7 +131,11 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 				child.emit('close', 1);
 				await assert.rejects(result, (error: unknown) => {
 					assert.ok(error instanceof DaemonError);
-					assert.deepStrictEqual([error.code, error.message, error.reason, error.data], [body.code, body.message, reason, data]);
+					assert.deepStrictEqual([error.code, error.message, error.english, error.reason, error.data],
+						[body.code, body.message, body.message, reason, data]);
+					assert.deepStrictEqual(startupFailureOf(new Error('Connecting failed', { cause: error })),
+						reason === 'protocol_incompatible' ? { kind: 'version' } :
+							{ kind: 'other', reason: 'Plan a restart before retrying', reloadHelps: false, program: false });
 					return true;
 				});
 			}
@@ -124,27 +148,31 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 			const program = path.join(home.dir, FACADE_PROGRAM);
 			for (const [event, detail] of [['error', 'ENOENT'], ['close', 'ordinary startup failure']] as const) {
 				const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
-				const load = withModules({ child_process: { spawn: () => child } });
-				const { startDaemon } = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
+				const load = withModules({ vscode, child_process: { spawn: () => child } });
+				const { startDaemon, startupFailureOf } = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 				const { DaemonError } = load<typeof import('../host/framework/daemonTypes')>(require.resolve('../host/framework/daemonTypes'));
 				const result = startDaemon({ home: home.dir, program, log: assert.fail }, '--detach');
 				if (event === 'error') {
-					child.emit('error', new Error(detail));
+					child.emit('error', Object.assign(new Error(detail), { code: 'ENOENT' }));
 				} else {
-					child.stdout.end(`${detail}\n`);
-					child.stderr.end('facade-editor-daemon-error {"code":-32000,"message":"wrong stream","data":{"reason":"refused"}}\n');
+					child.stdout.end();
+					child.stderr.end(`facade: opening the store: ${detail}; see startup.log\n` +
+						'facade-editor-daemon-error {"code":-32000,"message":"wrong stream","data":{"reason":"refused"}}\n');
 					child.emit('close', 1);
 				}
 				await assert.rejects(result, (error: unknown) => {
 					assert.ok(error instanceof Error && !(error instanceof DaemonError));
 					assert.ok(error.message.includes(detail), error.message);
+					assert.deepStrictEqual(startupFailureOf(error), event === 'error'
+						? { kind: process.platform === 'win32' ? 'windowsSecurity' : 'missing' }
+						: { kind: 'other', reason: detail, reloadHelps: false, program: false });
 					return true;
 				});
 			}
 		} finally { home.remove(); }
 	});
 
-	test('picks up the native startup window after detach returns at the lock (ARCHITECTURE-6.1)', async () => {
+	test('picks up the native startup window after detach returns at the lock (WIN-3)', async () => {
 		const previousNow = process.hrtime.bigint;
 		const ticket = { generation: '0000000000001020', pid: welcome.pid + 1, birth: 'original-daemon' };
 		let now = 0;
@@ -152,6 +180,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 		const hellos: number[] = [];
 		const closed: number[] = [];
 		const modules: Record<string, unknown> = {
+			vscode,
 			'../../base/async': { timeout: async (milliseconds: number) => { now += milliseconds; } },
 		};
 		const load = withModules(modules);
@@ -202,7 +231,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 
 	test('reports the failed accepted startup from the native observer', async () => {
 		const ticket = { generation: '0000000000001020', pid: welcome.pid, birth: 'original-daemon' };
-		const modules: Record<string, unknown> = {};
+		const modules: Record<string, unknown> = { vscode };
 		const load = withModules(modules);
 		const rpc = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 		const failure = new Error('opening the store: file is not a database');
@@ -229,7 +258,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 			{ delta: 3_600_000, elapsed: 500 },
 			{ delta: -3_600_000, elapsed: 1_500 },
 		]) {
-			const modules: Record<string, unknown> = {};
+			const modules: Record<string, unknown> = { vscode };
 			const load = withModules(modules);
 			const rpc = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 			let wall = 10_000_000;
@@ -266,7 +295,10 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 				if (elapsed < 1_000) {
 					(await connection).dispose();
 				} else {
-					await assert.rejects(connection, /startup deadline elapsed/);
+					await assert.rejects(connection, {
+						message: 'No response in 1 seconds (localized)',
+						english: 'Facade Code did not respond in 1 seconds',
+					});
 				}
 			} finally {
 				Date.now = previousWall;
@@ -276,7 +308,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 	});
 
 	test('uses the bundled observer when the installed launcher cannot return a ticket', async () => {
-		const modules: Record<string, unknown> = {};
+		const modules: Record<string, unknown> = { vscode };
 		const load = withModules(modules);
 		const rpc = load<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 		let observed = false;
@@ -304,6 +336,7 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 		try { assert.ok(observed); } finally { connected.dispose(); }
 	});
 	test('uses the exact daemon socket name', () => {
+		const { daemonSocketPath } = withModules({ vscode })<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 		const home = 'D:\\Facade home\\\u4f60\u597d';
 		if (process.platform === 'win32') {
 			assert.strictEqual(daemonSocketPath(home), '\\\\.\\pipe\\facade-framework-daemon-3023af2dc8');
@@ -343,21 +376,24 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 		});
 	});
 
-	test('Open Settings File uses the live absolute status path and preserves an exclusive creator', async () => {
+	test('SET-2: Edit in facade.json uses the live status path and asks Framework to create only a missing file', async () => {
 		const requests: TestRequest[] = [];
 		const opened: { file: string; preview: boolean; text: string }[] = [];
 		const errors: string[] = [];
-		const created: string[] = [];
+		const template = '{\n\t// Framework defaults\n}\n';
 		const competing = '{ "yolo": false }\n';
 		let home: string;
 		let file: string;
 		let race: string;
 		let settingsPath: string;
-		let exclusiveLinks = 0;
 		await withDaemon((request, send) => {
 			requests.push(request);
 			if (request.method === 'hello') {
-				send({ id: request.id, result: { ...welcome, ops: ['daemon.status'] } });
+				send({ id: request.id, result: { ...welcome, ops: ['daemon.status', 'cli.list'] } });
+			} else if ((request.params as { op?: string })?.op === 'cli.list') {
+				fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+				fs.writeFileSync(settingsPath, template, { flag: 'wx' });
+				send({ id: request.id, result: { clis: [] } });
 			} else {
 				send({ id: request.id, result: {
 					home, settings_file: settingsPath, build: welcome.build, daemon_pid: welcome.pid, agent_count: 0, machines: [],
@@ -385,34 +421,33 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 					showErrorMessage: async (message: string) => { errors.push(message); }
 				}
 			};
-			const hostFs = new Proxy(fs, { get: (target, key) => key === 'linkSync' ? (source: string, dest: string) => {
-				exclusiveLinks++;
-				// A second writer wins after the command found no file and prepared its temporary file.
-				if (dest === race) { fs.writeFileSync(dest, competing, { flag: 'wx' }); }
-				fs.linkSync(source, dest);
-			} : Reflect.get(target, key) });
-			const { frameworkSettings } = withModules({ vscode, fs: hostFs })<typeof import('../host/framework/settings')>(require.resolve('../host/framework/settings'));
+			const { frameworkSettings } = withModules({ vscode })<typeof import('../host/framework/settings')>(require.resolve('../host/framework/settings'));
 			const link = await connect();
-			const registration = frameworkSettings({ status: () => link.call('daemon.status', {}), log: { event: line => created.push(line) } }).register();
+			const registration = frameworkSettings({
+				status: () => link.call('daemon.status', {}),
+				listClis: () => link.call('cli.list', { scope: { kind: 'local' } })
+			}).register();
 			try {
 				const edit = handlers.get('facade.openSettingsFile') ?? assert.fail('Missing Open Settings File registration.');
 				await edit();
-				assert.strictEqual(fs.readFileSync(file, 'utf8'), '{}\n');
+				assert.strictEqual(fs.readFileSync(file, 'utf8'), template);
 				settingsPath = race;
+				fs.mkdirSync(path.dirname(race), { recursive: true });
+				fs.writeFileSync(race, competing, { flag: 'wx' });
 				await edit();
 				assert.strictEqual(fs.readFileSync(race, 'utf8'), competing);
 				assert.deepStrictEqual(opened, [
-					{ file, preview: false, text: '{}\n' },
+					{ file, preview: false, text: template },
 					{ file: race, preview: false, text: competing },
 				]);
 				assert.deepStrictEqual(fs.readdirSync(path.dirname(file)), ['facade.json']);
 				assert.deepStrictEqual(fs.readdirSync(path.dirname(race)), ['facade.json']);
-				assert.deepStrictEqual([exclusiveLinks, created.length, errors], [2, 1, []]);
+				assert.deepStrictEqual(errors, []);
 				assert.strictEqual(fs.existsSync(path.join(home, 'facade.json')), false, 'The command follows the status path.');
 				settingsPath = 'relative/facade.json';
 				await edit();
 				assert.strictEqual(opened.length, 2);
-				assert.deepStrictEqual(errors, ['Facade Framework did not return an absolute path to facade.json.']);
+				assert.deepStrictEqual(errors, ['Could not open facade.json: Facade Code did not provide its path.']);
 			} finally {
 				registration.dispose();
 				link.dispose();
@@ -420,7 +455,10 @@ suite('Facade Framework connection (ARCHITECTURE-1.4)', () => {
 		}, true);
 		assert.deepStrictEqual(requests.map(({ method, params }) => [method, params]), [
 			['hello', { api_versions: [1], build, kind: 'ide' }],
-			...Array.from({ length: 3 }, () => ['call', { op: 'daemon.status', args: {} }]),
+			['call', { op: 'daemon.status', args: {} }],
+			['call', { op: 'cli.list', args: { scope: { kind: 'local' } } }],
+			['call', { op: 'daemon.status', args: {} }],
+			['call', { op: 'daemon.status', args: {} }],
 		]);
 	});
 

@@ -8,9 +8,10 @@ import * as fs from 'fs';
 import type * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
+import * as vscode from 'vscode';
 import { connectWithin, type Reached } from '../../base/connect';
 import type { ChangedParams, ErrorBody, WatchEndedParams } from '../../base/frameworkProtocol';
-import { messageOf } from '../../base/errors';
+import { clauseOf, messageOf } from '../../base/errors';
 import { lineReader } from '../../base/lines';
 import { DaemonError } from './daemonTypes';
 
@@ -20,6 +21,52 @@ export interface DaemonOptions {
 	readonly startupObserverProgram?: string;
 	readonly build: string;
 	log(line: string): void;
+}
+
+/** How a window's start failed (WIN-15 to WIN-17). `program`: Facade Framework's program itself could not be run. */
+export type StartupFailure = { kind: 'windowsSecurity' } | { kind: 'version' }
+	| { kind: 'missing' } | { kind: 'otherUser'; folder: string } | { kind: 'other'; reason: string; reloadHelps: boolean; program: boolean };
+
+class SocketFolderOwnerError extends Error {
+	constructor(readonly folder: string) {
+		super(`Facade Framework will not connect: ${folder} is not a folder of this user.`);
+	}
+}
+
+class ProgramStartError extends Error {
+	constructor(program: string, cause: Error) {
+		super(`Could not run ${program}: ${messageOf(cause)}`, { cause });
+	}
+}
+
+class ConnectionError extends DaemonError {
+	constructor(message: string, english: string, readonly reloadHelps = true) {
+		super(message, 'unavailable', { reason: 'unavailable' }, undefined, undefined, english);
+	}
+}
+
+/** Classifies the startup failure for the editor. The exception retains the context for its log. */
+export function startupFailureOf(error: unknown): StartupFailure {
+	let program = false;
+	while (error instanceof Error) {
+		if (error instanceof SocketFolderOwnerError) {
+			return { kind: 'otherUser', folder: error.folder };
+		}
+		if (error instanceof DaemonError && error.reason === 'protocol_incompatible') { return { kind: 'version' }; }
+		if (error instanceof ProgramStartError) {
+			program = true;
+			const cause = error.cause as NodeJS.ErrnoException;
+			const { code, errno } = cause;
+			if (process.platform === 'win32' &&
+				[code, errno].some(value => ['ENOENT', '225', '226', '5', 'EACCES', 'EPERM'].includes(String(value)))) {
+				return { kind: 'windowsSecurity' };
+			}
+			if (code === 'ENOENT') { return { kind: 'missing' }; }
+		}
+		if (error.cause === undefined) { break; }
+		error = error.cause;
+	}
+	return { kind: 'other', reason: clauseOf(messageOf(error).trim()), reloadHelps: error instanceof ConnectionError && error.reloadHelps, program };
 }
 
 /** The daemon's socket for `home` (PROTOCOL "Connect to the daemon"): the home's path exactly as the program was started with it. */
@@ -47,7 +94,7 @@ function socketFolderIsOurs(dir: string): boolean {
 		throw err;
 	}
 	if (!stat.isDirectory() || stat.uid !== (process.getuid?.() ?? os.userInfo().uid)) {
-		throw new Error(`Facade Framework will not connect: ${dir} is not a folder of this user.`);
+		throw new SocketFolderOwnerError(dir);
 	}
 	return true;
 }
@@ -55,7 +102,7 @@ function socketFolderIsOurs(dir: string): boolean {
 /** Opens one socket to this user's framework, before hello. */
 export async function connectDaemonSocket(home: string, waitMs: number): Promise<Reached> {
 	const socket = daemonSocketPath(home);
-	// On Windows the extension relies on the daemon pipe's DACL (ARCHITECTURE-1.4,
+	// On Windows the extension relies on the daemon pipe's DACL (CALL-1,
 	// PROTOCOL "Connect to the daemon"). The folder check is Unix's.
 	if (process.platform !== 'win32' && !socketFolderIsOurs(path.dirname(socket))) {
 		return { absent: true, reason: 'the socket folder does not exist yet' };
@@ -67,9 +114,39 @@ export function unavailable(message: string): DaemonError {
 	return new DaemonError(message, 'unavailable', { reason: 'unavailable' });
 }
 
+export function connectionClosed(): DaemonError {
+	return new ConnectionError(vscode.l10n.t('the connection to Facade Code closed'), 'the connection to Facade Code closed');
+}
+
+/** Whether a call failed in the connection itself: it closed, or no answer came in time. The call may or may not have run. */
+export function isConnectionError(error: unknown): boolean {
+	return error instanceof ConnectionError;
+}
+
+export function responseTimeout(ms: number, reloadHelps = true): DaemonError {
+	const seconds = Math.max(1, Math.ceil(ms / 1_000));
+	return new ConnectionError(vscode.l10n.t('Facade Code did not respond in {0} seconds', seconds),
+		`Facade Code did not respond in ${seconds} seconds`, reloadHelps);
+}
+
+/**
+ * Facade Framework's refusal in its own words, with the command that repairs it where it gave one - a sign-in's
+ * `facade machine add` (`ssh_interaction_required`, DAPI-38) - so that the person knows what to run (rule 1).
+ */
 export function errorOf(body: ErrorBody | undefined): DaemonError {
 	const data = body?.data && typeof body.data.reason === 'string' ? body.data : { reason: 'internal' as const };
-	return new DaemonError(body?.message ?? 'Facade Framework answered with an error.', data.reason, data, body?.code);
+	const message = body?.message;
+	if (typeof message !== 'string' || !message.trim()) {
+		return new DaemonError(vscode.l10n.t('Facade Code returned an error'), data.reason, data, body?.code,
+			undefined, 'Facade Code returned an error');
+	}
+	const command = data.details?.command;
+	if (!Array.isArray(command) || !command.length || !command.every(word => typeof word === 'string')) {
+		return new DaemonError(message, data.reason, data, body?.code);
+	}
+	const shown = command.map(word => /[\s'"]/u.test(word) ? JSON.stringify(word) : word).join(' ');
+	return new DaemonError(`${message.trim()} ${vscode.l10n.t("Run '{0}'.", shown)}`, data.reason, data, body?.code,
+		undefined, `${message.trim()} Run '${shown}'.`);
 }
 
 function startupRefusal(stdout: string): DaemonError | undefined {
@@ -132,23 +209,38 @@ export async function waitForStartup(options: DaemonOptions, ticket: StartupTick
 	const program = options.startupObserverProgram ?? options.program;
 	const words = ['--await-startup'];
 	if (ticket) { words.push(ticket.generation, String(ticket.pid), ticket.birth); }
+	const began = process.hrtime.bigint();
 	const stdout = await startupCommand(options, program, words, signal, true);
+	const elapsedMs = Number(process.hrtime.bigint() - began) / 1_000_000;
 	const ready = startupLine<{ pid: number; deadlineNs: string }>(stdout, 'facade-startup-ready ');
-	if (!ready || !Number.isSafeInteger(ready.pid) || ready.pid <= 0
+	if (!ready) {
+		throw responseTimeout(elapsedMs);
+	}
+	if (!Number.isSafeInteger(ready.pid) || ready.pid <= 0
 		|| typeof ready.deadlineNs !== 'string' || !/^[0-9]{1,20}$/.test(ready.deadlineNs)) {
-		throw unavailable('Facade Framework did not identify the daemon that completed startup.');
+		options.log('Facade Framework did not identify the daemon that completed startup.');
+		throw responseTimeout(elapsedMs, false);
 	}
-	const deadlineNs = BigInt(ready.deadlineNs);
-	if (deadlineNs - process.hrtime.bigint() > 180_000_000_000n) {
-		throw unavailable('Facade Framework returned an invalid startup deadline.');
+	return { pid: ready.pid, deadlineNs: BigInt(ready.deadlineNs) };
+}
+
+function launcherFailure(stdout: string, stderr: string, code: number | null, elapsedMs: number): Error {
+	// The native launcher prints its error chain as "facade: step: reason; see log".
+	const diagnostic = stderr.trim().split(/\r?\n/).findLast(line => line.startsWith('facade: '));
+	const reason = diagnostic?.split('; see ', 1)[0].split(': ').at(-1);
+	const deadline = reason?.match(/^(?:the (\d+)-second startup limit elapsed|startup made no progress for (\d+) seconds|Facade startup deadline elapsed before editor hello)(?: \(|$)/);
+	if (deadline) {
+		const seconds = deadline[1] ?? deadline[2];
+		return responseTimeout(seconds === undefined ? elapsedMs : Number(seconds) * 1_000);
 	}
-	return { pid: ready.pid, deadlineNs };
+	return new Error(reason || stdout.trim() || stderr.trim() || `the program exited with code ${code}`);
 }
 
 function startupCommand(
 	options: Pick<DaemonOptions, 'home' | 'log'>, program: string, words: string[], signal: AbortSignal | undefined,
 	report: boolean
 ): Promise<string> {
+	const began = process.hrtime.bigint();
 	return new Promise((resolve, reject) => {
 		const child = spawn(program, ['daemon', ...words], {
 			env: { ...process.env, FACADE_HOME: options.home, FACADE_EDITOR_STARTUP_REPORT: '1',
@@ -162,7 +254,7 @@ function startupCommand(
 			stderr += chunk;
 			if (report) { options.log(chunk.trimEnd()); }
 		});
-		child.once('error', err => reject(new Error(`Could not run ${program}: ${messageOf(err)}`)));
+		child.once('error', err => reject(new ProgramStartError(program, err)));
 		child.once('close', code => {
 			const detail = [stdout.trim(), stderr.trim()].filter(Boolean).join('\n');
 			if (code === 0) {
@@ -172,7 +264,8 @@ function startupCommand(
 				resolve(stdout);
 			} else {
 				reject(startupRefusal(stdout) ??
-					new Error(`${program} daemon ${words[0]} exited with code ${code}${detail ? `\n${detail}` : ''}`));
+					new Error(`${program} daemon ${words[0]} exited with code ${code}${detail ? `\n${detail}` : ''}`,
+						{ cause: launcherFailure(stdout, stderr, code, Number(process.hrtime.bigint() - began) / 1_000_000) }));
 			}
 		});
 	});
@@ -202,7 +295,7 @@ export class Connection {
 			const waiting = [...this.pending.values()];
 			this.pending.clear();
 			for (const settle of waiting) {
-				settle({ error: unavailable('The connection to Facade Framework closed: the call may or may not have run.') });
+				settle({ error: connectionClosed() });
 			}
 		});
 	}
@@ -214,7 +307,7 @@ export class Connection {
 	/** Sends a request and answers with its response: `settle` runs as the response is read, before any later line is. */
 	send(method: string, params: object, settle: (outcome: Outcome) => void): void {
 		if (!this.active) {
-			settle({ error: unavailable('The connection to Facade Framework is closed.') });
+			settle({ error: connectionClosed() });
 			return;
 		}
 		const id = this.nextId++;

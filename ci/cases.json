@@ -396,7 +396,20 @@
       "test": {
         "runner": "extension-unit",
         "target": "host.activation.test",
-        "name": "A window whose Facade Extension cannot start says what helps (ARCHITECTURE-2.2, UX-2.4) Facade Extension: Home that the person set is this window's Facade home before anything reads it: FACADE_HOME for what the window starts, and for its terminals; never set, FACADE_HOME is left as it is (ARCHITECTURE-3.1)"
+        "name": "A window whose Facade Extension cannot start says what helps (WIN-32, WIN-4) Facade Extension: Home that the person set is this window's Facade home before anything reads it: FACADE_HOME for what the window starts, and for its terminals; never set, FACADE_HOME is left as it is (WIN-4, WIN-7)"
+      }
+    },
+    {
+      "id": "extension/legacy-cutover/request/claim",
+      "assertion": "Claim the released supervisor's runs of the reloading workspace before stopping them, and nothing of another workspace.",
+      "stage": "pr",
+      "existing_tests": [
+        "extension/src/test/host.legacyCutover.test.ts"
+      ],
+      "test": {
+        "runner": "extension-unit",
+        "target": "host.legacyCutover.test",
+        "name": "Scoped legacy cutover stops this workspace’s agents at the released home-suffixed supervisor without any registry (WIN-24)"
       }
     },
     {
@@ -409,7 +422,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "legacySupervisor.test",
-        "name": "Legacy supervisor transport (ARCHITECTURE-1.4) observes the released supervisor with read-only requests"
+        "name": "Legacy supervisor transport (WIN-24) observes the released supervisor with read-only requests"
       }
     },
     {
@@ -422,7 +435,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "legacySupervisor.test",
-        "name": "Legacy supervisor transport (ARCHITECTURE-1.4) observes the released supervisor with read-only requests"
+        "name": "Legacy supervisor transport (WIN-24) observes the released supervisor with read-only requests"
       }
     },
     {
@@ -435,7 +448,21 @@
       "test": {
         "runner": "extension-unit",
         "target": "legacySupervisor.test",
-        "name": "Legacy supervisor transport (ARCHITECTURE-1.4) observes the released supervisor with read-only requests"
+        "name": "Legacy supervisor transport (WIN-24) observes the released supervisor with read-only requests"
+      }
+    },
+    {
+      "id": "extension/legacy-cutover/request/terminate",
+      "assertion": "Stop exactly the reloading workspace's released runs and confirm each exit before their sessions resume.",
+      "stage": "pr",
+      "existing_tests": [
+        "extension/src/test/host.legacyCutover.test.ts",
+        "extension/src/test/integration/cutover.ts"
+      ],
+      "test": {
+        "runner": "extension-unit",
+        "target": "host.legacyCutover.test",
+        "name": "Scoped legacy cutover stops this workspace’s agents at the released home-suffixed supervisor without any registry (WIN-24)"
       }
     },
     {
@@ -729,7 +756,7 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: a person starts and closes claude (J07) Resuming opens the saved cwd and exact session ID, with the implementation's Pin behavior"
+        "name": "Journey: a person starts and closes claude (J07) AGENT-6, TAB-27: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab's follow each other both ways"
       }
     },
     {
@@ -869,45 +896,12 @@
       }
     },
     {
-      "id": "extension/vscode-framework/command/facade.copyAgentReference",
-      "assertion": "Verify the clipboard receives the complete machine-qualified address of the target card, including when another card shares its display name.",
-      "stage": "pr",
-      "existing_tests": [
-        "extension/src/test/catalog.test.ts:35",
-        "extension/src/test/panel.view.test.ts:61",
-        "extension/src/test/commands.test.ts"
-      ],
-      "test": {
-        "runner": "extension-unit",
-        "target": "commands.test",
-        "name": "Facade Framework agent command targets (UX-3.1, PANEL-4.2) PANEL-2.2, 4.2: a card's menu names its exact run, including same-numbered agents on two machines"
-      }
-    },
-    {
-      "id": "extension/vscode-framework/command/facade.deleteAgent",
-      "assertion": "Remove the selected stopped or running agent. Verify its card, tab and workspace Pin are cleared and a running target stops. A saved native session remains discoverable under a new identity.",
-      "stage": "pr",
-      "existing_tests": [
-        "extension/src/test/integration/framework.it.ts:94",
-        "extension/src/test/integration/mcp.it.ts:887",
-        "extension/src/test/integration/frameworkMultiWindowDriver.ts:399",
-        "extension/src/test/catalog.test.ts:34"
-      ],
-      "test": {
-        "runner": "extension-editor",
-        "implementation": "framework",
-        "journey": "multi-window",
-        "built_in": "claude",
-        "name": "multi-window"
-      }
-    },
-    {
       "id": "extension/vscode-framework/command/facade.filter",
-      "assertion": "Apply an intended location filter and verify card membership and counts.",
+      "assertion": "Apply This Workspace and All Agents and verify card membership, the hidden count and both empty states.",
       "stage": "pr",
       "existing_tests": [
         "extension/src/test/integration/journey.it.ts",
-        "extension/src/test/integration/journey.it.ts:530",
+        "extension/src/test/integration/journey.it.ts:579",
         "extension/src/test/integration/frameworkMultiWindowDriver.ts:142",
         "extension/src/test/catalog.test.ts:38"
       ],
@@ -916,16 +910,50 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: a person starts and closes claude (J07) PANEL-1.2, 2.3: a card's location filter keeps the count; with no card left the page says none is in its location, and its Clear Filter shows every agent again"
+        "name": "Journey: a person starts and closes claude (J07) VIEW-6, VIEW-7, PICK-11, PICK-45: Auto shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing; the filtered empty page counts the others and Show All Agents shows them; with none left, No running agents"
       }
     },
     {
-      "id": "extension/vscode-framework/command/facade.filterOn",
-      "assertion": "Open the active-filter command, change the filter and verify its context state.",
+      "id": "extension/vscode-framework/command/facade.goToAgent",
+      "assertion": "List every running agent grouped by machine, open the chosen one's terminal and select its card, adding it to no workspace.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/catalog.test.ts:48"
-      ]
+        "extension/src/test/pickers.test.ts",
+        "extension/src/test/integration/journey.it.ts"
+      ],
+      "test": {
+        "runner": "extension-editor",
+        "implementation": "framework",
+        "journey": "journeys",
+        "built_in": "claude",
+        "name": "Journey: a person starts and closes claude (J07) VIEW-6, VIEW-7, PICK-11, PICK-45: Auto shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing; the filtered empty page counts the others and Show All Agents shows them; with none left, No running agents"
+      }
+    },
+    {
+      "id": "extension/vscode-framework/command/facade.installCommand",
+      "assertion": "Offer the command only while facade is missing from the terminals' PATH, ask first, add the folder to PATH and stop offering it.",
+      "stage": "pr",
+      "existing_tests": [
+        "extension/src/test/installCommand.test.ts"
+      ],
+      "test": {
+        "runner": "extension-unit",
+        "target": "installCommand.test",
+        "name": "Install 'facade' Command in PATH (TAB-42) Linux: offered while the command is missing; asks first, then adds the line to ~/.profile and ~/.bashrc once, and is gone"
+      }
+    },
+    {
+      "id": "extension/vscode-framework/command/facade.manageMachines",
+      "assertion": "List this computer's machines and rename, remove or add one through Shell's own machine commands.",
+      "stage": "pr",
+      "existing_tests": [
+        "extension/src/test/pickers.test.ts"
+      ],
+      "test": {
+        "runner": "extension-unit",
+        "target": "pickers.test",
+        "name": "Pickers: Go to Agent and Manage Machines (PICK-41, PICK-47) PICK-47, PICK-48, PICK-51: Manage Machines lists this machine first as Local, saying no state, the others with theirs, then Add Machine...; a machine's step renames it through Facade Framework, which alone judges the name"
+      }
     },
     {
       "id": "extension/vscode-framework/command/facade.moveDown",
@@ -938,7 +966,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "commands.test",
-        "name": "Facade Framework agent command targets (UX-3.1, PANEL-4.2) PANEL-2.2, 4.2: a card's menu names its exact run, including same-numbered agents on two machines"
+        "name": "Facade Framework agent command targets (CMD-7, VIEW-44) VIEW-44: a card's menu names its exact run, including same-numbered agents on two machines; the palette acts on the selected card"
       }
     },
     {
@@ -952,7 +980,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "commands.test",
-        "name": "Facade Framework agent command targets (UX-3.1, PANEL-4.2) PANEL-2.2, 4.2: a card's menu names its exact run, including same-numbered agents on two machines"
+        "name": "Facade Framework agent command targets (CMD-7, VIEW-44) VIEW-44: a card's menu names its exact run, including same-numbered agents on two machines; the palette acts on the selected card"
       }
     },
     {
@@ -970,20 +998,6 @@
         "journey": "journeys",
         "built_in": "claude",
         "name": "Journey: a person starts and closes claude (J07) New Agent with the preselected CLI creates the card and terminal at once, and its CLI runs in the folder"
-      }
-    },
-    {
-      "id": "extension/vscode-framework/command/facade.newWorktree",
-      "assertion": "Create the standalone worktree through native Git, refresh the location catalog and start no agent.",
-      "stage": "pr",
-      "existing_tests": [
-        "extension/src/test/worktrees.editor.test.ts",
-        "extension/src/test/worktrees.test.ts"
-      ],
-      "test": {
-        "runner": "extension-unit",
-        "target": "worktrees.test",
-        "name": "Worktrees: native creation from a selected checkout (WORKTREES-2, 4.1-4.3; VERIFICATION W01-W03) create makes it through the editor's API at the planned path from the planned commit, Git confirms it, and it becomes a location - no window, no workspace folder (W01, W03)"
       }
     },
     {
@@ -1014,23 +1028,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "frameworkConnection.test",
-        "name": "Facade Framework connection (ARCHITECTURE-1.4) Open Settings File uses the live absolute status path and preserves an exclusive creator"
-      }
-    },
-    {
-      "id": "extension/vscode-framework/command/facade.openTerminal",
-      "assertion": "Start a Managed Agent from Shell with VS Code open. See its card appear before an editor terminal opens. Open that card and verify the underlying process stays the same.",
-      "stage": "pr",
-      "existing_tests": [
-        "extension/src/test/integration/frameworkMultiWindow.ts",
-        "extension/src/test/integration/frameworkMultiWindowDriver.ts"
-      ],
-      "test": {
-        "runner": "extension-editor",
-        "implementation": "framework",
-        "journey": "shell-handoff",
-        "built_in": "codex",
-        "name": "shell-handoff"
+        "name": "Facade Framework connection (WIN-10) SET-2: Edit in facade.json uses the live status path and asks Framework to create only a missing file"
       }
     },
     {
@@ -1047,7 +1045,7 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: a person starts and closes claude (J07) Resuming opens the saved cwd and exact session ID, with the implementation's Pin behavior"
+        "name": "Journey: a person starts and closes claude (J07) AGENT-6, TAB-27: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab's follow each other both ways"
       }
     },
     {
@@ -1071,17 +1069,8 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: a person starts and closes claude (J07) Resuming opens the saved cwd and exact session ID, with the implementation's Pin behavior"
+        "name": "Journey: a person starts and closes claude (J07) AGENT-6, TAB-27: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab's follow each other both ways"
       }
-    },
-    {
-      "id": "extension/vscode-framework/command/facade.revealAgent",
-      "assertion": "Pass the exact run ID to Reveal Agent and verify it opens that running agent terminal, with no new process. A stale ID leaves current focus and selection intact.",
-      "stage": "pr",
-      "existing_tests": [
-        "extension/src/test/commands.test.ts",
-        "extension/src/test/catalog.test.ts"
-      ]
     },
     {
       "id": "extension/vscode-framework/command/facade.showAgentDetails",
@@ -1091,22 +1080,6 @@
         "extension/src/test/catalog.test.ts:37",
         "extension/src/test/commands.test.ts:359"
       ]
-    },
-    {
-      "id": "extension/vscode-framework/command/facade.showAgentsLog",
-      "assertion": "Open Agents Log via the command and verify the document displays events from the selected daemon, including a known event from the isolated workspace.",
-      "stage": "pr",
-      "existing_tests": [
-        "extension/src/test/integration/journey.it.ts",
-        "extension/src/test/integration/journey.it.ts:550"
-      ],
-      "test": {
-        "runner": "extension-editor",
-        "implementation": "framework",
-        "journey": "journeys",
-        "built_in": "claude",
-        "name": "Journey: a person starts and closes claude (J07) CLIS-4.1, ARCHITECTURE-3.3: Show Agent Command Line shows each CLI as a start in this folder would have it, starting none; Show Agents Log shows the log"
-      }
     },
     {
       "id": "extension/vscode-framework/command/facade.stopAgent",
@@ -1139,25 +1112,8 @@
         "implementation": "framework",
         "journey": "journeys",
         "built_in": "claude",
-        "name": "Journey: a person starts and closes claude (J07) Resuming opens the saved cwd and exact session ID, with the implementation's Pin behavior"
+        "name": "Journey: a person starts and closes claude (J07) AGENT-6, TAB-27: Resuming opens the saved cwd and exact session ID, and its Pin and the native tab's follow each other both ways"
       }
-    },
-    {
-      "id": "extension/webview-framework/action/clearFilter",
-      "assertion": "Clear the active filter and observe the restored card set.",
-      "stage": "pr",
-      "existing_tests": [
-        "extension/src/test/panel.view.test.ts:195",
-        "extension/src/test/webview.test.ts:1498"
-      ]
-    },
-    {
-      "id": "extension/webview-framework/action/continueSession",
-      "assertion": "Open Resume Agent from the Facade Framework panel and verify the chosen native session resumes once with its stable Facade Framework identity where retained.",
-      "stage": "pr",
-      "existing_tests": [
-        "extension/src/test/panel.view.test.ts:301"
-      ]
     },
     {
       "id": "extension/webview-framework/action/new",
@@ -1175,14 +1131,6 @@
       "existing_tests": [
         "extension/src/test/panel.view.test.ts:188",
         "extension/src/test/webview.test.ts:121"
-      ]
-    },
-    {
-      "id": "extension/webview-framework/action/openFolder",
-      "assertion": "Invoke the expected folder selection from the empty panel.",
-      "stage": "pr",
-      "existing_tests": [
-        "extension/src/test/panel.view.test.ts:216"
       ]
     },
     {
@@ -1204,6 +1152,23 @@
       ]
     },
     {
+      "id": "extension/webview-framework/action/resume",
+      "assertion": "Resume Agent on the empty panel opens Resume Agent; the chosen agent or saved session resumes once.",
+      "stage": "pr",
+      "existing_tests": [
+        "extension/src/test/panel.view.test.ts"
+      ]
+    },
+    {
+      "id": "extension/webview-framework/action/showAll",
+      "assertion": "Show All Agents on the filtered empty page sets the filter to All Agents and shows every running agent.",
+      "stage": "pr",
+      "existing_tests": [
+        "extension/src/test/panel.view.test.ts",
+        "extension/src/test/webview.test.ts"
+      ]
+    },
+    {
       "id": "extension/webview-framework/action/unpin",
       "assertion": "Use the panel Unpin button for an exact run and verify the returned state clears its Pin while other cards retain theirs.",
       "stage": "pr",
@@ -1222,6 +1187,15 @@
       ]
     },
     {
+      "id": "extension/webview-framework/host-to-page/inspected",
+      "assertion": "Answer a card's opening details to the page that asked alone: its CLI's title or -, and its location read again on its machine.",
+      "stage": "pr",
+      "existing_tests": [
+        "extension/src/test/panel.view.test.ts",
+        "extension/src/test/webview.test.ts"
+      ]
+    },
+    {
       "id": "extension/webview-framework/host-to-page/outcome",
       "assertion": "Resolve the pending open action with its exact action ID and current page token. On failure restore the selected highlight. Ignore an outcome belonging to an earlier page.",
       "stage": "pr",
@@ -1233,7 +1207,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "webview.test",
-        "name": "The agent panel in Chromium the Facade Framework cards, revision and pending open belong to the current page and exact action ID (PANEL-3.1, 3.2)"
+        "name": "The agent panel in Chromium the Facade Framework cards, revision and pending open belong to the current page and exact action ID (VIEW-59)"
       }
     },
     {
@@ -1257,7 +1231,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "webview.test",
-        "name": "The agent panel in Chromium the Facade Framework cards, revision and pending open belong to the current page and exact action ID (PANEL-3.1, 3.2)"
+        "name": "The agent panel in Chromium the Facade Framework cards, revision and pending open belong to the current page and exact action ID (VIEW-59)"
       }
     },
     {
@@ -1272,7 +1246,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "panel.view.test",
-        "name": "The panel's view: what it takes from its webview, and which page it answers (PANEL-1.1, 3.1, 3.2) the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)"
+        "name": "The panel's view: what it takes from its webview, and which page it answers (VIEW-1, VIEW-59, VIEW-61) the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (VIEW-59, VIEW-60)"
       }
     },
     {
@@ -1286,8 +1260,17 @@
       "test": {
         "runner": "extension-unit",
         "target": "panel.view.test",
-        "name": "The panel's view: what it takes from its webview, and which page it answers (PANEL-1.1, 3.1, 3.2) the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)"
+        "name": "The panel's view: what it takes from its webview, and which page it answers (VIEW-1, VIEW-59, VIEW-61) the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (VIEW-59, VIEW-60)"
       }
+    },
+    {
+      "id": "extension/webview-framework/page-to-host/inspect",
+      "assertion": "Ask for a card's details as they open, with the current page and the exact run ID.",
+      "stage": "pr",
+      "existing_tests": [
+        "extension/src/test/panel.view.test.ts",
+        "extension/src/test/webview.test.ts"
+      ]
     },
     {
       "id": "extension/webview-framework/page-to-host/motion",
@@ -1308,7 +1291,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "panel.view.test",
-        "name": "The panel's view: what it takes from its webview, and which page it answers (PANEL-1.1, 3.1, 3.2) the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)"
+        "name": "The panel's view: what it takes from its webview, and which page it answers (VIEW-1, VIEW-59, VIEW-61) the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (VIEW-59, VIEW-60)"
       }
     },
     {
@@ -1321,7 +1304,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "host.activation.test",
-        "name": "A window whose Facade Extension cannot start says what helps (ARCHITECTURE-2.2, UX-2.4) the identity command answers the current session with the persisted window token and component version, refuses stale sessions and leaves damaged records intact (ARCHITECTURE-2.2)"
+        "name": "A window whose Facade Extension cannot start says what helps (WIN-32, WIN-4) the identity command answers the current session with the persisted window token and component version, refuses stale sessions and leaves damaged records intact (WIN-32)"
       }
     },
     {
@@ -1441,7 +1424,7 @@
       "test": {
         "runner": "extension-unit",
         "target": "windowTerminals.test",
-        "name": "Window terminal registration: actual objects across workspace host generations ARCHITECTURE-2.2, LIFECYCLE-3.5: after pinned tabs open, retirement includes hidden and confirmed unrecreated runs"
+        "name": "Window terminal registration: actual objects across workspace host generations WIN-34, TAB-36: after pinned tabs open, retirement includes hidden and confirmed unrecreated runs"
       }
     },
     {

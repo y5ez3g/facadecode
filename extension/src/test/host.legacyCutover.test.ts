@@ -11,7 +11,7 @@ import * as path from 'path';
 import type { AgentInfo } from '../base/frameworkProtocol';
 import { processStartTimeAsync } from '../base/system';
 import type { FrameworkPin } from '../core/ports';
-import { approveLegacyCutover, checkLegacyCutover, legacyPinMigration } from '../host/legacyCutover';
+import { legacyPinMigration, stopLegacyRuns } from '../host/legacyCutover';
 import type { LegacySessionPin } from '../host/legacyPins';
 import { PTYD_PROTOCOL, ptydSocketPath } from '../host/migration/supervisor';
 import { TestEmitter, withModules } from './withModules';
@@ -55,6 +55,7 @@ async function fixture(published = true) {
 	const effects: string[] = [];
 	const sockets = new Set<net.Socket>();
 	let listAvailable = true;
+	let stopConfirmed = true;
 	const server = net.createServer(socket => {
 		sockets.add(socket);
 		socket.on('close', () => sockets.delete(socket));
@@ -64,7 +65,7 @@ async function fixture(published = true) {
 			const lines = (pending + data).split('\n');
 			pending = lines.pop() ?? '';
 			for (const line of lines) {
-				const { id, method } = JSON.parse(line);
+				const { id, method, params } = JSON.parse(line);
 				let result: unknown;
 				if (method === 'hello') {
 					result = { protocol: 17, pid, build };
@@ -79,10 +80,14 @@ async function fixture(published = true) {
 						...(row.uncertain ? { uncertain: true } : {}),
 						meta: { environment: 'local', cli: 'codex', builtIn: 'codex', sessionId: row.session, pin: row.pin },
 					}));
-				} else if (method === 'claim' || method === 'terminate') {
-					effects.push(method);
-					socket.write(JSON.stringify({ id, error: 'Scope must remain read-only' }) + '\n');
-					continue;
+				} else if (method === 'claim') {
+					effects.push(`claim ${params.owner} ${params.generation}`);
+					result = null;
+				} else if (method === 'terminate') {
+					effects.push(`terminate ${params.run}`);
+					const row = rows.find(each => each.run === params.run);
+					if (row && stopConfirmed) { row.ended = true; }
+					result = stopConfirmed ? 'terminated' : 'unconfirmed';
 				} else {
 					assert.fail(`Unexpected legacy request ${method}`);
 				}
@@ -94,6 +99,7 @@ async function fixture(published = true) {
 	return {
 		home, journal, claimFile, registry, registryFile, lockFile, rows, effects,
 		setListAvailable(available: boolean) { listAvailable = available; },
+		setStopConfirmed(confirmed: boolean) { stopConfirmed = confirmed; },
 		savePins(owner: string, pins: unknown[]) {
 			const workspace = path.join(home, 'workspaces', owner);
 			fs.mkdirSync(workspace, { recursive: true });
@@ -109,7 +115,7 @@ async function fixture(published = true) {
 }
 
 suite('Scoped legacy cutover', () => {
-	test('a previously confirmed shared Pin retries exact inspection after a disconnect (RULES-6.4)', async () => {
+	test('a previously confirmed shared Pin retries exact inspection after a disconnect (AGENT-31)', async () => {
 		const wanted = pin('second-workspace-pin');
 		const agent: AgentInfo = {
 			reference: REFERENCE, address: 'a7@this-machine', type: 'managed', name: 'Fixture',
@@ -153,6 +159,7 @@ suite('Scoped legacy cutover', () => {
 				reportLegacyPinFailure: () => false,
 			},
 			locations: { onDidChange: disposal, snapshot: () => ({ locations: [] }) },
+			terminals: { onDidRequestRename: disposal, onDidPinTab: disposal, onDidCloseMarkedTab: disposal, setLabels: () => undefined, pinnedOpened: () => undefined },
 			onDidChangeMachineNames: disposal, machineName: () => undefined,
 			notifyError: assert.fail, log: { event: assert.fail },
 		} as never);
@@ -172,22 +179,18 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('discovers the released home-suffixed supervisor without any registry (ARCHITECTURE-1.4)', async () => {
+	test('stops this workspace’s agents at the released home-suffixed supervisor without any registry (WIN-24)', async () => {
 		const f = await fixture(false);
 		const other = await fixture(false);
 		try {
-			const scope = { owner: A };
 			const saved = pin('pin-a', 'scope-a');
 			assert.ok(!fs.existsSync(f.registry));
 			assert.deepStrictEqual(await legacyPinMigration(f.home, A).recover(saved, () => ({ attempted: false }),
 				async () => assert.fail('the unpublished supervisor still holds this session')), { kind: 'deferred' });
-			const offered = (await checkLegacyCutover(f.home, scope)).plan;
-			assert.ok(offered);
-			assert.deepStrictEqual(offered.runs.map(run => run.run), [RUN_A]);
-			assert.ok(await approveLegacyCutover(f.home, scope, offered));
-			assert.strictEqual((await checkLegacyCutover(f.home, scope)).ready, true);
-			assert.deepStrictEqual(f.effects, []);
-			assert.strictEqual(f.rows[0].ended, false);
+			const stop = await stopLegacyRuns(f.home, A);
+			assert.deepStrictEqual([stop.stopped.map(run => run.run), stop.unconfirmed], [[RUN_A], []]);
+			assert.deepStrictEqual(f.effects, [`claim ${A} 2`, `terminate ${RUN_A}`], 'a newer activation of the workspace stops its run');
+			assert.deepStrictEqual([f.rows[0].ended, f.rows[1].ended], [true, false], 'another workspace’s agent runs on');
 			assert.strictEqual(other.rows[0].ended, false, 'identical run IDs on a different resolved home are outside the scope');
 			assert.deepStrictEqual(other.effects, []);
 		} finally {
@@ -196,7 +199,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('defers a new Pin recovery when released supervisor enumeration fails (ARCHITECTURE-1.4)', async () => {
+	test('defers a new Pin recovery when released supervisor enumeration fails (WIN-30)', async () => {
 		const f = await fixture();
 		try {
 			f.rows.forEach(row => { row.ended = true; });
@@ -229,41 +232,32 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('preserves exact consent and the frozen Pin across reloads (ARCHITECTURE-1.4)', async () => {
+	test('freezes the saved Pins before it stops the workspace’s agents (WIN-25)', async () => {
 		const f = await fixture();
 		try {
 			const saved = pin('pin-a', 'scope-a');
 			f.savePins(A, [saved]);
-			const offered = (await checkLegacyCutover(f.home, { owner: A })).plan;
-			assert.ok(offered);
-			assert.deepStrictEqual((await checkLegacyCutover(f.home, { owner: A })).plan, offered);
-			assert.ok(await approveLegacyCutover(f.home, { owner: A }, offered));
+			const stop = await stopLegacyRuns(f.home, A);
+			assert.deepStrictEqual(stop.stopped, [{ run: RUN_A, cli: 'codex', cwd: '/work/a', sessionId: 'scope-a', pin: 'pin-a' }]);
 			f.savePins(A, []);
-			const reloaded = await checkLegacyCutover(f.home, { owner: A });
-			assert.strictEqual(reloaded.ready, true);
-			assert.strictEqual(reloaded.plan, undefined);
-			assert.deepStrictEqual(legacyPinMigration(f.home, A).snapshot(), offered.snapshots[A]);
-			assert.strictEqual((await checkLegacyCutover(f.home, { owner: B })).plan?.runs[0].owner, B);
-			assert.deepStrictEqual(f.effects, []);
+			assert.deepStrictEqual(await stopLegacyRuns(f.home, A), { stopped: [], unconfirmed: [], facts: [] }, 'a reload stops nothing more');
+			assert.deepStrictEqual(legacyPinMigration(f.home, A).snapshot(), { pins: [saved], unrecognized: [] });
+			assert.deepStrictEqual(f.effects, [`claim ${A} 2`, `terminate ${RUN_A}`]);
+			assert.strictEqual(f.rows[1].ended, false);
 		} finally {
 			await f.dispose();
 		}
 	});
 
-	test('settles a missing queued run only on its exact supervisor’s verified list (ARCHITECTURE-1.4)', async () => {
+	test('settles a missing queued run only on its exact supervisor’s verified list (WIN-27)', async () => {
 		const f = await fixture();
 		try {
-			const scope = { owner: A };
 			const a = legacyPinMigration(f.home, A);
 			const saved = pin('pin-a', 'scope-a');
 			const neverStart = async () => assert.fail('a legacy holder was not cleared');
 			const priorPublication = new Date(Date.now() - 10_000);
 			fs.utimesSync(f.registryFile, priorPublication, priorPublication);
 			f.rows[0].pid = 0;
-			const offered = (await checkLegacyCutover(f.home, scope)).plan;
-			assert.ok(offered);
-			assert.ok(await approveLegacyCutover(f.home, scope, offered));
-			assert.strictEqual((await checkLegacyCutover(f.home, scope)).ready, true);
 			assert.deepStrictEqual(await a.recover(saved, () => ({ attempted: false }), neverStart), { kind: 'deferred' });
 			f.rows.splice(0, 1);
 			fs.renameSync(f.registryFile, `${f.registryFile}.hidden`);
@@ -273,7 +267,6 @@ suite('Scoped legacy cutover', () => {
 			assert.deepStrictEqual(await a.recover(saved, () => ({ attempted: false }), neverStart), { kind: 'deferred' },
 				'a newer listener cannot settle the old queue');
 			fs.unlinkSync(f.lockFile);
-			assert.strictEqual((await checkLegacyCutover(f.home, scope)).ready, true);
 			assert.deepStrictEqual(await a.recover(saved, () => ({ attempted: false }), async () => REFERENCE), { kind: 'confirmed', reference: REFERENCE });
 			assert.deepStrictEqual(f.effects, []);
 		} finally {
@@ -281,52 +274,36 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('preserves the consent gate when a known legacy run cannot be verified (ARCHITECTURE-1.4)', async () => {
+	test('stops nothing while the supervisor cannot list the workspace’s runs (WIN-24)', async () => {
 		const f = await fixture();
 		try {
-			const scope = { owner: A };
 			const other = { ...f.rows[0], run: 'run-cccccccccccccccccccccccccccccccc' };
 			f.rows.push(other);
-			const offered = (await checkLegacyCutover(f.home, scope)).plan;
-			assert.ok(offered);
-			assert.strictEqual(offered.runs.length, 2);
 			f.setListAvailable(false);
-			const pending = await checkLegacyCutover(f.home, scope);
-			assert.strictEqual(pending.ready, false);
-			assert.strictEqual(pending.plan, undefined);
-			assert.strictEqual(pending.unconfirmed, 2);
-			assert.ok(pending.unavailable.some(reason => reason.includes('Could not list the legacy workspace')));
-			assert.strictEqual(await approveLegacyCutover(f.home, scope, offered), false);
-			assert.strictEqual((await checkLegacyCutover(f.home, { owner: B })).ready, true, 'the failed inventory leaves other owners alone');
-			f.setListAvailable(true);
-			f.rows.pop();
-			const partial = await checkLegacyCutover(f.home, scope);
-			assert.strictEqual(partial.ready, false);
-			assert.strictEqual(partial.plan, undefined, 'a partial inventory cannot narrow an outstanding offer');
-			f.rows.push(other);
-			assert.deepStrictEqual((await checkLegacyCutover(f.home, scope)).plan, offered);
-			assert.strictEqual(await approveLegacyCutover(f.home, scope, offered), true);
-			assert.strictEqual((await checkLegacyCutover(f.home, scope)).ready, true);
+			const unavailable = await stopLegacyRuns(f.home, A);
+			assert.deepStrictEqual([unavailable.stopped, unavailable.unconfirmed], [[], []]);
+			assert.ok(unavailable.facts.some(reason => reason.includes('Could not list the legacy workspace')));
 			assert.deepStrictEqual(f.effects, []);
+			f.setListAvailable(true);
+			const stop = await stopLegacyRuns(f.home, A);
+			assert.deepStrictEqual(stop.stopped.map(run => run.run), [RUN_A, other.run]);
+			assert.deepStrictEqual(f.effects, [`claim ${A} 2`, `terminate ${RUN_A}`, `terminate ${other.run}`]);
 		} finally {
 			await f.dispose();
 		}
 	});
 
-	test('opens Facade Framework while an exact uncertain local exit keeps its Pin pending (ARCHITECTURE-1.4)', async () => {
+	test('opens Facade Framework while an unconfirmed stop keeps its Pin pending (WIN-27)', async () => {
 		const f = await fixture();
 		try {
-			const scope = { owner: A };
 			const migration = legacyPinMigration(f.home, A);
 			const saved = pin('pin-a', 'scope-a');
-			f.rows[0].uncertain = true;
-			const offered = (await checkLegacyCutover(f.home, scope)).plan;
-			assert.ok(offered);
-			assert.ok(await approveLegacyCutover(f.home, scope, offered));
-			assert.strictEqual((await checkLegacyCutover(f.home, scope)).ready, true);
+			f.setStopConfirmed(false);
+			const stop = await stopLegacyRuns(f.home, A);
+			assert.deepStrictEqual([stop.stopped, stop.unconfirmed], [[], [RUN_A]]);
+			assert.ok(stop.facts.some(fact => fact.includes('unconfirmed')));
 			assert.deepStrictEqual(await migration.recover(saved, () => ({ attempted: false }),
 				async () => assert.fail('the uncertain exit released the Pin')), { kind: 'deferred' });
-			assert.strictEqual(f.effects.length, 0);
 			f.rows[0].ended = true;
 			assert.deepStrictEqual(await migration.recover(saved, () => ({ attempted: false }), async () => REFERENCE),
 				{ kind: 'confirmed', reference: REFERENCE });
@@ -335,79 +312,32 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('leaves a claimed workspace alone before its run attaches (ARCHITECTURE-1.4)', async () => {
+	test('stops a run another released window shows and keeps the unrecognized Pin entries (WIN-26, WIN-25)', async () => {
 		const f = await fixture();
 		try {
 			const saved = pin('pin-a', 'scope-a');
 			f.savePins(A, [saved, { opaque: true }]);
-			const scope = { owner: A };
 			f.rows[0].attached = true;
-			const offered = (await checkLegacyCutover(f.home, scope)).plan;
-			assert.ok(offered);
-			assert.deepStrictEqual(offered.runs.map(run => run.run), [RUN_A]);
-			assert.deepStrictEqual(offered.snapshots[A], { pins: [saved], unrecognized: [{ opaque: true }] });
-			assert.ok(await approveLegacyCutover(f.home, scope, offered));
-			assert.ok((await checkLegacyCutover(f.home, scope)).ready);
-			assert.strictEqual(f.effects.length, 0);
-			f.rows[0].attached = false;
-			assert.ok((await checkLegacyCutover(f.home, scope)).ready);
-			assert.deepStrictEqual(f.effects, []);
-			assert.deepStrictEqual(JSON.parse(fs.readFileSync(f.claimFile, 'utf8')), CLAIM);
-			assert.strictEqual(f.rows[0].ended, false);
-			assert.strictEqual(f.rows[1].ended, false);
-			assert.deepStrictEqual(legacyPinMigration(f.home, A).snapshot(), offered.snapshots[A]);
+			const stop = await stopLegacyRuns(f.home, A);
+			assert.deepStrictEqual(stop.stopped.map(run => run.run), [RUN_A]);
+			assert.deepStrictEqual(JSON.parse(fs.readFileSync(f.claimFile, 'utf8')).generation, CLAIM.generation + 1,
+				'the stop takes the workspace as its next activation');
+			assert.deepStrictEqual([f.rows[0].ended, f.rows[1].ended], [true, false]);
+			assert.deepStrictEqual(legacyPinMigration(f.home, A).snapshot(), { pins: [saved], unrecognized: [{ opaque: true }] });
 		} finally {
 			await f.dispose();
 		}
 	});
 
-	test('keeps a dispatched stop pending across reload and leaves independent workspaces ready (ARCHITECTURE-1.4)', async function () {
-		if (process.platform === 'win32') { this.skip(); }
-		const f = await fixture();
-		try {
-			fs.writeFileSync(path.join(f.registry, 'unavailable.json'), JSON.stringify({
-				protocol: 16, build: 'abcd123456', pid: process.pid, socket: ptydSocketPath(f.home, 16, 'abcd123456'),
-			}));
-			const scope = { owner: A };
-			const offered = (await checkLegacyCutover(f.home, scope)).plan;
-			assert.ok(offered);
-			assert.ok(await approveLegacyCutover(f.home, scope, offered));
-			const prior = JSON.parse(fs.readFileSync(f.journal, 'utf8'));
-			// A build that could send a stop wrote this receipt before asking the supervisor.
-			Object.assign(prior.runs[0], { stop: 'requested', nativeStop: true });
-			fs.writeFileSync(f.journal, JSON.stringify(prior));
-			const waiting = await checkLegacyCutover(f.home, scope);
-			assert.strictEqual(waiting.ready, false);
-			assert.strictEqual(waiting.unconfirmed, 1);
-			assert.deepStrictEqual(waiting.unavailable, [], 'an unrelated endpoint does not change the pending status');
-			assert.strictEqual((await checkLegacyCutover(f.home, { owner: A })).ready, false, 'reload preserves the dispatch fence');
-			assert.strictEqual((await checkLegacyCutover(f.home, { owner: 'cccccccccccccccc' })).ready, true);
-			assert.deepStrictEqual(f.effects, []);
-			const progress = JSON.parse(fs.readFileSync(f.journal, 'utf8'));
-			assert.deepStrictEqual([progress.runs[0].stop, progress.runs[0].nativeStop], ['requested', true]);
-			assert.deepStrictEqual(await legacyPinMigration(f.home, A).recover(pin('pin-a', 'scope-a'), () => ({ attempted: false }),
-				async () => assert.fail('unconfirmed stop released recovery')), { kind: 'deferred' });
-			f.rows[0].ended = true;
-			assert.strictEqual((await checkLegacyCutover(f.home, { owner: A })).ready, true);
-			assert.deepStrictEqual(f.effects, []);
-		} finally {
-			await f.dispose();
-		}
-	});
-
-	test('preserves an older v1 request fence and defers its Pin when custody was unproven (ARCHITECTURE-1.4)', async function () {
+	test('preserves an older v1 request fence and defers its Pin when custody was unproven (WIN-30)', async function () {
 		if (process.platform === 'win32') { this.skip(); }
 		const f = await fixture();
 		try {
 			const saved = pin('pin-a', 'scope-a');
-			const offered = (await checkLegacyCutover(f.home, { owner: A })).plan;
-			assert.ok(offered);
-			const [run] = offered.runs;
 			fs.writeFileSync(f.journal, JSON.stringify({
 				version: 1, snapshots: { [A]: [saved] },
-				runs: [{ socket: run.socket, owner: A, run: RUN_A, pid: run.pid, approved: true, stop: 'requested' }],
+				runs: [{ socket: ptydSocketPath(f.home, PTYD_PROTOCOL, 'abcd123456'), owner: A, run: RUN_A, pid: process.pid, approved: true, stop: 'requested' }],
 			}));
-			assert.strictEqual((await checkLegacyCutover(f.home, { owner: A })).ready, true);
 			assert.deepStrictEqual(await legacyPinMigration(f.home, A).recover(saved, () => ({ attempted: false }),
 				async () => assert.fail('the historic request fence was lost')), { kind: 'deferred' });
 			assert.strictEqual(JSON.parse(fs.readFileSync(f.journal, 'utf8')).runs[0].stop, 'requested');
@@ -417,34 +347,13 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('keeps the approved scope fixed when a prior owner starts another run (ARCHITECTURE-1.4)', async () => {
-		const f = await fixture();
-		try {
-			const scope = { owner: A };
-			const offered = (await checkLegacyCutover(f.home, scope)).plan;
-			assert.ok(offered);
-			assert.ok(await approveLegacyCutover(f.home, scope, offered));
-			f.rows.push({ ...f.rows[0], run: 'run-cccccccccccccccccccccccccccccccc', pin: 'late' });
-			const state = await checkLegacyCutover(f.home, scope);
-			assert.strictEqual(state.ready, true);
-			assert.strictEqual(state.plan, undefined);
-			const journal = JSON.parse(fs.readFileSync(f.journal, 'utf8')) as { runs: { approved: boolean }[] };
-			assert.deepStrictEqual(journal.runs.map(run => run.approved), [true, false]);
-			assert.deepStrictEqual(f.effects, []);
-			assert.ok(f.rows.every(row => !row.ended));
-		} finally {
-			await f.dispose();
-		}
-	});
-
-	test('holds only the matching session across directories and shares one result across Pin IDs (ARCHITECTURE-1.4)', async function () {
+	test('holds only the matching session across directories and shares one result across Pin IDs (WIN-30)', async function () {
 		if (process.platform === 'win32') { this.skip(); }
 		const f = await fixture();
 		try {
 			f.rows[0].ended = true;
 			const a = legacyPinMigration(f.home, A);
 			const b = legacyPinMigration(f.home, B);
-			assert.ok((await checkLegacyCutover(f.home, { owner: A })).ready);
 			assert.deepStrictEqual(await a.recover(pin('pin-a'), () => ({ attempted: false }),
 				async () => assert.fail('an old session was still live')), { kind: 'deferred' });
 			assert.deepStrictEqual(await a.recover(pin('unrelated', 'other'), () => ({ attempted: false }), async () => REFERENCE),
@@ -466,7 +375,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('two workspace Pins for an exact legacy run share a durable recovery after exit (ARCHITECTURE-1.4)', async function () {
+	test('two workspace Pins for an exact legacy run share a durable recovery after exit (WIN-30)', async function () {
 		if (process.platform === 'win32') { this.skip(); }
 		const f = await fixture();
 		try {
@@ -476,9 +385,6 @@ suite('Scoped legacy cutover', () => {
 			f.savePins(B, [pinB]);
 			const a = legacyPinMigration(f.home, A);
 			const b = legacyPinMigration(f.home, B);
-			const scope = { owner: A };
-			const offered = (await checkLegacyCutover(f.home, scope)).plan;
-			assert.ok(offered);
 			let started = 0;
 			const convert: Parameters<typeof a.recover>[2] = async reservation => {
 				await reservation.begin();
@@ -487,8 +393,6 @@ suite('Scoped legacy cutover', () => {
 			};
 			assert.deepStrictEqual(await b.recover(pinB, () => ({ attempted: false }), convert), { kind: 'deferred' });
 			assert.strictEqual(started, 0);
-			assert.ok(await approveLegacyCutover(f.home, scope, offered));
-			assert.strictEqual((await checkLegacyCutover(f.home, scope)).ready, true);
 			assert.deepStrictEqual(await a.recover(pinA, () => ({ attempted: false }), convert), { kind: 'deferred' });
 			assert.deepStrictEqual(f.effects, []);
 			assert.strictEqual(f.rows[1].ended, false, 'the second workspace’s unrelated agent is still live');
@@ -516,7 +420,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('confirms an exact historical reference once despite unreadable legacy inventory (ARCHITECTURE-1.4)', async () => {
+	test('confirms an exact historical reference once despite unreadable legacy inventory (WIN-30)', async () => {
 		const f = await fixture();
 		try {
 			f.rows[0].ended = true;
@@ -554,7 +458,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('persists an ambiguous resume and refuses a late-discovered session holder (RULES-6.4)', async function () {
+	test('persists an ambiguous resume and refuses a late-discovered session holder (AGENT-31)', async function () {
 		if (process.platform === 'win32') { this.skip(); }
 		const f = await fixture();
 		try {
@@ -577,7 +481,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('reconciles a lost exact Facade Framework resume only after that reference starts a newer run (RULES-6.4)', async function () {
+	test('reconciles a lost exact Facade Framework resume only after that reference starts a newer run (AGENT-31)', async function () {
 		if (process.platform === 'win32') { this.skip(); }
 		const f = await fixture();
 		try {
@@ -612,7 +516,7 @@ suite('Scoped legacy cutover', () => {
 		}
 	});
 
-	test('preserves a pending Pin through a reference conflict and never imports it again after Unpin (RULES-6.4)', async () => {
+	test('preserves a pending Pin through a reference conflict and never imports it again after Unpin (AGENT-33)', async () => {
 		const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fd-legacy-pin-'));
 		const file = path.join(home, 'workspace-state.json');
 		const previous = pin('pin-old');

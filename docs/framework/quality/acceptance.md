@@ -253,7 +253,7 @@ that CLI's precondition and native action wherever they affect the behavior.
   waits, authenticated addressing and receipts. Compare the observed schema and behavior with the
   [published contract](../spec/interfaces/mcp.md).
 - **Docs and packages.** Map each Framework claim and example in [Features](../spec/interfaces/shell.md), the
-  [product description](../../product.md) and the [extension product description](../../extension/product.md) to an
+  [product description](../../product.md) and the [extension's overview](../../extension/spec/overview.md) to an
   observed assertion. Exercise the advertised install, upgrade and compatibility paths with the corresponding
   artifacts. Record the platform and architecture tested, including the scope of hosted CI evidence, and
   identify any claim still missing evidence.

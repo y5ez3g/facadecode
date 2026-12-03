@@ -4,7 +4,6 @@
 
 import * as assert from 'assert';
 import { spawn, ChildProcess } from 'child_process';
-import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -52,13 +51,15 @@ suite('The agent panel in Chromium', function () {
 			fs.writeFileSync(path.join(folder, `${name}.png`), Buffer.from(shot.result.data, 'base64'));
 		}
 	};
-	/** The shipped page, and the integration build's: the same source, its test mode defined either way (UX-3.2). */
+	/** The shipped page, and the integration build's: the same source, its test mode defined either way (DEV-8). */
 	let shipped: string;
 	let tested: string;
 	let css: string;
 	/** The page's words: each its own key, the templates as the extension gives them. */
-	const words = { noAgentsIn: 'No agents found in "{0}".', otherAgents: '{0} other agents are in this workspace.', otherAgent: '1 other agent is in this workspace.', started: 'Started {0}', startedBy: 'Started {0} by {1}',
-		ago: { now: 'just now', secs: '{0} secs ago', min: '{0} min ago', mins: '{0} mins ago', hr: '{0} hr ago', hrs: '{0} hrs ago', day: '{0} day ago', days: '{0} days ago', wk: '{0} wk ago', wks: '{0} wks ago', mo: '{0} mo ago', mos: '{0} mos ago', yr: '{0} yr ago', yrs: '{0} yrs ago' } };
+	const words = { noRunningAgents: 'No agents are running. Click New Agent to start one on any machine, or Resume Agent to continue a previous session.', otherAgents: 'No agents match the current filter, but {0} agents are running elsewhere. Click Show All Agents to view them, or New Agent to start one.', otherAgent: 'No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one.', started: 'Started {0}',
+		session: 'Session: {0}', reference: 'Agent reference: {0}', startTime: 'Start time: {0}', location: 'Location: {0}', path: 'Path: {0}',
+		ago: { now: 'just now', secs: '{0} secs ago', min: '{0} min ago', mins: '{0} mins ago', hr: '{0} hr ago', hrs: '{0} hrs ago', day: '{0} day ago', days: '{0} days ago', wk: '{0} wk ago', wks: '{0} wks ago', mo: '{0} mo ago', mos: '{0} mos ago', yr: '{0} yr ago', yrs: '{0} yrs ago',
+			seconds: '{0} seconds ago', minute: '{0} minute ago', minutes: '{0} minutes ago', hour: '{0} hour ago', hours: '{0} hours ago', week: '{0} week ago', weeks: '{0} weeks ago', month: '{0} month ago', months: '{0} months ago', year: '{0} year ago', years: '{0} years ago' } };
 	/** Loads a new page of the panel, as the view does each time it shows. */
 	const load = async (bundle = shipped, saved?: unknown) => {
 		await call('Page.navigate', { url: 'about:blank' });
@@ -73,12 +74,12 @@ suite('The agent panel in Chromium', function () {
 	const deliver = (message: object) => evaluate(`window.dispatchEvent(new MessageEvent('message', {data: {page: panel.page, ...${JSON.stringify(message)}}}))`);
 	/** Thirty working cards, `window.agents`, drawn by `redraw()`; `newCard(i, more)` and `stateOf(cards, more)` make others as the host does. */
 	const CARDS = `
-		// A card's details as the host sends them: where it works and its path always, its title and who started it where it has them
-		window.detailsFor = (i, more = {}) => ({ location: { id: 'location', label: 'Location: ', value: 'main', kind: 'repo' }, path: { id: 'path', label: 'Path: ', value: '/project' }, titleLabel: 'Title: ', ...more.summary ? { description: { title: '', place: '' } } : { untitled: 'No title yet', description: { title: 'Title: No title yet', place: '' } }, ...more });
-		window.newCard = (i, more = {}) => ({ runId: 'run-' + i, selected: false, name: 'Agent ' + i, alias: '#a' + i, avatar: { file: 'avatar-claude.png' },
-			dot: 'working', stateText: 'Working', line: 'Step one', details: detailsFor(i),
-			label: 'Agent ' + i + ', #a' + i + ', Working, project, Claude Code, Step one', startedAt: Date.now(), menu: { moveUp: false, moveDown: false }, ...more });
-		window.stateOf = (cards, more = {}) => ({ revision: 1, loading: false, cards, cardCount: cards.length, capabilities: { remote: false }, ...more });
+		window.newCard = (i, more = {}) => ({ runId: 'run-' + i, selected: false, name: 'Agent ' + i, reference: 'a' + i + '@devbox', avatar: { file: 'avatar-claude.png' },
+			dot: 'working', stateText: 'Working', line: 'Step one', path: '/project', place: { icon: 'repo', name: 'main', context: 'shop' },
+			label: 'Agent ' + i + ', a' + i + '@devbox, Claude Code, Working, Step one', startedAt: Date.now(), menu: { moveUp: false, moveDown: false }, ...more });
+		window.stateOf = (cards, more = {}) => ({ revision: 1, loading: false, cards, cardCount: cards.length, filter: 'workspace', hidden: 0, ...more });
+		// The host's answer to a card's details as they open (VIEW-33)
+		window.inspected = (i, more = {}) => panel.deliver({ type: 'inspected', details: { runId: 'run-' + i, place: { icon: 'repo', name: 'main', context: 'shop' }, ...more } });
 		window.agents = Array.from({ length: 30 }, (_, i) => newCard(i + 1));
 		window.redraw = (more = {}) => panel.render(stateOf(agents, more));
 		// A row of the details as the person reads it: its words after its icon, what only a screen reader hears left out, a no-break
@@ -99,7 +100,7 @@ suite('The agent panel in Chromium', function () {
 		this.timeout(75_000);
 		const root = path.resolve(__dirname, '../../..');
 		const source = fs.readFileSync(path.join(root, 'src/webview/panel.ts'), 'utf8');
-		const hooks = `\n(window as any).panel = { page, revision: () => state.revision, render: (next: PanelState) => { state = next; render(); } };`;
+		const hooks = `\n(window as any).panel = { page, revision: () => state.revision, render: (next: PanelState) => { state = next; render(); }, deliver: (message: object) => window.dispatchEvent(new MessageEvent('message', { data: { page, ...message } })) };`;
 		const bundle = async (testMode: boolean) => (await build({ stdin: { contents: source + hooks, loader: 'ts', resolveDir: path.join(root, 'src/webview') }, bundle: true, write: false, format: 'iife', minifySyntax: true, define: { FACADE_TEST_MODE: String(testMode) } })).outputFiles[0].text;
 		[shipped, tested] = await Promise.all([bundle(false), bundle(true)]);
 		css = fs.readFileSync(path.join(root, 'media/panel.css'), 'utf8');
@@ -153,84 +154,104 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(await evaluate('window.errors'), []);
 	});
 
-	test('a card keeps its element, face and dot through every change of what it says; its dot, second line, label and details are the host\'s (PANEL-1.4, 1.5, 3.2)', async () => {
+	test('a card keeps its element, face and dot through every change of what it says; its dot, second line, label and details are the host\'s (VIEW-58)', async () => {
 		assert.deepStrictEqual(await evaluate(`(() => {
 			const card = document.querySelector('.agent'), dot = card.querySelector('.dot'), face = card.querySelector('.face');
-			agents[0] = newCard(1, { dot: 'none', stateText: 'Idle', line: 'Fix the login', label: 'Agent 1, #a1, Idle, project, Claude Code, Fix the login',
-				details: detailsFor(1, { summary: { id: 'title', label: 'Title: ', value: 'Fix the login' }, description: { title: 'Title: Fix the login', place: 'Path: /project' } }) });
+			agents[0] = newCard(1, { dot: 'none', stateText: 'Idle', line: '🧑‍💻 Fix the login', label: 'Agent 1, a1@devbox, Claude Code, Idle, Last input: Fix the login', session: 'Fix the login' });
 			redraw({ revision: 2 });
-			return [card === document.querySelector('.agent'), dot === card.querySelector('.dot'), face === card.querySelector('.face'), dot.className, card.querySelector('.title').textContent, card.getAttribute('aria-label'), detailsOf(card), card.getAttribute('aria-description').replace(/\u00a0/g, ' ')];
-		})()`), [true, true, true, 'dot none', 'Fix the login', 'Agent 1, #a1, Idle, project, Claude Code, Fix the login',
-			['Fix the login', 'Agent 1 #a1', 'Started just now', 'main', '/project'],
-			'Title: Fix the login, Started just now, Path: /project']);
-		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { alias: 'a1', dot: 'just_done', stateText: 'Just done',
-			orchestrator: { cli: 'Claude Code', running: true }, line: '<latest submission>', label: 'Agent 1, a1, Claude Code, Just done, <latest submission>',
-			details: detailsFor(1, { summary: { id: 'session', label: 'Session: ', value: 'session-uuid' },
-				titleLabel: 'Session: ', address: { id: 'address', label: 'Agent reference: ', value: 'a1@devbox' } }) })], { revision: 3 })`) });
+			return [card === document.querySelector('.agent'), dot === card.querySelector('.dot'), face === card.querySelector('.face'), dot.className, card.querySelector('.title').textContent, card.getAttribute('aria-label'), detailsOf(card), card.getAttribute('aria-description').replace(/ /g, ' ')];
+		})()`), [true, true, true, 'dot none', '🧑‍💻 Fix the login', 'Agent 1, a1@devbox, Claude Code, Idle, Last input: Fix the login',
+			['Fix the login', 'a1@devbox', 'Started just now', 'main shop'],
+			'Session: Fix the login, Agent reference: a1@devbox, Started just now, Path: /project']);
+		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { dot: 'attention', stateText: 'Attention required',
+			line: '<Input required>', label: 'Agent 1, a1@devbox, Claude Code, Attention required, <Input required>' })], { revision: 3 })`) });
 		assert.deepStrictEqual(await evaluate(`(() => {
 			const card = document.querySelector('.agent');
 			document.documentElement.style.setProperty('--vscode-charts-yellow', '#deb921');
 			const dot = card.querySelector('.dot');
-			const facts = detailsOf(card);
-			card.querySelector('.details-button').click();
 			return [card.querySelector('.line.bottom').textContent, card.getAttribute('aria-label'), dot.className,
 				getComputedStyle(dot).getPropertyValue('--facade-dot-color').trim(), getComputedStyle(dot, '::after').animationName,
-				document.querySelectorAll('.details .details-fact').length, facts,
-				document.querySelector('.details-more').textContent.trim(), document.querySelectorAll('.details button').length,
 				window.posted.filter(message => message.type === 'act').map(({ what, target }) => [what, target]), window.errors];
-		})()`), ['<latest submission>', 'Agent 1, a1, Claude Code, Just done, <latest submission>', 'dot just_done', '#deb921', 'none', 4,
-			['session-uuid', 'Agent 1 a1@devbox · Just done', 'Started just now', '/project'],
-			'a1@devbox', 0, [], []]);
+		})()`), ['<Input required>', 'Agent 1, a1@devbox, Claude Code, Attention required, <Input required>', 'dot attention', '#deb921', 'none', [], []]);
 	});
 
-	test('PANEL-1.5: a card\'s details are five rows, each an icon and one line: its title, No title yet where it has none and Title unavailable where none can come, after the same Title: label; its name and short ID, an empty name its ID alone; when it started - and who started it; where it works, its icon its kind\'s; its path', async () => {
-		const worktree = { location: { id: 'location', label: 'Location: ', value: 'rrr', kind: 'worktree' }, path: { id: 'path', label: 'Path: ', value: '~/shop.worktrees/rrr' } };
+	test('VIEW-33: a card\'s details are four lines drawn at once from the card, each an icon and one fact: its session, `-` without one; its full reference; when it started; where it works, its icon its kind\'s and its context quieter; a card without a place asks for it and shows nothing until all four can; a screen reader hears each after its label', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf([
-			newCard(1, { startedAt: Date.now() - 5 * 60_000, details: detailsFor(1, { summary: { id: 'title', label: 'Title: ', value: 'Fix the login' }, startedBy: 'Maker #a7', ...${JSON.stringify(worktree)} }) }),
-			newCard(2),
-			newCard(3, { details: detailsFor(3, { location: { id: 'location', label: 'Location: ', value: 'shop', kind: 'folder' }, path: { id: 'path', label: 'Path: ', value: '~/shop' } }) }),
-			// An empty name: its ID is its name, the separator right after it; a custom CLI's, whose title can never come
-			newCard(4, { name: '', details: detailsFor(4, { untitled: 'Title unavailable', description: { title: 'Title: Title unavailable', place: '' } }) })
+			newCard(1, { startedAt: Date.now() - 5 * 60_000, session: 'Fix the login', place: { icon: 'worktree', name: 'rrr', context: 'shop' } }),
+			newCard(2, { place: { icon: 'repo', name: 'main', context: '~/Code · devbox' } }),
+			newCard(3, { name: '', place: undefined })
 		])`) });
+		await evaluate(`window.posted.length = 0`);
 		// The theme's text and quieter colours apart, as a theme has them
 		await evaluate(`document.documentElement.style.cssText = '--vscode-foreground:#cccccc;--vscode-descriptionForeground:#999999;--vscode-editorHoverWidget-foreground:#cccccc;--vscode-editorHoverWidget-background:#202020'`);
-		const seen = await evaluate(`(() => [...document.querySelectorAll('.agent')].map(card => {
+		// Only the card without a place waits, for the host's answer
+		const answers = [undefined, undefined, { place: { icon: 'folder', name: 'shop', context: '' } }];
+		const seen = await evaluate(`(() => ${JSON.stringify(answers)}.map((answer, i) => {
+			const card = document.querySelectorAll('.agent')[i];
 			card.querySelector('.details-button').click();
+			const box = document.querySelector('.details');
+			const before = box.hidden ? 'unseen' : [...document.querySelectorAll('.details .details-fact')].filter(row => !row.hidden).map(wordsOf);
+			if (answer) {
+				inspected(i + 1, answer);
+			}
 			const rows = [...document.querySelectorAll('.details .details-fact')];
 			const color = element => getComputedStyle(element).color;
-			const shown = { lines: rows.filter(row => !row.hidden).map(wordsOf), heard: rows.map(row => row.querySelector('.visually-hidden')?.textContent ?? null),
-				untitled: rows[0].classList.contains('untitled'), icons: rows.map(row => row.querySelector('svg path')?.getAttribute('d')),
-				// The start's words in the text colour, as where it works; its icon and the short ID quieter
-				colors: [color(rows[2].querySelector('span')), color(rows[3].querySelector('span:not(.visually-hidden)')), color(rows[2].querySelector('svg')), color(rows[1].querySelector('.details-more'))],
-				named: document.getElementById(document.querySelector('.details').getAttribute('aria-labelledby')).parentElement === rows[1] };
+			const shown = { before, seen: !box.hidden, lines: rows.filter(row => !row.hidden).map(wordsOf), heard: rows.map(row => row.querySelector('.visually-hidden')?.textContent ?? null),
+				icons: rows.map(row => row.querySelector('svg path')?.getAttribute('d')),
+				// Where it works in the text colour, its context and icon quieter
+				colors: [color(rows[3].querySelector('span:not(.visually-hidden)')), color(rows[3].querySelector('.details-more')), color(rows[3].querySelector('svg'))],
+				named: document.getElementById(box.getAttribute('aria-labelledby')).parentElement === rows[1] };
 			card.querySelector('.details-button').click();
 			return shown;
 		}))()`);
 		await evaluate(`document.documentElement.style.cssText = ''`);
-		assert.deepStrictEqual(seen.map((each: { lines: string[] }) => each.lines), [
-			['Fix the login', 'Agent 1 #a1', 'Started 5 mins ago by Maker #a7', 'rrr', '~/shop.worktrees/rrr'],
-			['No title yet', 'Agent 2 #a2', 'Started just now', 'main', '/project'],
-			['No title yet', 'Agent 3 #a3', 'Started just now', 'shop', '~/shop'],
-			['Title unavailable', '#a4', 'Started just now', 'main', '/project']
+		assert.deepStrictEqual(seen.map((each: { before: string[] | string; seen: boolean; lines: string[] }) => [each.before, each.seen, each.lines]), [
+			[['Fix the login', 'a1@devbox', 'Started 5 mins ago', 'rrr shop'], true, ['Fix the login', 'a1@devbox', 'Started 5 mins ago', 'rrr shop']],
+			[['-', 'a2@devbox', 'Started just now', 'main ~/Code · devbox'], true, ['-', 'a2@devbox', 'Started just now', 'main ~/Code · devbox']],
+			['unseen', true, ['-', 'a3@devbox', 'Started just now', 'shop']]
 		]);
-		// What a screen reader says before each value; a title it has not got is quieter; the dialog is named by who
-		assert.deepStrictEqual([seen[0].heard, seen[1].heard, seen.map((each: { untitled: boolean }) => each.untitled), seen.every((each: { named: boolean }) => each.named)],
-			[['Title: ', null, null, 'Location: ', 'Path: '], ['Title: ', null, null, 'Location: ', 'Path: '], [false, true, true, true], true]);
-		const [startText, placeText, startIcon, alias] = seen[0].colors;
-		assert.deepStrictEqual([startText === placeText, startIcon === alias, startText !== alias], [true, true, true]);
-		// Its title's, who's and its start's icons; a worktree's icon, a main checkout's and a folder's are three; the path's is the folder's
-		const [worktreeIcons, repoIcons, folderIcons] = seen.map((each: { icons: string[] }) => each.icons);
-		assert.deepStrictEqual([new Set(worktreeIcons).size, new Set([worktreeIcons[3], repoIcons[3], folderIcons[3]]).size, folderIcons[3] === folderIcons[4], worktreeIcons[4] === folderIcons[4], worktreeIcons.every(Boolean)], [5, 3, true, true, true]);
-		assert.ok(worktreeIcons[2].startsWith('M2 8C2 4.68629'), 'the start\'s icon is codicon clockface');
+		const posted = await evaluate(`window.posted.filter(message => message.type === 'inspect').map(message => message.run)`);
+		assert.deepStrictEqual([posted, seen[0].heard, seen.every((each: { named: boolean }) => each.named)],
+			[['run-3'], ['Session: ', 'Agent reference: ', 'Start time: ', 'Location: '], true]);
+		const [placeText, context, placeIcon] = seen[0].colors;
+		assert.deepStrictEqual([placeText !== context, context === placeIcon], [true, true]);
+		// The title's, who's, the start's and where's icons: four; a worktree's, a main checkout's and a folder's are three
+		const icons = seen.map((each: { icons: string[] }) => each.icons);
+		assert.deepStrictEqual([new Set(icons[0]).size, new Set(icons.map((each: string[]) => each[3])).size, icons[0].every(Boolean)], [4, 3, true]);
+		assert.ok(icons[0][2].startsWith('M2 8C2 4.68629'), 'the start\'s icon is codicon clockface');
 		assert.deepStrictEqual(await evaluate('window.errors'), []);
 	});
 
-	test('PANEL-1.5, UX-2.4: the start says how long ago by the host\'s clock in Resume Agent\'s words - just now under 30 s - lower-cased within the sentence and kept whole on a wrap; a time ahead of the clock, its date and time', async () => {
+	test('VIEW-33: each details line stays on one line, cut at its end with an ellipsis where it does not fit - where it works, its name and quieter context together - never wrapped, each after its icon as the others are, with no tooltip', async () => {
+		const title = 'Agent-pickers leaf for PR 155-interaction-copy, with words enough that no panel this narrow holds them';
+		const place = { icon: 'worktree', name: 'feature/155-panel-and-pickers-agent-pickers', context: 'facadecode' };
+		await evaluate(`document.body.style.width = '300px'`);
+		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { session: ${JSON.stringify(title)}, place: ${JSON.stringify(place)} })])`) });
+		const seen = await evaluate(`(() => {
+			document.querySelector('.agent .details-button').click();
+			const lines = [...document.querySelectorAll('.details .details-fact')].filter(row => !row.hidden).map(row => {
+				const value = row.querySelector('.details-value');
+				const style = getComputedStyle(value);
+				return { words: wordsOf(row), lines: Math.round(value.getBoundingClientRect().height / parseFloat(style.lineHeight)),
+					cut: value.scrollWidth > value.clientWidth, ellipsis: style.textOverflow, left: Math.round(value.getBoundingClientRect().left - row.getBoundingClientRect().left) };
+			});
+			const tips = document.querySelectorAll('.details [title]').length;
+			document.querySelector('.agent .details-button').click();
+			document.body.style.width = '';
+			return { lines, tips };
+		})()`);
+		assert.deepStrictEqual(seen.lines.map((line: { words: string }) => line.words), [title, 'a1@devbox', 'Started just now', `${place.name} ${place.context}`], 'each line keeps its whole words, cut by its width alone');
+		assert.deepStrictEqual(seen.lines.map((line: { lines: number; cut: boolean }) => [line.lines, line.cut]), [[1, true], [1, false], [1, false], [1, true]], JSON.stringify(seen));
+		assert.ok(seen.lines.every((line: { ellipsis: string; left: number }) => line.ellipsis === 'ellipsis' && line.left === seen.lines[0].left), JSON.stringify(seen));
+		assert.strictEqual(seen.tips, 0);
+	});
+
+	test('VIEW-36: the start says how long ago by the host\'s clock in Resume Agent\'s words - just now under 30 s - lower-cased within the sentence and kept whole on a wrap; a time ahead of the clock, its date and time', async () => {
 		const sourceNow = Date.UTC(2020, 0, 1, 12);
 		const ago = [10_000, 45_000, 60_000, 40 * 60_000, 2 * 3_600_000, 3 * 86_400_000];
 		await deliver({ type: 'state', state: await evaluate(`stateOf(${JSON.stringify(ago)}.map((ms, i) => newCard(i + 1, { startedAt: ${sourceNow} - ms })), { clockAt: ${sourceNow} })`) });
 		// The start's row: its words as they are, a no-break space among them
-		const startOf = `(card => { card.querySelector('.details-button').click(); const start = document.querySelectorAll('.details .details-fact')[2].querySelector('span').textContent; card.querySelector('.details-button').click(); return start; })`;
+		const startOf = `(card => { card.querySelector('.details-button').click(); const start = document.querySelectorAll('.details .details-fact')[2].querySelector('span:not(.visually-hidden)').textContent; card.querySelector('.details-button').click(); return start; })`;
 		const seen = await evaluate(`[...document.querySelectorAll('.agent')].map(${startOf})`);
 		assert.deepStrictEqual(seen.map((start: string) => start.replace(/\u00a0/g, ' ')), [
 			'Started just now', 'Started 45 secs ago', 'Started 1 min ago', 'Started 40 mins ago', 'Started 2 hrs ago', 'Started 3 days ago'
@@ -247,7 +268,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([lowered, /2020/.test(future), future.includes('just now')], ['Started vor 5 Minuten', true, false]);
 	});
 
-	test('UX-2.4: a start ahead of the clock says the locale\'s whole date and time, its capitals kept, while a past start is lower-cased within the sentence', async () => {
+	test('VIEW-36: a start ahead of the clock says the locale\'s whole date and time, its capitals kept, while a past start is lower-cased within the sentence', async () => {
 		const sourceNow = Date.UTC(2020, 0, 1, 12);
 		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { startedAt: ${sourceNow} + 60_000 }), newCard(2, { startedAt: ${sourceNow} - 5 * 60_000 })], { clockAt: ${sourceNow} })`) });
 		const [future, past] = await evaluate(`[...document.querySelectorAll('.agent')].map(card => detailsOf(card)[2])`);
@@ -256,14 +277,14 @@ suite('The agent panel in Chromium', function () {
 		assert.ok(/[A-Z]/.test(absolute), absolute);
 	});
 
-	test('PANEL-1.5, UX-2.4: open details say their start again at the next age where its words change - 30 rounded seconds, each second, each half minute the minutes round up - a start ahead of the clock as it stops being ahead, and anew as their card\'s start changes', async () => {
+	test('VIEW-35, VIEW-36: open details say their start again at the next age where its words change - 30 rounded seconds, each second, each half minute the minutes round up - a start ahead of the clock as it stops being ahead, and anew as their card\'s start changes', async () => {
 		const sourceNow = Date.UTC(2020, 0, 1, 12);
 		// A clock the test moves, and the page's timers recorded rather than run
 		await evaluate(`(() => {
 			window.fakeNow = 1_000_000; window.timers = []; window.realSetTimeout = window.setTimeout;
 			Object.defineProperty(performance, 'now', { configurable: true, value: () => window.fakeNow });
 			window.setTimeout = (run, wait) => { window.timers.push({ run, wait }); return window.timers.length; };
-			window.startNow = () => document.querySelectorAll('.details .details-fact')[2].querySelector('span').textContent.replace(/\u00a0/g, ' ');
+			window.startNow = () => document.querySelectorAll('.details .details-fact')[2].querySelector('span:not(.visually-hidden)').textContent.replace(/\u00a0/g, ' ');
 			// Opened on the first card, then each next timer run: what the start says, and how long until its next
 			window.clockSteps = count => {
 				document.querySelector('.agent .details-button').click();
@@ -306,7 +327,7 @@ suite('The agent panel in Chromium', function () {
 		}
 	});
 
-	test('PANEL-1.5: with the focus in the details - pressed in, by real input - the ⓘ closes them once and gives the focus to the card, not closing and opening them again', async () => {
+	test('VIEW-32: with the focus in the details - pressed in, by real input - the ⓘ closes them once and gives the focus to the card, not closing and opening them again', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf(agents)`) });
 		const middle = (selector: string) => evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; })()`);
 		const press = async ({ x, y }: { x: number; y: number }) => {
@@ -332,7 +353,7 @@ suite('The agent panel in Chromium', function () {
 		await press(info);
 	});
 
-	test('PANEL-1.5: a card\'s accessible description says how long ago it started as of when it gets the focus, with no new state, writing only where its words changed', async () => {
+	test('VIEW-39: a card\'s accessible description says how long ago it started as of when it gets the focus, with no new state, writing only where its words changed', async () => {
 		const sourceNow = Date.UTC(2020, 0, 1, 12);
 		await call('Emulation.setFocusEmulationEnabled', { enabled: true });
 		await evaluate(`(() => { window.fakeNow = 1_000_000; Object.defineProperty(performance, 'now', { configurable: true, value: () => window.fakeNow }); })()`);
@@ -346,7 +367,7 @@ suite('The agent panel in Chromium', function () {
 			const focused = await evaluate(said);
 			// Focused again at once: the same words, and no attribute written
 			const writes = await evaluate(`new Promise(resolve => { const seen = []; new MutationObserver(records => seen.push(records.length)).observe(document.querySelector('.agent'), { attributes: true, attributeFilter: ['aria-description'] }); document.querySelector('.agent').blur(); document.querySelector('.agent').focus(); setTimeout(() => resolve(seen.length), 20); })`);
-			assert.deepStrictEqual([before.includes('Started just now'), unfocused, focused.includes('Started 1 hr ago'), writes], [true, before, true, 0]);
+			assert.deepStrictEqual([before.includes('Started just now'), unfocused, focused.includes('Started 1 hour ago'), writes], [true, before, true, 0]);
 		} finally {
 			await evaluate(`delete performance.now`);
 		}
@@ -364,10 +385,11 @@ suite('The agent panel in Chromium', function () {
 		await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 		await wait(30);
 	};
-	const longCard = `newCard(1, { details: detailsFor(1, { summary: { id: 'title', label: 'Title: ', value: ${JSON.stringify(LONG)} }, description: { title: '', place: '' } }) })`;
+	const longCard = `newCard(1, { session: ${JSON.stringify(LONG)} })`;
 
-	test('PANEL-1.5, UX-2.3: open details keep where the person scrolled them across a new state and a clock tick', async () => {
-		await call('Emulation.setDeviceMetricsOverride', { width: 300, height: 220, deviceScaleFactor: 2, mobile: false });
+	test('VIEW-35: open details keep where the person scrolled them across a new state and a clock tick', async () => {
+		// A view too short for the details' four lines on either side of their card: they scroll within themselves
+		await call('Emulation.setDeviceMetricsOverride', { width: 300, height: 110, deviceScaleFactor: 2, mobile: false });
 		await evaluate(`(() => { window.fakeNow = 1_000_000; window.timers = []; window.realSetTimeout = window.setTimeout; Object.defineProperty(performance, 'now', { configurable: true, value: () => window.fakeNow }); window.setTimeout = (run, wait) => { window.timers.push({ run, wait }); return window.timers.length; }; })()`);
 		try {
 			const sourceNow = Date.UTC(2020, 0, 1, 12);
@@ -375,19 +397,19 @@ suite('The agent panel in Chromium', function () {
 			await evaluate(`document.querySelector('.agent .details-button').click()`);
 			await frames();
 			const scroll = `document.querySelector('.details-scroll')`;
-			const room = await evaluate(`${scroll}.scrollHeight > ${scroll}.clientHeight + 120`);
-			await evaluate(`${scroll}.scrollTop = 120`);
+			const room = await evaluate(`${scroll}.scrollHeight > ${scroll}.clientHeight + 40`);
+			await evaluate(`${scroll}.scrollTop = 40`);
 			await deliver({ type: 'state', state: await evaluate(`stateOf([${longCard.replace('newCard(1, {', `newCard(1, { startedAt: ${sourceNow} - 40_000,`)}, newCard(2, { line: 'Another' })], { revision: 2, clockAt: ${sourceNow} })`) });
 			const afterState = await evaluate(`${scroll}.scrollTop`);
 			await evaluate(`(() => { const timer = timers.at(-1); fakeNow += timer.wait; timer.run(); })()`);
 			const afterTick = await evaluate(`${scroll}.scrollTop`);
-			assert.deepStrictEqual([room, afterState, afterTick, await evaluate(`!document.querySelector('.details').hidden`)], [true, 120, 120, true]);
+			assert.deepStrictEqual([room, afterState, afterTick, await evaluate(`!document.querySelector('.details').hidden`)], [true, 40, 40, true]);
 		} finally {
 			await evaluate(`window.setTimeout = window.realSetTimeout; delete performance.now;`);
 		}
 	});
 
-	test('PANEL-1.5: open details follow their card when a card above it closes up and goes', async () => {
+	test('VIEW-34: open details follow their card when a card above it closes up and goes', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf(agents)`) });
 		await evaluate(`document.querySelectorAll('.agent')[1].querySelector('.details-button').click()`);
 	// Measure after Chromium finishes the details' entrance transition.
@@ -400,7 +422,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([before, await evaluate(gap)], [8, 8]);
 	});
 
-	test('UX-2.3: a press on any of a card\'s buttons puts the keyboard on that card, never on the button - the ⓘ of its open details too, with the keyboard on another card', async () => {
+	test('VIEW-20: a press on any of a card\'s buttons puts the keyboard on that card, never on the button - the ⓘ of its open details too, with the keyboard on another card', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf(agents)`) });
 		const keyed = `[document.activeElement?.dataset?.run, [...document.querySelectorAll('.agent')].find(card => card.tabIndex === 0)?.dataset.run]`;
 		await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await middleOf('.agent .title') });
@@ -419,7 +441,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([afterInfo, afterGear, await evaluate(`document.activeElement.classList.contains('action')`)], [['run-1', 'run-1'], ['run-1', 'run-1'], false]);
 	});
 
-	test('PANEL-1.5: the view losing the focus closes the details; so does the gear, whose menu opens', async () => {
+	test('VIEW-32: the view losing the focus closes the details; so does the gear, whose menu opens', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf(agents)`) });
 		await evaluate(`document.querySelector('.agent .details-button').click()`);
 		await evaluate(`window.dispatchEvent(new Event('blur'))`);
@@ -429,8 +451,8 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([blurred, await evaluate(`[document.querySelector('.details').hidden, document.querySelector('.agent').classList.contains('menu-open')]`)], [true, [true, true]]);
 	});
 
-	test('PANEL-1.5, U01: a fact with selected text keeps its words across a new state, and takes the new ones once the selection ends', async () => {
-		const titled = (value: string, revision: number) => evaluate(`stateOf([newCard(1, { details: detailsFor(1, { summary: { id: 'title', label: 'Title: ', value: ${JSON.stringify(value)} } }) })], { revision: ${revision} })`);
+	test('VIEW-35, U01: a fact with selected text keeps its words across a new state, and takes the new ones once the selection ends', async () => {
+		const titled = (value: string, revision: number) => evaluate(`stateOf([newCard(1, { session: ${JSON.stringify(value)} })], { revision: ${revision} })`);
 		await deliver({ type: 'state', state: await titled('First title', 2) });
 		await evaluate(`document.querySelector('.agent .details-button').click()`);
 		const words = `document.querySelectorAll('.details .details-fact')[0].querySelector('span:not(.visually-hidden)').textContent`;
@@ -442,7 +464,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([held, await evaluate(words)], ['First title', 'Second title']);
 	});
 
-	test('PANEL-1.5: details open above only where they do not fit below, and keep the side they opened on while they fit there', async () => {
+	test('VIEW-34: details open above only where they do not fit below, and keep the side they opened on while they fit there', async () => {
 		await call('Emulation.setDeviceMetricsOverride', { width: 300, height: 400, deviceScaleFactor: 2, mobile: false });
 		await deliver({ type: 'state', state: await evaluate(`stateOf(agents.slice(0, 8))`) });
 		await frames();
@@ -463,13 +485,14 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([top, bottom, kept, middle], [false, true, [true, true], [true, true, false]]);
 	});
 
-	test('UX-2.3: with the focus in the details Home scrolls them and the wheel scrolls them, never the list under them', async () => {
-		await call('Emulation.setDeviceMetricsOverride', { width: 300, height: 220, deviceScaleFactor: 2, mobile: false });
+	test('VIEW-37: with the focus in the details Home scrolls them and the wheel scrolls them, never the list under them', async () => {
+		// A view too short for the details' four lines on either side of their card: they scroll within themselves
+		await call('Emulation.setDeviceMetricsOverride', { width: 300, height: 110, deviceScaleFactor: 2, mobile: false });
 		await deliver({ type: 'state', state: await evaluate(`stateOf([${longCard}, ...agents.slice(1)])`) });
 		await deliver({ type: 'details', run: 'run-1' });
 		await frames();
 		const scroll = `document.querySelector('.details-scroll')`;
-		await evaluate(`${scroll}.scrollTop = 100`);
+		await evaluate(`${scroll}.scrollTop = 40`);
 		const listBefore = await evaluate(`document.scrollingElement.scrollTop`);
 		await evaluate(`${scroll}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))`);
 		const home = await evaluate(`${scroll}.scrollTop`);
@@ -479,7 +502,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([home, (await evaluate(`${scroll}.scrollTop`)) > 0, await evaluate(`document.scrollingElement.scrollTop`)], [0, true, listBefore]);
 	});
 
-	test('UX-2.3: their card going with the focus in its details puts the focus on the keyboard\'s card', async () => {
+	test('VIEW-37: their card going with the focus in its details puts the focus on the keyboard\'s card', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf(agents)`) });
 		await deliver({ type: 'details', run: 'run-1' });
 		await frames();
@@ -488,7 +511,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([inside, await evaluate(`document.activeElement?.dataset?.run`)], [true, 'run-2']);
 	});
 
-	test('UX-2.3: Show Agent Details scrolls its card into view, as little as it takes, and opens them; another card\'s then leaves the first unmarked', async () => {
+	test('VIEW-37: Show Agent Details scrolls its card into view, as little as it takes, and opens them; another card\'s then leaves the first unmarked', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf(agents)`) });
 		await deliver({ type: 'details', run: 'run-25' });
 		await frames();
@@ -498,7 +521,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([shown, await evaluate(`[...document.querySelectorAll('.agent.details-open')].map(card => card.dataset.run)`)], [true, ['run-24']]);
 	});
 
-	test('UX-2.3: Shift+F10 opens the card\'s menu, F10 alone does not, and opening the menu closes the details; a menu the editor never shows leaves no mark after a second', async () => {
+	test('VIEW-44, VIEW-46: Shift+F10 opens the card\'s menu, F10 alone does not, and opening the menu closes the details; a menu the editor never shows leaves no mark after a second', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf(agents)`) });
 		const key = (shiftKey: boolean) => evaluate(`(() => { const card = document.querySelector('.agent'); card.focus(); card.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: ${shiftKey}, bubbles: true, cancelable: true })); return card.classList.contains('menu-open'); })()`);
 		const alone = await key(false);
@@ -509,8 +532,8 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([alone, shifted, closed, !cleared], [false, true, true, false]);
 	});
 
-	test('PANEL-1.3: the pointer leaving the view hides a card\'s buttons; they have no Tab stop and the passive Pin is hidden from a screen reader; a pinned card\'s Pin button is filled', async () => {
-		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { pinned: true, menu: { moveUp: false, moveDown: true, unpin: true } }), newCard(2, { menu: { moveUp: true, moveDown: false, pin: true } })])`) });
+	test('VIEW-18, VIEW-19, VIEW-20: the pointer leaving the view hides a card\'s buttons; they have no Tab stop and the passive Pin is hidden from a screen reader; a pinned card\'s Pin button is filled', async () => {
+		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { pinned: true, menu: { moveUp: false, moveDown: true } }), newCard(2, { pinnable: true, menu: { moveUp: true, moveDown: false } })])`) });
 		await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await middleOf('.agent .title') });
 		await wait(30);
 		const hovered = await evaluate(`document.querySelector('.agent').classList.contains('hovered')`);
@@ -519,13 +542,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([hovered, ...facts], [true, false, true, 'true', true, 1]);
 	});
 
-	test('PANEL-1.5: a starter\'s name and its #aN stay together on a wrap', async () => {
-		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { details: detailsFor(1, { startedBy: 'Maker #a7' }) })])`) });
-		const start = await evaluate(`(() => { document.querySelector('.agent .details-button').click(); const text = document.querySelectorAll('.details .details-fact')[2].querySelector('span').textContent; document.querySelector('.agent .details-button').click(); return text; })()`);
-		assert.ok(start.includes('Maker #a7'), JSON.stringify(start));
-	});
-
-	test('UX-2.2: a closing card where its animation does not run goes all the same; with reduced motion details only appear', async () => {
+	test('VIEW-51, VIEW-52: a closing card where its animation does not run goes all the same; with reduced motion details only appear', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf(agents)`) });
 		await evaluate(`(() => { const style = document.createElement('style'); style.id = 'no-animation'; style.textContent = '.item.closing { animation: none !important; }'; document.head.append(style); })()`);
 		await evaluate(`agents.splice(1, 1); redraw({ revision: 6, exited: ['run-2'] })`);
@@ -539,7 +556,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([gone, String(transition).split(',').every((each: string) => parseFloat(each) === 0)], [true, true]);
 	});
 
-	test('UX-2.2: with the editor\'s workbench.reduceMotion - its mark on the page, the system asking for nothing - details only appear', async () => {
+	test('VIEW-52: with the editor\'s workbench.reduceMotion - its mark on the page, the system asking for nothing - details only appear', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf(agents)`) });
 		await evaluate(`document.body.classList.add('vscode-reduce-motion')`);
 		try {
@@ -552,7 +569,7 @@ suite('The agent panel in Chromium', function () {
 		}
 	});
 
-	test('UX-2.3: details the pointer opened, the keyboard on their card, are replaced by another card\'s that Show Agent Details opens: the first left unmarked, its ⓘ released', async () => {
+	test('VIEW-37: details the pointer opened, the keyboard on their card, are replaced by another card\'s that Show Agent Details opens: the first left unmarked, its ⓘ released', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf(agents)`) });
 		await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await middleOf('.agent .title') });
 		await wait(30);
@@ -565,13 +582,10 @@ suite('The agent panel in Chromium', function () {
 			[[true, false], [['run-2'], false]]);
 	});
 
-	test('UX-2.1, D7, PANEL-1.3: the stylesheet - a card\'s close is 150 ms; its line keeps room for two buttons, three where it can be pinned; an untitled first row is quieter; a selected card\'s buttons at 80%, whole where 80% reads below 4.5:1 and in high contrast, edged there under the pointer', async () => {
-		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { selected: true, menu: { moveUp: false, moveDown: true, pin: true } }), newCard(2)])`) });
+	test('VIEW-48, VIEW-49, D7, VIEW-19: the stylesheet - a card\'s close is 150 ms; its line keeps room for two buttons, three where it can be pinned; a selected card\'s buttons at 80%, whole where 80% reads below 4.5:1 and in high contrast, edged there under the pointer', async () => {
+		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { selected: true, pinnable: true, menu: { moveUp: false, moveDown: true } }), newCard(2)])`) });
 		const close = await evaluate(`(() => { const probe = document.createElement('div'); probe.className = 'item agent closing'; document.querySelector('#list').append(probe); const duration = getComputedStyle(probe).animationDuration; probe.remove(); return duration; })()`);
 		const room = await evaluate(`[...document.querySelectorAll('.agent')].map(card => { card.classList.add('hovered'); const padding = getComputedStyle(card.querySelector('.line.top')).paddingRight; card.classList.remove('hovered'); return padding; })`);
-		await evaluate(`document.documentElement.style.cssText = '--vscode-foreground:#cccccc;--vscode-descriptionForeground:#999999;--vscode-editorHoverWidget-foreground:#cccccc;--vscode-editorHoverWidget-background:#202020'`);
-		await wait(60);
-		const untitled = await evaluate(`(() => { document.querySelectorAll('.agent')[1].querySelector('.details-button').click(); const row = document.querySelectorAll('.details .details-fact')[0]; const seen = [row.classList.contains('untitled'), getComputedStyle(row).color !== getComputedStyle(document.querySelectorAll('.details .details-fact')[4]).color]; document.querySelectorAll('.agent')[1].querySelector('.details-button').click(); return seen; })()`);
 		// Each read once the page has looked at the theme again: a body class is a theme's change to it
 		await evaluate(`document.documentElement.style.cssText = ''`);
 		const opacity = async () => { await wait(60); return evaluate(`getComputedStyle(document.querySelector('.agent.selected .action')).opacity`); };
@@ -585,10 +599,10 @@ suite('The agent panel in Chromium', function () {
 		await wait(60);
 		const edge = await evaluate(`(() => { const button = document.querySelector('.agent .menu-button'); const outline = [getComputedStyle(button).outlineStyle, getComputedStyle(button).outlineWidth]; button.classList.remove('active'); return outline; })()`);
 		await evaluate(`document.body.classList.remove('vscode-high-contrast'); document.documentElement.style.cssText = ''`);
-		assert.deepStrictEqual([close, room, untitled, quiet, whole, contrast, edge], ['0.15s', ['58px', '38px'], [true, true], '0.8', ['1', true], '1', ['dashed', '1px']]);
+		assert.deepStrictEqual([close, room, quiet, whole, contrast, edge], ['0.15s', ['58px', '38px'], '0.8', ['1', true], '1', ['dashed', '1px']]);
 	});
 
-	test('UX-2.1: flat dim takes the text colour at 75% only where that keeps 4.5:1, and selected quiet text goes whole where 80% of it reads below 4.5:1', async () => {
+	test('VIEW-48: flat dim takes the text colour at 75% only where that keeps 4.5:1, and selected quiet text goes whole where 80% of it reads below 4.5:1', async () => {
 		const set = async (style: string) => {
 			await evaluate(`document.body.className = 'vscode-light'; document.documentElement.style.cssText = '${style}';`);
 			await evaluate('new Promise(resolve => setTimeout(resolve, 0))');
@@ -605,7 +619,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([flat[0], dim.includes('75%'), faint[0], selection[1]], [true, true, false, true], dim);
 	});
 
-	test('PANEL-1.5: a view resize\'s own scroll re-places open details on their card', async () => {
+	test('VIEW-34: a view resize\'s own scroll re-places open details on their card', async () => {
 		const size = (width: number, height: number) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false });
 		try {
 			await deliver({ type: 'state', state: await evaluate(`stateOf(agents)`) });
@@ -625,7 +639,7 @@ suite('The agent panel in Chromium', function () {
 		}
 	});
 
-	test('PANEL-1.5: a view resize keeps open details open, placed again as wide as their card and on the side they opened on; a scroll the page makes as it fits the new size does not close them, and the person\'s scroll still does', async () => {
+	test('VIEW-32, VIEW-34: a view resize keeps open details open, placed again as wide as their card and on the side they opened on; a scroll the page makes as it fits the new size does not close them, and the person\'s scroll still does', async () => {
 		const size = (width: number, height: number) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false });
 		const frames = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
 		const seen = `(() => { const details = document.querySelector('.details'), card = document.querySelector('.agent.details-open'); return [!!card && !details.hidden, card && Math.round(details.getBoundingClientRect().width) === Math.round(card.getBoundingClientRect().width), Math.round(details.getBoundingClientRect().width)]; })()`;
@@ -661,7 +675,7 @@ suite('The agent panel in Chromium', function () {
 		}
 	});
 
-	test('PANEL-1.5, UX-2.1: where the theme\'s quieter colour is its text colour, the panel\'s quieter words take the text colour at 75%; never in high contrast; details whose quieter colour reads below 4.5:1 take the text colour', async () => {
+	test('VIEW-48: where the theme\'s quieter colour is its text colour, the panel\'s quieter words take the text colour at 75%; never in high contrast; details whose quieter colour reads below 4.5:1 take the text colour', async () => {
 		const flat = async (style: string, kind = 'vscode-light') => {
 			await evaluate(`document.body.className = '${kind}'; document.documentElement.style.cssText = '${style}';`);
 			await evaluate('new Promise(resolve => setTimeout(resolve, 0))');
@@ -682,7 +696,7 @@ suite('The agent panel in Chromium', function () {
 
 	// Two shadows stacked the same size each smoothed their edge, and the side bar's under the row's showed through it at 125%: a light
 	// rim round the dot of a card selected in blue (2026-11-03). The ring is the dot's own border, painted with it as one shape
-	test('the dot\'s cut-out ring is the colour the row shows: a translucent hover or selection colour over the side bar, never over the avatar, painted as the dot\'s own border (PANEL-1.3)', async () => {
+	test('the dot\'s cut-out ring is the colour the row shows: a translucent hover or selection colour over the side bar, never over the avatar, painted as the dot\'s own border (VIEW-23)', async () => {
 		await evaluate(`document.documentElement.style.cssText = '--vscode-charts-green:#00ff00;--vscode-sideBar-background:#202020;--vscode-list-activeSelectionBackground:rgba(0, 120, 255, 0.3)';`);
 		const rings = await evaluate(`(() => { agents[0] = newCard(1, { selected: true }); redraw({ revision: 2 }); const cards = document.querySelectorAll('.agent'); return [cards[0], cards[1]].map(card => { const dot = card.querySelector('.dot'), style = getComputedStyle(dot); return [style.backgroundImage, style.backgroundClip, style.borderTopWidth, style.width, style.boxShadow, getComputedStyle(dot, '::after').backgroundImage.startsWith('linear-gradient')]; }); })()`);
 		const layers = (row: string) => `linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)), linear-gradient(${row}, ${row}), linear-gradient(rgb(32, 32, 32), rgb(32, 32, 32))`;
@@ -692,10 +706,10 @@ suite('The agent panel in Chromium', function () {
 		]);
 	});
 
-	test('J05: green work breathes and a red error is still; idle, a blocker and unknown activity show no dot, each named in its card\'s label (RULES-3.2)', async () => {
+	test('J05: green work breathes and a red error is still; idle, a blocker and unknown activity show no dot, each named in its card\'s label (VIEW-23)', async () => {
 		await evaluate(`document.documentElement.style.cssText = '--vscode-charts-green:#00ff00;--vscode-descriptionForeground:#888888;--vscode-charts-yellow:#ffff00;--vscode-charts-red:#ff0000;--vscode-sideBar-background:#202020';`);
 		const cards = await evaluate(`[newCard(1), newCard(2, { dot: 'none', stateText: 'Idle' }), newCard(3, { dot: 'none', stateText: 'Permission needed', line: 'Permission needed · Run tests?' }), newCard(4, { dot: 'none', stateText: 'State unavailable · check terminal', line: 'State unavailable · check terminal' }), newCard(5, { dot: 'error', stateText: 'Error · Process exited · code 2' })]`);
-		await deliver({ type: 'state', state: { revision: 2, loading: false, cards, cardCount: 5, capabilities: { remote: false } } });
+		await deliver({ type: 'state', state: { revision: 2, loading: false, cards, cardCount: 5, filter: 'workspace', hidden: 0 } });
 		const seen = await evaluate(`(() => { return [...document.querySelectorAll('.agent')].map(card => { const dot = card.querySelector('.dot'), style = getComputedStyle(dot); const paint = style.backgroundImage.match(/rgba?\\([^)]+\\)/)?.[0] ?? style.backgroundColor; return [dot.className, style.display === 'none' ? 'hidden' : paint, getComputedStyle(dot, '::after').animationName, style.boxShadow.includes('inset')]; }); })()`);
 		assert.deepStrictEqual(seen, [
 			['dot working', 'rgb(0, 255, 0)', 'facade-breathe', false],
@@ -707,13 +721,13 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(await evaluate('window.errors'), []);
 	});
 
-	test('a card has no unread dot, completed check, bold name or extra badge (PANEL-1.4)', async () => {
+	test('a card has no unread dot, completed check, bold name or extra badge (VIEW-23)', async () => {
 		assert.deepStrictEqual(await evaluate(`(() => { const cards = [...document.querySelectorAll('.agent')]; return [document.querySelectorAll('.unread-dot, .done-mark, .codicon-check, .item.unread, .item.attention, .badge').length, new Set(cards.map(card => getComputedStyle(card.querySelector('.name')).fontWeight)).size, getComputedStyle(cards[0].querySelector('.name')).fontWeight, cards[0].querySelector('.line.bottom').children.length]; })()`), [0, 1, '400', 1]);
 	});
 
-	test('CLI words in the card, accessible label and details are literal text, never HTML or command links (PANEL-3.2)', async () => {
+	test('CLI words in the card, accessible label and details are literal text, never HTML or command links (VIEW-64)', async () => {
 		const text = '[Review](command:test.run) <a href="command:test.run">Review</a>';
-		assert.deepStrictEqual(await evaluate(`(() => { agents = [newCard(1, { name: ${JSON.stringify(text)}, line: ${JSON.stringify(text)}, label: ${JSON.stringify(text)}, details: detailsFor(1, { summary: { id: 'title', label: 'Title: ', value: ${JSON.stringify(text)} } }) })]; redraw({ revision: 2 }); const card = document.querySelector('.agent'); const name = card.querySelector('.name').textContent; card.querySelector('.details-button').click(); const links = document.querySelectorAll('a').length; card.querySelector('.details-button').click(); return [name === ${JSON.stringify(text)} || name.endsWith('…') && ${JSON.stringify(text)}.startsWith(name.slice(0, -1)), card.querySelector('.title').textContent, detailsOf(card).join('\\n').includes(${JSON.stringify(text)}), card.getAttribute('aria-label'), links]; })()`), [true, text, true, text, 0]);
+		assert.deepStrictEqual(await evaluate(`(() => { agents = [newCard(1, { name: ${JSON.stringify(text)}, line: ${JSON.stringify(text)}, label: ${JSON.stringify(text)}, session: ${JSON.stringify(text)} })]; redraw({ revision: 2 }); const card = document.querySelector('.agent'); const name = card.querySelector('.name').textContent; card.querySelector('.details-button').click(); const links = document.querySelectorAll('a').length; card.querySelector('.details-button').click(); return [name === ${JSON.stringify(text)} || name.endsWith('…') && ${JSON.stringify(text)}.startsWith(name.slice(0, -1)), card.querySelector('.title').textContent, detailsOf(card).join('\\n').includes(${JSON.stringify(text)}), card.getAttribute('aria-label'), links]; })()`), [true, text, true, text, 0]);
 	});
 
 	test('working dots breathe without per-frame style recalculation, and both reduced-motion settings leave them still', async () => {
@@ -735,20 +749,20 @@ suite('The agent panel in Chromium', function () {
 		assert.strictEqual(await evaluate(`getComputedStyle(document.querySelector('.dot')).backgroundImage.match(/rgba?\\([^)]+\\)/)[0]`), 'rgb(137, 209, 133)');
 	});
 
-	test('UX-2.2: a new card opens in 200 ms, but not on the first draw, a change of filter or with reduced motion; a card that goes is removed at once, never animated out', async () => {
+	test('VIEW-50: a new card opens in 200 ms, but not on the first draw, a change of filter or with reduced motion; a card that goes is removed at once, never animated out', async () => {
 		const seen = await evaluate(`(() => {
 			const first = document.querySelectorAll('.agent.opening').length;
 			agents = [newCard(31), ...agents]; redraw({ revision: 2 });
 			const opened = document.querySelector('.agent').classList.contains('opening') ? getComputedStyle(document.querySelector('.agent')).animationDuration : 'none';
 			agents = agents.slice(2); redraw({ revision: 3 });
 			const gone = [document.querySelectorAll('.agent').length, document.querySelectorAll('.closing').length, [...document.querySelectorAll('.agent .name')].some(name => name.textContent === 'Agent 1')];
-			agents = [newCard(32), ...agents]; redraw({ revision: 4, filter: { kind: 'location', id: 'loc-1', label: 'project' } });
+			agents = [newCard(32), ...agents]; redraw({ revision: 4, filter: 'loc-1' });
 			const filtered = document.querySelector('.agent').classList.contains('opening');
 			// The same filter again: a new card opens as ever
-			agents = [newCard(34), ...agents]; redraw({ revision: 5, filter: { kind: 'location', id: 'loc-1', label: 'project' } });
+			agents = [newCard(34), ...agents]; redraw({ revision: 5, filter: 'loc-1' });
 			const sameFilter = document.querySelector('.agent').classList.contains('opening');
 			document.body.classList.add('vscode-reduce-motion');
-			agents = [newCard(33), ...agents]; redraw({ revision: 6, filter: { kind: 'location', id: 'loc-1', label: 'project' } });
+			agents = [newCard(33), ...agents]; redraw({ revision: 6, filter: 'loc-1' });
 			return [first, opened, gone, filtered, sameFilter, document.querySelector('.agent').classList.contains('opening')];
 		})()`);
 		assert.deepStrictEqual(seen, [0, '0.2s', [29, 0, false], false, true, false]);
@@ -758,7 +772,7 @@ suite('The agent panel in Chromium', function () {
 		const result = await evaluate(`(() => {
 			document.querySelector('[data-run="run-1"]').focus();
 			agents = [newCard(2, { avatar: { file: 'robot-teal-face.svg', eyes: 'robot-eyes.svg' } }), newCard(3)];
-			redraw({ revision: 2, filter: { kind: 'location', id: 'filtered', label: 'main' } });
+			redraw({ revision: 2, filter: 'filtered' });
 			const stops = [...document.querySelectorAll('.agent')].filter(card => card.tabIndex === 0);
 			stops[0].focus();
 			window.posted = [];
@@ -769,13 +783,13 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(result, [['run-2'], 'robot-teal-face.svg', [['rename', 'run-2']]]);
 	});
 
-	test('PANEL-1.5, LIFECYCLE-3.1: an agent with an empty name is said by its #aN when its state changes', async () => {
+	test('VIEW-12, VIEW-40: an agent without a name is said by its full reference when its state changes', async () => {
 		await evaluate(`agents[0] = newCard(1, { name: '' }); redraw()`);
 		await evaluate(`agents[0] = newCard(1, { name: '', dot: 'none', stateText: 'Idle' }); redraw()`);
-		assert.strictEqual(await evaluate(`document.querySelector('[role="status"]').textContent`), '#a1: Idle');
+		assert.strictEqual(await evaluate(`document.querySelector('[role="status"]').textContent`), 'a1@devbox: Idle');
 	});
 
-	test('UX-2.2: a card whose process ended, in view, fades as its row closes up from its own height where it was - the cards after it are not put before it - and then goes; one out of view goes at once', async () => {
+	test('VIEW-51: a card whose process ended, in view, fades as its row closes up from its own height where it was - the cards after it are not put before it - and then goes; one out of view goes at once', async () => {
 		await evaluate(`agents.splice(4, 1); redraw({ exited: ['run-5'] })`);
 		const during = await evaluate(`(() => { const children = [...document.querySelector('#list').children]; const closing = document.querySelector('.agent.closing'); return [closing?.dataset.run, children.indexOf(closing), children.length, closing?.style.getPropertyValue('--facade-closing-height'), closing?.getAttribute('aria-hidden'), closing?.tabIndex]; })()`);
 		await becomes(`!document.querySelector('.agent.closing')`, 3_000);
@@ -785,7 +799,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([during, after, away], [['run-5', 4, 30, '44px', 'true', -1], [0, 29], [0, 28]]);
 	});
 
-	test('a state change is said politely, once, in a live region; a repeated state says nothing new (PANEL-1.5)', async () => {
+	test('a state change is said politely, once, in a live region; a repeated state says nothing new (VIEW-40)', async () => {
 		const said = await evaluate(`(() => {
 			const status = document.querySelector('[role=status]');
 			agents[0] = newCard(1, { dot: 'none', stateText: 'Idle' }); agents[1] = newCard(2, { dot: 'error', stateText: 'Error · Process exited · code 2' }); redraw({ revision: 2 });
@@ -796,11 +810,11 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(said, ['polite', 'Agent 1: Idle. Agent 2: Error · Process exited · code 2', 'Agent 1: Idle. Agent 2: Error · Process exited · code 2']);
 	});
 
-	test('PANEL-1.3: no card shows a location; a short name and its short ID stay together, the Pin at the line\'s right; a long name gives way first, ending between whole graphemes, and comes back whole as the panel widens', async () => {
+	test('VIEW-12, VIEW-14: no card shows a location; a short name and its short ID stay together, the Pin at the line\'s right; a long name gives way first, ending between whole graphemes, and comes back whole as the panel widens', async () => {
 		const seen = await evaluate(`(async () => {
 			const long = 'Refactor the authentication middleware 👩🏽‍💻👩🏽‍💻👩🏽‍💻 Cafe\u0301 and everything around it';
 			agents = [
-				newCard(1, { name: long, repeated: true, details: detailsFor(1, { location: { id: 'location', label: 'Location: ', value: 'api · main', kind: 'repo' } }) }),
+				newCard(1, { name: long, repeated: true }),
 				newCard(2, { name: 'Ada', repeated: true, pinned: true }),
 				newCard(3, { name: long, repeated: true, pinned: true }),
 				newCard(4, { name: '' }),
@@ -829,47 +843,38 @@ suite('The agent panel in Chromium', function () {
 		const [cut, short, cutPinned, empty, pinned, plain] = seen.narrow;
 		assert.deepStrictEqual([seen.errors, seen.whole], [[], true]);
 		assert.ok(seen.narrow.every((row: { text: string }) => !row.text.includes('project') && !row.text.includes('main')), 'no card says where it works');
-		assert.ok(seen.hover.split('\n').includes('api · main'), 'its details do');
-		assert.ok(cut.name.endsWith('…') && cut.id === '#a1' && cut.idGap >= 3.5 && cut.end >= -1, JSON.stringify(cut));
-		assert.ok(short.name === 'Ada' && short.id === '#a2' && Math.abs(short.idGap - 4) <= 1 && short.pinGap > 40 && Math.abs(short.pinEnd) <= 1, JSON.stringify(short));
-		assert.ok(cutPinned.name.endsWith('…') && cutPinned.id === '#a3' && cutPinned.pinGap >= 3.5 && Math.abs(cutPinned.pinEnd) <= 1, JSON.stringify(cutPinned));
-		assert.deepStrictEqual([empty.name, empty.id], ['#a4', undefined], 'an empty name shows its short ID alone, as a name');
+		assert.ok(seen.hover.split('\n').includes('a1@devbox'), 'its details say who it is');
+		assert.ok(cut.name.endsWith('…') && cut.id === 'a1@devbox' && cut.idGap >= 3.5 && cut.end >= -1, JSON.stringify(cut));
+		assert.ok(short.name === 'Ada' && short.id === 'a2@devbox' && Math.abs(short.idGap - 4) <= 1 && short.pinGap > 40 && Math.abs(short.pinEnd) <= 1, JSON.stringify(short));
+		assert.ok(cutPinned.name.endsWith('…') && cutPinned.id === 'a3@devbox' && cutPinned.pinGap >= 3.5 && Math.abs(cutPinned.pinEnd) <= 1, JSON.stringify(cutPinned));
+		assert.deepStrictEqual([empty.name, empty.id], ['a4@devbox', undefined], 'an agent without a name shows its full reference alone, as a name');
 		assert.ok(pinned.id === undefined && Math.abs(pinned.pinEnd) <= 1, JSON.stringify(pinned));
 		assert.ok(plain.id === undefined && plain.end > 40, 'an unpinned card reserves no Pin box');
 		assert.strictEqual(seen.wide[0].name, seen.long.replace(/\s+/g, ' '), 'widened, the original name comes back');
 	});
 
-	test('PANEL-3.2: a state the extension sends is drawn whichever of a card\'s fields it has - two cards of one name with their short IDs among them; none is refused', async () => {
+	test('VIEW-58: a state the extension sends is drawn whichever of a card\'s fields it has - two cards of one name with their full references among them; none is refused', async () => {
 		// Every field a card can have: a field the host's cards gain that the page's check does not know fails here, as `repeated` did
 		const every: { readonly [K in keyof Required<Card>]: Card[K] } = {
-			pinned: true, runningOn: undefined, orchestrator: undefined, runId: 'run-1', selected: true, name: 'Ada', alias: '#a1', avatar: { file: 'avatar-claude.png' }, repeated: true,
-			dot: 'working', stateText: 'Working', line: '📨 Check the build',
-			details: { summary: { id: 'title', label: 'Title: ', value: 'Check the build' }, titleLabel: 'Title: ', untitled: 'No title yet', startedBy: 'Maker #a7', location: { id: 'location', label: 'Location: ', value: 'main', kind: 'repo' }, path: { id: 'path', label: 'Path: ', value: '/project' }, description: { title: 'Title: Check the build', place: 'Path: /project' } },
-			label: 'Ada, #a1, Working', startedAt: Date.now(),
-			menu: { dismiss: true, pin: false, unpin: true, moveUp: false, moveDown: true } satisfies Required<Card['menu']>
+			pinned: true, pinnable: true, runId: 'run-1', selected: true, name: 'Ada', reference: 'a1@devbox', avatar: { file: 'avatar-claude.png' }, repeated: true,
+			dot: 'attention', stateText: 'Attention required', line: 'Input required', session: 'Check the build', place: { icon: 'worktree', name: 'login-fix', context: 'shop' }, path: '/project',
+			label: 'Ada, a1@devbox, Pinned, Claude Code, Attention required, Input required', startedAt: Date.now(),
+			menu: { moveUp: false, moveDown: true } satisfies Required<Card['menu']>
 		};
-		const twin: Card = { ...every, pinned: undefined, selected: false, runId: 'run-2', alias: '#a2', avatar: { file: 'robot-sky-face.svg', eyes: 'robot-eyes.svg' }, menu: { pin: true, moveUp: true, moveDown: false } };
-		const other: Card = { ...twin, repeated: undefined, runId: 'run-3', name: 'Cy', alias: '#a3@gpu',
-			runningOn: 'Running on gpu', menu: { moveUp: true, moveDown: false } };
-		await deliver({ type: 'state', state: { revision: 7, loading: false, cards: [every, twin, other], cardCount: 3, capabilities: { remote: false }, clockAt: Date.now() } });
+		const twin: Card = { ...every, pinned: undefined, selected: false, runId: 'run-2', reference: 'a2@devbox', avatar: { file: 'robot-sky-face.svg', eyes: 'robot-eyes.svg' }, menu: { moveUp: true, moveDown: false } };
+		const other: Card = { ...twin, repeated: undefined, pinnable: undefined, session: undefined, runId: 'run-3', name: '', reference: 'a3@gpu', dot: 'error' };
+		await deliver({ type: 'state', state: { revision: 7, loading: false, cards: [every, twin, other], cardCount: 3, filter: 'workspace', hidden: 0, clockAt: Date.now() } });
 		await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-		assert.deepStrictEqual(await evaluate(`[window.errors, [...document.querySelectorAll('.agent')].map(card => [card.querySelector('.name').textContent, card.querySelector('.short-id')?.textContent ?? null])]`),
-			[[], [['Ada', '#a1'], ['Ada', '#a2'], ['Cy', null]]]);
-		assert.deepStrictEqual(await evaluate(`[...document.querySelectorAll('.agent')].map(card => JSON.parse(card.dataset.vscodeContext).webviewAgentEnded === true)`),
-			[true, false, false]);
-		assert.deepStrictEqual(await evaluate(`[...document.querySelectorAll('.agent')].map(card =>
-			[...card.querySelectorAll('.remote-status')].map(status => {
-				const icon = status.querySelector('svg');
-				const { width, height } = icon.getBoundingClientRect();
-				return [status.tagName, status.title, card.querySelector('.pin-button').hidden,
-					icon.getAttribute('viewBox'), width, height, icon.childElementCount, getComputedStyle(icon.querySelector('path')).fillRule];
-			}))`), [[], [], [['SPAN', 'Running on gpu', true, '0 0 16 16', 14, 14, 1, 'nonzero']]]);
-		const globePath: string = await evaluate(`document.querySelector('.remote-status svg path').getAttribute('d')`);
-		assert.strictEqual(createHash('sha256').update(globePath).digest('hex'),
-			'06b0276dc7ce4a4233e18ae71682b9bf7c607643da389ca9d11c67795c2083e1', 'the VS Code globe path (PANEL-1.3)');
+		assert.deepStrictEqual(await evaluate(`[window.errors, [...document.querySelectorAll('.agent')].map(card => [card.querySelector('.name').textContent, card.querySelector('.short-id')?.textContent ?? null, card.querySelector('.pin-button').hidden, card.querySelector('.dot').className])]`),
+			[[], [['Ada', 'a1@devbox', false, 'dot attention'], ['Ada', 'a2@devbox', false, 'dot attention'], ['a3@gpu', null, true, 'dot error']]]);
+		assert.deepStrictEqual(await evaluate(`[...document.querySelectorAll('.agent')].map(card => JSON.parse(card.dataset.vscodeContext))`), [
+			{ webviewSection: 'agent', run_id: 'run-1', webviewMoveDown: true, preventDefaultContextMenuItems: true },
+			{ webviewSection: 'agent', run_id: 'run-2', webviewMoveUp: true, preventDefaultContextMenuItems: true },
+			{ webviewSection: 'agent', run_id: 'run-3', webviewMoveUp: true, preventDefaultContextMenuItems: true }
+		]);
 	});
 
-	test('PANEL-1.3: Pin and Unpin refit the same card, and a repeated name\'s ID comes and goes without losing its name', async () => {
+	test('VIEW-13, VIEW-14: Pin and Unpin refit the same card, and a repeated name\'s ID comes and goes without losing its name', async () => {
 		const seen = await evaluate(`(async () => {
 			document.body.style.width = '220px';
 			agents = [newCard(1, { name: 'A name long enough to need most of the first line of its card' })];
@@ -888,7 +893,7 @@ suite('The agent panel in Chromium', function () {
 			return [before, pinned, both, read()];
 		})()`);
 		const [before, pinned, both, after] = seen as { name: string; pin: boolean; id?: string }[];
-		assert.deepStrictEqual([before.pin, pinned.pin, both.pin, both.id, after.pin, after.id], [false, true, true, '#a1', false, undefined]);
+		assert.deepStrictEqual([before.pin, pinned.pin, both.pin, both.id, after.pin, after.id], [false, true, true, 'a1@devbox', false, undefined]);
 		assert.ok(pinned.name.length < before.name.length && both.name.length < pinned.name.length, JSON.stringify(seen));
 		assert.deepStrictEqual(after, before, 'Unpin returns all of the space to the name');
 	});
@@ -941,7 +946,7 @@ suite('The agent panel in Chromium', function () {
 					assert.ok(result.rows.every((row: { gaps: number[]; over: number; pinned: boolean; pinAtEnd: number }) => row.gaps.every(gap => gap >= 3.5) && row.over <= 1 && (!row.pinned || row.pinAtEnd <= 1)), context);
 					assert.strictEqual(result.overflow, false, context);
 					assert.deepStrictEqual(result.errors, [], context);
-					// Work green and an error red, apart; idle and a blocker without a dot (RULES-3.2)
+					// Work green and an error red, apart; idle and a blocker without a dot (VIEW-23)
 					assert.deepStrictEqual([result.colours[1], result.colours[2], new Set([result.colours[0], result.colours[3], 'none']).size], ['none', 'none', 3], context);
 					if (capture && zoom === 0 && (width === 260 || width === 420)) {
 						const shot = await call('Page.captureScreenshot', { format: 'png' });
@@ -955,13 +960,13 @@ suite('The agent panel in Chromium', function () {
 		}
 	});
 
-	test('PANEL-1.5: nothing in the panel has a native tooltip, and with its buttons hidden a card is the card itself under the pointer, its dot and Pin included', async () => {
+	test('VIEW-33: nothing in the panel has a native tooltip, and with its buttons hidden a card is the card itself under the pointer, its dot and Pin included', async () => {
 		const seen = await evaluate(`(async () => {
 			document.body.style.width = '300px';
 			agents = [
 				newCard(1, { selected: true }),
-				newCard(2, { name: 'Refactor the authentication middleware', repeated: true, pinned: true, menu: { unpin: true, moveUp: false, moveDown: true } }),
-				newCard(3, { menu: { pin: true, moveUp: true, moveDown: false } })
+				newCard(2, { name: 'Refactor the authentication middleware', repeated: true, pinned: true, menu: { moveUp: false, moveDown: true } }),
+				newCard(3, { pinnable: true, menu: { moveUp: true, moveDown: false } })
 			];
 			redraw({ revision: 3 });
 			await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -981,9 +986,9 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(seen, [['card'], 0]);
 	});
 
-	test('PANEL-1.3: the pointer on a pinned card puts its Pin button where its Pin was, whose click Unpins without opening the card', async () => {
+	test('VIEW-21: the pointer on a pinned card puts its Pin button where its Pin was, whose click Unpins without opening the card', async () => {
 		const seen = await evaluate(`(async () => {
-			agents = [newCard(1, { pinned: true, menu: { unpin: true, moveUp: false, moveDown: true } }), newCard(2)];
+			agents = [newCard(1, { pinned: true, menu: { moveUp: false, moveDown: true } }), newCard(2)];
 			redraw({ revision: 2 });
 			await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 			const mark = document.querySelector('.agent .pin svg').getBoundingClientRect();
@@ -1003,10 +1008,10 @@ suite('The agent panel in Chromium', function () {
 		assert.ok(Math.abs(shown.x - seen.x) <= 1 && Math.abs(shown.y - seen.y) <= 1, JSON.stringify([seen, shown]));
 	});
 
-	test('PANEL-1.3: the pointer on a card shows its ⓘ, gear and - where it has one - Pin at the first line\'s end, its name giving them room, and they go with the pointer', async () => {
+	test('VIEW-19: the pointer on a card shows its ⓘ, gear and - where it has one - Pin at the first line\'s end, its name giving them room, and they go with the pointer', async () => {
 		const seen = await evaluate(`(async () => {
 			document.body.style.width = '260px';
-			agents = [newCard(1, { name: 'A name long enough to need most of the first line of its card', menu: { pin: true, moveUp: false, moveDown: true } }), newCard(2, { name: 'Short' }), newCard(3)];
+			agents = [newCard(1, { name: 'A name long enough to need most of the first line of its card', pinnable: true, menu: { moveUp: false, moveDown: true } }), newCard(2, { name: 'Short' }), newCard(3)];
 			redraw({ revision: 2 });
 			await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 			const [first, second] = [...document.querySelectorAll('.agent')].map(card => card.getBoundingClientRect());
@@ -1031,7 +1036,7 @@ suite('The agent panel in Chromium', function () {
 		assert.strictEqual(moved[0].name, seen.name, 'the name takes its room back as the pointer goes');
 	});
 
-	test('PANEL-2.2: the gear opens its card\'s native menu under it, Shift+F10 and the menu key too, the card keeping its buttons while the editor shows it; a right click opens nothing', async () => {
+	test('VIEW-44: the gear opens its card\'s native menu under it, Shift+F10 and the menu key too, the card keeping its buttons while the editor shows it; a right click opens nothing', async () => {
 		const seen = await evaluate(`(async () => {
 			agents = [newCard(1, { menu: { moveUp: false, moveDown: true } }), newCard(2)];
 			redraw({ revision: 2 });
@@ -1102,7 +1107,7 @@ suite('The agent panel in Chromium', function () {
 	/** Shift+F10 on the first card, which opens its menu. */
 	const keysOpen = `(() => { const card = document.querySelector('.agent'); card.focus(); card.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })); })()`;
 
-	test('PANEL-2.2: the editor\'s menu over the page takes the pointer from it; the click on the card that closes the menu leaves the card as under the pointer - its buttons and hover colour - until the page sees the pointer again', async () => {
+	test('VIEW-46: the editor\'s menu over the page takes the pointer from it; the click on the card that closes the menu leaves the card as under the pointer - its buttons and hover colour - until the page sees the pointer again', async () => {
 		const seen = await menuCards();
 		await evaluate(`document.documentElement.style.setProperty('--vscode-list-hoverBackground', 'rgb(1, 2, 3)')`);
 		const read = `(() => { const card = document.querySelector('.agent'); return [getComputedStyle(card.querySelector('.actions')).visibility, getComputedStyle(card).backgroundColor, card.querySelector('.menu-button').classList.contains('active')]; })()`;
@@ -1120,7 +1125,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([shown, closed, back], [['visible', 'rgb(1, 2, 3)', true], ['visible', 'rgb(1, 2, 3)', false], ['visible', 'rgb(1, 2, 3)', false]]);
 	});
 
-	test('PANEL-2.2, UX-2.1: a menu the keys open on one card while the pointer rests on another leaves that one as under the pointer once the menu closes - in high contrast its dashed edge - and while a menu opened again before the page hears of the pointer shows', async () => {
+	test('VIEW-46, VIEW-49: a menu the keys open on one card while the pointer rests on another leaves that one as under the pointer once the menu closes - in high contrast its dashed edge - and while a menu opened again before the page hears of the pointer shows', async () => {
 		const seen = await menuCards();
 		await evaluate(`document.body.classList.add('vscode-high-contrast'); document.documentElement.style.setProperty('--vscode-contrastActiveBorder', 'rgb(4, 5, 6)')`);
 		const read = `(() => { const card = document.querySelectorAll('.agent')[1]; return [getComputedStyle(card.querySelector('.actions')).visibility, getComputedStyle(card).outlineStyle]; })()`;
@@ -1148,7 +1153,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([over, shown, closed, ...again], [['visible', 'dashed'], ['visible', 'none'], ['visible', 'dashed'], ['visible', 'dashed'], ['visible', 'dashed']]);
 	});
 
-	test('PANEL-2.2: a card going while its menu shows leaves the pointer the menu\'s: the card under the pointer stays as it was until the editor closes the menu, whether the pointer moved before the card went or after', async () => {
+	test('VIEW-46: a card going while its menu shows leaves the pointer the menu\'s: the card under the pointer stays as it was until the editor closes the menu, whether the pointer moved before the card went or after', async () => {
 		const seen = await menuCards();
 		const buttons = `getComputedStyle(document.querySelector('.agent .actions')).visibility`;
 		// The menu of the second card, the pointer resting on the first, which stays where it is as the second goes
@@ -1179,7 +1184,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(phases, [[1, 'visible', 'visible'], [1, 'visible', 'visible']]);
 	});
 
-	test('PANEL-2.2: a menu the editor shows only after the page took it for one never shown has the pointer all the same: the card under the pointer stays as it was until that menu closes', async () => {
+	test('VIEW-46: a menu the editor shows only after the page took it for one never shown has the pointer all the same: the card under the pointer stays as it was until that menu closes', async () => {
 		const seen = await menuCards();
 		await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...seen.second });
 		await wait(30);
@@ -1202,7 +1207,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(late, ['visible', 'visible']);
 	});
 
-	test('PANEL-2.2: a menu opened again, which the editor shows late, is no menu the editor never showed to the check of the one before it', async () => {
+	test('VIEW-46: a menu opened again, which the editor shows late, is no menu the editor never showed to the check of the one before it', async () => {
 		await menuCards();
 		const marks = await evaluate(`(async () => {
 			const card = document.querySelector('.agent');
@@ -1227,7 +1232,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(marks, [true, true, false]);
 	});
 
-	test('PANEL-2.2: once the editor\'s menu closes, the card it took the pointer from loses its buttons where the page sees the pointer off it, or a second on where it sees nothing of it; a card whose pointer the menu never took keeps them', async () => {
+	test('VIEW-46: once the editor\'s menu closes, the card it took the pointer from loses its buttons where the page sees the pointer off it, or a second on where it sees nothing of it; a card whose pointer the menu never took keeps them', async () => {
 		const seen = await menuCards();
 		const buttons = `getComputedStyle(document.querySelector('.agent .actions')).visibility`;
 		const open = async () => {
@@ -1271,10 +1276,10 @@ suite('The agent panel in Chromium', function () {
 		assert.ok(timed[2] < 4000, `gone ${Math.round(timed[2])} ms after the menu closed`);
 	});
 
-	test('PANEL-1.5, UX-2.2: the ⓘ opens its card\'s details under it, as wide as it, their arrow at the ⓘ, fading in as they slide 10 px down over 400 ms; Esc, a press elsewhere, the ⓘ again and the card going close them at once; the same words again keep their rows and a selection in them', async () => {
+	test('VIEW-32, VIEW-34: the ⓘ opens its card\'s details under it, as wide as it, their arrow at the ⓘ, fading in as they slide 10 px down over 400 ms; Esc, a press elsewhere, the ⓘ again and the card going close them at once; the same words again keep their rows and a selection in them', async () => {
 		const seen = await evaluate(`(async () => {
 			const frames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-			agents = [newCard(1, { pinned: true, menu: { unpin: true, moveUp: false, moveDown: true }, details: detailsFor(1, { summary: { id: 'title', label: 'Title: ', value: 'Fix the login' } }) }), newCard(2), newCard(3)];
+			agents = [newCard(1, { pinned: true, menu: { moveUp: false, moveDown: true }, session: 'Fix the login' }), newCard(2), newCard(3)];
 			redraw({ revision: 2 });
 			await frames();
 			const card = document.querySelector('.agent'), info = card.querySelector('.details-button'), details = document.querySelector('.details');
@@ -1311,17 +1316,18 @@ suite('The agent panel in Chromium', function () {
 			return { entering, motion, open, kept, closed: [escaped, pressed, again, gone], acts: window.posted.filter(message => message.type === 'act').length, errors: window.errors };
 		})()`);
 		assert.deepStrictEqual([seen.entering, seen.motion], [['0', '0px -10px'], ['opacity, translate', '0.4s, 0.4s', '1', 'none']]);
-		assert.deepStrictEqual(seen.open, { role: 'dialog', named: 'Agent 1 #a1', ariaHidden: null, shown: true, below: true, width: true, left: true, arrowAtInfo: true, rows: 5, extras: 0, buttons: 'true', visible: 'visible', pressed: true });
+		assert.deepStrictEqual(seen.open, { role: 'dialog', named: 'a1@devbox', ariaHidden: null, shown: true, below: true, width: true, left: true, arrowAtInfo: true, rows: 4, extras: 0, buttons: 'true', visible: 'visible', pressed: true });
 		assert.deepStrictEqual([seen.kept, seen.closed, seen.acts, seen.errors], [true, [true, true, true, true], 0, []]);
 	});
 
-	test('PANEL-1.5, UX-2.3: Show Agent Details opens a card\'s details with the focus in them; the scroll keys scroll them alone, Esc takes the focus back to the card, and the focus leaving them closes them', async () => {
-		// Focus events as a focused window has them
+	test('VIEW-37: Show Agent Details opens a card\'s details with the focus in them; the scroll keys scroll them alone, Esc takes the focus back to the card, and the focus leaving them closes them', async () => {
+		// Focus events as a focused window has them, in a view too short for the details' four lines: they scroll within themselves
 		await call('Emulation.setFocusEmulationEnabled', { enabled: true });
+		await call('Emulation.setDeviceMetricsOverride', { width: 300, height: 110, deviceScaleFactor: 2, mobile: false });
 		const seen = await evaluate(`(async () => {
 			const frames = (count = 3) => new Promise(resolve => { const next = left => left ? requestAnimationFrame(() => next(left - 1)) : resolve(); next(count); });
 			const long = Array.from({ length: 120 }, (_, i) => 'word' + i).join(' ');
-			agents = [newCard(1), newCard(2, { details: detailsFor(2, { summary: { id: 'title', label: 'Title: ', value: long } }) }), newCard(3)];
+			agents = [newCard(1), newCard(2, { session: long }), newCard(3)];
 			redraw({ revision: 2 });
 			await frames();
 			const details = document.querySelector('.details'), scroll = details.querySelector('.details-scroll'), [, second, third] = document.querySelectorAll('.agent');
@@ -1342,9 +1348,9 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(seen, { opened: [true, 0, true, true], scrolled: [true, true, true], escaped: [true, 'true'], left: [true, 'true', true], errors: [] });
 	});
 
-	test('PANEL-1.3, 2.2: the Pin button Pins or Unpins its card, and shows only where it can; a button\'s press opens no card and never puts the focus on the button', async () => {
+	test('VIEW-21, VIEW-20: the Pin button Pins or Unpins its card, and shows only where it can; a button\'s press opens no card and never puts the focus on the button', async () => {
 		const seen = await evaluate(`(async () => {
-			agents = [newCard(1, { menu: { pin: true, moveUp: false, moveDown: true } }), newCard(2, { pinned: true, menu: { unpin: true, moveUp: true, moveDown: true } }), newCard(3)];
+			agents = [newCard(1, { pinnable: true, menu: { moveUp: false, moveDown: true } }), newCard(2, { pinned: true, menu: { moveUp: true, moveDown: true } }), newCard(3)];
 			redraw({ revision: 2 });
 			await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 			window.posted = [];
@@ -1365,7 +1371,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(after, [true, [['pin', 'run-1'], ['unpin', 'run-2']], true]);
 	});
 
-	test('PANEL-2.2: outside a card there is no menu at all - the webview\'s default Cut/Copy/Paste included - below the last card too', async () => {
+	test('VIEW-45: outside a card there is no menu at all - the webview\'s default Cut/Copy/Paste included - below the last card too', async () => {
 		// The context VS Code's webview gives a right click: each marked element's from the one clicked up, the nearest winning
 		const contextAt = `(element => { let context = {}; for (let at = element; (at = at && at.closest('[data-vscode-context]')); at = at.parentElement) { context = { ...JSON.parse(at.dataset.vscodeContext), ...context }; } return context; })`;
 		// Below the last card in VS Code the click lands on the page's root, which the body does not reach down to
@@ -1373,30 +1379,30 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(at, [{ preventDefaultContextMenuItems: true }, { preventDefaultContextMenuItems: true }, { preventDefaultContextMenuItems: true }]);
 	});
 
-	test('PANEL-2.2, 4.2: a card\'s menu carries its exact run and the action context for its implementation', async () => {
-		assert.deepStrictEqual(await evaluate(`(() => { agents[0] = newCard(1, { menu: { moveUp: false, moveDown: true } }); agents[1] = newCard(2, { menu: { pin: true, moveUp: true, moveDown: false } }); agents[2] = newCard(3, { pinned: true, menu: { unpin: true, dismiss: true, moveUp: false, moveDown: false } }); redraw({ revision: 7 }); return [...document.querySelectorAll('.agent')].slice(0, 4).map(card => JSON.parse(card.dataset.vscodeContext)); })()`), [
+	test('VIEW-44: a card\'s menu carries its exact run and the action context for its implementation', async () => {
+		assert.deepStrictEqual(await evaluate(`(() => { agents[0] = newCard(1, { menu: { moveUp: false, moveDown: true } }); agents[1] = newCard(2, { pinnable: true, menu: { moveUp: true, moveDown: false } }); agents[2] = newCard(3, { pinned: true, menu: { moveUp: false, moveDown: false } }); redraw({ revision: 7 }); return [...document.querySelectorAll('.agent')].slice(0, 4).map(card => JSON.parse(card.dataset.vscodeContext)); })()`), [
 			{ webviewSection: 'agent', run_id: 'run-1', webviewMoveDown: true, preventDefaultContextMenuItems: true },
 			{ webviewSection: 'agent', run_id: 'run-2', webviewMoveUp: true, preventDefaultContextMenuItems: true },
-			{ webviewSection: 'agent', run_id: 'run-3', webviewAgentEnded: true, preventDefaultContextMenuItems: true },
+			{ webviewSection: 'agent', run_id: 'run-3', preventDefaultContextMenuItems: true },
 			{ webviewSection: 'agent', run_id: 'run-4', preventDefaultContextMenuItems: true }
 		]);
 		assert.deepStrictEqual(await evaluate(`(() => {
 			agents = [
-				newCard(1, { runId: 'local/a1', orchestrator: { cli: 'Claude Code', running: true }, menu: { pin: true, moveUp: false, moveDown: false } }),
-				newCard(2, { runId: 'remote/a1', pinned: true, orchestrator: { cli: 'Claude Code', running: false }, menu: { unpin: true, moveUp: false, moveDown: false } })
+				newCard(1, { runId: 'local/a1', pinnable: true, menu: { moveUp: false, moveDown: false } }),
+				newCard(2, { runId: 'remote/a1', pinned: true, menu: { moveUp: false, moveDown: false } }),
+				newCard(3, { runId: 'remote/a2', menu: { moveUp: false, moveDown: false } })
 			];
 			redraw({ revision: 8 });
 			return [...document.querySelectorAll('.agent')].filter(card => !card.classList.contains('closing')).map(card =>
 				[JSON.parse(card.dataset.vscodeContext), card.querySelector('.pin-button').hidden, Boolean(card.querySelector('.pin'))]);
 		})()`), [
-			[{ webviewSection: 'agent', run_id: 'local/a1', webviewAgentRunning: true, webviewAgentPinned: false,
-				webviewAgentPinnable: true, preventDefaultContextMenuItems: true }, false, false],
-			[{ webviewSection: 'agent', run_id: 'remote/a1', webviewAgentRunning: false, webviewAgentPinned: true,
-				webviewAgentPinnable: false, preventDefaultContextMenuItems: true }, false, true]
+			[{ webviewSection: 'agent', run_id: 'local/a1', preventDefaultContextMenuItems: true }, false, false],
+			[{ webviewSection: 'agent', run_id: 'remote/a1', preventDefaultContextMenuItems: true }, false, true],
+			[{ webviewSection: 'agent', run_id: 'remote/a2', preventDefaultContextMenuItems: true }, true, false]
 		]);
 	});
 
-	test('UX-2.3: the card a context menu is open on gets no frame', async () => {
+	test('VIEW-56: the card a context menu is open on gets no frame', async () => {
 		const seen = await evaluate(`(() => {
 			document.documentElement.style.setProperty('--vscode-focusBorder', '#0078d4');
 			agents = [newCard(1), newCard(2)]; redraw({ revision: 2 });
@@ -1411,7 +1417,7 @@ suite('The agent panel in Chromium', function () {
 		assert.strictEqual(seen, 'none');
 	});
 
-	test('PANEL-2.1: a new card goes last; the one the person started, selected, scrolls into view once it has opened, and an agent\'s leaves the list where it is', async () => {
+	test('VIEW-41, VIEW-43: a new card goes last; the one the person started, selected, scrolls into view once it has opened, and an agent\'s leaves the list where it is', async () => {
 		const seen = await evaluate(`(async () => {
 			const root = document.scrollingElement ?? document.documentElement;
 			agents = Array.from({ length: 30 }, (_, i) => newCard(i + 1)); redraw({ revision: 2 });
@@ -1446,14 +1452,14 @@ suite('The agent panel in Chromium', function () {
 		], [0]]);
 	});
 
-	test('the Facade Framework cards, revision and pending open belong to the current page and exact action ID (PANEL-3.1, 3.2)', async () => {
+	test('the Facade Framework cards, revision and pending open belong to the current page and exact action ID (VIEW-59)', async () => {
 		const older = await evaluate('panel.page');
 		await load();
 		const current = await evaluate('panel.page');
 		assert.notStrictEqual(current, older);
 		const frame = await evaluate(`stateOf([
-			newCard(1, { runId: 'workstation/a1', name: 'Gauge', alias: 'a1', selected: true, orchestrator: { cli: 'Claude Code', running: true } }),
-			newCard(2, { runId: 'devbox/a1', name: 'Gauge', alias: 'a1', orchestrator: { cli: 'Claude Code', running: true } })
+			newCard(1, { runId: 'workstation/a1', name: 'Gauge', reference: 'a1@workstation', selected: true }),
+			newCard(2, { runId: 'devbox/a1', name: 'Gauge', reference: 'a1@devbox' })
 		], { revision: 42 })`);
 		const rendered = () => evaluate(`[panel.revision(), [...document.querySelectorAll('.agent')].map(card => card.dataset.run),
 			[...document.querySelectorAll('.agent.selected')].map(card => card.dataset.run)]`);
@@ -1479,7 +1485,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(await evaluate('window.errors'), []);
 	});
 
-	test('PANEL-3.1: a page made as the view shows again restores the still-valid scroll position and keyboard card from its saved state, without taking focus', async () => {
+	test('VIEW-62: a page made as the view shows again restores the still-valid scroll position and keyboard card from its saved state, without taking focus', async () => {
 		await call('Emulation.setFocusEmulationEnabled', { enabled: true });
 		await evaluate(`document.querySelector('[data-run="run-12"]').focus(); (document.scrollingElement ?? document.documentElement).scrollTop = 400; document.activeElement.blur()`);
 		// The page keeps where the person was as the scroll's event comes, a frame or more later on a busy machine: waited for, not timed
@@ -1497,7 +1503,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([saved, back, kept], [{ scrollTop: 400, target: 'run-12' }, [400, true, ['run-12']], [true, true, ['run-1'], true]]);
 	});
 
-	test('U02: a state meant for an earlier page does nothing on the page made since in its place (PANEL-3.1)', async () => {
+	test('U02: a state meant for an earlier page does nothing on the page made since in its place (VIEW-59)', async () => {
 		const earlier = await evaluate('panel.page');
 		await load();
 		await evaluate(`window.dispatchEvent(new MessageEvent('message', {data: {type: 'state', page: ${JSON.stringify(earlier)}, state: stateOf([], { revision: 99 })}}))`);
@@ -1505,34 +1511,32 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([await evaluate(`document.querySelectorAll('.agent').length`), await evaluate(`document.getElementById('empty').hidden`), await evaluate('window.errors')], [30, true, []]);
 	});
 
-	test('a message for this page of an unknown type, with a missing, extra or mistyped field, is refused with a diagnostic and changes nothing (PANEL-3.2)', async () => {
-		const bad = await evaluate(`[stateOf([newCard(1, { dot: 'unknown' })]), stateOf([{ ...newCard(1), avatar: { file: '../x.png' } }]), (() => { const state = stateOf([newCard(1)]); delete state.capabilities; return state; })(), stateOf([{ ...newCard(1), extra: true }]),
-			stateOf([newCard(1, { line: 7 })]), stateOf([newCard(1, { menu: { moveUp: false, moveDown: false, dismiss: false } })]),
-			stateOf([newCard(1)], { capabilities: { canManageWorktrees: false, remote: false } })]`);
-		for (const message of [{ type: 'navigate', url: 'https://example.com' }, { type: 'state' }, ...bad.map((state: object) => ({ type: 'state', state })), { type: 'renameAgent', agent: '1' }, { type: 'answer', action: 'x', value: {} }, { type: 'outcome', action: 'x', ok: 'yes' }, { type: 'scrolling', scrolling: { sensitivity: 1, fast: 5, smooth: false } }]) {
+	test('a message for this page of an unknown type, with a missing, extra or mistyped field, is refused with a diagnostic and changes nothing (VIEW-61)', async () => {
+		const bad = await evaluate(`[stateOf([newCard(1, { dot: 'just_done' })]), stateOf([{ ...newCard(1), avatar: { file: '../x.png' } }]), (() => { const state = stateOf([newCard(1)]); delete state.hidden; return state; })(), stateOf([{ ...newCard(1), extra: true }]),
+			stateOf([newCard(1, { line: 7 })]), stateOf([newCard(1, { menu: { moveUp: false, moveDown: false, pin: false } })]), stateOf([newCard(1, { pinned: false })]),
+			stateOf([newCard(1)], { capabilities: { remote: false } }), stateOf([newCard(1)], { empty: 'noFolder' }), stateOf([newCard(1)], { filter: 3 })]`);
+		const inspectedBad = [{ details: {} }, { details: { runId: 'run-1', place: { icon: 'globe', name: 'x', context: '' } } }, { details: { runId: 'run-1', title: '-' } }];
+		for (const message of [{ type: 'navigate', url: 'https://example.com' }, { type: 'state' }, ...bad.map((state: object) => ({ type: 'state', state })),
+			...inspectedBad.map(each => ({ type: 'inspected', ...each })), { type: 'renameAgent', agent: '1' }, { type: 'answer', action: 'x', value: {} }, { type: 'outcome', action: 'x', ok: 'yes' }, { type: 'scrolling', scrolling: { sensitivity: 1, fast: 5, smooth: false } }]) {
 			await evaluate('window.errors = []');
 			await deliver(message);
 			assert.deepStrictEqual([(await evaluate('window.errors')).length, await evaluate(`document.querySelectorAll('.agent').length`)], [1, 30], JSON.stringify(message));
 		}
 	});
 
-	test('PANEL-1.2, J13: the empty panel says why - no agents, none in the filter\'s location, no folder - each with its own native, keyboard-reachable buttons; nothing while loading', async () => {
+	test('VIEW-6, J13: the empty panel says why - none running anywhere, or the filter hides those that run - each with its own native, keyboard-reachable buttons; nothing while loading', async () => {
 		const empty = (state: object) => evaluate(`(() => { panel.render(stateOf([], ${JSON.stringify(state)})); const empty = document.getElementById('empty'); return [empty.hidden, [...empty.children].map(each => { const button = each.querySelector('button'); return button ? (button.classList.contains('secondary') ? 'secondary:' : 'button:') + button.textContent : each.textContent; })]; })()`);
-		// No agent: New Agent, no ellipsis (PANEL-1.2), with Continue Session secondary
-		assert.deepStrictEqual(await empty({ empty: 'noAgents' }), [false, ['noAgents', 'button:newAgent', 'secondary:continueSession']]);
-		// A filter shows none: how many it hides, Clear Filter first and New Agent secondary
-		assert.deepStrictEqual(await empty({ empty: 'noMatch', cardCount: 3, filter: { kind: 'location', id: 'loc-1', label: 'shop · login-fix' } }), [false, ['No agents found in "shop · login-fix".', '3 other agents are in this workspace.', 'button:clearFilter', 'secondary:newAgent']]);
-		assert.deepStrictEqual((await empty({ empty: 'noMatch', cardCount: 1, filter: { kind: 'location', id: 'loc-1', label: 'main' } }))[1][1], '1 other agent is in this workspace.');
-		// A location's name is said as it is, `$&` and all
-		assert.deepStrictEqual((await empty({ empty: 'noMatch', cardCount: 0, filter: { kind: 'folder', id: 'file:///price', label: 'price$&$\'' } }))[1][0], 'No agents found in "price$&$\'".');
-		assert.deepStrictEqual((await empty({ empty: 'noMatch', cardCount: 0, filter: { kind: 'location', id: 'loc-1', label: 'main' } }))[1].length, 3);
-		assert.deepStrictEqual(await empty({ empty: 'noFolder' }), [false, ['noFolder', 'button:openFolder']]);
+		// No agent running anywhere: New Agent, no ellipsis (VIEW-6), with Resume Agent secondary
+		assert.deepStrictEqual(await empty({ empty: 'noAgents' }), [false, ['No agents are running. Click New Agent to start one on any machine, or Resume Agent to continue a previous session.', 'button:newAgent', 'secondary:resumeAgent']]);
+		// The filter shows none: how many it hides, Show All Agents first and New Agent secondary
+		assert.deepStrictEqual(await empty({ empty: 'noMatch', cardCount: 3, hidden: 3 }), [false, ['No agents match the current filter, but 3 agents are running elsewhere. Click Show All Agents to view them, or New Agent to start one.', 'button:showAllAgents', 'secondary:newAgent']]);
+		assert.deepStrictEqual((await empty({ empty: 'noMatch', cardCount: 1, hidden: 1 }))[1][0], 'No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one.');
 		assert.deepStrictEqual((await empty({ loading: true }))[0], true);
-		const acted = await evaluate(`(() => { window.posted = []; const render = () => panel.render(stateOf([], { revision: 8, empty: 'noMatch', filter: { kind: 'folder', id: 'file:///shop', label: 'shop' } })); render(); const buttons = [...document.querySelectorAll('#empty button')]; buttons[0].focus(); render(); const kept = document.activeElement === buttons[0]; buttons.forEach(button => button.click()); return [buttons.every(button => button.type === 'button' && button.tabIndex === 0), kept, window.posted.map(({ type, what, revision, target }) => ({ type, what, revision, target }))]; })()`);
-		assert.deepStrictEqual(acted, [true, true, [{ type: 'act', what: 'clearFilter' }, { type: 'act', what: 'new' }]]);
+		const acted = await evaluate(`(() => { window.posted = []; const render = () => panel.render(stateOf([], { revision: 8, empty: 'noMatch', hidden: 2 })); render(); const buttons = [...document.querySelectorAll('#empty button')]; buttons[0].focus(); render(); const kept = document.activeElement === buttons[0]; buttons.forEach(button => button.click()); panel.render(stateOf([], { revision: 9, empty: 'noAgents' })); document.querySelector('#empty .secondary').click(); return [buttons.every(button => button.type === 'button' && button.tabIndex === 0), kept, window.posted.map(({ type, what, revision, target }) => ({ type, what, revision, target }))]; })()`);
+		assert.deepStrictEqual(acted, [true, true, [{ type: 'act', what: 'showAll' }, { type: 'act', what: 'new' }, { type: 'act', what: 'resume' }]]);
 	});
 
-	test('E03, UX-3.2: the shipped page has none of the probe\'s code and answers no probe; the integration build\'s page does', async () => {
+	test('E03, DEV-8: the shipped page has none of the probe\'s code and answers no probe; the integration build\'s page does', async () => {
 		const probe = { type: 'probe', id: 5, op: 'read', selector: '.agent .name' };
 		await deliver(probe);
 		const inShipped = [await evaluate(`[window.posted.filter(each => each.type === 'probed').length, window.errors.length]`), /probed|"layout"/.test(shipped)];
@@ -1542,7 +1546,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([inShipped, await evaluate(`window.posted.filter(each => each.type === 'probed').map(({ id, value }) => ({ id, value }))`)], [[[0, 1], false], [{ id: 5, value: ['Agent 1', 'Agent 2'] }]]);
 	});
 
-	test('UX-2.3: the list is one Tab stop the keys move - arrows, Home, End and the page keys, scrolled into view as little as it takes - Enter or Space opens, F2 renames; a key with Ctrl is the editor\'s', async () => {
+	test('VIEW-53, VIEW-54: the list is one Tab stop the keys move - arrows, Home, End and the page keys, scrolled into view as little as it takes - Enter or Space opens, F2 renames; a key with Ctrl is the editor\'s', async () => {
 		/** Presses `key` as the person does, its virtual key code `vk`. */
 		const press = async (key: string, vk: number, code = key) => {
 			for (const type of ['rawKeyDown', 'keyUp']) {
@@ -1585,7 +1589,7 @@ suite('The agent panel in Chromium', function () {
 		});
 	});
 
-	test('UX-2.3: typing goes to the next card whose name starts with what was typed within 750 ms, wrapping; a click focuses a card without the keyboard\'s outline', async () => {
+	test('VIEW-55, VIEW-56: typing goes to the next card whose name starts with what was typed within 750 ms, wrapping; a click focuses a card without the keyboard\'s outline', async () => {
 		await call('Emulation.setFocusEmulationEnabled', { enabled: true });
 		await evaluate(`agents[19].name = 'Zed'; agents[24].name = 'Zelda Two'; redraw()`);
 		const type = async (text: string) => {
@@ -1616,7 +1620,7 @@ suite('The agent panel in Chromium', function () {
 		});
 	});
 
-	test('UX-2.3: the keyboard\'s card closed with the focus on it gives the focus to the card in its place; the Tab stop is the selected card until the keys move it (PANEL-2.1)', async () => {
+	test('VIEW-56, VIEW-53: the keyboard\'s card closed with the focus on it gives the focus to the card in its place; the Tab stop is the selected card until the keys move it (VIEW-53)', async () => {
 		await call('Emulation.setFocusEmulationEnabled', { enabled: true });
 		await evaluate(`agents[4].selected = true; redraw()`);
 		const stop = await evaluate(`[...document.querySelectorAll('.agent')].filter(card => card.tabIndex === 0).map(card => card.dataset.run)`);
@@ -1630,7 +1634,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual({ stop, after, last }, { stop: ['run-5'], after: ['run-6', ['run-6']], last: 'run-28' });
 	});
 
-	test('PANEL-3.3: a wheel scrolls the page as it does a VS Code list - 50 px a line times `mouseWheelScrollSensitivity`, `fastScrollSensitivity` times more with Alt, never past its end, the list taking every wheel and leaving Ctrl\'s to the editor - and its scrollbar is VS Code\'s: 10px in the slider colours over no track, whatever VS Code\'s own webview default', async () => {
+	test('VIEW-65, VIEW-67: a wheel scrolls the page as it does a VS Code list - 50 px a line times `mouseWheelScrollSensitivity`, `fastScrollSensitivity` times more with Alt, never past its end, the list taking every wheel and leaving Ctrl\'s to the editor - and its scrollbar is VS Code\'s: 10px in the slider colours over no track, whatever VS Code\'s own webview default', async () => {
 		await call('Emulation.setDeviceMetricsOverride', { width: 400, height: 300, deviceScaleFactor: 1, mobile: false });
 		// VS Code's own webview defaults must not restore a browser scrollbar/gutter behind the overlay.
 		await evaluate(`(() => {
@@ -1673,7 +1677,7 @@ suite('The agent panel in Chromium', function () {
 			{ lines: [50, 100], sensitive: 200, fast: 700, atEnd: true, cancelled: true, ctrl: [false, true], errors: [] });
 	});
 
-	test('PANEL-3.3: the overlay reveals on hover/scroll and fades while idle without taking width', async () => {
+	test('VIEW-68: the overlay reveals on hover/scroll and fades while idle without taking width', async () => {
 		await call('Emulation.setDeviceMetricsOverride', { width: 400, height: 300, deviceScaleFactor: 1, mobile: false });
 		await evaluate(`document.documentElement.style.cssText = '--vscode-scrollbarSlider-background:#ff0000;--vscode-scrollbarSlider-hoverBackground:#00ff00;--vscode-scrollbarSlider-activeBackground:#0000ff'`);
 		await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 420, y: 310 });
@@ -1713,7 +1717,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(await evaluate('window.errors'), []);
 	});
 
-	test('PANEL-3.3: dragging outside stays visible and releasing outside cannot leave the overlay stuck', async () => {
+	test('VIEW-68: dragging outside stays visible and releasing outside cannot leave the overlay stuck', async () => {
 		await call('Emulation.setDeviceMetricsOverride', { width: 400, height: 300, deviceScaleFactor: 1, mobile: false });
 		await evaluate(`document.documentElement.style.cssText = '--vscode-scrollbarSlider-background:#ff0000;--vscode-scrollbarSlider-hoverBackground:#00ff00;--vscode-scrollbarSlider-activeBackground:#0000ff'`);
 		await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 395, y: 10 });
@@ -1737,7 +1741,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(await evaluate(`window.posted.filter(message => message.type === 'act')`), []);
 	});
 
-	test('PANEL-3.3: entering the overlay thumb fades its hover color too', async () => {
+	test('VIEW-68: entering the overlay thumb fades its hover color too', async () => {
 		await call('Emulation.setDeviceMetricsOverride', { width: 400, height: 300, deviceScaleFactor: 1, mobile: false });
 		await evaluate(`document.documentElement.style.cssText = '--vscode-scrollbarSlider-background:#ff0000;--vscode-scrollbarSlider-hoverBackground:#00ff00'`);
 		await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 420, y: 310 });
@@ -1756,7 +1760,7 @@ suite('The agent panel in Chromium', function () {
 		}
 	});
 
-	test('PANEL-3.3: scrollbar follows both reduced-motion preferences and clears visibility after focus loss', async () => {
+	test('VIEW-68: scrollbar follows both reduced-motion preferences and clears visibility after focus loss', async () => {
 		await call('Emulation.setDeviceMetricsOverride', { width: 400, height: 300, deviceScaleFactor: 1, mobile: false });
 		await evaluate(`document.documentElement.style.cssText = '--vscode-scrollbarSlider-background:#ff0000'`);
 		for (const source of ['editor', 'system']) {
@@ -1777,7 +1781,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(await evaluate('window.errors'), []);
 	});
 
-	test('PANEL-3.3: Modern UI changes width, painted corners and hit area live without moving cards, scrolling or keyboard focus', async () => {
+	test('VIEW-67: Modern UI changes width, painted corners and hit area live without moving cards, scrolling or keyboard focus', async () => {
 		await call('Emulation.setDeviceMetricsOverride', { width: 400, height: 300, deviceScaleFactor: 1, mobile: false });
 		await evaluate(`document.body.classList.add('vscode-reduce-motion'); document.documentElement.style.cssText = '--vscode-scrollbarSlider-background:#ff0000;--vscode-scrollbar-background:#123456';
 			document.querySelectorAll('.agent')[3].focus({ preventScroll: true }); scrollTo(0, 50)`);
@@ -1802,7 +1806,7 @@ suite('The agent panel in Chromium', function () {
 		await evaluate(`document.documentElement.style.setProperty('--vscode-cornerRadius-small', '2px')`);
 		assert.equal((await geometry()).radius, '2px', 'the native size token takes precedence over the 4 px fallback');
 		// At x=390 the old 10 px bar covered the card; the inset modern 8 px bar must leave it clickable. The card's second line there,
-		// clear of the buttons at its first line's corner (PANEL-1.3)
+		// clear of the buttons at its first line's corner (VIEW-19)
 		await evaluate('scrollTo(0, 0); window.posted = []');
 		const click = async () => {
 			await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 390, y: 212 });
@@ -1825,7 +1829,7 @@ suite('The agent panel in Chromium', function () {
 		assert.equal((await evaluate('window.errors')).length, 1);
 	});
 
-	test('PANEL-3.3: host clipping is corrected and removed even when the inner iframe size stays unchanged', async () => {
+	test('VIEW-70: host clipping is corrected and removed even when the inner iframe size stays unchanged', async () => {
 		await call('Page.navigate', { url: 'about:blank' });
 		await wait(50);
 		await evaluate(`document.open(); document.write('<!DOCTYPE html><html><body style="margin:0"><div id="clip" style="width:400px;height:300px;overflow:hidden"><iframe style="display:block;border:0;width:400px;height:300px"></iframe></div></body></html>'); document.close()`);
@@ -1871,7 +1875,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(await inside('window.errors'), []);
 	});
 
-	test('PANEL-3.3: both modern caps survive the rounded host clip at four display scales, with full-range dragging and clickable clearance', async () => {
+	test('VIEW-70: both modern caps survive the rounded host clip at four display scales, with full-range dragging and clickable clearance', async () => {
 		await evaluate(`document.body.classList.add('vscode-reduce-motion'); document.documentElement.style.cssText = '--vscode-scrollbarSlider-background:#ff0000';`);
 		const settings = { sensitivity: 1, fastSensitivity: 5, smooth: false, zoomFactor: 1 };
 		await deliver({ type: 'scrolling', scrolling: { ...settings, modernUI: true } });
@@ -1955,7 +1959,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(clippedCaps, [], 'the host clip must preserve both filled cap contours');
 	});
 
-	test('PANEL-3.3: resizing and changing card counts never reserve a gutter; the slider overlays card paint and reaches both ends', async () => {
+	test('VIEW-67: resizing and changing card counts never reserve a gutter; the slider overlays card paint and reaches both ends', async () => {
 		await evaluate(`document.body.classList.add('vscode-reduce-motion')`);
 		let revision = 2;
 		for (const [width, height] of [[400, 300], [200, 300], [500, 120]]) {
@@ -1996,7 +2000,7 @@ suite('The agent panel in Chromium', function () {
 		await snapshot('overlay-card-visible');
 	});
 
-	test('PANEL-3.3: track clicks center the slider or page by the live list setting, keeping keyboard focus and card actions untouched', async () => {
+	test('VIEW-69: track clicks center the slider or page by the live list setting, keeping keyboard focus and card actions untouched', async () => {
 		await evaluate(`document.body.classList.add('vscode-reduce-motion'); document.querySelector('.agent').focus()`);
 		const click = async (y: number) => {
 			await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 395, y });
@@ -2038,7 +2042,7 @@ suite('The agent panel in Chromium', function () {
 		assert.equal((await evaluate('window.errors')).length, 1);
 	});
 
-	test('PANEL-3.3: canceled, interrupted and touch drags release capture and visibility; Windows sideways reset keeps the original position', async () => {
+	test('VIEW-69: canceled, interrupted and touch drags release capture and visibility; Windows sideways reset keeps the original position', async () => {
 		await call('Emulation.setDeviceMetricsOverride', { width: 400, height: 300, deviceScaleFactor: 1, mobile: false });
 		await evaluate(`document.body.classList.add('vscode-reduce-motion'); window.addEventListener('pointerdown', event => window.pointer = event.pointerId, true)`);
 		for (const end of ['cancel', 'capture', 'blur']) {
@@ -2068,7 +2072,7 @@ suite('The agent panel in Chromium', function () {
 		}
 		// Touch has no persistent hover after release, even when the finger ends inside the view.
 		await evaluate('scrollTo(0, 50)');
-		// PANEL-3.3: the scroll event reveals the bar asynchronously, and CDP can acknowledge touch input before Chromium applies it.
+		// VIEW-68: the scroll event reveals the bar asynchronously, and CDP can acknowledge touch input before Chromium applies it.
 		await until(() => evaluate(`scrollY === 50 && !document.querySelector('.facade-scrollbar').hidden && document.querySelector('.facade-scrollbar').classList.contains('visible')`), 5_000, 'The scrollbar did not become ready for touch.');
 		const touch = await evaluate(`(() => {
 			const box = document.querySelector('.facade-scrollbar-thumb').getBoundingClientRect();
@@ -2085,7 +2089,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(await evaluate('window.errors'), []);
 	});
 
-	test('PANEL-3.3: with `smoothScrolling` a mouse wheel\'s scroll glides over 125 ms, ended where it is by what else scrolls the page; for a person who asked for less motion it does not glide; settings the page cannot read are refused', async () => {
+	test('VIEW-66: with `smoothScrolling` a mouse wheel\'s scroll glides over 125 ms, ended where it is by what else scrolls the page; for a person who asked for less motion it does not glide; settings the page cannot read are refused', async () => {
 		await call('Emulation.setDeviceMetricsOverride', { width: 400, height: 300, deviceScaleFactor: 1, mobile: false });
 		const wheel = () => call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 100, y: 100, deltaX: 0, deltaY: 100 });
 		const top = () => evaluate('document.scrollingElement.scrollTop');
@@ -2114,7 +2118,7 @@ suite('The agent panel in Chromium', function () {
 			{ glides: true, glided: 50, taken: [true, 400], still: 450, refused: [true] });
 	});
 
-	test('UX-2.2, PANEL-3.3: a card that ends while the list glides goes at once, with no closing animation, and the glide reaches its target; one that ends with no glide under way closes as ever', async () => {
+	test('VIEW-51: a card that ends while the list glides goes at once, with no closing animation, and the glide reaches its target; one that ends with no glide under way closes as ever', async () => {
 		await call('Emulation.setDeviceMetricsOverride', { width: 400, height: 300, deviceScaleFactor: 1, mobile: false });
 		await deliver({ type: 'scrolling', scrolling: { sensitivity: 1, fastSensitivity: 5, smooth: true, zoomFactor: 1 } });
 		await deliver({ type: 'state', state: await evaluate(`stateOf(agents, { revision: 5 })`) });
@@ -2139,7 +2143,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([glided, settled], [[0, true, 50], [1, 0]]);
 	});
 
-	test('New Agent\'s own icon draws where codicons\' `new-session` does: at 300 px, ink from 38 to 281 px of a 300 px advance, as its outline is placed in VS Code\'s codicon.ttf (PANEL-1.1)', async () => {
+	test('New Agent\'s own icon draws where codicons\' `new-session` does: at 300 px, ink from 38 to 281 px of a 300 px advance, as its outline is placed in VS Code\'s codicon.ttf (VIEW-2)', async () => {
 		const root = path.resolve(__dirname, '../../..');
 		const font = fs.readFileSync(path.join(root, 'media', 'new-agent.woff')).toString('base64');
 		const drawn = await evaluate(`(async () => {
@@ -2153,7 +2157,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(drawn, [38, 281, 300]);
 	});
 
-	test('a card\'s face is its CLI\'s maker avatar, and an empty circle for a CLI the host gave none; a face changes only with its avatar (PANEL-1.3, UX-2.1)', async () => {
+	test('a card\'s face is its CLI\'s maker avatar, and an empty circle for a CLI the host gave none; a face changes only with its avatar (VIEW-15)', async () => {
 		const seen = await evaluate(`(() => {
 			agents = [newCard(1), { ...newCard(2), avatar: undefined }]; redraw({ revision: 2 });
 			const faces = [...document.querySelectorAll('.agent .face')];
@@ -2165,7 +2169,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(seen, [[['/avatar-claude.png', '', 'true'], ['', '', 'true']], true, false, '/avatar-claude.png']);
 	});
 
-	test('a robot\'s face is its face with its eyes over it, both images of media/agents, kept while it stays; any other avatar is refused (PANEL-1.3, CONFIGURATION-2.4)', async () => {
+	test('a robot\'s face is its face with its eyes over it, both images of media/agents, kept while it stays; any other avatar is refused (VIEW-15)', async () => {
 		const seen = await evaluate(`(() => {
 			const robot = color => ({ file: 'robot-' + color + '-face.svg', eyes: 'robot-eyes.svg' });
 			agents = [newCard(1, { avatar: robot('sky') }), newCard(2, { avatar: robot('pearl') })]; redraw({ revision: 2 });
@@ -2182,12 +2186,12 @@ suite('The agent panel in Chromium', function () {
 		// A file of media/agents by its plain name, and nothing else - an earlier build's letter avatar either - as any malformed state is refused
 		for (const avatar of [{ file: '../x.svg' }, { file: 'robot-sky-face.svg', eyes: '../eyes.svg' }, { initial: 'M', color: 'blue' }, { robot: 'data:image/svg+xml;base64,' }]) {
 			await evaluate('window.errors = []');
-			await deliver({ type: 'state', state: { revision: 9, loading: false, cards: [{ ...(await evaluate('newCard(1)')), avatar }], cardCount: 1, capabilities: { remote: false } } });
+			await deliver({ type: 'state', state: { revision: 9, loading: false, cards: [{ ...(await evaluate('newCard(1)')), avatar }], cardCount: 1, filter: 'workspace', hidden: 0 } });
 			assert.strictEqual((await evaluate('window.errors')).length, 1, JSON.stringify(avatar));
 		}
 	});
 
-	test('a robot\'s eyes go a quarter of the way each frame, reach less within a face and a half of the pointer, keep their gaze when the window loses focus, keep still with the system\'s reduced motion, and ask for no frame at rest (PANEL-1.3)', async function () {
+	test('a robot\'s eyes go a quarter of the way each frame, reach less within a face and a half of the pointer, keep their gaze when the window loses focus, keep still with the system\'s reduced motion, and ask for no frame at rest (VIEW-17)', async function () {
 		// Each frame is drawn without a graphics card on a CI runner: as many as the eyes take to settle, and time for them
 		this.timeout(60_000);
 		const seen = await evaluate(`(async () => {
@@ -2233,7 +2237,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([still, asked], [[0, 0], 0]);
 	});
 
-	test('a robot\'s eyes follow the pointer up to 4/32 of its face, return to the middle on exit, and stay still with reduced motion (PANEL-1.3)', async function () {
+	test('a robot\'s eyes follow the pointer up to 4/32 of its face, return to the middle on exit, and stay still with reduced motion (VIEW-17)', async function () {
 		// Each frame is drawn without a graphics card on a CI runner: as many as the eyes take to settle, and time for them
 		this.timeout(60_000);
 		const seen = await evaluate(`(async () => {
@@ -2275,7 +2279,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([snapped, reduced], [[0, 0], [0, 0]]);
 	});
 
-	test('PANEL-1.3: a robot keeps looking at the pointer through a card click, terminal focus, details, menu handoff and state updates', async function () {
+	test('VIEW-17: a robot keeps looking at the pointer through a card click, terminal focus, details, menu handoff and state updates', async function () {
 		this.timeout(60_000);
 		await evaluate(`(() => {
 			agents = [newCard(1, { avatar: { file: 'robot-sky-face.svg', eyes: 'robot-eyes.svg' } })]; redraw({ revision: 2 });
@@ -2312,7 +2316,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(await evaluate('errors'), []);
 	});
 
-	test('PANEL-1.3: real pointer exits at every panel edge center the eyes, scrolling and redraw do not restore the old gaze, and captured movement outside centers them too', async function () {
+	test('VIEW-17: real pointer exits at every panel edge center the eyes, scrolling and redraw do not restore the old gaze, and captured movement outside centers them too', async function () {
 		this.timeout(60_000);
 		await evaluate(`agents = Array.from({ length: 30 }, (_, i) => newCard(i + 1, { avatar: { file: 'robot-sky-face.svg', eyes: 'robot-eyes.svg' } })); redraw({ revision: 2 })`);
 		const eye = `document.querySelector('.agent .face .eyes').style.transform`;
@@ -2340,7 +2344,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(await evaluate('errors'), []);
 	});
 
-	test('PANEL-1.3: a menu taking the pointer inside the panel keeps the gaze only until its pointer wait expires; an outside leave centers even while it shows', async function () {
+	test('VIEW-17: a menu taking the pointer inside the panel keeps the gaze only until its pointer wait expires; an outside leave centers even while it shows', async function () {
 		this.timeout(60_000);
 		await evaluate(`agents = [newCard(1, { avatar: { file: 'robot-sky-face.svg', eyes: 'robot-eyes.svg' } })]; redraw({ revision: 2 })`);
 		const eye = `document.querySelector('.agent .face .eyes').style.transform`;
@@ -2360,7 +2364,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(await evaluate('errors'), []);
 	});
 
-	test('PANEL-1.3: pointer entry and presses update a robot\'s gaze without a move, and scrolling follows the cards at the retained pointer position', async function () {
+	test('VIEW-17: pointer entry and presses update a robot\'s gaze without a move, and scrolling follows the cards at the retained pointer position', async function () {
 		this.timeout(60_000);
 		const seen = await evaluate(`(async () => {
 			agents = Array.from({ length: 30 }, (_, i) => newCard(i + 1, { avatar: { file: 'robot-sky-face.svg', eyes: 'robot-eyes.svg' } })); redraw({ revision: 2 });
@@ -2391,7 +2395,7 @@ suite('The agent panel in Chromium', function () {
 		assert.ok(scrollTop === 100 && scrolled[0] < 0 && scrolled[1] > 0, JSON.stringify(seen));
 	});
 
-	test('a robot\'s eyes looking aside stand in the middle at once when reduced motion turns on - the editor\'s or the system\'s - with the pointer still and nothing else moving, and look again when it turns off (PANEL-1.3)', async function () {
+	test('a robot\'s eyes looking aside stand in the middle at once when reduced motion turns on - the editor\'s or the system\'s - with the pointer still and nothing else moving, and look again when it turns off (VIEW-17)', async function () {
 		// Each frame is drawn without a graphics card on a CI runner: as many as the eyes take to settle, and time for them
 		this.timeout(60_000);
 		const aside = await evaluate(`(async () => {
@@ -2445,7 +2449,7 @@ async function waitForChromiumPort(
 	}
 }
 
-suite('Chromium DevTools port discovery (ARCHITECTURE-5.1)', () => {
+suite('Chromium DevTools port discovery', () => {
 	const portFile = path.join('profile', 'DevToolsActivePort');
 	const running = { exitCode: null, signalCode: null };
 

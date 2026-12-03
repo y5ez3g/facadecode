@@ -25,7 +25,7 @@ interface Capture {
 	readonly timer: ReturnType<typeof setTimeout>;
 }
 
-/** Local public Terminal references survive a remote workspace-host restart (ARCHITECTURE-2.2). */
+/** Local public Terminal references survive a remote workspace-host restart (WIN-35). */
 export class WindowTerminals implements vscode.Disposable {
 	private readonly owners = new Map<string, Registration>();
 	private capture?: Capture;
@@ -126,7 +126,7 @@ export class WindowTerminals implements vscode.Disposable {
 
 	/**
 	 * Runs the restoration brought back with their tab hidden: a terminal still registered for one is the predecessor's, left open as the
-	 * extension host restarted - its keys going nowhere - and is disposed of, where this registry outlived that host (LIFECYCLE-3.5).
+	 * extension host restarted - its keys going nowhere - and is disposed of, where this registry outlived that host (TAB-36).
 	 */
 	private releaseHidden(owner: Registration, hidden: readonly string[]): void {
 		for (const run of hidden) {
@@ -167,9 +167,9 @@ export class WindowTerminals implements vscode.Disposable {
 			if (!current()) { return false; }
 			let retired = false;
 			for (const [title, group] of groups) {
-				// Every run of the group reattached, its tab open again or hidden (LIFECYCLE-3.5): the old objects are the predecessor's alone
+				// Every run of the group reattached, its tab open again or hidden (TAB-36): the old objects are the predecessor's alone
 				if (!group.every(run => runs.has(run))) { continue; }
-				// A working agent's tab title has a spinner's frame before its name, a tick apart from one to the next (LIFECYCLE-2.2)
+				// A working agent's tab title has a spinner's frame before its name, a tick apart from one to the next (TAB-14)
 				const old = found.filter(each => unspun(each.name) === title && unspun(each.terminal.name) === title && eligible(each.terminal)
 					&& vscode.window.terminals.includes(each.terminal) && !(each.pid !== undefined && each.pid > 0));
 				// Unknown PIDs do not shrink an ambiguous group into an apparently exact one.

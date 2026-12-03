@@ -54,13 +54,13 @@ button {
 }
 
 /* The theme's quieter colour being its text colour - Light Modern's is - the text colour at 75%, as VS Code's lists draw a label's
-   description lighter: the page sets this where it keeps 4.5:1 (UX-2.1) */
+   description lighter: the page sets this where it keeps 4.5:1 (VIEW-48) */
 body.flat-dim {
 	--facade-dim: color-mix(in srgb, var(--vscode-foreground) 75%, transparent);
 }
 
 /*
- * Native page scrolling with a VS Code list scrollbar over the content (PANEL-3.3). Hide the browser's bar so neither it nor
+ * Native page scrolling with a VS Code list scrollbar over the content (VIEW-67). Hide the browser's bar so neither it nor
  * the overlay reserves layout width. These unlayered rules also override VS Code's webview-default scrollbar styling.
  */
 html {
@@ -152,7 +152,7 @@ body.facade-modern {
 
 /*
  * The keyboard's card, outlined as VS Code's focused list row where the keys put it there, never by the pointer's click; the card a
- * menu is opened on gets no frame (UX-2.3).
+ * menu is opened on gets no frame (VIEW-56).
  */
 #list .item:focus {
 	outline: none;
@@ -191,7 +191,7 @@ body.facade-modern {
 	background: var(--vscode-button-hoverBackground);
 }
 
-/* Another action beside the main one, as VS Code's welcome views set one off (PANEL-1.2) */
+/* Another action beside the main one, as VS Code's welcome views set one off (VIEW-6) */
 .button.secondary {
 	color: var(--vscode-button-secondaryForeground);
 	background: var(--vscode-button-secondaryBackground);
@@ -227,7 +227,7 @@ body.facade-modern {
 	cursor: pointer;
 }
 
-/* Under the pointer as the page knows it: the editor's menu over the page hides the pointer from it until after the menu closes (PANEL-2.2) */
+/* Under the pointer as the page knows it: the editor's menu over the page hides the pointer from it until after the menu closes (VIEW-46) */
 .item:is(:hover, .hovered):not(.selected),
 .item.menu-open:not(.selected),
 .item.details-open:not(.selected) {
@@ -236,7 +236,7 @@ body.facade-modern {
 	--facade-row-background: var(--vscode-list-hoverBackground);
 }
 
-/* A card is one node under the pointer, its buttons apart (PANEL-1.3): the card itself takes every other click */
+/* A card is one node under the pointer, its buttons apart (VIEW-20): the card itself takes every other click */
 .item.agent * {
 	pointer-events: none;
 }
@@ -252,8 +252,8 @@ body.facade-modern {
 	--facade-row-background: var(--vscode-list-activeSelectionBackground);
 }
 
-/* The avatar: its maker's app icon - or a robot (CONFIGURATION-2.4) - 28px round, edged so that a dark one reads on a dark theme and a light
-   one on a light theme (PANEL-1.3). The edge is the theme's foreground, translucent: an opaque border colour laid over the icon's own
+/* The avatar: its maker's app icon - or a robot (VIEW-15) - 28px round, edged so that a dark one reads on a dark theme and a light
+   one on a light theme (VIEW-15). The edge is the theme's foreground, translucent: an opaque border colour laid over the icon's own
    edge showed as a pale halo round a coloured or dark icon at fractional display scales, where the circle's anti-aliasing and the
    border's fall on the same pixels. */
 .avatar {
@@ -289,7 +289,7 @@ body.facade-modern {
 	object-fit: cover;
 }
 
-/* A robot's eyes, over its face: they move toward the pointer while it is over the panel (CONFIGURATION-2.4) */
+/* A robot's eyes, over its face: they move toward the pointer while it is over the panel (VIEW-17) */
 .face img.eyes {
 	position: absolute;
 	inset: 0;
@@ -297,7 +297,7 @@ body.facade-modern {
 
 /*
  * What is known of the agent, on its avatar's corner as a chat app's presence, cut out of the row so that it reads on any background
- * (PANEL-4.1, RULES-3.2): green and breathing for active work, red for an error, and yellow for just done.
+ * (VIEW-23): green and breathing for active work, red for an error, and yellow for just done.
  * The 2 px ring cut out of the row is the dot's own border, painted with it as
  * one shape: the row's colour over the side bar's. Two shadows stacked the same size each smoothed their edge, and the lower one's
  * showed through the upper's at fractional display scales - a light rim round a dot on a blue selected row, a dark one on a dark row.
@@ -329,10 +329,10 @@ body.facade-modern {
 	animation: facade-breathe 1.8s ease-in-out infinite;
 }
 .dot.error { --facade-dot-color: var(--vscode-charts-red); }
-.dot.just_done { --facade-dot-color: var(--vscode-charts-yellow); }
+.dot.attention { --facade-dot-color: var(--vscode-charts-yellow); }
 .dot.none { display: none; }
 
-/* Work: the dot fades towards the row and back - by opacity alone, its cut-out ring staying as it is (PANEL-1.4) */
+/* Work: the dot fades towards the row and back - by opacity alone, its cut-out ring staying as it is (VIEW-23) */
 @keyframes facade-breathe {
 	0%, 100% { opacity: 0; }
 	50% { opacity: 0.65; }
@@ -374,9 +374,9 @@ body.vscode-reduce-motion .dot.working::after {
 
 /*
  * The first line's end is a pinned card's Pin's, and while the pointer is on a card, or its menu or details are open, its buttons':
- * each over the line at the card's corner, the line's padding keeping their room and 4 px before it (PANEL-1.3)
+ * each over the line at the card's corner, the line's padding keeping their room and 4 px before it (VIEW-19)
  */
-.item.agent:is(.pinned, .remote-agent) .line.top {
+.item.agent.pinned .line.top {
 	padding-right: 16px;
 }
 
@@ -384,7 +384,7 @@ body.vscode-reduce-motion .dot.working::after {
 	padding-right: 38px;
 }
 
-.item.agent:is(.pinnable, .remote-agent, .pinned):is(.hovered, .menu-open, .details-open) .line.top {
+.item.agent:is(.pinnable, .pinned):is(.hovered, .menu-open, .details-open) .line.top {
 	padding-right: 58px;
 }
 
@@ -422,11 +422,10 @@ body.vscode-reduce-motion .dot.working::after {
 
 /*
  * The passive Pin centered on the first line, as far from the card's right as from its top - where the Pin button's icon is, which
- * takes its place under the pointer (PANEL-1.3). A status at the line's right: its visible glyph stays smaller than the letters
+ * takes its place under the pointer (VIEW-18). A status at the line's right: its visible glyph stays smaller than the letters
  * without thinning to a tiny mark.
  */
-.pin,
-.remote-status {
+.pin {
 	position: absolute;
 	top: 7px;
 	right: 7px;
@@ -435,8 +434,7 @@ body.vscode-reduce-motion .dot.working::after {
 	color: var(--facade-dim);
 }
 
-.pin svg,
-.remote-status svg {
+.pin svg {
 	width: 14px;
 	height: 14px;
 	fill: currentColor;
@@ -447,7 +445,7 @@ body.vscode-reduce-motion .dot.working::after {
  * The card's buttons - details, menu, Pin - as VS Code's list rows show their actions: an icon with 2 px round it, the toolbar's
  * hover and pressed colours. 5 px from the card's top and right alike, so that their icons are centered on the first line, the
  * Pin's where the passive Pin is, and clear of the overlay scrollbar, which may cover the last one's hover colour. Hidden until the
- * pointer is on the card or what they opened is open (PANEL-1.3).
+ * pointer is on the card or what they opened is open (VIEW-19).
  */
 .actions {
 	position: absolute;
@@ -460,10 +458,6 @@ body.vscode-reduce-motion .dot.working::after {
 
 .item.agent:is(.hovered, .menu-open, .details-open) .actions {
 	visibility: visible;
-}
-
-.item.agent:is(.remote-agent, .pinned:not(.pinnable)) .actions {
-	right: 25px;
 }
 
 .action {
@@ -510,11 +504,11 @@ body.vscode-reduce-motion .dot.working::after {
 }
 
 /*
- * A card's details (PANEL-1.5): what the card does not show, under it and as wide as it, their arrow at the ⓘ as Fluent's info button
+ * A card's details (VIEW-34): what the card does not show, under it and as wide as it, their arrow at the ⓘ as Fluent's info button
  * points its popover, in the editor's hover colours, border and corners, with Fluent's popover shadow - close and soft, then deep, the
- * arrow among what casts it (UX-2.1). 12 px in, each fact after its icon, as a name card lists its facts. They enter as Fluent's popover
+ * arrow among what casts it (VIEW-34). 12 px in, each fact after its icon, as a name card lists its facts. They enter as Fluent's popover
  * does - fading in as they slide 10 px in from the ⓘ's side, 400 ms slowing to a stop - and leave at once; with less motion they only
- * appear (UX-2.2). Their text can be selected.
+ * appear (VIEW-32). Their text can be selected.
  */
 .details {
 	position: fixed;
@@ -577,17 +571,12 @@ body.vscode-reduce-motion .details.open {
 	outline-offset: -1px;
 }
 
-/* Who's line: its name in the text colour, then - quieter, as a picker's description - its short ID */
+/* Where it works: its name in the text colour, then - quieter, as a picker's description - its context */
 .details-more {
 	color: var(--facade-dim);
 }
 
-/* A title it has not got - none yet, or none can come: quieter than a title */
-.details-fact.untitled {
-	color: var(--facade-dim);
-}
-
-/* Its facts, 4 px apart: each after its 16 px icon in the quieter colour, the words in the text colour, whole */
+/* Its facts, 4 px apart: each after its 16 px icon in the quieter colour, the words in the text colour on one line */
 .details-facts {
 	display: flex;
 	flex-direction: column;
@@ -599,7 +588,15 @@ body.vscode-reduce-motion .details.open {
 	grid-template-columns: 16px minmax(0, 1fr);
 	column-gap: 8px;
 	align-items: start;
-	overflow-wrap: anywhere;
+}
+
+/* A fact longer than its line is cut at its end with an ellipsis, never wrapped: the view is widened to see more (VIEW-33). Where it
+ * works, its name and its quieter context are cut together */
+.details-value {
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
 }
 
 .details-fact svg {
@@ -610,8 +607,8 @@ body.vscode-reduce-motion .details.open {
 	color: var(--facade-dim);
 }
 
-/* The theme's quieter colour reading below 4.5:1 on its hover colour: the icons in its text colour (UX-2.1) */
-.details.plain-quiet :is(.details-more, .details-fact.untitled, .details-fact svg) {
+/* The theme's quieter colour reading below 4.5:1 on its hover colour: the icons in its text colour (VIEW-48) */
+.details.plain-quiet :is(.details-more, .details-fact svg) {
 	color: inherit;
 }
 
@@ -636,9 +633,12 @@ body.vscode-reduce-motion .details.open {
 	border-left: 0;
 }
 
-/* Its short ID, beside a name another card has too: quieter than the name, whole, the name giving way first (PANEL-1.3) */
+/* The full reference keeps its whole width before the name gets any; only a line too narrow for it alone cuts it, at its end (VIEW-14) */
 .short-id {
-	flex: 0 0 auto;
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	white-space: nowrap;
 	font-size: var(--facade-label);
 	color: var(--facade-dim);
@@ -659,19 +659,19 @@ body.vscode-reduce-motion .details.open {
 /* Chosen, its name in the list's selected colour and the rest a little quieter in it, as VS Code's lists keep a label's description */
 .item.selected .short-id,
 .item.selected .title,
-.item.selected :is(.pin, .remote-status) {
+.item.selected .pin {
 	color: inherit;
 	opacity: 0.8;
 }
 
-/* Whole where 80% of the theme's selected text would read below 4.5:1 on its selection (UX-2.1) */
-body.whole-quiet-text .item.selected :is(.short-id, .title, .pin, .remote-status, .action) {
+/* Whole where 80% of the theme's selected text would read below 4.5:1 on its selection (VIEW-48) */
+body.whole-quiet-text .item.selected :is(.short-id, .title, .pin, .action) {
 	opacity: 1;
 }
 
 /*
  * A new card opens from nothing, the cards under it moving down with it, and fades in: 200 ms slowing to a stop, as Fluent's normal
- * motion enters (UX-2.2). A card whose process ended normally, in view, fades as its row closes up from its own height: 150 ms
+ * motion enters (VIEW-50, VIEW-51). A card whose process ended normally, in view, fades as its row closes up from its own height: 150 ms
  * speeding up, as Fluent's fast motion leaves, the cards under it rising with it; an explicit close never waits for motion.
  */
 .item.closing {
@@ -725,7 +725,7 @@ body.vscode-reduce-motion .item.closing {
 	}
 }
 
-/* What only a screen reader is told: the state changes the live region announces (PANEL-1.5) */
+/* What only a screen reader is told: the state changes the live region announces (VIEW-40) */
 .visually-hidden {
 	position: absolute;
 	width: 1px;
@@ -783,15 +783,15 @@ body.vscode-high-contrast-light .item.selected {
 	outline-offset: -1px;
 }
 
-/* Not while a menu is open: the card it was opened on stays unframed (UX-2.1) */
+/* Not while a menu is open: the card it was opened on stays unframed (VIEW-49) */
 body.vscode-high-contrast:not(.vscode-context-menu-visible) .item:is(:hover, .hovered):not(.selected),
 body.vscode-high-contrast-light:not(.vscode-context-menu-visible) .item:is(:hover, .hovered):not(.selected) {
 	outline: 1px dashed var(--vscode-contrastActiveBorder);
 	outline-offset: -1px;
 }
 
-body.vscode-high-contrast .item.selected :is(.short-id, .title, .pin, .remote-status, .action),
-body.vscode-high-contrast-light .item.selected :is(.short-id, .title, .pin, .remote-status, .action) {
+body.vscode-high-contrast .item.selected :is(.short-id, .title, .pin, .action),
+body.vscode-high-contrast-light .item.selected :is(.short-id, .title, .pin, .action) {
 	opacity: 1;
 }
 

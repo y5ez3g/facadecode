@@ -4,9 +4,8 @@
 
 import { messageOf } from '../base/errors';
 import type { LogPort, RunFacts } from '../core/ports';
-import type { AgentFilter, DisplayFilter, FilterChoice } from '../webview/protocol';
 
-/** What the panel keeps in workspace storage (ARCHITECTURE-3.1): `vscode.Memento`'s shape. */
+/** What the panel keeps in workspace storage (DATA-7): `vscode.Memento`'s shape. */
 export interface Storage {
 	get<T>(key: string): T | undefined;
 	update(key: string, value: unknown): Thenable<void>;
@@ -16,22 +15,53 @@ const ORDER = 'facade.panel.order';
 const FILTER = 'facade.panel.filter';
 const SELECTION = 'facade.panel.selection';
 
-export const FILTER_STATES = ['starting', 'working', 'waiting_for_you', 'just_done', 'idle', 'error', 'ended', 'unknown'] as const;
-
-export function filterCategory(choice: FilterChoice): 'location' | 'machine' | 'cli' | 'state' | 'pin' {
-	return choice.kind === 'folder' || choice.kind === 'directory' ? 'location' : choice.kind;
+/** A location the filter checks (PICK-11): a folder on a machine, as `location.list` reports where agents work. */
+export interface FilterPlace {
+	readonly machine: string;
+	readonly folder: string;
 }
 
-export function filterChoiceKey(choice: FilterChoice): string {
-	return choice.kind === 'directory' ? JSON.stringify([choice.kind, choice.machineId, choice.folder])
-		: JSON.stringify([choice.kind, choice.id]);
+/** An earlier version's checked location (PICK-12): by its environment-qualified location ID, or a workspace folder by its URI. */
+interface PanelFilter {
+	readonly kind: 'location' | 'folder';
+	readonly id: string;
+	readonly label: string;
 }
 
-export function agentFilter(choices: readonly FilterChoice[]): AgentFilter | undefined {
-	const unique = new Map(choices.map(choice => [filterChoiceKey(choice), choice]));
-	return unique.size ? { kind: 'agents', choices: [...unique.keys()].sort().map(key => unique.get(key)!) } : undefined;
+/** A checked location as workspace storage keeps it (PICK-12): a folder on a machine, its label the folder. */
+interface DirectoryFilter {
+	readonly kind: 'directory';
+	readonly machineId: string;
+	readonly folder: string;
+	readonly label: string;
 }
 
+/** A stored choice: a checked location, or an earlier version's location, folder, machine, CLI, State or Pin choice. */
+type FilterChoice = PanelFilter | DirectoryFilter | {
+	readonly kind: 'machine' | 'cli' | 'state' | 'pin';
+	readonly id: string;
+	readonly label: string;
+};
+
+/** The stored filter's checked choices: none for All. */
+interface AgentFilter {
+	readonly kind: 'agents';
+	readonly choices: readonly FilterChoice[];
+}
+
+/** What workspace storage keeps as the filter (DATA-7): its choices, or an earlier version's one location or folder. */
+type StoredFilter = PanelFilter | AgentFilter;
+
+/**
+ * The panel's filter (PICK-11): Auto, the default; All; or checked locations - one an earlier version saved by its
+ * location ID or its workspace folder's URI kept, as `legacy`, until the window's catalog names its folder.
+ */
+export type PanelFilterSetting = { readonly kind: 'workspace' } | { readonly kind: 'all' }
+	| { readonly kind: 'locations'; readonly places: readonly FilterPlace[]; readonly legacy?: readonly PanelFilter[] };
+
+export const THIS_WORKSPACE: PanelFilterSetting = { kind: 'workspace' };
+
+/** A stored choice, validated: an earlier version's machine, CLI, State and Pin choices are read, to be dropped (PICK-12). */
 function readChoice(value: unknown): FilterChoice | undefined {
 	if (typeof value !== 'object' || value === null) {
 		return undefined;
@@ -46,40 +76,54 @@ function readChoice(value: unknown): FilterChoice | undefined {
 	if (typeof id !== 'string' || !id) {
 		return undefined;
 	}
-	if (kind === 'location' || kind === 'folder' || kind === 'machine' || kind === 'cli'
-		|| (kind === 'state' && FILTER_STATES.some(state => state === id))
-		|| (kind === 'pin' && (id === 'pinned' || id === 'unpinned'))) {
-		return { kind, id, label };
-	}
-	return undefined;
+	return kind === 'location' || kind === 'folder' || kind === 'machine' || kind === 'cli' || kind === 'state' || kind === 'pin'
+		? { kind, id, label } : undefined;
 }
 
-/** Run IDs as RULES-2.2 makes them. */
-const RUN_ID = /^run-[0-9a-f]{32}$/;
+/** The checked locations of `choices`: a directory as it is, an earlier version's location or folder kept to be resolved; none else. */
+function locationsOf(choices: readonly FilterChoice[]): PanelFilterSetting {
+	const places = choices.flatMap(choice => choice.kind === 'directory' ? [{ machine: choice.machineId, folder: choice.folder }] : []);
+	const legacy = choices.filter((choice): choice is PanelFilter => choice.kind === 'location' || choice.kind === 'folder');
+	return places.length || legacy.length ? { kind: 'locations', places, ...legacy.length ? { legacy } : {} } : THIS_WORKSPACE;
+}
+
+/** The filter as workspace storage keeps it (DATA-7): nothing for Auto, no choice for All. */
+function storedOf(filter: PanelFilterSetting): StoredFilter | undefined {
+	switch (filter.kind) {
+		case 'workspace': return undefined;
+		case 'all': return { kind: 'agents', choices: [] };
+		case 'locations': return {
+			kind: 'agents',
+			choices: [
+				...filter.places.map((place): DirectoryFilter => ({ kind: 'directory', machineId: place.machine, folder: place.folder, label: place.folder })),
+				...filter.legacy ?? []
+			]
+		};
+	}
+}
+
+/** Agent references as Facade Framework makes them: `machine/aN`, or an earlier build's `aN`. */
 const AGENT_ID = /^a\d+$/;
 const AGENT_REF = /^[^/]+\/a\d+$/;
 
-function frameworkRunId(run: string): boolean {
+function agentKey(run: string): boolean {
 	return AGENT_REF.test(run) || AGENT_ID.test(run);
 }
 
 /**
- * The panel's workspace preferences: card order by run ID or AgentRef, and the display filter's stable values and last labels
- * (PANEL-2.1, PANEL-4.3). An unsupported shape is ignored with one line in the agents log (ARCHITECTURE-4.2).
+ * The panel's workspace preferences: card order and selection by AgentRef, and the filter (VIEW-42, VIEW-43, PICK-11). An unsupported shape is
+ * ignored with one line in the agents log (DATA-12).
  */
 export class PanelPrefs {
 	/** The keys whose stored value was ignored already: each is logged once. */
 	private readonly ignored = new Set<string>();
 
-	constructor(private readonly storage: Storage, private readonly log?: LogPort, private readonly logicalWindow = false) { }
+	constructor(private readonly storage: Storage, private readonly log?: LogPort) { }
 
-	/** A workspace AgentRef survives reopening and distinguishes equal numbers on different machines (RULES-6.1). */
+	/** A workspace AgentRef survives reopening and distinguishes equal numbers on different machines (DATA-7). */
 	keyOf(run: RunFacts): string {
 		const reference = run.framework?.reference;
-		if (reference) {
-			return `${reference.machine_id}/${reference.agent_id}`;
-		}
-		return this.logicalWindow && run.alias ? run.alias.slice(1) : run.id;
+		return reference ? `${reference.machine_id}/${reference.agent_id}` : run.id;
 	}
 
 	order(): string[] {
@@ -87,8 +131,7 @@ export class PanelPrefs {
 		if (value === undefined) {
 			return [];
 		}
-		const valid = this.logicalWindow ? frameworkRunId : (run: string) => RUN_ID.test(run);
-		const runs = Array.isArray(value) ? value.filter((run): run is string => typeof run === 'string' && valid(run)) : [];
+		const runs = Array.isArray(value) ? value.filter((run): run is string => typeof run === 'string' && agentKey(run)) : [];
 		if (!Array.isArray(value) || runs.length !== value.length) {
 			this.ignore(ORDER, 'card order');
 		}
@@ -97,43 +140,44 @@ export class PanelPrefs {
 
 	setOrder(order: readonly string[]): void {
 		// The current panel order remains usable when workspace storage cannot persist it.
-		this.save(ORDER, this.logicalWindow ? order.filter(frameworkRunId) : [...order], 'card order');
+		this.save(ORDER, order.filter(agentKey), 'card order');
 	}
 
 	selection(): string | undefined {
-		if (!this.logicalWindow) { return undefined; }
 		const value = this.storage.get<unknown>(SELECTION);
-		return typeof value === 'string' && frameworkRunId(value) ? value : undefined;
+		return typeof value === 'string' && agentKey(value) ? value : undefined;
 	}
 
 	setSelection(run: string | undefined): void {
-		if (this.logicalWindow) {
-			this.save(SELECTION, run && frameworkRunId(run) ? run : undefined, 'card selection');
-		}
+		this.save(SELECTION, run && agentKey(run) ? run : undefined, 'card selection');
 	}
 
-	filter(): DisplayFilter | undefined {
+	/** The stored filter (PICK-12); Auto where none is stored or it cannot be read. */
+	filter(): PanelFilterSetting {
 		const value = this.storage.get<unknown>(FILTER);
 		if (value === undefined) {
-			return undefined;
+			return THIS_WORKSPACE;
 		}
-		if (this.logicalWindow && typeof value === 'object' && value !== null && 'kind' in value && value.kind === 'agents'
-			&& 'choices' in value && Array.isArray(value.choices)) {
+		if (typeof value === 'object' && value !== null && 'kind' in value && value.kind === 'agents' && 'choices' in value && Array.isArray(value.choices)) {
+			if (!value.choices.length) {
+				return { kind: 'all' };
+			}
 			const choices = value.choices.map(readChoice).filter((choice): choice is FilterChoice => choice !== undefined);
 			if (choices.length !== value.choices.length) { this.ignore(FILTER, 'filter'); }
-			return agentFilter(choices);
+			return locationsOf(choices);
 		}
+		// An earlier version's filter for one folder or location: that one location checked (PICK-12)
 		const choice = readChoice(value);
 		if (choice?.kind === 'location' || choice?.kind === 'folder') {
-			return choice;
+			return locationsOf([choice]);
 		}
 		this.ignore(FILTER, 'filter');
-		return undefined;
+		return THIS_WORKSPACE;
 	}
 
-	setFilter(filter: DisplayFilter | undefined): void {
+	setFilter(filter: PanelFilterSetting): void {
 		// The filter shown remains in effect when workspace storage cannot persist it.
-		this.save(FILTER, filter, 'filter');
+		this.save(FILTER, storedOf(filter), 'filter');
 	}
 
 	private save(key: string, value: unknown, what: string): void {
@@ -153,21 +197,21 @@ export class PanelPrefs {
 	}
 }
 
-// The panel's two queues, Pins first (PANEL-2.1): state changes never move a card; a new card goes last among the others,
+// The panel's two queues, Pins first (VIEW-41): state changes never move a card; a new card goes last among the others,
 // a new Pin last among the Pins, an unpinned card first among the others - just below the Pins it left, as an editor tab unpinned goes
 // right after the pinned tabs - and Move Up/Down moves it.
 
-/** The stack with `run` last, where a new card goes (PANEL-2.1); one already in it stays where it is. */
+/** The stack with `run` last, where a new card goes (VIEW-41); one already in it stays where it is. */
 export function withNew(order: readonly string[], run: string): string[] {
 	return order.includes(run) ? [...order] : [...order, run];
 }
 
-/** The stack with `run` moved last: where a card goes as it enters the Pins (PANEL-2.1). */
+/** The stack with `run` moved last: where a card goes as it enters the Pins (VIEW-41). */
 export function atEnd(order: readonly string[], run: string): string[] {
 	return [...order.filter(each => each !== run), run];
 }
 
-/** The stack with `run` moved first: where a card goes as it leaves the Pins, first below them (PANEL-2.1). */
+/** The stack with `run` moved first: where a card goes as it leaves the Pins, first below them (VIEW-41). */
 export function atStart(order: readonly string[], run: string): string[] {
 	return [run, ...order.filter(each => each !== run)];
 }
@@ -181,7 +225,7 @@ export function arranged(order: readonly string[], present: readonly string[]): 
 }
 
 /**
- * The stack with `run` moved one place among the cards `visible` says are shown - every card unless a filter hides some (PANEL-2.1,
+ * The stack with `run` moved one place among the cards `visible` says are shown - every card unless a filter hides some (VIEW-42,
  * 2.3): it trades places with the next shown card up (`-1`) or down (`1`), and every hidden card keeps its slot. None where it
  * cannot move: not shown, or already at that end.
  */

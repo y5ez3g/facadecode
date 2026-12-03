@@ -6,7 +6,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-/** Real probes use temporary CLI state; an opt-in test must not opt out of ARCHITECTURE-5.3. */
+/** Real probes use temporary CLI state; an opt-in test must not opt out of DEV-31. */
 export function probeEnvironment(values: unknown, keepHome: boolean, claudeConfig?: string): { [name: string]: string } {
 	if (keepHome) {
 		throw new Error('FACADE_IT_REAL_HOME=keep is not supported: real probes require an isolated temporary CLI home.');

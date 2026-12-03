@@ -9,7 +9,7 @@ import * as vscode from 'vscode';
 import { codeOf, messageOf } from '../../base/errors';
 import { isSameFolder, replaceFile } from '../../base/files';
 import { isJsonObject } from '../../base/json';
-import { withFileLock, withLongFileLock } from '../../base/lock';
+import { LockTimeout, withFileLock, withLongFileLock } from '../../base/lock';
 import { isProcessRunning, isSameStart, processStartedAt, processStartTime, processStartTimeOf } from '../../base/system';
 import type { AgentRef, DaemonTopics } from '../../base/frameworkProtocol';
 import type { Disposable, Event, LogPort, FrameworkPin } from '../../core/ports';
@@ -78,7 +78,7 @@ const LEGACY_PIN_RECOVERY = 'orchestrator-legacy-pins.json';
 const WINDOW_FILE_FORMAT = /^[0-9a-f]{16}\.json$/;
 const EMPTY: SavedRoster = { version: 1, members: [], pins: [], hidden: [], imported: false, importedPins: false };
 
-/** Open the shared roster using the URI's canonical key (ARCHITECTURE-6.2). */
+/** Open the shared roster using the URI's canonical key (AGENT-1). */
 export function openFrameworkWorkspace(context: vscode.ExtensionContext, options: {
 	readonly home: string;
 	readonly log: LogPort;
@@ -90,7 +90,6 @@ export function openFrameworkWorkspace(context: vscode.ExtensionContext, options
 	const uri = workspace?.toString() ?? `untitled:${vscode.env.sessionId}`;
 	const kept = context.workspaceState.get<unknown>(WORKSPACE_KEY);
 	const nativeKey = workspace ? undefined : context.workspaceState.get<unknown>(EMPTY_WORKSPACE_KEY);
-	// A kept editor key identifies old Pins only when it matches the URI ledger's binding.
 	// The ledger itself also finds the old state for a window with a fresh editor profile.
 	const predecessor = options.legacy?.predecessor;
 	const handover = predecessor?.window && folders?.length
@@ -100,13 +99,14 @@ export function openFrameworkWorkspace(context: vscode.ExtensionContext, options
 	const folderless = !folders?.length ? { home, uri, kept: isWorkspaceKey(kept) ? kept : undefined } : undefined;
 	const savedEmpty = folderless && workspace && !uri.startsWith('untitled:');
 	const priorFile = prior && legacyStateFile(home, prior);
-	const emptyPinFile = savedEmpty && (!priorFile || !fs.existsSync(priorFile))
-		? folderlessPinsForUri(home, uri, kept) ?? folderlessPinsForUri(home, uri, record.key)
+	const emptyPinFile = folderless && (!priorFile || !fs.existsSync(priorFile))
+		? folderlessPinsForUri(home, uri, nativeKey, !workspace) ?? folderlessPinsForUri(home, uri, kept, !workspace)
+			?? (savedEmpty ? folderlessPinsForUri(home, uri, record.key) : undefined)
 		: undefined;
 	const verified = emptyPinFile ? path.basename(path.dirname(emptyPinFile)) : prior;
 	const rosterFile = path.join(record.dir, ROSTER);
 	// Save the migration source before registering this URI so another window sees the same binding.
-	const key = withFileLock(rosterFile, () => {
+	const key = withWorkspaceLock(rosterFile, () => {
 		const saved = readRoster(rosterFile);
 		if (saved) {
 			if (saved.legacyWorkspaceKey || !verified || saved.importedPins) { return saved.legacyWorkspaceKey; }
@@ -118,7 +118,7 @@ export function openFrameworkWorkspace(context: vscode.ExtensionContext, options
 		const initial: SavedRoster = { ...EMPTY, legacyWorkspaceKey: verified };
 		replaceFile(rosterFile, `${JSON.stringify(initial)}\n`);
 		return verified;
-	}, { keepLive: true });
+	});
 	const oldStateFile = isWorkspaceKey(key) ? legacyStateFile(home, key) : undefined;
 	keepWorkspaceUri(uri, workspace ? record : { ...record, folderless: true }, home);
 	return new FrameworkWorkspace(record.dir, {
@@ -138,8 +138,8 @@ function normalizedWorkspaceUri(uri: string): string {
 	return process.platform === 'linux' ? normalized : normalized.toLowerCase();
 }
 
-/** An empty saved workspace can retain its Memento even though v2 skipped its URI ledger entry. */
-function folderlessPinsForUri(home: string, uri: string, key: unknown): string | undefined {
+/** An empty workspace can keep its key across a restart that changes its untitled URI. */
+function folderlessPinsForUri(home: string, uri: string, key: unknown, restartedUntitled = false): string | undefined {
 	if (!isWorkspaceKey(key) || !mayReadPreLedgerWorkspace(key, uri, home)) { return undefined; }
 	const dir = path.join(home, 'workspaces', key);
 	const file = path.join(dir, OLD_STATE);
@@ -147,14 +147,15 @@ function folderlessPinsForUri(home: string, uri: string, key: unknown): string |
 	let identity: unknown;
 	try { identity = readJson(path.join(dir, 'identity.json')); }
 	catch { return undefined; }
-	if (isJsonObject(identity) && typeof identity.workspace === 'string'
-		&& normalizedWorkspaceUri(identity.workspace) === normalizedWorkspaceUri(uri)) {
+	if (!isJsonObject(identity) || typeof identity.workspace !== 'string') { return undefined; }
+	const previous = normalizedWorkspaceUri(identity.workspace);
+	if (previous === normalizedWorkspaceUri(uri) || (restartedUntitled && previous.startsWith('untitled:'))) {
 		return file;
 	}
 	return undefined;
 }
 
-/** Read the native-window record from v2's keepWindowKey, including a folderless record with no sidecar. */
+/** Read the native-window record v2 kept under windows/, including a folderless record with no sidecar. */
 function folderlessWindowKey(file: string, uri: string): string | undefined {
 	let record: unknown;
 	try {
@@ -231,24 +232,37 @@ function isConvertedLegacyPin(previous: LegacySessionPin, saved: FrameworkPin): 
 		&& (saved.conversation.builtIn ?? cli) === (builtIn ?? cli) && isSameFolder(saved.cwd, previous.cwd);
 }
 
-function readJson(file: string): unknown {
+function withWorkspaceLock<T>(file: string, edit: () => T): T {
+	try {
+		return withFileLock(file, edit, { keepLive: true });
+	} catch (error) {
+		if (error instanceof LockTimeout) {
+			throw new Error(vscode.l10n.t('another window is updating this workspace. Try again'), { cause: error });
+		}
+		throw error;
+	}
+}
+
+function readJson(file: string, invalid?: (cause: SyntaxError) => Error): unknown {
 	try {
 		return JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
 	} catch (error) {
 		if (codeOf(error) === 'ENOENT') { return undefined; }
+		if (invalid && error instanceof SyntaxError) { throw invalid(error); }
 		throw error;
 	}
 }
 
 function readRoster(file: string): SavedRoster | undefined {
-	const value = readJson(file);
+	const invalid = (cause?: unknown) => new Error(vscode.l10n.t('Could not read workspace agents: {0} is corrupted.', file), { cause });
+	const value = readJson(file, invalid);
 	if (value === undefined) { return undefined; }
 	if (!isJsonObject(value) || value.version !== 1 || typeof value.imported !== 'boolean' || typeof value.importedPins !== 'boolean'
 		|| !Array.isArray(value.members) || !value.members.every(isRef)
 		|| !Array.isArray(value.hidden) || !value.hidden.every(isRef)
 		|| !Array.isArray(value.pins) || !value.pins.every(isFrameworkPin)
 		|| (value.legacyWorkspaceKey !== undefined && typeof value.legacyWorkspaceKey !== 'string')) {
-		throw new Error(vscode.l10n.t('Invalid Facade Framework workspace roster: {0}', file));
+		throw invalid();
 	}
 	return {
 		version: 1, members: value.members, pins: value.pins, hidden: value.hidden, imported: value.imported, importedPins: value.importedPins,
@@ -256,13 +270,16 @@ function readRoster(file: string): SavedRoster | undefined {
 	};
 }
 
+function invalidPinRecord(file: string, cause?: unknown): Error {
+	return new Error(vscode.l10n.t('Could not read workspace Pins: {0} is corrupted.', file), { cause });
+}
+
 function readLegacyPinRecovery(file: string): LegacyPinRecovery | undefined {
-	const invalid = (cause?: unknown) => new Error(vscode.l10n.t('Invalid Facade Framework legacy Pin recovery record: {0}', file), { cause });
 	let value: unknown;
 	try {
 		value = readJson(file);
 	} catch (error) {
-		throw invalid(error);
+		throw invalidPinRecord(file, error);
 	}
 	if (value === undefined) { return undefined; }
 	if (!isJsonObject(value) || value.version !== 1 || !Array.isArray(value.pending) || !value.pending.every(isLegacySessionPin)
@@ -272,7 +289,7 @@ function readLegacyPinRecovery(file: string): LegacyPinRecovery | undefined {
 		|| value.commits !== undefined && (!Array.isArray(value.commits) || !value.commits.every(commit =>
 			isJsonObject(commit) && isIdentity(commit.id) && isRef(commit.reference)))
 		|| value.removed !== undefined && (!Array.isArray(value.removed) || !value.removed.every(isIdentity))) {
-		throw invalid();
+		throw invalidPinRecord(file);
 	}
 	return value as unknown as LegacyPinRecovery;
 }
@@ -290,14 +307,14 @@ interface RestoreRound {
 }
 
 function readRound(file: string): RestoreRound | undefined {
-	const value = readJson(file);
+	const value = readJson(file, error => invalidPinRecord(file, error));
 	if (value === undefined) { return undefined; }
 	if (!isJsonObject(value) || !isIdentity(value.generation) || !Array.isArray(value.activations)
 		|| !value.activations.every(activation => isJsonObject(activation) && isIdentity(activation.id)
 			&& Number.isSafeInteger(activation.pid) && Number.isFinite(activation.start))
 		|| (value.failures !== undefined && (!Array.isArray(value.failures) || !value.failures.every(failure =>
 			isJsonObject(failure) && isIdentity(failure.id) && isRef(failure.reference) && typeof failure.reason === 'string')))) {
-		throw new Error(vscode.l10n.t('Invalid Facade Framework Pin recovery record: {0}', file));
+		throw invalidPinRecord(file);
 	}
 	return value as unknown as RestoreRound;
 }
@@ -311,7 +328,7 @@ function activationIsLive(activation: Activation, selfStart: number): boolean {
 // Each workspace in this process must record the same start even if the native lookup is intermittent.
 let ownActivationStart: number | undefined;
 
-/** A group of simultaneously open workspace hosts shares one restore result (RULES-6.4). */
+/** A group of simultaneously open workspace hosts shares one restore result (AGENT-23). */
 class PinRestoreRound implements Disposable {
 	private readonly file: string;
 	private readonly restoreLock: string;
@@ -326,13 +343,13 @@ class PinRestoreRound implements Disposable {
 	constructor(directory: string, private readonly log: LogPort) {
 		this.file = path.join(directory, 'orchestrator-pin-restore.json');
 		this.restoreLock = path.join(directory, 'orchestrator-pin-restore');
-		this.generation = withFileLock(this.file, () => {
+		this.generation = withWorkspaceLock(this.file, () => {
 			const previous = readRound(this.file);
 			const activations = previous?.activations.filter(activation => activationIsLive(activation, this.activation.start)) ?? [];
 			const round = activations.length && previous ? previous : { generation: randomUUID(), activations: [] };
 			replaceFile(this.file, `${JSON.stringify({ ...round, activations: [...activations, this.activation] })}\n`);
 			return round.generation;
-		}, { keepLive: true });
+		});
 	}
 
 	async restore(perform: () => Promise<readonly WorkspacePinFailure[]>): Promise<PinRestoreResult> {
@@ -358,13 +375,13 @@ class PinRestoreRound implements Disposable {
 		if (this.disposed) { return; }
 		this.disposed = true;
 		try {
-			withFileLock(this.file, () => {
+			withWorkspaceLock(this.file, () => {
 				const round = readRound(this.file);
 				if (round?.generation === this.generation) {
 					const activations = round.activations.filter(each => each.id !== this.activation.id);
 					replaceFile(this.file, `${JSON.stringify({ ...round, activations })}\n`);
 				}
-			}, { keepLive: true });
+			});
 		} catch (error) {
 			this.log.event(`Could not close this Facade Framework workspace's Pin recovery round: ${messageOf(error)}`);
 		}
@@ -446,7 +463,7 @@ export class FrameworkWorkspace implements Disposable {
 
 	/** A lost reply can have started a process. Save the v1 attempt marker before calling Facade Framework. */
 	beginLegacyPinResume(pin: LegacySessionPin): boolean {
-		return withFileLock(this.file, () => {
+		return withWorkspaceLock(this.file, () => {
 			const roster = readRoster(this.file) ?? EMPTY;
 			const recovery = this.readLegacyRecovery();
 			if (!recovery?.pending.some(each => each.id === pin.id && sameLegacyIntent(each, pin))
@@ -456,28 +473,28 @@ export class FrameworkWorkspace implements Disposable {
 			}
 			this.writeLegacyRecovery({ ...recovery, attempts: [...recovery.attempts, pin.id] });
 			return true;
-		}, { keepLive: true });
+		});
 	}
 
 	clearLegacyPinAttempt(pin: LegacySessionPin): void {
-		withFileLock(this.file, () => {
+		withWorkspaceLock(this.file, () => {
 			const recovery = this.readLegacyRecovery();
 			if (recovery?.attempts.includes(pin.id)) {
 				this.writeLegacyRecovery({ ...recovery, attempts: recovery.attempts.filter(id => id !== pin.id) });
 			}
-		}, { keepLive: true });
+		});
 	}
 
 	/** All windows share the same failure report. A later opening can still retry the saved Pin. */
 	reportLegacyPinFailure(pin: LegacySessionPin, reason: string): boolean {
-		return withFileLock(this.file, () => {
+		return withWorkspaceLock(this.file, () => {
 			const recovery = this.readLegacyRecovery();
 			if (!recovery?.pending.some(each => each.id === pin.id) || recovery.reports?.some(report => report.id === pin.id)) {
 				return false;
 			}
 			this.writeLegacyRecovery({ ...recovery, reports: [...recovery.reports ?? [], { id: pin.id, reason }] });
 			return true;
-		}, { keepLive: true });
+		});
 	}
 
 	dispose(): void {
@@ -531,7 +548,7 @@ export class FrameworkWorkspace implements Disposable {
 			}
 			const previous = pinFile || windows.any ? await legacyWindowInstance() : undefined;
 			if (previous) {
-				// The extension host holds keepWindowKey's files, while only the UI component has the native token.
+				// The extension host holds v2's window records, while only the UI component has the native token.
 				const windowFile = `${createHash('sha256').update(previous.token).digest('hex').slice(0, 16)}.json`;
 				const key = folderlessWindowKey(path.join(folderless.home, 'windows', windowFile), folderless.uri);
 				if (key) {
@@ -582,10 +599,7 @@ export class FrameworkWorkspace implements Disposable {
 			};
 		});
 		if (unrecognized) {
-			const notice = vscode.l10n.t('Could not recognize {0} saved legacy Pin entries. Their original data is in {1}.',
-				unrecognized, this.legacyRecoveryFile);
-			this.log.event(notice);
-			void vscode.window.showWarningMessage(notice);
+			this.log.event(`Could not recognize ${unrecognized} saved legacy Pin entries. Their original data is in ${this.legacyRecoveryFile}.`);
 		}
 		return final.imported;
 	}
@@ -621,7 +635,8 @@ export class FrameworkWorkspace implements Disposable {
 
 	forget(ref: AgentRef, explicitlyRemoved = false): void {
 		this.edit(latest => {
-			this.discardLegacyPins(latest.pins.filter(pin => sameRef(refOf(pin), ref)), explicitlyRemoved);
+			const pins = latest.pins.filter(pin => sameRef(refOf(pin), ref));
+			this.discardLegacyPins(pins, explicitlyRemoved ? pins.map(pin => pin.id) : []);
 			return {
 				...latest,
 				members: latest.members.filter(each => !sameRef(each, ref)),
@@ -691,17 +706,17 @@ export class FrameworkWorkspace implements Disposable {
 
 	removePin(id: string, explicitlyRemoved = true): void {
 		this.edit(latest => {
-			this.discardLegacyPins(latest.pins.filter(pin => pin.id === id), explicitlyRemoved);
+			this.discardLegacyPins(latest.pins.filter(pin => pin.id === id), explicitlyRemoved ? [id] : []);
 			return { ...latest, pins: latest.pins.filter(pin => pin.id !== id) };
 		});
 	}
 
-	/** Reserve one sessionless start before sending it, even across a reload or another window. */
+	/** Reserve a sessionless start or confirm that the same DAPI-28 request ID still belongs to this Pin. */
 	beginPinRestart(expected: FrameworkPin, requestId: string): boolean {
 		const saved = this.edit(latest => ({
 			...latest,
 			pins: latest.pins.map(pin => pin.id === expected.id && sameRef(refOf(pin), refOf(expected))
-				&& !pin.conversation.sessionId && !pin.restartAttempt ? { ...pin, restartAttempt: requestId } : pin)
+				&& !pin.conversation.sessionId && !pin.restartAttempt && !expected.restartAttempt ? { ...pin, restartAttempt: requestId } : pin)
 		}));
 		return saved.pins.some(pin => pin.id === expected.id && sameRef(refOf(pin), refOf(expected))
 			&& pin.restartAttempt === requestId);
@@ -718,7 +733,7 @@ export class FrameworkWorkspace implements Disposable {
 		}));
 	}
 
-	/** Reorder current Pins while keeping the slots of Pins absent from the panel's order (PANEL-4.2). */
+	/** Reorder current Pins while keeping the slots of Pins absent from the panel's order (VIEW-42). */
 	reorderPins(ids: readonly string[]): void {
 		const requested = new Set(ids);
 		const before = this.current.pins.filter(pin => requested.has(pin.id)).map(pin => pin.id);
@@ -775,21 +790,19 @@ export class FrameworkWorkspace implements Disposable {
 		} catch (error) {
 			if (!this.reportedLegacyReadError) {
 				this.reportedLegacyReadError = true;
-				const reason = messageOf(error);
-				this.log.event(reason);
-				void vscode.window.showWarningMessage(reason);
+				this.log.event(messageOf(error));
 			}
 			return null;
 		}
 	}
 
-	private discardLegacyPins(pins: readonly FrameworkPin[], explicitlyRemoved: boolean): void {
-		if (!pins.length) { return; }
+	private discardLegacyPins(pins: readonly FrameworkPin[], explicitIds: readonly string[]): void {
+		if (!pins.length && !explicitIds.length) { return; }
 		const recovery = this.readLegacyRecovery();
 		if (!recovery) { return; }
-		const removed = recovery.pending.filter(previous => pins.some(pin => pin.id === previous.id
-			&& (explicitlyRemoved || recovery.commits?.some(commit => commit.id === pin.id
-				&& sameRef(commit.reference, refOf(pin)))))).map(pin => pin.id);
+		const removed = recovery.pending.filter(previous => explicitIds.includes(previous.id)
+			|| pins.some(pin => pin.id === previous.id && recovery.commits?.some(commit => commit.id === pin.id
+				&& sameRef(commit.reference, refOf(pin))))).map(pin => pin.id);
 		if (removed.length) { this.writeLegacyRecovery({ ...recovery, removed: [...new Set([...recovery.removed ?? [], ...removed])] }); }
 	}
 
@@ -808,7 +821,7 @@ export class FrameworkWorkspace implements Disposable {
 	}
 
 	private edit(change: (latest: SavedRoster) => SavedRoster, afterSave?: () => void): SavedRoster {
-		const next = withFileLock(this.file, () => {
+		const next = withWorkspaceLock(this.file, () => {
 			const latest = readRoster(this.file) ?? EMPTY;
 			const edited = change(latest);
 			const json = JSON.stringify(edited);
@@ -817,7 +830,7 @@ export class FrameworkWorkspace implements Disposable {
 			}
 			afterSave?.();
 			return edited;
-		}, { keepLive: true });
+		});
 		this.publish(next);
 		return next;
 	}

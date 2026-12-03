@@ -2,7 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The mouse settings a CLI writes to an editor terminal, written only where they change its mouse (LIFECYCLE-2.2). VS Code's
+// The mouse settings a CLI writes to an editor terminal, written only where they change its mouse (TAB-18). VS Code's
 // terminal (xterm.js) has one mouse protocol - the last of modes 9, 1000, 1002 and 1003 set, none once any of them is reset -
 // and one encoding, 1006's or 1016's, the default once either is reset. It follows a drag only from the press that starts it,
 // and set to a protocol that reports no drag - 9's or 1000's - or reset, it stops following the one in progress: 1002 or 1003

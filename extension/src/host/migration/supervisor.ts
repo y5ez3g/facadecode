@@ -11,11 +11,13 @@ import { connectWithin } from '../../base/connect';
 import { codeOf, messageOf } from '../../base/errors';
 import { isJsonObject } from '../../base/json';
 import { lineReader } from '../../base/lines';
+import type { OwnerClaim } from '../../base/ownership';
 
-// Read-only observation of the released TypeScript supervisor.
+// Observation of the released TypeScript supervisor, and the stop of one workspace's runs there (WIN-24).
 export const PTYD_PROTOCOL = 17;
 export const EARLIER_PROTOCOLS = [8, 9, 10, 11, 12, 13, 14, 15, 16] as const;
 const WAIT_MS = 2_000;
+const STOP_WAIT_MS = 8_000;
 
 export interface RunInfo {
 	readonly run: string;
@@ -39,6 +41,8 @@ interface Requests {
 	hello: { args: { readonly protocol: number }; result: { readonly protocol: number; readonly pid: number; readonly build?: string } };
 	list: { args: { readonly owner?: string }; result: readonly RunInfo[] };
 	conversations: { args: Record<string, never>; result: readonly Conversation[] };
+	claim: { args: OwnerClaim; result: void };
+	terminate: { args: { readonly run: string; readonly graceMs: number }; result: 'terminated' | 'already_exited' | 'unconfirmed' | 'failed' };
 }
 
 const PIPE_DIRECTORY = '\\\\.\\pipe\\';
@@ -179,7 +183,8 @@ export class PtydClient {
 				if (error && this.pending.delete(id)) { reject(new Error(`Could not confirm the request to ptyd: ${messageOf(error)}`)); }
 			});
 		});
-		return within(answer).finally(() => this.pending.delete(id));
+		// A claim waits for runs whose grace is ending, a stop for its run's exit after the grace it gives.
+		return within(answer, method === 'terminate' || method === 'claim' ? STOP_WAIT_MS : WAIT_MS).finally(() => this.pending.delete(id));
 	}
 
 	dispose(): void { this.socket.destroy(); }

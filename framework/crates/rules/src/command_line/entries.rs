@@ -1,4 +1,4 @@
-//! The `clis` table of `facade.json` (CONFIGURATION-2). Its keys name CLIs and its values say how
+//! The `clis` table of `facade.json` (SET-6 to SET-9). Its keys name CLIs and its values say how
 //! to run them, with the fields `type`, `icon`, `program`, `args`, `env`, `model`, `effort` and
 //! `enabled`. The key of a built-in edits that built-in; whatever it leaves out keeps the
 //! built-in's default. Any other key adds a CLI, which runs either like the built-in named by its
@@ -24,16 +24,16 @@ use regex::{Captures, Regex};
 use crate::{FILES, Rule, rules};
 
 /// The `type` of a bare program: Facade Framework runs it in a terminal and adds nothing to it
-/// (CONFIGURATION-2.3).
+/// (SET-6, START-24).
 pub const PROGRAM_TYPE: &str = "custom";
 
 /// Every field an entry may have. Problems with an entry come in this order
-/// (CONFIGURATION-2.2, 4.1).
+/// (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17, SEC-45).
 const FIELDS: [&str; 8] = [
     "type", "icon", "program", "args", "env", "model", "effort", "enabled",
 ];
 
-/// The robot icons an entry can pick by name (CONFIGURATION-2.4).
+/// The robot icons an entry can pick by name (SET-7, SEC-45).
 const ROBOTS: [&str; 16] = [
     "facade-red",
     "facade-orange",
@@ -53,11 +53,11 @@ const ROBOTS: [&str; 16] = [
     "facade-graphite",
 ];
 
-/// What a bare program shows when its entry picks no icon (CONFIGURATION-2.4).
+/// What a bare program shows when its entry picks no icon (SET-7, SEC-45).
 const BARE_PROGRAM_ICON: &str = "facade-pearl";
 
 /// `${env:NAME}` inside an `env` value: the variable `NAME` as the start passes it in
-/// (CONFIGURATION-3.2).
+/// (SET-10).
 static ENV_REFERENCE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\$\{env:([^}]+)\}").expect("the reference pattern is valid"));
 
@@ -115,11 +115,11 @@ impl Kind {
     }
 }
 
-/// One key of `clis` after reading (CONFIGURATION-2.2, 4.1). Fields hold only valid values; every
+/// One key of `clis` after reading (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17, SEC-45). Fields hold only valid values; every
 /// mistake found is listed in `problems`.
 #[derive(Clone, Debug)]
 pub struct Entry {
-    /// The key, which is also the CLI's ID everywhere a CLI is named (CONFIGURATION-2.1).
+    /// The key, which is also the CLI's ID everywhere a CLI is named (SET-6, SET-8, SET-17).
     pub name: String,
     /// The path problems use for it, `clis.codex` or `clis["Codex · work"]`.
     pub setting: String,
@@ -127,7 +127,7 @@ pub struct Entry {
     pub built_in: bool,
     /// How it runs. None if `type` is missing or names nothing known; that is then a problem.
     pub kind: Option<Kind>,
-    /// The icon on its card (CONFIGURATION-2.4): its own pick, or else its type's. Terminal
+    /// The icon on its card (SET-7, SEC-45): its own pick, or else its type's. Terminal
     /// commands of Facade Framework show no icon.
     pub icon: String,
     /// The program as written in `program` or legacy `command`. None means the type's program, looked up on `PATH`.
@@ -155,7 +155,7 @@ pub struct LaunchOptions {
     pub effort: Option<String>,
 }
 
-/// All entries of `settings` (CONFIGURATION-2.1). The built-ins come first, in their own order,
+/// All entries of `settings` (SET-6, SET-8, SET-17). The built-ins come first, in their own order,
 /// each read from its key or from defaults when the file lacks it; the added CLIs follow, in file
 /// order.
 pub fn read(settings: &Settings) -> Vec<Entry> {
@@ -421,7 +421,7 @@ impl Entry {
         }
     }
 
-    /// Whether its type accepts `choice` (`model` or `effort`) from Facade Framework (CLIS-1.4).
+    /// Whether its type accepts `choice` (`model` or `effort`) from Facade Framework (SET-12).
     pub fn takes(&self, choice: &str) -> bool {
         let rule = self.kind.and_then(|kind| kind.rule());
         rule.is_some_and(|rule| rule.choices.takes(choice))
@@ -462,7 +462,7 @@ impl Entry {
         })
     }
 
-    /// The arguments that pass its model and effort (CONFIGURATION-3.3). For each one the start's
+    /// The arguments that pass its model and effort (SET-12). For each one the start's
     /// choice wins, then the entry's; but when the start's own `words` already pick it, the words
     /// carry it and only the start's choice is added.
     pub fn choices(
@@ -526,7 +526,7 @@ impl Entry {
         })
     }
 
-    /// The environment it runs with (CONFIGURATION-3.2): `env`, as the start passes it, changed
+    /// The environment it runs with (SET-10): `env`, as the start passes it, changed
     /// by the entry's `env` one variable at a time. A value is set with each `${env:NAME}` read
     /// from the start's `env`, once; a None unsets. On Windows a name is the same variable in any
     /// letter case, and a set one takes the place of each spelling.
@@ -547,7 +547,7 @@ impl Entry {
         result
     }
 
-    /// Its problems when started with `env` (CONFIGURATION-3.2, 4.1): the ones found in reading,
+    /// Its problems when started with `env` (SET-10, SET-5, SET-9, SET-13, SET-17, SEC-45): the ones found in reading,
     /// and then one for every `${env:NAME}` whose variable `env` does not have. A missing variable
     /// is a problem, never an empty value.
     pub fn problems_with(&self, env: &BTreeMap<String, String>) -> Vec<String> {
@@ -574,13 +574,13 @@ impl Entry {
     }
 
     /// Whether it appears among the CLIs a start can pick, when started with `env`
-    /// (CONFIGURATION-2.2). `enabled: false` hides it, except when it has problems: those are
+    /// (SET-7, SET-9, SET-13, SET-14). `enabled: false` hides it, except when it has problems: those are
     /// shown, not hidden.
     pub fn listed(&self, env: &BTreeMap<String, String>) -> bool {
         self.enabled || !self.problems_with(env).is_empty()
     }
 
-    /// Reads the settings entry named `name` (CONFIGURATION-2.2). The key decides whether
+    /// Reads the settings entry named `name` (SET-7, SET-9, SET-13, SET-14). The key decides whether
     /// it edits a built-in or adds a CLI.
     fn read(
         settings: &Settings,
@@ -702,7 +702,7 @@ impl Reader<'_> {
         self.say(at, format!("{}.{field_and_problem}", self.setting));
     }
 
-    /// An added CLI's key shows in every list of CLIs (CONFIGURATION-2.1). It must contain
+    /// An added CLI's key shows in every list of CLIs (SET-6, SET-8, SET-17). It must contain
     /// something visible, have no space at either end and no control character, and differ from
     /// every built-in's ID and name, ignoring case: two rows reading `Codex` give no real choice.
     fn check_name(&mut self, name: &str, built_ins: &[Rule], keeps_named_type: bool) {
@@ -845,7 +845,7 @@ impl Reader<'_> {
     }
 
     /// An added CLI's `type`: `custom` or a built-in's ID. A wrong one is reported with the
-    /// allowed types, never with what was written (CONFIGURATION-4.1).
+    /// allowed types, never with what was written (SET-5, SET-9, SET-13, SET-17, SEC-45).
     fn added_type(&mut self, written: Option<&Node>, built_ins: &'static [Rule]) -> Option<Kind> {
         let allowed = FILES.map(|(cli, _)| cli).join(", ") + ", " + PROGRAM_TYPE;
         let Some(written) = written else {
@@ -1007,7 +1007,7 @@ impl Reader<'_> {
     }
 
     /// `icon`: a built-in's ID or a robot's name. A wrong one is reported with the allowed
-    /// icons, never with what was written (CONFIGURATION-2.4, 4.1).
+    /// icons, never with what was written (SET-7, SEC-45, SET-5, SET-9, SET-13, SET-17).
     fn icon(&mut self, written: Option<&Node>) -> Option<String> {
         let allowed: Vec<&str> = FILES.iter().map(|(cli, _)| *cli).chain(ROBOTS).collect();
         let written = written?;

@@ -1,13 +1,13 @@
 // Assembles the integration suite's own extension in build/extension-it/: the shipped extension of build/extension/, built in test
 // mode with its test commands and the page's probe, and Facade Framework's programs as they ship (scripts/framework.mjs).
-// Nothing of the test code reaches the shipped extension or a package (UX-3.2).
+// Nothing of the test code reaches the shipped extension or a package (DEV-8).
 // --framework-package DIRECTORY --framework-package-evidence-sha256 DIGEST stages Facade Framework from a verified native package artifact.
 // DIGEST is the independently verified SHA-256 of the artifact's native-package-evidence.json.
 import * as esbuild from 'esbuild';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
-import { BIN, FRAMEWORK_BUILD_FILE, buildFramework, frameworkTriple } from './framework.mjs';
+import { BIN, FRAMEWORK_BUILD_FILE, frameworkTriple, stageFramework } from './framework.mjs';
 
 const { values: { 'framework-package': packageDir, 'framework-package-evidence-sha256': evidenceDigest } } = parseArgs({ options: {
 	'framework-package': { type: 'string' },
@@ -41,7 +41,7 @@ if (packagedFramework) {
 	fs.writeFileSync(path.join(bin, FRAMEWORK_BUILD_FILE), packagedFramework.marker);
 	console.info(`Staged Facade Framework from the verified ${packagedFramework.target} package on tree ${packagedFramework.tree}.`);
 } else if (frameworkTriple()) {
-	buildFramework();
+	await stageFramework();
 	fs.cpSync(BIN, bin, { recursive: true });
 }
 // jsonc-parser's ES modules, as the shipped bundle has them (scripts/build.mjs)
@@ -57,7 +57,7 @@ const observeResumePicker = {
 };
 await Promise.all([
 	esbuild.build({ ...common, entryPoints: { extension: path.join(root, 'src', 'extension.ts') }, external: ['vscode'], plugins: [observeResumePicker] }),
-	// The page with its test probe, which the shipped page compiles out (UX-3.2)
+	// The page with its test probe, which the shipped page compiles out (DEV-8)
 	esbuild.build({ ...common, entryPoints: { webview: path.join(root, 'src', 'webview', 'panel.ts') }, outdir: path.join(stage, 'dist', 'webview'), platform: 'browser', format: 'iife', target: 'es2022',
 		inject: [path.join(root, 'src', 'test', 'integration', 'panelGenerationFixture.ts')] })
 ]);

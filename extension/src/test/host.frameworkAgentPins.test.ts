@@ -1,0 +1,131 @@
+/*---------------------------------------------------------------------------------------------
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as assert from 'assert';
+import type { AgentInfo } from '../base/frameworkProtocol';
+import type { FrameworkPin } from '../core/ports';
+import { TestEmitter, withModules } from './withModules';
+
+const MACHINE = '00000000-0000-4000-8000-000000000001';
+const REFERENCE = { machine_id: MACHINE, agent_id: 'a7' };
+const RUN = `${MACHINE}/a7`;
+
+suite('Facade Framework agents: Pins and native tab pins (AGENT-17)', () => {
+	test('a Pin from either surface saves and updates the other; a marked close Unpins; a Pin or Unpin that cannot be saved is undone and said', async () => {
+		const record: AgentInfo = {
+			reference: REFERENCE, address: 'a7@here', type: 'managed', name: 'Fixture', cli: 'codex', args: [], cwd: '/work',
+			process: 'running', state: 'idle', created_at: new Date(0).toISOString(), started_at: new Date(0).toISOString(),
+			root: REFERENCE, yolo: true, tools_state: 'available', session: 'session-1'
+		};
+		const errors: string[] = [];
+		const vscode = {
+			env: {}, workspace: {}, EventEmitter: TestEmitter,
+			l10n: { t: (message: string, ...args: unknown[]) => message.replace(/\{(\d+)\}/g, (_, at: string) => String(args[Number(at)])) },
+			window: { showErrorMessage: async (message: string) => { errors.push(message); return undefined; } }
+		};
+		const { FrameworkAgents } = withModules({ vscode })<typeof import('../host/framework/agents')>(require.resolve('../host/framework/agents'));
+		const disposal = () => ({ dispose: () => undefined });
+		let pins: FrameworkPin[] = [];
+		let failSave: Error | undefined;
+		const rosterChanged = new TestEmitter<void>();
+		const workspace = {
+			onDidChange: rosterChanged.event,
+			snapshot: () => ({ members: [REFERENCE], pins }),
+			reconcile: () => undefined,
+			show: () => undefined,
+			savePin(pin: FrameworkPin) {
+				if (failSave) { throw failSave; }
+				pins = [...pins, pin];
+				rosterChanged.fire();
+				return pin;
+			},
+			removePin(id: string) {
+				if (failSave) { throw failSave; }
+				pins = pins.filter(pin => pin.id !== id);
+				rosterChanged.fire();
+			}
+		};
+		const nativePins = new TestEmitter<{ readonly run: string; readonly pinned: boolean }>();
+		const markedCloses = new TestEmitter<string>();
+		const effects: unknown[][] = [];
+		let open = true;
+		const terminals = {
+			onDidRequestRename: disposal, onDidPinTab: nativePins.event, onDidCloseMarkedTab: markedCloses.event,
+			setLabels: () => undefined, setReachable: () => undefined, rename: () => undefined, bind: () => undefined,
+			openPair: (facts: { readonly run: string; readonly pinned?: true }) => effects.push(['openPair', facts.run, !!facts.pinned]),
+			reveal: async (run: string) => { effects.push(['reveal', run]); return true; },
+			attached: async () => undefined,
+			isOpen: () => open,
+			pin: (run: string, pinned: boolean) => effects.push(['mark', run, pinned]),
+			spin: () => undefined
+		};
+		let agentsWatch!: { snapshot(view: unknown): void };
+		const agents = new FrameworkAgents({
+			link: {
+				machineId: MACHINE, onDidConnect: disposal,
+				watch: (_topic: string, _args: unknown, listener: typeof agentsWatch) => { agentsWatch = listener; return disposal(); },
+				call: async (operation: string) => {
+					assert.strictEqual(operation, 'agent.inspect');
+					return { agent: record };
+				}
+			},
+			workspace, terminals,
+			locations: { onDidChange: disposal, snapshot: () => ({ locations: [] }) },
+			onDidChangeMachineNames: disposal, machineName: () => undefined, environment: () => ({}),
+			notifyError: (error: unknown) => assert.fail(String(error)), log: { event: () => undefined }
+		} as never);
+		try {
+			agentsWatch.snapshot({ agents: [record], machines: [] });
+			assert.ok(await agents.open(RUN));
+			assert.deepStrictEqual(effects.splice(0), [['openPair', RUN, false], ['reveal', RUN]]);
+			const pinned = () => !!agents.get(RUN)?.pin;
+
+			// The tab's native pin saves the Pin, and its unpin removes it; the tab already shows them
+			nativePins.fire({ run: RUN, pinned: true });
+			assert.ok(pinned());
+			nativePins.fire({ run: RUN, pinned: false });
+			assert.ok(!pinned());
+			assert.deepStrictEqual(effects.splice(0), [['mark', RUN, true], ['mark', RUN, false]]);
+
+			// The person's Pin from its card: saved, its tab shown as a click on the card shows it, and marked
+			await agents.setPinned(RUN, true);
+			assert.ok(pinned());
+			assert.deepStrictEqual(effects.splice(0), [['mark', RUN, true], ['reveal', RUN]]);
+
+			// The person's close of the tab showing its mark Unpins
+			markedCloses.fire(RUN);
+			assert.ok(!pinned());
+			assert.deepStrictEqual(effects.splice(0), [['mark', RUN, false]]);
+
+			// An Unpin of a hidden agent keeps it hidden; a Pin opens it
+			open = false;
+			await agents.setPinned(RUN, true);
+			await agents.setPinned(RUN, false);
+			assert.deepStrictEqual(effects.splice(0), [['mark', RUN, true], ['reveal', RUN], ['mark', RUN, false]]);
+
+			// A native pin that cannot be saved is undone on the tab, and the person is told
+			failSave = new Error('the disk is full');
+			nativePins.fire({ run: RUN, pinned: true });
+			assert.ok(!pinned());
+			assert.deepStrictEqual(effects.splice(0), [['mark', RUN, false]]);
+			assert.deepStrictEqual(errors.splice(0), ['Could not pin Fixture: the disk is full.']);
+
+			// An Unpin that cannot be saved keeps the Pin - by the tab's native unpin, its mark put back; by a close of the tab showing
+			// its mark, the tab opened again pinned - and the person is told
+			failSave = undefined;
+			nativePins.fire({ run: RUN, pinned: true });
+			effects.splice(0);
+			failSave = new Error('the disk is full');
+			nativePins.fire({ run: RUN, pinned: false });
+			assert.ok(pinned());
+			assert.deepStrictEqual(effects.splice(0), [['mark', RUN, true]]);
+			markedCloses.fire(RUN);
+			assert.ok(pinned());
+			assert.deepStrictEqual(effects.splice(0), [['mark', RUN, true], ['reveal', RUN]]);
+			assert.deepStrictEqual(errors, ['Could not unpin Fixture: the disk is full.', 'Could not unpin Fixture: the disk is full.']);
+		} finally {
+			agents.dispose();
+		}
+	});
+});

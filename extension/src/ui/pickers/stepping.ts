@@ -24,9 +24,9 @@ interface TextCheckResult {
 interface PickOptions<T extends vscode.QuickPickItem> {
 	readonly title: string;
 	readonly placeholder?: string;
-	readonly items: readonly T[];
+	readonly items: readonly T[] | ((picker: vscode.QuickPick<T>) => Pick<LoadedRows<T>, 'items' | 'active'>);
 	readonly active?: T;
-	/** Whether the step has Back: it returns to the one before, which keeps what was chosen there (UX-1.1). */
+	/** Whether the step has Back: it returns to the one before, which keeps what was chosen there (PICK-15). */
 	readonly back?: boolean;
 	readonly matchOnDescription?: boolean;
 	readonly busy?: boolean;
@@ -34,7 +34,7 @@ interface PickOptions<T extends vscode.QuickPickItem> {
 	/** Whether choosing an item takes it; one that cannot be taken - its reason shown - leaves the step up. */
 	readonly accepts?: (item: T) => boolean;
 	/** Keeps the step current while it is up - items that load or change - until the disposable it answers goes with the step. */
-	readonly live?: (picker: vscode.QuickPick<T>) => vscode.Disposable | undefined;
+	readonly live?: (picker: vscode.QuickPick<T>, goBack: () => void) => vscode.Disposable | undefined;
 }
 
 interface TextOptions {
@@ -42,15 +42,15 @@ interface TextOptions {
 	readonly value: string;
 	/** What is selected of `value` as the step shows: all of it unless said. */
 	readonly valueSelection?: readonly [number, number];
+	/** What to type, the step's only words of its own: VS Code's line under the box says how to go on (EXT-7). */
 	readonly placeholder?: string;
-	readonly prompt?: string;
 	readonly back?: boolean;
 	/** Whether `value` is only where typing starts, as a branch prefix: nothing is said of it until it is edited or Enter is pressed. */
 	readonly pristine?: boolean;
-	/** Why the text cannot be taken, shown under the field as it is typed; Enter takes only a text without one (UX-1.1). */
+	/** Why the text cannot be taken, shown under the field as it is typed; Enter takes only a text without one (PICK-15). */
 	readonly validate?: (value: string) => string | undefined;
 	/**
-	 * A slower check of a valid text, once typing pauses: busy meanwhile and Enter waiting for it (UX-1.1). Answers why it cannot be
+	 * A slower check of a valid text, once typing pauses: busy meanwhile and Enter waiting for it (PICK-27). Answers why it cannot be
 	 * taken, or the prompt that says what it would make.
 	 */
 	readonly check?: (value: string) => Promise<TextCheckResult>;
@@ -59,13 +59,13 @@ interface TextOptions {
 /** How long typing pauses before a slower check runs. */
 const CHECK_DELAY_MS = 150;
 
-/** A message of an input box word for word (PANEL-3.2); none as none. */
+/** A message of an input box word for word (VIEW-64); none as none. */
 function plainOf(text: string | undefined): string | undefined {
 	return text === undefined ? undefined : plainText(text);
 }
 
 /**
- * One flow of the editor's own pickers and input boxes (UX-1.1): each step shows over the one before - the box never closes between
+ * One flow of the editor's own pickers and input boxes (PICK-15): each step shows over the one before - the box never closes between
  * them - Back returns, and Escape, hiding the step up, ends the whole flow with nothing done. A step the flow is over before shows
  * nothing and answers none.
  */
@@ -81,9 +81,10 @@ export class Flow {
 		picker.matchOnDescription = options.matchOnDescription ?? false;
 		picker.buttons = [...options.back ? [vscode.QuickInputButtons.Back] : [], ...options.actions?.map(action => action.button) ?? []];
 		picker.busy = options.busy ?? false;
-		picker.items = options.items;
-		if (options.active) {
-			picker.activeItems = [options.active];
+		const { items, active } = typeof options.items === 'function' ? options.items(picker) : { items: options.items, active: options.active };
+		picker.items = items;
+		if (active) {
+			picker.activeItems = [active];
 		}
 		return this.show<{ readonly item: T; readonly button?: vscode.QuickInputButton } | typeof BACK>(picker, finish => {
 			const subscriptions = [
@@ -101,7 +102,7 @@ export class Flow {
 					}
 				}),
 				picker.onDidTriggerItemButton(({ item, button }) => finish({ item, button })),
-				...[options.live?.(picker)].filter((each): each is vscode.Disposable => each !== undefined)
+				...[options.live?.(picker, () => finish(BACK))].filter((each): each is vscode.Disposable => each !== undefined)
 			];
 			return () => subscriptions.forEach(each => each.dispose());
 		});
@@ -114,7 +115,6 @@ export class Flow {
 		input.value = options.value;
 		input.valueSelection = options.valueSelection ? [...options.valueSelection] : [0, options.value.length];
 		input.placeholder = options.placeholder;
-		input.prompt = plainOf(options.prompt);
 		input.buttons = options.back ? [vscode.QuickInputButtons.Back] : [];
 		/** The text the slower check last answered for, and whether it can be taken; a newer check supersedes an older one. */
 		let checked: { readonly value: string; readonly ok: boolean } | undefined;
@@ -148,7 +148,7 @@ export class Flow {
 				input.busy = false;
 				checked = { value, ok: !found.problem };
 				input.validationMessage = plainOf(found.problem);
-				input.prompt = plainOf(found.prompt ?? options.prompt);
+				input.prompt = plainOf(found.prompt);
 				setActions(found.problem ? [] : found.actions ?? []);
 			})();
 			pending = { value, done };
@@ -161,7 +161,7 @@ export class Flow {
 			setActions([]);
 			clearTimeout(timer);
 			input.busy = false;
-			input.prompt = plainOf(options.prompt);
+			input.prompt = undefined;
 			const problem = options.validate?.(value);
 			input.validationMessage = plainOf(problem);
 			if (problem || !options.check) {
@@ -221,7 +221,7 @@ export class Flow {
 	}
 
 	/**
-	 * Runs `check` - Git asked about what the step up chose - with that step busy until it answers (UX-1.1): the step after it then
+	 * Runs `check` - Git asked about what the step up chose - with that step busy until it answers (PICK-27): the step after it then
 	 * shows over it as usual. Answers none where the person ended the flow meanwhile.
 	 */
 	async checking<T>(check: () => Promise<T>): Promise<T | undefined> {
@@ -239,7 +239,7 @@ export class Flow {
 		}
 	}
 
-	/** Ends the flow, the step up hidden: accepted, it closes at once as the choice takes effect (UX-1.1). */
+	/** Ends the flow, the step up hidden: accepted, it closes at once as the choice takes effect (PICK-15). */
 	close(): void {
 		this.over = true;
 		const up = this.current;
@@ -290,36 +290,60 @@ export interface LoadedRows<T> {
 export function pickLoaded<T extends vscode.QuickPickItem>(flow: Flow, deps: { readonly notifyError: (error: unknown) => void }, options: {
 	readonly title: string;
 	readonly placeholder: string;
-	readonly load: () => Promise<LoadedRows<T>>;
+	readonly initial?: PickOptions<T>['items'];
+	readonly load: (draw: (found: LoadedRows<T>) => void) => Promise<LoadedRows<T> | void>;
 	readonly accepts?: (row: T) => boolean;
 	readonly back?: boolean;
 	readonly matchesHidden?: (row: T, query: string) => boolean;
 }) {
 	return flow.pick<T>({
-		title: options.title, placeholder: options.placeholder, items: [], busy: true,
+		title: options.title, placeholder: options.placeholder, items: options.initial ?? [], busy: true,
 		matchOnDescription: true, accepts: options.accepts, back: options.back,
-		live: picker => {
+		live: (picker, goBack) => {
 			let open = true;
-			let rows: readonly T[] = [];
+			let rows = picker.items;
+			let shown = new Map<T, T>();
 			const matchesHidden = options.matchesHidden;
 			const showRows = (query: string) => {
-				picker.items = matchesHidden ? rows.map(row => matchesHidden(row, query) ? { ...row, alwaysShow: true } : row) : rows;
+				if (!matchesHidden) {
+					picker.items = rows;
+					return;
+				}
+				shown = new Map(rows.map(row => {
+					const keep = matchesHidden(row, query);
+					const previous = shown.get(row);
+					return [row, keep ? (previous?.alwaysShow ? previous : { ...row, alwaysShow: true }) : row];
+				}));
+				picker.items = [...shown.values()];
 			};
 			const search = matchesHidden && picker.onDidChangeValue(showRows);
-			void Promise.resolve().then(() => open ? options.load() : undefined).then(found => {
-				if (!open || !found) { return; }
-				rows = found.items;
-				showRows(picker.value);
-				if (found.active) { picker.activeItems = [found.active]; }
-				picker.title = found.title ?? options.title;
-				picker.placeholder = found.placeholder ?? options.placeholder;
-				picker.busy = false;
-			}, error => {
+			const failed = (error: unknown) => {
 				if (open) {
-					if (options.back) { picker.busy = false; } else { flow.close(); }
+					if (options.back) { goBack(); } else { flow.close(); }
 					deps.notifyError(error);
 				}
-			});
+			};
+			const draw = (found: LoadedRows<T>): void => {
+				if (!open) { return; }
+				// PICK-33: later batches add rows in place without moving the cursor or resetting scroll.
+				const on = picker.activeItems[0];
+				picker.keepScrollPosition = rows.length > 0;
+				rows = found.items;
+				if (rows.length || picker.items.length) {
+					showRows(picker.value);
+				}
+				if (on && picker.items.includes(on)) {
+					picker.activeItems = [on];
+				} else if (found.active) {
+					picker.activeItems = [shown.get(found.active) ?? found.active];
+				}
+				picker.title = found.title ?? options.title;
+				picker.placeholder = found.placeholder ?? options.placeholder;
+			};
+			void Promise.resolve().then(() => open ? options.load(draw) : undefined).then(found => {
+				if (found) { draw(found); }
+				if (open) { picker.busy = false; }
+			}, failed);
 			return { dispose: () => { open = false; search?.dispose(); } };
 		}
 	});

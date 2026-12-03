@@ -8,8 +8,8 @@ import * as path from 'path';
 import { isWindowIdentity, isWindowToken } from '../base/windowIdentity';
 import { DamagedWindowRecord, windowToken } from '../record/windowIdentity';
 import { beginWindowTerminals, claimRetiredTerminals, retireWindowTerminals } from '../record/windowTerminals';
-import { keepWindowKey, workspaceRecord } from '../record/workspace';
-import { tempDir } from './util';
+import { workspaceRecord } from '../record/workspace';
+import { tempDir, writeWindowRecord } from './util';
 
 suite('Record: local window handover identity', () => {
 	let temp: ReturnType<typeof tempDir>;
@@ -22,7 +22,7 @@ suite('Record: local window handover identity', () => {
 		const token = windowToken(first);
 		assert.ok(isWindowToken(token));
 		const owner = workspaceRecord('file:///work/repo', temp.dir).key;
-		keepWindowKey(token, owner, ['file:///work/repo'], temp.dir);
+		writeWindowRecord(token, owner, ['file:///work/repo'], temp.dir);
 		const later = { version: 1, token: windowToken(first), session: 'after-save-as' };
 		assert.ok(isWindowIdentity(later, 'after-save-as'));
 		assert.strictEqual(isWindowIdentity(later, 'before-save-as'), false);
@@ -43,7 +43,7 @@ suite('Record: local window handover identity', () => {
 
 	test('missing, malformed and stale-session command replies cannot authorize handover', () => {
 		const token = windowToken(temp.dir);
-		// The component's version, where it names it (ARCHITECTURE-3.3)
+		// The component's version, where it names it (WIN-32)
 		assert.ok(isWindowIdentity({ version: 1, token, session: 'now', component: '0.0.2' }, 'now'));
 		assert.ok(!isWindowIdentity({ version: 1, token, session: 'now', component: '' }, 'now'));
 		assert.ok(!isWindowIdentity({ version: 1, token, session: 'now', component: 2 }, 'now'));

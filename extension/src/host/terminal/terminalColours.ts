@@ -6,7 +6,7 @@ import * as vscode from 'vscode';
 
 /**
  * Each kind of theme's terminal colours, as VS Code's own themes of that kind draw them: what ptyd answers a program asking its
- * terminal's colours until the window's editor terminals have reported their own (ARCHITECTURE-2.3). A program that asks wants to
+ * terminal's colours until the window's editor terminals have reported their own (TAB-22). A program that asks wants to
  * know whether its terminal is light or dark, and that these say right.
  */
 /** Colors reported by the editor terminal in OSC query responses. */
@@ -29,7 +29,7 @@ function hex(rgb: string): string {
 }
 
 /**
- * The colours this window's editor terminals draw with (ARCHITECTURE-2.3): its theme kind's until one of its terminals reports them
+ * The colours this window's editor terminals draw with (TAB-22): its theme kind's until one of its terminals reports them
  * - in answer to a program's question, or to the window's own as a terminal opens - then those, until the theme changes.
  */
 export class WindowColours implements vscode.Disposable {

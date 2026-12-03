@@ -2,7 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// A workspace extension beside Facade Extension exercises real close and reload (RULES-4.1, LIFECYCLE-3.5).
+// A workspace extension beside Facade Extension exercises real close and reload (TAB-35).
 // The runner keeps this workspace's profile and starts the next window when this one deactivates.
 
 import * as assert from 'assert';
@@ -13,7 +13,7 @@ import * as vscode from 'vscode';
 import type { AgentInfo, AgentListEntry, DaemonHelloResult, InspectResult } from '../../base/frameworkProtocol';
 import type { FrameworkPin } from '../../core/ports';
 import type { PanelState } from '../../webview/protocol';
-import { FrameworkConnectionClosed, frameworkCall, helloInFramework, normalizeDriveLetter, until } from './editors';
+import { agentNumber, FrameworkConnectionClosed, frameworkCall, helloInFramework, normalizeDriveLetter, until } from './editors';
 
 type Card = PanelState['cards'][number];
 
@@ -30,7 +30,9 @@ type Closing =
 
 export type Step = { readonly phase: 'started'; readonly agent: RunningAgent }
 	| ({ readonly phase: 'closed' } & Closing)
-	| { readonly phase: 'reloaded' | 'reopened' | 'replaced' | 'done' | 'error'; readonly detail?: unknown };
+	| { readonly phase: 'reloaded' | 'reopened' | 'replaced' | 'done' | 'error'; readonly detail?: unknown }
+	| { readonly phase: 'updates'; readonly detail: { readonly agent: string; readonly followed: boolean } }
+	| { readonly phase: 'updates-reloaded'; readonly detail: { readonly agent: string; readonly restored: boolean } };
 
 // Kept on the screen by the fake CLI after Enter, even if the terminal is resized on reopening.
 const WINDOW_TEXT = 'Window lifetime screen';
@@ -48,8 +50,7 @@ export async function pickCard(command: string, resumeId?: string): Promise<Card
 	const picker = vscode.commands.executeCommand(command);
 	void picker.then(undefined, () => undefined);
 	const card = await until(`a card from ${command}`, async () => {
-		const added = (await state()).cards.find(card => card.orchestrator?.running &&
-			(resumeId === undefined ? !before.has(card.runId) : card.alias === resumeId));
+		const added = (await state()).cards.find(card => resumeId === undefined ? !before.has(card.runId) : agentNumber(card) === resumeId);
 		if (added) { return added; }
 		await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
 		return undefined;
@@ -61,19 +62,19 @@ export async function pickCard(command: string, resumeId?: string): Promise<Card
 export const newCard = () => pickCard('facade.newAgent');
 export const resumeCard = (id?: string) => pickCard('facade.resumeAgent', id);
 
+/** The fake CLI's records name an agent `#aN` (fakeCli.ts). */
 export function aliasOf(card: Card): string {
-	assert.match(card.alias, /^a\d+$/u, 'the card shows its agent number');
-	return `#${card.alias}`;
+	return `#${agentNumber(card)}`;
 }
 
-export function agentTab(card: Card): vscode.Tab | undefined {
+export function agentTab(card: Pick<Card, 'name'>): vscode.Tab | undefined {
 	return vscode.window.tabGroups.all.flatMap(group => group.tabs).find(tab => {
 		const label = tab.label.replace(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] /u, '');
 		return tab.input instanceof vscode.TabInputTerminal && (label === card.name || label.startsWith(`${card.name} `));
 	});
 }
 
-export const hasAgentTab = (card: Card) => agentTab(card) !== undefined;
+export const hasAgentTab = (card: Pick<Card, 'name'>) => agentTab(card) !== undefined;
 
 export function facade(...args: string[]): string {
 	const program = path.join(vscode.extensions.getExtension('facade.facadecode')!.extensionPath, 'bin', process.platform === 'win32' ? 'facade.exe' : 'facade');
@@ -143,15 +144,15 @@ export async function running(id: string): Promise<RunningAgent> {
 
 async function pinnedCard(id: string): Promise<Card> {
 	return until(`#${id}'s card and pinned terminal tab`, async () => {
-		const card = (await state()).cards.find(each => each.alias === id);
+		const card = (await state()).cards.find(each => agentNumber(each) === id);
 		return card?.pinned && agentTab(card) ? card : undefined;
 	});
 }
 
 export async function pin(card: Card): Promise<void> {
-	await until('Pin to be offered', async () => (await state()).cards.find(each => each.alias === card.alias)?.menu.pin || undefined);
+	await until('Pin to be offered', async () => (await state()).cards.find(each => each.runId === card.runId)?.pinnable || undefined);
 	await vscode.commands.executeCommand('facade.pinAgent', { run_id: card.runId });
-	await pinnedCard(card.alias);
+	await pinnedCard(agentNumber(card));
 }
 
 function verifyScreen(id: string): void {
@@ -167,12 +168,23 @@ async function checkLive(before: RunningAgent): Promise<void> {
 	assert.deepStrictEqual((await listed()).map(each => each.reference.agent_id), [before.id]);
 }
 
+/** The person's Stop Agent: the agent ends, its card and tab leave once the end is confirmed, and its Pin goes (AGENT-13). */
 export async function stop(card: Card): Promise<void> {
 	await vscode.commands.executeCommand('facade.stopAgent', { run_id: card.runId });
-	await until(`${card.alias} to stop and retain its ended card`, async () => {
-		const agent = await recordOf(card.alias);
-		return agent.process === 'ended' && (await state()).cards.some(each => each.alias === card.alias && each.orchestrator?.running === false)
-			&& !hasAgentTab(card) || undefined;
+	await ended(card);
+}
+
+/** A stop from the command line: the agent ends and its card leaves, its Pin kept (AGENT-14). */
+export async function stopFromShell(card: Card): Promise<void> {
+	facade('stop', agentNumber(card));
+	await ended(card);
+}
+
+async function ended(card: Card): Promise<void> {
+	const id = agentNumber(card);
+	await until(`${id} to stop and its card to leave`, async () => {
+		const agent = await recordOf(id);
+		return agent.process === 'ended' && !(await state()).cards.some(each => each.runId === card.runId) && !hasAgentTab(card) || undefined;
 	});
 }
 
@@ -183,8 +195,16 @@ function workspaceFile(): string {
 	return stores[0];
 }
 
-function pins(): readonly FrameworkPin[] {
+/** The workspace's saved Pins, as Roster and Pins writes them. */
+export function pins(): readonly FrameworkPin[] {
 	return (JSON.parse(fs.readFileSync(workspaceFile(), 'utf8')) as { readonly pins: FrameworkPin[] }).pins;
+}
+
+/** The saved Pins of every workspace of this Facade home, each workspace's in its order: windows of other workspaces may share it. */
+export function everyWorkspacePins(): readonly FrameworkPin[] {
+	const dir = path.join(HOME, 'extension', 'workspaces');
+	return fs.readdirSync(dir).map(key => path.join(dir, key, 'orchestrator-workspace.json')).filter(file => fs.existsSync(file))
+		.flatMap(file => (JSON.parse(fs.readFileSync(file, 'utf8')) as { readonly pins: FrameworkPin[] }).pins);
 }
 
 async function restored(before: RunningAgent): Promise<RunningAgent> {
@@ -194,6 +214,44 @@ async function restored(before: RunningAgent): Promise<RunningAgent> {
 	assert.strictEqual(normalizeDriveLetter(after.cwd), normalizeDriveLetter(before.cwd));
 	assert.notStrictEqual(after.pid, before.pid, 'the stopped agent resumes in a new process');
 	return after;
+}
+
+/** An agent Facade Framework starts for a terminal in `folder`, not for this window: its full reference. */
+async function startForTerminal(folder: string, name: string): Promise<string> {
+	const user = path.join(path.dirname(OUT), 'terminal-agent-home');
+	fs.mkdirSync(user, { recursive: true });
+	// The Windows Node fixture needs SystemRoot to initialize its random number generator
+	const systemRoot = process.platform === 'win32' ? process.env.SystemRoot : undefined;
+	const { agent } = await frameworkCall(HOME, 'agent.start', {
+		cli: 'claude', name, folder, size: { cols: 80, rows: 24 },
+		env: {
+			...(systemRoot ? { SystemRoot: systemRoot } : {}),
+			PATH: process.env.PATH ?? '', HOME: user, USERPROFILE: user, FACADE_HOME: HOME,
+			CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR!, FACADE_IT_RECORD: process.env.FACADE_IT_RECORD!
+		}
+	});
+	return agent.address;
+}
+
+const cardOf = async (reference: string) => (await state()).cards.find(card => card.reference === reference);
+
+/** Ends an agent started for a terminal, and waits for its card to leave. */
+async function stopForTerminal(reference: string): Promise<void> {
+	await frameworkCall(HOME, 'agent.stop', { selection: { kind: 'targets', targets: [reference] } });
+	await until(`${reference}'s card to leave`, async () => !await cardOf(reference) || undefined);
+}
+
+/** The person's and the command line's stops before the window closes, and the Pins they leave (AGENT-13, AGENT-21). */
+async function closeAfterStops(began: RunningAgent): Promise<void> {
+	const unpinned = await newCard();
+	const unpinnedAgent = await running(aliasOf(unpinned).slice(1));
+	const removed = await newCard();
+	const removedAgent = await running(aliasOf(removed).slice(1));
+	await pin(removed);
+	await stop(unpinned);
+	await stopFromShell(await pinnedCard(began.id));
+	assert.deepStrictEqual(pins().map(pin => pin.agent).sort(), [began.id, removedAgent.id].sort());
+	closeWindow({ after: 'pins', before: began, unpinned: unpinnedAgent, removed: removedAgent.id });
 }
 
 export async function activate(): Promise<void> {
@@ -216,6 +274,16 @@ export async function activate(): Promise<void> {
 			return;
 		}
 		const previous = steps.findLast(step => step.phase === 'closed');
+		const updates = steps.findLast(step => step.phase === 'updates');
+		if (previous?.after === 'reload' && updates?.phase === 'updates' && !steps.some(step => step.phase === 'updates-reloaded')) {
+			// WIN-20: the reload after the agents watch lost its updates - whether it brings them back decides Reload Window
+			const { agent } = updates.detail;
+			const restored = await until(`${agent}'s card after the reload`, async () => !!await cardOf(agent) || undefined, 30_000).then(() => true, () => false);
+			write({ phase: 'updates-reloaded', detail: { agent, restored } });
+			await stopForTerminal(agent);
+			await closeAfterStops(began.agent);
+			return;
+		}
 		if (!previous) {
 			await checkLive(began.agent);
 			write({ phase: 'reloaded', detail: began.agent });
@@ -240,15 +308,17 @@ export async function activate(): Promise<void> {
 			write({ phase: 'replaced', detail: { daemon: before.daemon, replacement: replacement.daemon, keeper: before.keeper, agent: began.agent } });
 			if (remote) { write({ phase: 'done' }); return; }
 
-			const unpinned = await newCard();
-			const unpinnedAgent = await running(aliasOf(unpinned).slice(1));
-			const removed = await newCard();
-			const removedAgent = await running(aliasOf(removed).slice(1));
-			await pin(removed);
-			await stop(unpinned);
-			await stop(await pinnedCard(began.agent.id));
-			assert.deepStrictEqual(pins().map(pin => pin.agent).sort(), [began.agent.id, removedAgent.id].sort());
-			closeWindow({ after: 'pins', before: began.agent, unpinned: unpinnedAgent, removed: removedAgent.id });
+			// WIN-12, WIN-20: an agent started after the daemon was replaced - whether the window's agents watch
+			// still brings its card, or only a reload does (then the next activation looks)
+			const watched = await startForTerminal(began.agent.cwd, 'Started after the replacement');
+			const followed = await until(`${watched}'s card`, async () => !!await cardOf(watched) || undefined, 20_000).then(() => true, () => false);
+			write({ phase: 'updates', detail: { agent: watched, followed } });
+			if (!followed) {
+				void vscode.commands.executeCommand('workbench.action.reloadWindow').then(undefined, () => undefined);
+				return;
+			}
+			await stopForTerminal(watched);
+			await closeAfterStops(began.agent);
 			return;
 		}
 		const again = await restored(previous.before);
@@ -256,7 +326,7 @@ export async function activate(): Promise<void> {
 		const ended = await recordOf(previous.unpinned.id);
 		assert.deepStrictEqual([ended.process, ended.session], ['ended', previous.unpinned.session]);
 		assert.deepStrictEqual((await listed()).map(each => each.reference.agent_id), [again.id], 'only the pinned agent resumed');
-		assert.deepStrictEqual((await state()).cards.map(each => each.alias).sort(), [again.id, previous.unpinned.id].sort());
+		assert.deepStrictEqual((await state()).cards.map(agentNumber), [again.id], 'an ended agent has no card');
 		assert.strictEqual(vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(tab => tab.input instanceof vscode.TabInputTerminal).length, 1);
 		write({ phase: 'done', detail: { ...again, stopped: previous.unpinned.id, removed: previous.removed } });
 	} catch (error) {

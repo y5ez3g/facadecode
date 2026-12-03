@@ -20,6 +20,7 @@ defaults:
 env:
   FACADE_PACKAGE_TARGET: darwin-x64
   CARGO_INCREMENTAL: '0'
+  FACADE_FRAMEWORK_PROGRAMS: source
 
 jobs:
   package:

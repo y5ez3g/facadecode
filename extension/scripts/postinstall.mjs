@@ -1,6 +1,6 @@
 // After `npm ci` or `npm install` of this checkout: node-pty's prebuilt `spawn-helper` is packed without its executable mode, and
 // npm runs no install script of a dependency it has not been told to allow, so nothing else gives it one. Without it no PTY starts
-// in the unit tests. The packaged extension does not depend on this: its build stages the helper executable (ARCHITECTURE-4.3).
+// in the unit tests. The packaged extension does not depend on this: its build stages the helper executable (DEV-6).
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 

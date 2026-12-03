@@ -5,44 +5,47 @@ together. This file routes work on the extension in `extension/`; the repository
 
 ## 1 Start here
 
-1. Read [Facade Code](../docs/product.md) for the product and its VS Code entry point. Use
-   [the extension's specification index](../docs/extension/README.md) to find the editor's rules and engineering contracts.
-2. Read [RULES](../docs/extension/rules.md), then the feature you are changing. UI work also reads [UX](../docs/extension/ux.md).
-3. Before implementation/testing, read [ARCHITECTURE](../docs/extension/engineering/architecture.md), especially group 5, and
-   [VERIFICATION](../docs/extension/engineering/verification.md). Respect the already dirty working tree.
+1. Read [Facade Code](../docs/product.md) for the product and its VS Code entry point, then the extension's
+   [documentation](../docs/extension/README.md), which starts with the [overview](../docs/extension/spec/overview.md)
+   and the [glossary](../docs/extension/glossary.md).
+2. Read the spec page of the part you change and the interfaces it touches, then the
+   [architecture](../docs/extension/islands/architecture.md) and the page of each island you change.
+3. Before implementation or testing, read [engineering](../docs/extension/islands/engineering.md) and
+   [testing](../docs/extension/quality/testing.md). Respect the already dirty working tree.
 4. Follow the current user instructions for assignments, model choices, pauses and authorization. Documentation
    cleanup does not resume a paused implementation task.
 
 ## 2 The specification
 
-**[Facade Code](../docs/product.md) defines the product.** The extension's rules in `../docs/extension/` define the
-editor interaction, Framework integration and the published upgrade. Where code disagrees with a rule, fix the code or amend the owning rule
-first.
-
-The [specification index](../docs/extension/README.md) lists its layers and each document's responsibility. Product constrains
-experience and shared rules; those constrain features and UX; engineering implements their contracts.
-Verification results accompany the tested build or handoff.
-For island ownership and horizontal roles, use [ISLANDS](../docs/extension/engineering/islands.md).
+**[Facade Code](../docs/product.md) defines the product.** The extension's documents in `../docs/extension/` say what it
+does (`spec/`), how it is built (`islands/`) and how it is proven (`quality/`), in Facade Framework's format; where the
+two products share a concept they link to `../docs/framework/`. Each page says what the code does: where code and a
+rule disagree, the page names the difference under Inconsistencies and open questions, and the owner decides which
+changes. The [README](../docs/extension/README.md) lists every document and its rule ID prefix.
 
 ## 3 Write and change a rule
 
-- Higher layers constrain lower ones. Each decision has one owner; other files refer to it by `DOCUMENT-n.m`.
-- Normative files start with an overview, use `## n Group` and `### n.m Rule`, and open each rule with a bold decision.
-  Keep present tense. Use exact cases/values in lower layers; include a reason where it helps.
+- Every rule has one owning page and an ID, a prefix and a number such as `VIEW-12`; other pages cite the ID. A
+  released ID is never reused.
+- Pages follow [Writing these documents](../docs/extension/README.md#writing-these-documents): a Guide for people and a
+  Reference for AI agents, each rule there in EARS form with RFC 2119 keywords, its implementation, its test and its
+  status.
 - Separate the target from evidence: “not run,” “historical claim,” “failed” and “passed” have different meanings.
   Never make a document match a code defect just to call the work complete.
-- For Framework integration, start with [ARCHITECTURE-6](../docs/extension/engineering/architecture.md#6-connecting-the-editor-to-facade-framework).
-  Read [Framework compatibility review](../docs/framework/islands/engineering.md#compatibility-contracts) before changing API use
-  or the saved workspace roster, Pins or identity. The [verification cases](../docs/extension/engineering/verification.md#52-verify-upgrade-and-compatibility-against-the-previous-build)
-  identify the required prior-build inputs.
-- Amend the owning rule first, with its reason in the rule where it helps, then dependent schemas/scenarios/references,
-  then implement. The specification keeps no change log or decision log; git history records how it changed. Code
-  comments and test titles cite rules by `DOCUMENT-n.m`. Preserve the owner's decisions. Never weaken a requirement to
-  hide an implementation gap.
+- For Framework integration, start with the [window](../docs/extension/spec/window.md) and the
+  [Facade Framework interface](../docs/extension/spec/interfaces/framework.md). Read the
+  [Framework compatibility review](../docs/framework/islands/engineering.md#compatibility-contracts) before changing API
+  use or the saved workspace roster, Pins or identity, which [storage](../docs/extension/spec/interfaces/storage.md)
+  lists. [The previous build](../docs/extension/quality/acceptance.md#the-previous-build) names the required prior-build
+  inputs.
+- Amend the owning rule first, with its reason where it helps, then the pages that cite it, then implement. The
+  documents keep no change log or decision log; git history records how they changed. Code comments, test titles and
+  commit messages cite rules by ID, and `python3 -B -m unittest discover -s ci` checks that each cited ID is defined.
+  Preserve the owner's decisions. Never weaken a requirement to hide an implementation gap.
 
 ## 4 Engineering safeguards
 
-The full rules are [ARCHITECTURE-5](../docs/extension/engineering/architecture.md). In particular:
+The full rules are in [engineering](../docs/extension/islands/engineering.md). In particular:
 
 - Preserve unrelated edits; no reset/clean, staging, commits, push, publishing or release without an owner request.
 - Never drive/reload/close the owner's existing editor windows/agents as tests. Every test editor has isolated temporary
@@ -50,9 +53,10 @@ The full rules are [ARCHITECTURE-5](../docs/extension/engineering/architecture.m
 - Tests point Facade's root at a temporary folder with `FACADE_HOME`; the extension keeps its data in its `extension`
   subfolder (`~/.facade/extension` by default), beside the Facade Code IDE's own data. Do not override `HOME` for an editor
   process.
-- Real CLI probes use isolated state. Never run a real Qwen probe. Task-specific agent authorization does not permit
-  changes to global credentials/settings.
-- Run meaningful regression tests and required milestone gates. Docs-only edits use the spec audit, not code suites.
+- Run a real CLI only when asked, and only in isolated state; never run a real Qwen probe (ENG-24, DEV-31).
+  Task-specific agent authorization does not permit changes to global credentials/settings.
+- Run meaningful regression tests and required milestone gates. Docs-only edits run the documentation check
+  (`python3 -B ../ci/check_docs.py`), not code suites.
 - Native/remote support and true window-lifetime/draft detection require evidence. Do not equate a build with a working product.
 
 ## 5 Build and test
@@ -82,7 +86,7 @@ is one path on every computer, under `/tmp` unless `FACADE_IT_REMOTE_ROOT` names
 
 For packaged cutover, set `FACADE_IT_RELEASED` to the digest-verified published 0.1.5 pair and
 `FACADE_IT_CURRENT` to the matching 0.1.6 candidate pair. Use the cutover selectors in
-[VERIFICATION-5.2](../docs/extension/engineering/verification.md#52-verify-upgrade-and-compatibility-against-the-previous-build).
+[the previous build](../docs/extension/quality/acceptance.md#the-previous-build).
 
 `FACADE_IT_ONLY=real-lifecycle npm run test:integration` uses a signed-in temporary CLI state and may use account quota.
 `FACADE_IT_REAL` names the built-in and `FACADE_IT_REAL_PATH` its executable. For Claude Code,

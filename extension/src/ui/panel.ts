@@ -7,13 +7,11 @@ import * as vscode from 'vscode';
 import { isJsonObject, JsonObject } from '../base/json';
 import type { LogPort } from '../core/ports';
 import type { Act, Outcome, PanelState, Scrolling, Strings } from '../webview/protocol';
-import { isAgentRunning } from './cardView';
 import { CONTEXT, PANEL_VIEW } from './catalog';
 import { PanelModel } from './model';
-import { agentCountText } from './presentation';
 
 /**
- * Native list scrolling and appearance (PANEL-3.3): the effective editor settings, their fallbacks and the window's zoom.
+ * Native list scrolling and appearance (VIEW-65): the effective editor settings, their fallbacks and the window's zoom.
  */
 export function scrollingOf(configuration: { get(section: string): unknown }): Scrolling {
 	const number = (value: unknown, otherwise: number) => typeof value === 'number' && Number.isFinite(value) ? value : otherwise;
@@ -27,7 +25,7 @@ export function scrollingOf(configuration: { get(section: string): unknown }): S
 	};
 }
 
-/** Defined by the build: true only in the integration suite's build (UX-3.2). */
+/** Defined by the build: true only in the integration suite's build (DEV-8). */
 declare const FACADE_TEST_MODE: boolean;
 
 /** What a field of a message from the webview must be: a check of its value. */
@@ -40,31 +38,32 @@ const isAction: Check = value => typeof value === 'string' && value.length > 0 &
 const isTarget: Check = value => typeof value === 'string' && value.length > 0 && value.length <= 256;
 const isFlag: Check = value => typeof value === 'boolean';
 
-/** What the person can do on the page (PANEL-3.1, 1.2), each with whether it is a card's and so names the card's run. */
+/** What the person can do on the page (VIEW-60, VIEW-7), each with whether it is a card's and so names the card's run. */
 const ACTS: { readonly [what in Act]: { readonly target: boolean } } = {
 	open: { target: true },
 	new: { target: false },
-	continueSession: { target: false },
-	clearFilter: { target: false },
-	openFolder: { target: false },
-	// F2 on a card: the host opens the Input Box and validates the name (PANEL-3.1)
+	resume: { target: false },
+	showAll: { target: false },
+	// F2 on a card: the host opens the Input Box and validates the name (VIEW-60)
 	rename: { target: true },
-	// A card's Pin button (PANEL-1.3), as Pin Agent and Unpin Agent in the palette (UX-3.1)
+	// A card's Pin button (VIEW-21), as Pin Agent and Unpin Agent in the palette (CMD-5)
 	pin: { target: true },
 	unpin: { target: true }
 };
 
 /**
  * What the webview may say, by type: the fields each has beside its type, and those it may have. A message of another type, without one
- * of its fields, with one of another type or with any other field is refused (PANEL-3.2).
+ * of its fields, with one of another type or with any other field is refused (VIEW-61).
  */
 const MESSAGES: { readonly [type: string]: readonly [required: Readonly<Record<string, Check>>, optional?: Readonly<Record<string, Check>>] } = {
-	// The system's reduced-motion preference comes with it, and alone as it changes (LIFECYCLE-2.2)
+	// The system's reduced-motion preference comes with it, and alone as it changes (TAB-14)
 	ready: [{ page: isPage }, { reducedMotion: isFlag }],
 	motion: [{ page: isPage, reduced: isFlag }],
 	error: [{ page: isPage, message: isText }],
 	act: [{ page: isPage, action: isAction, what: value => typeof value === 'string' && Object.hasOwn(ACTS, value) }, { target: isTarget }],
-	// A probe's answer, in the integration suite's build alone: the shipped one has none of its code (UX-3.2)
+	// A card's details, as they open, ask for its title and where it works (VIEW-33)
+	inspect: [{ page: isPage, run: isTarget }],
+	// A probe's answer, in the integration suite's build alone: the shipped one has none of its code (DEV-8)
 	...(typeof FACADE_TEST_MODE !== 'undefined' && FACADE_TEST_MODE ? { probed: [{ page: isPage, id: Number.isSafeInteger, value: () => true }] as const } : {})
 };
 
@@ -91,11 +90,11 @@ function webviewMessageOf(raw: unknown): (JsonObject & { readonly type: string; 
 	return raw as JsonObject & { readonly type: string; readonly page: string };
 }
 
-/** What the page's actions do: `undefined` when done, else why not (PANEL-3.1). Targets are revalidated by run ID, never by row. */
+/** What the page's actions do: `undefined` when done, else why not (VIEW-60). Targets are revalidated by run ID, never by row. */
 export type PanelActions = (what: Act, target: string | undefined) => Promise<Outcome['reason'] | undefined>;
 
 /**
- * The panel's view (PANEL-1.1, 3.1, 3.2): one webview of this window's cards. The page of the generation that said it is ready gets
+ * The panel's view (VIEW-1, VIEW-59, VIEW-63): one webview of this window's cards. The page of the generation that said it is ready gets
  * every state; badge, description and context keys come from the same state; an action's outcome goes to the page that asked alone.
  */
 export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable {
@@ -107,14 +106,14 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 	private waiting: (() => void)[] = [];
 	/**
 	 * The generation of the page shown, as it said it is ready; none until it has. What is sent goes to it alone, and what an earlier
-	 * one says, late, is not acted on (PANEL-3.1).
+	 * one says, late, is not acted on (VIEW-59).
 	 */
 	private page: string | undefined;
 	private readonly contextSaid = new Map<string, boolean>();
 	private progressing = false;
 
 	constructor(private readonly extensionUri: vscode.Uri, private readonly model: PanelModel, private readonly actions: PanelActions, private readonly log: LogPort,
-		/** The system's reduced-motion preference, as the page says it: the tab spinners follow it (LIFECYCLE-2.2). */
+		/** The system's reduced-motion preference, as the page says it: the tab spinners follow it (TAB-14). */
 		private readonly motion?: (reduced: boolean) => void) {
 		this.disposables.push(model.onDidChange(state => this.publish(state)), vscode.workspace.onDidChangeConfiguration(change => {
 			if (change.affectsConfiguration('workbench.list') || change.affectsConfiguration('window.zoomLevel')
@@ -131,9 +130,9 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 		this.view = view;
 		this.page = undefined;
 		const media = vscode.Uri.joinPath(this.extensionUri, 'media');
-		// The page's own bundle alone: never the extension's or ptyd's code beside it (PANEL-3.2)
+		// The page's own bundle alone: never the extension's or ptyd's code beside it (VIEW-63)
 		const page = vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview');
-		// No retainContextWhenHidden: a page made as the view shows again is rebuilt from the model (PANEL-3.1)
+		// No retainContextWhenHidden: a page made as the view shows again is rebuilt from the model (VIEW-62)
 		view.webview.options = { enableScripts: true, localResourceRoots: [media, page] };
 		view.webview.html = this.html(view.webview, media, page);
 		this.viewDisposables = [
@@ -157,7 +156,7 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 
 	/**
 	 * For the integration suite alone, in its build: has the page click, focus or read the elements `selector` finds,
-	 * answering with what it found. The shipped build has none of it (UX-3.2).
+	 * answering with what it found. The shipped build has none of it (DEV-8).
 	 */
 	async probe(args: { readonly op: string; readonly selector: string; readonly index?: number }): Promise<unknown> {
 		if (!(typeof FACADE_TEST_MODE !== 'undefined' && FACADE_TEST_MODE)) {
@@ -174,7 +173,7 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 	}
 
 	/**
-	 * Opens the details of run `run`'s card for the keyboard (PANEL-1.5, UX-2.3): the view shown and focused first, then its page
+	 * Opens the details of run `run`'s card for the keyboard (VIEW-37): the view shown and focused first, then its page
 	 * told, once it has said it is ready and been sent the state; a card it no longer draws opens nothing.
 	 */
 	async showDetails(run: string): Promise<void> {
@@ -198,7 +197,7 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 	/**
 	 * What the webview of `view` said, checked first: what the panel does not know is refused. What an earlier page said, late, is not
 	 * acted on; a current page's action acts on its card's own run while it is listed, never on another; and the outcome goes back to
-	 * the page that asked alone (PANEL-3.1, 3.2).
+	 * the page that asked alone (VIEW-59, VIEW-61).
 	 */
 	private async received(view: vscode.WebviewView, raw: unknown): Promise<void> {
 		const message = webviewMessageOf(raw);
@@ -235,13 +234,24 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 			}
 			return;
 		}
+		if (message.type === 'inspect') {
+			const details = await this.model.details(message.run as string).catch((err: unknown) => {
+				this.log.event(`The panel could not read a card's details: ${err instanceof Error ? err.message : String(err)}`);
+				return undefined;
+			});
+			// To the generation that asked alone (VIEW-59)
+			if (details && this.view === view && this.page === message.page) {
+				void view.webview.postMessage({ type: 'inspected', page: message.page, details });
+			}
+			return;
+		}
 		let reason: Outcome['reason'] | undefined;
 		const what = message.what as Act;
 		const target = message.target as string | undefined;
 		try {
-			if (what === 'open' && this.model.usesFramework()) {
-				const facts = target === undefined ? undefined : this.model.select(target);
-				reason = !facts ? 'gone' : isAgentRunning(facts) ? await this.actions(what, target) : undefined;
+			if (what === 'open') {
+				// Selected at once; its terminal opens after (VIEW-43)
+				reason = target === undefined || !this.model.select(target) ? 'gone' : await this.actions(what, target);
 			} else {
 				reason = await this.actions(what, target);
 			}
@@ -259,10 +269,9 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 	private publish(state: PanelState): void {
 		this.sayContext(state);
 		if (this.view) {
-			// The badge counts every card, starting and failed ones too; a filter changes no count (PANEL-1.1)
-			this.view.badge = state.cardCount ? { value: state.cardCount, tooltip: agentCountText(state.cardCount) } : undefined;
-			// The view's description names the filter, as its filled button says one is on (PANEL-2.3)
-			this.view.description = state.filter?.label;
+			// The badge counts the cards the filter shows whose dot is yellow or red; nothing is said beside the title (VIEW-5)
+			const lit = state.cards.filter(card => card.dot === 'attention' || card.dot === 'error').length;
+			this.view.badge = lit ? { value: lit, tooltip: lit === 1 ? vscode.l10n.t("1 agent requires attention") : vscode.l10n.t("{0} agents require attention", lit) } : undefined;
 		}
 		this.post(state);
 	}
@@ -273,27 +282,26 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 		}
 	}
 
-	/** Sends scrolling and appearance settings before the first cards and as they change (PANEL-3.1, 3.3). */
+	/** Sends scrolling and appearance settings before the first cards and as they change (VIEW-65). */
 	private postScrolling(): void {
 		if (this.view && this.page !== undefined) {
 			void this.view.webview.postMessage({ type: 'scrolling', page: this.page, scrolling: scrollingOf(vscode.workspace.getConfiguration()) });
 		}
 	}
 
-	/** The context keys of UX-3.2, from the same state, each set only where it changed. */
+	/** The context keys of CMD-9, from the same state, each set only where it changed. */
 	private sayContext(state: PanelState): void {
 		const selected = this.model.selectedAgent();
 		const keys: readonly [string, boolean][] = [
 			[CONTEXT.hasAgents, state.cardCount > 0],
 			[CONTEXT.agentSelected, selected !== undefined],
-			[CONTEXT.agentSelectedEnded, selected?.ended === true],
-			['facade.agentSelectedRunning', selected?.running === true],
 			[CONTEXT.agentSelectedPinned, selected?.pinned === true],
 			[CONTEXT.agentSelectedPinnable, selected?.pinnable === true],
-			// Its card drawn: Show Agent Details has nothing to open for a card the filter hides (PANEL-2.3)
+			// Its card drawn: Show Agent Details has nothing to open for a card the filter hides (VIEW-33)
 			[CONTEXT.agentSelectedVisible, selected !== undefined && state.cards.some(card => card.runId === selected.run)],
-			[CONTEXT.filtered, state.filter !== undefined],
-			[CONTEXT.onePlace, !this.model.placesShown()]
+			// Move Up and Move Down in the palette, each while the selected card can move that way in its area (CMD-9)
+			[CONTEXT.agentSelectedCanMoveUp, selected?.canMoveUp === true],
+			[CONTEXT.agentSelectedCanMoveDown, selected?.canMoveDown === true]
 		];
 		for (const [key, value] of keys) {
 			if (this.contextSaid.get(key) !== value) {
@@ -303,7 +311,7 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 		}
 	}
 
-	/** The view's own progress until this window's runs are known: no false empty state is drawn meanwhile (PANEL-1.1). */
+	/** The view's own progress until this window's runs are known: no false empty state is drawn meanwhile (VIEW-4). */
 	private showLoading(): void {
 		if (!this.model.state().loading || this.progressing) {
 			return;
@@ -327,26 +335,36 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 		const avatars = webview.asWebviewUri(vscode.Uri.joinPath(media, 'agents')).toString();
 		const strings: Strings = {
 			agents: vscode.l10n.t("Agents"),
+			// The empty panel's buttons, without an ellipsis (VIEW-6)
 			newAgent: vscode.l10n.t("New Agent"),
-			continueSession: this.model.usesFramework() ? vscode.l10n.t("Resume Agent") : vscode.l10n.t("Continue Session"),
-			clearFilter: this.model.usesFramework() ? vscode.l10n.t("Clear Filters") : vscode.l10n.t("Clear Filter"),
-			// The empty panel, for why it is empty (PANEL-1.2)
-			noAgents: vscode.l10n.t("Start an agent in this workspace."),
-			// {0} is the location or folder the filter shows
-			noAgentsIn: vscode.l10n.t("No agents found in \"{0}\"."),
-			noAgentsMatching: vscode.l10n.t("No agents match the selected filters."),
-			// {0} is how many agents the filter hides, 2 or more
-			otherAgents: vscode.l10n.t("{0} other agents are in this workspace."),
-			otherAgent: vscode.l10n.t("1 other agent is in this workspace."),
-			noFolder: vscode.l10n.t("Open a folder to start agents."),
-			openFolder: vscode.l10n.t("Open Folder"),
-			// When an agent started, in its details (PANEL-1.5). {0} is how long ago, as Resume Agent says it: just now, 5 mins ago, 2 hrs ago
+			resumeAgent: vscode.l10n.t("Resume Agent"),
+			showAllAgents: vscode.l10n.t("Show All Agents"),
+			// The empty panel, for why it is empty (VIEW-6)
+			noRunningAgents: vscode.l10n.t("No agents are running. Click New Agent to start one on any machine, or Resume Agent to continue a previous session."),
+			otherAgent: vscode.l10n.t("No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one."),
+			// {0} is how many running agents the filter hides, 2 or more
+			otherAgents: vscode.l10n.t("No agents match the current filter, but {0} agents are running elsewhere. Click Show All Agents to view them, or New Agent to start one."),
+			// When an agent started, in its details (VIEW-36). {0} is how long ago: just now, 5 mins ago, 2 hrs ago
 			started: vscode.l10n.t("Started {0}"),
+			// What a screen reader hears before each line of a card's details and in its description (VIEW-37, VIEW-39)
+			session: vscode.l10n.t("Session: {0}"),
+			reference: vscode.l10n.t("Agent reference: {0}"),
 			startTime: vscode.l10n.t("Start time: {0}"),
-			// {0} is as in "Started {0}"; {1} is the agent that started it: its name and short ID, such as Ada #a3
-			startedBy: vscode.l10n.t("Started {0} by {1}"),
-			// How long ago, in the words Resume Agent's list says it in (LIFECYCLE-3.2): {0} is how many
+			location: vscode.l10n.t("Location: {0}"),
+			path: vscode.l10n.t("Path: {0}"),
+			// How long ago (VIEW-36): {0} is how many; the full forms are what a screen reader hears
 			ago: {
+				seconds: vscode.l10n.t("{0} seconds ago"),
+				minute: vscode.l10n.t("{0} minute ago"),
+				minutes: vscode.l10n.t("{0} minutes ago"),
+				hour: vscode.l10n.t("{0} hour ago"),
+				hours: vscode.l10n.t("{0} hours ago"),
+				week: vscode.l10n.t("{0} week ago"),
+				weeks: vscode.l10n.t("{0} weeks ago"),
+				month: vscode.l10n.t("{0} month ago"),
+				months: vscode.l10n.t("{0} months ago"),
+				year: vscode.l10n.t("{0} year ago"),
+				years: vscode.l10n.t("{0} years ago"),
 				now: vscode.l10n.t("just now"),
 				secs: vscode.l10n.t("{0} secs ago"),
 				min: vscode.l10n.t("{0} min ago"),

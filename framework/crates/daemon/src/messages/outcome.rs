@@ -148,7 +148,7 @@ impl Due {
     }
 
     /// What is left of a send's 30 seconds, `time_left_ms` as the call reached the daemon, and never
-    /// more than [`delivery_limit`]: the rest went on the way (RULES-1.2).
+    /// more than [`delivery_limit`]: the rest went on the way (MSG-1, MSG-18 to MSG-21, MSG-23, MCP-11).
     pub(crate) fn within(time_left_ms: Option<u64>) -> Due {
         let limit = delivery_limit();
         let left = time_left_ms.map_or(limit, |ms| limit.min(Duration::from_millis(ms)));

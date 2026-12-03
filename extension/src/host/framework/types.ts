@@ -8,9 +8,9 @@ import type { encodeTerminalInput, WatchListener } from './daemonTypes';
 
 export { DaemonError, encodeTerminalInput, type WatchListener } from './daemonTypes';
 
-export type EditorCalls = Pick<DaemonOperations,
+export type EditorCalls = Pick<DaemonOperations, 'machine.rename' | 'machine.remove'> & Pick<DaemonOperations,
 	'agent.list' | 'agent.inspect' | 'agent.start' | 'agent.resume_list' | 'agent.resume' | 'agent.stop'
-	| 'agent.remove' | 'agent.rename' | 'location.list' | 'cli.list' | 'daemon.status' | 'daemon.log'>;
+	| 'agent.rename' | 'agent.screen' | 'location.list' | 'cli.list' | 'daemon.status'>;
 export type EditorTopic = 'agents' | 'machines';
 export type AttachWatchArgs = Omit<DaemonTopics['attach']['args'], 'target'> & { readonly target: AgentRef };
 export type RawInputArgs = DaemonOperations['agent.type']['args'] & {

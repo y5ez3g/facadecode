@@ -3,52 +3,42 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as assert from 'assert';
-import type { Catalog, Pin, Location, LocationRemoval, RunChange, RunFacts, WorkspaceFolderInfo } from '../core/ports';
-import type { CardWords } from '../ui/cardView';
-import { placeKindOf } from '../core/locations/catalog';
-import { locationOfFilter, PanelModel, REPORT_COALESCE_MS, Timers } from '../ui/model';
-import { agentFilter, PanelPrefs, Storage } from '../ui/order';
-import type { PanelState } from '../webview/protocol';
-import { TestEmitter } from './withModules';
-import { placeOf } from './detailLines';
+import type { Catalog, Location, MachineLocation, Pin, RunChange, RunFacts, WorkspaceFolderInfo } from '../core/ports';
+import type * as CardViewModule from '../ui/cardView';
+import type * as ModelModule from '../ui/model';
+import type { PanelModel } from '../ui/model';
+import { PanelPrefs, Storage } from '../ui/order';
+import type { DetailFacts, DetailPlace, PanelState } from '../webview/protocol';
+import { TestEmitter, withModules } from './withModules';
 
-const WORDS: CardWords = {
-	framework: { justDone: 'Just done', waitingForYou: 'Waiting for you', ended: 'Ended', unknown: 'Unknown', stateError: 'Error',
-		address: value => `Agent reference: ${value}`, session: value => `Session: ${value}`, name: value => `Name: ${value}` },
-	title: value => `Title: ${value}`,
-	location: value => `Location: ${value}`,
-	path: value => `Path: ${value}`,
-	untitledPending: 'No title yet', untitledUnreadable: 'Title unavailable',
+const l10n = { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d+)\}/g, (_, n: string) => String(args[Number(n)])) };
+const load = withModules({ vscode: { l10n } });
+const { PanelModel: Model } = load<typeof ModelModule>(require.resolve('../ui/model'));
+const WORDS = load<typeof CardViewModule>(require.resolve('../ui/cardView')).cardWords();
 
-	pinned: 'Pinned',
-	runningOn: machine => `Running on ${machine}`,
-	connectionLost: 'Connection lost · reconnecting',
-	starting: 'Starting', startingCli: cli => `Starting ${cli}...`, creatingWorktree: 'Creating worktree...', started: 'New session started', resumed: 'Agent resumed', continued: 'Session continued', working: 'Working', notWorking: 'Idle', error: reason => `Error · ${reason}`,
-	activityUnavailable: 'State unavailable · check terminal', activityUnknown: why => `State ${why} · check terminal`, needsAttention: 'Attention needed', toolsConnecting: 'Facade Framework tools not connected yet', needsPermission: 'Permission needed', needsSignIn: 'Sign-in needed', hasQuestion: 'Answer needed',
-	exitedWithCode: code => `Process exited · code ${code}`, endedBySignal: signal => `Process terminated · ${signal}`,
-	toolsUnavailable: problem => `Facade Framework tools unavailable · ${problem}`, saidByAgent: (sender: string, line: string) => `Last message from agent ${sender}: ${line}`, saidByPerson: (line: string) => `Last input: ${line}`, saidByFacade: (line: string) => `Facade Framework result: ${line}`,
-	exitUnknown: 'Process lost · reason unknown', startFailed: reason => `Start failed · ${reason}`, worktreeFailed: reason => `Worktree failed · ${reason}`
-};
-
+const HERE = 'here';
 const SHOP: WorkspaceFolderInfo = { index: 0, name: 'shop', uri: 'file:///shop', path: '/shop' };
-const DOCS: WorkspaceFolderInfo = { index: 1, name: 'docs', uri: 'file:///docs', path: '/docs' };
+/** This workspace's locations as `location.list` reported them: the repository and a worktree of it outside the folder. */
+const MAIN: MachineLocation = { machine: HERE, path: '/shop', kind: 'main', label: 'main' };
+const LOGIN: MachineLocation = { machine: HERE, path: '/worktrees/login-fix', kind: 'worktree', label: 'login-fix', repository: 'shop' };
+const ELSEWHERE: MachineLocation = { machine: HERE, path: '/elsewhere', kind: 'folder', label: 'elsewhere' };
+/** An earlier version's location of the window's catalog, by its ID. */
+const MAIN_ID = 'loc-main';
 
-function location(id: string, label: string, folder: WorkspaceFolderInfo): Location {
-	return { id, path: `/${label}`, uri: `file:///${label}`, environment: 'local', label, folders: [folder], kind: 'checkout', opened: false, git: 'ok' };
-}
-
-const MAIN = location('loc-main', 'main', SHOP);
-const LOGIN = location('loc-login', 'login-fix', SHOP);
-const GUIDE = location('loc-guide', 'guide', DOCS);
-
-const id = (n: number) => `run-${n.toString(16).padStart(32, '0')}`;
+const key = (n: number) => `${HERE}/a${n}`;
 
 function run(n: number, more: Partial<RunFacts> = {}): RunFacts {
 	return {
-		id: id(n), alias: `#a${n}`, name: `Agent ${n}`, cli: 'claude', displayName: 'Claude Code', command: 'claude', location: MAIN.id, cwd: MAIN.path,
-		environment: 'local', yolo: true, createdAt: n, lifecycle: 'running', phase: 'running', activity: 'working', reporting: true,
-		root: id(n), origin: 'human', tools: 'not_injected', ...more
+		id: key(n), alias: `a${n}`, address: `a${n}@${HERE}`, name: `Agent ${n}`, cli: 'claude', displayName: 'Claude Code', command: 'claude',
+		location: `${HERE}:${MAIN.path}`, cwd: MAIN.path, environment: `machine:${HERE}`, yolo: true, createdAt: n,
+		activity: 'working', reporting: true, root: key(n), origin: 'human', tools: 'available', pinnable: true,
+		framework: { reference: { machine_id: HERE, agent_id: `a${n}` }, state: 'working', local: true }, ...more
 	};
+}
+
+/** The facts with Facade Framework's state `state`. */
+function state(n: number, value: NonNullable<RunFacts['framework']>['state']): Partial<RunFacts> {
+	return { framework: { reference: { machine_id: HERE, agent_id: `a${n}` }, state: value, local: true } };
 }
 
 class Agents {
@@ -59,22 +49,25 @@ class Agents {
 	get(run: string): RunFacts | undefined { return this.runs.get(run); }
 	/** The saved Pins' IDs, in their saved order. */
 	saved: string[] = [];
-	pins(): readonly Pin[] { return this.saved.map(id => ({ id, conversation: { environment: 'local', cli: 'claude', sessionId: id }, location: MAIN.id, cwd: MAIN.path, name: id })); }
+	pins(): readonly Pin[] { return this.saved.map(id => ({ id, conversation: { environment: 'local', cli: 'claude', sessionId: id }, location: MAIN_ID, cwd: MAIN.path, name: id })); }
 	reorderPins(ids: readonly string[]): void { this.saved = [...ids]; }
 	add(facts: RunFacts): void { this.runs.set(facts.id, facts); this.changes.fire({ run: facts.id, kind: 'added' }); }
 	update(run: string, more: Partial<RunFacts>, kind: RunChange['kind']): void { this.runs.set(run, { ...this.runs.get(run)!, ...more }); this.changes.fire({ run, kind }); }
-	remove(run: string): void { this.runs.delete(run); this.changes.fire({ run, kind: 'removed' }); }
+	remove(run: string): void { this.runs.delete(run); this.changes.fire({ run, kind: 'removed', cause: 'exit' }); }
 }
 
 class Locations {
-	catalog: Catalog = { locations: [MAIN, LOGIN, GUIDE], folders: [SHOP, DOCS], pending: false };
+	workspace: MachineLocation[] = [MAIN, LOGIN];
+	readonly known: MachineLocation[] = [MAIN, LOGIN, ELSEWHERE];
+	catalog: Catalog = { locations: [{ id: MAIN_ID, path: MAIN.path, uri: 'file:///shop', environment: 'local', label: 'main', folders: [SHOP], kind: 'checkout', opened: true, git: 'ok' } as Location], folders: [SHOP], pending: false };
 	readonly changed = new TestEmitter<void>();
-	readonly removed = new TestEmitter<LocationRemoval>();
 	readonly onDidChange = this.changed.event;
-	readonly onDidRemove = this.removed.event;
-	readonly gone = new Map<string, LocationRemoval['cause']>();
+	workspaceLocations(): readonly MachineLocation[] { return this.workspace; }
+	placeOf(machine: string, folder: string): MachineLocation {
+		return this.known.find(each => each.machine === machine && each.path === folder) ?? { machine, path: folder, kind: 'folder', label: folder.split('/').pop()! };
+	}
 	snapshot(): Catalog { return this.catalog; }
-	removalOf(id: string): LocationRemoval['cause'] | undefined { return this.gone.get(id); }
+	resolve(id: string): Location | undefined { return this.catalog.locations.find(each => each.id === id); }
 }
 
 class Memory implements Storage {
@@ -83,39 +76,22 @@ class Memory implements Storage {
 	update(key: string, value: unknown): Thenable<void> { this.values.set(key, value === undefined ? undefined : JSON.parse(JSON.stringify(value))); return Promise.resolve(); }
 }
 
-/** A clock and timers the test moves on. */
-class Clock implements Timers {
-	at = 1_000;
-	private next = 1;
-	private readonly due = new Map<number, { readonly at: number; readonly run: () => void }>();
-	now(): number { return this.at; }
-	setTimeout(run: () => void, ms: number): unknown { const handle = this.next++; this.due.set(handle, { at: this.at + ms, run }); return handle; }
-	clearTimeout(handle: unknown): void { this.due.delete(handle as number); }
-	advance(ms: number): void {
-		this.at += ms;
-		for (const [handle, timer] of [...this.due].sort((a, b) => a[1].at - b[1].at)) {
-			if (timer.at <= this.at) {
-				this.due.delete(handle);
-				timer.run();
-			}
-		}
-	}
-}
-
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
+suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 	let agents: Agents;
 	let locations: Locations;
 	let storage: Memory;
-	let clock: Clock;
 	let models: PanelModel[];
 	let states: PanelState[];
-	let settle: () => void;
+	let focused: boolean;
+	let details: (run: string) => Promise<DetailFacts | undefined>;
+	/** Where each run works, as memory knows it for its details. */
+	let places: Map<string, DetailPlace>;
 
-	const make = (ready: Promise<unknown> = Promise.resolve(), framework = false) => {
-		const model = new PanelModel({ agents, locations, prefs: new PanelPrefs(storage, undefined, framework),
-			words: WORDS, remote: false, ready, timers: clock, framework });
+	const make = (ready: Promise<unknown> = Promise.resolve()) => {
+		const model = new Model({ agents, locations, hostMachineId: () => HERE, prefs: new PanelPrefs(storage), words: WORDS, ready,
+			place: run => places.get(run), details: run => details(run), focused: () => focused });
 		model.onDidChange(state => states.push(state));
 		models.push(model);
 		return model;
@@ -126,44 +102,31 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		agents = new Agents();
 		locations = new Locations();
 		storage = new Memory();
-		clock = new Clock();
 		models = [];
 		states = [];
+		focused = true;
+		places = new Map();
+		details = async run => ({ runId: run, place: { icon: 'repo', name: 'main', context: '~' } });
 	});
 
 	teardown(() => models.forEach(model => model.dispose()));
 
-	test('until this window\'s runs are reconciled it is loading and draws no empty state; then the empty state says why (PANEL-1.1, 1.2)', async () => {
-		const model = make(new Promise<void>(resolve => settle = resolve));
+	test('VIEW-4, VIEW-6: until the agents watch loads it is loading and says no empty state; then why it is empty - none running anywhere, or how many the filter hides', async () => {
+		let loaded!: () => void;
+		const model = make(new Promise<void>(resolve => loaded = resolve));
 		await tick();
-		const loading = model.state();
-		settle();
+		const loading = [model.state().loading, model.state().empty];
+		loaded();
 		await tick();
-		const noAgents = model.state();
-		locations.catalog = { locations: [], folders: [], pending: false };
-		locations.changed.fire();
+		const none = [model.state().empty, model.state().hidden];
+		agents.add(run(1, { cwd: ELSEWHERE.path }));
+		agents.add(run(2, { cwd: ELSEWHERE.path }));
 		await tick();
-		const noFolder = model.state();
-		assert.deepStrictEqual([loading.loading, loading.empty, noAgents.loading, noAgents.empty, noFolder.empty], [true, undefined, false, 'noAgents', 'noFolder']);
-	});
-
-	test('CONFIGURATION-2.4: a card shows the icon its CLI\'s entry names; refreshed - the settings file saved - it shows the icon the file names now, with nothing else changed', async () => {
-		let icon = 'facade-blue';
-		const model = new PanelModel({ agents, locations, prefs: new PanelPrefs(storage), words: WORDS, remote: false, ready: Promise.resolve(), timers: clock, icons: () => () => icon });
-		model.onDidChange(state => states.push(state));
-		models.push(model);
-		agents.add(run(1));
+		const hidden = [model.state().empty, model.state().hidden, model.state().cardCount, model.state().filter];
+		model.setFilter({ kind: 'all' });
 		await tick();
-		const before = model.state().cards[0].avatar;
-		icon = 'facade-red';
-		await tick();
-		const unchanged = model.state().cards[0].avatar;
-		model.refresh();
-		await tick();
-		assert.deepStrictEqual([before, unchanged, model.state().cards[0].avatar], [
-			{ file: 'robot-blue-face.svg', eyes: 'robot-eyes.svg' },
-			{ file: 'robot-blue-face.svg', eyes: 'robot-eyes.svg' },
-			{ file: 'robot-red-face.svg', eyes: 'robot-eyes.svg' }
+		assert.deepStrictEqual([loading, none, hidden, [model.state().empty, model.state().hidden, names(model.state()), model.state().filter]], [
+			[true, undefined], ['noAgents', 0], ['noMatch', 2, 2, 'workspace'], [undefined, 0, ['Agent 1', 'Agent 2'], 'all']
 		]);
 	});
 
@@ -173,438 +136,273 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 		const before = states.length;
 		agents.add(run(1));
 		agents.add(run(2));
-		model.select(id(1));
+		model.select(key(1));
 		await tick();
 		assert.deepStrictEqual([states.length - before, names(model.state()), model.state().revision > states[before - 1].revision], [1, ['Agent 1', 'Agent 2'], true]);
 	});
 
-	test('a CLI\'s reported text and activity reach the page at most once per 300 ms; lifecycle changes and errors go at once', async () => {
+	test('VIEW-57: reported changes publish in the same turn, while hidden and title-only changes send nothing', async () => {
 		const model = make();
 		agents.add(run(1));
+		agents.add(run(2, { cwd: ELSEWHERE.path }));
 		await tick();
 		const sent = () => states.length;
 		const first = sent();
-		// After a quiet coalescing window, the first report goes at once
-		clock.advance(REPORT_COALESCE_MS + 100);
-		agents.update(id(1), { title: 'One' }, 'reported');
+		agents.update(key(1), { said: 'One', saidSource: { kind: 'person' } }, 'reported');
 		await tick();
 		const leading = sent() - first;
-		clock.advance(50);
-		agents.update(id(1), { title: 'Two' }, 'reported');
-		clock.advance(50);
-		agents.update(id(1), { title: 'Three' }, 'reported');
+		agents.update(key(1), { said: 'Two' }, 'reported');
+		agents.update(key(1), { said: 'Three' }, 'reported');
 		await tick();
-		const held = sent() - first;
-		clock.advance(REPORT_COALESCE_MS - 100);
+		const trailing = [sent() - first, model.state().cards[0].line];
+		agents.update(key(2), { said: 'Hidden' }, 'reported');
+		agents.update(key(1), { title: 'Fix login' }, 'reported');
 		await tick();
-		const trailing = sent() - first;
-		const title = model.state().cards[0].details.summary?.value;
-		// An error is a lifecycle change: it does not wait for the coalescer
-		clock.advance(10);
-		agents.update(id(1), { error: { reason: 'Rate limited', source: 'cli', at: 1 } }, 'lifecycle');
+		const quiet = [sent() - first, model.state().cards[0].session];
+		agents.update(key(1), state(1, 'error'), 'reported');
 		await tick();
-		assert.deepStrictEqual([leading, held, trailing, title, sent() - first, model.state().cards[0].dot], [1, 1, 2, 'Three', 3, 'error']);
+		assert.deepStrictEqual([leading, trailing, quiet, sent() - first, model.state().cards[0].dot, model.state().cards[0].session],
+			[1, [2, '🧑‍💻 Three'], [2, undefined], 3, 'error', 'Fix login']);
 	});
 
-	test('U05, RULES-6.1: the badge counts all cards; order and a workspace card selection survive a new model', async () => {
+	test('VIEW-33: a card carries all its details say, from memory - its CLI\'s name for its session, else its title, and where it works where memory knows it - so that they draw at once; only a card without a place has it read', async () => {
+		const model = make();
+		const worktree: DetailPlace = { icon: 'worktree', name: 'login-fix', context: 'shop' };
+		places.set(key(1), worktree);
+		agents.add(run(1, { title: 'Fix login', sessionName: '  Login redirect loop  ' }));
+		agents.add(run(2, { title: 'Fix login' }));
+		agents.add(run(3, { sessionName: ' ' }));
+		await tick();
+		const cards = model.state().cards.map(card => [card.name, card.session, card.place]);
+		let reads = 0;
+		details = async run => { reads++; return { runId: run, place: { icon: 'folder', name: 'elsewhere', context: '/tmp' } }; };
+		const read = await model.details(key(2));
+		assert.deepStrictEqual([cards, read, reads], [[
+			['Agent 1', 'Login redirect loop', worktree], ['Agent 2', 'Fix login', undefined], ['Agent 3', undefined, undefined]
+		], { runId: key(2), place: { icon: 'folder', name: 'elsewhere', context: '/tmp' } }, 1]);
+	});
+
+	test('PICK-11: Auto shows ① an agent in a workspace location or a folder inside one, worktrees included, ② one this workspace\'s roster lists or its descendants, ③ a Pin; not one only opened elsewhere', async () => {
+		const model = make();
+		agents.add(run(1));
+		agents.add(run(2, { cwd: '/shop/src/api' }));
+		agents.add(run(3, { cwd: LOGIN.path }));
+		agents.add(run(4, { cwd: ELSEWHERE.path, member: true }));
+		agents.add(run(5, { cwd: ELSEWHERE.path, creator: key(4), origin: 'agent' }));
+		agents.add(run(6, { cwd: ELSEWHERE.path, creator: key(5), origin: 'agent' }));
+		agents.add(run(7, { cwd: ELSEWHERE.path, pin: 'pin-7' }));
+		agents.add(run(8, { cwd: ELSEWHERE.path }));
+		agents.add(run(9, { cwd: MAIN.path, framework: { reference: { machine_id: 'devbox', agent_id: 'a9' }, state: 'idle', local: false } }));
+		await tick();
+		const shown = names(model.state());
+		// Pins first (VIEW-41). A window without a folder keeps ② and ③
+		locations.workspace = [];
+		agents.update(key(1), state(1, 'idle'), 'lifecycle');
+		await tick();
+		assert.deepStrictEqual([shown, names(model.state()), model.count({ kind: 'all' }), model.count({ kind: 'workspace' })], [
+			['Agent 7', 'Agent 1', 'Agent 2', 'Agent 3', 'Agent 4', 'Agent 5', 'Agent 6'], ['Agent 7', 'Agent 4', 'Agent 5', 'Agent 6'], 9, 4
+		]);
+	});
+
+	test('PICK-2, PICK-6, PICK-11, PICK-12: checked locations show their agents and stay listed with their opening counts', async () => {
+		const model = make();
+		agents.add(run(1));
+		agents.add(run(2, { cwd: LOGIN.path }));
+		agents.add(run(3, { cwd: LOGIN.path }));
+		await tick();
+		model.setFilter({ kind: 'locations', places: [{ machine: HERE, folder: `${LOGIN.path}/` }] });
+		await tick();
+		const one = names(model.state());
+		model.setFilter({ kind: 'locations', places: [{ machine: HERE, folder: LOGIN.path }, { machine: HERE, folder: '/gone' }] });
+		await tick();
+		assert.deepStrictEqual([one, model.filterRows().map(row => [row.location.path, row.count])], [
+			['Agent 2', 'Agent 3'],
+			[[MAIN.path, 1], [LOGIN.path, 2], ['/gone', 0]]
+		]);
+	});
+
+	test('PICK-12, DATA-7: the filter persists per workspace - nothing for Auto, no choice for All; an earlier version\'s one-folder filter is that location checked once the catalog names it; machine, CLI, State and Pin choices are dropped', async () => {
+		const model = make();
+		model.setFilter({ kind: 'all' });
+		const all = storage.values.get('facade.panel.filter');
+		model.setFilter({ kind: 'workspace' });
+		const workspace = storage.values.get('facade.panel.filter');
+		model.dispose();
+		storage.values.set('facade.panel.filter', { kind: 'folder', id: SHOP.uri, label: 'shop' });
+		const folder = make();
+		agents.add(run(1));
+		agents.add(run(2, { cwd: LOGIN.path }));
+		await tick();
+		const fromFolder = [names(folder.state()), folder.currentFilter()];
+		folder.dispose();
+		storage.values.set('facade.panel.filter', { kind: 'agents', choices: [{ kind: 'location', id: MAIN_ID, label: 'main' }, { kind: 'machine', id: HERE, label: 'here' }] });
+		const location = make();
+		await tick();
+		storage.values.set('facade.panel.filter', { kind: 'agents', choices: [{ kind: 'cli', id: 'claude', label: 'Claude Code' }] });
+		assert.deepStrictEqual([all, workspace, fromFolder, names(location.state()), storage.values.get('facade.panel.filter'), new PanelPrefs(storage).filter()], [
+			{ kind: 'agents', choices: [] }, undefined,
+			[['Agent 1'], { kind: 'locations', places: [{ machine: HERE, folder: MAIN.path }] }],
+			['Agent 1'],
+			{ kind: 'agents', choices: [{ kind: 'cli', id: 'claude', label: 'Claude Code' }] },
+			{ kind: 'workspace' }
+		]);
+	});
+
+	test('VIEW-24: a turn that ends while its tab is not in front of the person is Done until its tab comes to the front or its next turn starts', async () => {
+		const model = make();
+		agents.add(run(1));
+		agents.add(run(2));
+		await tick();
+		const done = () => model.state().cards.map(card => card.stateText);
+		model.activated(key(2));
+		agents.update(key(1), state(1, 'idle'), 'reported');
+		agents.update(key(2), state(2, 'idle'), 'reported');
+		await tick();
+		const ended = done();
+		model.activated(key(1));
+		await tick();
+		const fronted = done();
+		focused = false;
+		agents.update(key(1), state(1, 'working'), 'reported');
+		agents.update(key(2), state(2, 'working'), 'reported');
+		await tick();
+		agents.update(key(1), state(1, 'idle'), 'reported');
+		agents.update(key(2), state(2, 'idle'), 'reported');
+		await tick();
+		const unfocused = done();
+		focused = true;
+		model.focusChanged(true);
+		await tick();
+		const regained = done();
+		agents.update(key(2), state(2, 'working'), 'reported');
+		await tick();
+		assert.deepStrictEqual([ended, fronted, unfocused, regained, done()], [
+			['Done', 'Idle'], ['Idle', 'Idle'], ['Done', 'Done'], ['Idle', 'Done'], ['Idle', 'Working']
+		]);
+	});
+
+	test('VIEW-13: equal names among all of this window\'s cards each show their full reference, those the filter hides counted; a duplicate going removes it; empty names are no duplicates', async () => {
+		const model = make();
+		agents.add(run(1, { name: 'Ada' }));
+		agents.add(run(2, { name: ' Ada ', cwd: ELSEWHERE.path }));
+		agents.add(run(3, { name: '' }));
+		agents.add(run(4, { name: '' }));
+		await tick();
+		const repeated = model.state().cards.map(card => [card.name || card.reference, card.repeated === true]);
+		const asked = [model.repeated(key(1)), model.repeated(key(3))];
+		agents.remove(key(2));
+		await tick();
+		assert.deepStrictEqual([repeated, asked, model.state().cards.map(card => card.repeated === true)], [
+			[['Ada', true], ['a3@here', false], ['a4@here', false]], [true, false], [false, false, false]
+		]);
+	});
+
+	test('VIEW-43: selection follows the last active agent terminal, survives a file in front and goes with its card', async () => {
+		const model = make();
+		agents.add(run(1));
+		agents.add(run(2));
+		await tick();
+		model.activated(key(2));
+		model.activated(undefined);
+		await tick();
+		const kept = model.selectedAgent()?.run;
+		agents.remove(key(2));
+		await tick();
+		assert.deepStrictEqual([kept, model.selectedAgent(), model.state().exited], [key(2), undefined, [key(2)]]);
+	});
+
+	test('PICK-11: a worktree listed in Filter Agents brings its repository\'s row, which counts the main folder\'s agents alone; checking it shows those agents, not its worktrees\'', async () => {
+		const fix: MachineLocation = { ...LOGIN, path: '/shop.worktrees/fix', label: 'fix', mainPath: MAIN.path };
+		locations.known.push(fix);
+		agents.add(run(1, { cwd: fix.path }));
+		const model = make();
+		await tick();
+		const listed = model.filterRows().map(row => [row.location.path, row.location.kind, row.count]);
+		agents.add(run(2));
+		model.setFilter({ kind: 'locations', places: [{ machine: HERE, folder: MAIN.path }] });
+		await tick();
+		assert.deepStrictEqual([listed, names(model.state()), model.filterRows().map(row => [row.location.path, row.count])], [
+			[[fix.path, 'worktree', 1], [MAIN.path, 'main', 0]],
+			['Agent 2'],
+			[[fix.path, 1], [MAIN.path, 1]]
+		]);
+	});
+
+	test('VIEW-43: a reload keeps the selected card by its agent reference, telling apart the same agent number on two machines', async () => {
+		const on = (machine: string, n: number, id: string): RunFacts => ({ ...run(n), id, member: true, framework: { reference: { machine_id: machine, agent_id: `a${n}` }, state: 'idle', local: machine === HERE } });
+		agents.add(on(HERE, 1, 'first-here'));
+		agents.add(on('gpu', 1, 'first-gpu'));
 		let model = make();
-		agents.add(run(1, { lifecycle: 'starting', phase: 'launching_cli' }));
-		agents.add(run(2, { lifecycle: 'ended', end: { kind: 'failed', at: 1 }, error: { reason: 'Not found', source: 'launch', at: 1 } }));
-		agents.add(run(3, { location: GUIDE.id }));
 		await tick();
-		const counted = [model.state().cardCount, names(model.state())];
-		model.setFilter({ kind: 'location', id: MAIN.id, label: 'main' });
+		model.select('first-here');
 		await tick();
-		const filtered = [model.state().cardCount, names(model.state())];
-		model.setFilter(undefined);
-		assert.ok(model.move(id(1), 1));
+		assert.strictEqual(storage.values.get('facade.panel.selection'), `${HERE}/a1`);
+		model.dispose();
+		// The reloaded window's runs have new IDs: the same agents, listed in the other order
+		agents = new Agents();
+		agents.add(on('gpu', 1, 'second-gpu'));
+		agents.add(on(HERE, 1, 'second-here'));
+		model = make();
+		await tick();
+		assert.deepStrictEqual(model.state().cards.map(card => [card.runId, card.selected]), [['second-gpu', false], ['second-here', true]]);
+		assert.strictEqual(model.selectedAgent()?.run, 'second-here');
+	});
+
+	test('U05, VIEW-41, VIEW-42: Pins come first in their kept order; a new Pin goes last among the Pins, an Unpin first below them; Move Up/Down stays within its area; the order survives a new model', async () => {
+		agents.saved = ['pin-a'];
+		agents.add(run(1, { pin: 'pin-a' }));
+		agents.add(run(2));
+		agents.add(run(3, { pinnable: false }));
+		let model = make();
+		await tick();
+		const restored = names(model.state());
+		const flags = model.state().cards.map(card => [card.name, !!card.pinned, !!card.pinnable, card.menu]);
+		agents.saved = ['pin-a', 'pin-b'];
+		agents.update(key(2), { pin: 'pin-b' }, 'lifecycle');
+		await tick();
+		const pinned = [names(model.state()), model.state().cards[1].pinned, model.state().cards[1].label.includes('Pinned')];
+		const moves = [model.move(key(2), -1), model.move(key(2), -1), model.move(key(1), 1), model.move(key(3), -1)];
 		await tick();
 		const moved = names(model.state());
+		agents.saved = ['pin-b'];
+		agents.update(key(1), { pin: undefined }, 'lifecycle');
+		await tick();
+		const unpinned = names(model.state());
+		model.activated(key(2));
+		await tick();
+		const front = model.selectedAgent();
 		model.dispose();
 		model = make();
 		await tick();
-		const reloaded = names(model.state());
-		agents.add(run(4));
-		await tick();
-		assert.deepStrictEqual([counted, filtered, moved, reloaded, names(model.state())], [
-			[3, ['Agent 1', 'Agent 2', 'Agent 3']],
-			[3, ['Agent 1', 'Agent 2']],
+		assert.deepStrictEqual([restored, flags, pinned, moves, moved, unpinned, front, names(model.state()), agents.saved], [
+			['Agent 1', 'Agent 2', 'Agent 3'],
+			[['Agent 1', true, false, { moveUp: false, moveDown: false }], ['Agent 2', false, true, { moveUp: false, moveDown: true }], ['Agent 3', false, false, { moveUp: true, moveDown: false }]],
+			[['Agent 1', 'Agent 2', 'Agent 3'], true, true],
+			[true, false, false, false],
 			['Agent 2', 'Agent 1', 'Agent 3'],
 			['Agent 2', 'Agent 1', 'Agent 3'],
-			['Agent 2', 'Agent 1', 'Agent 3', 'Agent 4']
-		]);
-		model.dispose();
-		agents = new Agents();
-		storage = new Memory();
-		const first = run(1, { framework: { reference: { machine_id: 'machine-one', agent_id: 'a1' }, state: 'idle' } });
-		const second = run(2, { alias: '#a1', framework: { reference: { machine_id: 'machine-two', agent_id: 'a1' }, state: 'ended' },
-			lifecycle: 'ended', remoteMachine: 'gpu', pinnable: true });
-		model = make(Promise.resolve(), true);
-		agents.add(second);
-		agents.add(first);
-		model.select(second.id);
-		await tick();
-		assert.deepStrictEqual(storage.values.get('facade.panel.order'), ['machine-two/a1', 'machine-one/a1']);
-		assert.strictEqual(storage.values.get('facade.panel.selection'), 'machine-two/a1');
-		model.dispose();
-		agents = new Agents();
-		agents.add({ ...first, id: id(3) });
-		agents.add({ ...second, id: id(4) });
-		model = make(Promise.resolve(), true);
-		await tick();
-		assert.deepStrictEqual(model.state().cards.map(card => [card.runId, card.alias, card.selected, card.orchestrator?.running, card.menu]), [
-			[id(4), 'a1', true, false, { pin: true, moveUp: false, moveDown: true }],
-			[id(3), 'a1', false, true, { moveUp: true, moveDown: false }]
-		]);
-		assert.deepStrictEqual(model.selectedAgent(), { run: id(4), ended: true, running: false, pinnable: true });
-		assert.ok(model.move(id(4), 1));
-		await tick();
-		assert.deepStrictEqual(model.state().cards.map(card => card.runId), [id(3), id(4)]);
-		assert.deepStrictEqual(storage.values.get('facade.panel.order'), ['machine-one/a1', 'machine-two/a1']);
-		assert.strictEqual(storage.values.get('facade.panel.selection'), 'machine-two/a1');
-	});
-
-	test('Move Up/Down trades places with the next card; the menu offers each only where it moves (PANEL-2.1, 2.2)', async () => {
-		const model = make();
-		agents.add(run(1));
-		agents.add(run(2, { location: GUIDE.id }));
-		agents.add(run(3));
-		await tick();
-		const menus = model.state().cards.map(card => [card.name, card.menu.moveUp, card.menu.moveDown]);
-		assert.ok(model.move(id(3), -1));
-		assert.ok(model.move(id(3), -1));
-		assert.ok(!model.move(id(3), -1), 'the top card does not move up');
-		assert.ok(model.move(id(1), 1));
-		await tick();
-		assert.deepStrictEqual([menus, names(model.state())], [[['Agent 1', false, true], ['Agent 2', true, true], ['Agent 3', true, false]], ['Agent 3', 'Agent 2', 'Agent 1']]);
-	});
-
-	test('PANEL-4.3: alternative machines combine with CLI and Pin filters without changing the workspace roster', async () => {
-		const managed = (n: number, machine: string, cli: string, pin?: string) => run(n, {
-			cli, pin, framework: { reference: { machine_id: machine, agent_id: `a${n}` }, state: 'idle' }
-		});
-		agents.add(managed(1, 'local', 'claude', 'pin-1'));
-		agents.add(managed(2, 'gpu', 'claude', 'pin-2'));
-		agents.add(managed(3, 'gpu', 'codex', 'pin-3'));
-		agents.add(managed(4, 'local', 'claude'));
-		agents.add(managed(5, 'other', 'claude', 'pin-5'));
-		const model = make(Promise.resolve(), true);
-		await tick();
-		model.setFilter(agentFilter([
-			{ kind: 'machine', id: 'local', label: 'Local' },
-			{ kind: 'machine', id: 'gpu', label: 'GPU' },
-			{ kind: 'cli', id: 'claude', label: 'Claude Code' },
-			{ kind: 'pin', id: 'pinned', label: 'Pinned' }
-		]));
-		await tick();
-		assert.deepStrictEqual(names(model.state()), ['Agent 1', 'Agent 2']);
-		assert.strictEqual(model.state().cardCount, 5);
-
-		const reopened = make(Promise.resolve(), true);
-		await tick();
-		assert.deepStrictEqual(names(reopened.state()), ['Agent 1', 'Agent 2']);
-		reopened.setFilter(undefined);
-		await tick();
-		assert.strictEqual(reopened.state().cards.length, 5);
-	});
-
-	test('with a filter, Move Up/Down passes the next shown card, hidden ones keeping their slots (PANEL-2.1, 2.3)', async () => {
-		const model = make();
-		agents.add(run(1));
-		agents.add(run(2, { location: GUIDE.id }));
-		agents.add(run(3));
-		await tick();
-		model.setFilter({ kind: 'location', id: MAIN.id, label: 'main' });
-		await tick();
-		const menus = model.state().cards.map(card => [card.name, card.menu.moveUp, card.menu.moveDown]);
-		assert.ok(model.move(id(3), -1));
-		assert.ok(!model.move(id(3), -1));
-		assert.ok(!model.move(id(2), 1), 'a hidden card does not move');
-		model.setFilter(undefined);
-		await tick();
-		assert.deepStrictEqual([menus, names(model.state())], [[['Agent 1', false, true], ['Agent 3', true, false]], ['Agent 3', 'Agent 2', 'Agent 1']]);
-	});
-
-	test('U04: no launch, catalog change or failed Git read clears the filter; it persists, and only a confirmed removal of its location or folder clears it (PANEL-2.3)', async () => {
-		let model = make();
-		model.setFilter({ kind: 'location', id: LOGIN.id, label: 'shop · login-fix' });
-		agents.add(run(1));
-		// A failed Git read: the worktree is unlisted for now, with no confirmed removal
-		locations.catalog = { locations: [MAIN, GUIDE], folders: [SHOP, DOCS], pending: false };
-		locations.changed.fire();
-		await tick();
-		const afterLaunchAndStale = [model.state().filter, model.state().empty, model.state().cardCount];
-		model.dispose();
-		model = make();
-		await tick();
-		const persisted = model.state().filter;
-		locations.removed.fire({ ids: [LOGIN.id], cause: 'deleted' });
-		await tick();
-		const cleared = model.state().filter;
-		model.setFilter({ kind: 'folder', id: DOCS.uri, label: 'docs' });
-		locations.catalog = { locations: [MAIN], folders: [SHOP], pending: false };
-		locations.removed.fire({ ids: [GUIDE.id], cause: 'folder' });
-		await tick();
-		assert.deepStrictEqual([afterLaunchAndStale, persisted, cleared, model.state().filter], [
-			[{ kind: 'location', id: LOGIN.id, label: 'shop · login-fix' }, 'noMatch', 1],
-			{ kind: 'location', id: LOGIN.id, label: 'shop · login-fix' },
-			undefined,
-			undefined
+			{ run: key(2), pinned: true, pinnable: true },
+			['Agent 2', 'Agent 1', 'Agent 3'],
+			['pin-b']
 		]);
 	});
 
-	test('a folder filter clears as the workspace drops its folder, though the folder\'s locations stay listed under another and report no removal (PANEL-2.3, RULES-2.4)', async () => {
+	test('VIEW-42: with a filter, Move Up/Down passes the next shown card, a hidden Pin keeping its slot; the selected card\'s moves are the palette\'s', async () => {
+		agents.saved = ['pin-a', 'pin-b', 'pin-c'];
+		agents.add(run(1, { pin: 'pin-c' }));
+		agents.add(run(2, { pin: 'pin-a', cwd: ELSEWHERE.path }));
+		agents.add(run(3, { pin: 'pin-b' }));
 		const model = make();
-		agents.add(run(1, { location: GUIDE.id }));
-		model.setFilter({ kind: 'folder', id: DOCS.uri, label: 'docs' });
+		model.setFilter({ kind: 'locations', places: [{ machine: HERE, folder: MAIN.path }] });
+		model.select(key(1));
 		await tick();
-		const filtered = model.state().filter;
-		// The editor's own folder list is the workspace's; a Git read failing leaves it as it was
-		locations.catalog = { locations: [MAIN, LOGIN, { ...GUIDE, folders: [SHOP] }], folders: [SHOP], pending: false };
-		locations.changed.fire();
+		const saved = [names(model.state()), model.selectedAgent()];
+		assert.ok(model.move(key(1), -1));
+		model.setFilter({ kind: 'all' });
 		await tick();
-		assert.deepStrictEqual([filtered?.kind, model.state().filter, model.state().empty], ['folder', undefined, undefined]);
-	});
-
-	test('a filter whose location was confirmed removed as the host restarted, or whose folder the workspace no longer has, is cleared as the panel starts; one only unlisted is kept (PANEL-2.3, RULES-2.4)', async () => {
-		storage.values.set('facade.panel.filter', { kind: 'location', id: LOGIN.id, label: 'login-fix' });
-		locations.gone.set(LOGIN.id, 'deleted');
-		const removed = make().state().filter;
-		storage.values.set('facade.panel.filter', { kind: 'folder', id: 'file:///old', label: 'old' });
-		const folderGone = make().state().filter;
-		storage.values.set('facade.panel.filter', { kind: 'location', id: 'loc-unlisted', label: 'unlisted' });
-		const kept = make().state().filter;
-		await tick();
-		assert.deepStrictEqual([removed, folderGone, kept, storage.values.get('facade.panel.filter')], [undefined, undefined, { kind: 'location', id: 'loc-unlisted', label: 'unlisted' }, { kind: 'location', id: 'loc-unlisted', label: 'unlisted' }]);
-	});
-
-	test('the view names a filter by its folder\'s name, or by its location\'s current label (PANEL-2.3)', async () => {
-		const model = make();
-		agents.add(run(1));
-		agents.add(run(2, { location: LOGIN.id }));
-		agents.add(run(3, { location: GUIDE.id }));
-		await tick();
-		model.setFilter({ kind: 'folder', id: SHOP.uri, label: 'stale' });
-		await tick();
-		const inFolder = model.state().filter?.label;
-		model.setFilter({ kind: 'location', id: MAIN.id, label: 'stale' });
-		locations.catalog = { locations: [GUIDE, LOGIN], folders: [SHOP, DOCS], pending: false };
-		locations.changed.fire();
-		await tick();
-		assert.deepStrictEqual([inFolder, model.state().filter?.label], ['shop', 'shop · main']);
-	});
-
-	test('selection follows the last active owned terminal, survives a file in front and goes with its run; a background start leaves it; a failed launch stays selected (PANEL-2.1)', async () => {
-		const model = make();
-		agents.add(run(1));
-		agents.add(run(2));
-		model.activated(id(1));
-		await tick();
-		const followed = [model.state().cards.find(card => card.selected)?.name, model.selectedAgent()];
-		model.activated(undefined);
-		agents.add(run(3));
-		await tick();
-		const kept = [model.state().cards.find(card => card.selected)?.name, model.selectedAgent()];
-		model.select(id(3));
-		agents.update(id(3), { lifecycle: 'ended', end: { kind: 'failed', at: 1 }, error: { reason: 'Not found', source: 'launch', at: 1 } }, 'lifecycle');
-		await tick();
-		const failed = model.state().cards.find(card => card.selected)?.name;
-		model.activated(id(3));
-		await tick();
-		const ended = model.selectedAgent();
-		agents.remove(id(3));
-		await tick();
-		assert.deepStrictEqual([followed, kept, failed, ended, model.state().cards.some(card => card.selected), model.selectedAgent()], [
-			['Agent 1', { run: id(1), ended: false }],
-			['Agent 1', { run: id(1), ended: false }],
-			'Agent 3',
-			{ run: id(3), ended: true },
-			false,
-			undefined
-		]);
-	});
-
-	test('a card\'s details say its location by branch or folder, its workspace folder first in a multi-folder window - and keeps it while the location is only unlisted (PANEL-1.3)', async () => {
-		const model = make();
-		agents.add(run(1, { location: LOGIN.id, cwd: LOGIN.path }));
-		await tick();
-		const multi = placeOf(model.state().cards[0]);
-		locations.catalog = { locations: [{ ...MAIN, folders: [SHOP] }], folders: [SHOP], pending: true };
-		locations.changed.fire();
-		await tick();
-		assert.deepStrictEqual([multi, placeOf(model.state().cards[0])], [
-			'Location: shop · login-fix\nPath: /login-fix',
-			'Location: login-fix\nPath: /login-fix'
-		]);
-	});
-
-	test('PANEL-1.3: a plain folder\'s location, named that folder already, says its name once in a multi-folder window - no `docs · docs`', async () => {
-		const plain = { ...location('loc-docs', 'docs', DOCS), kind: 'folder' as const };
-		locations.catalog = { locations: [MAIN, plain], folders: [SHOP, DOCS], pending: false };
-		const model = make();
-		agents.add(run(1, { location: plain.id, cwd: plain.path }));
-		agents.add(run(2, { location: MAIN.id, cwd: MAIN.path }));
-		await tick();
-		assert.deepStrictEqual(model.state().cards.map(card => placeOf(card)), [
-			'Location: docs\nPath: /docs', 'Location: shop · main\nPath: /main'
-		]);
-	});
-
-	test('LIFECYCLE-1.3: the window has its one place to work until a second place holds an agent or Git finds a repository there; while Git reads it, it has none; a card\'s details say the location all along', async () => {
-		const ORCA: WorkspaceFolderInfo = { index: 0, name: 'orca', uri: 'file:///orca', path: '/orca' };
-		const plain: Location = { ...location('loc-orca', 'orca', ORCA), kind: 'folder', git: 'none', opened: true };
-		const one: Catalog = { locations: [plain], folders: [ORCA], pending: false };
-		locations.catalog = one;
-		const model = make();
-		agents.add(run(1, { location: plain.id, cwd: plain.path }));
-		agents.add(run(2, { location: plain.id, cwd: plain.path }));
-		await tick();
-		const seen = () => [model.state().cards.map(card => placeOf(card)), model.placesShown()];
-		const alone = seen();
-		// Git still reading: it may be a repository, whose branch is said
-		locations.catalog = { ...one, locations: [{ ...plain, git: 'pending' }], pending: true };
-		locations.changed.fire();
-		await tick();
-		const reading = seen();
-		// A repository after all
-		locations.catalog = { ...one, locations: [{ ...plain, kind: 'checkout', git: 'ok', label: 'main' }] };
-		locations.changed.fire();
-		await tick();
-		const repository = seen()[1];
-		// Back to one plain folder, and an agent working somewhere it no longer lists
-		locations.catalog = one;
-		locations.changed.fire();
-		agents.add(run(3, { location: 'loc-elsewhere', cwd: '/elsewhere' }));
-		await tick();
-		const elsewhere = seen()[1];
-		const said = 'Location: orca\nPath: /orca';
-		assert.deepStrictEqual([alone, reading, repository, elsewhere], [[[said, said], false], [[said, said], true], true, true]);
-	});
-
-	test('PANEL-1.5, 2.3, WORKTREES-1.2: a resumed run in a nested cwd the catalog has no record of - still starting, or its start failed - shows and filters as its anchor\'s, its path its own', async () => {
-		const model = make();
-		agents.add(run(1, { location: 'loc-docs', within: MAIN.id, cwd: `${MAIN.path}/docs`, lifecycle: 'starting', phase: 'launching_cli' }));
-		agents.add(run(2, { location: 'loc-docs', within: MAIN.id, cwd: `${MAIN.path}/docs`, lifecycle: 'ended', end: { kind: 'failed', at: 1 }, error: { reason: 'no', source: 'launch', at: 1 } }));
-		agents.add(run(3, { location: LOGIN.id, cwd: LOGIN.path }));
-		await tick();
-		assert.deepStrictEqual(model.state().cards.slice(0, 2).map(card => [card.details.location.kind, card.details.location.value.endsWith(MAIN.label), card.details.path.value, card.label.includes('docs')]),
-			[[placeKindOf(MAIN), true, `${MAIN.path}/docs`, false], [placeKindOf(MAIN), true, `${MAIN.path}/docs`, false]]);
-		model.setFilter({ kind: 'location', id: MAIN.id, label: MAIN.label });
-		await tick();
-		const byLocation = model.state().cards.map(card => card.runId);
-		model.setFilter({ kind: 'folder', id: MAIN.folders[0].uri, label: MAIN.folders[0].name });
-		await tick();
-		assert.deepStrictEqual([byLocation, model.state().cards.slice(0, 2).map(card => card.runId)], [[id(1), id(2)], [id(1), id(2)]]);
-	});
-
-	test('WORKTREES-1.2, PANEL-2.3: a run whose Resume cwd was added to the workspace since shows and filters as that folder of its own, whatever anchor it kept', async () => {
-		const added: Location = { ...location('loc-docs', 'docs', MAIN.folders[0]), path: `${MAIN.path}/docs`, kind: 'folder', git: 'none', opened: true };
-		locations.catalog = { ...locations.catalog, locations: [...locations.catalog.locations, added] };
-		const model = make();
-		agents.add(run(1, { location: added.id, within: MAIN.id, cwd: added.path }));
-		await tick();
-		const shown = [model.state().cards[0].details.location.kind, model.state().cards[0].details.location.value.endsWith('docs')];
-		model.setFilter({ kind: 'location', id: added.id, label: 'docs' });
-		await tick();
-		const own = model.state().cards.map(card => card.runId);
-		model.setFilter({ kind: 'location', id: MAIN.id, label: MAIN.label });
-		await tick();
-		assert.deepStrictEqual([shown, own, model.state().cards.map(card => card.runId)], [['folder', true], [id(1)], []]);
-	});
-
-	test('PANEL-1.5, CLIS-2.4: the model says of each card whether Facade Extension has a history reader for its CLI: a custom CLI\'s untitled card says its title is unavailable, a built-in\'s that there is none yet', async () => {
-		const model = new PanelModel({ agents, locations, prefs: new PanelPrefs(new Memory(), { event: () => undefined }), words: WORDS, remote: false, ready: Promise.resolve(), readsTitles: cli => cli !== 'my-cli' });
-		agents.add(run(1, { cli: 'my-cli', displayName: 'my-cli' }));
-		agents.add(run(2));
-		await tick();
-		assert.deepStrictEqual(model.state().cards.map(card => card.details.untitled), ['Title unavailable', 'No title yet']);
-		model.dispose();
-	});
-
-	test('PANEL-1.5, WORKTREES-1.2: a location\'s icon is repo for a main checkout\'s root, worktree for a linked root, folder for a workspace folder opened inside a checkout and for a plain folder; a resumed nested cwd shows as its anchor\'s, its path its own', async () => {
-		const ORCA: WorkspaceFolderInfo = { index: 0, name: 'orca', uri: 'file:///orca', path: '/orca' };
-		const main: Location = { ...location('loc-main', 'main', ORCA), path: '/orca', isMain: true, opened: true };
-		const linked: Location = { ...location('loc-linked', 'fix', ORCA), path: '/orca.worktrees/fix', isMain: false };
-		const opened: Location = { ...location('loc-app', 'app', ORCA), path: '/orca/packages/app', isMain: false, subfolder: true };
-		const plain: Location = { ...location('loc-plain', 'notes', ORCA), path: '/notes', kind: 'folder', git: 'none' };
-		const nested: Location = { ...location('loc-nested', 'docs', ORCA), path: '/orca.worktrees/fix/docs', kind: 'folder', git: 'none', within: linked.id };
-		locations.catalog = { locations: [main, linked, opened, plain, nested], folders: [ORCA], pending: false };
-		const model = make();
-		[main, linked, opened, plain, nested].forEach((each, i) => agents.add(run(i + 1, { location: each.id, cwd: each.path })));
-		await tick();
-		assert.deepStrictEqual(model.state().cards.map(card => [card.details.location.kind, card.details.location.value, card.details.path.value]), [
-			['repo', 'main', '/orca'], ['worktree', 'fix', '/orca.worktrees/fix'], ['folder', 'app', '/orca/packages/app'], ['folder', 'notes', '/notes'], ['worktree', 'fix', '/orca.worktrees/fix/docs']
-		]);
-	});
-
-	test('WORKTREES-1.2, PANEL-1.5, 2.3: an agent in a folder inside a location - a resumed conversation\'s own - shows and counts as that location\'s, its own path said; the window keeps its one place to work', async () => {
-		const ORCA: WorkspaceFolderInfo = { index: 0, name: 'orca', uri: 'file:///orca', path: '/orca' };
-		const root: Location = { ...location('loc-orca', 'main', ORCA), path: '/orca', isMain: true, opened: true };
-		const inner: Location = { ...location('loc-orca-docs', 'docs', ORCA), path: '/orca/docs', kind: 'folder', git: 'none', within: root.id };
-		locations.catalog = { locations: [root, inner], folders: [ORCA], pending: false };
-		const model = make();
-		agents.add(run(1, { location: inner.id, cwd: inner.path }));
-		agents.add(run(2, { location: root.id, cwd: root.path }));
-		await tick();
-		const shown = model.state().cards.map(card => [card.details.location.kind, placeOf(card)]);
-		model.setFilter({ kind: 'location', id: root.id, label: 'main' });
-		await tick();
-		const filtered = model.state().cards.length;
-		// A window whose one place to work is a plain folder keeps it with an agent in a folder inside it
-		model.setFilter(undefined);
-		const plain: Location = { ...root, kind: 'folder', git: 'none', label: 'orca', isMain: undefined };
-		locations.catalog = { locations: [plain, inner], folders: [ORCA], pending: false };
-		locations.changed.fire();
-		await tick();
-		assert.deepStrictEqual([shown, filtered, model.placesShown(), model.state().cards.map(card => placeOf(card))], [
-			[['repo', 'Location: main\nPath: /orca/docs'], ['repo', 'Location: main\nPath: /orca']],
-			2,
-			false,
-			['Location: orca\nPath: /orca/docs', 'Location: orca\nPath: /orca']
-		]);
-	});
-
-	test('PANEL-1.3: equal names among all of this window\'s cards each show their short ID, those the filter hides counted; a duplicate going removes it; empty names are no duplicates', async () => {
-		const model = make();
-		agents.add(run(1, { name: 'reviewer', location: LOGIN.id, cwd: LOGIN.path }));
-		agents.add(run(2, { name: 'reviewer' }));
-		agents.add(run(3, { name: 'Reviewer' }));
-		agents.add(run(4, { name: '' }));
-		agents.add(run(5, { name: '' }));
-		await tick();
-		const repeated = () => model.state().cards.map(card => !!card.repeated);
-		assert.deepStrictEqual(repeated(), [true, true, false, false, false]);
-		agents.update(id(2), { name: 'auditor' }, 'renamed');
-		await tick();
-		assert.deepStrictEqual(repeated(), [false, false, false, false, false]);
-	});
-
-	test('PANEL-1.5: the details say where it works, never the window; a rename is shown at once; the state carries only the remote capability', async () => {
-		const model = make();
-		agents.add(run(1, { name: 'Lead' }));
-		await tick();
-		const before = model.state().cards.map(card => card.name);
-		agents.update(id(1), { name: 'Chief' }, 'renamed');
-		await tick();
-		assert.deepStrictEqual([before, model.state().cards.map(card => card.name), placeOf(model.state().cards[0]), model.state().capabilities], [
-			['Lead'],
-			['Chief'],
-			'Location: shop · main\nPath: /main',
-			{ remote: false }
-		]);
-	});
-
-	test('ARCHITECTURE-4.2: an earlier build\'s stored card order or filter is ignored, never translated, with one line in the agents log', () => {
-		const logged: string[] = [];
-		storage.values.set('facade.panel.order', ['row-1', id(1)]);
-		storage.values.set('facade.panel.filter', { location: 'main' });
-		const prefs = new PanelPrefs(storage, { event: line => logged.push(line) });
-		const read = [prefs.order(), prefs.order(), prefs.filter(), prefs.filter()];
-		const clean = new PanelPrefs(new Memory(), { event: line => logged.push(line) });
-		assert.deepStrictEqual([read, clean.order(), clean.filter()], [[[id(1)], [id(1)], undefined, undefined], [], undefined]);
-		assert.deepStrictEqual(logged, [
-			'Ignored a stored panel card order (facade.panel.order) this build does not read, as from an earlier build',
-			'Ignored a stored panel filter (facade.panel.filter) this build does not read, as from an earlier build'
+		assert.deepStrictEqual([saved, names(model.state())], [
+			[['Agent 3', 'Agent 1'], { run: key(1), pinned: true, pinnable: true, canMoveUp: true }],
+			['Agent 2', 'Agent 1', 'Agent 3']
 		]);
 	});
 
@@ -614,76 +412,6 @@ suite('The panel model: one coherent state (PANEL-1, 2, 3.1)', () => {
 			agents.add(run(n));
 		}
 		await tick();
-		assert.deepStrictEqual([model.state().cardCount, model.state().cards.length, model.state().cards[0].name, model.state().cards[99].name], [100, 100, 'Agent 1', 'Agent 100']);
+		assert.deepStrictEqual([model.state().cards.length, model.state().cardCount, model.state().cards[99].name], [100, 100, 'Agent 100']);
 	});
-	test('U05, PANEL-2.1: Pins come first in their kept order; a new Pin goes last among the Pins, an Unpin first below them; Move Up/Down stays within its area; the order survives a new model (PANEL-2.1)', async () => {
-		agents.saved = ['pin-a'];
-		agents.add(run(1, { resumable: true, pinnable: true, pin: 'pin-a' }));
-		agents.add(run(2, { resumable: true, pinnable: true }));
-		agents.add(run(3, { resumable: false, pinnable: false }));
-		let model = make();
-		await tick();
-		const restored = names(model.state());
-		const flags = model.state().cards.map(card => [card.name, !!card.pinned, !!card.menu.pin, !!card.menu.unpin]);
-		agents.saved = ['pin-a', 'pin-b'];
-		agents.update(id(2), { pin: 'pin-b' }, 'lifecycle');
-		await tick();
-		const pinned = [names(model.state()), model.state().cards[1].pinned, model.state().cards[1].label.includes('Pinned')];
-		const moves = [model.move(id(2), -1), model.move(id(2), -1), model.move(id(1), 1), model.move(id(3), -1)];
-		await tick();
-		const moved = names(model.state());
-		agents.saved = ['pin-b'];
-		agents.update(id(1), { pin: undefined }, 'lifecycle');
-		await tick();
-		const unpinned = names(model.state());
-		model.activated(id(2));
-		await tick();
-		const front = model.selectedAgent();
-		model.dispose();
-		model = make();
-		await tick();
-		assert.deepStrictEqual([restored, flags, pinned, moves, moved, unpinned, front, names(model.state()), agents.saved], [
-			['Agent 1', 'Agent 2', 'Agent 3'],
-			[['Agent 1', true, false, true], ['Agent 2', false, true, false], ['Agent 3', false, false, false]],
-			[['Agent 1', 'Agent 2', 'Agent 3'], true, true],
-			[true, false, false, false],
-			['Agent 2', 'Agent 1', 'Agent 3'],
-			['Agent 2', 'Agent 1', 'Agent 3'],
-			{ run: id(2), ended: false, pinned: true, pinnable: true },
-			['Agent 2', 'Agent 1', 'Agent 3'],
-			['pin-b']
-		]);
-	});
-
-	test('PANEL-2.1: a hidden Pin keeps its slot as a shown one moves past it; Pins restored on a new window keep their saved order', async () => {
-		agents.saved = ['pin-a', 'pin-b', 'pin-c'];
-		agents.add(run(1, { resumable: true, pinnable: true, pin: 'pin-c' }));
-		agents.add(run(2, { pin: 'pin-a', location: GUIDE.id }));
-		agents.add(run(3, { pin: 'pin-b' }));
-		const model = make();
-		model.setFilter({ kind: 'location', id: MAIN.id, label: 'main' });
-		await tick();
-		const saved = names(model.state());
-		assert.ok(model.move(id(1), -1));
-		model.setFilter(undefined);
-		await tick();
-		assert.deepStrictEqual([saved, names(model.state())], [['Agent 3', 'Agent 1'], ['Agent 2', 'Agent 1', 'Agent 3']]);
-	});
-
-
-});
-
-suite('New Agent from the filtered empty panel (PANEL-1.2, LIFECYCLE-1.2)', () => {
-	test('starts at the filtered location, or a filtered folder\'s own location, else its first; without a filter, or once the location is gone, wherever New Agent would', () => {
-		const shopRoot: Location = { ...location('loc-shop', 'shop', SHOP), uri: SHOP.uri, path: SHOP.path };
-		const all = [MAIN, LOGIN, GUIDE, shopRoot];
-		assert.deepStrictEqual([
-			locationOfFilter({ kind: 'location', id: LOGIN.id, label: 'login-fix' }, all),
-			locationOfFilter({ kind: 'folder', id: SHOP.uri, label: 'shop' }, all),
-			locationOfFilter({ kind: 'folder', id: DOCS.uri, label: 'docs' }, all),
-			locationOfFilter(undefined, all),
-			locationOfFilter({ kind: 'location', id: 'loc-gone', label: 'gone' }, all)
-		], [LOGIN.id, 'loc-shop', GUIDE.id, undefined, undefined]);
-	});
-
 });

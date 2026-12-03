@@ -7,33 +7,41 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { messageOf } from '../base/errors';
-import { withLongFileLock } from '../base/lock';
+import type { ResumeCandidate } from '../base/frameworkProtocol';
 import { isJsonObject } from '../base/json';
 import { isWindowIdentity, WINDOW_IDENTITY_COMMAND } from '../base/windowIdentity';
 import { resolveWorkspaceRecord } from '../record/workspace';
-import { COMMANDS, PANEL_VIEW } from '../ui/catalog';
-import { FACADE_PROGRAM } from './framework/daemonTypes';
-import { approveLegacyCutover, checkLegacyCutover, cutoverPlanIdentity, type CutoverState, type LegacyCutoverScope } from './legacyCutover';
+import { stopLegacyRuns, type LegacyStop } from './legacyCutover';
 import { isLegacyWorkspaceKey, type LegacyPredecessor } from './legacyPins';
+import { showNotification } from './notify';
 
-const CHECK_MS = 2_000;
+const UPGRADE_PAGE = 'https://facadecode.com/upgrade';
+/** The workspace keys VS Code's storage keeps for a window: the released build's, and the one a window without a folder records. */
+const WORKSPACE_KEY = 'facade.workspaceKey';
+const EMPTY_WORKSPACE_KEY = 'facade.orchestratorEmptyWorkspaceKey';
 
-async function resolvePredecessor(home: string): Promise<
-	{ readonly predecessor: LegacyPredecessor; readonly scope: LegacyCutoverScope } | undefined
-> {
+/**
+ * The released 0.1.5 workspace this window continues, where the URI ledger or the native window verifies one, or, for a window
+ * without a folder whose native token is gone after an editor restart, the workspace key VS Code's storage kept (WIN-23).
+ */
+export async function legacyPredecessor(context: vscode.ExtensionContext, home: string): Promise<LegacyPredecessor | undefined> {
 	const folders = (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.toString());
 	const session = vscode.env.sessionId;
-	const uri = (vscode.workspace.workspaceFile ?? vscode.workspace.workspaceFolders?.[0]?.uri)?.toString() ?? `untitled:${session}`;
+	const workspace = vscode.workspace.workspaceFile ?? vscode.workspace.workspaceFolders?.[0]?.uri;
+	const uri = workspace?.toString() ?? `untitled:${session}`;
 	let reply: unknown;
 	try { reply = await vscode.commands.executeCommand(WINDOW_IDENTITY_COMMAND, session); }
 	catch { /* The URI ledger can still verify this workspace. */ }
 	const window = isWindowIdentity(reply, session) ? reply : undefined;
-	const record = resolveWorkspaceRecord(uri, home, undefined,
-		window ? { token: window.token, folders } : undefined);
-	const owner = record.handedOver ?? record.binding.key ?? (window && !folders.length
-		? folderlessOwner(home, window.token, uri) : undefined);
-	if (!owner) { return undefined; }
-	return { predecessor: { owner, window }, scope: { owner } };
+	const stored = (key: string) => {
+		const value = context.workspaceState.get<unknown>(key);
+		return isLegacyWorkspaceKey(value) ? value : undefined;
+	};
+	const record = resolveWorkspaceRecord(uri, home, undefined, window ? { token: window.token, folders } : undefined);
+	const owner = record.handedOver ?? record.binding.key ?? (!folders.length
+		? (window ? folderlessOwner(home, window.token, uri) : undefined) ?? stored(WORKSPACE_KEY) ?? stored(EMPTY_WORKSPACE_KEY)
+		: undefined);
+	return owner ? { owner, window } : undefined;
 }
 
 function folderlessOwner(home: string, token: string, uri: string): string | undefined {
@@ -51,134 +59,77 @@ function folderlessOwner(home: string, token: string, uri: string): string | und
 	return undefined;
 }
 
-function status(state: CutoverState): string {
-	if (state.unavailable.length) {
-		return vscode.l10n.t('Could not verify legacy agent processes. Facade Extension will check again. {0}', state.unavailable.join('; '));
-	}
-	// Ask for consent before suggesting a stop in another window. That stop can remove the source Pin.
-	if (state.plan) {
-		return vscode.l10n.t('Switch to Facade Framework to recover the saved Pins.');
-	}
-	if (state.waitingForOwner > 0) {
-		return vscode.l10n.t('Waiting for {0} legacy agents in their owning workspaces to exit. You can stop them in those windows.', state.waitingForOwner);
-	}
-	const waiting = vscode.l10n.t('Waiting to confirm that {0} legacy agent processes have exited.', state.unconfirmed);
-	return [waiting, ...state.pendingExits ?? []].join(' ');
+/** What resuming the stopped legacy agents needs from the connected window. */
+export interface LegacyResume {
+	readonly machineId: string;
+	/** Resumes a saved session through Facade Framework and shows it in this workspace. */
+	resume(candidate: ResumeCandidate): Promise<unknown>;
+	/** Whether the saved Pin with this ID now holds a Facade Framework agent. */
+	pinned(id: string): boolean;
 }
 
-/** ARCHITECTURE-1.4. A pending cutover owns the consent notice for this workspace. */
-export async function prepareFramework(context: vscode.ExtensionContext, home: string,
-	resolved?: (prior: LegacyPredecessor | undefined) => void): Promise<vscode.Disposable | undefined> {
-	if (!fs.existsSync(path.join(context.extensionPath, FACADE_PROGRAM))) {
-		throw new Error(vscode.l10n.t('The Facade Framework program is missing from this extension.'));
+export interface LegacyUpgrade {
+	/** Resumes the stopped agents that are not pinned and says what the upgrade did. Call it after the Pins were restored. */
+	resume(deps: LegacyResume): Promise<void>;
+}
+
+/**
+ * WIN-26, steps 1 and 2: once Facade Framework is connected, stops this workspace's legacy agents and confirms
+ * their exits, before the workspace reads its Pins. Answers nothing where no legacy agent of this workspace ran.
+ */
+export async function stopLegacyAgents(home: string, predecessor: LegacyPredecessor | undefined,
+	log: (text: string) => void): Promise<LegacyUpgrade | undefined> {
+	if (!predecessor) { return undefined; }
+	let result: LegacyStop;
+	try {
+		result = await stopLegacyRuns(home, predecessor.owner);
+	} catch (error) {
+		log(`Could not stop the legacy agents of workspace ${predecessor.owner}: ${messageOf(error)}`);
+		return undefined;
 	}
+	for (const fact of result.facts) { log(fact); }
+	if (!result.stopped.length && !result.unconfirmed.length) { return undefined; }
+	log(`Stopped ${result.stopped.length} legacy agents of workspace ${predecessor.owner}: ${result.stopped.map(run => run.run).join(', ')}.`);
+	for (const run of result.unconfirmed) {
+		log(`Could not confirm that legacy agent ${run} exited. Its session stays with it until it does.`);
+	}
+	return { resume: deps => resumeStopped(result, deps, log) };
+}
 
-	const prior = await resolvePredecessor(home);
-	resolved?.(prior?.predecessor);
-	const scope = prior?.scope;
-	const initial = await checkLegacyCutover(home, scope).catch((error): CutoverState => ({
-		ready: false, unavailable: [messageOf(error)], unconfirmed: 0, waitingForOwner: 0
-	}));
-	if (initial.ready) { return undefined; }
-
-	let disposed = false;
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	let checking = false;
-	let prompting = false;
-	let offered: string | undefined;
-	let view: vscode.WebviewView | undefined;
-	let current = initial;
-	let description = status(current);
-	let cancelNotice: (() => void) | undefined;
-	const panel = vscode.window.registerWebviewViewProvider(PANEL_VIEW, {
-		resolveWebviewView: opened => {
-			view = opened;
-			render();
+/** WIN-28, WIN-29, steps 3 and 4, and the one notification. */
+async function resumeStopped(stop: LegacyStop, deps: LegacyResume, log: (text: string) => void): Promise<void> {
+	let resumed = 0;
+	let failed = stop.unconfirmed.length;
+	for (const run of stop.stopped) {
+		const { cli, cwd, sessionId } = run;
+		if (!sessionId) {
+			failed++;
+			log(`Could not resume legacy agent ${run.run}: it has no session ID.`);
+		} else if (run.pin !== undefined) {
+			// Workspace agents resume a pinned one as they restore the Pins (WIN-28).
+			if (deps.pinned(run.pin)) { resumed++; }
+			else {
+				failed++;
+				log(`Could not resume legacy agent ${run.run}: its Pin did not restore.`);
+			}
+		} else {
+			try {
+				await deps.resume({ target: { kind: 'session', machine_id: deps.machineId, cli, session: sessionId, folder: cwd },
+					machine_id: deps.machineId, cli, folder: cwd, session: sessionId });
+				resumed++;
+				log(`Resumed legacy session ${sessionId} of ${cli} in ${cwd}.`);
+			} catch (error) {
+				failed++;
+				log(`Could not resume legacy session ${sessionId} of ${cli} in ${cwd}: ${messageOf(error)}`);
+			}
 		}
+	}
+	const text = !failed ? resumed === 1 ? vscode.l10n.t('Facade Extension updated. 1 agent resumed.')
+		: vscode.l10n.t('Facade Extension updated. {0} agents resumed.', resumed)
+		: resumed === 1 ? vscode.l10n.t('Facade Extension updated. 1 agent resumed, {0} failed to resume.', failed)
+			: vscode.l10n.t('Facade Extension updated. {0} agents resumed, {1} failed to resume.', resumed, failed);
+	const learnMore = vscode.l10n.t('Learn More');
+	void showNotification('information', text, learnMore).then(chosen => {
+		if (chosen === learnMore) { void vscode.env.openExternal(vscode.Uri.parse(UPGRADE_PAGE)); }
 	});
-	const commands = Object.values(COMMANDS).map(id => vscode.commands.registerCommand(id, () => {
-		offered = undefined;
-		if (current.plan && !prompting) { offer(); }
-		else { void vscode.window.showInformationMessage(description); }
-	}));
-	const pending = vscode.Disposable.from(panel, ...commands, { dispose() {
-		disposed = true;
-		clearTimeout(timer);
-		cancelNotice?.();
-	} });
-	context.subscriptions.push(pending);
-
-	function render(): void {
-		if (!view || disposed) { return; }
-		view.webview.options = { enableScripts: false };
-		const escaped = description.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
-		view.webview.html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"></head><body><p style="padding: 0 8px; overflow-wrap: anywhere">${escaped}</p></body></html>`;
-	}
-
-	function offer(): void {
-		const plan = current.plan;
-		if (prompting || !plan || !scope || disposed) { return; }
-		if (offered === cutoverPlanIdentity(plan)) { return; }
-		prompting = true;
-		// Only the windows that share this verified owner serialize their notices.
-		void withLongFileLock(path.join(home, 'claims', `legacy-cutover-notice-${scope.owner}`), async () => {
-			if (disposed || !current.plan) { return; }
-			const visible = await resolvePredecessor(home);
-			if (visible?.scope.owner !== scope.owner) { return; }
-			const latest = await checkLegacyCutover(home, visible.scope);
-			if (!latest.plan || disposed) { return; }
-			offered = cutoverPlanIdentity(latest.plan);
-			const pins = Object.values(latest.plan.snapshots).reduce((sum, each) => sum + each.pins.length + each.unrecognized.length, 0);
-			const action = vscode.l10n.t('Switch and Resume Pins');
-			const cancel = new Promise<undefined>(resolve => { cancelNotice = () => resolve(undefined); });
-			const chosen = await Promise.race([vscode.window.showWarningMessage(vscode.l10n.t(
-				'Switch to Facade Framework? This authorizes stopping {0} legacy agents and recovering {1} saved Pins. Agents claimed by another window must exit there.',
-				latest.plan.runs.length, pins
-			), action), cancel]);
-			cancelNotice = undefined;
-			if (chosen !== action || disposed) { return; }
-			const verified = await resolvePredecessor(home);
-			if (verified?.scope.owner !== scope.owner || !await approveLegacyCutover(home, verified.scope, latest.plan)) {
-				offered = undefined;
-			}
-		}, 0).catch(error => {
-			// Another open window may be presenting the notice. Recheck its result on the next poll.
-			if (offered && !disposed) {
-				description = vscode.l10n.t('Could not prepare the legacy cutover. {0}', messageOf(error));
-				render();
-			}
-		}).finally(() => { prompting = false; });
-	}
-
-	async function poll(): Promise<void> {
-		if (disposed || checking) { return; }
-		checking = true;
-		try {
-			const verified = await resolvePredecessor(home);
-			if (disposed) { return; }
-			const latestScope = verified?.scope;
-			current = await checkLegacyCutover(home, scope && (latestScope?.owner === scope.owner ? latestScope : { owner: scope.owner }));
-			if (disposed) { return; }
-			if (current.ready) {
-				await vscode.commands.executeCommand('workbench.action.reloadWindow');
-				return;
-			}
-			description = status(current);
-			render();
-			offer();
-		} catch (error) {
-			description = vscode.l10n.t('Could not verify legacy agent processes. Facade Extension will check again. {0}', messageOf(error));
-			render();
-		} finally {
-			checking = false;
-			if (!disposed && !current.ready) {
-				timer = setTimeout(() => void poll(), CHECK_MS);
-				timer.unref?.();
-			}
-		}
-	}
-
-	offer();
-	void poll();
-	return pending;
 }

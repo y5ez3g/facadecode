@@ -2,7 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The Facade home this window uses (ARCHITECTURE-3.1): Facade Extension: Home where the person set it, else the FACADE_HOME environment
+// The Facade home this window uses (WIN-4): Facade Extension: Home where the person set it, else the FACADE_HOME environment
 // variable, else ~/.facade. It is decided once, as the window starts, and a change takes a reload, which Facade Extension offers.
 
 import * as fs from 'fs';
@@ -11,13 +11,14 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { isSameFolder, replaceFile } from '../base/files';
 import { FACADE_HOME_VARIABLE, isFullyQualified } from '../record/paths';
+import { showNotification } from './notify';
 
 /** The setting `facade.home`, by its section and key. */
 const SECTION = 'facade';
 const KEY = 'home';
 
 /**
- * The folder `value` names, where it is a usable Facade home (ARCHITECTURE-3.1): an absolute path - on Windows on a drive or a share -
+ * The folder `value` names, where it is a usable Facade home (WIN-5): an absolute path - on Windows on a drive or a share -
  * or one in the person's home folder written `~/`, or `~\` on Windows. None for anything else: a relative path is never read as being
  * in some other folder, nor `\folder` on Windows as being on some drive.
  */
@@ -30,7 +31,7 @@ export function homePathOf(value: string, userHome: string = os.homedir(), platf
 }
 
 /**
- * What the person set as Facade Extension: Home, in their user settings or the remote machine's (ARCHITECTURE-3.1): none where they never set it,
+ * What the person set as Facade Extension: Home, in their user settings or the remote machine's (WIN-4): none where they never set it,
  * left it blank or null, whatever its default shows. A value of another JSON type is set all the same, and no usable path: it is
  * given as its JSON. A workspace cannot set it: the setting is the machine's.
  */
@@ -42,13 +43,13 @@ export function homeSetting(): string | undefined {
 	return typeof set === 'string' ? set : JSON.stringify(set);
 }
 
-/** The folder FACADE_HOME or ~/.facade names, where Facade Extension: Home names none (ARCHITECTURE-3.1). */
+/** The folder FACADE_HOME or ~/.facade names, where Facade Extension: Home names none (WIN-4). */
 function homeOtherwise(): string {
 	return process.env[FACADE_HOME_VARIABLE] || path.join(os.homedir(), '.facade');
 }
 
 /**
- * Offers the reload that applies a new Facade home (ARCHITECTURE-3.1), for as long as `context` lasts: chosen after the window let it
+ * Offers the reload that applies a new Facade home (WIN-8), for as long as `context` lasts: chosen after the window let it
  * go, it does nothing.
  */
 function reloadOffer(context: vscode.ExtensionContext, reloadText: () => string): () => void {
@@ -56,7 +57,7 @@ function reloadOffer(context: vscode.ExtensionContext, reloadText: () => string)
 	context.subscriptions.push({ dispose: () => { live = false; } });
 	return () => {
 		const reload = vscode.l10n.t("Reload Window");
-		void vscode.window.showInformationMessage(reloadText(), reload).then(choice => {
+		void showNotification('information', reloadText(), reload).then(choice => {
 			if (live && choice === reload) {
 				void vscode.commands.executeCommand('workbench.action.reloadWindow');
 			}
@@ -67,12 +68,12 @@ function reloadOffer(context: vscode.ExtensionContext, reloadText: () => string)
 /** A Facade Extension: Home that is no usable path, as the person typed it: the window starts no agent rather than use another home. */
 export class UnusableHome extends Error {
 	constructor(readonly value: string) {
-		super(`Facade Extension: Home is not a usable folder: ${value}`);
+		super(`Facade Code: Home is not a usable folder: ${value}`);
 	}
 }
 
 /**
- * Decides this window's Facade home before anything reads it (ARCHITECTURE-3.1). A Facade Extension: Home the person set is written to this
+ * Decides this window's Facade home before anything reads it (WIN-4, WIN-7). A Facade Extension: Home the person set is written to this
  * extension host's FACADE_HOME, which ptyd, the core and every agent it starts inherit; with `terminals`, the window's own terminals are
  * given it as well, so that `facade` typed there reaches the same agents. Never set, FACADE_HOME is left as it is. A value that is no
  * usable path throws `UnusableHome`. With `offerReload`, a later change of the setting offers the reload that uses it.
@@ -114,7 +115,7 @@ export function useFacadeHome(context: vscode.ExtensionContext, options: { reado
 }
 
 /**
- * Where this computer's local windows write down the Facade Extension: Home they use (ARCHITECTURE-3.1): in the window component's own storage on
+ * Where this computer's local windows write down the Facade Extension: Home they use (WIN-9): in the window component's own storage on
  * this computer, which VS Code keeps for it whatever window runs it. A remote window's component reads it there, as VS Code gives it
  * only the remote machine's Facade Extension: Home.
  */
@@ -161,7 +162,7 @@ export function rememberedHome(file: string, platform: NodeJS.Platform = process
 }
 
 /**
- * A remote window's component on this computer (ARCHITECTURE-3.1): the Facade home this computer's local windows wrote down, else
+ * A remote window's component on this computer (WIN-9): the Facade home this computer's local windows wrote down, else
  * FACADE_HOME or ~/.facade as they have it; and, once they write down another, the reload that uses it - as a local window offers.
  */
 export function useRememberedHome(context: vscode.ExtensionContext, reloadText: () => string): void {
@@ -203,15 +204,15 @@ export function useRememberedHome(context: vscode.ExtensionContext, reloadText: 
 	}
 }
 
-/** Facade Extension: Home changed: the window keeps the Facade home it started with until it reloads (ARCHITECTURE-3.1). */
+/** Facade Extension: Home changed: the window keeps the Facade home it started with until it reloads (WIN-8). */
 export function homeReloadText(): string {
 	return vscode.l10n.t("The new Facade home applies only after the window reloads.");
 }
 
 /**
- * Facade Extension: Home is no usable path, so this window starts no agent rather than use another home (ARCHITECTURE-3.1).
+ * Facade Extension: Home is no usable path, so this window starts no agent rather than use another home (WIN-6).
  * {0} is the value as the person typed it.
  */
 export function unusableHomeText(value: string): string {
-	return vscode.l10n.t("Facade Extension: Home \"{0}\" must start with ~/ or be absolute. No agent can start until it is fixed.", value);
+	return vscode.l10n.t("Home path \"{0}\" must start with ~/ or be absolute. No agents can start until it is resolved.", value);
 }

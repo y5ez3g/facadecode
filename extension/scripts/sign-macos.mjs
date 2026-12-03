@@ -1,4 +1,4 @@
-// Signs the Framework's release programs and obtains their Apple notarization (ARCHITECTURE-4.3).
+// Signs the Framework's release programs and obtains their Apple notarization (DEV-13).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';

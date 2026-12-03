@@ -5,7 +5,7 @@
 import * as assert from 'assert';
 import { productionGraph, sourceCycles } from './sourceGraph';
 
-/** What each layer may import of the others (ARCHITECTURE-1.3): business rules depend on ports, never on the editor or a socket. */
+/** What each layer may import of the others (ISL-7): business rules depend on ports, never on the editor or a socket. */
 const MAY_IMPORT: { readonly [layer: string]: readonly string[] } = {
 	'extension.ts': ['host'],
 	host: ['ui', 'core', 'record', 'base'],
@@ -19,7 +19,7 @@ const MAY_IMPORT: { readonly [layer: string]: readonly string[] } = {
 /** Where `vscode` is imported: the activation, the host and the UI alone. */
 const MAY_IMPORT_VSCODE: readonly string[] = ['extension.ts', 'host', 'ui'];
 
-/** The only module of `webview` that other layers may import: plain types shared by host and page (PANEL-3.1). */
+/** The only module of `webview` that other layers may import: plain types shared by host and page (VIEW-58). */
 const WEBVIEW_PROTOCOL = 'webview/protocol.ts';
 
 /** A file's layer: the folder under `src` it is in, or the file itself at the top. */
@@ -27,7 +27,7 @@ function layerOf(file: string): string {
 	return file.split('/')[0];
 }
 
-suite('Layers: what each file may import (ARCHITECTURE-1.3)', () => {
+suite('Layers: what each file may import (ISL-7)', () => {
 
 	const graph = productionGraph();
 

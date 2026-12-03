@@ -31,9 +31,6 @@ const RELEASE_RETRIES = 5;
  */
 const HOLD_FORSAKEN_MS = 10 * 60_000;
 
-/** Runs `fn` while holding a lock on `file`; for a file that several windows read and write. */
-export type FileLock = <T>(file: string, fn: () => T) => T;
-
 /**
  * How a lock is taken: `keepLive`, never over a holder whose process still runs, whatever the lock's age - only once it
  * ended, or its process id is another process's, which the start time the lock records tells - as the machine's counters
@@ -47,6 +44,12 @@ export interface FileLockOptions {
 	 * waited for without holding up the event loop (`breakStaleLock`), a short wait for a holder that is just letting go.
 	 */
 	readonly waitMs?: number;
+}
+
+export class LockTimeout extends Error {
+	constructor(readonly file: string, waitMs: number) {
+		super(`Timed out after ${secondsOf(waitMs)} waiting for another window to release the lock on '${file}'.`);
+	}
 }
 
 /**
@@ -67,7 +70,7 @@ export function withFileLock<T>(file: string, fn: () => T, options: FileLockOpti
 	const deadline = Date.now() + waitMs;
 	while (!tryAcquire(lock, mark, options)) {
 		if (Date.now() > deadline) {
-			throw new Error(`Timed out after ${secondsOf(waitMs)} waiting for another window to release the lock on '${file}'.`);
+			throw new LockTimeout(file, waitMs);
 		}
 		sleepSync(RETRY_MS);
 	}
@@ -278,7 +281,7 @@ export async function withLongFileLock<T>(file: string, fn: () => Promise<T>, wa
 			break;
 		}
 		if (Date.now() > deadline) {
-			throw new Error(`Timed out after ${secondsOf(waitMs)} waiting for another window to release the lock on '${file}'.`);
+			throw new LockTimeout(file, waitMs);
 		}
 		await new Promise(resolve => setTimeout(resolve, LONG_RETRY_MS));
 	}

@@ -10,78 +10,74 @@ const RUN = `run-${'3'.padStart(32, '0')}`;
 
 const FACTS: RunFacts = {
 	id: RUN, alias: '#a3', name: 'Ada Lovelace', cli: 'claude', displayName: 'Claude Code', command: 'claude', location: 'loc-main', cwd: '/shop', environment: 'local',
-	yolo: true, createdAt: 1, lifecycle: 'running', phase: 'running', pid: 7, startedAt: 2, activity: 'working', reporting: true,
+	yolo: true, createdAt: 1, pid: 7, startedAt: 2, activity: 'working', reporting: true,
 	root: RUN, origin: 'human', tools: 'not_injected'
 };
 
-suite('Facade Framework agent command targets (UX-3.1, PANEL-4.2)', () => {
-	test('PANEL-2.2, 4.2: a card\'s menu names its exact run, including same-numbered agents on two machines', async () => {
-		const registered = new Map<string, (arg?: unknown) => unknown>();
+suite('Facade Framework agent command targets (CMD-7, VIEW-44)', () => {
+	test('VIEW-44: a card\'s menu names its exact run, including same-numbered agents on two machines; the palette acts on the selected card', async () => {
 		const done: unknown[][] = [];
 		const renames: unknown[] = [];
 		const local = { ...FACTS, id: 'workstation/a3', alias: 'a3', address: 'a3@workstation', pinnable: true };
-		const remote = { ...FACTS, id: 'devbox/a3', alias: 'a3', address: 'a3@0f12abcd', lifecycle: 'ended', pin: 'pin-remote' } satisfies RunFacts;
-		let selected: RunFacts = local;
+		const remote = { ...FACTS, id: 'devbox/a3', alias: 'a3', address: 'a3@0f12abcd', pin: 'pin-remote' } satisfies RunFacts;
 		const entries = new Map<string, RunFacts>([[local.id, local], [remote.id, remote]]);
-		const api = {
-			commands: { registerCommand: (id: string, handler: (arg?: unknown) => unknown) => {
-				registered.set(id, handler);
-				return { dispose: () => registered.delete(id) };
-			} },
-			l10n: { t: (value: string, ...args: unknown[]) => value.replace(/\{(\d+)\}/g, (_, n) => String(args[Number(n)])) },
-			env: { clipboard: { writeText: async (text: string) => { done.push(['copy', text]); } } }
-		};
-		const { registerFrameworkAgentCommands } = withModules({ vscode: api, '../pickers/stepping': {
+		const api = { l10n: { t: (value: string, ...args: unknown[]) => value.replace(/\{(\d+)\}/g, (_, n) => String(args[Number(n)])) } };
+		const { agentActions, targetOf } = withModules({ vscode: api, '../pickers/stepping': {
 			Flow: class { async text(options: unknown) { renames.push(options); return '  New name  '; } close() { } }
 		} })<typeof import('../ui/commands/agent')>(require.resolve('../ui/commands/agent'));
-		const registration = registerFrameworkAgentCommands({
-			agents: { get: id => entries.get(id) },
-			model: {
-				selectedAgent: () => ({ run: selected.id, ended: selected.lifecycle === 'ended' }),
-				move: (id: RunFacts['id'], by: -1 | 1) => {
-					done.push(['move', id, by]);
-					return true;
-				}
-			} as never,
-			actions: {
-				open: async id => { done.push(['open', id]); return true; },
+		const agents = { get: (id: string) => entries.get(id) };
+		const model = { selectedAgent: () => ({ run: local.id, canMoveUp: false, canMoveDown: false }) } as never;
+		const card = { webview: 'facade.agents', webviewSection: 'agent', run_id: remote.id, preventDefaultContextMenuItems: true };
+		assert.deepStrictEqual([targetOf(card, model, agents, false), targetOf(undefined, model, agents, true), targetOf(undefined, model, agents, false),
+			targetOf({ run_id: 'gone/a9' }, model, agents, true)], [remote.id, local.id, undefined, undefined]);
+		assert.throws(() => targetOf({ run: remote.id }, model, agents, true), /run_id/);
+		const actions = agentActions({
+			agents: {
+				...agents,
 				stop: async id => { done.push(['stop', id]); },
-				remove: async id => { done.push(['remove', id]); },
 				setPinned: async (id, value) => { done.push(['pin', id, value]); },
 				rename: async (id, name) => { done.push(['rename', id, name]); }
 			},
-			stopAgent: async () => { done.push(['stop-picker']); },
+			repeated: () => false,
 			notifyError: text => assert.fail(text)
 		});
-		const card = { webview: 'facade.agents', webviewSection: 'agent', run_id: remote.id, preventDefaultContextMenuItems: true };
-		const invoke = (name: string, target?: unknown) => registered.get(`facade.${name}`)!(target);
-		assert.strictEqual(await invoke('openTerminal', card), false);
-		await invoke('stopAgent', card);
-		await invoke('pinAgent', card);
-		await assert.rejects(async () => invoke('deleteAgent', { run: remote.id }), /run_id/);
+		// A pinned card is not pinned again
+		await actions.setPinned(remote.id, true);
 		assert.strictEqual(done.length, 0);
-		assert.strictEqual(await invoke('openTerminal'), true);
-		await invoke('stopAgent');
-		await invoke('deleteAgent', card);
-		await invoke('pinAgent');
-		await invoke('unpinAgent', card);
-		await invoke('renameAgent', card);
-		await invoke('copyAgentReference', card);
+		await actions.stopAgent(local.id);
+		await actions.setPinned(local.id, true);
+		await actions.setPinned(remote.id, false);
+		await actions.renameAgent(remote.id);
 		entries.set(remote.id, { ...remote, address: undefined, name: '' });
-		await invoke('renameAgent', card);
-		await invoke('moveUp', card);
-		selected = remote;
-		await invoke('moveDown', { ...card, run_id: local.id });
+		await actions.renameAgent(remote.id);
 		assert.deepStrictEqual(done, [
-			['open', local.id], ['stop-picker'], ['remove', remote.id],
-			['pin', local.id, true], ['pin', remote.id, false], ['rename', remote.id, 'New name'], ['copy', remote.address],
-			['rename', remote.id, 'New name'], ['move', remote.id, -1], ['move', local.id, 1]
+			['stop', local.id], ['pin', local.id, true], ['pin', remote.id, false], ['rename', remote.id, 'New name'], ['rename', remote.id, 'New name']
 		]);
 		assert.deepStrictEqual(renames, [
-			{ title: 'Rename Agent', value: remote.name, placeholder: 'Leave blank to choose a name automatically', prompt: 'Rename a3@0f12abcd' },
-			{ title: 'Rename Agent', value: '', placeholder: 'Leave blank to choose a name automatically' }
+			{ title: 'Rename Agent · a3@0f12abcd', value: remote.name, placeholder: 'Enter a new name, or leave blank to auto-assign' },
+			{ title: 'Rename Agent', value: '', placeholder: 'Enter a new name, or leave blank to auto-assign' }
 		]);
-		assert.deepStrictEqual(['dismissAgent', 'goToAgent', 'hideAgent', 'moveUp', 'moveDown'].map(name => registered.has(`facade.${name}`)), [false, false, false, true, true]);
-		registration.forEach(each => each.dispose());
+	});
+
+	test('AGENT-18, EXT-12: a Pin or Unpin from a card that fails says Could not pin {0}: {1}. or Could not unpin {0}: {1}.', async () => {
+		const said: string[] = [];
+		const unpinned = { ...FACTS, id: 'workstation/a3', address: 'a3@workstation', pinnable: true };
+		const pinned = { ...FACTS, id: 'workstation/a4', address: 'a4@workstation', pin: 'pin-a4' } satisfies RunFacts;
+		const entries = new Map<string, RunFacts>([[unpinned.id, unpinned], [pinned.id, pinned]]);
+		const api = { l10n: { t: (value: string, ...args: unknown[]) => value.replace(/\{(\d+)\}/g, (_, n) => String(args[Number(n)])) } };
+		const { agentActions } = withModules({ vscode: api })<typeof import('../ui/commands/agent')>(require.resolve('../ui/commands/agent'));
+		const actions = agentActions({
+			agents: {
+				get: id => entries.get(id),
+				stop: async () => assert.fail('no stop'),
+				rename: async () => assert.fail('no rename'),
+				setPinned: async () => { throw new Error('the disk is full.'); }
+			},
+			repeated: () => false,
+			notifyError: text => said.push(text)
+		});
+		await actions.setPinned(unpinned.id, true);
+		await actions.setPinned(pinned.id, false);
+		assert.deepStrictEqual(said, ['Could not pin Ada Lovelace: the disk is full.', 'Could not unpin Ada Lovelace: the disk is full.']);
 	});
 });

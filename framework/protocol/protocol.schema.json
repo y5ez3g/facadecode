@@ -1362,7 +1362,7 @@
         },
         "overrides": {
           "$ref": "#/$defs/Overrides",
-          "description": "Whether a start can choose its model and its effort (CLIS-1.4)."
+          "description": "Whether a start can choose its model and its effort (SET-12)."
         }
       },
       "required": [
@@ -1371,7 +1371,7 @@
         "available",
         "overrides"
       ],
-      "description": "A CLI a start can run: an entry of Facade Framework's settings file (CONFIGURATION-2.1)."
+      "description": "A CLI a start can run: an entry of Facade Framework's settings file (SET-6, SET-8, SET-17)."
     },
     "CliListArgs": {
       "type": "object",

@@ -34,16 +34,27 @@ class DocsCheckTest(unittest.TestCase):
             '```',
             f'| See {rule("NET", 6)} | in a later word of the first cell |',
         )))
-        self.write('docs/extension/rules.md', f'1. **{rule("NET", 7)}** Outside the Framework docs.')
-        self.assertEqual(defined_rules(self.root), {rule('NET', 1), rule('NET', 2), rule('NET', 3)})
+        self.write('docs/extension/spec/pickers.md', '\n'.join((
+            f'1. **{rule("PICK", 1)}** A rule of the Extension in its own documents.',
+            f'| {rule("PICK", 2)} | WHEN a rule is in the Reference, THE check MUST find it. |',
+            f'1. **{rule("NET", 7)}** A Framework prefix outside the Framework docs.',
+        )))
+        self.write('docs/framework/spec/overview.md', f'1. **{rule("PICK", 3)}** An Extension prefix in the Framework docs.')
+        self.assertEqual(defined_rules(self.root),
+                         {rule('NET', 1), rule('NET', 2), rule('NET', 3), rule('PICK', 1), rule('PICK', 2)})
 
     def test_code_and_tests_must_cite_defined_rules(self):
         self.write('docs/framework/spec/network.md', f'1. **{rule("NET", 1)}** Defined.')
+        self.write('docs/extension/spec/panel.md', f'| {rule("VIEW", 5)} | Defined. |')
         self.write('framework/crates/daemon/src/lib.rs', f'// {rule("NET", 1)} and {rule("NET", 2)}\n')
         self.write('extension/src/core/ports.ts', f'/** {rule("SET", 3)}. */\n')
+        self.write('extension/media/panel.css', f'/* {rule("VIEW", 5)} */\n')
+        self.write('extension/scripts/package.mjs', f'// {rule("DEV", 6)}\n')
         self.write('ci/test_example.py', f'# {rule("ENG", 4)}\n# {rule("ENG", 4)}\n')
-        self.assertEqual(set(cited_rules(self.root)), {rule('NET', 1), rule('NET', 2), rule('SET', 3), rule('ENG', 4)})
+        self.assertEqual(set(cited_rules(self.root)),
+                         {rule('NET', 1), rule('NET', 2), rule('SET', 3), rule('ENG', 4), rule('VIEW', 5), rule('DEV', 6)})
         self.assertEqual(problems(self.root), [
+            f'extension/scripts/package.mjs:1: rule {rule("DEV", 6)} is not defined in docs/extension/',
             f'ci/test_example.py:1: rule {rule("ENG", 4)} is not defined in docs/framework/ (and 1 more places)',
             f'framework/crates/daemon/src/lib.rs:1: rule {rule("NET", 2)} is not defined in docs/framework/',
             f'extension/src/core/ports.ts:1: rule {rule("SET", 3)} is not defined in docs/framework/',
@@ -57,11 +68,13 @@ class DocsCheckTest(unittest.TestCase):
         self.assertEqual(set(cited_rules(self.root)), {rule('NET', 6), rule('START', 7)})
 
     def test_only_code_in_the_checked_folders_counts(self):
-        for path in ('framework/rules/claude.json', 'framework/vendor/vte/src/lib.rs', 'extension/scripts/l10n.mjs',
+        for path in ('framework/rules/claude.json', 'framework/vendor/vte/src/lib.rs', 'extension/l10n/bundle.l10n.json',
+                     'extension/media/settings.schema.json', 'extension/node_modules/x/index.js',
                      'docs/framework/notes.md'):
             self.write(path, rule('NET', 1))
         self.write('framework/rules/claude.toml', f'# {rule("START", 2)}\n')
-        self.assertEqual(set(cited_rules(self.root)), {rule('START', 2)})
+        self.write('extension/scripts/l10n.mjs', f'// {rule("DEV", 3)}\n')
+        self.assertEqual(set(cited_rules(self.root)), {rule('START', 2), rule('DEV', 3)})
 
     def test_relative_links_must_name_an_existing_file_in_the_same_case(self):
         self.write('README.md', '[Docs](docs/guide.md) [Missing](docs/missing.md) [Root](./)')
@@ -83,6 +96,7 @@ class DocsCheckTest(unittest.TestCase):
         self.write('framework/README.md', '[Gone](protocol/GONE.md)')
         self.write('framework/vendor/vte/README.md', '[Upstream](missing.md)')
         self.write('extension/README.md', '[Not checked here](missing.md)')
+        self.write('docs/plans/155-feature/notes.md', '[A working file, never committed](missing.md)')
         self.assertEqual(broken_links(self.root), [
             'README.md:1: no file docs/missing.md for the link docs/missing.md',
             'docs/guide.md:1: no file docs/Other.md for the link Other.md',

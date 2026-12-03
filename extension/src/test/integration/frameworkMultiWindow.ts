@@ -9,7 +9,7 @@ import * as net from 'net';
 import * as path from 'path';
 import { createInterface } from 'readline';
 import { isDeepStrictEqual } from 'util';
-import type { AgentInfo, AgentRef, DaemonHelloResult, HelloParams, HelloResult, InspectResult } from '../../base/frameworkProtocol';
+import type { AgentInfo, DaemonHelloResult, HelloParams, HelloResult, InspectResult } from '../../base/frameworkProtocol';
 import { isProcessRunning } from '../../base/system';
 import type { FrameworkPin } from '../../core/ports';
 import { freePort, Workbench } from './cdpInput';
@@ -123,8 +123,17 @@ export async function withFrameworkWindows(files: WindowFiles, start: StartEdito
 async function expectListed(window: DrivenWindow, id: string): Promise<void> {
 	await until(`${id}'s running card with no terminal in ${window.ready.folder}`, async () => {
 		const { cards, terminals } = await window.act<WindowView>({ kind: 'snapshot' });
-		return terminals === 0 && cards.some(card => card.id === id && card.running && !card.pinned && card.column === null) || undefined;
+		return terminals === 0 && cards.some(card => card.id === id && !card.pinned && card.column === null) || undefined;
 	});
+}
+
+/** A running agent of another workspace: no card under Auto, counted as hidden, with `terminals` tabs open (PICK-11). */
+async function expectHidden(window: DrivenWindow, id: string, terminals: number): Promise<void> {
+	let last: WindowView | undefined;
+	await until(`${id} hidden in ${window.ready.folder} with ${terminals} terminal tabs`, async () => {
+		last = await window.act<WindowView>({ kind: 'snapshot' });
+		return !last.cards.some(card => card.id === id) && last.hidden >= 1 && last.terminals === terminals || undefined;
+	}).catch(error => { throw new Error(`${(error as Error).message}: ${JSON.stringify(last)}`); });
 }
 
 async function expectAgent(window: DrivenWindow, id: string, pinned: boolean): Promise<void> {
@@ -134,7 +143,7 @@ async function expectAgent(window: DrivenWindow, id: string, pinned: boolean): P
 			last = await window.act<WindowView>({ kind: 'snapshot' });
 			const { cards, terminals } = last;
 			return cards.length === 1 && cards[0].id === id && cards[0].pinned === pinned && cards[0].column !== null
-				&& terminals === 1 && cards[0].running || undefined;
+				&& terminals === 1 || undefined;
 		});
 	} catch (error) {
 		console.error(`Last window state in ${window.ready.folder}:`, JSON.stringify(last));
@@ -142,7 +151,7 @@ async function expectAgent(window: DrivenWindow, id: string, pinned: boolean): P
 	}
 }
 
-/** An expired agent with a missing session and a deliberately unpinned agent on the same real reopen. */
+/** An expired agent with a missing session, stopped from the command line with its Pin kept, and an agent whose Pin the person's Stop removed, on the same real reopen. */
 export async function missingSessionUnpin(open: OpenWindow, folder: string, env: NodeJS.ProcessEnv): Promise<void> {
 	const home = env.FACADE_HOME!;
 	const first = await open(folder, 'pins');
@@ -161,10 +170,10 @@ export async function missingSessionUnpin(open: OpenWindow, folder: string, env:
 	assert.deepStrictEqual([pin.machine_id, pin.conversation.sessionId], [first.ready.machineId, missing.session]);
 	const pins = () => (JSON.parse(fs.readFileSync(file, 'utf8')) as { pins: FrameworkPin[] }).pins.map(each => each.agent).sort();
 	assert.deepStrictEqual(pins(), [missing.id, unpinned.id].sort());
-	await first.act({ kind: 'stop', agent: missing.id });
+	// A stop from the command line keeps the Pin; the person's Stop removes it (AGENT-13, AGENT-21)
+	await first.act({ kind: 'shell-stop', agent: missing.id });
 	await first.act({ kind: 'stop', agent: unpinned.id });
-	await first.act({ kind: 'unpin', agent: unpinned.id });
-	assert.deepStrictEqual(pins(), [missing.id], 'only the other Pin remains on disk before reopening');
+	assert.deepStrictEqual(pins(), [missing.id], 'only the Pin of the agent stopped from the command line remains on disk before reopening');
 	await first.close();
 	await until('the isolated Facade Framework daemon to idle out before aging the fixture', () => !frameworkListens(home) || undefined, 45_000);
 
@@ -194,7 +203,7 @@ export async function missingSessionUnpin(open: OpenWindow, folder: string, env:
 	const removed = await callInFramework(home, 'agent.inspect', { target: { machine_id: pin.machine_id, agent_id: missing.id } });
 	assert.ok('error' in removed, JSON.stringify(removed));
 	assert.deepStrictEqual([removed.error.data.reason, removed.error.data.details?.record_removal], ['not_found', 'expired']);
-	const notice = `Removed the Pin for ${pin.name} because its saved session is gone.`;
+	const notice = `Removed Pin for ${pin.name} because its saved session is no longer available.`;
 	const workbench = await reopened.workbench();
 	try {
 		await reopened.act({ kind: 'show-notifications' });
@@ -207,15 +216,15 @@ export async function missingSessionUnpin(open: OpenWindow, folder: string, env:
 	}
 	assert.deepStrictEqual(pins(), [], 'the confirmed-missing session clears its Pin');
 	const view = await reopened.act<WindowView>({ kind: 'snapshot' });
-	assert.deepStrictEqual(view.cards.map(card => [card.id, card.running, card.pinned]), [[unpinned.id, false, false]]);
+	assert.deepStrictEqual(view.cards, [], 'an ended agent has no card');
 	assert.strictEqual(view.terminals, 0);
 	const { agent } = await reopened.act<InspectResult>({ kind: 'inspect', agent: unpinned.id });
 	assert.deepStrictEqual([agent.process, agent.session], ['ended', unpinned.session]);
-	assert.strictEqual(fs.readFileSync(transcript(unpinned), 'utf8'), validSession, 'the intentionally unpinned session remains available');
+	assert.strictEqual(fs.readFileSync(transcript(unpinned), 'utf8'), validSession, 'the session whose Pin the person\'s Stop removed remains available');
 	assert.deepStrictEqual((await frameworkCall(home, 'agent.list', {})).agents, []);
 	await reopened.close();
-	assert.deepStrictEqual(launches(), original, 'neither the missing nor the deliberately unpinned session launched');
-	console.log('  ✔ Missing session removed its Pin and showed the workbench notice. Unpin prevented a second launch. ' +
+	assert.deepStrictEqual(launches(), original, 'neither the missing session nor the one the person stopped launched');
+	console.log('  ✔ Missing session removed its Pin and showed the workbench notice. The person\'s Stop prevented a second launch. ' +
 		JSON.stringify({ home, expired: missing.id, unpinned: unpinned.id, notice, launches: original }));
 }
 
@@ -230,10 +239,21 @@ export async function activationFailure(open: OpenWindow, folder: string, env: N
 	const workbench = await window.workbench();
 	try {
 		await window.act({ kind: 'show-notifications' });
-		const message = await until('the startup failure naming the Facade Framework executable', async () =>
-			workbench.cdp.evaluate<string | undefined>(`Array.from(document.querySelectorAll('.notification-list-item-message'))
-				.map(node => node.textContent?.trim()).find(text => text?.includes(${JSON.stringify(faultProgram)}))`));
-		assert.match(message, /Could not start|Could not run/u);
+		// WIN-17: a program that cannot start is Windows Security's block on Windows, with Learn More and no Reload Window;
+		// elsewhere the generic sentence with its innermost reason, the failed step in the log alone
+		const notice = await until('the startup failure notification', async () => workbench.cdp.evaluate<{ message: string; buttons: string[] } | undefined>(
+			`Array.from(document.querySelectorAll('.notification-list-item')).map(item => ({
+				message: (item.querySelector('.notification-list-item-message')?.textContent ?? '').trim(),
+				buttons: Array.from(item.querySelectorAll('.monaco-button')).map(button => (button.textContent ?? '').trim()).filter(Boolean)
+			})).find(each => /Windows Security blocked Facade Framework|Could not start Facade Framework/.test(each.message))`));
+		if (process.platform === 'win32') {
+			assert.deepStrictEqual(notice, { message: 'Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings.', buttons: ['Learn More'] });
+		} else {
+			assert.match(notice.message, /^Could not start Facade Framework: .+[^.]\.$/u);
+			assert.ok(!notice.message.includes('Could not run'), `the failed step stays in the log: ${notice.message}`);
+			assert.ok(notice.buttons.includes('Show Log'), JSON.stringify(notice));
+		}
+		assert.ok(faultProgram, 'the extension\'s program was replaced by a folder');
 	} finally {
 		workbench.cdp.close();
 	}
@@ -280,7 +300,8 @@ export async function incompatibleActivation(open: OpenWindow, folder: string, e
 		error => { console.error(error); process.exit(1); },
 	);
 	process.once('SIGTERM', terminate);
-	const reason = 'Facade Framework did not select an offered daemon API version.';
+	// WIN-16: Facade Framework of another version has its own words and no action
+	const reason = 'Facade Framework on this machine is a different version. Update Facade Extension, then reload the window.';
 	try {
 		await new Promise<void>((resolve, reject) => {
 			server.once('error', reject);
@@ -446,15 +467,20 @@ export async function shellHandoff(open: OpenWindow, folder: string, facade: str
 	assert.notStrictEqual(restored.pid, before.pid);
 	assert.deepStrictEqual(starts().slice(priorStarts), [restored.pid], 'reopening started the saved Pin once');
 	await restoredPeer.act({ kind: 'close-shell-view', name });
-	await until('closing the view to keep the card and Pin', async () => {
+	// TAB-28: closing a tab that shows its Pin mark Unpins the agent; the card stays while the agent runs.
+	await until('closing the marked tab to keep the card and Unpin it', async () => {
 		const peer = await restoredPeer.act<WindowView>({ kind: 'snapshot' });
-		return peer.terminals === 0 && peer.cards.some(card => card.name === name && card.pinned && card.running) || undefined;
+		return peer.terminals === 0 && peer.cards.some(card => card.name === name && !card.pinned) || undefined;
 	});
-	checkSavedPin();
+	await until('the Unpin to leave the saved roster', () => {
+		const saved = roster();
+		return saved.pins.length === 0 && saved.members.length === 1 || undefined;
+	});
+	assert.deepStrictEqual(roster().members, [before.reference]);
 	assert.strictEqual((await inspect()).pid, restored.pid, 'closing the view leaves the resumed agent running');
 	await restoredPeer.act({ kind: 'open-shell-agent', name, address, text: 'reopened before removal' });
 	await Promise.all([restoredWindow.close(), restoredPeer.close()]);
-	console.log('  ✔ Both windows shared the Pin, reopened one original session, and closing its tab kept the card and Pin');
+	console.log('  ✔ Both windows shared the Pin, reopened one original session, and closing its marked tab kept the card and Unpinned it');
 
 	const reference = before.reference;
 	assert.deepStrictEqual(await frameworkCall(home, 'agent.remove', { target: reference }), { reference, address });
@@ -523,7 +549,7 @@ export async function sharedAttachJourney(open: OpenWindow, folder: string, faca
 	run(replacement ?? facade, 'stop', address);
 }
 
-/** RULES-6.3. Real Shell and VS Code views apply a shared grid and keep their own capacity. */
+/** TAB-21. Real Shell and VS Code views apply a shared grid and keep their own capacity. */
 async function sharedShellAttach(window: DrivenWindow, folder: string, facade: string, env: NodeJS.ProcessEnv, address: string, editorText: string): Promise<void> {
 	const initial = await window.act<AttachView>({ kind: 'shell-attach-view' });
 	assert.deepStrictEqual(initial.grid, initial.capacity);
@@ -577,7 +603,7 @@ async function expectViews(window: DrivenWindow, agent: string, count: number): 
 		(await window.act<InspectResult>({ kind: 'inspect', agent })).viewers.length === count || undefined);
 }
 
-/** Both workspaces list the same run, open their own views and restore one process from their Pins. */
+/** Both workspaces reach the same run, open their own views and restore one process from their Pins. */
 export async function frameworkMultiWindow(open: OpenWindow, journey: WindowJourney): Promise<void> {
 	const { folder, peer, home, remote } = journey;
 	let machineId: string | undefined;
@@ -599,15 +625,17 @@ export async function frameworkMultiWindow(open: OpenWindow, journey: WindowJour
 	const screen = 'Shared agent screen';
 	const before = await first.act<RunningAgent>({ kind: 'start', screen });
 	await expectAgent(first, before.id, false);
+	// The other workspace's Auto leaves out an agent of this one; opening it there adds nothing (PICK-11, PICK-45)
 	const other = await start(peer, 'b');
-	await expectListed(other, before.id);
+	await expectHidden(other, before.id, 0);
 	assertSameRun(await other.act<RunningAgent>({ kind: 'adopt', agent: before.id }), before);
-	await expectAgent(other, before.id, false);
+	await expectHidden(other, before.id, 1);
 	await expectViews(first, before.id, 2);
 
 	const sender = await other.act<RunningAgent>({ kind: 'start' });
 	await other.act({ kind: 'send', to: before.id, text: 'Message from the other workspace' });
-	await other.act({ kind: 'remove', agent: sender.id });
+	await other.act({ kind: 'stop', agent: sender.id });
+	// A Pin adds the agent to its workspace (PICK-11 ③)
 	await first.act({ kind: 'pin', agent: before.id });
 	await other.act({ kind: 'pin', agent: before.id });
 	await first.close();
@@ -618,14 +646,14 @@ export async function frameworkMultiWindow(open: OpenWindow, journey: WindowJour
 	await expectAgent(firstBack, before.id, true);
 	await expectViews(other, before.id, 2);
 	assertSameRun(await firstBack.act<RunningAgent>({ kind: 'running', agent: before.id, screen }), before);
-	console.log('  ✔ Both windows list the same agent and open their own views of its process and screen');
+	console.log('  ✔ Both windows reach the same agent and open their own views of its process and screen');
 
-	await firstBack.act({ kind: 'stop', agent: before.id });
+	// A stop from the command line keeps both workspaces' Pins; the card leaves each window (AGENT-14)
+	await firstBack.act({ kind: 'shell-stop', agent: before.id });
 	await other.act({ kind: 'wait-for-exit', pid: before.pid });
-	await until('both workspaces to retain the stopped agent and its Pin', async () => {
+	await until('both workspaces to drop the stopped agent\'s card and tab', async () => {
 		const views = await Promise.all([firstBack, other].map(window => window.act<WindowView>({ kind: 'snapshot' })));
-		return views.every(view => view.terminals === 0 && view.cards.length === 1 &&
-			view.cards[0].id === before.id && view.cards[0].pinned && !view.cards[0].running) || undefined;
+		return views.every(view => view.terminals === 0 && view.cards.length === 0) || undefined;
 	});
 	await Promise.all([firstBack.close(), other.close()]);
 	const restored = await Promise.all([start(folder, 'a'), start(peer, 'b')]);
@@ -637,21 +665,20 @@ export async function frameworkMultiWindow(open: OpenWindow, journey: WindowJour
 	console.log('  ✔ Both Pins restore the same stopped agent with its original session');
 
 	if (remote === null) {
-		await removeAndResume(restored, home, left);
+		await personStop(restored, home, left);
 	} else {
-		await restored[0].act({ kind: 'remove', agent: before.id });
+		await restored[0].act({ kind: 'stop', agent: before.id });
 	}
 	await worktreeLifetime(restored[0], restored[1]);
 	await Promise.all(restored.map(window => window.close()));
 	await sameWorkspace(start, journey);
 }
 
-/** Remove running and stopped workspace members, preserving their native session (RULES-6.2, 6.3). */
-async function removeAndResume(windows: readonly DrivenWindow[], home: string, live: RunningAgent): Promise<void> {
+/** The person's Stop Agent ends a pinned agent at once: its card and tabs leave every window, and its workspace's Pin goes (AGENT-13). */
+async function personStop(windows: readonly DrivenWindow[], home: string, live: RunningAgent): Promise<void> {
 	const source = windows[0];
 	const machine = source.ready.machineId;
 	assert.ok(machine);
-	const reference = (id: string): AgentRef => ({ machine_id: machine, agent_id: id });
 	const workspaces = path.join(home, 'extension', 'workspaces');
 	const savedPins = (id: string) => fs.readdirSync(workspaces).filter(key => {
 		const file = path.join(workspaces, key, 'orchestrator-workspace.json');
@@ -659,46 +686,19 @@ async function removeAndResume(windows: readonly DrivenWindow[], home: string, l
 		const { pins } = JSON.parse(fs.readFileSync(file, 'utf8')) as { readonly pins: readonly FrameworkPin[] };
 		return pins.some(pin => pin.machine_id === machine && pin.agent === id);
 	});
-	const assertRemoved = async (id: string) => {
-		await until(`${id}'s cards, native tabs and saved Pins to clear`, async () => {
-			const views = await Promise.all(windows.map(window => window.act<WindowView>({ kind: 'snapshot' })));
-			return views.every(view => view.cards.length === 0 && view.terminals === 0) && savedPins(id).length === 0 || undefined;
-		});
-		const reply = await callInFramework(home, 'agent.inspect', { target: reference(id) });
-		assert.ok('error' in reply, JSON.stringify(reply));
-		assert.deepStrictEqual([reply.error.data.reason, reply.error.data.details?.record_removal], ['not_found', 'removed']);
-	};
-	const findSaved = () => until('the exact native session to be discoverable in this workspace', async () => {
-		const { items } = await frameworkCall(home, 'agent.resume_list', {
-			folder: source.ready.folder, scope: { kind: 'local' }, folder_scope: 'cwd'
-		});
-		return items.find(item => item.target.kind === 'session' && item.session === live.session
-			&& item.machine_id === machine && normalizeDriveLetter(item.folder) === normalizeDriveLetter(live.cwd));
-	});
 
 	await until('both running-agent Pins to be saved', () => savedPins(live.id).length === 2 || undefined);
-	await source.act({ kind: 'remove', agent: live.id });
+	await source.act({ kind: 'stop', agent: live.id });
 	await source.act({ kind: 'wait-for-exit', pid: live.pid });
-	await assertRemoved(live.id);
-	const saved = await findSaved();
-	const resumed = await source.act<RunningAgent>({
-		kind: 'resume-saved', cli: saved.cli, session: saved.session, selector: saved.session_selector ?? saved.session.slice(0, 8)
+	await until(`${live.id}'s cards and native tabs to clear`, async () => {
+		const views = await Promise.all(windows.map(window => window.act<WindowView>({ kind: 'snapshot' })));
+		return views.every(view => view.cards.length === 0 && view.terminals === 0) || undefined;
 	});
-	assert.notStrictEqual(resumed.id, live.id, 'Resume Agent gives the saved session a fresh identity');
-	assert.deepStrictEqual([resumed.session, normalizeDriveLetter(resumed.cwd)], [live.session, normalizeDriveLetter(live.cwd)]);
-	await source.act({ kind: 'pin', agent: resumed.id });
-	await expectAgent(source, resumed.id, true);
-	await until('the resumed agent Pin to be saved', () => savedPins(resumed.id).length === 1 || undefined);
-	await source.act({ kind: 'stop', agent: resumed.id });
-	await source.act({ kind: 'wait-for-exit', pid: resumed.pid });
-	const stopped = await source.act<WindowView>({ kind: 'snapshot' });
-	assert.deepStrictEqual(stopped.cards.map(card => [card.id, card.pinned, card.running]), [[resumed.id, true, false]]);
-	assert.strictEqual(stopped.terminals, 0, 'Stop detached the tab');
-	assert.strictEqual(savedPins(resumed.id).length, 1, 'Stop retained the saved Pin');
-	await source.act({ kind: 'remove', agent: resumed.id });
-	await assertRemoved(resumed.id);
-	await findSaved();
-	console.log('  ✔ Remove cleared running and stopped cards, native tabs and saved Pins, and Resume kept the native session under a new identity');
+	// Both workspaces pinned it: the person's Stop removes the Pin of the workspace it was asked in
+	await until('the person\'s Stop to remove its workspace\'s Pin', () => savedPins(live.id).length < 2 || undefined);
+	const { agent } = await source.act<InspectResult>({ kind: 'inspect', agent: live.id });
+	assert.deepStrictEqual([agent.process, agent.session], ['ended', live.session], 'the stopped agent keeps its record and session for Resume Agent');
+	console.log('  ✔ The person\'s Stop cleared the cards, native tabs and its workspace\'s Pin, keeping the record');
 }
 
 async function worktreeLifetime(source: DrivenWindow, peer: DrivenWindow): Promise<void> {
@@ -716,7 +716,7 @@ async function worktreeLifetime(source: DrivenWindow, peer: DrivenWindow): Promi
 	if (!cwdLocksWorktree) { await source.act({ kind: 'delete-worktree', folder: agent.cwd }); }
 	const kept = await peer.act<RunningAgent>({ kind: 'running', agent: agent.reference.agent_id });
 	assertSameRun(kept, adopted, 'the peer holds the original worktree agent');
-	await peer.act({ kind: 'remove', agent: agent.reference.agent_id });
+	await peer.act({ kind: 'stop', agent: agent.reference.agent_id });
 	await peer.act({ kind: 'wait-for-exit', pid: adopted.pid });
 	if (cwdLocksWorktree) { await source.act({ kind: 'delete-worktree', folder: agent.cwd }); }
 	console.log('  ✔ The peer attaches to the original worktree process, and Git removes its directory');
@@ -751,8 +751,7 @@ async function sameWorkspace(open: OpenWindow, journey: WindowJourney): Promise<
 		return { column: snapshot.cards.find(each => each.id === id)?.column, filter: snapshot.filter };
 	};
 	const before = await Promise.all([presentation(left, agentLeft.id), presentation(right, agentRight.id)]);
-	assert.strictEqual(before[0].filter?.kind, 'agents');
-	assert.strictEqual(before[1].filter, undefined);
+	assert.deepStrictEqual(before.map(each => each.filter), ['all', 'workspace'], 'each window has its own filter');
 	assert.deepStrictEqual(before.map(each => each.column), [2, 1]);
 
 	await Promise.all([left.close({ waitForExit: true }), right.close({ waitForExit: true })]);
@@ -766,7 +765,7 @@ async function sameWorkspace(open: OpenWindow, journey: WindowJourney): Promise<
 		});
 	}
 	const filters = await Promise.all([presentation(firstBack, agentLeft.id), presentation(secondBack, agentRight.id)]);
-	assert.deepStrictEqual(filters.map(each => each.filter), before.map(each => each.filter));
+	assert.deepStrictEqual(filters.map(each => each.filter), before.map(each => each.filter), 'each window kept its own filter');
 	await expectViews(firstBack, agentLeft.id, 2);
 	await expectViews(secondBack, agentRight.id, 2);
 	console.log('  ✔ Two windows persist both Pins and keep their filters separate');

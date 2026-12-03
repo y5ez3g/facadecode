@@ -12,26 +12,21 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import type { HelloResult, StartArgs } from '../../base/frameworkProtocol';
 import type { FrameworkPin } from '../../core/ports';
-import type { PanelState } from '../../webview/protocol';
-import { frameworkCall, helloInFramework, normalizeDriveLetter, until } from './editors';
-import { RESUME_PICKER_STATE, type ResumePickerState } from './resumePickerFixture';
-import { agentTab, facade, hasAgentTab, inspect, keepConversation, newCard, pin, resumeCard, running, state, stop } from './frameworkWindowDriver';
+import { agentNumber, frameworkCall, helloInFramework, normalizeDriveLetter, until } from './editors';
+import { agentTab, facade, hasAgentTab, inspect, keepConversation, newCard, pin, resumeCard, running, state } from './frameworkWindowDriver';
 import type { WindowTerminalIdentity } from '../../base/windowIdentity';
-import type { OwnerClaim } from '../../base/ownership';
 
 type Action =
 	| { readonly kind: 'snapshot' | 'filter' | 'window-component' | 'terminal-owner' | 'show-notifications' | 'show-failure-panel' | 'request-refused-agent' }
 	| { readonly kind: 'pin-owned'; readonly run: string }
 	| { readonly kind: 'panel-generation' }
-	| { readonly kind: 'stale-owner'; readonly previous: OwnerClaim; readonly current: OwnerClaim; readonly page: string; readonly runs: readonly [string, string] }
 	| { readonly kind: 'open-shell-agent'; readonly name: string; readonly address: string; readonly text: string }
 	| { readonly kind: 'shell-attach-view'; readonly grid?: vscode.TerminalDimensions; readonly text?: string; readonly resize?: boolean }
 	| { readonly kind: 'settings-path'; readonly file: string }
 	| { readonly kind: 'shell-pin'; readonly name: string; readonly set?: boolean; readonly verifyOpen?: string }
 	| { readonly kind: 'close-shell-view'; readonly name: string }
 	| { readonly kind: 'start'; readonly screen?: string; readonly secondGroup?: boolean }
-	| { readonly kind: 'adopt' | 'resume' | 'pin' | 'unpin' | 'stop' | 'remove' | 'inspect' | 'saved-pin'; readonly agent: string }
-	| { readonly kind: 'resume-saved'; readonly session: string; readonly cli: string; readonly selector: string }
+	| { readonly kind: 'adopt' | 'resume' | 'pin' | 'unpin' | 'stop' | 'shell-stop' | 'inspect' | 'saved-pin'; readonly agent: string }
 	| { readonly kind: 'remote-card'; readonly agent: string }
 	| { readonly kind: 'running'; readonly agent: string; readonly screen?: string }
 	| { readonly kind: 'send'; readonly to: string; readonly text: string }
@@ -55,10 +50,13 @@ export interface SavedPin {
 	readonly pin: FrameworkPin;
 }
 
+/** The panel's cards - running agents its filter shows - with the running agents it hides, and the window's agent tabs. */
 export interface WindowView {
-	readonly cards: readonly { readonly id: string; readonly name: string; readonly pinned: boolean; readonly column: number | null; readonly running: boolean }[];
+	readonly cards: readonly { readonly id: string; readonly name: string; readonly pinned: boolean; readonly column: number | null }[];
+	readonly hidden: number;
 	readonly terminals: number;
-	readonly filter?: PanelState['filter'];
+	/** The panel's filter key: `workspace`, `all` or its locations' (PICK-11). */
+	readonly filter: string;
 }
 
 export interface AttachView {
@@ -88,22 +86,49 @@ async function view(): Promise<WindowView> {
 	const panel = await state();
 	return {
 		cards: panel.cards.map(card => ({
-			id: card.alias, name: card.name, pinned: card.pinned === true,
-			column: agentTab(card)?.group.viewColumn ?? null, running: card.orchestrator?.running === true
+			id: agentNumber(card), name: card.name, pinned: card.pinned === true, column: agentTab(card)?.group.viewColumn ?? null
 		})),
-		terminals: vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(tab => tab.input instanceof vscode.TabInputTerminal).length,
-		filter: panel.filter
+		hidden: panel.hidden,
+		filter: panel.filter,
+		terminals: vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(tab => tab.input instanceof vscode.TabInputTerminal).length
 	};
 }
 
-async function openCard(reference: string): Promise<PanelState['cards'][number]> {
+/** Opens a running agent's terminal, as Go to Agent and a card do; opening adds it to no workspace (PICK-45, PICK-11). */
+async function openCard(reference: string): Promise<{ readonly runId: string; readonly name: string }> {
 	const { agent } = await inspect(reference);
 	assert.strictEqual(agent.process, 'running', `${agent.address} is running`);
-	const run = `${agent.reference.machine_id}/${agent.reference.agent_id}`;
-	const card = await until(`${agent.address}'s automatically listed card`, async () =>
-		(await state()).cards.find(each => each.runId === run && each.orchestrator?.running));
-	assert.strictEqual(await vscode.commands.executeCommand('facade.openTerminal', { run_id: run }), true);
-	return card;
+	const opened = { runId: runOf(agent.reference), name: agent.name };
+	await vscode.commands.executeCommand('facade.openAgent', { run_id: opened.runId });
+	await until(`${agent.address}'s terminal tab`, () => hasAgentTab(opened) || undefined);
+	return opened;
+}
+
+/**
+ * Filter Agents set to All: a filter of this window's own, saved with its workspace state (PICK-12). All is one of
+ * the picker's first two rows; each try checks the next of them and keeps the one whose check sets the panel's filter to all.
+ */
+async function filterAllAgents(): Promise<void> {
+	let row = 0;
+	await until('the All filter', async () => {
+		if ((await state()).filter === 'all') { return true; }
+		row = row % 2 + 1;
+		void vscode.commands.executeCommand('facade.filter');
+		// The rows come once the locations are read: a key before that would act on an empty picker
+		await new Promise(resolve => setTimeout(resolve, 2_500));
+		// A multi-select picker opens with no row focused, so the first Select Next focuses its first row
+		for (let at = 0; at < row; at++) {
+			await vscode.commands.executeCommand('workbench.action.quickOpenSelectNext');
+		}
+		await vscode.commands.executeCommand('workbench.action.quickPickManyToggle');
+		await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
+		return (await state()).filter === 'all' || undefined;
+	}, 60_000);
+}
+
+/** A card's agent identity: its machine and agent number. */
+function runOf(reference: { readonly machine_id: string; readonly agent_id: string }): string {
+	return `${reference.machine_id}/${reference.agent_id}`;
 }
 
 async function openSecondGroup(): Promise<void> {
@@ -113,19 +138,6 @@ async function openSecondGroup(): Promise<void> {
 		fs.writeFileSync(file, `Editor group ${column}\n`);
 		await vscode.window.showTextDocument(vscode.Uri.file(file), { viewColumn: column, preview: false });
 	}
-}
-
-async function filterByLocation(): Promise<void> {
-	await until('the selected working-location filter', async () => {
-		const panel = await state();
-		if (panel.filter) { return panel.filter; }
-		void vscode.commands.executeCommand('facade.filter');
-		await new Promise(resolve => setTimeout(resolve, 2_500));
-		await vscode.commands.executeCommand('workbench.action.quickOpenSelectNext');
-		await vscode.commands.executeCommand('workbench.action.quickPickManyToggle');
-		await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
-		return (await state()).filter;
-	}, 60_000);
 }
 
 function savedPin(id: string): SavedPin {
@@ -166,8 +178,11 @@ async function perform(action: Action): Promise<unknown> {
 			return true;
 		case 'request-refused-agent':
 			await vscode.commands.executeCommand('notifications.clearAll');
-			assert.strictEqual(await vscode.commands.executeCommand('facade.newAgent'), undefined);
-			assert.strictEqual(vscode.window.terminals.length, 0);
+			// New Agent shows the startup failure again (WIN-18) and resolves only once the person answers it: it is not
+			// waited for, and the runner reads the notification
+			void vscode.commands.executeCommand('facade.newAgent').then(undefined, () => undefined);
+			await new Promise(resolve => setTimeout(resolve, 1_000));
+			assert.strictEqual(vscode.window.terminals.length, 0, 'a refused New Agent opens no terminal');
 			return true;
 		case 'pin-owned': {
 			const card = (await state()).cards.find(each => each.runId === action.run);
@@ -177,57 +192,6 @@ async function perform(action: Action): Promise<unknown> {
 		}
 		case 'panel-generation':
 			return (await panelGeneration()).page;
-		case 'stale-owner': {
-			const { previous, current, runs } = action;
-			const cards = () => state().then(panel => panel.cards.filter(each => runs.includes(each.runId)));
-			let observedCards: PanelState['cards'] = [];
-			await until('both legacy implementation Pins and their tabs to return', async () => {
-				const live = await cards();
-				observedCards = live;
-				const tabs = live.map(agentTab);
-				return live.length === 2 && live.every(card => card.pinned && !card.orchestrator)
-					&& tabs.every(tab => tab !== undefined) && new Set(tabs).size === 2
-					&& vscode.window.terminals.length === 2 || undefined;
-			}).catch(error => {
-				const tabs = vscode.window.tabGroups.all.flatMap(group => group.tabs
-					.filter(tab => tab.input instanceof vscode.TabInputTerminal)
-					.map(tab => ({ label: tab.label, pinned: tab.isPinned, column: group.viewColumn })));
-				const terminals = vscode.window.terminals.map(terminal => ({ name: terminal.name, exit: terminal.exitStatus }));
-				const observed = observedCards.map(card => ({
-					run: card.runId, name: card.name, alias: card.alias, pinned: card.pinned === true,
-					implementation: card.orchestrator ? 'framework' : 'legacy', matchedTab: agentTab(card)?.label
-				}));
-				throw new Error(`${(error as Error).message}: ${JSON.stringify({ expected: runs, cards: observed, tabs, terminals })}`);
-			});
-			const { page } = await panelGeneration();
-			assert.notStrictEqual(page, action.page);
-			const terminals = [...vscode.window.terminals];
-			const request = (claim: OwnerClaim, value: object) => vscode.commands.executeCommand(
-				'facade.window.terminals', { session: vscode.env.sessionId, claim, ...value });
-			assert.strictEqual(await request(previous, { kind: 'activate' }), false);
-			assert.strictEqual(await request(previous, { kind: 'retire', runs: [], hidden: [...runs] }), false);
-			for (const run of runs) { assert.strictEqual(await request(previous, { kind: 'begin', run }), false); }
-			assert.strictEqual(await request(current, { kind: 'activate' }), true);
-			assert.ok(terminals.every(terminal => vscode.window.terminals.includes(terminal)));
-
-			const replay = runs.map((target, index) => ({ page: action.page, action: `${action.page}-${index + 1}`, what: 'unpin' as const, target }));
-			await panelGeneration(replay);
-			assert.deepStrictEqual((await cards()).map(card => [card.runId, card.pinned]).sort(), runs.map(run => [run, true]).sort());
-			const fresh = { page, action: `${page}-1`, what: 'unpin' as const, target: runs[0] };
-			await panelGeneration([fresh]);
-			await until('only the current generation’s exact target to unpin', async () => {
-				const now = new Map((await cards()).map(card => [card.runId, card.pinned === true]));
-				return now.get(runs[0]) === false && now.get(runs[1]) === true || undefined;
-			});
-			const observed = await until('the current generation’s action outcome', async () => {
-				const seen = await panelGeneration();
-				return seen.outcomes.some(outcome => outcome.action === fresh.action) ? seen.outcomes : undefined;
-			});
-			assert.deepStrictEqual(observed, [{ type: 'outcome', page, action: fresh.action, ok: true }]);
-			assert.strictEqual(vscode.window.terminals.length, 2);
-			assert.ok(terminals.every(terminal => vscode.window.terminals.includes(terminal)));
-			return { page, refusedActions: replay.length };
-		}
 		case 'window-component':
 			return vscode.extensions.getExtension('facade.facadecode-window') !== undefined;
 		case 'terminal-owner': {
@@ -317,9 +281,8 @@ async function perform(action: Action): Promise<unknown> {
 					assert.ok(before.pid && before.process === 'running', 'the exact Facade Framework agent is already running');
 					assert.strictEqual((await view()).terminals, 0, 'the fresh window has no terminal tab before Open Terminal');
 				}
-				const opened = await vscode.commands.executeCommand('facade.openTerminal', { run_id: card.runId });
+				await vscode.commands.executeCommand('facade.openAgent', { run_id: card.runId });
 				if (address && before) {
-					assert.strictEqual(opened, true);
 					await until('Open Terminal to create the native tab for the exact existing run', async () =>
 						hasAgentTab(card) && (await view()).terminals === 1 || undefined);
 					const after = await until('the exact Facade Framework agent to gain one Attach viewer', async () => {
@@ -330,9 +293,9 @@ async function perform(action: Action): Promise<unknown> {
 				}
 				await vscode.commands.executeCommand('facade.pinAgent', { run_id: card.runId });
 			}
-			await until(`${action.name}'s pinned terminal`, async () => {
+			await until(`${action.name}'s card Pin and native tab mark`, async () => {
 				const current = await find();
-				return current?.pinned && hasAgentTab(current) || undefined;
+				return current?.pinned && agentTab(current)?.isPinned || undefined;
 			}).catch(async error => {
 				const snapshot = await state();
 				const tabs = vscode.window.tabGroups.all.flatMap(group => group.tabs.map(tab => ({
@@ -354,7 +317,7 @@ async function perform(action: Action): Promise<unknown> {
 		case 'start': {
 			if (action.secondGroup) { await openSecondGroup(); }
 			const card = await newCard();
-			const agent = await running(card.alias);
+			const agent = await running(agentNumber(card));
 			const screen = action.screen;
 			keepConversation(agent.cwd, agent.session, screen ?? 'A session opened in this window');
 			if (screen !== undefined) {
@@ -368,71 +331,52 @@ async function perform(action: Action): Promise<unknown> {
 			return agent;
 		}
 		case 'filter':
-			await filterByLocation();
+			await filterAllAgents();
 			return true;
 		case 'inspect':
 			return inspect(action.agent);
 		case 'saved-pin':
 			return savedPin(action.agent);
-		case 'resume-saved': {
-			const picker = vscode.commands.executeCommand('facade.resumeAgent');
-			void picker.then(undefined, () => undefined);
-			try {
-				await until(`the saved session ${action.cli}:${action.session} in Resume Agent`, async () => {
-					const rows = await vscode.commands.executeCommand<ResumePickerState>(RESUME_PICKER_STATE).then(value => value, () => undefined);
-					if (!rows || rows.busy) { return undefined; }
-				const matching = rows.descriptions.flatMap((description, index) =>
-					description?.endsWith(` · ${action.cli}:${action.selector}`) ? [index] : []);
-				assert.ok(matching.length < 2, 'the saved session selector identifies one native picker row');
-				const target = matching[0] ?? -1;
-					if (target < 0) { return undefined; }
-					if (target === rows.active) { return true; }
-					await vscode.commands.executeCommand(target < rows.active ? 'workbench.action.quickOpenSelectPrevious' : 'workbench.action.quickOpenSelectNext');
-					return undefined;
-				});
-				await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
-				await picker;
-				const card = await until('the resumed saved session to open its native terminal', async () => {
-					const [candidate] = (await state()).cards;
-					return candidate?.orchestrator?.running && hasAgentTab(candidate) ? candidate : undefined;
-				});
-				return await running(card.alias);
-			} finally {
-				await vscode.commands.executeCommand('workbench.action.closeQuickOpen');
-				await picker;
-			}
-		}
 		case 'adopt':
 		case 'resume': {
 			const card = await (action.kind === 'resume' ? resumeCard(action.agent) : openCard(action.agent));
-			assert.strictEqual(card.alias, action.agent, 'the picker opens the requested agent by its original number');
+			assert.strictEqual(card.runId.split('/').at(-1), action.agent, 'the requested agent opens by its original number');
 			await until(`#${action.agent}'s terminal tab`, () => hasAgentTab(card) || undefined);
 			return running(action.agent);
 		}
 		case 'remote-card': {
+			// Another machine's agent that this workspace did not start has its card under All, not Auto (PICK-11)
+			await filterAllAgents();
 			const { agent } = await inspect(action.agent);
 			const card = await until(`${agent.address}'s card and details`, async () => (await state()).cards.find(card =>
 				card.runId === `${agent.reference.machine_id}/${agent.reference.agent_id}`));
-			assert.strictEqual(card.details.address?.value, agent.address);
+			assert.strictEqual(card.reference, agent.address);
 			assert.ok(!card.pinned, JSON.stringify(card));
-			await until(`${card.alias}'s terminal tab`, () => hasAgentTab(card) || undefined);
+			await until(`${card.reference}'s terminal tab`, () => hasAgentTab(card) || undefined);
 			return agent.address;
 		}
 		case 'pin':
 		case 'unpin':
 		case 'stop':
-		case 'remove': {
-			const card = (await state()).cards.find(each => each.alias === action.agent);
-			assert.ok(card, `#${action.agent} has a visible card`);
-			if (action.kind === 'pin') { await pin(card); }
-			else if (action.kind === 'unpin') {
-				assert.ok(card.pinned);
-				await vscode.commands.executeCommand('facade.unpinAgent', { run_id: card.runId });
-				await until('the same card without its Pin', async () =>
-					(await state()).cards.find(each => each.runId === card.runId && !each.pinned));
+		case 'shell-stop': {
+			// By the agent's identity: an agent this window's filter hides has no card until a Pin adds it to Auto (PICK-11 ③)
+			const { agent } = await inspect(action.agent);
+			const run = runOf(agent.reference);
+			const listed = async () => (await state()).cards.find(each => each.runId === run);
+			if (action.kind === 'pin') {
+				await until(`#${action.agent}'s session`, async () => (await inspect(action.agent)).agent.session || undefined);
+				await vscode.commands.executeCommand('facade.pinAgent', { run_id: run });
+				await until(`#${action.agent}'s pinned card`, async () => (await listed())?.pinned || undefined);
+			} else if (action.kind === 'unpin') {
+				await vscode.commands.executeCommand('facade.unpinAgent', { run_id: run });
+				await until('the same card without its Pin', async () => { const card = await listed(); return card && !card.pinned ? card : undefined; });
+			} else {
+				// The person's Stop Agent removes the Pin; a stop from the command line keeps it (AGENT-13, AGENT-21)
+				if (action.kind === 'stop') { await vscode.commands.executeCommand('facade.stopAgent', { run_id: run }); }
+				else { facade('stop', action.agent); }
+				await until(`#${action.agent} to end and its card to leave`, async () =>
+					(await inspect(action.agent)).agent.process === 'ended' && !await listed() && !hasAgentTab(agent) || undefined);
 			}
-			else if (action.kind === 'stop') { await stop(card); }
-			else { await vscode.commands.executeCommand('facade.deleteAgent', { run_id: card.runId }); }
 			return true;
 		}
 		case 'running': {
@@ -529,12 +473,13 @@ export async function activate(): Promise<void> {
 		const extension = vscode.extensions.getExtension('facade.facadecode')!;
 		const incompatible = process.env.FACADE_IT_WINDOW_INCOMPATIBLE === '1';
 		const failedStart = process.env.FACADE_IT_WINDOW_STARTUP_FAILURE === '1';
-		const expectedError = incompatible ? /Facade Framework did not select an offered daemon API version\./u
-			: failedStart ? /Could not run .*facade/u : undefined;
+		// A refused start: activation names only the step that failed, its reason going to the log; the person's words are the panel's
+		// and the notification's, which the runner reads (WIN-15)
+		const refused = incompatible || failedStart;
 		let machineId: string | null = null;
-		if (expectedError) {
+		if (refused) {
 			assert.ok(vscode.extensions.getExtension('facade.facadecode-window'), 'the Window Component is available during the failure');
-			await assert.rejects(async () => extension.activate(), expectedError);
+			await assert.rejects(async () => extension.activate(), /^Error: .*Could not \w/u);
 		} else {
 			await extension.activate();
 			await until('the panel snapshot', async () => (await state())?.loading === false || undefined, 90_000);

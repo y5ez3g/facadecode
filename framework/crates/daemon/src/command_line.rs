@@ -26,7 +26,7 @@ pub(crate) fn read_settings() -> Result<Settings, ErrorBody> {
 }
 
 /// The settings file's `names`, for an agent named outside a start: a guest, or an agent renamed
-/// to a blank name (LIFECYCLE-2.1). A file that cannot be read gives none, and the built-in names
+/// to a blank name (LIFE-9, LIFE-19). A file that cannot be read gives none, and the built-in names
 /// stand in.
 pub(crate) fn settings_names() -> Option<Vec<String>> {
     blocking_in_place(facade_base::settings::read)
@@ -34,7 +34,7 @@ pub(crate) fn settings_names() -> Option<Vec<String>> {
         .and_then(|settings| settings.names)
 }
 
-/// What a start runs (CONFIGURATION-2, 3).
+/// What a start runs (SET-6 to SET-9, SET-10 to SET-12, SET-16).
 pub(crate) struct Configured {
     /// The CLI its agent records: the configured entry's name.
     pub(crate) cli: String,
@@ -119,8 +119,8 @@ fn login_shell_hint(env: &BTreeMap<String, String>) -> Option<String> {
 
 impl Configured {
     /// Finds its entry's own program from `cwd`, the folder it starts in, once that folder is made
-    /// (a worktree it asks for: CONFIGURATION-2.2). Refuses the start where the program its entry
-    /// or its type names cannot run there (CONFIGURATION-4.1).
+    /// (a worktree it asks for: SET-7, SET-9, SET-13, SET-14). Refuses the start where the program its entry
+    /// or its type names cannot run there (SET-5, SET-9, SET-13, SET-17, SEC-45).
     /// Where `from_login_shell`, `env` came from the login shell, and a program missing from its
     /// PATH says which file that shell reads.
     pub(crate) fn find_program(
@@ -227,7 +227,7 @@ fn by_entry(mut error: ErrorBody, entry: &Entry) -> ErrorBody {
     error
 }
 
-/// What a resume runs (CONFIGURATION-3.4): the entry `cli` names in `settings` as they are now,
+/// What a resume runs (SET-16, LIFE-25): the entry `cli` names in `settings` as they are now,
 /// which must still run `rule`'s CLI, with its words and program found from `cwd` in the
 /// environment `env` its entry gives.
 pub(crate) struct Resumed {
@@ -379,7 +379,7 @@ impl Daemon {
     }
 }
 
-/// The CLIs a start with `environment` can run in `folder` (CONFIGURATION-4.1): the settings
+/// The CLIs a start with `environment` can run in `folder` (SET-5, SET-9, SET-13, SET-17, SEC-45): the settings
 /// file's, built-ins then those it adds, without those turned off that are right there. Each says
 /// whether it can start there, else why not: what is wrong with its entry, or that its program
 /// cannot run there. A settings file wrong as a whole lists none, and its problems, which stand

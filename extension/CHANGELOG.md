@@ -4,32 +4,49 @@
 
 ## 0.1.6
 
+Facade Code 0.1.6 includes Facade Framework 0.0.2.
+
 ### Added
 
-- Run your agents on Facade Framework on macOS, Windows and Linux.
-- Include Facade Framework for the workspace host. Install `facade` and `facade-mcp` separately to use it from a shell
-  or from apps that support MCP.
-- Use `facade` in VS Code's terminal: `facade list` shows the panel's agents, and `facade start` starts one there.
-- Start agents on machines you add with your usual SSH options, including in a new worktree, and install the matching
-  Facade Framework there when needed.
-- Open running agents, including ones started from the Shell, with **Go to Agent**.
-- Resume ended agents and saved CLI sessions with **Resume Agent** or `facade resume`.
-- Open the same running agent in more than one VS Code window, and close one view while the others stay attached.
-- Restore pinned agents when a workspace reopens, including agents on other machines and stopped or crashed ones.
+- Run your agents outside VS Code, on macOS, Windows and Linux: they keep running when a window reloads or closes, and
+  every window, the `facade` command and other agents see the same agents.
+- Each package carries everything Facade Code needs; there is nothing else to install.
+- Use `facade` in VS Code's terminals: **Install 'facade' Command in PATH**, in the panel's `...` menu, puts it on your
+  PATH, and `facade list` shows the panel's agents.
+- Add machines over SSH with **Manage Machines...**: Facade Framework is installed there when needed, with no VS Code,
+  their agents appear in the panel, and **New Agent...** starts agents there, in a new worktree too.
+- Choose what the panel shows with **Filter Agents...**: **Auto**, this workspace's agents; **All**, every agent on
+  every machine; or the locations you check.
+- Open any running agent with **Go to Agent...**, including agents started from a terminal or by other agents.
+- Resume ended agents and the sessions your CLIs saved in your folders with **Resume Agent...** or `facade resume`.
+- Open the same running agent in more than one VS Code window, and in a terminal with `facade attach`, at once.
+- Pin an agent from its card, the Command Palette or its tab's own pin: when the workspace opens again, its pinned
+  agents run again, on other machines too, and their tabs come back where they were.
+- Start Devin, Grok Build, Kiro, Qoder, Oh My Pi and GitHub Copilot CLI, beside Claude Code, Codex, Antigravity, Muse
+  Code, OpenCode and Pi.
 - Let apps that support MCP join as Guests with `facade-mcp` and exchange messages with your agents.
 - **Windows:** Sign `facade.exe` and `facade-mcp.exe` with the publisher's code signature.
 
 ### Changed
 
-- Run Facade's tools for an agent without a Node.js process of its own.
-- Keep agents of the earlier version running after the update. Once none is left on that computer, offer to reload
-  the window and switch.
-- Show CLI titles and status on agent cards, and show helpers without opening their terminal tabs.
-- Detach when you close an agent's tab. **Hide** clears the card and its Pin, and **Stop** keeps the card so you can
-  resume.
-- Let an idle Facade Framework sleep until a command needs that machine.
-- In a remote window, connect to Facade Framework on the workspace's own host and clean up stale terminal tabs
-  through the Window Component.
+- Move a workspace's agents over from 0.1.5 by itself: the first time a window opens 0.1.6, it stops the agents 0.1.5
+  ran for that workspace, resumes each one that has a session, keeps their Pins and says how many it resumed.
+- Close an agent's tab to hide it: the agent keeps running, and its card opens the tab again. Closing a pinned tab also
+  unpins the agent.
+- **Stop Agent** stops the agent at once and removes its Pin, and **Resume Agent...** can bring it back. A card leaves
+  the panel when its agent ends.
+- Show the agents other agents start as cards, without opening their tabs or taking the focus.
+- Run Facade Code's tools for an agent without a Node.js process of its own.
+- Let an idle machine sleep until a command needs it.
+- In a remote window, run agents on the remote machine, and clean up stale terminal tabs through the Facade Code
+  Window Component.
+
+### Removed
+
+- **Dismiss Agent**: a card leaves by itself when its agent ends.
+- **Continue Session...**: **Resume Agent...** lists the sessions your CLIs saved.
+- **Show Agent Launch...**: run `facade status` with the agent's reference.
+- The move of settings saved by version 0.1.2.
 
 ## 0.1.5
 

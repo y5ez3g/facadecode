@@ -2,7 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// What the integration runners share (ARCHITECTURE-5.2): the official VS Code they run, the environment they leave it, the flags of
+// What the integration runners share (DEV-24): the official VS Code they run, the environment they leave it, the flags of
 // the editors they start themselves, the repositories they open and how they see another editor's window join the Facade Extension windows.
 
 import * as assert from 'assert';
@@ -15,6 +15,13 @@ import { createInterface } from 'readline';
 import type { DaemonHelloParams, DaemonHelloResult, DaemonOperations, Response } from '../../base/frameworkProtocol';
 
 /** VS Code's fsPath lowercases the drive letter. Compare it like a path from Node or framework. */
+/** The agent number of a card's full reference, `a3` of `a3@devbox` (VIEW-12): what Facade Framework and the fake CLI's records name it by. */
+export function agentNumber(card: { readonly reference: string }): string {
+	const [id] = card.reference.split('@');
+	assert.match(id, /^a\d+$/u, `a card's reference names its agent: ${card.reference}`);
+	return id;
+}
+
 export function normalizeDriveLetter(file: string): string {
 	return process.platform === 'win32' ? file.replace(/^[A-Z]:/u, drive => drive.toLowerCase()) : file;
 }
@@ -85,21 +92,51 @@ export function editorBuildCommit(executable: string, expectedVersion: string): 
  */
 export const EDITOR_FLAGS = ['--no-sandbox', '--disable-gpu-sandbox', '--disable-updates', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust'];
 
-/** The portable root keeps VS Code's argv.json inside the test as well as the three directory arguments. */
+/**
+ * Every test editor's settings turn VS Code's built-in AI off - its chat, its agent host's Claude and Codex providers, the sessions
+ * it prepares in advance and MCP - as that agent host otherwise reads the person's homes and runs the MCP servers configured there
+ * (DEV-25). There is no one switch for the agent host, so the editor also gets homes of its own (editorProfile).
+ */
+export const NO_EDITOR_AI = {
+	'chat.disableAIFeatures': true,
+	'chat.agentHost.claudeAgent.enabled': false,
+	'chat.agentHost.codexAgent.enabled': false,
+	'chat.agentHost.experimental.prewarmSessions': false,
+	'chat.agentHost.githubMcpServer.enabled': false,
+	'chat.mcp.access': 'none',
+	'chat.mcp.enabled': false,
+	'chat.mcp.discovery.enabled': false
+} as const;
+
+/**
+ * The portable root keeps VS Code's argv.json inside the test as well as the three directory arguments, and the homes VS Code's
+ * built-in agent host reads - Copilot's, its cache, Codex's and Claude's - whatever the profile, so that the person's MCP servers
+ * and session state never meet a test (DEV-25). HOME and USERPROFILE stay the person's: Remote-SSH reads `~/.ssh`. A
+ * runner that sets one of these variables itself spreads it after this environment.
+ */
 export function editorProfile(root: string, name: string, extensions?: string) {
 	const portable = path.join(root, name);
 	const user = path.join(portable, 'user-data');
+	const homes = {
+		COPILOT_HOME: path.join(portable, 'copilot-home'),
+		COPILOT_CACHE_HOME: path.join(portable, 'copilot-cache'),
+		CODEX_HOME: path.join(portable, 'codex-home'),
+		CLAUDE_CONFIG_DIR: path.join(portable, 'claude-config')
+	};
+	for (const folder of Object.values(homes)) {
+		fs.mkdirSync(folder, { recursive: true });
+	}
 	return {
 		user,
 		args: ['--user-data-dir', user, '--extensions-dir', extensions ?? path.join(portable, 'extensions'), '--shared-data-dir', path.join(portable, 'shared-data')],
-		env: { VSCODE_PORTABLE: portable }
+		env: { VSCODE_PORTABLE: portable, ...homes }
 	};
 }
 
 /** Variables an editor, Git or a CLI session could pass on: none of them may reach the test editor. */
 export function sanitizedEnvironment(): void {
 	for (const name of Object.keys(process.env)) {
-		if (/^(VSCODE_|CLAUDE_|CODEX_|GEMINI_|ANTIGRAVITY_|MUSE_|OPENCODE_|PI_|ANTHROPIC_|OPENAI_|QWEN_|FACADE_|ELECTRON_RUN_AS_NODE$|GIT_ASKPASS$|SSH_ASKPASS$)/i.test(name) && name.toUpperCase() !== 'VSCODE_EXECUTABLE') {
+		if (/^(VSCODE_|CLAUDE_|CODEX_|COPILOT_|GEMINI_|ANTIGRAVITY_|MUSE_|OPENCODE_|PI_|ANTHROPIC_|OPENAI_|QWEN_|FACADE_|ELECTRON_RUN_AS_NODE$|GIT_ASKPASS$|SSH_ASKPASS$)/i.test(name) && name.toUpperCase() !== 'VSCODE_EXECUTABLE') {
 			delete process.env[name];
 		}
 	}
@@ -214,7 +251,7 @@ export interface FakeClis {
 /**
  * The suite's agent CLI (`fakeCli.js` beside this file, run by this Node) in `root`, as each built-in is installed: elsewhere a
  * script; on Windows a `.cmd` as npm writes one for a package's script, which Facade Extension starts as that script with the Node beside it
- * (CLIS-1.2), and Pi's installer launcher. Muse uses the same Node-backed fake; its official native `.exe` selection and
+ * (TAB-39), and Pi's installer launcher. Muse uses the same Node-backed fake; its official native `.exe` selection and
  * unknown batch-wrapper fallback are covered separately by adapter tests, without pretending a `.cmd` preserves native JSON.
  */
 export function fakeClis(root: string): FakeClis {
@@ -292,6 +329,26 @@ export async function frameworkCall<O extends keyof DaemonOperations>(home: stri
 	const reply = await callInFramework(home, op, args);
 	if ('error' in reply) { throw new Error(`${op}: ${JSON.stringify(reply.error)}`); }
 	return reply.result as DaemonOperations[O]['result'];
+}
+
+/**
+ * Every CLI Facade Framework's `program` knows, by name: what `cli.list` lists in the empty scratch home `home`, which is each of its
+ * built-ins, installed on this machine or not. A test home's settings turn off every one it does not point at a fake, so no CLI
+ * installed on the machine can start in a test (WIN-4). With only the six fakes' built-ins off, Framework 0.0.1 started
+ * this machine's own Devin in a test. `deferIdle` takes the wait for the scratch daemon's idle exit.
+ */
+export async function frameworkClis(program: string, home: string, deferIdle?: (waiting: Promise<void>) => void): Promise<readonly string[]> {
+	fs.mkdirSync(home, { recursive: true });
+	execFileSync(program, ['daemon', '--detach'], { env: { ...process.env, FACADE_HOME: home }, encoding: 'utf8', timeout: 60_000, windowsHide: true });
+	try {
+		// `daemon --detach` can return before the daemon's pipe is there
+		await until(`the scratch daemon of ${home} to listen`, () => frameworkListens(home) || undefined, 30_000);
+		const { clis, settings_problem: problem } = await frameworkCall(home, 'cli.list', {});
+		assert.ok(clis.length > 0 && problem === undefined, `Facade Framework lists its CLIs: ${JSON.stringify({ clis, problem })}`);
+		return clis.map(each => each.cli);
+	} finally {
+		await endFramework(home, 60_000, deferIdle);
+	}
 }
 
 export class FrameworkConnectionClosed extends Error {

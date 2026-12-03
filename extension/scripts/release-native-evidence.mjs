@@ -1,4 +1,4 @@
-// Replay retained native release tests against the accepted package bytes (ARCHITECTURE-4.3).
+// Replay retained native release tests against the accepted package bytes (DEV-15).
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';

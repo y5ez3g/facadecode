@@ -14,7 +14,7 @@ const displayed = (file: string) => {
 	return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `~${path.sep}${rel}` : file;
 };
 
-suite('Opening the execution host settings (CONFIGURATION-7.1, UX-6.2)', () => {
+suite('Opening the execution host settings (CMD-11)', () => {
 	const l10n = { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d+)\}/g, (_, index: string) => String(args[Number(index)])) };
 	let temp: ReturnType<typeof tempDir>;
 	let previousHome: string | undefined;
@@ -34,10 +34,9 @@ suite('Opening the execution host settings (CONFIGURATION-7.1, UX-6.2)', () => {
 		temp.remove();
 	});
 
-	function settingsFor(linkSync = fs.linkSync) {
+	function settingsFor(listClis: () => Promise<void>) {
 		const opened: { file: string; preview: boolean; text: string }[] = [];
 		const errors: string[] = [];
-		const created: string[] = [];
 		let requests = 0;
 		let edit: (() => Promise<void>) | undefined;
 		const vscode = {
@@ -57,46 +56,50 @@ suite('Opening the execution host settings (CONFIGURATION-7.1, UX-6.2)', () => {
 				showErrorMessage: async (text: string) => { errors.push(text); }
 			}
 		};
-		const hostFs = new Proxy(fs, { get: (target, key) => key === 'linkSync' ? linkSync : Reflect.get(target, key) });
-		const { frameworkSettings } = withModules({ vscode, fs: hostFs })<typeof import('../host/framework/settings')>(require.resolve('../host/framework/settings'));
+		const { frameworkSettings } = withModules({ vscode })<typeof import('../host/framework/settings')>(require.resolve('../host/framework/settings'));
 		const settings = frameworkSettings({
 			status: async () => { requests++; return { settings_file: file }; },
-			log: { event: text => created.push(text) }
+			listClis
 		});
-		return { settings, opened, errors, created, requests: () => requests, edit: () => (edit ?? assert.fail('Edit command was not registered'))() };
+		return { settings, opened, errors, requests: () => requests, edit: () => (edit ?? assert.fail('Edit command was not registered'))() };
 	}
 
-	test('both settings entry points open the status path and preserve saved edits', async () => {
-		const result = settingsFor();
+	test('SET-2: editing a missing settings file uses Framework’s commented template and preserves saved edits', async () => {
+		const template = '{\n\t// Framework defaults\n}\n';
+		let reads = 0;
+		const result = settingsFor(async () => {
+			reads++;
+			fs.mkdirSync(path.dirname(file), { recursive: true });
+			fs.writeFileSync(file, template, { flag: 'wx' });
+		});
 		const command = result.settings.register();
 		try {
 			assert.strictEqual(result.requests(), 0);
 			assert.strictEqual(fs.existsSync(file), false);
 			await result.settings.open();
-			assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {});
 			const edited = '{ // keep this comment\n\t"yolo": false\n}\n';
 			fs.writeFileSync(file, edited);
 			await result.edit();
 			assert.deepStrictEqual(result.opened, [
-				{ file, preview: false, text: '{}\n' },
+				{ file, preview: false, text: template },
 				{ file, preview: false, text: edited }
 			]);
-			assert.deepStrictEqual([result.requests(), fs.existsSync(legacyRoot), result.created, result.errors], [2, false, ['Created ' + displayed(file)], []]);
+			assert.deepStrictEqual([result.requests(), reads, fs.existsSync(legacyRoot), result.errors], [2, 1, false, []]);
 		} finally {
 			command.dispose();
 		}
 	});
 
-	test('reports exclusive creation failure without opening a document', async () => {
-		const denied = () => { throw Object.assign(new Error('Link denied'), { code: 'EACCES' }); };
+	test('SET-2: a failed Framework read reports the error without creating an empty settings file', async () => {
+		const denied = async () => { throw new Error('Login environment unavailable'); };
 		const result = settingsFor(denied);
 		const command = result.settings.register();
 		try {
-			await assert.rejects(result.settings.open(), /facade\.json could not be created: Link denied/);
+			await assert.rejects(result.settings.open(), /Could not open .*facade\.json: Login environment unavailable\.$/);
 			await result.edit();
-			assert.deepStrictEqual(result.errors, [displayed(file) + ' could not be created: Link denied']);
-			assert.deepStrictEqual(fs.readdirSync(path.dirname(file)), []);
-			assert.deepStrictEqual([result.opened, result.created], [[], []]);
+			assert.deepStrictEqual(result.errors, ['Could not open ' + displayed(file) + ': Login environment unavailable.']);
+			assert.strictEqual(fs.existsSync(file), false);
+			assert.deepStrictEqual(result.opened, []);
 		} finally {
 			command.dispose();
 		}

@@ -340,7 +340,7 @@ async fn initialize(relay: &Relay, params: &Value) -> Result<Value, Refused> {
 }
 
 /// The answer to `tools/list`: the shipped definitions. Every tool returns the same envelope
-/// (MCP-1.2), so the catalog omits result schemas.
+/// (MCP-6), so the catalog omits result schemas.
 async fn list_tools(relay: &Relay, meta: Option<&Value>) -> Value {
     crate::gate_for_test("mcp-before-tools-list");
     let tools: Vec<&Value> = TOOLS.iter().map(|entry| &entry.definition).collect();

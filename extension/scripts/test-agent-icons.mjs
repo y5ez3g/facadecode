@@ -1,4 +1,4 @@
-// Native terminal rendering regression for LIFECYCLE-2.2 and CONFIGURATION-2.4 (VERIFICATION U15): each built-in's logo, and each
+// Native terminal rendering regression for TAB-13 and TAB-13 (VERIFICATION U15): each built-in's logo, and each
 // of the 16 robots an entry's icon can name. Run after compile and package.
 // Only the test's own temporary editor is controlled; no CLI process or owner profile is used.
 import assert from 'node:assert/strict';

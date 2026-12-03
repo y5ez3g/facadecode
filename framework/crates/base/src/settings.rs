@@ -1,15 +1,15 @@
-//! `facade.json`, Facade Framework's settings file in the Facade home (CONFIGURATION-1). The editor windows
+//! `facade.json`, Facade Framework's settings file in the Facade home (SET-1 to SET-5). The editor windows
 //! and the `facade` commands of the home's execution environment share it. It is JSON with comments
 //! and trailing commas, read strictly:
 //!
 //! - a file that does not exist, or holds nothing but spaces and comments, holds every default;
 //! - anything else Facade Framework cannot read as it must stops every launch, each problem said with the
-//!   file's path and, where known, its line and column (CONFIGURATION-4.1). Nothing is guessed, and
+//!   file's path and, where known, its line and column (SET-5, SET-9, SET-13, SET-17, SEC-45). Nothing is guessed, and
 //!   no default stands in.
 //!
 //! The whole file is checked as the extension checks it. `yolo`, the names of `names` and the
 //! members of `clis` are kept, each on its own; `facade_rules::entries` reads the CLI entries
-//! (CONFIGURATION-2). The Facade Framework reads the file and never writes it.
+//! (SET-6 to SET-9). The Facade Framework reads the file and never writes it.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -22,7 +22,7 @@ pub use crate::whitespace::is_space;
 /// The settings file's name, in the Facade home.
 pub const SETTINGS_FILE: &str = "facade.json";
 
-/// The settings file Facade Framework writes where there is none (CONFIGURATION-1.3): YOLO on, the built-in
+/// The settings file Facade Framework writes where there is none (SET-2): YOLO on, the built-in
 /// names, every built-in CLI's entry with its fields, and what Facade Framework gives each CLI and why. It
 /// holds the defaults, so a home reads the same before and after it is written.
 pub const TEMPLATE: &str = include_str!("texts/settings.jsonc");
@@ -30,14 +30,14 @@ pub const TEMPLATE: &str = include_str!("texts/settings.jsonc");
 /// The settings a launch takes from the file.
 #[derive(Clone)]
 pub struct Settings {
-    /// Whether a launch runs with YOLO on (RULES-4.3, CONFIGURATION-1.4): true unless the file says
+    /// Whether a launch runs with YOLO on (SEC-1, SEC-8, MCP-16, SET-4, START-14, LIFE-9): true unless the file says
     /// false.
     pub yolo: bool,
-    /// The names an agent started without one is named from (CONFIGURATION-1.4, LIFECYCLE-2.1),
+    /// The names an agent started without one is named from (SET-4, SEC-1, START-14, LIFE-9, LIFE-19),
     /// each trimmed: None where the file gives none, for the built-in names.
     pub names: Option<Vec<String>>,
     /// The members of `clis` in the file's order: each CLI entry's name, and its value as the file
-    /// holds it (CONFIGURATION-2.1).
+    /// holds it (SET-6, SET-8, SET-17).
     pub clis: Vec<Member>,
     source: Option<Source>,
 }
@@ -774,7 +774,7 @@ mod tests {
     }
 
     /// Each whole-file problem is said with the file's path, and the line and column of where it
-    /// is, in the words the editor uses (CONFIGURATION-4.1); every problem of a file is said.
+    /// is, in the words the editor uses (SET-5, SET-9, SET-13, SET-17, SEC-45); every problem of a file is said.
     #[test]
     fn each_whole_file_problem_is_said_with_where_it_is() {
         let said = |text: &str| read(text).unwrap_err();

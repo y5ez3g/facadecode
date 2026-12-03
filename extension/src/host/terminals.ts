@@ -2,7 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The editor's terminal settings an agent's environment follows (CLIS-1.2, UX-4.2), read for the destination location: its
+// The editor's terminal settings an agent's environment follows (TAB-39), read for the destination location: its
 // `terminal.integrated.env.<platform>` and the `env` map of its default terminal profile. No shell is started to find more.
 
 import * as vscode from 'vscode';
@@ -29,7 +29,7 @@ function mapOf(value: unknown): EnvironmentMap | undefined {
 }
 
 /**
- * The destination environment's layers for a launch in the folder `scope` names (CLIS-1.2): the extension host's environment,
+ * The destination environment's layers for a launch in the folder `scope` names (TAB-39): the extension host's environment,
  * the folder's `terminal.integrated.env.<platform>`, and the `env` of the profile `terminal.integrated.defaultProfile.<platform>`
  * names in `terminal.integrated.profiles.<platform>` - none where no default profile is set or it has no env map.
  */

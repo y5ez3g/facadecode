@@ -6,17 +6,17 @@ import * as assert from 'assert';
 import type { RunFacts } from '../core/ports';
 import type { PanelActions, PanelView } from '../ui/panel';
 import type { SelectedAgent } from '../ui/model';
-import type { PanelState } from '../webview/protocol';
+import type { Card, PanelState } from '../webview/protocol';
 import { TestEmitter, withModules } from './withModules';
 
 function runFacts(facts: Pick<RunFacts, 'id' | 'alias' | 'name'>): RunFacts {
 	return { ...facts, cli: 'claude', displayName: 'Claude Code', command: 'claude', location: 'folder', cwd: '/work', environment: 'local',
-		yolo: true, createdAt: 0, lifecycle: 'running', phase: 'running', activity: 'not_working', reporting: true,
+		yolo: true, createdAt: 0, activity: 'not_working', reporting: true,
 		root: facts.id, origin: 'human', tools: 'not_injected' };
 }
 
 /** The panel's view and its webview's page, with no editor behind them: what the extension posts, and what the page says to it. */
-suite('The panel\'s view: what it takes from its webview, and which page it answers (PANEL-1.1, 3.1, 3.2)', () => {
+suite('The panel\'s view: what it takes from its webview, and which page it answers (VIEW-1, VIEW-59, VIEW-61)', () => {
 	const none = { dispose: () => undefined };
 	let posted: { readonly type: string;[key: string]: unknown }[];
 	let acts: [string, string | undefined][];
@@ -30,8 +30,6 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 	let settings: Record<string, unknown>;
 	let configChanged: TestEmitter<{ affectsConfiguration(section: string): boolean }>;
 	let front: SelectedAgent | undefined;
-	let framework: boolean;
-	let placesShown = true;
 	let changed: TestEmitter<PanelState>;
 	let said: TestEmitter<unknown>;
 	let visibility: TestEmitter<void>;
@@ -49,7 +47,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		await settle();
 	};
 	const states = () => posted.filter(message => message.type === 'state') as unknown as { readonly page: string; readonly state: PanelState }[];
-	const stateOf = (revision: number, more: Partial<PanelState> = {}): PanelState => ({ revision, loading: false, cards: [], cardCount: 2, capabilities: { remote: false }, ...more });
+	const stateOf = (revision: number, more: Partial<PanelState> = {}): PanelState => ({ revision, loading: false, cards: [], cardCount: 2, filter: 'workspace', hidden: 0, ...more });
 	const update = async (next: PanelState) => {
 		state = next;
 		changed.fire(next);
@@ -75,7 +73,8 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		(globalThis as { FACADE_TEST_MODE?: boolean }).FACADE_TEST_MODE = testMode;
 		const { PanelView: View } = withModules({ vscode: api })<typeof import('../ui/panel')>(require.resolve('../ui/panel'));
 		const model = { onDidChange: changed.event, state: () => state, selectedAgent: () => front,
-			placesShown: () => placesShown, usesFramework: () => framework, select };
+			select: select ?? ((run: string) => runFacts({ id: run, alias: run, name: run })),
+			details: async (run: string) => run === 'gone' ? undefined : { runId: run, title: 'Fix login', place: { icon: 'repo', name: 'main', context: 'shop' } } };
 		const actions: PanelActions = async (what, target) => {
 			acts.push([what, target]);
 			return answer();
@@ -105,12 +104,10 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 
 	setup(() => {
 		posted = []; acts = []; contexts = {}; progress = 0; logged = []; motions = []; ran = [];
-		framework = false;
 		settings = {};
 		configChanged = new TestEmitter();
 		state = stateOf(1);
 		front = undefined;
-		placesShown = true;
 		changed = new TestEmitter();
 		said = new TestEmitter();
 		visibility = new TestEmitter();
@@ -123,7 +120,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		delete (globalThis as { FACADE_TEST_MODE?: boolean }).FACADE_TEST_MODE;
 	});
 
-	test('PANEL-1.5, UX-2.3: Show Agent Details focuses the view, then tells the page that said it is ready which card\'s details to open; a page not ready yet is told once it is', async () => {
+	test('VIEW-37: Show Agent Details focuses the view, then tells the page that said it is ready which card\'s details to open; a page not ready yet is told once it is', async () => {
 		await panel.showDetails('run-2');
 		const before = posted.filter(message => message.type === 'details').length;
 		await say({ type: 'ready', page: page(1), reducedMotion: false });
@@ -132,7 +129,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 			[['facade.agents.focus', 'facade.agents.focus'], 0, [[page(1), 'run-2'], [page(1), 'run-3']]]);
 	});
 
-	test('LIFECYCLE-2.2: the page says the system\'s reduced-motion preference with ready and as it changes; an earlier page\'s is not heard, a malformed one refused', async () => {
+	test('TAB-14: the page says the system\'s reduced-motion preference with ready and as it changes; an earlier page\'s is not heard, a malformed one refused', async () => {
 		await say({ type: 'ready', page: page(1), reducedMotion: false });
 		await say({ type: 'motion', page: page(1), reduced: true });
 		await say({ type: 'motion', page: page(2), reduced: false });
@@ -148,7 +145,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.deepStrictEqual([before, states().map(each => [each.page, each.state.revision])], [0, [[page(1), 2], [page(1), 3]]]);
 	});
 
-	test('the page that said it is ready is told the list settings its wheel follows - VS Code\'s defaults where one is not a number - and told again as they or the window\'s zoom change, nothing else (PANEL-3.1, 3.3)', async () => {
+	test('the page that said it is ready is told the list settings its wheel follows - VS Code\'s defaults where one is not a number - and told again as they or the window\'s zoom change, nothing else (VIEW-65)', async () => {
 		const scrolls = () => posted.filter(message => message.type === 'scrolling').map(message => [message.page, message.scrolling]);
 		settings = { 'workbench.list.mouseWheelScrollSensitivity': 'much' };
 		await say({ type: 'ready', page: page(1) });
@@ -163,7 +160,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		]);
 	});
 
-	test('PANEL-3.3: effective Modern UI is sent before cards, updated live independently of color theme and refreshed after hiding', async () => {
+	test('VIEW-67: effective Modern UI is sent before cards, updated live independently of color theme and refreshed after hiding', async () => {
 		settings = { 'workbench.experimental.modernUI': true };
 		await say({ type: 'ready', page: page(1) });
 		assert.deepStrictEqual(posted.map(message => message.type), ['scrolling', 'state']);
@@ -185,7 +182,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.equal((posted.at(-2)!.scrolling as { modernUI: boolean }).modernUI, false);
 	});
 
-	test('a message of an unknown type, without a field its type has, with a field of the wrong type or any other field is refused and logged, and nothing is done (PANEL-3.2)', async () => {
+	test('a message of an unknown type, without a field its type has, with a field of the wrong type or any other field is refused and logged, and nothing is done (VIEW-61)', async () => {
 		await say({ type: 'ready', page: page(1) });
 		const refused = [
 			{ type: 'navigate', page: page(1), url: 'command:workbench.action.reloadWindow' },
@@ -196,7 +193,8 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'copyReference', target: 'devbox/a1' },
 			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'new', target: '1' },
 			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'unknown' },
-			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'clearFilter', target: '1' },
+			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'showAll', target: '1' },
+			{ type: 'inspect', page: page(1), run: 'run-1', target: 'run-1' },
 			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'deleteWorktree' },
 			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'open', revision: 1, target: '1' },
 			{ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'open', target: '1', args: { agent: '2' } },
@@ -214,15 +212,15 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.ok(logged.every(line => line.startsWith('The panel refused a message from its webview')), logged.join('\n'));
 	});
 
-	test('what the person did on the page goes to the panel\'s actions with its card\'s run, and its outcome back to that page under its action ID (PANEL-1.2, 2.2, 3.1)', async () => {
+	test('what the person did on the page goes to the panel\'s actions with its card\'s run, and its outcome back to that page under its action ID (VIEW-7, VIEW-60)', async () => {
 		await say({ type: 'ready', page: page(1) });
 		answer = async () => acts.length === 1 ? 'gone' : undefined;
-		for (const [what, target] of [['open', 'run-2'], ['new'], ['clearFilter'], ['openFolder'], ['rename', 'run-3'], ['pin', 'run-4'], ['unpin', 'run-5']]) {
+		for (const [what, target] of [['open', 'run-2'], ['new'], ['showAll'], ['resume'], ['rename', 'run-3'], ['pin', 'run-4'], ['unpin', 'run-5']]) {
 			await say({ type: 'act', page: page(1), action: `${page(1)}-${what}`, what, ...target ? { target } : {} });
 		}
-		assert.deepStrictEqual(acts, [['open', 'run-2'], ['new', undefined], ['clearFilter', undefined], ['openFolder', undefined], ['rename', 'run-3'], ['pin', 'run-4'], ['unpin', 'run-5']]);
+		assert.deepStrictEqual(acts, [['open', 'run-2'], ['new', undefined], ['showAll', undefined], ['resume', undefined], ['rename', 'run-3'], ['pin', 'run-4'], ['unpin', 'run-5']]);
 		assert.deepStrictEqual(posted.filter(message => message.type === 'outcome').map(({ action, ok, reason }) => [action, ok, reason]), [
-			[`${page(1)}-open`, false, 'gone'], [`${page(1)}-new`, true, undefined], [`${page(1)}-clearFilter`, true, undefined], [`${page(1)}-openFolder`, true, undefined], [`${page(1)}-rename`, true, undefined],
+			[`${page(1)}-open`, false, 'gone'], [`${page(1)}-new`, true, undefined], [`${page(1)}-showAll`, true, undefined], [`${page(1)}-resume`, true, undefined], [`${page(1)}-rename`, true, undefined],
 			[`${page(1)}-pin`, true, undefined], [`${page(1)}-unpin`, true, undefined]
 		]);
 	});
@@ -237,9 +235,8 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.deepStrictEqual([before, acts, logged.length], [[], [['open', 'run-1']], 1]);
 	});
 
-	test('the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (PANEL-3.1, 3.2)', async () => {
+	test('the Facade Framework host answers the new ready page, dispatches only its exact card run and reports errors without effects (VIEW-59, VIEW-60)', async () => {
 		panel.dispose();
-		framework = true;
 		const local = runFacts({ id: 'workstation/a1', alias: 'a1', name: 'Gauge' });
 		const peer = runFacts({ id: 'devbox/a1', alias: 'a1', name: 'Gauge' });
 		const runs = new Map([[local.id, local], [peer.id, peer]]);
@@ -297,30 +294,27 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.deepStrictEqual([late, posted.filter(message => message.type === 'outcome')], [[], [{ type: 'outcome', page: page(2), action: `${page(2)}-1`, ok: false, reason: 'failed' }]]);
 	});
 
-	test('PANEL-1.1, 2.3, UX-3.2: the badge counts every card - none at zero - the description names the filter, and the context keys come from the same state', async () => {
+	test('VIEW-5, CMD-9: the badge counts the shown cards whose dot is yellow or red - none at zero - nothing is said beside the title, and the context keys come from the same state', async () => {
+		const card = (runId: string, dot: Card['dot']): Card => ({ runId, selected: false, name: runId, reference: `${runId}@devbox`, dot, stateText: '', line: '', label: '', path: '/work', menu: { moveUp: false, moveDown: false } });
 		const badges = [view.badge];
-		front = { run: 'run-1', ended: true };
-		placesShown = true;
-		await update(stateOf(2, { cardCount: 1, filter: { kind: 'location', id: 'loc-1', label: 'shop · main' }, capabilities: { remote: true } }));
+		front = { run: 'a1', pinnable: true, canMoveDown: true };
+		await update(stateOf(2, { cards: [card('a1', 'attention'), card('a2', 'error'), card('a3', 'working'), card('a4', 'none')], cardCount: 5, hidden: 1 }));
 		badges.push(view.badge);
-		const selected = [view.description, { ...contexts }];
-		front = { run: 'run-1', ended: false, running: true };
-		await update(stateOf(3, { cardCount: 1 }));
-		assert.strictEqual(contexts['facade.agentSelectedRunning'], true);
+		const selected = { ...contexts };
 		front = undefined;
-		// Every agent in the window's one place to work: nothing to filter by
-		placesShown = false;
+		await update(stateOf(3, { cards: [card('a1', 'attention')], cardCount: 1 }));
+		badges.push(view.badge);
 		await update(stateOf(4, { cardCount: 0 }));
 		badges.push(view.badge);
-		assert.deepStrictEqual([badges, selected, view.description, contexts], [
-			[{ value: 2, tooltip: '2 agents' }, { value: 1, tooltip: '1 agent' }, undefined],
-			['shop · main', { 'facade.hasAgents': true, 'facade.agentSelected': true, 'facade.agentSelectedEnded': true, 'facade.agentSelectedRunning': false, 'facade.agentSelectedPinned': false, 'facade.agentSelectedPinnable': false, 'facade.agentSelectedVisible': false, 'facade.filtered': true, 'facade.onePlace': false }],
+		assert.deepStrictEqual([badges, view.description, selected, contexts], [
+			[undefined, { value: 2, tooltip: '2 agents require attention' }, { value: 1, tooltip: '1 agent requires attention' }, undefined],
 			undefined,
-			{ 'facade.hasAgents': false, 'facade.agentSelected': false, 'facade.agentSelectedEnded': false, 'facade.agentSelectedRunning': false, 'facade.agentSelectedPinned': false, 'facade.agentSelectedPinnable': false, 'facade.agentSelectedVisible': false, 'facade.filtered': false, 'facade.onePlace': true }
+			{ 'facade.hasAgents': true, 'facade.agentSelected': true, 'facade.agentSelectedPinned': false, 'facade.agentSelectedPinnable': true, 'facade.agentSelectedVisible': true, 'facade.agentSelectedCanMoveUp': false, 'facade.agentSelectedCanMoveDown': true },
+			{ 'facade.hasAgents': false, 'facade.agentSelected': false, 'facade.agentSelectedPinned': false, 'facade.agentSelectedPinnable': false, 'facade.agentSelectedVisible': false, 'facade.agentSelectedCanMoveUp': false, 'facade.agentSelectedCanMoveDown': false }
 		]);
 	});
 
-	test('the view shows its own progress while this window\'s runs are not yet known, and draws nothing false meanwhile (PANEL-1.1)', () => {
+	test('the view shows its own progress while this window\'s runs are not yet known, and draws nothing false meanwhile (VIEW-4)', () => {
 		panel.dispose();
 		state = stateOf(1, { loading: true });
 		progress = 0;
@@ -328,22 +322,30 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.strictEqual(progress, 1);
 	});
 
-	test('the page loads only bundled resources under an exact CSP, with its words escaped, and no probe flag (PANEL-3.2, UX-3.2)', () => {
+	test('the page loads only bundled resources under an exact CSP, with its words escaped, and no probe flag (VIEW-63, VIEW-64, DEV-8, VIEW-16)', () => {
 		const html = view.webview.html;
 		assert.match(html, /content="default-src 'none'; style-src vscode-resource:; img-src vscode-resource:; script-src 'nonce-[A-Za-z0-9+/=]{24}';"/);
 		// Never all of dist/: the extension's and ptyd's code stay out of the page's reach
 		assert.deepStrictEqual([html.includes('FACADE_PROBE'), (view.webview.options as { localResourceRoots: { path: string }[] }).localResourceRoots.map(root => root.path)], [false, ['/extension/media', '/extension/dist/webview']]);
 		assert.deepStrictEqual([...html.matchAll(/(?:src|href)="webview:([^"]+)"/g)].map(match => match[1]), ['/extension/media/panel.css', '/extension/dist/webview/webview.js']);
 		const words = html.slice(html.indexOf('window.FACADE_STRINGS'), html.indexOf('</script>', html.indexOf('window.FACADE_STRINGS')));
-		assert.ok(words.includes('Start an agent in this workspace.') && !words.includes('<'), 'the embedded words, with no raw <');
-		assert.match(words, /"continueSession":"Continue Session"/);
-		panel.dispose();
-		framework = true;
-		make();
-		assert.match(view.webview.html, /"continueSession":"Resume Agent"/);
+		assert.ok(words.includes('No agents are running.') && !words.includes('<'), 'the embedded words, with no raw <');
+		assert.match(words, /"resumeAgent":"Resume Agent","showAllAgents":"Show All Agents"/);
 	});
 
-	test('the shipped build answers no probe; the integration build has the page shown answer one (UX-3.2)', async () => {
+	test('VIEW-6: the empty panel\'s words name the buttons beside them to click - New Agent and Resume Agent, or Show All Agents and New Agent', () => {
+		const html = view.webview.html;
+		const start = html.indexOf('window.FACADE_STRINGS = ') + 'window.FACADE_STRINGS = '.length;
+		const strings = JSON.parse(html.slice(start, html.indexOf('; window.FACADE_LOGOS', start))) as Record<string, unknown>;
+		assert.deepStrictEqual([strings.noRunningAgents, strings.otherAgent], [
+			'No agents are running. Click New Agent to start one on any machine, or Resume Agent to continue a previous session.',
+			'No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one.'
+		]);
+		// How many is the page's to fill in
+		assert.match(String(strings.otherAgents), /^No agents match the current filter, but \S+ agents are running elsewhere\. Click Show All Agents to view them, or New Agent to start one\.$/);
+	});
+
+	test('the shipped build answers no probe; the integration build has the page shown answer one (DEV-8)', async () => {
 		const shipped = [await panel.probe({ op: 'read', selector: '.name' }), posted.filter(message => message.type === 'probe').length];
 		panel.dispose();
 		posted = [];

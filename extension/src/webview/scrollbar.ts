@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 // VS Code's ScrollbarState geometry and AbstractScrollbar pointer mapping, adapted to the page's native scroll position.
-// ScrollableElement's hover/scroll visibility applies to an overlay, never a layout gutter (PANEL-3.3).
+// ScrollableElement's hover/scroll visibility applies to an overlay, never a layout gutter (VIEW-67).
 
 import { cancelSmoothScroll } from './wheel';
 import type { Scrolling } from './protocol';

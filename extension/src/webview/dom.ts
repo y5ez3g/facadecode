@@ -16,7 +16,7 @@ const vscode = acquireVsCodeApi();
 
 /**
  * This page's generation, made as it loads: the view's webview is a new page each time the view shows, and what the extension sends an
- * earlier one, late, is not for this one (PANEL-3.1).
+ * earlier one, late, is not for this one (VIEW-59).
  */
 export const page = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 
@@ -28,11 +28,11 @@ export function post(message: { readonly type: string } & Record<string, unknown
 /** Where the person was on this view's page, its scroll: kept by the webview as the view hides and shows again, never by the extension. */
 export interface Browsing {
 	readonly scrollTop: number;
-	/** The run of the card the keyboard was on: the list's Tab stop again where that card still is (PANEL-3.1). */
+	/** The run of the card the keyboard was on: the list's Tab stop again where that card still is (VIEW-62). */
 	readonly target?: string;
 }
 
-/** The browsing position the page saved before the view was hidden, if any and well formed (PANEL-3.1); nothing else it saved. */
+/** The browsing position the page saved before the view was hidden, if any and well formed (VIEW-62); nothing else it saved. */
 export function savedBrowsing(): Browsing | undefined {
 	try {
 		const saved = vscode.getState() as { scrollTop?: unknown; target?: unknown } | undefined;
@@ -57,7 +57,7 @@ export function saveBrowsing(browsing: Browsing): void {
 let actions = 0;
 
 /**
- * Has the extension do what the person did, on the card of run `target` where it is a card's (PANEL-3.1). Answers the action's ID,
+ * Has the extension do what the person did, on the card of run `target` where it is a card's (VIEW-60). Answers the action's ID,
  * which the extension's outcome names: this page's generation and a count, so that no other page's action has it.
  */
 export function act(what: Act, target?: string): string {
@@ -108,8 +108,8 @@ export function lookOf(avatar: Card['avatar']): string {
 }
 
 /**
- * A card's face (PANEL-1.3): its CLI's icon, cut round - a built-in's maker avatar, or a robot's face with its eyes over it, which look
- * toward the pointer (CONFIGURATION-2.4). Decorative: the card's label says everything it shows.
+ * A card's face (VIEW-15): its CLI's icon, cut round - a built-in's maker avatar, or a robot's face with its eyes over it, which look
+ * toward the pointer (VIEW-17). Decorative: the card's label says everything it shows.
  */
 export function face(avatar: Card['avatar']): HTMLElement {
 	const element = el('span', 'face');
@@ -160,11 +160,11 @@ export function contrastAt(text: string, background: string, alpha: number): num
 }
 
 /**
- * How long ago `time` was, in Resume Agent's words and by its steps (LIFECYCLE-3.2, UX-2.4): now, 45 secs ago, 5 mins ago, 2 hrs ago, 3
+ * How long ago `time` was, in Resume Agent's words and by its steps (PICK-35, VIEW-36): now, 45 secs ago, 5 mins ago, 2 hrs ago, 3
  * days ago, 2 wks ago, 4 mos ago, 1 yr ago - so that an agent's start reads as a conversation's last activity does. Where the source's
  * clock is ahead of the host's, which can supply no honest age, its date and time.
  */
-export function agoOf(time: number, now: number, words: AgoWords): string {
+export function agoOf(time: number, now: number, words: AgoWords, full = false): string {
 	if (time > now) {
 		return new Intl.DateTimeFormat(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'medium' }).format(time);
 	}
@@ -173,14 +173,18 @@ export function agoOf(time: number, now: number, words: AgoWords): string {
 		const n = Math.round(seconds / unit);
 		return (n === 1 ? one : many).replace('{0}', String(n));
 	};
-	return seconds < 30 ? words.now : seconds < 60 ? words.secs.replace('{0}', String(seconds)) : seconds < 3_600 ? count(words.min, words.mins, 60)
-		: seconds < 86_400 ? count(words.hr, words.hrs, 3_600) : seconds < 604_800 ? count(words.day, words.days, 86_400)
-			: seconds < 2_592_000 ? count(words.wk, words.wks, 604_800) : seconds < 31_536_000 ? count(words.mo, words.mos, 2_592_000)
-				: count(words.yr, words.yrs, 31_536_000);
+	// What a screen reader hears is each unit's full form (T083-T095); a day is the same in both
+	return seconds < 30 ? words.now : seconds < 60 ? (full ? words.seconds : words.secs).replace('{0}', String(seconds))
+		: seconds < 3_600 ? full ? count(words.minute, words.minutes, 60) : count(words.min, words.mins, 60)
+			: seconds < 86_400 ? full ? count(words.hour, words.hours, 3_600) : count(words.hr, words.hrs, 3_600)
+				: seconds < 604_800 ? count(words.day, words.days, 86_400)
+					: seconds < 2_592_000 ? full ? count(words.week, words.weeks, 604_800) : count(words.wk, words.wks, 604_800)
+						: seconds < 31_536_000 ? full ? count(words.month, words.months, 2_592_000) : count(words.mo, words.mos, 2_592_000)
+							: full ? count(words.year, words.years, 31_536_000) : count(words.yr, words.yrs, 31_536_000);
 }
 
 /**
- * How long until {@link agoOf}'s words for `time` change, by its own rounding (PANEL-1.5, UX-2.4): `just now` until 30 rounded seconds;
+ * How long until {@link agoOf}'s words for `time` change, by its own rounding (VIEW-35): `just now` until 30 rounded seconds;
  * seconds at each rounded second; minutes at each half minute they round up, 89.5 s, 149.5 s and on; past the hour, a look each minute.
  * A time ahead of the clock says its date and time until it no longer is ahead, looked at again within a minute as the clock may move.
  */

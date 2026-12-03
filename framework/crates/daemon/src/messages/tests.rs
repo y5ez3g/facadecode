@@ -243,7 +243,7 @@ fn a_message_whose_paste_has_not_begun_is_withdrawn_and_not_kept() {
 }
 
 /// A delivery's deadline is what is left of its send's 30 seconds as it reached the daemon, at
-/// most 29.5 seconds (RULES-1.2): no unit test lengthens them.
+/// most 29.5 seconds (MSG-1, MSG-18 to MSG-21, MSG-23, MCP-11): no unit test lengthens them.
 #[tokio::test(start_paused = true)]
 async fn a_delivery_s_deadline_is_what_is_left_of_its_send_at_most_29_5_seconds() {
     let left = |time_left_ms| Due::within(time_left_ms).instant - Instant::now();

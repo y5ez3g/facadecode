@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The page's wheel, taken as VS Code's lists take it (PANEL-3.3): VS Code's own code, ported - how a wheel event is read
+// The page's wheel, taken as VS Code's lists take it (VIEW-65): VS Code's own code, ported - how a wheel event is read
 // (StandardWheelEvent, base/browser/mouseEvent.ts), how a physical mouse wheel is told from a touchpad and what a list's scrollable
 // element does with a wheel (MouseWheelClassifier and _onMouseWheel, base/browser/ui/scrollbar/scrollableElement.ts), and its smooth
 // scroll (SmoothScrollingOperation, base/common/scrollable.ts). The page's own element scrolls: its scrollbar, keys and screen
@@ -80,7 +80,7 @@ class MouseWheelClassifier {
 
 	/**
 	 * On Chrome a wheel's deltas are multiplied by the window's zoom, taken out again here. VS Code reads the window's actual zoom;
-	 * a page has `window.zoomLevel` alone, which a window zoomed by itself (`window.zoomPerWindow`) does not change (PANEL-3.3).
+	 * a page has `window.zoomLevel` alone, which a window zoomed by itself (`window.zoomPerWindow`) does not change (VIEW-66).
 	 */
 	acceptWheel(deltaX: number, deltaY: number): void {
 		const zoom = chrome !== null ? scrolling.zoomFactor : 1;

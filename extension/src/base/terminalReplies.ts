@@ -3,7 +3,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 // What an editor terminal answers for the questions a program asks it, kept from the program unless it is the answer it waits
-// for, now (ARCHITECTURE-2.3). VS Code's terminal answers a question as it draws it, and its answer comes back to the program through
+// for, now (TAB-23). VS Code's terminal answers a question as it draws it, and its answer comes back to the program through
 // the window and ptyd: for a terminal behind other tabs that is when its tab is opened, and for any terminal on a busy machine it can
 // pass the moment a program waits - Codex 200 to 300 ms. A program that stopped waiting reads the answer as typed keys: an Escape that
 // interrupts its turn, then `]10;rgb:cccc/cccc/cccc\` in its input, as Codex did on 2026-11-03. So ptyd answers, at once, what its
@@ -86,7 +86,7 @@ export class TerminalReplies {
 		this.cursors += data.match(CURSOR_QUESTION)?.length ?? 0;
 	}
 
-	/** What of `data` answers a question, the person's keys left out: as while Facade Extension holds a tab in front for its mark (LIFECYCLE-3.4). */
+	/** What of `data` answers a question, the person's keys left out: as while Facade Extension holds a tab in front for its mark (TAB-16). */
 	answersOnly(data: string): string {
 		return data.match(ANSWER)?.join('') ?? '';
 	}
@@ -94,10 +94,10 @@ export class TerminalReplies {
 	/**
 	 * `data`, as the terminal typed it at `at`, without the answers the program is not to have: the answers to the window's own colour
 	 * questions, always; every answer ptyd gives itself - its colour reports too, which teach the window its colours - and one only the
-	 * editor gives that does not answer a question of its kind written within {@link FRESH_REPLY_MS}, unless `passAnswers` - a ptyd of an
-	 * earlier protocol answers none, and the editor's answers are the program's then. Keys, pastes and mouse reports go through as typed.
+	 * editor gives that does not answer a question of its kind written within {@link FRESH_REPLY_MS}. Keys, pastes and mouse reports go
+	 * through as typed.
 	 */
-	typed(data: string, at: number, passAnswers = false): string {
+	typed(data: string, at: number): string {
 		if (!data.includes('\x1b')) {
 			return data;
 		}
@@ -116,10 +116,7 @@ export class TerminalReplies {
 						return '';
 					}
 				}
-				return passAnswers ? answer : '';
-			}
-			if (passAnswers) {
-				return answer;
+				return '';
 			}
 			const kind = editorKind(answer);
 			if (kind !== undefined) {
