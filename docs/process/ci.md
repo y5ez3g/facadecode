@@ -127,6 +127,9 @@ and candidates run `npm run package` and `npm run test:package`. Changes to rele
 scripts/release.test.mjs` before merge. The complete Mocha, native packaging and editor suites run at
 milestones and in their scheduled lanes. [Facade Framework engineering](../framework/islands/engineering.md#tests) · [Required Facade Extension checks](../extension/islands/engineering.md#required-checks)
 
+The [Framework checks workflow](../../.github/workflows/framework-check.yml) allows 60 minutes for both
+macOS matrix jobs and 45 minutes for each Linux and Windows matrix job and the per-commit job.
+
 Use Linux x64 with a pinned current VS Code build as the routine smoke lane. Run platform-specific
 obligations on their actual platform. Express each supported combination in the versioned support table with
 the highest-fidelity required lane.
