@@ -48,7 +48,8 @@ reach Facade Framework. A command then connects to the daemon of its Facade home
    `resume` exit 0 on detach and with the CLI's own exit code when it ends, or 128 plus the signal's number.
 7. **SHELL-7** Results and completion receipts go to standard output. Guidance for an empty result, diagnostics,
    warnings, progress and errors go to standard error. A reader that closes early, as in `facade list | head`, ends
-   the command quietly with code 0.
+   the command quietly with code 0. When a start or resume waits for capacity on its destination (START-63), Shell
+   prints `Waiting to start: this machine is already starting {limit} agents.` on standard error.
 8. **SHELL-8** An error prints what happened and, where there is one, the next step on its own line, with the
    service's own words for its reason.
 9. **SHELL-9** `FACADE_HOME` selects the Facade home and must be absolute. Unset or empty, the installed `facade`
