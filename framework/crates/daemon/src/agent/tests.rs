@@ -211,6 +211,8 @@ impl Harness {
             file: super::state::state_file(&dir),
             kept,
             started,
+            process: None,
+            start_slot: None,
         };
         let messages = crate::messages::tests::messages().0;
         let screen = screen(dir.clone());
@@ -1000,6 +1002,9 @@ impl Harness {
             run,
             master,
             pid: 4242,
+            birth: None,
+            started: Instant::now(),
+            start_slot: None,
             captures: false,
             launch_command: None,
             tools,
@@ -1621,6 +1626,8 @@ async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_avai
         file: super::state::state_file(&dir),
         kept: Kept::new_run(ToolsGiven::Injected),
         started: Instant::now(),
+        process: None,
+        start_slot: None,
     };
     let start = ActorStart {
         colors: TerminalColors::default(),
@@ -1670,6 +1677,8 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
         file: super::state::state_file(&dir),
         kept: Kept::new_run(ToolsGiven::Injected),
         started: Instant::now(),
+        process: None,
+        start_slot: None,
     };
     let post = crate::messages::tests::messages().0;
     let start = ActorStart {
@@ -1810,6 +1819,8 @@ async fn a_recovered_run_waits_for_its_server_from_the_recovery() {
         file: super::state::state_file(&dir),
         kept: Kept::new_run(ToolsGiven::Injected),
         started: long_ago,
+        process: None,
+        start_slot: None,
     };
     let screen = ScreenStart::Recovered {
         restart_size: None,
@@ -4021,6 +4032,8 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
             file: super::state::state_file(&dir),
             kept: Kept::default(),
             started: Instant::now(),
+            process: None,
+            start_slot: None,
         },
     };
     let handle = spawn(start, rx, tx, broadcast::channel(16).0).unwrap();

@@ -502,6 +502,8 @@ impl<S: Service> Connection<S> {
     async fn start_call(&mut self, client: Arc<Client>, id: u64, call: DaemonCall) {
         let cancellable = matches!(call, DaemonCall::AgentSend(_));
         let send_arrived = cancellable.then(std::time::Instant::now);
+        let launch = matches!(call, DaemonCall::AgentStart(_) | DaemonCall::AgentResume(_))
+            && matches!(client.kind, ClientKind::Terminal | ClientKind::Ide);
         let Ok(slot) = self.call_slots.clone().acquire_owned().await else {
             return;
         };
@@ -518,6 +520,9 @@ impl<S: Service> Connection<S> {
                 },
             );
             (Cancel::of(cancel), disconnect)
+        } else if launch {
+            let (signal, cancel) = watch::channel(false);
+            (Cancel::of(cancel), Some((self.peer.clone(), signal)))
         } else {
             (Cancel::default(), None)
         };
@@ -527,19 +532,49 @@ impl<S: Service> Connection<S> {
             self.calls.clone(),
         );
         tokio::spawn(async move {
-            let calling = service.call(&client, call, WhenFull::Refuse, cancel, send_arrived);
-            let result = if let Some((peer, signal)) = disconnect {
-                tokio::pin!(calling);
-                tokio::select! {
-                    result = &mut calling => result,
-                    () = peer.socket.closed() => {
-                        signal.send_replace(true);
-                        calling.await
-                    }
-                }
+            let (startup_queued, queued) = if launch {
+                let (send, queued) = tokio::sync::oneshot::channel();
+                let notice: crate::startup_slots::StartupNotice = Box::new(move |limit| {
+                    let _ = send.send(limit);
+                });
+                (Some(notice), Some(queued))
             } else {
-                calling.await
+                (None, None)
             };
+            let status = super::CallStatus {
+                send_arrived,
+                startup_queued,
+            };
+            let calling = service.call(&client, call, WhenFull::Refuse, cancel, status);
+            let call = async {
+                if let Some((peer, signal)) = disconnect {
+                    tokio::pin!(calling);
+                    tokio::select! {
+                        result = &mut calling => result,
+                        () = peer.socket.closed() => {
+                            signal.send_replace(true);
+                            calling.await
+                        }
+                    }
+                } else {
+                    calling.await
+                }
+            };
+            let notice = async {
+                if let Some(queued) = queued
+                    && let Ok(limit) = queued.await
+                {
+                    let params = facade_base::api_v1::daemon::StartQueuedParams { id, limit };
+                    outbox
+                        .send(encode_line(&Notification::new(
+                            methods::START_QUEUED,
+                            params,
+                        )))
+                        .await;
+                }
+            };
+            // START-63: send progress before the reply, even if the outbox has to wait for room.
+            let (result, ()) = tokio::join!(call, notice);
             if cancellable {
                 calls.lock().unwrap().remove(&id);
             }

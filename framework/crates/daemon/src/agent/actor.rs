@@ -17,7 +17,8 @@ use std::time::Duration;
 use facade_base::api_v1::Size;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::DeliveryFailure;
-use facade_base::process::{ProcessExit, ProcessState};
+use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
+use facade_base::unix_process;
 use facade_base::{
     model::agent::{
         AgentRef, AgentsUpdate, ManagedAgent, ManagedAgentState, StateReason, ToolsReason,
@@ -55,6 +56,7 @@ use super::{
     ScreenStart, Shared, Submission, ToolsConnections, WatchdogSink,
 };
 use crate::messages::{DeliveryHandle, PromptNotice, PromptWatch, Settled};
+use crate::startup_slots::StartupSlot;
 use crate::waits::Trouble;
 use crate::{Sender, gate_for_test, pause_for_test};
 
@@ -213,6 +215,9 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         keeping: None,
         state_changed: false,
         state_at: None,
+        startup_at: None,
+        start_process: state.process,
+        start_slot: state.start_slot,
         observed_end: observed_loss,
         watchdog: None,
         trouble: None,
@@ -374,6 +379,10 @@ struct Actor {
     deliveries: DeliveryHandle,
     /// When to read the state again though nothing changed.
     state_at: Option<Instant>,
+    /// Next sample or deadline while the CLI or its relay starts.
+    startup_at: Option<Instant>,
+    start_process: Option<ProcessIdentity>,
+    start_slot: Option<StartupSlot>,
     /// When to read the CLI's screen for its status.
     screen_status_at: Option<Instant>,
     typist: Typist,
@@ -662,6 +671,9 @@ impl Actor {
                 }
                 // Continuous terminal output must not hold back a glyph frame.
                 _ = sleep_until(self.glyph_at), if self.glyph_at.is_some() => self.advance_glyph(),
+                _ = sleep_until(self.startup_at), if self.startup_at.is_some() => {
+                    self.state_changed = true;
+                }
                 // TERM-48. An eligible checkpoint can proceed while the PTY stays readable.
                 slot = admission, if waiting => self.screen_mut().admit_checkpoint(slot),
                 event = self.terminal.ready_with_input(wait, input, |action| update_write_fence(&mut self.typist, action)) => self.take_terminal(event),
@@ -1016,6 +1028,9 @@ impl Actor {
                 run,
                 master,
                 pid,
+                birth,
+                started,
+                start_slot,
                 captures,
                 launch_command,
                 tools,
@@ -1057,7 +1072,9 @@ impl Actor {
                 self.input_drawn_at = None;
                 self.links.settled.send_replace(false);
                 let _ = self.links.exit.send(None);
-                self.state.restarted(Instant::now(), tools);
+                self.state.restarted(started, tools);
+                self.start_process = birth.map(|birth| ProcessIdentity { pid, birth });
+                self.start_slot = start_slot;
                 self.startup_diagnostic = StartupDiagnostic::default();
                 self.tools_config = tools_config;
                 self.trust_note = trust_note;
@@ -1554,6 +1571,7 @@ impl Actor {
         let received = Instant::now();
         self.drawn_at = Some(received);
         let output = self.terminal.output().to_vec();
+        self.state.startup_wrote(received, output.len());
         let earlier = self.terminal.output_precedes_submission()
             || self.terminal.output_precedes_delivery_write()
             || self.terminal.output_precedes_draft_edit();
@@ -2863,6 +2881,10 @@ impl Actor {
     /// One step of the run's start; the keys it asks for go to the typist.
     fn step_start(&mut self) {
         let now = Instant::now();
+        if self.startup_at.is_some_and(|sample| now >= sample) {
+            // Expiry of an old bound cannot stop the tools step before startup progress is read.
+            self.publish_state();
+        }
         let revoked = self
             .pending_tool_write
             .take_if(|write| now >= write.deadline)
@@ -3630,14 +3652,23 @@ impl Actor {
     /// `Some(true)` where the change goes out at once: the CLI waits for the person or reports an
     /// error.
     fn record_state(&mut self) -> Option<bool> {
+        let prior_bound = self.state.start_bound();
         let connections = *self.links.tools_connections.borrow_and_update();
         if connections.run == self.run {
             for line in self.state.tools_connections(connections) {
                 log("info", &format!("#{}: {line}", self.id));
             }
-            if connections.accepting {
-                self.read_initial_screen_status();
-            }
+        }
+        let now = Instant::now();
+        let process = self.start_process.as_ref();
+        self.startup_at = self.state.advance_startup(now, process.is_some(), || {
+            unix_process::cpu_time(process?).ok().flatten()
+        });
+        if self.readiness.waiting_for_input() && self.state.start_bound() != prior_bound {
+            self.ready_at = Some(now);
+        }
+        if connections.run == self.run && connections.accepting {
+            self.read_initial_screen_status();
         }
         self.state_changed = false;
         let viewing = if self.viewers.is_watched() {
@@ -3645,15 +3676,21 @@ impl Actor {
         } else {
             Viewing::Unwatched
         };
-        let now = Instant::now();
         let mut reading = self.state.read(now, viewing);
+        if self.start_slot.is_some() && self.state.startup_settled(&reading) {
+            self.start_slot = None;
+        }
         if self.state.missed_native_start(now, &reading) {
             // START-44: publish the timeout while the diagnostic runs.
             self.startup_diagnostic.start();
             if let Some(hint) = self.startup_diagnostic.hint()
                 && let Some(detail) = reading.detail.as_mut()
             {
-                detail.text = Some(hint.to_owned());
+                let reason = detail
+                    .text
+                    .as_deref()
+                    .unwrap_or_else(|| StateReason::NotReady.words());
+                detail.text = Some(format!("{reason}. {hint}"));
             }
         }
         if reading.tools_reason == Some(ToolsReason::NotConnected)
@@ -3994,6 +4031,8 @@ mod tests {
                 file: super::super::state::state_file(folder),
                 kept: Kept::default(),
                 started: Instant::now(),
+                process: None,
+                start_slot: None,
             },
         };
         let mut actor = new_actor(start, links, false).unwrap();
@@ -4026,7 +4065,10 @@ mod tests {
         };
         assert_eq!(agent.state, ManagedAgentState::Error);
         assert_eq!(agent.tools_reason, Some(ToolsReason::NotConnected));
-        assert_eq!(agent.state_detail.unwrap().text, None);
+        assert_eq!(
+            agent.state_detail.unwrap().text.as_deref(),
+            Some("its Facade tools did not connect within 30 seconds of its start")
+        );
         assert!(actor.start_prompt_ready());
 
         let hint = "The account reached its inotify instance limit";
@@ -4040,7 +4082,7 @@ mod tests {
             panic!("expected the agent update");
         };
         assert_eq!(agent.state, ManagedAgentState::Error);
-        assert_eq!(agent.state_detail.unwrap().text.as_deref(), Some(hint));
+        assert!(agent.state_detail.unwrap().text.unwrap().ends_with(hint));
     }
 
     // Muse 1.4.25 on Windows, 120 columns by 30 rows. The composer and its cursor are
@@ -4618,6 +4660,8 @@ mod tests {
                 file: super::super::state::state_file(folder),
                 kept: Kept::default(),
                 started: Instant::now(),
+                process: None,
+                start_slot: None,
             },
         };
         let mut actor = new_actor(start, links, false).unwrap();

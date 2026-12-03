@@ -3426,6 +3426,126 @@ fn released_builds_keep_saved_cold_dials_compatible() {
     }
 }
 
+/// START-63: a pending launch's progress is relayed over the same two-hop machine route.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "uses a smaller startup limit in the test daemon"
+)]
+fn queued_start_progress_reaches_its_caller_through_a_machine() {
+    startup_progress_through(None);
+}
+
+/// START-63 and ENG-9: an actual prior build recognizes the start and replies to the new
+/// progress request with method_not_found. The original start still succeeds.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires the 0.0.3 facade program in FACADE_TEST_RELEASE_003"]
+fn a_prior_intermediary_ignores_startup_progress_and_keeps_the_start() {
+    let path = std::env::var_os("FACADE_TEST_RELEASE_003").expect("FACADE_TEST_RELEASE_003");
+    startup_progress_through(Some(Path::new(&path)));
+}
+
+fn startup_progress_through(prior: Option<&Path>) {
+    let first = TestHome::new("start-progress-origin");
+    let middle = TestHome::new("start-progress-middle");
+    let target = TestHome::new("start-progress-target");
+    std::fs::write(
+        target.path.join("facade.json"),
+        json!({ "clis": { "fake": { "type": "fake", "program": test_binaries().fakecli } } })
+            .to_string(),
+    )
+    .unwrap();
+    name_machine(&first, "source");
+    let middle_id = if let Some(program) = prior {
+        run_using_ok(&middle, program, &["daemon", "--detach"]);
+        let hello = middle.hello_result().unwrap();
+        assert!(
+            hello["build"].as_str().unwrap().contains("05c12ec94"),
+            "{hello}"
+        );
+        hello["machine_id"].as_str().unwrap().to_owned()
+    } else {
+        name_machine(&middle, "middle")
+    };
+    target.start_facade_with(&[("FACADE_TEST_START_LIMIT", "2")]);
+    let target_id = name_machine(&target, "target");
+    let _origin = ObservedMachineLink::open(&first, &middle);
+    let relay = ObservedMachineLink::open(&middle, &target);
+    wait_for_route(&first, &target_id, &[&middle_id, &target_id]);
+    let size = json!({ "cols": 80, "rows": 24 });
+    let mut hold = connect(&target);
+    let starts: Vec<u64> = (0..2)
+        .map(|slot| {
+            hold.send(
+                "call",
+                json!({
+                    "op": "agent.start", "args": {
+                        "cli": "fake", "folder": target.project, "size": size,
+                        "name": format!("using-slot-{slot}"),
+                        "env": { "FAKECLI_MCP_DELAY_MS": "120000" },
+                    }
+                }),
+            )
+        })
+        .collect();
+    let mut holders = Vec::new();
+    for id in starts {
+        let reply = hold.wait_for_response(id, LOADED_TIMEOUT).unwrap();
+        holders.push(
+            reply["result"]["agent"]["reference"]["agent_id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("expected one of the starting agents: {reply}"))
+                .to_owned(),
+        );
+    }
+
+    let mut client = connect(&first);
+    let mut observer = connect(&first);
+    let call = client.send("call", json!({
+        "op": "agent.start", "args": {
+            "cli": "fake", "name": "waiting-for-target", "folder": target.project, "size": size,
+            "scope": { "kind": "machine", "machine": format!("id:{}", target_id.replace('-', "")) },
+            "request_id": "queued-start-through-intermediary",
+        }
+    }));
+    let forwarded = observed_frame(&relay.from_front, "the routed launch", |frame| {
+        frame["params"]["params"]["args"]["request_id"] == "queued-start-through-intermediary"
+    });
+    let notice = observed_frame(
+        &relay.from_peer,
+        "the separated progress request",
+        |frame| frame["method"] == "start_queued",
+    );
+    assert_eq!(
+        notice["params"],
+        json!({ "id": forwarded["id"], "limit": 2 })
+    );
+    assert_ne!(notice["id"], forwarded["id"]);
+    let progress_reply = observed_frame(&relay.from_front, "the reply to progress", |frame| {
+        frame["id"] == notice["id"] && frame.get("method").is_none()
+    });
+    if prior.is_some() {
+        assert_eq!(progress_reply["error"]["code"], -32601, "{progress_reply}");
+    } else {
+        assert_eq!(progress_reply["result"], json!({}), "{progress_reply}");
+        assert!(wait_until(secs(5), || client.start_notices()
+            == [json!({ "id": call, "limit": 2 })]));
+    }
+    assert!(observer.call_ok("agent.list", json!({})).is_object());
+    assert!(observer.start_notices().is_empty());
+    assert!(target.listed_agent("waiting-for-target").is_none());
+    target.run_facade_ok(&["stop", &holders[0]]);
+    let final_reply = client.wait_for_response(call, LOADED_TIMEOUT).unwrap();
+    assert_eq!(
+        final_reply["result"]["agent"]["name"], "waiting-for-target",
+        "{final_reply}"
+    );
+    if prior.is_some() {
+        assert!(client.start_notices().is_empty());
+    }
+}
+
 /// Each independently compiled Facade Framework build dials the other and forwards input.
 #[test]
 #[ignore = "requires the separately built Facade Framework CLI in FACADE_TEST_FRAMEWORK_PEER"]

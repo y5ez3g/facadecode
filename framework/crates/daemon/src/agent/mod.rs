@@ -15,6 +15,7 @@ mod person;
 mod readiness;
 mod screen;
 mod startup_diagnostic;
+mod startup_window;
 mod state;
 mod terminal;
 #[cfg(test)]
@@ -31,7 +32,7 @@ use std::time::Duration;
 use facade_base::api_v1::{Size, daemon::AttachmentInfo};
 use facade_base::key_input::{PASTE_END, PASTE_START};
 use facade_base::model::error::ErrorBody;
-use facade_base::process::{ProcessExit, ProcessState};
+use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::terminal::PtyMaster;
 use facade_base::{
     model::agent::{AgentRef, AgentsUpdate, ManagedAgent},
@@ -42,6 +43,7 @@ use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::messages::{DeliveryHandle, PromptWatch};
+use crate::startup_slots::StartupSlot;
 use crate::store::DraftProof;
 use crate::waits::Trouble;
 use crate::{Sender, ToolsGiven};
@@ -71,8 +73,10 @@ const ESCAPE_DELAY: Duration = Duration::from_millis(50);
 /// The longest a CLI takes to draw what it read: what the input shows is waited for this long. On
 /// 2026-11-24 the slowest of 59 messages to a CLI on a machine starting ten others took 2.5 seconds.
 const SLOWEST_DRAW: Duration = Duration::from_millis(2500);
-/// How long a run's start may take before its CLI should show its input, and its tools connect.
+/// How long a run may start without evidence of startup progress (START-44, START-46).
 pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// The longest a startup with evidence of progress may wait for readiness.
+pub(crate) const MAX_START_TIME: Duration = Duration::from_secs(150);
 
 // The screen log sizes its largest record by what one feed takes; a read never brings more.
 const _: () = assert!(terminal::MAX_READ_BYTES <= screen::MAX_FEED_BYTES);
@@ -262,6 +266,9 @@ pub(crate) enum AgentCommand {
         run: u64,
         master: PtyMaster,
         pid: u32,
+        birth: Option<String>,
+        started: Instant,
+        start_slot: Option<StartupSlot>,
         captures: bool,
         launch_command: Option<String>,
         tools: ToolsGiven,
@@ -345,6 +352,9 @@ pub(crate) struct StateStart {
     pub(crate) kept: Kept,
     /// When the run's process started.
     pub(crate) started: Instant,
+    /// The launch's process identity for CPU samples.
+    pub(crate) process: Option<ProcessIdentity>,
+    pub(crate) start_slot: Option<StartupSlot>,
 }
 
 /// What an agent's screen starts from.

@@ -148,7 +148,7 @@ fn open<S: Service>(context: LaneContext<S>) -> Lane {
                         DaemonCall::AgentType(request.args),
                         when_full,
                         cancel,
-                        None,
+                        super::CallStatus::default(),
                     )
                     .await
             };

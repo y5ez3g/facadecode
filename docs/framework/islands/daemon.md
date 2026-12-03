@@ -197,6 +197,9 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   CLI's native history using the effective launch environment and working folder. The check applies
   to ended managed Resume candidates even without labels, and to exact or named resume before run
   preparation. A saved conversation may have no title.
+- The daemon holds a startup slot from admission until its agent actor settles startup (START-63).
+  People queue on the machine where the CLI will run. A model gets a full-capacity refusal
+  before worktree or launch preparation. Recovery counts the launches it takes back.
 - A start writes the record and any initial prompt before the run becomes available. It reserves
   the prompt result's number on its creator's machine. That machine accepts a result while the
   creator is present. Shell and editor launches have no Agent to receive such a result.

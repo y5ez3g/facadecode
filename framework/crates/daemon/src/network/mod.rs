@@ -170,6 +170,7 @@ pub(crate) struct TargetRequest {
     pub(crate) arrived: Instant,
     pub(crate) deadline: Deadline,
     pub(crate) cancelled: watch::Receiver<bool>,
+    pub(crate) startup_queued: Option<crate::startup_slots::StartupNotice>,
     pub(crate) reply: oneshot::Sender<TargetReply>,
 }
 
@@ -395,8 +396,18 @@ impl Network {
     pub(crate) async fn call_with_receipt(
         &self,
         target: &str,
+        forward: ForwardParams,
+        deadline: Deadline,
+    ) -> Result<(Value, SystemTime), RequestFailure> {
+        self.call_reporting(target, forward, deadline, None).await
+    }
+
+    pub(crate) async fn call_reporting(
+        &self,
+        target: &str,
         mut forward: ForwardParams,
         deadline: Deadline,
+        startup_queued: Option<crate::startup_slots::StartupNotice>,
     ) -> Result<(Value, SystemTime), RequestFailure> {
         if !matches!(&forward.request, ForwardRequest::Call(_)) {
             return Err(RequestFailure::Failed(
@@ -408,7 +419,7 @@ impl Network {
             .peer_for_forward(target, &mut forward)
             .map_err(RequestFailure::Unreachable)?;
         match peer
-            .request(forward, deadline, identity)
+            .request_reporting(forward, deadline, identity, startup_queued)
             .map_err(RequestFailure::Unreachable)?
             .answer(deadline)
             .await?
@@ -518,7 +529,7 @@ impl Network {
         arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
-        resize_route: Option<&WatchRoute>,
+        route: session::RequestRoute<'_>,
     ) -> Result<Delivery, ErrorBody> {
         let identity = {
             let state = self.0.state.lock().unwrap();
@@ -563,6 +574,10 @@ impl Network {
         };
         let route_attempt = validate_request(&forward, &identity.machine_id)?;
 
+        let (resize_route, startup_queued) = match route {
+            session::RequestRoute::Ordinary(queued) => (None, queued),
+            session::RequestRoute::Resize(route) => (route, None),
+        };
         if forward.route.len() > 1 {
             forward.route.remove(0);
             if let Some(route) = resize_route {
@@ -590,7 +605,8 @@ impl Network {
                         )
                     })?
             };
-            let mut pending = peer.request(forward, deadline, identity)?;
+            let mut pending =
+                peer.request_reporting(forward, deadline, identity, startup_queued)?;
             let response = pending.answer(deadline).await?;
             return Ok(Delivery::Relayed(pending, response));
         }
@@ -617,6 +633,7 @@ impl Network {
                 arrived,
                 deadline,
                 cancelled,
+                startup_queued,
                 reply,
             })
         });
@@ -815,17 +832,10 @@ impl SessionHandler for SessionHandle {
         arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
-        resize_route: Option<&WatchRoute>,
+        route: session::RequestRoute<'_>,
     ) -> Result<Delivery, ErrorBody> {
         self.network
-            .receive(
-                self.source,
-                forward,
-                arrived,
-                deadline,
-                cancelled,
-                resize_route,
-            )
+            .receive(self.source, forward, arrived, deadline, cancelled, route)
             .await
     }
 }

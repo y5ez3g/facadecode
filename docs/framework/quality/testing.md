@@ -170,6 +170,17 @@ The generated input state is independent of the probe's verdict. Both the actor 
 generated schedules check that a paint of Space alone cannot mark a draft usable. A failure
 reports a shortest reproducing sub-sequence for its seed and failure kind.
 
+Startup deadline tests use a controlled clock for START-44 through START-46. They cover a silent
+resume with a verified relay, five-second renewals, and expiry with stalled and continuously active
+CLIs. For START-63, exercise competing starts, a cancelled waiter, a declined model call and a
+daemon that recovers more starting runs than its current limit. Use native CLI runs on the target
+machine to assess startup latency and the concurrency limit.
+For the old v1 route and Shell checks, set `FACADE_TEST_RELEASE_003` to the absolute path of the
+verified 0.0.3 `facade` program with its adjacent relay. Run the ignored startup queue cases in
+`machines` and `prompts` through `cargo test -- --ignored --exact`, in an isolated home as for
+the other real-build checks. The previous intermediary's method refusal must leave the final
+start reply intact.
+
 ### How to add a test
 
 1. Pick the lowest layer that can see the behavior: a unit test for one island's logic, a recorded screen for a CLI's

@@ -29,6 +29,7 @@ use crate::lifecycle::Work;
 use crate::messages::{self, Due, OwedResult, PromptWatch};
 use crate::resume::SessionNameRead;
 use crate::runs::{ExitSink, FirstRead, RunExit, RunKind, RunRequest};
+use crate::startup_slots::{StartupSlot, StartupWait};
 use crate::store::{AgentRecord, CreationSource, InitialLaunch, RelayRunRecord, RemovalCause};
 use crate::windows::Destination;
 use crate::{
@@ -105,6 +106,19 @@ pub(crate) struct StartOrigin {
     pub(crate) launch: LaunchOrigin,
     pub(crate) unattended: bool,
     pub(crate) deadline: Option<std::time::Instant>,
+    pub(crate) wait: StartupWait,
+}
+
+struct AdmittedStart {
+    origin: StartOrigin,
+    slot: StartupSlot,
+}
+
+fn process_start_instant(process: &facade_base::process::ProcessIdentity) -> tokio::time::Instant {
+    facade_base::unix_process::started_at(process)
+        .ok()
+        .flatten()
+        .map_or_else(tokio::time::Instant::now, agent::instant_of)
 }
 
 impl StartOrigin {
@@ -174,6 +188,7 @@ pub(crate) struct RestartRequest {
     pub(crate) rows: u16,
     /// None keeps the colors the agent's screen already has.
     pub(crate) colors: Option<facade_screen::TerminalColors>,
+    pub(crate) wait: StartupWait,
 }
 
 pub(crate) type StartAnswer = Option<Result<Started, ErrorBody>>;
@@ -411,21 +426,46 @@ impl Daemon {
     async fn start_once(
         self: &Arc<Self>,
         args: StartRequest,
-        origin: StartOrigin,
+        mut origin: StartOrigin,
         session: Option<String>,
     ) -> Result<Started, ErrorBody> {
         effect_time_left(origin.deadline)?;
         gate_for_test("before-start-run");
-        let (settings, mut configured, destination) = self
-            .check_local_start(&args, origin.launch == LaunchOrigin::Agent)
-            .await?;
+        let by_model = origin.launch == LaunchOrigin::Agent;
+        let reservation = if by_model {
+            Some(
+                self.startup_slots
+                    .acquire(true, std::mem::take(&mut origin.wait), &self.lifecycle)
+                    .await?,
+            )
+        } else {
+            None
+        };
+        let (settings, mut configured, destination) =
+            self.check_local_start(&args, by_model).await?;
         if let Some(session) = session.as_deref() {
             command_line::check_session(&configured, session)?;
         }
         effect_time_left(origin.deadline)?;
+        let slot = match reservation {
+            Some(slot) => slot,
+            None => {
+                self.startup_slots
+                    .acquire(false, std::mem::take(&mut origin.wait), &self.lifecycle)
+                    .await?
+            }
+        };
+        effect_time_left(origin.deadline)?;
+        let Some(_starting) = self.lifecycle.begin(Work::Start) else {
+            return Err(ErrorBody::new(
+                Reason::Unavailable,
+                "Facade is exiting; start the agent again",
+            ));
+        };
+        let admitted = AdmittedStart { origin, slot };
         let Some(branch) = args.worktree.as_deref() else {
             return self
-                .start_in(args, origin, &settings, configured, destination, session)
+                .start_in(args, admitted, &settings, configured, destination, session)
                 .await;
         };
         let branch = branch.to_owned();
@@ -439,7 +479,7 @@ impl Daemon {
                 cwd: made.path.clone(),
                 location_id: made.location_id,
             };
-            self.start_in(args, origin, &settings, configured, destination, session)
+            self.start_in(args, admitted, &settings, configured, destination, session)
                 .await
         };
         start.await.map_err(|mut error| {
@@ -507,18 +547,13 @@ impl Daemon {
     async fn start_in(
         self: &Arc<Self>,
         args: StartRequest,
-        origin: StartOrigin,
+        admitted: AdmittedStart,
         settings: &facade_base::settings::Settings,
         configured: Configured,
         destination: Destination,
         session: Option<String>,
     ) -> Result<Started, ErrorBody> {
-        let Some(_starting) = self.lifecycle.begin(Work::Start) else {
-            return Err(ErrorBody::new(
-                Reason::Unavailable,
-                "Facade is exiting; start the agent again",
-            ));
-        };
+        let AdmittedStart { origin, slot } = admitted;
         let folder = destination.cwd;
         let location = destination.location_id;
         if session.is_none() {
@@ -788,7 +823,9 @@ impl Daemon {
                 tools_config: prepared.tools_config.take(),
                 file: agent::state_file(&screen),
                 kept: Kept::new_run(prepared.tools),
-                started: tokio::time::Instant::now(),
+                started: process_start_instant(&started.process),
+                process: Some(started.process),
+                start_slot: Some(slot),
             },
         };
         let handle =
@@ -1341,6 +1378,10 @@ impl Daemon {
         {
             return Err(no_saved_session());
         }
+        let slot = self
+            .startup_slots
+            .acquire(false, args.wait, &self.lifecycle)
+            .await?;
         let (creator, creator_name) = self.recorded_creator(&info);
         let request = RunRequest {
             id: &id,
@@ -1436,6 +1477,9 @@ impl Daemon {
             run: number,
             master: started.master,
             pid: started.pid,
+            started: process_start_instant(&started.process),
+            birth: Some(started.process.birth),
+            start_slot: Some(slot),
             captures: prepared.captures,
             launch_command: prepared.launch_command.take(),
             tools: prepared.tools,
