@@ -209,8 +209,9 @@ home to a new SSH address and let the old address accept TCP connections without
 Check that a direct call, a call through the saved hop and the local machine list report the same machine name,
 old SSH address and login deadline. Add the same test home at its new address,
 then confirm that the machine IDs and saved routes still work after a local service restart (NET-15, NET-33).
-Trigger each documented SSH cause with OpenSSH. Compare the person's diagnostics with the agent's cause, and check
-that paths supplied by private SSH options stay out of failure output and the daemon log (SEC-13).
+Trigger each documented SSH cause with OpenSSH. Check the person's reason and repair guidance for each case and
+compare it with the agent's fixed cause. Check that paths supplied by private SSH options stay out of failure
+output and the daemon log (SEC-13).
 
 ### R5 Performance and stability
 

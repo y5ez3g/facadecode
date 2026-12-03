@@ -944,7 +944,7 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
     let stopped_error = stderr(&stopped);
     assert!(
         stopped_error.starts_with("error: Could not connect to machine \"gpu\": ")
-            && stopped_error.contains("SSH authentication failed.")
+            && stopped_error.contains("Could not connect to gpu at gpu: SSH rejected the login.")
             && stopped_error.ends_with("Run 'facade machine list' to check machine status.\n"),
         "{stopped_error}"
     );
@@ -6576,12 +6576,10 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
     );
     // NET-15. The unavailable query and offline roster report the same saved SSH failure.
     let diagnostic = disconnected["ssh_error"].as_str().unwrap();
-    assert!(
-        diagnostic.starts_with(
-            "SSH to saved destination \"third\" failed while waiting for the remote login to respond."
-        ) && diagnostic.contains("The SSH connection was refused.")
-            && diagnostic.contains("run 'facade machine add' again with the new destination"),
-        "{disconnected}"
+    assert_eq!(
+        diagnostic,
+        "Could not connect to lookout-host at third: the connection was refused. \
+         If its address changed, run 'facade machine add' again with the new address.",
     );
     let failed = first.run_facade(&["list", "--machine", &third_id]);
     assert_eq!(failed.status.code(), Some(1), "{}", stderr(&failed));
@@ -6603,11 +6601,11 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
     let repair = &direct["ssh_interaction"];
     assert_eq!(repair["command"], json!(["facade", "machine", "add"]));
     assert_eq!(repair["message"], "SSH authentication failed.");
-    assert!(
-        needs_login["ssh_error"]
-            .as_str()
-            .unwrap()
-            .contains("SSH authentication failed.")
+    assert_eq!(
+        needs_login["ssh_error"],
+        "Could not connect to lookout-host at third: SSH rejected the login. \
+         Run 'facade machine add' again with the same address and SSH options. \
+         If you used '--home' the first time, use it again.",
     );
     assert!(needs_login.get("route").is_none(), "{needs_login}");
     let denied = first.run_facade(&add);
@@ -6958,11 +6956,8 @@ fn a_failed_first_hop_names_the_machine_and_the_machine_in_between() {
     let output = origin.run_facade(&["list", "--machine", "provider"]);
     assert!(!output.status.success());
     // NET-15. The saved hop's diagnostic preserves the category of the OpenSSH failure.
-    let diagnostic = "SSH to saved destination \"middle\" \
-                    failed while waiting for the remote login to respond. \
-                    The SSH connection was refused. \
-                    If the SSH address changed, run 'facade machine add' again with the new \
-                    destination and the same remote Facade home.";
+    let diagnostic = "Could not connect to middle at middle: the connection was refused. \
+                      If its address changed, run 'facade machine add' again with the new address.";
     let expected = format!("Could not reach provider through middle: {diagnostic}");
     assert_eq!(
         stderr(&output).trim_end(),

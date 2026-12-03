@@ -265,8 +265,8 @@ Options
         path: "status",
         intro: r#"Show Facade Framework or agent status.
 
-Without arguments, shows this machine and your saved machines, and the CLIs each can start.
-Starts Facade Framework on them if it is not running.
+Without arguments, shows this machine and your saved machines, and the CLIs
+each can start. Starts Facade Framework on them if it is not running.
 Pass an agent to inspect its state, working directory, and launch details."#,
         usage: r#"Usage: facade status [AGENT]"#,
         examples: r#"  facade status
@@ -308,8 +308,8 @@ before SSH options and destination; everything after is passed to ssh. Pass
 '--bidirectional' to also authorize and save a return connection from that
 machine back to this machine.
 
-If a saved machine's address changes, run this command again with the new address.
-If you used '--home' the first time, use it again."#,
+If a saved machine's address changes, run this command again with the new
+address. If you used '--home' the first time, use it again."#,
         usage: r#"Usage: facade machine add [OPTIONS] <SSH_ARGS>..."#,
         examples: r#"  facade machine add devbox
   facade machine add user@10.0.0.5

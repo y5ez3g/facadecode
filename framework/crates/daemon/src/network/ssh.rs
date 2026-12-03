@@ -124,17 +124,15 @@ impl FailedAttempt {
     }
 
     pub(super) fn person_diagnostic(&self) -> Option<String> {
-        if self.interaction.is_some() {
-            let message = self
-                .person_message
-                .as_deref()
-                .unwrap_or(&self.error.message);
-            Some(format!(
-                "{message} Run 'facade machine add' again with the saved SSH options and remote Facade home."
-            ))
-        } else {
-            self.person_message.clone()
+        if let Some(message) = &self.person_message {
+            return Some(message.clone());
         }
+        self.interaction.as_ref().map(|_| {
+            format!(
+                "{} Run 'facade machine add' again with the saved SSH options and remote Facade home.",
+                self.error.message
+            )
+        })
     }
 
     /// SEC-13. The address and repair text are presented only to a person on the dialing machine.
@@ -188,37 +186,48 @@ impl FailedAttempt {
         else {
             return;
         };
-        let destination = destination.strip_prefix("ssh://").unwrap_or(destination);
-        if timed_out && !recognized && self.interaction.is_none() {
-            self.person_message = Some(format!(
-                "Could not connect to {machine} at {destination}: the login did not respond within {} seconds. \
-                 If its address changed, run 'facade machine add' again with the new address.",
-                wire::INTRODUCTION_TIMEOUT.as_secs()
-            ));
-            return;
-        }
-        let address = destination
-            .rsplit_once('@')
-            .map_or(destination, |(_, host)| host);
-        let waiting_for = if recognized {
-            "the remote Facade bootstrap to report its home and build"
-        } else {
-            "the remote login to respond"
-        };
-        let cause = &self.error.message;
-        let mut message = format!(
-            "SSH to saved destination {address:?} failed while waiting for {waiting_for}. {cause}"
-        );
-        if timed_out {
+        let address = destination.strip_prefix("ssh://").unwrap_or(destination);
+        let cause = self
+            .cause
+            .expect("a recorded SSH login failure has a cause");
+        let interaction = self.interaction.is_some();
+        let seconds = wire::INTRODUCTION_TIMEOUT.as_secs();
+        let mut message = format!("Could not connect to {machine} at {address}: ");
+
+        if recognized {
+            message.push_str("Facade Framework did not answer");
+            if timed_out {
+                message.push_str(&format!(" within {seconds} seconds"));
+            }
+            message.push('.');
+            if interaction || (!timed_out && !matches!(cause, SshCause::Other)) {
+                let (first, rest) = cause.person_reason().split_at(1);
+                message.push(' ');
+                message.push_str(&first.to_ascii_uppercase());
+                message.push_str(rest);
+            }
+        } else if timed_out && !interaction {
             message.push_str(&format!(
-                " The Facade deadline for this step is {} seconds.",
-                wire::INTRODUCTION_TIMEOUT.as_secs()
+                "the login did not respond within {seconds} seconds."
             ));
+        } else {
+            message.push_str(cause.person_reason());
+            if timed_out {
+                message.push_str(&format!(
+                    " The login did not finish within {seconds} seconds."
+                ));
+            }
         }
-        if self.interaction.is_none() && !recognized {
+
+        if interaction {
+            message.push_str(
+                " Run 'facade machine add' again with the same address and SSH options. \
+                 If you used '--home' the first time, use it again.",
+            );
+        } else if !recognized {
             // NET-33. Adding the same verified machine again updates its saved connection.
             message.push_str(
-                " If the SSH address changed, run 'facade machine add' again with the new destination and the same remote Facade home.",
+                " If its address changed, run 'facade machine add' again with the new address.",
             );
         }
         self.person_message = Some(message);
@@ -962,6 +971,19 @@ impl SshCause {
             Self::Other => "The SSH connection failed.",
         }
     }
+
+    fn person_reason(self) -> &'static str {
+        match self {
+            Self::Timeout => "the connection timed out.",
+            Self::Refused => "the connection was refused.",
+            Self::NoIdentification => "the SSH server did not send a valid greeting.",
+            Self::HostKey => "could not verify the SSH host key.",
+            Self::Authentication => "SSH rejected the login.",
+            Self::HostNotFound => "SSH could not find that host name.",
+            Self::Configuration => "OpenSSH could not read its settings.",
+            Self::Other => "the SSH login failed.",
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1006,7 +1028,7 @@ mod tests {
         assert_eq!(agent.message, "SSH authentication failed.");
         assert!(agent.data.details.is_none());
         assert!(person.message.contains("saved-peer"));
-        assert!(person.message.contains(&agent.message));
+        assert!(person.message.contains("SSH rejected the login."));
         assert!(person.message.contains("facade machine add"));
         for value in [agent, person] {
             let response = serde_json::to_string(&value).unwrap();
@@ -1029,6 +1051,143 @@ mod tests {
                           If its address changed, run 'facade machine add' again with the new address.";
         assert_eq!(failure.person_diagnostic().as_deref(), Some(diagnostic));
         assert_eq!(failure.for_caller(true).message, diagnostic);
+    }
+
+    /// NET-14, NET-15, SEC-13. Check each person-facing sentence and its fixed cause.
+    #[test]
+    fn saved_login_diagnostics_match_the_cause_and_stage() {
+        let update =
+            " If its address changed, run 'facade machine add' again with the new address.";
+        let repair = " Run 'facade machine add' again with the same address and SSH options. \
+                      If you used '--home' the first time, use it again.";
+        let cases = [
+            (
+                "Connection timed out",
+                false,
+                false,
+                "The SSH connection timed out.",
+                "the connection timed out.",
+                update,
+            ),
+            (
+                "Connection refused",
+                false,
+                false,
+                "The SSH connection was refused.",
+                "the connection was refused.",
+                update,
+            ),
+            (
+                "kex_exchange_identification: Connection closed",
+                false,
+                false,
+                "The SSH server did not send valid identification.",
+                "the SSH server did not send a valid greeting.",
+                update,
+            ),
+            (
+                "Host key verification failed.",
+                false,
+                false,
+                "The SSH host key could not be verified.",
+                "could not verify the SSH host key.",
+                repair,
+            ),
+            (
+                "Permission denied (publickey).",
+                false,
+                false,
+                "SSH authentication failed.",
+                "SSH rejected the login.",
+                repair,
+            ),
+            (
+                "Could not resolve hostname /test/private-host",
+                false,
+                false,
+                "The SSH host name could not be resolved.",
+                "SSH could not find that host name.",
+                update,
+            ),
+            (
+                "Can't open user config file /test/private-config",
+                false,
+                false,
+                "OpenSSH could not read its configuration.",
+                "OpenSSH could not read its settings.",
+                update,
+            ),
+            (
+                "Unable to negotiate: no matching key exchange method found.",
+                false,
+                false,
+                "The SSH connection failed.",
+                "the SSH login failed.",
+                update,
+            ),
+            (
+                "",
+                true,
+                true,
+                "The SSH connection timed out.",
+                "Facade Framework did not answer within 10 seconds.",
+                "",
+            ),
+            (
+                "",
+                true,
+                false,
+                "The SSH connection failed.",
+                "Facade Framework did not answer.",
+                "",
+            ),
+            (
+                "Connection refused",
+                true,
+                false,
+                "The SSH connection was refused.",
+                "Facade Framework did not answer. The connection was refused.",
+                "",
+            ),
+            (
+                "Permission denied (publickey).",
+                false,
+                true,
+                "SSH authentication failed.",
+                "SSH rejected the login. The login did not finish within 10 seconds.",
+                repair,
+            ),
+            (
+                "Host key verification failed.",
+                true,
+                true,
+                "The SSH host key could not be verified.",
+                "Facade Framework did not answer within 10 seconds. Could not verify the SSH host key.",
+                repair,
+            ),
+        ];
+        for (stderr, recognized, timed_out, fixed, reason, guidance) in cases {
+            let diagnostics = Diagnostics::new(Some(exit_255()), stderr);
+            let mut failure = FailedAttempt::from_ssh(
+                diagnostics,
+                wire::error("unavailable", "SSH failed."),
+                false,
+            );
+            failure.record_saved_login_failure(recognized, timed_out);
+            failure.describe_saved_login("lab-peer", "user@192.0.2.7");
+
+            let agent = failure.for_caller(false);
+            assert_eq!(agent.message, fixed);
+            assert!(agent.data.details.is_none());
+            assert_eq!(failure.ssh_error().as_deref(), Some(fixed));
+            let person =
+                format!("Could not connect to lab-peer at user@192.0.2.7: {reason}{guidance}");
+            assert_eq!(failure.for_caller(true).message, person);
+            assert_eq!(
+                failure.person_diagnostic().as_deref(),
+                Some(person.as_str())
+            );
+        }
     }
 
     #[test]
