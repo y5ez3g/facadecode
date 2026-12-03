@@ -27,11 +27,13 @@ of work into several items, each has its own record and DRI, and the RM integrat
 
 #### Product principles
 
-1. **ENG-1** The owner's product principles decide every trade-off: load the skill `product-principles`. In short:
-   make the normal path excellent first; add complexity only for a security hole or data lost on the normal path;
-   build the simplest version and optimize only after a stress test fails; write no code and no test for a problem
-   nobody has seen. Keep the edge cases that have already landed unless the owner says otherwise. The product
-   principles themselves are in the [overview](../spec/overview.md#rules).
+1. **ENG-1** The owner's product principles decide every trade-off. Load the skill `product-principles`.
+   Make the normal path excellent first. For a problem nobody has seen, add no code, test or mechanism
+   (product principles, 2026-11-14). For a problem that has happened on a
+   real device, in a stress run or in a failing test, find the root cause. Compare fixes using data on correctness,
+   scale and performance. Choose the best fix the data supports, even when it is larger (owner decision, 2026-12-02).
+   Add complexity for a rare case only for a security hole or data lost on the normal path. Keep the edge cases
+   that have already landed unless the owner says otherwise. See the [overview](../spec/overview.md#rules).
 
 #### History
 
@@ -124,8 +126,9 @@ current compatibility boundaries.
 
 23. **ENG-23** Tests and trials run in isolated Facade homes. Nobody touches the owner's `~/.facade`, editor windows
     or agents.
-24. **ENG-24** Real CLIs run only in isolated state, and only the owner tries them; tests use the fake CLI. No real
-    Qwen probes.
+24. **ENG-24** Real CLIs run only in isolated state and only after the owner approves the run. In Facade Framework
+    release work, the DRI or Reviewer asks the RM, who gets the owner's approval through the TPM.
+    Automated tests use the fake CLI. No real Qwen probes.
 25. **ENG-25** Nobody kills processes by name. End only the processes your run started: those with your own Facade
     home, as `framework/scripts/leftovers.sh` finds them.
 26. **ENG-26** Write every `rm -rf` with guarded variables: `rm -rf "${W:?}/${S:?}"`.
@@ -189,7 +192,7 @@ current compatibility boundaries.
 | ENG-21 | EVERY test run MUST use its own empty `TMPDIR` with every Facade home inside it, AND MUST NOT write to the person's home folder. | `framework/scripts/test-all.sh`, `test-all.ps1` | the wrappers' write report | implemented |
 | ENG-22 | WHEN a test fails, THE agent MUST run it again alone before drawing a conclusion. | process | none | implemented |
 | ENG-23 | THE tests and trials MUST run in isolated Facade homes AND MUST NOT touch the owner's `~/.facade`, editor windows or agents. | `framework/scripts/test-all.sh` | the wrappers' write report | implemented |
-| ENG-24 | THE real CLIs MUST run only in isolated state; automated tests MUST use the fake CLI; real Qwen probes MUST NOT run. | `framework/tests/` `facade-fakecli` | none | implemented |
+| ENG-24 | THE real CLIs MUST run only in isolated state AND only after the owner approves the run. Automated tests MUST use the fake CLI. Real Qwen probes MUST NOT run. | `framework/tests/` `facade-fakecli` | none | implemented |
 | ENG-25 | THE agent MUST NOT kill processes by name AND MUST end only the processes its run started. | `framework/scripts/leftovers.sh`, `leftovers.ps1` | none | implemented |
 | ENG-26 | EVERY `rm -rf` MUST use guarded variables. | process | none | implemented |
 | ENG-27 | THE agents MUST NOT use `git stash`. | process | none | implemented |

@@ -5,8 +5,9 @@
 How a Facade Framework candidate is accepted on real devices: real CLIs signed in to real accounts, real terminal apps
 with real keyboards and mice, and real machines connected over SSH. Automated tests ([testing](testing.md)) prove the
 code; acceptance proves that the everyday paths work for a person on the installed packages. In the [release
-process](../release/process.md), each DRI runs the real-device checks its item needs and reports them with its delivery
-(REL-13). A full round, when the scope includes one, is an item with its own DRI. The Compatibility Reviewer checks
+process](../release/process.md), each DRI runs its item's real-device checks and reports them with its delivery
+(REL-13). Real-CLI runs need the owner's approval through the TPM (ENG-24). A full round, when the scope includes
+one, is an item with its own DRI. The Compatibility Reviewer checks
 upgrades and mixed versions after code freeze (REL-16), and the owner tries the Pre-release before accepting it
 (REL-22). This page describes the design; the results of a round are kept with its evidence, and the latest performance
 numbers are in [performance](performance.md).

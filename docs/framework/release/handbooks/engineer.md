@@ -15,8 +15,8 @@ in `changes/<version>.md`, [process.md](../process.md),
 5. Use a placeholder for any new text a person sees, and ask for its exact words through the RM (REL-11).
 6. Test it: unit tests with the code (ENG-17), at the entry point that exposes the behavior, through
    `framework/scripts/test-all.sh`. Run a failing test again alone before concluding anything (ENG-22).
-7. Verify the change on real devices when the record requires it. Book the machine first. Measure performance on the
-   packages CI builds.
+7. Verify the change on real devices when the record requires it. Ask the RM to get the owner's approval through
+   the TPM before starting a real CLI (ENG-24). Book the machine first. Measure performance on the packages CI builds.
 8. Keep a progress file, so that you or a successor can resume after a stop (ENG-32).
 
 ## Delivering
@@ -33,6 +33,16 @@ in `changes/<version>.md`, [process.md](../process.md),
 ## After code freeze
 
 Fix verified findings in your code with new commits under the same record. Deliver them in the same way.
+
+## Stress tests
+
+If you are the stress-test DRI, book the test machines and use isolated Facade homes. Ask the RM to get the
+owner's approval through the TPM before either run starts real CLIs (ENG-24).
+
+1. After review ends and the release pull request is green on its head, rehearse the test once on that head with
+   a cheaper model. Record the result and evidence that the test works for the item's Verification (REL-17, REL-29).
+2. After publish, run the formal test on the published package. Record the package revision and send the TPM the
+   formal results and evidence. The TPM records problems in `backlog.md` and asks the owner about a patch (REL-29).
 
 ## What not to do, and why
 

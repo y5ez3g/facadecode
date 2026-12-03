@@ -38,7 +38,9 @@ verified review findings and for problems the owner finds in the Pre-release.
 
 ## Review
 
-1. Start the four Reviewers on the frozen head, each with its handbook:
+1. At code freeze, ask the TPM to get one owner approval covering pushes of the frozen head and the heads
+   with fixes from this review. Push the frozen head and start the four Reviewers on it while its CI runs (REL-16).
+   Give each Reviewer its handbook:
    [User-facing](reviewer-user-facing.md), [Correctness and security](reviewer-correctness-security.md),
    [Compatibility](reviewer-compatibility.md) and [Architecture and quality](reviewer-architecture-quality.md).
    Give each the head, the previous release's tag and the location of its working file.
@@ -51,15 +53,14 @@ verified review findings and for problems the owner finds in the Pre-release.
    unless the owner defers it through the TPM. A minor finding is fixed when the cost is low; otherwise, record it in
    the backlog. A finding marked "read from the code" is recorded and not fixed, unless it is a security hole or loses
    data on the normal path (ENG-1).
-5. Integrate the fixes together (REL-14). Then have the same four Reviewers review only the fixes, in one round, at the
-   new head.
-6. Review ends when every blocker is closed and every major finding is closed or deferred by the owner. Ask the TPM for
-   the owner's approval to push the head, so that the release pull request's checks run on it.
+5. Integrate the fixes together (REL-14). Push the fix head under the same approval so its CI runs while the same
+   four Reviewers review only the fixes, in one round, on that head.
+6. Review ends when every blocker is closed and every major finding is closed or deferred by the owner.
 
 ## Pre-release
 
-1. When every record is Verified and every check of the release pull request has passed on the head, ask the TPM for
-   the owner's approval of the tag (REL-18).
+1. When review ends, check that every record in scope is Verified and the release pull request is green on that
+   head. Ask the TPM for the owner's approval of the tag (REL-18).
 2. Tag `framework/<version>` at the head, run prepare, and draft the release notes from the records (REL-21).
 3. If the owner rejects the Pre-release, wait for the owner's word before deleting the Pre-release and tag. Record the
    attempt (REL-20).
@@ -73,6 +74,7 @@ Delete finished work branches and worktrees by literal path (REL-24). Write a ha
 
 | Don't | Why |
 | --- | --- |
+| Delay an approved push of the frozen head until review ends. | The owner asked for CI and review to run together. |
 | Write an item's code. Your own commits are the version file, rebases and integration. | The DRI owns the item and its root cause. An RM who also builds cannot judge the delivery. |
 | Add an item, or widen one, after scope freeze. | Scope is the owner's (REL-7). Items the owner had declined came back as proposals, and the owner had to decide them again. |
 | List a problem as a known issue without the owner's decision. | The release would have shipped problems nobody had chosen to keep (REL-8). |

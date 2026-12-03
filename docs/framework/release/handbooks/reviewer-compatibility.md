@@ -21,7 +21,8 @@ Before starting, read the version file `changes/<version>.md`, ENG-8 and ENG-9 a
 ## Doing the review
 
 1. Record the frozen head with `git rev-parse HEAD` at the top of your working file. Book the machines you need with
-   the RM.
+   the RM. Ask the RM to get the owner's approval through the TPM before starting real CLIs in steps 2, 5 and 6
+   (ENG-24).
 2. Install the previous release's package in an isolated Facade home. Start agents, send and reply, save a
    connection and change a setting, as a person would.
 3. Upgrade to the frozen head's CI package. Check that every agent, message, connection, setting and history entry is

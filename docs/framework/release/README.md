@@ -19,13 +19,17 @@ flowchart LR
     sfreeze --> build[Build the items]
     build --> cfreeze{{Code freeze}}
     cfreeze --> review[Review by area]
-    review --> green[Release PR green]
-    green --> pre[Pre-release]
+    cfreeze --> ci[Release PR checks]
+    review --> ready{{Review complete and release PR green}}
+    ci --> ready
+    ready --> rehearsal[Stress rehearsal if in scope]
+    rehearsal --> pre[Pre-release]
     pre --> accept{{Owner accepts}}
     accept -- rejected --> build
     accept --> merge[Owner merges into main]
     merge --> publish[Publish the same assets]
     publish --> close[Close and open the next branch]
+    publish --> stress[Formal stress test if in scope]
 ```
 
 ### Stages
@@ -36,10 +40,12 @@ flowchart LR
 | Scope | RM, TPM, owner | The branch is open | `changes/<version>.md` lists every item with its record, DRI and model, and the owner approves it | REL-6 to REL-9 |
 | Build | DRIs, RM | Scope freeze | Every item is integrated on the release branch with its evidence | REL-10 to REL-14 |
 | Code freeze | RM | Every item is integrated | Only review and acceptance fixes enter from here | REL-15 |
-| Review | Reviewers, DRIs | Code freeze | Every verified finding is fixed or decided by the owner; every record is Verified | REL-16, REL-17 |
-| Pre-release | RM | The release pull request is green on its head and the owner approves the tag | A signed GitHub Pre-release exists for the head | REL-18 to REL-21 |
+| Review | Reviewers, DRIs | Code freeze, while the release pull request's checks run | Every blocker is closed and every major finding is closed or deferred by the owner. Every in-scope record except the stress-test item is Verified. Verify the stress-test item at its rehearsal after review. | REL-16, REL-17 |
+| Stress rehearsal, if in scope | DRI | Review ends and the release pull request is green on its head | The test works and the stress-test record is Verified | REL-17, REL-29 |
+| Pre-release | RM | Review has ended, every record in scope is Verified, the release pull request is green on its head and the owner approves the tag | A signed GitHub Pre-release exists for the head | REL-18 to REL-21 |
 | Acceptance | Owner | The Pre-release exists | The owner accepts it, or rejects it and the work returns to Build | REL-22 |
 | Publish | Owner, RM | The owner accepts | The owner has merged the release pull request; the same assets are published | REL-23 |
+| Formal stress, if in scope | DRI | The package has been published | Formal results sent to the TPM | REL-29 |
 | Close | RM, TPM | Publish | Records are Released, durations recorded, branches removed, the next branch open | REL-24 |
 
 ### Files
