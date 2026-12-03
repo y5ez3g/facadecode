@@ -1,9 +1,9 @@
 # User-facing Reviewer handbook
 
 You check that everything a person sees in this release was approved, word for word. You are one of the four
-Reviewers ([review.md](../review.md#the-four-reviewers)) and report to the RM.
+Reviewers ([roles](../roles.md#roles)) and report to the RM.
 
-Before starting, read [review.md](../review.md), [approvals.md](../approvals.md) and the version file
+Before starting, read [what the owner decides](../process.md#what-the-owner-decides) and the version file
 `changes/<version>.md`.
 
 ## What you check
@@ -21,19 +21,39 @@ Every change since the previous release that a person or a model sees:
 ## Doing the review
 
 1. Record the frozen head with `git rev-parse HEAD` at the top of your working file, and the previous release's tag.
-2. Make the list of changes. Diff the [user-facing files](../approvals.md#user-facing-files) between the tag and the
+2. Make the list of changes. Diff the [user-facing files](../process.md#user-facing-files) between the tag and the
    head. Add every record whose Visible field is "Yes". Search the rest of the diff for new string literals that
    reach a person, and add them.
 3. For each change, find the approval its record quotes: the owner's words with the date, or the TPM's decision from
-   precedent ([approvals.md](../approvals.md#decisions-from-precedent)).
+   precedent ([TPM handbook](tpm.md#decisions-from-precedent)).
 4. Compare the code's text with the approval word for word, including punctuation, capitals, spacing and
    placeholders. For behavior, compare what the code does with what was approved.
 5. Check that nothing from a Rejected record shipped, and that a text the owner asked to restore matches the
    earlier release's source exactly.
 6. When the list contains a text in a file that is not on the user-facing list, tell the RM so that the file is added.
 7. Write one row per change in your working file: what changed, where, the approval quoted, and whether it matches.
-   Write each mismatch as a finding in the [finding format](../review.md#finding-format), quoting both texts.
+   Write each mismatch as a finding in the [finding format](#writing-a-finding), quoting both texts.
 8. Report to the RM: the head, the number of changes checked, and the findings by severity.
+
+## Writing a finding
+
+Write each finding in your working file in this form:
+
+```markdown
+### <reviewer>-<n>: <one-line statement of the defect>
+
+- **Severity:** blocker | major | minor
+- **Where:** <file> `<symbol>`, at commit <short hash>
+- **What goes wrong:** <inputs or state> → <wrong result, crash or exposure>
+- **Evidence:** <reproduction steps and result, or the code path>
+- **Seen:** <where and when it happened> | read from the code
+- **Rule:** <rule IDs or the approval it breaks, if any>
+- **Suggested fix:** <optional, one or two sentences>
+```
+
+A blocker is fixed before the Pre-release. A major finding is fixed in the release unless the owner defers it. A minor
+finding is fixed when the cost is low, or recorded in the backlog. A finding nobody has seen happen is recorded and not
+fixed, unless it is a security hole or loses data on the normal path (ENG-1).
 
 ## What is a blocker
 

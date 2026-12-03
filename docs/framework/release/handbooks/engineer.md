@@ -1,7 +1,7 @@
 # Engineer handbook
 
 As a Senior Engineer or Engineer, you are the DRI of one item and report to the RM. Before starting, read your record
-in `changes/<version>.md`, [process.md](../process.md), [approvals.md](../approvals.md),
+in `changes/<version>.md`, [process.md](../process.md),
 [Framework engineering](../../islands/engineering.md) and the pages for the islands you will change.
 
 ## Doing the item
@@ -39,9 +39,16 @@ Fix verified findings in your code with new commits under the same record. Deliv
 | Don't | Why |
 | --- | --- |
 | Start before your record is Approved, or change anything outside your item. | Work outside the approved scope gets reverted, and it collides with other DRIs' items (REL-10). |
-| Deliver text a person sees before its exact words are approved. | Shipping text is not approval. Unapproved texts shipped in 0.0.3 and had to be reverted (REL-11). |
+| Deliver text a person sees before its exact words are approved. | Shipping text is not approval. A message header line shipped in 0.0.3 without approval and had to be reverted (REL-11). |
 | Choose between fixes that differ in behavior, interface, stored data or added complexity. | Those choices are the owner's. Compare them and ask (REL-12). |
 | Add complexity for a problem nobody has seen, or write a test that hunts for a suspected problem. | The product principles act only on problems that happened (ENG-1). |
 | Merge into the release branch, push to `main`, tag or publish. | The RM integrates, and the owner approves pushes, tags and publishing (REL-14, REL-27). |
 | Use the owner's Facade home, editor windows or agents, or run tests outside an isolated Facade home. | A test in the owner's home can stop or confuse the agents the owner is using (ENG-23). |
 | Measure performance on a lab build. | A lab build's C library differed from the released packages, and its numbers did not hold. |
+| Push your work branch, except briefly for CI. | Dozens of pushed work branches were left without pull requests, and nobody could tell which mattered (REL-5). |
+| Leave finished worktrees and build folders behind. | They filled the disk, and builds failed (ENG-15). |
+| Share a build folder with a worktree at another commit. | Tests ran against a stale build and passed falsely. |
+| Run tests with a long temporary path. | Socket and session tests failed for that reason alone. Use a short `TMPDIR`. |
+| Start an all-core build on a machine another agent is timing. | It skewed that agent's measurements. Check the machine schedule first. |
+| Keep your progress only in messages. | An agent stopped with its progress only in a message, and its successor started over (ENG-32). |
+| Run a command that asks for permission while nobody is watching. | An agent waited for hours at night on a prompt nobody could answer. |

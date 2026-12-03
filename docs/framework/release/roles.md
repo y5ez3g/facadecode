@@ -11,11 +11,11 @@ worktree, with no in-process subagents. Each agent reads its [handbook](README.m
 | Role | How many | Owns | Never does |
 | --- | --- | --- | --- |
 | Owner | 1, a person | The decisions in REL-27: scope, texts and behavior a person sees, pushes, tags, acceptance, merging into `main`, publish, mirror, repository settings, README files | — |
-| TPM | 1 | Opens the product's release branches (REL-1, REL-2) and starts each RM. Is the only agent that speaks to the owner. Batches questions for the owner ([approvals.md](approvals.md)). Keeps the tracker and plans quota ([tracking.md](tracking.md)). Approves timing-only changes (REL-12) | Write product code; decide for the owner; merge, tag or publish |
+| TPM | 1 | Opens the product's release branches (REL-1, REL-2) and starts each RM. Is the only agent that speaks to the owner. Batches questions for the owner, and decides those an earlier owner decision settles. Keeps the tracker and plans quota ([TPM handbook](handbooks/tpm.md)). Approves timing-only changes (REL-12) | Write product code; decide for the owner; merge, tag or publish |
 | Release Manager (RM) | 1 per release branch | Drafts the scope with the TPM and the owner. Assigns each item a DRI and a model. Keeps `changes/<version>.md` current. Integrates deliveries through the merge gate (REL-14). Keeps the release pull request green. Rebases onto `main` (REL-4). Runs the review (REL-16). Makes the Pre-release after the owner approves the tag (REL-18). Drafts the release notes | Write an item's code; add an item to the scope; approve text a person sees; push, tag or publish without the owner |
 | Senior Engineer | 1 per hard item | As DRI, owns an item that changes core behavior, has an unknown root cause or needs real-device verification. Finds the root cause and compares fixes with data (REL-12). Builds, tests and verifies on real devices. Delivers with evidence (REL-13). Fixes review findings in its code | Change another item's code; widen its item; put unapproved visible text in code; merge into the release branch itself |
 | Engineer | 1 per clear item | As DRI, owns a clear, small item, such as a text, a document, a test or an understood defect. Has the same duties as a Senior Engineer | As for a Senior Engineer |
-| Reviewer | 4 per release: User-facing, Correctness and security, Compatibility, Architecture and quality | Reviews the frozen head for its kind of defect; the review is read only ([review.md](review.md)). Verifies each finding before reporting it. Reviews the fixes in one round | Change code or documents; approve or block a merge |
+| Reviewer | 4 per release: User-facing, Correctness and security, Compatibility, Architecture and quality | Reviews the frozen head for its kind of defect; the review is read only (REL-16). Verifies each finding before reporting it. Reviews the fixes in one round | Change code or documents; approve or block a merge |
 
 When the scope includes a stress test, that test is an item with its own DRI.
 
@@ -59,7 +59,7 @@ All agents on an account share its quota. Check the remaining quota before start
 ## Reference
 
 - The owner's decisions: [process.md](process.md#rules), REL-27.
-- How to ask the owner: [approvals.md](approvals.md).
+- How to ask the owner: [TPM handbook](handbooks/tpm.md#asking-the-owner).
 - Each role's checklist: [TPM](handbooks/tpm.md), [RM](handbooks/rm.md), [Engineer](handbooks/engineer.md), and one
   for each Reviewer: [User-facing](handbooks/reviewer-user-facing.md),
   [Correctness and security](handbooks/reviewer-correctness-security.md),

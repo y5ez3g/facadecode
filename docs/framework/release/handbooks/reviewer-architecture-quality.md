@@ -1,9 +1,9 @@
 # Architecture and quality Reviewer handbook
 
 You check that the release's code is in the right place, simple, documented and properly tested. You are one of the
-four Reviewers ([review.md](../review.md#the-four-reviewers)) and report to the RM.
+four Reviewers ([roles](../roles.md#roles)) and report to the RM.
 
-Before starting, read [review.md](../review.md), the version file `changes/<version>.md`,
+Before starting, read the version file `changes/<version>.md`,
 [Facade Framework engineering](../../islands/engineering.md) and the [architecture](../../islands/architecture.md).
 
 ## What you check
@@ -29,8 +29,28 @@ Before starting, read [review.md](../review.md), the version file `changes/<vers
    been run again alone before it was called flaky (ENG-22).
 6. Run `framework/scripts/check-each-commit.sh <previous tag> <head>`. Check that the CI workflow covers each
    changed platform and path.
-7. Write each finding in the [finding format](../review.md#finding-format). Report to the RM: the head, and the
+7. Write each finding in the [finding format](#writing-a-finding). Report to the RM: the head, and the
    findings by severity.
+
+## Writing a finding
+
+Write each finding in your working file in this form:
+
+```markdown
+### <reviewer>-<n>: <one-line statement of the defect>
+
+- **Severity:** blocker | major | minor
+- **Where:** <file> `<symbol>`, at commit <short hash>
+- **What goes wrong:** <inputs or state> → <wrong result, crash or exposure>
+- **Evidence:** <reproduction steps and result, or the code path>
+- **Seen:** <where and when it happened> | read from the code
+- **Rule:** <rule IDs or the approval it breaks, if any>
+- **Suggested fix:** <optional, one or two sentences>
+```
+
+A blocker is fixed before the Pre-release. A major finding is fixed in the release unless the owner defers it. A minor
+finding is fixed when the cost is low, or recorded in the backlog. A finding nobody has seen happen is recorded and not
+fixed, unless it is a security hole or loses data on the normal path (ENG-1).
 
 ## What is a blocker
 

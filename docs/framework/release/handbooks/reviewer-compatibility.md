@@ -1,10 +1,10 @@
 # Compatibility Reviewer handbook
 
 You check that people can upgrade to this release, and that it works with machines, Shells and editors of the
-previous release. You are one of the four Reviewers ([review.md](../review.md#the-four-reviewers)) and report to the
+previous release. You are one of the four Reviewers ([roles](../roles.md#roles)) and report to the
 RM.
 
-Before starting, read [review.md](../review.md), the version file `changes/<version>.md`, ENG-8 and ENG-9 and the
+Before starting, read the version file `changes/<version>.md`, ENG-8 and ENG-9 and the
 [compatibility checks](../../islands/engineering.md#compatibility-checks) in engineering.
 
 ## What you check
@@ -30,8 +30,28 @@ Before starting, read [review.md](../review.md), the version file `changes/<vers
 5. Connect a machine on each version, in both directions. Check start, send, reply, `list`, `status` and Attach.
 6. Use the previous release's Shell and editor against the new daemon. Check the same operations.
 7. Run the compatibility checks that apply to the changed contracts.
-8. Write each finding in the [finding format](../review.md#finding-format), with the two builds' versions and the
+8. Write each finding in the [finding format](#writing-a-finding), with the two builds' versions and the
    steps. Report to the RM: the head, the cells you checked, and the findings by severity.
+
+## Writing a finding
+
+Write each finding in your working file in this form:
+
+```markdown
+### <reviewer>-<n>: <one-line statement of the defect>
+
+- **Severity:** blocker | major | minor
+- **Where:** <file> `<symbol>`, at commit <short hash>
+- **What goes wrong:** <inputs or state> → <wrong result, crash or exposure>
+- **Evidence:** <reproduction steps and result, or the code path>
+- **Seen:** <where and when it happened> | read from the code
+- **Rule:** <rule IDs or the approval it breaks, if any>
+- **Suggested fix:** <optional, one or two sentences>
+```
+
+A blocker is fixed before the Pre-release. A major finding is fixed in the release unless the owner defers it. A minor
+finding is fixed when the cost is low, or recorded in the backlog. A finding nobody has seen happen is recorded and not
+fixed, unless it is a security hole or loses data on the normal path (ENG-1).
 
 ## What is a blocker
 

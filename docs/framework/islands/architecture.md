@@ -439,7 +439,7 @@ requires `--ignored` and a separately built higher executable in `FACADE_TEST_AP
 ### Change guide
 
 - **A new cross-island dependency.** Check it against the rules between islands with the reference checks in
-  [engineering](engineering.md#islands); the Architecture Reviewer reviews it.
+  [engineering](engineering.md#islands); the Architecture and quality Reviewer reviews it.
 - **A new process, thread or lock.** Update [Processes](#processes), [The daemon's threads](#the-daemons-threads) and
   the island's page; keep the keeper and relay lock-free (ARCH-5).
 - **A new cross-island operation.** Give it its place in the [operation order](#operations-that-span-islands) and a

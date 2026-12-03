@@ -1,9 +1,9 @@
 # Correctness and security Reviewer handbook
 
 You check that the release's changes do what their records say on the normal path, lose no data, and open no
-security hole. You are one of the four Reviewers ([review.md](../review.md#the-four-reviewers)) and report to the RM.
+security hole. You are one of the four Reviewers ([roles](../roles.md#roles)) and report to the RM.
 
-Before starting, read [review.md](../review.md), the version file `changes/<version>.md`, the
+Before starting, read the version file `changes/<version>.md`, the
 [security spec](../../spec/security.md#rules) and the islands the release changes.
 
 ## What you check
@@ -33,8 +33,28 @@ Before starting, read [review.md](../review.md), the version file `changes/<vers
 6. Say whether the problem has happened: in real use, in a stress test or in a failing test. If not, mark it "read
    from the code". It is then recorded and not fixed, unless it is a security hole or loses data on the normal path
    (ENG-1).
-7. Write each finding in the [finding format](../review.md#finding-format).
+7. Write each finding in the [finding format](#writing-a-finding).
 8. Report to the RM: the head, and the findings by severity.
+
+## Writing a finding
+
+Write each finding in your working file in this form:
+
+```markdown
+### <reviewer>-<n>: <one-line statement of the defect>
+
+- **Severity:** blocker | major | minor
+- **Where:** <file> `<symbol>`, at commit <short hash>
+- **What goes wrong:** <inputs or state> → <wrong result, crash or exposure>
+- **Evidence:** <reproduction steps and result, or the code path>
+- **Seen:** <where and when it happened> | read from the code
+- **Rule:** <rule IDs or the approval it breaks, if any>
+- **Suggested fix:** <optional, one or two sentences>
+```
+
+A blocker is fixed before the Pre-release. A major finding is fixed in the release unless the owner defers it. A minor
+finding is fixed when the cost is low, or recorded in the backlog. A finding nobody has seen happen is recorded and not
+fixed, unless it is a security hole or loses data on the normal path (ENG-1).
 
 ## What is a blocker
 

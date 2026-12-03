@@ -51,8 +51,8 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 10. **REL-10** Work on an item starts only after its record is Approved.
 11. **REL-11** Text or behavior that a person sees lands on the release branch only after its exact text or behavior
     is approved: by the owner, or by the TPM where an earlier owner decision settles it
-    ([decisions from precedent](approvals.md#decisions-from-precedent)). A work branch may use placeholder text until
-    then. [approvals.md](approvals.md#what-the-owner-decides) lists what needs approval. The record quotes what was
+    ([decisions from precedent](handbooks/tpm.md#decisions-from-precedent)). A work branch may use placeholder text
+    until then. [What the owner decides](#what-the-owner-decides) lists what needs approval. The record quotes what was
     approved, by whom and the date. Shipping text in an earlier version does not make it approved.
 12. **REL-12** When an item can be fixed in more than one way, the DRI compares the options with measured data. The
     owner chooses when the options differ in behavior, interface, stored data or added complexity. The TPM approves
@@ -74,10 +74,10 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 
 15. **REL-15** Code freeze begins when every item in scope is integrated. After it, the release branch takes only fixes
     for verified review findings and for problems the owner finds in the Pre-release.
-16. **REL-16** After code freeze, the four Reviewers of [review.md](review.md) review the frozen head in parallel:
-    User-facing, Correctness and security, Compatibility, and Architecture and quality. The review is read only. A
-    finding reaches a DRI only after it has been verified. The DRI who wrote the code fixes it. The same Reviewers
-    review the fixes in one round.
+16. **REL-16** After code freeze, four Reviewers review the frozen head in parallel: User-facing, Correctness and
+    security, Compatibility, and Architecture and quality ([RM handbook](handbooks/rm.md#review)). The review is
+    read only. A finding reaches a DRI only after it has been verified. The DRI who wrote the code fixes it. The same
+    Reviewers review the fixes in one round.
 17. **REL-17** A record becomes Verified when its Verification passes on the release branch head. CI sets the status
     for records verified by CI alone. The owner sets it for records with manual steps.
 
@@ -109,15 +109,16 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 #### Throughout
 
 25. **REL-25** An estimate names comparable work and cites its recorded duration. When nothing comparable is
-    recorded, say so and give a range. Every finished item records its actual duration ([tracking.md](tracking.md)).
+    recorded, say so and give a range. Every finished item records its actual duration
+    ([TPM handbook](handbooks/tpm.md#estimates)).
 26. **REL-26** Quota is planned with the scope: the version file names the model and effort for each role and item.
     Before starting an agent, check the account's remaining quota. After an account is switched, restart every running
     session of that CLI, since a running session keeps the old login.
 27. **REL-27** Only the owner approves the scope and additions to it, texts and behavior a person sees, pushes, tags and
     their deletion, the Pre-release's acceptance, merges into `main`, publish and mirror, repository settings, and
     changes to any README file. Agents ask through the TPM. Where an earlier owner decision settles a question about
-    text, behavior or an interface, the TPM decides it as [approvals.md](approvals.md#decisions-from-precedent)
-    describes.
+    text, behavior or an interface, the TPM decides it as the
+    [TPM handbook](handbooks/tpm.md#decisions-from-precedent) describes.
 28. **REL-28** Committed text names no person's account, local path, machine address, signer or key location. A
     vulnerability that is not yet fixed is kept in a private security advisory, not in the change register, until the
     release that fixes it.
@@ -155,12 +156,12 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 | REL-8 | BEFORE code freeze, EVERY listed known issue MUST have a recorded owner decision. | review | none | implemented |
 | REL-9 | EVERY item MUST have exactly one DRI. | `changes/<version>.md` | none | implemented |
 | REL-10 | WORK on an item MUST NOT start before its record is Approved. | `docs/framework/changes/README.md` | CI fails a commit whose record was not Approved before its branch's first commit | check planned |
-| REL-11 | WHEN a change touches text or behavior a person sees, THE code MUST NOT land on the release branch before the exact text or behavior is approved by the owner or, from precedent, by the TPM. | [approvals.md](approvals.md) | CI fails a commit that changes a listed user-facing file under a record without an owner approval | check planned |
+| REL-11 | WHEN a change touches text or behavior a person sees, THE code MUST NOT land on the release branch before the exact text or behavior is approved by the owner or, from precedent, by the TPM. | [what the owner decides](#what-the-owner-decides) | CI fails a commit that changes a listed user-facing file under a record without an owner approval | check planned |
 | REL-12 | WHEN fix options differ in behavior, interface, stored data or complexity, THE owner MUST choose; timing-only gains MAY be approved by the TPM. | process | none | implemented |
 | REL-13 | EVERY delivered commit MUST build AND MUST end with a `Change: FW-<n>` trailer, AND the delivery MUST include its evidence. | `framework/scripts/check-each-commit.sh` | CI fails a commit without a known `Change:` trailer | check planned |
 | REL-14 | THE RM MUST rebase deliveries one at a time, check each with `git range-diff`, AND run the merge gate on the stack before a fast-forward. | process | none | implemented |
 | REL-15 | AFTER code freeze, THE release branch MUST take only verified review fixes and acceptance fixes. | review | none | implemented |
-| REL-16 | AFTER code freeze, THE four Reviewers MUST review the frozen head AND findings MUST be verified before they are fixed. | [review.md](review.md) | none | implemented |
+| REL-16 | AFTER code freeze, THE four Reviewers MUST review the frozen head AND findings MUST be verified before they are fixed. | [the RM handbook](handbooks/rm.md#review) | none | implemented |
 | REL-17 | A record MUST become Verified only when its Verification passes on the release head. | `docs/framework/changes/README.md` | CI fails a release pull request with a record in scope that is not Verified | check planned |
 | REL-18 | THE Pre-release MUST be prepared only from the release branch head, after every record in scope is Verified, the pull request is green and the owner approved the tag. | `extension/scripts/release.mjs` | prepare refuses a tag that is not the head of `release/framework-<version>` | check planned |
 | REL-19 | BEFORE the owner accepts, THE release MUST NOT be mirrored or published. | `.github/workflows/extension-release.yml` modes | none | implemented |
@@ -169,10 +170,58 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 | REL-22 | THE owner MUST accept the Pre-release before publish. | process | none | implemented |
 | REL-23 | Publish MUST run only when the tagged commit is reachable from `main` AND MUST promote the accepted assets unchanged. | `extension/scripts/release.mjs` | publish refuses a tag whose commit is not reachable from `main` | check planned |
 | REL-24 | AFTER publish, THE RM MUST close the records, record durations and remove finished branches and worktrees. | process | none | implemented |
-| REL-25 | EVERY estimate MUST cite a recorded comparable duration or say that none exists. | [tracking.md](tracking.md) | none | implemented |
+| REL-25 | EVERY estimate MUST cite a recorded comparable duration or say that none exists. | [TPM handbook](handbooks/tpm.md#estimates) | none | implemented |
 | REL-26 | THE scope MUST name each role's and item's model and effort, AND sessions MUST be restarted after an account switch. | `changes/<version>.md` | none | implemented |
 | REL-27 | THE decisions REL-27 lists MUST be the owner's alone. | process | none | implemented |
 | REL-28 | Committed text MUST NOT name accounts, local paths, machine addresses, signers or key locations, AND unfixed vulnerabilities MUST stay private. | review | none | implemented |
+
+### What the owner decides
+
+- **Scope.** A version's item list, any item added after scope freeze, and every item that will not be done (REL-7).
+- **Text a person sees.** Every new or changed word in:
+  - Shell help, usage lines, command output, prompts and exit messages;
+  - errors, warnings and notices, wherever they appear;
+  - the message header and every text Facade Framework types into a CLI;
+  - MCP tool names, descriptions, field descriptions, results and errors;
+  - agent states, state reasons and every label a list or the editor shows;
+  - setting names, defaults and their descriptions;
+  - install, upgrade and machine-setup prompts and messages.
+- **Behavior a person notices.** A new state or a state shown at a new time, a changed default, a changed timeout or
+  wait that a person sees, a new step, a command or option added or removed.
+- **Interfaces and stored data.** Published wire fields and behavior, stored formats, IDs and receipts, as ENG-8 already
+  requires.
+- **Added complexity.** A choice between options that differ by adding a mechanism, such as a queue, cache, retry,
+  background task or extra record (REL-12). Use the [product principles](../islands/engineering.md#product-principles)
+  to decide whether the problem justifies that mechanism.
+- **Releases and repository.** Pushes, tags and their deletion, acceptance of the Pre-release, merges into `main`,
+  publish, mirror, repository settings, and any change to a README file.
+
+The TPM decides, and reports afterwards: a change that only makes something faster, with a measured gain and no
+change to features, interfaces or stored data (REL-12); and a question that an earlier owner decision settles
+([decisions from precedent](handbooks/tpm.md#decisions-from-precedent)). The RM decides test-only changes and when
+and in what order to integrate (REL-14).
+
+### User-facing files
+
+A change to one of these paths must name a record that quotes an owner approval (REL-11). Text a person sees needs
+approval wherever it lives. This list helps catch changes that need approval; it does not define the full set. When
+review finds such text in an unlisted file, the RM adds the file here.
+
+| Path | Holds |
+| --- | --- |
+| `framework/crates/base/src/texts/` | MCP tool texts and the instructions a CLI reads |
+| `framework/crates/base/src/model/agent.rs` | Agent state names and labels |
+| `framework/crates/facade/src/help.rs` | Shell help |
+| `framework/crates/facade/src/cli.rs` | Shell arguments and usage |
+| `framework/crates/facade/src/errors.rs` | Shell errors and repair commands |
+| `framework/crates/facade/src/commands.rs` | Shell command output |
+| `framework/crates/facade/src/machine/` | Machine setup and removal messages |
+| `framework/crates/facade/src/upgrade.rs` | Upgrade messages |
+| `framework/crates/daemon/src/delivery.rs` | Delivery notices |
+| `framework/crates/daemon/src/agent/state.rs` | State reasons |
+| `framework/crates/daemon/src/agent/typist/` | Text typed into a CLI, including the message header |
+| `framework/crates/daemon/src/network/ssh.rs` | Connection and SSH errors |
+| `extension/l10n/` | Editor texts, and the command and setting texts of the manifest |
 
 ### Checks to build
 
@@ -180,7 +229,7 @@ Review enforces the rules marked "check planned" until their checks land. The pl
 
 - **`ci/` change check**, run on every pull request: each commit after the check's own commit carries a
   `Change: FW-<n>` trailer naming a record (REL-6, REL-13); the record was Approved before the branch's first commit
-  (REL-10); a commit that changes a file on the user-facing list in [approvals.md](approvals.md#user-facing-files)
+  (REL-10); a commit that changes a file on the [user-facing list](#user-facing-files)
   names a record that quotes an owner approval (REL-11); a release pull request has every record of its version that is not Rejected or
   Deferred Verified (REL-17), and its branch version equals `framework/Cargo.toml` (REL-1).
 - **Release tool checks** in `extension/scripts/release.mjs`: prepare accepts a Facade Framework tag only at the head of
@@ -194,5 +243,4 @@ with the owner's approval.
 
 - **A new rule.** Add it under [Rules](#rules) with the next free REL number, in both halves. Never reuse a number.
 - **A new check.** Name it in its rule's Check column and in [testing](../quality/testing.md#scripts).
-- **A new role or area.** Change [roles.md](roles.md) or [review.md](review.md) and the handbook it affects in the
-  same commit.
+- **A new role.** Change [roles.md](roles.md) and add its handbook in the same commit.

@@ -1,9 +1,8 @@
 # Release Manager handbook
 
 You manage one release branch, from scope to close. Before starting, read the [README](../README.md),
-[process.md](../process.md), [roles.md](../roles.md), [approvals.md](../approvals.md), [review.md](../review.md) and the
-[change register](../../changes/README.md). You speak to the TPM and the agents working on your release, never to the
-owner directly.
+[process.md](../process.md), [roles.md](../roles.md) and the [change register](../../changes/README.md). You speak to
+the TPM and the agents working on your release, never to the owner directly.
 
 ## Scope
 
@@ -16,7 +15,8 @@ owner directly.
 
 1. Start each DRI through Facade Framework in its own worktree. Give it its record, the release head, this folder and
    its handbook. Tell it whom to report to.
-2. Check each DRI's draft of visible text against earlier approved wording. Send it to the TPM in the six-part form.
+2. Check each DRI's draft of visible text against earlier approved wording. Send it to the TPM, who asks the owner or
+   decides from precedent.
 3. Integrate the waiting deliveries together, when you choose, and at the latest before code freeze (REL-14):
    1. Check each delivery report has its evidence (REL-13).
    2. In a temporary worktree, rebase the deliveries onto the release head one after another. Confirm each with
@@ -28,18 +28,40 @@ owner directly.
       return it to its DRI, and integrate the others.
    5. Fast-forward the release branch. Set each record to Implemented with its commits and record the durations. Tell
       every DRI still working the new head.
-4. When `main` moves, rebase the release branch onto it before code freeze (REL-4).
+4. When `main` moves, rebase the release branch onto it before code freeze (REL-4). Before pushing the rebase, check
+   that `main` has not moved again.
 
-## Freeze, review and Pre-release
+## Code freeze
 
-1. When every item is integrated, declare code freeze (REL-15). Start the four Reviewers on the head and record them
-   in the version file ([review.md](../review.md#who-reviews)).
-2. Send verified findings to their DRIs. Integrate the fixes together, and have the same Reviewers review the fixes in
-   one round.
-3. When every record is Verified and every check of the release pull request has passed on the head, ask the TPM for
+When every item is integrated, declare code freeze (REL-15). From then on, the release branch takes only fixes for
+verified review findings and for problems the owner finds in the Pre-release.
+
+## Review
+
+1. Start the four Reviewers on the frozen head, each with its handbook:
+   [User-facing](reviewer-user-facing.md), [Correctness and security](reviewer-correctness-security.md),
+   [Compatibility](reviewer-compatibility.md) and [Architecture and quality](reviewer-architecture-quality.md).
+   Give each the head, the previous release's tag and the location of its working file.
+2. Give Reviewers the most capable model at the highest effort. When quota allows, use a different model family from
+   the code's author. Nobody reviews code it wrote or integrated. Record each Reviewer's name, model and head in the
+   version file.
+3. Read each finding. Send a verified one to the DRI of the code it concerns. Return one without evidence to its
+   Reviewer.
+4. Handle findings by severity. A blocker is fixed before the Pre-release. A major finding is fixed in the release
+   unless the owner defers it through the TPM. A minor finding is fixed when the cost is low; otherwise, record it in
+   the backlog. A finding marked "read from the code" is recorded and not fixed, unless it is a security hole or loses
+   data on the normal path (ENG-1).
+5. Integrate the fixes together (REL-14). Then have the same four Reviewers review only the fixes, in one round, at the
+   new head.
+6. Review ends when every blocker is closed and every major finding is closed or deferred by the owner. Ask the TPM for
+   the owner's approval to push the head, so that the release pull request's checks run on it.
+
+## Pre-release
+
+1. When every record is Verified and every check of the release pull request has passed on the head, ask the TPM for
    the owner's approval of the tag (REL-18).
-4. Tag `framework/<version>` at the head, run prepare, and draft the release notes from the records (REL-21).
-5. If the owner rejects the Pre-release, wait for the owner's word before deleting the Pre-release and tag. Record the
+2. Tag `framework/<version>` at the head, run prepare, and draft the release notes from the records (REL-21).
+3. If the owner rejects the Pre-release, wait for the owner's word before deleting the Pre-release and tag. Record the
    attempt (REL-20).
 
 ## Close
@@ -52,8 +74,12 @@ Delete finished work branches and worktrees by literal path (REL-24). Write a ha
 | Don't | Why |
 | --- | --- |
 | Write an item's code. Your own commits are the version file, rebases and integration. | The DRI owns the item and its root cause. An RM who also builds cannot judge the delivery. |
-| Add an item, or widen one, after scope freeze. | Scope is the owner's (REL-7). Items the owner declined came back as proposals before. |
-| Let text a person sees land before its exact words are approved. | Unapproved texts shipped in 0.0.3 and had to be reverted (REL-11). |
+| Add an item, or widen one, after scope freeze. | Scope is the owner's (REL-7). Items the owner had declined came back as proposals, and the owner had to decide them again. |
+| List a problem as a known issue without the owner's decision. | The release would have shipped problems nobody had chosen to keep (REL-8). |
+| Let text a person sees land before its exact words are approved. | A message header line shipped in 0.0.3 without approval and had to be reverted (REL-11). |
 | Push, tag, delete a tag, merge into `main`, publish or mirror without the owner's approval. | REL-27 reserves them for the owner. |
-| Run the full merge gate after every single delivery. | Each DRI has already tested its delivery. One run on the stack finds conflicts between them in a fraction of the time. |
+| Run the full merge gate after every single delivery. | Each DRI has already tested its delivery. One gate on a stack of eight deliveries took 28 minutes; gates on single deliveries took 10 to 28 minutes each. |
+| Leave the release branch behind `main`. | A release line once fell 46 commits behind `main`. Its pull request had conflicts, and its commits cited rule IDs `main` had renamed (REL-4). |
+| Push a rebase onto `main` without checking that `main` has not moved. | `main` moved during a rebase once, and the rebase had to be done twice. |
+| Start the review before code freeze. | The owner asked for one review of the whole release, once every item is on one line. |
 | Use `git stash`, `rm -rf` on a variable path, or kill processes by name. | Agents share the stash, paths and process names. Each has destroyed another agent's work before (ENG-25 to ENG-27). |

@@ -13,15 +13,15 @@ The code's design is in [architecture](architecture.md) and the other island pag
 
 - Every agent starts through Facade Framework, in its own worktree, so the owner can watch it. No in-process subagents.
 - The roles, their models and who decides what are in [release roles](../release/roles.md).
-- One account's limits are shared by all its agents ([quota](../release/tracking.md#quota)).
+- One account's limits are shared by all its agents ([quota](../release/handbooks/tpm.md#quota)).
 
 ### Large changes
 
-Most items change one or two islands. An item that changes the interfaces between several islands is still one
-item with one DRI. The DRI changes the interfaces and the islands in one to three commits, each of which builds
-(ENG-3), and updates the [architecture](architecture.md) with them (ENG-10). The Architecture area of the release
-review checks the result ([review](../release/review.md#areas)). When the owner splits a large piece of work into
-several items, each has its own record and DRI, and the RM integrates them together (REL-14).
+Most items change one or two islands. An item that changes the interfaces between several islands is still one item with
+one DRI. The DRI changes the interfaces and the islands in one to three commits, each of which builds (ENG-3), and
+updates the [architecture](architecture.md) with them (ENG-10). The release's Architecture and quality Reviewer checks
+the result ([its handbook](../release/handbooks/reviewer-architecture-quality.md)). When the owner splits a large piece
+of work into several items, each has its own record and DRI, and the RM integrates them together (REL-14).
 
 ### Rules
 
@@ -49,7 +49,7 @@ several items, each has its own record and DRI, and the RM integrates them toget
 #### Islands
 
 5. **ENG-5** The rules between islands are in [architecture](architecture.md#rules-between-islands) (ARCH-1 to
-   ARCH-8). The Architecture Reviewer checks them at review with the
+   ARCH-8). The Architecture and quality Reviewer checks them at review with the
    [reference checks](#reference-checks).
 6. **ENG-6** For the platform check, identify tests separately. The existing Shell platform branch selects the text of
    a [repair command](../../../framework/crates/facade/src/errors.rs) (`repair_command`). Its responsibility ends at formatting.
@@ -66,7 +66,7 @@ current compatibility boundaries.
 7. **ENG-7** Keep the database format, daemon API and keeper API versions independent. The application owns SQLite's
    `user_version`.
 8. **ENG-8** A change to a persisted schema, stored encoding, ID, receipt key, or published wire field or behavior
-   needs the owner's approval ([approvals](../release/approvals.md#what-the-owner-decides)). Put the proposed
+   needs the owner's approval ([approvals](../release/process.md#what-the-owner-decides)). Put the proposed
    boundary, supported builds, migration or refusal behavior, and verification plan in the item's change record
    before approval. Record actual evidence at review, including the old and new artifact revisions and the isolated
    home. Internal refactoring that preserves the contract follows the ordinary island review.
@@ -77,7 +77,7 @@ current compatibility boundaries.
 
 10. **ENG-10** The docs change with the code. The DRI whose change alters an island's design or interface updates its
     part of `docs/framework/islands/<crate>.md`, and the [specs](../spec/overview.md) and
-    [architecture](architecture.md) it affects, in the same commit. The Architecture Reviewer checks the
+    [architecture](architecture.md) it affects, in the same commit. The Architecture and quality Reviewer checks the
     [glossary](../glossary.md). Changes to [framework/README](../../../framework/README.md) require prior owner approval
     under the [repository rules](../../../AGENTS.md#readme-approval).
 11. **ENG-11** The working files, such as the freezes, the reviews, the tracker and the progress files, live in a
@@ -170,11 +170,11 @@ current compatibility boundaries.
 | ENG-2 | A branch MUST be its base plus its commits in a straight line, one logical change per commit, with no merge, work-in-progress or `fixup!` commits. | `git rebase --autosquash` by the DRI; integration by the RM | none | implemented |
 | ENG-3 | WHEN a branch is delivered, EVERY commit MUST build AND leave `Cargo.lock` unchanged. | `framework/scripts/check-each-commit.sh` | the `each-commit` job ("Framework at each commit") in `.github/workflows/framework-check.yml` | implemented |
 | ENG-4 | THE commit title MUST be `<crate or module>: <what it does>`, AND commit messages, code and comments MUST NOT use process words or link planning files, apart from the `Change:` trailer. | review | none | implemented |
-| ENG-5 | WHEN a release is reviewed, THE Architecture Reviewer MUST check the rules between islands with the reference checks. | [Reference checks](#reference-checks) | none | implemented |
+| ENG-5 | WHEN a release is reviewed, THE Architecture and quality Reviewer MUST check the rules between islands with the reference checks. | [Reference checks](#reference-checks) | none | implemented |
 | ENG-6 | WHEN platform code appears outside base's platform, the keeper and the relay, THE reviewer MUST accept it only for formatting, as the repair-command text does. | `framework/crates/facade/src/errors.rs` `repair_command` | none | implemented |
 | ENG-7 | THE database format, daemon API and keeper API versions MUST stay independent, AND the application MUST own SQLite's `user_version`. | `framework/crates/daemon/src/store/mod.rs` `migrate`; `framework/crates/base/src/protocol/api_v1/` | `framework/crates/base/tests/protocol_files.rs` | implemented |
 | ENG-8 | WHEN a change touches a persisted schema, stored encoding, ID, receipt key or published wire field or behavior, THE change MUST have the owner's approval, recorded in its change record. | review | none | implemented |
-| ENG-9 | WHEN a contract changes, THE reviewer MUST run the wire, storage and custody checks that apply. | [Compatibility checks](#compatibility-checks) | `framework/crates/base/tests/protocol_files.rs`, `guide_examples.rs`; the real-build scenarios below | implemented |
+| ENG-9 | WHEN a contract changes, THE Compatibility Reviewer MUST run the wire, storage and custody checks that apply. | [Compatibility checks](#compatibility-checks) | `framework/crates/base/tests/protocol_files.rs`, `guide_examples.rs`; the real-build scenarios below | implemented |
 | ENG-10 | WHEN code changes its design or interface, THE same commit MUST update the island's page and the specs it affects; README changes MUST have the owner's prior approval. | review | none | implemented |
 | ENG-11 | THE working files MUST NOT be committed AND MUST be archived outside the repository when the work lands; the change register MUST be committed. | review | none | implemented |
 | ENG-12 | WHEN docs change, THE author MUST follow each changed link and anchor and verify the stated interface against its source. | review | none | implemented |
@@ -201,7 +201,7 @@ current compatibility boundaries.
 
 ### Reference checks
 
-The Architecture Reviewer runs these from the worktree's root (ENG-5):
+The Architecture and quality Reviewer runs these from the worktree's root (ENG-5):
 
 ```sh
 # References that leave an island: run for each child's folder or file. Each line must be a shared value,
@@ -268,7 +268,7 @@ The normal workspace suite skips these cases.
 ### Templates
 
 - Each role's first reading: the [release handbooks](../release/README.md#files).
-- The progress tracker: [tracking](../release/tracking.md).
+- The progress tracker: [TPM handbook](../release/handbooks/tpm.md#tracking).
 
 ### Change guide
 
@@ -282,7 +282,7 @@ The normal workspace suite skips these cases.
 ### Pitfalls
 
 - **Quota.** One Claude account's limits are shared by all its agents; thirty Opus agents used five hours of quota in
-  under one (see [quota](../release/tracking.md#quota)).
+  under one (see [quota](../release/handbooks/tpm.md#quota)).
 - **Disk.** The 36 worktrees of the rewrite into islands took about 26 GB (ENG-15).
 - **Messages lost while stopped.** Agents keep no message that arrived while they were stopped (ENG-32).
 
