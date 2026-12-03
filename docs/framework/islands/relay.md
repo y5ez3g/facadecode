@@ -234,8 +234,7 @@ Read the code in this order:
 
 ### Pitfalls
 
-No relay fix is recorded in the [November fixes](../quality/fixes-2026-11.md). Two risks its design guards
-against:
+Two risks the relay's design guards against:
 
 - **Two socket rules.** The relay depends on no Facade Framework crate, so it reckons the daemon's socket path
   itself. Changing `facade_base::paths::home_key` or `daemon_socket` without the relay's `socket.rs` makes every relay

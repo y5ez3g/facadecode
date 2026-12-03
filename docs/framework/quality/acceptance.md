@@ -2,12 +2,14 @@
 
 ## Guide
 
-How a Facade Framework candidate is accepted on real devices: real CLIs signed in to real accounts, real terminal
-apps with real keyboards and mice, and real machines connected over SSH. Automated tests ([testing](testing.md)) prove
-the code; acceptance proves that the everyday paths work for a person on the installed packages. It is the
-independent QA gate of the [two gates](testing.md#two-gates-for-a-real-regression-fix). This page describes the
-design; the results of a round are kept with its evidence, and the latest performance numbers are in
-[performance](performance.md).
+How a Facade Framework candidate is accepted on real devices: real CLIs signed in to real accounts, real terminal apps
+with real keyboards and mice, and real machines connected over SSH. Automated tests ([testing](testing.md)) prove the
+code; acceptance proves that the everyday paths work for a person on the installed packages. In the [release
+process](../release/process.md), each DRI runs the real-device checks its item needs and reports them with its delivery
+(REL-13). A full round, when the scope includes one, is an item with its own DRI. The Compatibility Reviewer checks
+upgrades and mixed versions after code freeze (REL-16), and the owner tries the Pre-release before accepting it
+(REL-22). This page describes the design; the results of a round are kept with its evidence, and the latest performance
+numbers are in [performance](performance.md).
 
 ```mermaid
 flowchart LR
@@ -39,7 +41,7 @@ flowchart LR
 
 ### The fleet
 
-The fleet is the set of machines one round uses. Machines are named by role, never by address. The PR3 round used:
+The fleet is the set of machines one round uses. Machines are named by role, never by address. The 0.0.2 rounds used:
 
 | Role | System | Connection in the round |
 | --- | --- | --- |
@@ -49,7 +51,7 @@ The fleet is the set of machines one round uses. Machines are named by role, nev
 | Asia VM | CentOS Stream 10 | `machine add --bidirectional` with each other VM |
 
 The VMs sit in three regions, so the round-trip times differ by a factor of five, which separates fixed costs from
-per-round-trip costs. A Windows machine joins when its packages can run unattended; in PR3 it could not (see
+per-round-trip costs. A Windows machine joins when its packages can run unattended; in 0.0.2 they could not (see
 [Not done](#not-done)).
 
 ### What each round covers
@@ -92,8 +94,8 @@ a test Facade home:
 
 ### Not done
 
-- Windows was not in the PR3 fleet: unsigned CI packages are quarantined by Microsoft Defender after a batch of
-  agents starts. The latest Windows evidence is from the PR2 rounds.
+- No full round has run on Windows. In 0.0.2, unsigned CI packages were quarantined by Microsoft Defender after a
+  batch of agents started. Windows evidence since then comes from the targeted checks of single items.
 - Acceptance does not repeat one CLI in many separate tickets, and does not hunt edge cases nobody has seen
   ([ENG-1](../islands/engineering.md#product-principles)).
 
@@ -302,13 +304,14 @@ For each assertion record the action, precondition, environment, expected and ob
 candidate SHAs. Check the original artifact hashes and evidence against the proposed scope. Review the actual
 diff between the SHAs along the whole path, including the CLI rules, config composition, permissions,
 model-facing instructions, terminal, routing, dependencies and packaging. Carry a result forward only when
-the assertion, relevant inputs and exercised path are equivalent. Have independent QA accept that mapping.
+the assertion, relevant inputs and exercised path are equivalent. The RM accepts that mapping at integration
+(REL-14).
 
 A limited pass carries only its observed scope. Preserve non-reproduction with its original setup and sample
 count. Rerun failures, unresolved reviews, missing coverage and every assertion affected by the diff.
 Record unavailable prerequisites as blocked and give a reason for cases that genuinely do not apply. Keep
 representative and pairwise evidence scoped to what they exercise. Record any proposed reduction in coverage
-for review. Cite published evidence by PR number and commit SHA.
+for review. Cite evidence by record ID and commit SHA.
 
 ### Recording a round
 

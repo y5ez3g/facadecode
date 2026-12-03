@@ -524,8 +524,9 @@ The tool startup has two parts, the same for every rule with `ReadyTools`.
 - **Recovery that waits for a redraw the CLI never gives.** Idle Muse Code (`be1f47d1c`) and Oh My Pi (`28479902e`)
   took no messages after a restart or takeover until someone attached or a new prompt came, because the gate waited
   for a whole live redraw of the input row.
-- **A probe space left behind.** Kiro kept a probe space in its input after working (fixed in PR2, `e0b958694`,
+- **A probe space left behind.** Kiro kept a probe space in its input after working (fixed in 0.0.2, `e0b958694`,
   `d0ff6a99c`): the probe now follows an input that moves between rows.
-- **Long pastes that stayed in the box.** A 40-line paste stayed in Kiro's and Muse Code's input boxes: Kiro's
-  focus-out response restored only the cursor before its disclosure, and Muse Code counts each tab as four spaces in
-  its paste marker. See the [delivery fixes](../quality/fixes-2026-11.md#delivery-and-input-recognition).
+- **Long pastes that stayed in the box.** A 40-line paste stayed in Kiro's and Muse Code's input boxes: Kiro's focus-out
+  response restored only the cursor before its disclosure, and Muse Code counts each tab as four spaces in its paste
+  marker ([FW-70](../changes/0.0.2.md#fw-70--submit-a-long-paste-after-a-focus-report),
+  [FW-71](../changes/0.0.2.md#fw-71--count-tabs-as-four-spaces-in-muse-code-paste-summaries)).

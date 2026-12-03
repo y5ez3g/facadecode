@@ -7,8 +7,8 @@ is saved in its recipient's inbox on the recipient's machine, then typed into a 
 agent's typist, or read by a Guest with `read_messages`. This document covers the two ways to send (MCP
 `send_message` and Shell `facade send` with `-w` and `-r`), storing, the delivery deadline and withdrawal, replies and
 addresses, 🔔 notices, how the typist reads the input box and types into each of the twelve CLIs, how agent states
-affect delivery, delivery after a daemon takeover or crash, and how a message and its reply cross machines. It
-describes the PR3 head; every rule cites its code and a covering test in the Reference.
+affect delivery, delivery after a daemon takeover or crash, and how a message and its reply cross machines. It was
+written against the 0.0.2 candidate; every rule cites its code and a covering test in the Reference.
 
 ```mermaid
 flowchart TD
@@ -282,7 +282,7 @@ at 80 ms.
 
 - `send_message` returns at the inbox: a managed agent receives replies as input only after its turn ends, so a
   send that waited would hold the turn that must end (`framework/crates/base/src/texts/instructions.rs` `MANAGED`;
-  `docs/framework/quality/fixes-2026-11.md` row "MCP sending").
+  record FW-25 in `docs/framework/changes/0.0.1.md`).
 - A draft is never typed over: it may be the person's work, and Enter would submit both
   (`framework/crates/base/src/model/message.rs` `DeliveryFailure`).
 - Only the screen proves delivery: CLIs drop, queue or swallow an Enter, so the typist waits for an empty frame or
@@ -298,8 +298,8 @@ at 80 ms.
 - Notices stay because they report facts about other agents that must remain readable
   (`framework/crates/daemon/src/store/messages.rs` `UNSUBMITTED_NOTICE`).
 - The redraw nudge exists because a CLI that prints only changed cells shows nothing new after recovery unless its
-  size changes (`framework/crates/daemon/src/agent/actor.rs` `begin()`; `docs/framework/quality/fixes-2026-11.md` row "Muse
-  Code after a daemon restart or takeover").
+  size changes (`framework/crates/daemon/src/agent/actor.rs` `begin()`; record FW-101 in
+  `docs/framework/changes/0.0.2.md`).
 - Sessions stay open 10 minutes so a reply can come back over a connection only one machine can open
   (`framework/crates/daemon/src/network/activity.rs` `IDLE_DELAY`).
 
@@ -418,32 +418,33 @@ proved unwrapped trailing blank rows when their total fits the number of Enters 
   per-CLI rule change comes with a recorded screen log replayed in `framework/crates/rules/tests/input.rs`.
 - Documents: `docs/framework/spec/interfaces/shell.md` and `docs/framework/spec/interfaces/mcp.md` (messages and tools), `docs/framework/islands/daemon.md`,
   `docs/framework/islands/rules.md`, `docs/framework/spec/interfaces/daemon-api.md` (`agent.send`), `docs/framework/glossary.md`,
-  `docs/framework/quality/fixes-2026-11.md`, and this file.
+  the version's record in `docs/framework/changes/`, and this file.
 
 ### Pitfalls
 
-Rows of `docs/framework/quality/fixes-2026-11.md`, with their commits:
+Records in `docs/framework/changes/0.0.1.md` and `0.0.2.md`, with their commits:
 
-- "Muse Code after a daemon restart or takeover" (`be1f47d1c`): the 200 ms nudge ended before Muse redrew, so idle
+- FW-101, Muse Code after a daemon restart or takeover (`be1f47d1c`): the 200 ms nudge ended before Muse redrew, so idle
   Muse agents took no messages; the composer nudge now waits for output.
-- "Oh My Pi after a daemon restart or takeover" (`28479902e`): the grey prediction named no row, so the gate never
+- FW-103, Oh My Pi after a daemon restart or takeover (`28479902e`): the grey prediction named no row, so the gate never
   allowed the probe after recovery.
-- "Pi" joined emoji (`6086d4c8a`, `bf1558674`): after one message with joined emoji, every later delivery failed.
-- "Kiro" plain hints (`aaaec3256`, `b213f160b`, `e0b958694`, `d0ff6a99c`): messages failed as drafts when Kiro drew
-  hints without color, and after turn output moved the input.
-- "Qoder" (`4217c8608`, `157ab7dbb`, `dc54fbee9`, `144988b21`): after a slow start every message failed as not empty,
-  and a taken message could read unconfirmed.
-- Model menus of Pi, Devin, Copilot, Oh My Pi, OpenCode and Qoder (`d8f0f2a3a`, `d520b5c35`, `8a21d5ba3`,
-  `a5ab289a1`): an open model menu read as idle or unknown, so a message went into the menu. Grok Build's `/model`
-  menu reads as a draft from the start (`framework/crates/rules/tests/input.rs` `grok_model_menu_holds_messages`).
-- "Claude Code" not logged in (`0954dc47e`, `b213f160b`): the agent showed Idle and got a typed message.
-- "Claude Code first run" (`eac4a3b4d`): menus without a wait kind gave the starter no notice.
-- "MCP sending" (`e4b8c65d0`, `98c36bc4c`): a managed sender could wait for a reply already routed to its terminal.
-- "Codex and withdrawal" (`46fc58375`, `b74b323ed`, `9c64705e1`): a clipped long paste stayed in the box and blocked
-  the next messages.
-- "Replies after a reconnect" (`08ed1ec22`): every reply from one machine timed out for about nine minutes.
-- "Agent on a newer machine" (`4c8e24136`): `facade send` to an agent on a newer build said only "No active agent or
-  guest matches".
+- FW-98, Pi and joined emoji (`6086d4c8a`, `bf1558674`): after one message with joined emoji, every later delivery
+  failed.
+- FW-89 and FW-97, Kiro's plain hints (`aaaec3256`, `b213f160b`, `e0b958694`, `d0ff6a99c`): messages failed as drafts
+  when Kiro drew hints without color, and after turn output moved the input.
+- FW-78 and FW-91, Qoder (`4217c8608`, `157ab7dbb`, `dc54fbee9`, `144988b21`): after a slow start every message failed
+  as not empty, and a taken message could read unconfirmed.
+- FW-81, model menus of Pi, Devin, Copilot, Oh My Pi, OpenCode and Qoder (`d8f0f2a3a`, `d520b5c35`, `8a21d5ba3`,
+  `a5ab289a1`): an open model menu read as idle or unknown, so a message went into the menu. Grok Build's `/model` menu
+  reads as a draft from the start (`framework/crates/rules/tests/input.rs` `grok_model_menu_holds_messages`).
+- FW-76, Claude Code not logged in (`0954dc47e`, `b213f160b`): the agent showed Idle and got a typed message.
+- FW-104, Claude Code's first run (`eac4a3b4d`): menus without a wait kind gave the starter no notice.
+- FW-25, MCP sending (`e4b8c65d0`, `98c36bc4c`): a managed sender could wait for a reply already routed to its terminal.
+- FW-24, Codex and withdrawal (`46fc58375`, `b74b323ed`, `9c64705e1`): a clipped long paste stayed in the box and
+  blocked the next messages.
+- FW-100, replies after a reconnect (`08ed1ec22`): every reply from one machine timed out for about nine minutes.
+- FW-111, an agent on a newer machine (`4c8e24136`): `facade send` to an agent on a newer build said only "No active
+  agent or guest matches".
 - Copilot tool search: deferred tools made later turns lose `send_message`
   (`framework/crates/rules/src/wiring/copilot.rs` `tools()` doc comment).
 

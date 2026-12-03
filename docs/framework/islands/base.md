@@ -535,8 +535,11 @@ Read the code in this order:
   `signal_group` now checks the leader and members first (#122 `c27abb6e0`).
 - **SSH login shells.** A delayed decision on Windows OpenSSH stdin could be missed (#122 `8b4a26b72`); a fish login
   buffered the bootstrap until EOF (#122 `1847d5561`); PowerShell under noninteractive OpenSSH could leave bootstrap
-  lines unread (#122 `96145ff33`); a local `LC_ALL=C` reached the remote shell (#124 `a46dacee8`). See
-  [fixes](../quality/fixes-2026-11.md#network-and-remote).
+  lines unread (#122 `96145ff33`); a local `LC_ALL=C` reached the remote shell (#124 `a46dacee8`). Records:
+  [FW-23](../changes/0.0.1.md#fw-23--finish-the-first-ssh-install-that-uses-a-password),
+  [FW-29](../changes/0.0.1.md#fw-29--connect-to-machines-whose-login-shell-is-fish),
+  [FW-36](../changes/0.0.1.md#fw-36--reach-new-windows-machines-through-their-native-shell),
+  [FW-84](../changes/0.0.2.md#fw-84--keep-the-remote-accounts-locale-in-remote-agents).
 - **Windows services and SSH jobs.** Services woken over SSH ended with the session's job until they started with
   `CREATE_BREAKAWAY_FROM_JOB` (#124 `aa9cd5ad0`).
 - **Build order across the product split.** A legacy daemon compared numeric versions only and refused the first

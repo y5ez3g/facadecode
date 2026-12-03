@@ -387,8 +387,8 @@ Connect take their logout warning from the verified peer flag in the confirmed `
 ### Pitfalls
 
 - **Wheel or arrow keys.** In macOS Terminal the wheel over a CLI that leaves the mouse alone sends Up and Down. An
-  observer that counted whole wheel lines misread them (#122); an arrow is now a key when it is down on the keyboard,
-  or was within the last 150 ms ([fixes](../quality/fixes-2026-11.md#terminals-and-attach)).
+  observer that counted whole wheel lines misread them (#122); an arrow is now a key when it is down on the keyboard, or
+  was within the last 150 ms ([FW-31](../changes/0.0.1.md#fw-31--restore-wheel-scrolling-in-macos-terminal)).
 - **What Attach leaves on the host.** Changed colors, color-scheme notifications and grapheme-cluster mode could
   outlast the viewer (#122 `fe1d886cd`, `6ecd91efb`, `9b8c473d3`). Attach now restores each before its receipt.
 - **Reconnect on a hung-up socket.** Setting a write timeout on a Unix socket that had already hung up could fail

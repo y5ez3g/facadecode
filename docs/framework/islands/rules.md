@@ -605,11 +605,12 @@ Read the code in this order:
 
 ### Pitfalls
 
-The [November fixes](../quality/fixes-2026-11.md) list many rule changes per CLI. The kinds that recur:
+The [change register](../changes/README.md) records many rule changes per CLI. The kinds that recur:
 
 - **A screen the rule had not seen.** A new footer variant, animation frame or mode (Copilot's Plan and Autopilot,
   Copilot's working labels and binary size units) read as unknown or as a draft, so delivery waited
-  ([fixes](../quality/fixes-2026-11.md#delivery-and-input-recognition)).
+  ([FW-49](../changes/0.0.1.md#fw-49--deliver-to-an-empty-input-box-while-the-cli-works),
+  [FW-58](../changes/0.0.2.md#fw-58--read-copilots-plan-and-autopilot-editors-and-startup-waits)).
 - **A menu without a wait kind.** Claude Code's first-run text style picker and login menu read as menus without a
   wait kind, so a start waited with no notice; both now carry one (`eac4a3b4d`). Another CLI that stops at startup on
   such a menu still waits without a notice.

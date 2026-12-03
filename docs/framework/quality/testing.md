@@ -38,19 +38,24 @@ protocol and programs only, and a failing test run again alone. The [CI policy](
 The `resume` scenarios verify that the native session name reaches `SESSION` during the first turn and that
 entering Error can fill a missing name without a recorded submission (DAPI-17).
 
-#### Two gates for a real regression fix
+#### Checking a regression fix
 
-1. **Code gate.** Review the change and its targeted regression checks. Record the candidate's full commit SHA
-   from `git rev-parse HEAD`, local check results and required hosted CI results. For a stack, record the base
-   revision as well. If hosted CI tests a merge checkout, record its SHA and parents.
-2. **Independent QA gate.** Have a reviewer independent of the implementation replay the original failure and
-   the positive control on the installed candidate. Bind the result to the same commit SHA as the code gate.
-   Record package and executable hashes, the installed `facade` and `facade-mcp` builds, the CLI version, launch
-   source, and the terminal and platform. Include the companion Facade Extension build for editor tests.
+A fix for a real regression is checked at four points of the [release process](../release/process.md):
 
-Keep both gates current after a rebase or a new fix. Rerun affected QA checks and record any evidence carried
-forward. Review an assertion at its original width, launch source, terminal, configuration and connection path
-when any of those is part of the failure. How the QA gate is run on real devices is in [acceptance](acceptance.md).
+1. **By its DRI, before delivery (REL-13).** A targeted test at the entry point that exposes the failure (ENG-17,
+   ENG-18). When the failure was seen on a real device, the DRI also replays the original failure and its positive
+   control on the CI package of the delivery head. The report records the head's full SHA from `git rev-parse HEAD`,
+   the package and executable hashes, the installed `facade` and `facade-mcp` builds, the CLI version, the launch
+   source, and the terminal and platform. Editor tests also record the companion Facade Extension build.
+2. **By the RM, at integration (REL-14).** The merge gate runs once on the stack of deliveries. `git range-diff`
+   shows that the rebase changed no patch, so the DRI's evidence carries forward to the rebased commits.
+3. **By the Reviewers, after code freeze (REL-16).** The Correctness and security Reviewer reproduces each suspected
+   defect at the frozen head. The Compatibility Reviewer checks upgrades and mixed versions on real devices.
+4. **On the release head (REL-17).** The record's Verification passes on the release head, and the owner tries the
+   Pre-release before accepting it (REL-22).
+
+Replay an assertion at its original width, launch source, terminal, configuration and connection path when any of
+those is part of the failure. How real-device checks are run is in [acceptance](acceptance.md).
 
 For Grok Build's first-turn MCP reload (START-46), verify that the prior relay listed tools and handled no calls.
 Send the first turn after the 30-second startup window and record the old stdin close and the replacement tool

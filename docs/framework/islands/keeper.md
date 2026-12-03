@@ -353,8 +353,8 @@ Read the code in this order:
 
 - **Windows services ended with the SSH session that woke them.** Windows OpenSSH ends every process left in the
   session's job, so the keeper, daemon and agents ended when that session closed. Services now start with
-  `CREATE_BREAKAWAY_FROM_JOB`, and again without it only on access denied (#124 `aa9cd5ad0`, `616f849dc`,
-  `f9d225a45`; [fixes](../quality/fixes-2026-11.md#network-and-remote)).
+  `CREATE_BREAKAWAY_FROM_JOB`, and again without it only on access denied (#124 `aa9cd5ad0`, `616f849dc`, `f9d225a45`;
+  [FW-83](../changes/0.0.2.md#fw-83--keep-services-woken-over-ssh-running-after-the-session-closes)).
 - **macOS group signals.** A process group whose members had all exited could return a permission error to the
   signal call, so a normal stop recorded an error. `signal_group` now verifies the group and its exited members
   first (#122 `c27abb6e0`).

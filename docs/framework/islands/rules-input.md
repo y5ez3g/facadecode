@@ -355,4 +355,4 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
 ### Pitfalls
 
 See the "A screen the rule had not seen" and "A hint the gate cannot see redrawn" entries on [rules](rules.md#pitfalls)
-and the [delivery and input recognition fixes](../quality/fixes-2026-11.md#delivery-and-input-recognition).
+and each CLI's records in the [change register](../changes/README.md).

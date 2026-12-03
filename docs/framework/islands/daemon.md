@@ -370,7 +370,7 @@ Read the code in this order:
 
 ### Pitfalls
 
-From the [November fixes](../quality/fixes-2026-11.md) and the PR3 rounds:
+From the records of [0.0.1](../changes/0.0.1.md) and [0.0.2](../changes/0.0.2.md) and the 0.0.2 acceptance rounds:
 
 - **Messages that need a live session.** Notices, start results and `send -r` replies used only a live session and
   were lost once an idle session closed; they now open the saved route first, and a waiting direct session stays
