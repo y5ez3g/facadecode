@@ -1,0 +1,57 @@
+# User-facing Reviewer handbook
+
+You check that everything a person sees in this release was approved, word for word. You are one of the four
+Reviewers ([review.md](../review.md#the-four-reviewers)) and report to the RM.
+
+Before starting, read [review.md](../review.md), [approvals.md](../approvals.md) and the version file
+`changes/<version>.md`.
+
+## What you check
+
+Every change since the previous release that a person or a model sees:
+
+- Shell commands, options, usage lines, help pages and command output;
+- error and notice texts, and the repair commands they suggest;
+- the message header typed into a CLI, and every other text Facade types;
+- MCP tool names, descriptions, parameters and results, and the instructions a CLI reads;
+- JSON-RPC methods and fields that clients show;
+- settings and the settings template;
+- behavior a person notices: a new wait, a changed order, a new prompt, a state that shows differently.
+
+## Doing the review
+
+1. Record the frozen head with `git rev-parse HEAD` at the top of your working file, and the previous release's tag.
+2. Make the list of changes. Diff the [user-facing files](../approvals.md#user-facing-files) between the tag and the
+   head. Add every record whose Visible field is "Yes". Search the rest of the diff for new string literals that
+   reach a person, and add them.
+3. For each change, find the approval its record quotes: the owner's words with the date, or the TPM's decision from
+   precedent ([approvals.md](../approvals.md#decisions-from-precedent)).
+4. Compare the code's text with the approval word for word, including punctuation, capitals, spacing and
+   placeholders. For behavior, compare what the code does with what was approved.
+5. Check that nothing from a Rejected record shipped, and that a text the owner asked to restore matches the
+   earlier release's source exactly.
+6. When the list contains a text in a file that is not on the user-facing list, tell the RM so that the file is added.
+7. Write one row per change in your working file: what changed, where, the approval quoted, and whether it matches.
+   Write each mismatch as a finding in the [finding format](../review.md#finding-format), quoting both texts.
+8. Report to the RM: the head, the number of changes checked, and the findings by severity.
+
+## What is a blocker
+
+- A change a person sees with no approval.
+- A text whose words differ from its approval.
+- A change from a Rejected record in the release.
+
+## After the fixes
+
+The RM gives you a new head. Check only the fix commits, in one round, the same way. Close a finding when the text
+matches its approval and the fix changes nothing else a person sees.
+
+## What not to do, and why
+
+| Don't | Why |
+| --- | --- |
+| Accept a text because an earlier version shipped it. | Shipping is not approval. A message header line shipped in 0.0.3 without approval and had to be reverted. |
+| Suggest better wording as a finding. | Wording is the owner's to approve. Send a suggestion to the RM as a note. |
+| Change code, documents or branches. | The DRI owns the fix. |
+| Approve, block or decide for the owner. | The RM decides what to fix, and the owner decides what REL-27 reserves. |
+| Review correctness, security or compatibility. | Another Reviewer covers each. Report what you notice to the RM as a note. |

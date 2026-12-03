@@ -55,7 +55,10 @@ flowchart LR
 | [handbooks/tpm.md](handbooks/tpm.md) | The TPM's checklist |
 | [handbooks/rm.md](handbooks/rm.md) | The Release Manager's checklist |
 | [handbooks/engineer.md](handbooks/engineer.md) | The checklist of a Senior Engineer or Engineer who owns an item |
-| [handbooks/reviewer.md](handbooks/reviewer.md) | A Reviewer's checklist |
+| [handbooks/reviewer-user-facing.md](handbooks/reviewer-user-facing.md) | The User-facing Reviewer's steps |
+| [handbooks/reviewer-correctness-security.md](handbooks/reviewer-correctness-security.md) | The Correctness and security Reviewer's steps |
+| [handbooks/reviewer-compatibility.md](handbooks/reviewer-compatibility.md) | The Compatibility Reviewer's steps |
+| [handbooks/reviewer-architecture-quality.md](handbooks/reviewer-architecture-quality.md) | The Architecture and quality Reviewer's steps |
 
 ### Words
 

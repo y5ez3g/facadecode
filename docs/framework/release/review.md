@@ -7,17 +7,16 @@ the frozen head in parallel, each of a different kind. Each looks for a differen
 cover the whole release. A Reviewer reads and reports. It changes nothing, and it does not approve or block. The RM
 sends verified findings to the DRIs, and the owner makes the decisions REL-27 reserves.
 
-What every Reviewer does, step by step, and what each kind checks are in the
-[Reviewer handbook](handbooks/reviewer.md).
+Each Reviewer has its own handbook with its steps, its blockers and what it must not do. The table links them.
 
 ### The four Reviewers
 
 | Reviewer | Checks | A blocker |
 | --- | --- | --- |
-| User-facing | Every change a person sees since the previous release: commands, options, help, error and notice texts, message headers, MCP tool descriptions and parameters, JSON-RPC, settings, and behavior a person notices. Each must match an approval word for word ([approvals.md](approvals.md)). | A visible change with no approval, or one whose words differ from the approval |
-| Correctness and security | The normal path end to end, data loss, ordering, concurrency, error handling, cleanup and each platform's code path. The [security spec](../spec/security.md)'s rules: credentials, tokens and keys, file permissions on every platform, and secrets kept out of logs, errors and notices. | A broken normal path, data lost on the normal path, or a security hole |
-| Compatibility | Upgrading from the previous release and going back to it. Stored-data migration, wire fields between machines of different versions, settings files written by earlier versions, and an older Shell or editor with the new daemon (ENG-8, ENG-9). | An upgrade that loses data or leaves a machine unusable, or a mixed-version pair that breaks a normal path |
-| Architecture and quality | Each change sits in the island that owns it, and the rules between islands hold (ENG-5, ENG-6). Behavior changes cite rule IDs, and those IDs are defined. The specs, island pages and quality pages match the code. There is no dead code or duplication, and real evidence supports every new mechanism, cache, retry or fallback. Each change is tested at the entry point that exposes it, no flaky test is added, every commit builds, and CI covers what changed. | A test or check that passes while the behavior it covers is broken |
+| [User-facing](handbooks/reviewer-user-facing.md) | Every change a person sees since the previous release: commands, options, help, error and notice texts, message headers, MCP tool descriptions and parameters, JSON-RPC, settings, and behavior a person notices. Each must match an approval word for word ([approvals.md](approvals.md)). | A visible change with no approval, or one whose words differ from the approval |
+| [Correctness and security](handbooks/reviewer-correctness-security.md) | The normal path end to end, data loss, ordering, concurrency, error handling, cleanup and each platform's code path. The [security spec](../spec/security.md)'s rules: credentials, tokens and keys, file permissions on every platform, and secrets kept out of logs, errors and notices. | A broken normal path, data lost on the normal path, or a security hole |
+| [Compatibility](handbooks/reviewer-compatibility.md) | Upgrading from the previous release and going back to it. Stored-data migration, wire fields between machines of different versions, settings files written by earlier versions, and an older Shell or editor with the new daemon (ENG-8, ENG-9). | An upgrade that loses data or leaves a machine unusable, or a mixed-version pair that breaks a normal path |
+| [Architecture and quality](handbooks/reviewer-architecture-quality.md) | Each change sits in the island that owns it, and the rules between islands hold (ENG-5, ENG-6). Behavior changes cite rule IDs, and those IDs are defined. The specs, island pages and quality pages match the code. There is no dead code or duplication, and real evidence supports every new mechanism, cache, retry or fallback. Each change is tested at the entry point that exposes it, no flaky test is added, every commit builds, and CI covers what changed. | A test or check that passes while the behavior it covers is broken |
 
 Performance has no Reviewer. The stress test and the measurements of the items that change it assess it.
 
@@ -75,5 +74,5 @@ A minor finding is fixed when the cost is low, or recorded in the backlog.
 ## Reference
 
 - Rules: REL-15 to REL-17 in [process.md](process.md#reference).
-- Each Reviewer's steps: [handbooks/reviewer.md](handbooks/reviewer.md).
+- Each Reviewer's steps: the four handbooks linked in [the four Reviewers](#the-four-reviewers).
 - Engineering rules the Reviewers apply: [engineering](../islands/engineering.md#rules).

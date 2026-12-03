@@ -60,7 +60,10 @@ All agents on an account share its quota. Check the remaining quota before start
 
 - The owner's decisions: [process.md](process.md#rules), REL-27.
 - How to ask the owner: [approvals.md](approvals.md).
-- Each role's checklist: [TPM](handbooks/tpm.md), [RM](handbooks/rm.md), [Engineer](handbooks/engineer.md),
-  [Reviewer](handbooks/reviewer.md).
+- Each role's checklist: [TPM](handbooks/tpm.md), [RM](handbooks/rm.md), [Engineer](handbooks/engineer.md), and one
+  for each Reviewer: [User-facing](handbooks/reviewer-user-facing.md),
+  [Correctness and security](handbooks/reviewer-correctness-security.md),
+  [Compatibility](handbooks/reviewer-compatibility.md) and
+  [Architecture and quality](handbooks/reviewer-architecture-quality.md).
 - Change register roles: the register's Approver is the owner; its Editor is the RM for `<version>.md` and the TPM for
   `backlog.md`; its Implementer is the DRI.
