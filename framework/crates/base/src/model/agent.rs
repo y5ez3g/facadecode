@@ -195,8 +195,7 @@ impl ToolsState {
 pub enum ToolsReason {
     /// Facade Framework could not give them to this run's CLI; the daemon's log says why.
     NotGiven,
-    /// Its Facade Framework server did not connect within 30 seconds of the run's start or resume, or of a
-    /// daemon's recovery of the run.
+    /// Its Facade Framework server did not connect before the START-46 deadline.
     NotConnected,
     /// Startup did not confirm Facade Framework's tools before the CLI's first turn. That turn may run
     /// without them. The daemon's log records why.
@@ -246,7 +245,7 @@ impl ToolsReason {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ManagedAgentState {
-    /// The CLI has not shown what it is doing yet, within 30 seconds of its start or resume.
+    /// The daemon is waiting for the CLI or its tools to become ready after start or resume.
     Starting,
     /// The CLI is working, or stopped working less than a second ago.
     Working,
@@ -261,9 +260,7 @@ pub enum ManagedAgentState {
     JustDone,
     /// The CLI is not working and waits for nothing.
     Idle,
-    /// The CLI reported an error or its screen shows that the turn it reported ended failed, or,
-    /// started by its rule's name, it showed nothing of what it is doing within 30 seconds of its
-    /// start or resume.
+    /// The CLI reported an error, its screen shows a failed turn, or it missed its startup deadline.
     Error,
     /// The CLI's process ended; `state_detail.how` says how, where that is known.
     Ended,
@@ -297,8 +294,8 @@ pub struct StateDetail {
     /// What the CLI waits for, on `waiting_for_you`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<WaitKind>,
-    /// The CLI's own words where it gave any, on `waiting_for_you` and on an `error` the CLI
-    /// reported. Untrusted text on one line.
+    /// The CLI's words on a wait or error, or Facade's explanation of its startup error.
+    /// Untrusted text on one line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     /// How the process ended, on `ended`. Omitted when its exit status is unavailable and Facade Framework
@@ -455,17 +452,25 @@ pub fn exit_words(exit: &ProcessExit, how: Option<HowEnded>) -> String {
 }
 
 pub fn error_words(detail: Option<&StateDetail>, tools: Option<ToolsReason>) -> String {
+    let reason = detail.and_then(|detail| detail.reason);
     if let Some(text) = detail.and_then(|detail| detail.text.as_deref()) {
-        format!(
-            "reported an error: {}",
-            crate::model::terminal::display_name(text)
-        )
+        let text = crate::model::terminal::display_name(text);
+        if matches!(
+            reason,
+            Some(StateReason::NotReady | StateReason::ToolsUnavailable)
+        ) {
+            format!("is in Error because {text}")
+        } else {
+            format!("reported an error: {text}")
+        }
+    } else if tools == Some(ToolsReason::NotConnected) {
+        format!("is in Error because {}", ToolsReason::NotConnected.words())
     } else if let Some(reason) = tools {
         format!(
             "is in Error because its Facade tools are unavailable: {}",
             reason.words()
         )
-    } else if let Some(reason) = detail.and_then(|detail| detail.reason) {
+    } else if let Some(reason) = reason {
         format!("is in Error because {}", reason.words())
     } else {
         "is in Error".into()
@@ -589,7 +594,7 @@ pub struct AgentLabel {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
-    /// The CLI has not shown what it is doing yet, within 30 seconds of its start or resume.
+    /// The daemon is waiting for the CLI or its tools to become ready after start or resume.
     Starting,
     /// The CLI is working, or stopped working less than a second ago.
     Working,
@@ -604,9 +609,7 @@ pub enum AgentState {
     JustDone,
     /// The CLI is not working and waits for nothing.
     Idle,
-    /// The CLI reported an error or its screen shows that the turn it reported ended failed, or,
-    /// started by its rule's name, it showed nothing of what it is doing within 30 seconds of its
-    /// start or resume.
+    /// The CLI reported an error, its screen shows a failed turn, or it missed its startup deadline.
     Error,
     /// The CLI's process ended; `state_detail.how` says how, where that is known.
     Ended,

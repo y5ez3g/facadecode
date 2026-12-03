@@ -16,7 +16,8 @@ use crate::paths::{
 
 use super::daemon::{
     self, AgentSend, AgentStart, ChangedParams, ClientKind, ClosingParams, HANDOVER_TIME,
-    HelloParams, HelloResult, UnwatchParams, WatchEndedParams, WatchParams, WatchResult, methods,
+    HelloParams, HelloResult, StartQueuedParams, UnwatchParams, WatchEndedParams, WatchParams,
+    WatchResult, methods,
 };
 use super::{
     ApiVersions, CallParams, EmptyResult, ErrorBody, NoArgs, Notification, Operation, Request,
@@ -185,13 +186,39 @@ impl DaemonClient {
         O::Args: Clone,
     {
         let params = call_params::<O>(args)?;
+        self.repeat_exchange::<O>(&params, after_crash, None)
+    }
+
+    /// START-63: runs a start or resume and reports when this request waits for a slot.
+    pub fn call_reporting_start<O: Operation>(
+        &mut self,
+        args: O::Args,
+        queued: impl FnOnce(u32),
+    ) -> anyhow::Result<O::Result> {
+        let params = call_params::<O>(args)?;
+        let mut queued = Some(queued);
+        let mut report = |limit| {
+            if let Some(queued) = queued.take() {
+                queued(limit);
+            }
+        };
+        self.repeat_exchange::<O>(&params, false, Some(&mut report))
+            .map(|(result, _)| result)
+    }
+
+    fn repeat_exchange<O: Operation>(
+        &mut self,
+        params: &CallParams,
+        after_crash: bool,
+        mut queued: Option<&mut dyn FnMut(u32)>,
+    ) -> anyhow::Result<(O::Result, bool)> {
         let can_repeat = [AgentStart::NAME, AgentSend::NAME].contains(&O::NAME)
             && params
                 .args
                 .get("request_id")
                 .and_then(Value::as_str)
                 .is_some_and(|id| !id.is_empty());
-        match self.exchange(methods::CALL, &params) {
+        match self.exchange_reporting(methods::CALL, params, &mut queued) {
             Ok(result) => Ok((result, false)),
             Err(error)
                 if error.is::<Cut>()
@@ -200,7 +227,10 @@ impl DaemonClient {
                     && (after_crash || self.closing.is_some()) =>
             {
                 self.connect_again()?;
-                Ok((self.exchange(methods::CALL, &params)?, true))
+                Ok((
+                    self.exchange_reporting(methods::CALL, params, &mut queued)?,
+                    true,
+                ))
             }
             Err(error) => Err(error),
         }
@@ -325,9 +355,18 @@ impl DaemonClient {
         method: &str,
         params: &impl Serialize,
     ) -> anyhow::Result<T> {
+        self.exchange_reporting(method, params, &mut None)
+    }
+
+    fn exchange_reporting<T: DeserializeOwned>(
+        &mut self,
+        method: &str,
+        params: &impl Serialize,
+        queued: &mut Option<&mut dyn FnMut(u32)>,
+    ) -> anyhow::Result<T> {
         loop {
             let id = self.ask(method, params, None)?;
-            let answer = self.answer_to(id, None);
+            let answer = self.answer_reporting(id, None, queued);
             if !matches!(&answer, Err(error) if upgrading(error)) || self.origin.is_none() {
                 return answer;
             }
@@ -355,6 +394,15 @@ impl DaemonClient {
         id: u64,
         until: Option<Instant>,
     ) -> anyhow::Result<T> {
+        self.answer_reporting(id, until, &mut None)
+    }
+
+    fn answer_reporting<T: DeserializeOwned>(
+        &mut self,
+        id: u64,
+        until: Option<Instant>,
+        queued: &mut Option<&mut dyn FnMut(u32)>,
+    ) -> anyhow::Result<T> {
         loop {
             match read_frame(&mut self.reader, &mut self.line, until) {
                 Ok(Some(ServerMessage::Response(response))) if answers(&response, id) => {
@@ -370,6 +418,14 @@ impl DaemonClient {
                         {
                             return Err(error.into());
                         }
+                    } else if notification.method == methods::START_QUEUED
+                        && let Some(report) = queued.as_deref_mut()
+                        && let Ok(wait) =
+                            serde_json::from_value::<StartQueuedParams>(notification.params.clone())
+                        && wait.id == id
+                        && wait.limit > 0
+                    {
+                        report(wait.limit);
                     } else {
                         self.unread.push_back(notification);
                     }

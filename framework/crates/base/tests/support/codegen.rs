@@ -624,6 +624,10 @@ const DAEMON_METHODS: &[(&str, &str)] = &[
     ),
     (daemon::methods::CHANGED, "Deliver a change to a watch."),
     (
+        daemon::methods::START_QUEUED,
+        "Report that a pending start or resume is waiting for a slot.",
+    ),
+    (
         daemon::methods::WATCH_ENDED,
         "Report that a watch lost its subscription.",
     ),
@@ -895,6 +899,7 @@ pub fn generate_daemon_files() -> Vec<(&'static str, String)> {
     let unwatch = types.add::<daemon::UnwatchParams>();
     let cancel = types.add::<daemon::CancelParams>();
     let changed = types.add::<daemon::ChangedParams>();
+    let start_queued = types.add::<daemon::StartQueuedParams>();
     let watch_ended = types.add::<daemon::WatchEndedParams>();
     let closing = types.add::<daemon::ClosingParams>();
     let advertise = types.add::<daemon::AdvertiseParams>();
@@ -1001,6 +1006,7 @@ pub fn generate_daemon_files() -> Vec<(&'static str, String)> {
                 request("hello", json!({ "allOf": [hello, { "properties": { "kind": { "const": "machine" } }, "required": ["machine"] }] }), true),
                 request("advertise", advertise.clone(), true),
                 request("forward", forwarded, true),
+                request("start_queued", start_queued.clone(), true),
                 request("unwatch", unwatch, true),
                 request("cancel", cancel.clone(), true),
             ] })),
@@ -1013,6 +1019,7 @@ pub fn generate_daemon_files() -> Vec<(&'static str, String)> {
             ] })),
             ("DaemonNotification", json!({ "oneOf": [
                 request("changed", changed, false),
+                request("start_queued", start_queued, false),
                 request("watch_ended", watch_ended, false),
                 request("closing", closing, false),
                 request("connected", connected, false),

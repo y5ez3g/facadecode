@@ -45,6 +45,7 @@ pub mod methods {
     pub const UNWATCH: &str = "unwatch";
     pub const CANCEL: &str = "cancel";
     pub const CHANGED: &str = "changed";
+    pub const START_QUEUED: &str = "start_queued";
     pub const CLOSING: &str = "closing";
     pub const WATCH_ENDED: &str = "watch_ended";
     pub const ADVERTISE: &str = "advertise";
