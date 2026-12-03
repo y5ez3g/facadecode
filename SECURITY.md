@@ -1,7 +1,7 @@
 # Security policy
 
 This policy explains what qualifies as a security vulnerability in Facade Code, how to report one, and how we respond.
-We develop Facade Framework, Facade Extension and Facade IDE in the open at
+We develop Facade Framework and Facade Extension in the open at
 [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 **Please do not report security vulnerabilities through public issues or pull requests.** Report them privately, as
@@ -14,7 +14,6 @@ This policy covers Facade Code's products as this repository builds and releases
 - Facade Framework: the `facade` and `facade-mcp` programs, the services they run, and their install scripts;
 - Facade Extension: the workspace extension and its Window Component, on VS Code Marketplace, Open VSX and GitHub
   Releases;
-- Facade IDE, including the VS Code code it ships;
 - the workflows that build, sign and release them, and the release mirror that serves `facadecode.com/install.sh`,
   `facadecode.com/install.ps1`, `facadecode.com/facade-framework-version.txt` and the files under
   `facadecode.com/releases/`.
@@ -66,7 +65,8 @@ Pre-release is a candidate for testing.
 | --- | --- | --- |
 | Facade Framework | the latest stable release | [GitHub Releases](https://github.com/y5ez3g/facadecode/releases), also through its install script |
 | Facade Extension | the latest stable release | VS Code Marketplace, Open VSX and GitHub Releases |
-| Facade IDE (preview) | the latest stable release | GitHub Releases |
+
+Security support has ended for the standalone [Facade IDE](https://github.com/y5ez3g/facade-ide).
 
 Each Facade Extension package carries the Facade Framework release its manifest names, so Facade Extension's users get
 a Facade Framework fix in a new Facade Extension release.

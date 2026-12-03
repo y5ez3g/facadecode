@@ -11,7 +11,6 @@ Aracıların kendi CLI'larını çalıştırın, kod düzenleyin ve değişiklik
 [![Web Sitesi: facadecode.com](https://img.shields.io/badge/Web%20Sitesi-facadecode.com-335e78?style=flat)](https://facadecode.com)
 [![VS Code Marketplace: yükle](https://img.shields.io/badge/VS%20Code%20Marketplace-y%C3%BCkle-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
 [![Open VSX: yükle](https://img.shields.io/badge/Open%20VSX-y%C3%BCkle-335e78?style=flat)](https://open-vsx.org/extension/facade/facadecode)
-[![Sürümler: IDE'yi indir](https://img.shields.io/badge/S%C3%BCr%C3%BCmler-IDE'yi%20indir-335e78?style=flat)](https://github.com/y5ez3g/facadecode/releases)
 [![Sorunlar: hata bildir](https://img.shields.io/badge/Sorunlar-hata%20bildir-335e78?style=flat)](https://github.com/y5ez3g/facadecode/issues)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · [한국어](../ko/README.md) · **Türkçe** · [Tiếng Việt](../vi/README.md) · [Polski](../pl/README.md)
@@ -73,30 +72,23 @@ Aynı Facade dizinini kullanan pencereler, Framework'teki aynı aracı kayıtlar
 
 <sub>Remote Control desteklenen bir Claude Code sürümü, uygun bir abonelik ve tam kapsamlı oturum açma gerektirir. [Kurulum gereksinimlerine](https://code.claude.com/docs/en/remote-control#requirements) bakın.</sub>
 
-## Facade Code IDE (Preview)
+## Facade Code IDE (Bakım sona erdi)
 
-**Birden çok proje. Tek pencere.**
-
-Projeleri, özellik çalışma ağaçlarını ve aracı ekiplerini özel bir çalışma alanı çubuğunda düzenleyin. Aracılar arka planda çalışmaya devam ederken ilgili dosyaları ve terminalleriyle projeler arasında geçiş yapın.
-
-IDE önizlemesini indirin: [macOS (Apple silicon, .dmg)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-darwin-arm64.dmg) · [Windows (x64, .exe)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-win32-x64-user-setup.exe) · [Linux (Ubuntu x64, .deb)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-linux-x64.deb) · [Tüm sürümler](https://github.com/y5ez3g/facadecode/releases)
-
-IDE, mevcut düzenleyicinizin yanına yüklenen ve onunla hiçbir şey paylaşmayan bir VS Code çatalıdır (fork): ayarlar, uzantılar ve `facade` komutu tamamen ayrıdır. Uzantıları [Open VSX](https://open-vsx.org) üzerinden gelir; Remote Development ve C/C++ gibi birkaç tescilli Microsoft uzantısı yalnızca resmi Microsoft derlemelerinde çalışır. Mimari ve spesifikasyonlar [`docs/ide/`](../../ide/) altındadır.
+Bağımsız IDE’nin bakımı sona erdi. Kaynak kodu ve belgeler [Facade IDE arşivinde](https://github.com/y5ez3g/facade-ide) bulunuyor. Son kurulum paketleri [orijinal 0.1.2 sürümünde](https://github.com/y5ez3g/facadecode/releases/tag/facade/0.1.2) yer alıyor.
 
 ## Kaynaktan Derleme
 
 - **Uzantı:** Paketi derlemesi için kodlama aracınıza [`extension/AGENTS.md`](../../../extension/AGENTS.md) dosyasını verin.
-- **IDE:** Uygulamayı derlemesi için kodlama aracınıza [`docs/ide/RELEASE.md`](../../ide/release.md) dosyasını verin.
 
-Katkıda bulunma yönergeleri ve dal disiplini için [`CONTRIBUTING.md`](CONTRIBUTING.md) ve [`docs/ide/ENGINEERING.md`](../../ide/engineering.md) dosyalarına bakın.
+Katkıda bulunma yönergeleri ve dal disiplini için [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Geri Bildirim
 
-- **Hatalar ve fikirler:** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues) veya IDE içinde **Yardım > Sorun Bildir**.
+- **Hatalar ve fikirler:** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
 - **Güvenlik açıkları:** Lütfen [`SECURITY.md`](SECURITY.md) dosyasına göre gizli olarak bildirin.
 
 ## Lisans
 
-MIT lisansı. [`LICENSE.txt`](../../../LICENSE.txt) dosyasına bakın. IDE, VS Code'un bir fork'udur ve VS Code'un MIT bildirimini [`ide/LICENSE.txt`](../../../ide/LICENSE.txt) dosyasında korur.
+MIT lisansı. [`LICENSE.txt`](../../../LICENSE.txt).
 
 <sub>Facade Code bağımsız bir üründür ve gösterilen üçüncü taraf araçların sağlayıcılarına bağlı değildir, onlar tarafından onaylanmamıştır veya desteklenmemektedir. Tüm üçüncü taraf ticari markaları ve logoları ilgili sahiplerine aittir.</sub>

@@ -1,13 +1,11 @@
 # Facade Code
 
-This repository holds Facade Code's three products: Facade Framework, Facade Extension and Facade IDE. Each keeps its
-own code, package manifest and build; GitHub workflows and repository-wide files stay at the root. Documentation lives
-under `docs/`.
+This repository holds Facade Framework and Facade Extension. Each keeps its own code, package manifest
+and build. GitHub workflows and repository-wide files stay at the root. Documentation lives under `docs/`.
 
-This file gives coding agents the rules for the whole repository. [extension/AGENTS.md](extension/AGENTS.md) and
-[ide/AGENTS.md](ide/AGENTS.md) add the rules for their folders; where two of these files differ, the one closest to
-the file being changed wins. The user's current instructions come before all of them. People start with
-[CONTRIBUTING.md](CONTRIBUTING.md).
+This file gives coding agents the rules for the whole repository. [extension/AGENTS.md](extension/AGENTS.md)
+adds rules for its folder. The instructions closest to the file being changed apply first, and the user's
+current instructions take precedence. People start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Where things are
 
@@ -15,10 +13,7 @@ the file being changed wins. The user's current instructions come before all of 
 | --- | --- | --- | --- |
 | Facade Framework | `framework/` | Rust | [framework/README.md](framework/README.md), [docs/framework/README.md](docs/framework/README.md), [Framework engineering](docs/framework/islands/engineering.md) |
 | Facade Extension | `extension/` | TypeScript, Node 24 | [extension/AGENTS.md](extension/AGENTS.md), [docs/extension/README.md](docs/extension/README.md), [Extension engineering](docs/extension/islands/engineering.md) |
-| Facade IDE | `ide/` | TypeScript, Node 24; a fork of VS Code | [ide/AGENTS.md](ide/AGENTS.md), [docs/ide/engineering.md](docs/ide/engineering.md) |
 
-- Run Facade IDE's development commands from `ide/`, and open that folder to use its editor settings and tools. Do
-  not integrate or replace the IDE's former built-in agent extension unless asked.
 - For Facade Framework, the [island index](docs/framework/islands/architecture.md#islands) names each island's owner,
   interfaces and checks. Use the [Shell interface](docs/framework/spec/interfaces/shell.md) for Shell commands,
   [Framework engineering](docs/framework/islands/engineering.md#tests) for test isolation and cleanup, and the
@@ -27,7 +22,7 @@ the file being changed wins. The user's current instructions come before all of 
   [change guide](docs/framework/spec/security.md#change-guide).
 - CI is described in [docs/process/ci.md](docs/process/ci.md), release notes and changelogs in
   [docs/process/release.md](docs/process/release.md).
-- Translated repository documents are in `docs/locales/`; the IDE's runtime translations stay in `ide/locales/`.
+- Translated repository documents are in `docs/locales/`.
 
 ## Commands
 
@@ -76,24 +71,6 @@ macOS by default, with its own profile and fake CLIs only. Reference:
 [Extension engineering](docs/extension/islands/engineering.md#commands) and
 [Extension testing](docs/extension/quality/testing.md#commands).
 
-### Facade IDE, in `ide/`
-
-Use Node 24, as `.nvmrc` says; the install refuses other major versions.
-
-| Task | Command |
-| --- | --- |
-| Install | `npm install` |
-| Finish a fresh install, once | `cp node_modules/@vscode/codicons/dist/codicon.ttf src/vs/base/browser/ui/codicons/codicon/`, then `npm run gulp compile-extensions` |
-| Build while iterating | `npm run transpile-client` |
-| Run | `./scripts/code.sh --user-data-dir=<dir> --extensions-dir=<dir>`; on Windows, `scripts\code.bat` with the same flags |
-| Check | `npm run valid-layers-check`, `npm run stylelint` and `npm run gulp -- hygiene` |
-| Run unit tests | `./scripts/test.sh --grep <pattern>`; on Windows, `scripts\test.bat` |
-| Check the translations | `node build/lib/facade/checkTranslations.ts` |
-| Build a release | `npm run release-mac` or `npm run release-win`, set up as [IDE release](docs/ide/release.md) says |
-
-Without the two steps that finish a fresh install, every icon is an empty box and the built-in extensions fail to
-activate. Reference: [IDE engineering](docs/ide/engineering.md#working-on-it).
-
 ### Repository checks, from the root
 
 Use Python 3.12. On Windows, run its `python` where a command says `python3`.
@@ -116,8 +93,6 @@ Use Python 3.12. On Windows, run its `python` where a command says `python3`.
   [compatibility checks](docs/framework/islands/engineering.md#compatibility-checks) (ENG-9).
 - **`extension/`:** compile, unit tests, translations, the release tools' tests when they changed, the docs check,
   bundle, package, package checks and the integration suite; record the editor version and the results (DEV-21).
-- **`ide/`:** the Check row and the tests that cover the change. Run `npm run stylelint` even when only CSS changed,
-  and the translations check when Facade's texts changed.
 - **`ci/`:** `python3 -B -m unittest discover -s ci`, on Linux.
 - Run a failing test again alone before drawing a conclusion (ENG-22).
 
@@ -135,11 +110,6 @@ Use Python 3.12. On Windows, run its `python` where a command says `python3`.
   nothing newer than VS Code 1.105, the minimum both manifests declare (DEV-1 to DEV-3). Keep the island
   map and the layers that `npm test` checks (ISL-1 to ISL-11). Every text a person reads goes through `vscode.l10n.t`
   or a manifest `%key%` (DEV-18). Test code never ships (DEV-8).
-- **Facade IDE:** follow VS Code's [coding guidelines](ide/.github/copilot-instructions.md#coding-guidelines). Keep
-  Facade's files together; in VS Code's files, add optional hooks rather than rewrite their logic; every feature has a
-  switch, and off means stock VS Code, except the workspace, which is the product. Build a Git command with
-  `execFile` and an argument array, never as a shell string, and add no call site for rebase, `reset --hard` or
-  `push --force`.
 
 ## Rule IDs
 
@@ -159,16 +129,13 @@ documentation README says how its pages and rules are written: Writing these doc
 ## Branches, commits and pull requests
 
 - Work on a `feature/<number>-<name>` branch from `main`. Take the next number that no local or remote branch uses;
-  it is not the pull request's number ([branch discipline](docs/ide/engineering.md#branch-discipline)).
+  the branch sequence is independent of pull request numbering.
 - Stage, commit, push, open a pull request, merge or release only when asked. Merging into `main`, pushing, releasing
   and deleting a remote branch wait for the owner (ENG-30). `main` takes only `--no-ff` merges, after review.
 - **Facade Framework and Facade Extension:** a branch is `main` and then one commit per island, in a straight line,
   with no merge commits, no work in progress and no `fixup!` left (ENG-2). In `framework/`, every commit builds and
   leaves `Cargo.lock` as it is (ENG-3). Fix a commit with `fixup! <its title>`, then squash with
   `git rebase --autosquash <base>`.
-- **Facade IDE:** merge, never rebase.
-- A branch must not change `ide/` together with `framework/` or `extension/`. Split such a change into a branch for
-  `ide/` and a branch for the rest.
 - **Commit messages** for Facade Framework and Facade Extension: the title is `<crate or module>: <what it does>`,
   such as `daemon: …`, `panel: …`, `extension tests: …` or `docs/extension: …`. The body says what the changed part
   owns, how it is split and what behavior changed, citing the rule IDs. Like code and comments, it says what the code
@@ -176,7 +143,7 @@ documentation README says how its pages and rules are written: Writing these doc
 - Working files, such as plans, freezes, reviews and progress notes, stay in `docs/plans/<feature>/` and are never
   committed (ENG-11).
 - By the paths a pull request changes, CI runs the workflows `Framework checks`, `Extension checks`,
-  `Extension Remote SSH` and `CI acceptance shadow`. Facade IDE has no pull-request workflow: run its checks locally.
+  `Extension Remote SSH` and `CI acceptance shadow`.
 
 ## Working safely
 

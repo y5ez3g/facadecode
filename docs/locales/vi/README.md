@@ -11,7 +11,6 @@ Chạy CLI của từng agent, chỉnh sửa code và xem lại các thay đổi
 [![Trang web: facadecode.com](https://img.shields.io/badge/Trang%20web-facadecode.com-335e78?style=flat)](https://facadecode.com)
 [![VS Code Marketplace: cài đặt](https://img.shields.io/badge/VS%20Code%20Marketplace-c%C3%A0i%20%C4%91%E1%BA%B7t-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
 [![Open VSX: cài đặt](https://img.shields.io/badge/Open%20VSX-c%C3%A0i%20%C4%91%E1%BA%B7t-335e78?style=flat)](https://open-vsx.org/extension/facade/facadecode)
-[![Bản phát hành: tải về IDE](https://img.shields.io/badge/B%E1%BA%A3n%20ph%C3%A1t%20h%C3%A0nh-t%E1%BA%A3i%20v%E1%BB%81%20IDE-335e78?style=flat)](https://github.com/y5ez3g/facadecode/releases)
 [![Vấn đề: báo lỗi](https://img.shields.io/badge/V%E1%BA%A5n%20%C4%91%E1%BB%81-b%C3%A1o%20l%E1%BB%97i-335e78?style=flat)](https://github.com/y5ez3g/facadecode/issues)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · [한국어](../ko/README.md) · [Türkçe](../tr/README.md) · **Tiếng Việt** · [Polski](../pl/README.md)
@@ -73,30 +72,23 @@ Các cửa sổ dùng chung thư mục Facade đọc cùng dữ liệu agent t�
 
 <sub>Remote Control yêu cầu phiên bản Claude Code được hỗ trợ, gói đăng ký đủ điều kiện và đăng nhập với đầy đủ quyền hạn. Xem [các yêu cầu thiết lập](https://code.claude.com/docs/en/remote-control#requirements).</sub>
 
-## Facade Code IDE (Preview)
+## Facade Code IDE (Đã ngừng bảo trì)
 
-**Nhiều dự án. Một cửa sổ.**
-
-Tổ chức các dự án, feature worktree và các đội agent trong một thanh không gian làm việc chuyên dụng. Chuyển đổi giữa các dự án cùng các tệp và terminal tương ứng, trong khi các agent vẫn tiếp tục làm việc ở chế độ nền.
-
-Tải về bản xem trước IDE: [macOS (Apple silicon, .dmg)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-darwin-arm64.dmg) · [Windows (x64, .exe)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-win32-x64-user-setup.exe) · [Linux (Ubuntu x64, .deb)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-linux-x64.deb) · [Tất cả bản phát hành](https://github.com/y5ez3g/facadecode/releases)
-
-IDE là một bản fork của VS Code, cài đặt độc lập bên cạnh trình soạn thảo hiện tại của bạn và không dùng chung gì với nó: cài đặt, tiện ích mở rộng và lệnh `facade` hoàn toàn tách biệt. Các tiện ích mở rộng đến từ [Open VSX](https://open-vsx.org); một vài tiện ích độc quyền của Microsoft như Remote Development và C/C++ chỉ chạy trên các bản dựng chính thức của Microsoft. Kiến trúc và tài liệu đặc tả nằm trong [`docs/ide/`](../../ide/).
+Bản IDE độc lập đã ngừng được bảo trì. Mã nguồn và tài liệu nằm trong [kho lưu trữ Facade IDE](https://github.com/y5ez3g/facade-ide). Các bộ cài đặt cuối cùng có trong [bản phát hành gốc 0.1.2](https://github.com/y5ez3g/facadecode/releases/tag/facade/0.1.2).
 
 ## Xây dựng từ mã nguồn
 
 - **Tiện ích mở rộng:** Cung cấp [`extension/AGENTS.md`](../../../extension/AGENTS.md) cho agent lập trình của bạn để xây dựng gói tiện ích.
-- **IDE:** Cung cấp [`docs/ide/RELEASE.md`](../../ide/release.md) cho agent lập trình của bạn để xây dựng ứng dụng.
 
-Để biết các nguyên tắc đóng góp và quy tắc phân nhánh, hãy xem [`CONTRIBUTING.md`](CONTRIBUTING.md) và [`docs/ide/ENGINEERING.md`](../../ide/engineering.md).
+Để biết các nguyên tắc đóng góp và quy tắc phân nhánh, hãy xem [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Phản hồi
 
-- **Lỗi & ý tưởng:** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues), hoặc **Help > Report Issue** trong IDE.
+- **Lỗi & ý tưởng:** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
 - **Lỗ hổng bảo mật:** Vui lòng báo cáo riêng tư theo hướng dẫn trong [`SECURITY.md`](SECURITY.md).
 
 ## Giấy phép
 
-Giấy phép MIT. Xem [`LICENSE.txt`](../../../LICENSE.txt). IDE là bản fork của VS Code và giữ thông báo giấy phép MIT của VS Code trong [`ide/LICENSE.txt`](../../../ide/LICENSE.txt).
+Giấy phép MIT. Xem [`LICENSE.txt`](../../../LICENSE.txt).
 
 <sub>Facade Code là một sản phẩm độc lập và không liên kết với, được xác nhận bởi, hoặc được tài trợ bởi các nhà cung cấp công cụ bên thứ ba được hiển thị. Tất cả các nhãn hiệu và logo của bên thứ ba đều thuộc về chủ sở hữu tương ứng.</sub>

@@ -2,7 +2,7 @@
 
 > これは [SECURITY.md](../../../SECURITY.md) の翻訳です。両者が食い違う場合は、英語のファイルが優先されます。
 
-このポリシーでは、Facade Code の脆弱性に該当するもの、報告方法、報告後の対応について説明します。Facade Framework、Facade Extension、Facade IDE は [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) で公開開発しています。
+このポリシーでは、Facade Code の脆弱性に該当するもの、報告方法、報告後の対応について説明します。Facade Framework と Facade Extension は [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) で公開開発しています。
 
 **セキュリティの脆弱性を、公開の Issue やプルリクエストで報告しないでください**。[脆弱性を報告する](#脆弱性を報告する)の説明に従って、非公開で報告してください。
 
@@ -12,7 +12,6 @@
 
 - Facade Framework：`facade` と `facade-mcp` のプログラム、それらが実行するサービス、およびそのインストールスクリプト
 - Facade Extension：VS Code Marketplace、Open VSX、GitHub Releases で配布されるワークスペース拡張機能と、その Window Component（Facade Code ウィンドウコンポーネント）
-- Facade IDE（同梱している VS Code のコードを含む）
 - それらをビルド、署名、リリースするワークフローと、`facadecode.com/install.sh`、`facadecode.com/install.ps1`、`facadecode.com/facade-framework-version.txt`、および `facadecode.com/releases/` 以下のファイルを配信するリリースミラー
 
 facadecode.com サイトのそれ以外の部分は対象外です。
@@ -45,7 +44,6 @@ Facade Framework の[セキュリティモデル](../../framework/spec/security.
 | --- | --- | --- |
 | Facade Framework | 最新の安定版リリース | [GitHub Releases](https://github.com/y5ez3g/facadecode/releases)、インストールスクリプト経由でも提供 |
 | Facade Extension | 最新の安定版リリース | VS Code Marketplace、Open VSX、GitHub Releases |
-| Facade IDE（プレビュー） | 最新の安定版リリース | GitHub Releases |
 
 Facade Extension の各パッケージには、そのマニフェストで指定された Facade Framework のリリースが含まれています。そのため、Facade Extension のユーザーは、Facade Framework の修正を新しい Facade Extension のリリースで受け取ります。
 

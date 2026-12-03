@@ -2,7 +2,7 @@
 
 > Dies ist eine Übersetzung von [SECURITY.md](../../../SECURITY.md). Wo die beiden voneinander abweichen, gilt die englische Datei.
 
-Diese Richtlinie erklärt, was in Facade Code als Sicherheitslücke gilt, wie Sie eine solche melden und wie wir darauf reagieren. Wir entwickeln Facade Framework, Facade Extension und Facade IDE öffentlich auf [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
+Diese Richtlinie erklärt, was in Facade Code als Sicherheitslücke gilt, wie Sie eine solche melden und wie wir darauf reagieren. Wir entwickeln Facade Framework und Facade Extension öffentlich auf [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 **Bitte melden Sie Sicherheitslücken nicht über öffentliche Issues oder Pull Requests.** Melden Sie sie vertraulich, wie unter [Eine Sicherheitslücke melden](#eine-sicherheitslücke-melden) beschrieben.
 
@@ -12,7 +12,6 @@ Diese Richtlinie umfasst die Produkte von Facade Code, so wie dieses Repository 
 
 - Facade Framework: die Programme `facade` und `facade-mcp`, die von ihnen ausgeführten Dienste und ihre Installationsskripte;
 - Facade Extension: die Workspace-Erweiterung und ihre Window Component (Facade Code: Fensterkomponente), auf VS Code Marketplace, Open VSX und GitHub Releases;
-- Facade IDE, einschließlich des mitgelieferten Codes von VS Code;
 - die Workflows, die sie bauen, signieren und veröffentlichen, und den Release-Mirror, der `facadecode.com/install.sh`, `facadecode.com/install.ps1`, `facadecode.com/facade-framework-version.txt` und die Dateien unter `facadecode.com/releases/` ausliefert.
 
 Der übrige Teil der Website facadecode.com liegt außerhalb des Geltungsbereichs.
@@ -45,7 +44,6 @@ Sicherheitsfixes erscheinen in einem neuen Release jedes betroffenen Produkts. N
 | --- | --- | --- |
 | Facade Framework | das neueste stabile Release | [GitHub Releases](https://github.com/y5ez3g/facadecode/releases), auch über sein Installationsskript |
 | Facade Extension | das neueste stabile Release | VS Code Marketplace, Open VSX und GitHub Releases |
-| Facade IDE (Vorschau) | das neueste stabile Release | GitHub Releases |
 
 Jedes Paket von Facade Extension enthält das Release von Facade Framework, das in seinem Manifest angegeben ist; Nutzer von Facade Extension erhalten einen Fix für Facade Framework daher mit einem neuen Release von Facade Extension.
 

@@ -1,7 +1,7 @@
 # Translated documentation
 
 These are translations of the repository's [README](../../README.md), contribution guide and security policy.
-The application's runtime translations remain in [ide/locales/](../../ide/locales/).
+Facade Extension's runtime translations are in [extension/l10n/](../../extension/l10n/).
 
 | Language | Overview | Contributing | Security |
 | --- | --- | --- | --- |

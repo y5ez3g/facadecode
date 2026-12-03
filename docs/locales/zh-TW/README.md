@@ -11,7 +11,6 @@
 [![官網: facadecode.com](https://img.shields.io/badge/%E5%AE%98%E7%B6%B2-facadecode.com-335e78?style=flat)](https://facadecode.com)
 [![VS Code Marketplace: 安裝](https://img.shields.io/badge/VS%20Code%20Marketplace-%E5%AE%89%E8%A3%9D-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
 [![Open VSX: 安裝](https://img.shields.io/badge/Open%20VSX-%E5%AE%89%E8%A3%9D-335e78?style=flat)](https://open-vsx.org/extension/facade/facadecode)
-[![Releases: 下載 IDE](https://img.shields.io/badge/Releases-%E4%B8%8B%E8%BC%89%20IDE-335e78?style=flat)](https://github.com/y5ez3g/facadecode/releases)
 [![Issues: 回報問題](https://img.shields.io/badge/Issues-%E5%9B%9E%E5%A0%B1%E5%95%8F%E9%A1%8C-335e78?style=flat)](https://github.com/y5ez3g/facadecode/issues)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · **繁體中文** · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · [한국어](../ko/README.md) · [Türkçe](../tr/README.md) · [Tiếng Việt](../vi/README.md) · [Polski](../pl/README.md)
@@ -73,30 +72,23 @@ Facade Code 在編輯器的終端機分頁中執行各 Agent 本身的 CLI，沿
 
 <sub>Remote Control 需要受支援的 Claude Code 版本、符合資格的訂閱以及完整範圍的登入。詳見其[設定需求](https://code.claude.com/docs/en/remote-control#requirements)。</sub>
 
-## Facade Code IDE (Preview)
+## Facade Code IDE (已停止維護)
 
-**多專案。單視窗。**
-
-在專屬工作區列中整理專案、功能分支的工作樹和 Agent 團隊。在專案之間切換時，相關檔案與終端機會隨之切換，Agent 在背景繼續運作。
-
-下載 IDE 預覽版：[macOS (Apple 晶片, .dmg)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-darwin-arm64.dmg) · [Windows (x64, .exe)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-win32-x64-user-setup.exe) · [Linux (Ubuntu x64, .deb)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-linux-x64.deb) · [所有版本](https://github.com/y5ez3g/facadecode/releases)
-
-該 IDE 是 VS Code 的分支版本，與現有編輯器並行安裝且不共用任何內容：設定、擴充套件與 `facade` 命令完全獨立。其擴充套件來自 [Open VSX](https://open-vsx.org)；少數專有 Microsoft 擴充套件（例如 Remote Development 與 C/C++）僅在官方 Microsoft 組建版本中執行。架構與規格見 [`docs/ide/`](../../ide/)。
+獨立 IDE 已停止維護。原始碼和文件已移至 [Facade IDE 封存儲存庫](https://github.com/y5ez3g/facade-ide)。最後一版安裝套件仍可從[原 0.1.2 發行頁面](https://github.com/y5ez3g/facadecode/releases/tag/facade/0.1.2)下載。
 
 ## 從原始碼建置
 
 - **擴充套件：**將 [`extension/AGENTS.md`](../../../extension/AGENTS.md) 提供給你的程式設計 Agent 即可建置封裝套件。
-- **IDE：**將 [`docs/ide/RELEASE.md`](../../ide/release.md) 提供給你的程式設計 Agent 即可建置應用程式。
 
-關於貢獻指南與分支規範，請參閱 [`CONTRIBUTING.md`](CONTRIBUTING.md) 與 [`docs/ide/ENGINEERING.md`](../../ide/engineering.md)。
+關於貢獻指南與分支規範，請參閱 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
 ## 回饋
 
-- **問題與建議：**[GitHub Issues](https://github.com/y5ez3g/facadecode/issues)，或在 IDE 中選取 **Help > Report Issue（說明 > 回報問題）**。
+- **問題與建議：**[GitHub Issues](https://github.com/y5ez3g/facadecode/issues)。
 - **安全性漏洞：**請根據 [`SECURITY.md`](SECURITY.md) 進行私密回報。
 
 ## 授權條款
 
-採用 MIT 授權條款，見 [`LICENSE.txt`](../../../LICENSE.txt)。IDE 是 VS Code 的分支，VS Code 的 MIT 聲明保留在 [`ide/LICENSE.txt`](../../../ide/LICENSE.txt) 中。
+採用 MIT 授權條款，見 [`LICENSE.txt`](../../../LICENSE.txt)。
 
 <sub>Facade Code 為獨立產品，與所展示的第三方工具提供商沒有關聯、贊助或背書關係。所有第三方商標與標誌均屬其各自擁有者所有。</sub>

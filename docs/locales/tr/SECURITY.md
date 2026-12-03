@@ -2,7 +2,7 @@
 
 > Bu, [SECURITY.md](../../../SECURITY.md) dosyasının çevirisidir. İkisi arasında fark olduğunda İngilizce dosya geçerlidir.
 
-Bu politika, Facade Code’da neyin güvenlik açığı sayıldığını, bir açığın nasıl bildirileceğini ve bildirimlere nasıl yanıt verdiğimizi açıklar. Facade Framework, Facade Extension ve Facade IDE’yi [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) adresinde herkese açık olarak geliştiriyoruz.
+Bu politika, Facade Code’da neyin güvenlik açığı sayıldığını, bir açığın nasıl bildirileceğini ve bildirimlere nasıl yanıt verdiğimizi açıklar. Facade Framework ve Facade Extension’ı [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode) adresinde herkese açık olarak geliştiriyoruz.
 
 **Lütfen güvenlik açıklarını herkese açık issue'lar veya pull request'ler üzerinden bildirmeyin.** Bunları [Güvenlik açığı bildirme](#güvenlik-açığı-bildirme) bölümünde anlatıldığı gibi gizli olarak bildirin.
 
@@ -12,7 +12,6 @@ Bu politika, Facade Code'un ürünlerini bu deponun derleyip yayımladığı hâ
 
 - Facade Framework: `facade` ve `facade-mcp` programları, bunların çalıştırdığı hizmetler ve kurulum betikleri;
 - Facade Extension: VS Code Marketplace, Open VSX ve GitHub Releases üzerindeki çalışma alanı uzantısı ve Pencere Bileşeni (Window Component);
-- Facade IDE, birlikte sunduğu VS Code kodu da dahil olmak üzere;
 - bunları derleyen, imzalayan ve yayımlayan iş akışları ile `facadecode.com/install.sh`, `facadecode.com/install.ps1`, `facadecode.com/facade-framework-version.txt` dosyalarını ve `facadecode.com/releases/` altındaki dosyaları sunan sürüm yansısı.
 
 facadecode.com sitesinin geri kalanı kapsam dışındadır.
@@ -45,7 +44,6 @@ Güvenlik düzeltmeleri, etkilenen her ürünün yeni bir sürümüyle gelir. Ya
 | --- | --- | --- |
 | Facade Framework | en son kararlı sürüm | [GitHub Releases](https://github.com/y5ez3g/facadecode/releases), ayrıca kurulum betiği aracılığıyla |
 | Facade Extension | en son kararlı sürüm | VS Code Marketplace, Open VSX ve GitHub Releases |
-| Facade IDE (önizleme) | en son kararlı sürüm | GitHub Releases |
 
 Her Facade Extension paketi, manifestinin belirttiği Facade Framework sürümünü taşır; bu nedenle Facade Extension kullanıcıları bir Facade Framework düzeltmesini yeni bir Facade Extension sürümüyle alır.
 

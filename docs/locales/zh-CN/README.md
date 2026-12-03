@@ -11,7 +11,6 @@
 [![官网: facadecode.com](https://img.shields.io/badge/%E5%AE%98%E7%BD%91-facadecode.com-335e78?style=flat)](https://facadecode.com)
 [![VS Code Marketplace: 安装](https://img.shields.io/badge/VS%20Code%20Marketplace-%E5%AE%89%E8%A3%85-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
 [![Open VSX: 安装](https://img.shields.io/badge/Open%20VSX-%E5%AE%89%E8%A3%85-335e78?style=flat)](https://open-vsx.org/extension/facade/facadecode)
-[![Releases: 下载 IDE](https://img.shields.io/badge/Releases-%E4%B8%8B%E8%BD%BD%20IDE-335e78?style=flat)](https://github.com/y5ez3g/facadecode/releases)
 [![Issues: 报告问题](https://img.shields.io/badge/Issues-%E6%8A%A5%E5%91%8A%E9%97%AE%E9%A2%98-335e78?style=flat)](https://github.com/y5ez3g/facadecode/issues)
 
 [English](../../../README.md) · **简体中文** · [繁體中文](../zh-TW/README.md) · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · [한국어](../ko/README.md) · [Türkçe](../tr/README.md) · [Tiếng Việt](../vi/README.md) · [Polski](../pl/README.md)
@@ -73,30 +72,23 @@ Facade Code 在编辑器的终端标签页中运行各 Agent 自己的 CLI，沿
 
 <sub>Remote Control 需要受支持的 Claude Code 版本、符合条件的订阅以及完整范围的登录。详见其[设置要求](https://code.claude.com/docs/en/remote-control#requirements)。</sub>
 
-## Facade Code IDE (Preview)
+## Facade Code IDE (已停止维护)
 
-**多项目。单窗口。**
-
-在专属工作区栏中组织项目、功能分支的工作树和 Agent 团队。在项目之间切换时，相应的文件和终端会随之切换，Agent 在后台继续工作。
-
-下载 IDE 预览版：[macOS (Apple 芯片, .dmg)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-darwin-arm64.dmg) · [Windows (x64, .exe)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-win32-x64-user-setup.exe) · [Linux (Ubuntu x64, .deb)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-linux-x64.deb) · [所有发布版本](https://github.com/y5ez3g/facadecode/releases)
-
-该 IDE 是 VS Code 的一个分支版本，与现有编辑器并行安装且不共享任何内容：设置、扩展和 `facade` 命令完全独立。其扩展来自 [Open VSX](https://open-vsx.org)；少数专有 Microsoft 扩展（如 Remote Development 和 C/C++）仅在官方 Microsoft 构建版本中运行。架构与规范见 [`docs/ide/`](../../ide/)。
+独立 IDE 已停止维护。源码和文档已迁至 [Facade IDE 归档仓库](https://github.com/y5ez3g/facade-ide)。最后一版安装包仍可从[原 0.1.2 发布页](https://github.com/y5ez3g/facadecode/releases/tag/facade/0.1.2)下载。
 
 ## 从源码构建
 
 - **扩展：**将 [`extension/AGENTS.md`](../../../extension/AGENTS.md) 提供给你的编程 Agent 即可构建安装包。
-- **IDE：**将 [`docs/ide/RELEASE.md`](../../ide/release.md) 提供给你的编程 Agent 即可构建应用程序。
 
-关于贡献指南和分支规范，请参阅 [`CONTRIBUTING.md`](CONTRIBUTING.md) 和 [`docs/ide/ENGINEERING.md`](../../ide/engineering.md)。
+关于贡献指南和分支规范，请参阅 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
 ## 反馈
 
-- **问题与建议：**[GitHub Issues](https://github.com/y5ez3g/facadecode/issues)，或在 IDE 中选择 **Help > Report Issue（帮助 > 报告问题）**。
+- **问题与建议：**[GitHub Issues](https://github.com/y5ez3g/facadecode/issues)。
 - **安全漏洞：**请根据 [`SECURITY.md`](SECURITY.md) 进行私密汇报。
 
 ## 许可证
 
-采用 MIT 许可证，见 [`LICENSE.txt`](../../../LICENSE.txt)。IDE 是 VS Code 的分支，VS Code 的 MIT 声明保留在 [`ide/LICENSE.txt`](../../../ide/LICENSE.txt) 中。
+采用 MIT 许可证，见 [`LICENSE.txt`](../../../LICENSE.txt)。
 
 <sub>Facade Code 是一款独立产品，与所示第三方工具的提供商没有关联、赞助或认可关系。所有第三方商标和徽标均归其各自所有者所有。</sub>

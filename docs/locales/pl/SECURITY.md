@@ -2,7 +2,7 @@
 
 > To jest tłumaczenie pliku [SECURITY.md](../../../SECURITY.md). Tam, gdzie oba pliki się różnią, pierwszeństwo ma plik angielski.
 
-Ta polityka wyjaśnia, co w Facade Code uznaje się za lukę bezpieczeństwa, jak ją zgłosić i jak na nią reagujemy. Facade Framework, Facade Extension i Facade IDE rozwijamy publicznie w repozytorium [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
+Ta polityka wyjaśnia, co w Facade Code uznaje się za lukę bezpieczeństwa, jak ją zgłosić i jak na nią reagujemy. Facade Framework i Facade Extension rozwijamy publicznie w repozytorium [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 **Prosimy nie zgłaszać luk bezpieczeństwa przez publiczne zgłoszenia (issues) ani pull requesty.** Zgłaszaj je poufnie, jak opisuje sekcja [Zgłaszanie luki](#zgłaszanie-luki).
 
@@ -12,7 +12,6 @@ Ta polityka obejmuje produkty Facade Code w takiej postaci, w jakiej to repozyto
 
 - Facade Framework: programy `facade` i `facade-mcp`, usługi, które uruchamiają, oraz ich skrypty instalacyjne;
 - Facade Extension: rozszerzenie obszaru roboczego i jego Window Component (Składnik okna Facade Code), w VS Code Marketplace, Open VSX i GitHub Releases;
-- Facade IDE, w tym dostarczany z nim kod VS Code;
 - workflowy, które je budują, podpisują i wydają, oraz serwer lustrzany wydań, który udostępnia `facadecode.com/install.sh`, `facadecode.com/install.ps1`, `facadecode.com/facade-framework-version.txt` i pliki w `facadecode.com/releases/`.
 
 Pozostała część witryny facadecode.com jest poza zakresem.
@@ -45,7 +44,6 @@ Poprawki bezpieczeństwa ukazują się w nowym wydaniu każdego produktu, które
 | --- | --- | --- |
 | Facade Framework | najnowsze stabilne wydanie | [GitHub Releases](https://github.com/y5ez3g/facadecode/releases), także przez jego skrypt instalacyjny |
 | Facade Extension | najnowsze stabilne wydanie | VS Code Marketplace, Open VSX i GitHub Releases |
-| Facade IDE (wersja zapoznawcza) | najnowsze stabilne wydanie | GitHub Releases |
 
 Każdy pakiet Facade Extension zawiera wydanie Facade Framework wskazane w jego manifeście, więc użytkownicy Facade Extension otrzymują poprawkę Facade Framework w nowym wydaniu Facade Extension.
 

@@ -2,7 +2,7 @@
 
 > Đây là bản dịch của [SECURITY.md](../../../SECURITY.md). Nếu hai bản có chỗ khác nhau, tệp tiếng Anh được ưu tiên.
 
-Chính sách này giải thích điều gì được coi là lỗ hổng bảo mật trong Facade Code, cách báo cáo và cách chúng tôi xử lý báo cáo. Chúng tôi phát triển công khai Facade Framework, Facade Extension và Facade IDE tại [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
+Chính sách này giải thích điều gì được coi là lỗ hổng bảo mật trong Facade Code, cách báo cáo và cách chúng tôi xử lý báo cáo. Chúng tôi phát triển công khai Facade Framework và Facade Extension tại [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 **Vui lòng không báo cáo lỗ hổng bảo mật qua issue hoặc pull request công khai.** Hãy báo cáo riêng tư, như mục [Báo cáo lỗ hổng](#báo-cáo-lỗ-hổng) hướng dẫn.
 
@@ -12,7 +12,6 @@ Chính sách này áp dụng cho các sản phẩm của Facade Code được bu
 
 - Facade Framework: các chương trình `facade` và `facade-mcp`, các dịch vụ mà chúng chạy, và các script cài đặt của chúng;
 - Facade Extension: tiện ích mở rộng workspace và Window Component của nó, trên VS Code Marketplace, Open VSX và GitHub Releases;
-- Facade IDE, bao gồm cả mã nguồn VS Code mà nó phân phối;
 - các workflow build, ký và phát hành các sản phẩm đó, và mirror bản phát hành cung cấp `facadecode.com/install.sh`, `facadecode.com/install.ps1`, `facadecode.com/facade-framework-version.txt` và các tệp nằm dưới `facadecode.com/releases/`.
 
 Phần còn lại của trang web facadecode.com nằm ngoài phạm vi.
@@ -45,7 +44,6 @@ Các bản sửa lỗi bảo mật được đưa ra trong một bản phát hà
 | --- | --- | --- |
 | Facade Framework | bản phát hành ổn định mới nhất | [GitHub Releases](https://github.com/y5ez3g/facadecode/releases), và cả qua script cài đặt của nó |
 | Facade Extension | bản phát hành ổn định mới nhất | VS Code Marketplace, Open VSX và GitHub Releases |
-| Facade IDE (bản xem trước) | bản phát hành ổn định mới nhất | GitHub Releases |
 
 Mỗi gói Facade Extension mang theo bản phát hành Facade Framework mà manifest của nó chỉ định, nên người dùng Facade Extension nhận được bản sửa của Facade Framework trong một bản phát hành Facade Extension mới.
 

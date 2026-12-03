@@ -11,7 +11,6 @@
 [![웹사이트: facadecode.com](https://img.shields.io/badge/%EC%9B%B9%EC%82%AC%EC%9D%B4%E3%83%88-facadecode.com-335e78?style=flat)](https://facadecode.com)
 [![VS Code Marketplace: 설치](https://img.shields.io/badge/VS%20Code%20Marketplace-%EC%84%A4%EC%B9%98-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
 [![Open VSX: 설치](https://img.shields.io/badge/Open%20VSX-%EC%84%A4%EC%B9%98-335e78?style=flat)](https://open-vsx.org/extension/facade/facadecode)
-[![Releases: IDE 다운로드](https://img.shields.io/badge/Releases-IDE%20%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C-335e78?style=flat)](https://github.com/y5ez3g/facadecode/releases)
 [![Issues: 버그 신고](https://img.shields.io/badge/Issues-%EB%B2%84%EA%B7%B8%20%EC%8B%A0%EA%B3%A0-335e78?style=flat)](https://github.com/y5ez3g/facadecode/issues)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · **한국어** · [Türkçe](../tr/README.md) · [Tiếng Việt](../vi/README.md) · [Polski](../pl/README.md)
@@ -73,30 +72,23 @@ Facade Code는 편집기 영역의 터미널 탭에서 에이전트 CLI를 실�
 
 <sub>Remote Control을 사용하려면 지원되는 Claude Code 버전, 적격 구독 및 전체 범위 로그인이 필요합니다. [설정 요구 사항](https://code.claude.com/docs/en/remote-control#requirements)을 참조하세요.</sub>
 
-## Facade Code IDE (Preview)
+## Facade Code IDE (유지보수 종료)
 
-**여러 프로젝트. 하나의 창.**
-
-전용 작업 영역 표시줄에서 프로젝트, 기능 브랜치의 작업 트리, 에이전트 팀을 정리할 수 있습니다. 프로젝트를 바꾸면 관련 파일과 터미널도 함께 바뀝니다. 에이전트는 백그라운드에서 계속 실행됩니다.
-
-IDE 미리 보기 다운로드: [macOS (Apple silicon, .dmg)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-darwin-arm64.dmg) · [Windows (x64, .exe)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-win32-x64-user-setup.exe) · [Linux (Ubuntu x64, .deb)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-linux-x64.deb) · [모든 릴리스](https://github.com/y5ez3g/facadecode/releases)
-
-이 IDE는 기존 편집기와 함께 별도로 설치되는 VS Code의 포크로, 설정, 확장 프로그램 및 `facade` 명령을 전혀 공유하지 않습니다. 확장 프로그램은 [Open VSX](https://open-vsx.org)에서 제공되며, Remote Development 및 C/C++ 같은 일부 Microsoft 독점 확장 프로그램은 공식 Microsoft 빌드에서만 실행됩니다. 아키텍처 및 사양은 [`docs/ide/`](../../ide/)에 있습니다.
+독립 실행형 IDE의 유지보수가 종료되었습니다. 소스 코드와 문서는 [Facade IDE 아카이브](https://github.com/y5ez3g/facade-ide)에 있습니다. 마지막 설치 파일은 [기존 0.1.2 릴리스](https://github.com/y5ez3g/facadecode/releases/tag/facade/0.1.2)에서 받을 수 있습니다.
 
 ## 소스에서 빌드
 
 - **확장 프로그램:** 패키지를 빌드하려면 코딩 에이전트에게 [`extension/AGENTS.md`](../../../extension/AGENTS.md)를 제공하세요.
-- **IDE:** 애플리케이션을 빌드하려면 코딩 에이전트에게 [`docs/ide/RELEASE.md`](../../ide/release.md)를 제공하세요.
 
-기여 가이드라인 및 브랜치 규칙에 대한 자세한 내용은 [`CONTRIBUTING.md`](CONTRIBUTING.md) 및 [`docs/ide/ENGINEERING.md`](../../ide/engineering.md)를 참조하세요.
+기여 가이드라인 및 브랜치 규칙에 대한 자세한 내용은 [`CONTRIBUTING.md`](CONTRIBUTING.md)를 참조하세요.
 
 ## 피드백
 
-- **버그 및 제안:** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues) 또는 IDE의 **Help > Report Issue (도움말 > 문제 보고)**.
+- **버그 및 제안:** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
 - **보안 취약점:** [`SECURITY.md`](SECURITY.md)에 따라 비공개로 보고해 주세요.
 
 ## 라이선스
 
-MIT 라이선스입니다. [`LICENSE.txt`](../../../LICENSE.txt)를 참조하세요. IDE는 VS Code의 포크이며, VS Code의 MIT 고지는 [`ide/LICENSE.txt`](../../../ide/LICENSE.txt)에 유지됩니다.
+MIT 라이선스입니다. [`LICENSE.txt`](../../../LICENSE.txt)를 참조하세요.
 
 <sub>Facade Code는 독립적인 제품이며 표시된 타사 도구 제공업체와 제휴, 보증 또는 후원 관계가 아닙니다. 모든 타사 상표 및 로고는 각각의 소유자에게 속합니다.</sub>

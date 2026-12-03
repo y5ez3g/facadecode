@@ -2,7 +2,7 @@
 
 > 이 문서는 [SECURITY.md](../../../SECURITY.md)의 번역입니다. 두 파일의 내용이 다르면 영어 파일이 우선합니다.
 
-이 정책은 Facade Code에서 무엇을 보안 취약점으로 간주하는지, 취약점을 어떻게 신고하는지, 신고에 어떻게 대응하는지 설명합니다. [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode)에서 Facade Framework, Facade Extension, Facade IDE를 공개적으로 개발합니다.
+이 정책은 Facade Code에서 무엇을 보안 취약점으로 간주하는지, 취약점을 어떻게 신고하는지, 신고에 어떻게 대응하는지 설명합니다. [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode)에서 Facade Framework와 Facade Extension을 공개적으로 개발합니다.
 
 **보안 취약점을 공개 이슈나 풀 리퀘스트로 신고하지 마세요.** [취약점 신고](#취약점-신고)에 안내된 대로 비공개로 신고해 주세요.
 
@@ -12,7 +12,6 @@
 
 - Facade Framework: `facade`와 `facade-mcp` 프로그램, 이 프로그램들이 실행하는 서비스, 그리고 그 설치 스크립트
 - Facade Extension: VS Code Marketplace, Open VSX, GitHub Releases에 배포되는 작업 영역 확장과 그 Window Component(Facade Code 창 구성 요소)
-- Facade IDE(함께 제공하는 VS Code 코드 포함)
 - 이 제품들을 빌드, 서명, 릴리스하는 워크플로, 그리고 `facadecode.com/install.sh`, `facadecode.com/install.ps1`, `facadecode.com/facade-framework-version.txt`와 `facadecode.com/releases/` 아래의 파일을 제공하는 릴리스 미러
 
 facadecode.com 사이트의 나머지 부분은 범위에 포함되지 않습니다.
@@ -45,7 +44,6 @@ Facade Framework의 [보안 모델](../../framework/spec/security.md)을 비롯�
 | --- | --- | --- |
 | Facade Framework | 최신 안정 릴리스 | [GitHub Releases](https://github.com/y5ez3g/facadecode/releases), 설치 스크립트로도 제공 |
 | Facade Extension | 최신 안정 릴리스 | VS Code Marketplace, Open VSX, GitHub Releases |
-| Facade IDE(미리 보기) | 최신 안정 릴리스 | GitHub Releases |
 
 각 Facade Extension 패키지에는 매니페스트가 지정하는 Facade Framework 릴리스가 들어 있습니다. 따라서 Facade Extension 사용자는 Facade Framework의 수정을 새 Facade Extension 릴리스로 받습니다.
 

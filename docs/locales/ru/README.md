@@ -11,7 +11,6 @@
 [![Сайт: facadecode.com](https://img.shields.io/badge/Сайт-facadecode.com-335e78?style=flat)](https://facadecode.com)
 [![VS Code Marketplace: установить](https://img.shields.io/badge/VS%20Code%20Marketplace-установить-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
 [![Open VSX: установить](https://img.shields.io/badge/Open%20VSX-установить-335e78?style=flat)](https://open-vsx.org/extension/facade/facadecode)
-[![Релизы: скачать IDE](https://img.shields.io/badge/Релизы-скачать%20IDE-335e78?style=flat)](https://github.com/y5ez3g/facadecode/releases)
 [![Проблемы: сообщить об ошибке](https://img.shields.io/badge/Проблемы-сообщить%20об%20ошибке-335e78?style=flat)](https://github.com/y5ez3g/facadecode/issues)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · **Русский** · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · [한국어](../ko/README.md) · [Türkçe](../tr/README.md) · [Tiếng Việt](../vi/README.md) · [Polski](../pl/README.md)
@@ -73,30 +72,23 @@ Facade Code запускает CLI каждого агента во вкладк
 
 <sub>Для Remote Control требуется поддерживаемая версия Claude Code, подходящая подписка и вход с полным доступом. См. [требования к настройке](https://code.claude.com/docs/en/remote-control#requirements).</sub>
 
-## Facade Code IDE (Preview)
+## Facade Code IDE (Поддержка прекращена)
 
-**Несколько проектов. Одно окно.**
-
-Организуйте проекты, рабочие деревья фич и команды агентов на специальной панели рабочей области. Переключайтесь между проектами с их файлами и терминалами, пока агенты продолжают работать в фоновом режиме.
-
-Скачайте превью IDE: [macOS (Apple silicon, .dmg)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-darwin-arm64.dmg) · [Windows (x64, .exe)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-win32-x64-user-setup.exe) · [Linux (Ubuntu x64, .deb)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-linux-x64.deb) · [Все релизы](https://github.com/y5ez3g/facadecode/releases)
-
-IDE представляет собой форк VS Code, который устанавливается рядом с вашим редактором и ничего с ним не делит: настройки, расширения и команда `facade` полностью независимы. Расширения загружаются из [Open VSX](https://open-vsx.org); некоторые проприетарные расширения Microsoft (такие как Remote Development и C/C++) работают только в официальных сборках Microsoft. Архитектура и спецификации находятся в [`docs/ide/`](../../ide/).
+Поддержка отдельного редактора завершена. Исходный код и документация доступны в [архиве Facade IDE](https://github.com/y5ez3g/facade-ide). Последние установщики доступны в [исходном релизе 0.1.2](https://github.com/y5ez3g/facadecode/releases/tag/facade/0.1.2).
 
 ## Сборка из исходного кода
 
 - **Расширение:** передайте [`extension/AGENTS.md`](../../../extension/AGENTS.md) вашему агенту-разработчику для сборки пакета.
-- **IDE:** передайте [`docs/ide/RELEASE.md`](../../ide/release.md) вашему агенту-разработчику для сборки приложения.
 
-Руководство по внесению вклада и правила работы с ветками см. в [`CONTRIBUTING.md`](CONTRIBUTING.md) и [`docs/ide/ENGINEERING.md`](../../ide/engineering.md).
+Руководство по внесению вклада и правила работы с ветками см. в [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Обратная связь
 
-- **Ошибки и идеи:** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues) или **Справка > Сообщить о проблеме** в IDE.
+- **Ошибки и идеи:** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
 - **Уязвимости безопасности:** пожалуйста, сообщайте о них конфиденциально в соответствии с [`SECURITY.md`](SECURITY.md).
 
 ## Лицензия
 
-Лицензия MIT. См. [`LICENSE.txt`](../../../LICENSE.txt). IDE — форк VS Code. Уведомление о лицензии MIT для VS Code сохранено в [`ide/LICENSE.txt`](../../../ide/LICENSE.txt).
+Лицензия MIT. См. [`LICENSE.txt`](../../../LICENSE.txt).
 
 <sub>Facade Code является независимым продуктом и не связан с поставщиками указанных сторонних инструментов, не одобрен ими и не спонсируется ими. Все сторонние товарные знаки и логотипы принадлежат их соответствующим владельцам.</sub>

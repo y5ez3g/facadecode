@@ -2,7 +2,7 @@
 
 > Ceci est une traduction de [SECURITY.md](../../../SECURITY.md). En cas de divergence entre les deux, le fichier anglais fait foi.
 
-Cette politique explique ce qui constitue une vulnérabilité de sécurité dans Facade Code, comment en signaler une et comment nous y répondons. Nous développons Facade Framework, Facade Extension et Facade IDE publiquement sur [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
+Cette politique explique ce qui constitue une vulnérabilité de sécurité dans Facade Code, comment en signaler une et comment nous y répondons. Nous développons Facade Framework et Facade Extension publiquement sur [github.com/y5ez3g/facadecode](https://github.com/y5ez3g/facadecode).
 
 **Merci de ne pas signaler les vulnérabilités de sécurité dans des issues ou des pull requests publiques.** Signalez-les en privé, comme l'indique [Signaler une vulnérabilité](#signaler-une-vulnérabilité).
 
@@ -12,7 +12,6 @@ Cette politique couvre les produits de Facade Code tels que ce dépôt les compi
 
 - Facade Framework : les programmes `facade` et `facade-mcp`, les services qu'ils exécutent et leurs scripts d'installation ;
 - Facade Extension : l'extension d'espace de travail et son Window Component (Composant de fenêtre Facade Code), sur VS Code Marketplace, Open VSX et GitHub Releases ;
-- Facade IDE, y compris le code de VS Code qu'il livre ;
 - les workflows qui les compilent, les signent et les publient, ainsi que le miroir des versions qui sert `facadecode.com/install.sh`, `facadecode.com/install.ps1`, `facadecode.com/facade-framework-version.txt` et les fichiers situés sous `facadecode.com/releases/`.
 
 Le reste du site facadecode.com est hors périmètre.
@@ -45,7 +44,6 @@ Les correctifs de sécurité sont livrés dans une nouvelle version de chaque pr
 | --- | --- | --- |
 | Facade Framework | la dernière version stable | [GitHub Releases](https://github.com/y5ez3g/facadecode/releases), ainsi que via son script d'installation |
 | Facade Extension | la dernière version stable | VS Code Marketplace, Open VSX et GitHub Releases |
-| Facade IDE (préversion) | la dernière version stable | GitHub Releases |
 
 Chaque paquet de Facade Extension embarque la version de Facade Framework que désigne son manifeste ; les utilisateurs de Facade Extension reçoivent donc un correctif de Facade Framework dans une nouvelle version de Facade Extension.
 
