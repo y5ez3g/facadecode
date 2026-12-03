@@ -161,7 +161,7 @@
 				},
 				{
 					"command": "facade.newAgent",
-					"when": "view == facade.agents",
+					"when": "view == facade.agents && facade.implementation == framework",
 					"group": "navigation@3"
 				},
 				{
@@ -203,6 +203,10 @@
 				}
 			],
 			"commandPalette": [
+				{
+					"command": "facade.newAgent",
+					"when": "facade.implementation == framework"
+				},
 				{
 					"command": "facade.resumeAgent",
 					"when": "facade.implementation == framework"

@@ -35,6 +35,6 @@
 	"command.goToAgent": "Ir para o agente...",
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
-	"config.home": "A pasta Facade home que esta janela usa para configurações, registros de agentes e migração de versões anteriores. Um caminho definido aqui tem prioridade sobre `FACADE_HOME` e sobre o padrão `~/.facade`.\n\n[Editar no facade.json](command:facade.openSettingsFile) para alterar o YOLO, os nomes sugeridos e como as CLIs são iniciadas.",
+	"config.home": "A pasta Facade home que esta janela usa para configurações e registros de agentes. Um caminho definido aqui tem prioridade sobre `FACADE_HOME` e sobre o padrão `~/.facade`.\n\n[Editar no facade.json](command:facade.openSettingsFile) para alterar o YOLO, os nomes sugeridos e como as CLIs são iniciadas.",
 	"config.home.pattern": "O caminho deve começar com ~/ ou ser absoluto"
 }

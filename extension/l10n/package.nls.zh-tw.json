@@ -35,6 +35,6 @@
 	"command.goToAgent": "前往 Agent...",
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
-	"config.home": "此視窗的 Facade home 資料夾，用於儲存設定和 Agent 記錄，以及移轉舊版資料。此處設定的路徑優先於 `FACADE_HOME` 和預設路徑 `~/.facade`。\n\n[在 facade.json 中編輯](command:facade.openSettingsFile)可變更 YOLO、建議名稱和 CLI 的啟動方式。",
+	"config.home": "此視窗的 Facade home 資料夾，用於儲存設定和 Agent 記錄。此處設定的路徑優先於 `FACADE_HOME` 和預設路徑 `~/.facade`。\n\n[在 facade.json 中編輯](command:facade.openSettingsFile)可變更 YOLO、建議名稱和 CLI 的啟動方式。",
 	"config.home.pattern": "路徑必須以 ~/ 開頭或是絕對路徑"
 }

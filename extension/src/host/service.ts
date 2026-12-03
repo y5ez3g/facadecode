@@ -160,7 +160,7 @@ export async function activateFacade(context: vscode.ExtensionContext, output: v
 	const home = path.join(root, 'extension');
 	const predecessor = await legacyPredecessor(context, home);
 	const stop = await activateFramework(context, { root, home, output, legacy: { predecessor, pins: owner => legacyPinMigration(home, owner) } });
-	// Only New Agent... and Open Settings are in the Command Palette until Facade Framework is ready (CMD-6)
+	// Only Open Settings is in the Command Palette until Facade Framework is ready (CMD-6)
 	await vscode.commands.executeCommand('setContext', 'facade.implementation', 'framework');
 	return stop;
 }

@@ -146,7 +146,7 @@ stateDiagram-v2
     Learn More opens [Microsoft's Protection History guide](https://support.microsoft.com/en-us/windows/security/windows-security/protection-history-in-the-windows-security-app).
     A missing program or an ordinary access-denied error uses its own startup diagnosis (WIN-15, WIN-16).
 18. **WIN-18** After a failed start, each of the extension's commands shows the same notification again, never that the
-    editor has no such command, and the Command Palette offers New Agent... and Open Settings alone
+    editor has no such command, and the Command Palette offers Open Settings alone
     ([CMD-6](interfaces/commands.md)).
 
 **The person's failures and lost agent updates**

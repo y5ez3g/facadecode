@@ -35,6 +35,6 @@
 	"command.goToAgent": "エージェントに移動...",
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
-	"config.home": "このウィンドウで設定、エージェントの記録、旧バージョンからの移行に使用する Facade Code のホームフォルダーです。ここで指定したパスは `FACADE_HOME` や既定の `~/.facade` より優先されます。\n\n[facade.json で編集](command:facade.openSettingsFile) から、YOLO、名前の候補、CLI の起動方法を変更できます。",
+	"config.home": "このウィンドウで設定とエージェントの記録に使用する Facade Code のホームフォルダーです。ここで指定したパスは `FACADE_HOME` や既定の `~/.facade` より優先されます。\n\n[facade.json で編集](command:facade.openSettingsFile) から、YOLO、名前の候補、CLI の起動方法を変更できます。",
 	"config.home.pattern": "パスは ~/ で始まるか、絶対パスである必要があります"
 }

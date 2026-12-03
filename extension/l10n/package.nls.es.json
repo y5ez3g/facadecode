@@ -35,6 +35,6 @@
 	"command.goToAgent": "Ir al agente...",
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
-	"config.home": "La carpeta Facade home que usa esta ventana para la configuración, los registros de agentes y la migración desde versiones anteriores. Una ruta indicada aquí tiene prioridad sobre `FACADE_HOME` y el valor predeterminado `~/.facade`.\n\n[Editar en facade.json](command:facade.openSettingsFile) para cambiar YOLO, los nombres sugeridos y cómo se inician las CLI.",
+	"config.home": "La carpeta Facade home que usa esta ventana para la configuración y los registros de agentes. Una ruta indicada aquí tiene prioridad sobre `FACADE_HOME` y el valor predeterminado `~/.facade`.\n\n[Editar en facade.json](command:facade.openSettingsFile) para cambiar YOLO, los nombres sugeridos y cómo se inician las CLI.",
 	"config.home.pattern": "La ruta debe comenzar con ~/ o ser absoluta"
 }

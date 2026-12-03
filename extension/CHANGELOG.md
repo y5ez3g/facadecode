@@ -9,6 +9,8 @@
   ([#132](https://github.com/y5ez3g/facadecode/pull/132))
 - **New Agent...** lists only the CLIs you can start. A problem in your settings file shows once in a notification
   with **Edit in facade.json**. ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+- The panel's title bar shows **Filter Agents...**, **Resume Agent...** and **New Agent...** once Facade Code is ready.
+  ([#132](https://github.com/y5ez3g/facadecode/pull/132))
 - An agent's details show its session name, or `-` until the CLI names the session.
   ([#132](https://github.com/y5ez3g/facadecode/pull/132))
 - When two agents share a name, the card keeps the name whole and shortens the agent reference after it.
