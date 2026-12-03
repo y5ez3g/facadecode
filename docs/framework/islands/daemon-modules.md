@@ -383,8 +383,8 @@ A saved connection without a live session or an observed failure is `Disconnecte
 no-start probe or an authenticated idle-exit notice records `Sleeping` in memory. SSH login and
 transport failures have distinct states. The SSH reader classifies native diagnostics into fixed causes. Saved
 attempts give each waiter the cause. `Network::saved_failed` prepares the local person's diagnostic for the waiter
-and machine list. If the login times out, it names the machine and its saved SSH address, gives the time allowed
-for the login, and gives address-update guidance. A forwarded failure also identifies the saved hop
+and machine list. It uses the saved machine name and SSH address and adds the cause, deadline and repair guidance
+that apply to the failed login or missing Facade Framework reply. A forwarded failure also identifies the saved hop
 (NET-4, NET-15, SEC-13).
 An idle session can close while its saved connection remains available for a later call.
 

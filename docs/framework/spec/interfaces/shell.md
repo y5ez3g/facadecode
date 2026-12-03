@@ -168,7 +168,8 @@ instead.
 
 If a saved machine's address changes, run `facade machine add` again with the new address. If you used `--home`
 the first time, use it again. Facade Framework confirms the machine ID before updating the saved connection
-(NET-6, NET-33). A saved SSH connection failure names the saved destination and what it was waiting for (NET-15).
+(NET-6, NET-33). A saved SSH login failure names the machine and its saved SSH address, describes the failure,
+and gives repair guidance where it applies (NET-15).
 
 #### machine connect
 
