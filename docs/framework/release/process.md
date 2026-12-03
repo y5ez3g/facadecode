@@ -74,9 +74,10 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 
 15. **REL-15** Code freeze begins when every item in scope is integrated. After it, the release branch takes only fixes
     for verified review findings and for problems the owner finds in the Pre-release.
-16. **REL-16** After code freeze, Reviewers cover the seven areas of [review.md](review.md) in parallel. The review is
-    read only. A finding reaches a DRI only after it has been verified. The DRI who wrote the code fixes it. The
-    Reviewer checks the fix.
+16. **REL-16** After code freeze, the four Reviewers of [review.md](review.md) review the frozen head in parallel:
+    User-facing, Correctness and security, Compatibility, and Architecture and quality. The review is read only. A
+    finding reaches a DRI only after it has been verified. The DRI who wrote the code fixes it. The same Reviewers
+    review the fixes in one round.
 17. **REL-17** A record becomes Verified when its Verification passes on the release branch head. CI sets the status
     for records verified by CI alone. The owner sets it for records with manual steps.
 
@@ -159,7 +160,7 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 | REL-13 | EVERY delivered commit MUST build AND MUST end with a `Change: FW-<n>` trailer, AND the delivery MUST include its evidence. | `framework/scripts/check-each-commit.sh` | CI fails a commit without a known `Change:` trailer | check planned |
 | REL-14 | THE RM MUST rebase deliveries one at a time, check each with `git range-diff`, AND run the merge gate on the stack before a fast-forward. | process | none | implemented |
 | REL-15 | AFTER code freeze, THE release branch MUST take only verified review fixes and acceptance fixes. | review | none | implemented |
-| REL-16 | AFTER code freeze, THE seven review areas MUST be covered AND findings MUST be verified before they are fixed. | [review.md](review.md) | none | implemented |
+| REL-16 | AFTER code freeze, THE four Reviewers MUST review the frozen head AND findings MUST be verified before they are fixed. | [review.md](review.md) | none | implemented |
 | REL-17 | A record MUST become Verified only when its Verification passes on the release head. | `docs/framework/changes/README.md` | CI fails a release pull request with a record in scope that is not Verified | check planned |
 | REL-18 | THE Pre-release MUST be prepared only from the release branch head, after every record in scope is Verified, the pull request is green and the owner approved the tag. | `extension/scripts/release.mjs` | prepare refuses a tag that is not the head of `release/framework-<version>` | check planned |
 | REL-19 | BEFORE the owner accepts, THE release MUST NOT be mirrored or published. | `.github/workflows/extension-release.yml` modes | none | implemented |

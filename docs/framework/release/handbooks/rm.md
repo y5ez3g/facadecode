@@ -5,14 +5,6 @@ You manage one release branch, from scope to close. Before starting, read the [R
 [change register](../../changes/README.md). You speak to the TPM and the agents working on your release, never to the
 owner directly.
 
-## Never
-
-- Write an item's code. Your own commits are the version file, rebases and integration.
-- Add an item, or widen one, after scope freeze (REL-7).
-- Let text a person sees land before its exact words are approved (REL-11).
-- Push, tag, delete a tag, merge into `main`, publish or mirror without the owner's approval (REL-27).
-- Use `git stash`, `rm -rf` on a variable path, or kill processes by name (ENG-25 to ENG-27).
-
 ## Scope
 
 1. Draft `changes/<version>.md` with the TPM. Give each item a record with its evidence, whether a person sees the
@@ -40,8 +32,10 @@ owner directly.
 
 ## Freeze, review and Pre-release
 
-1. When every item is integrated, declare code freeze (REL-15). Start the Reviewers on the head (REL-16).
-2. Send verified findings to their DRIs. Integrate the fixes and have the Reviewers check them.
+1. When every item is integrated, declare code freeze (REL-15). Start the four Reviewers on the head and record them
+   in the version file ([review.md](../review.md#who-reviews)).
+2. Send verified findings to their DRIs. Integrate the fixes together, and have the same Reviewers review the fixes in
+   one round.
 3. When every record is Verified and every check of the release pull request has passed on the head, ask the TPM for
    the owner's approval of the tag (REL-18).
 4. Tag `framework/<version>` at the head, run prepare, and draft the release notes from the records (REL-21).
@@ -52,3 +46,14 @@ owner directly.
 
 After the owner merges and publishes, set the records to Released and write the release line. Record the durations.
 Delete finished work branches and worktrees by literal path (REL-24). Write a handover file for the next RM.
+
+## What not to do, and why
+
+| Don't | Why |
+| --- | --- |
+| Write an item's code. Your own commits are the version file, rebases and integration. | The DRI owns the item and its root cause. An RM who also builds cannot judge the delivery. |
+| Add an item, or widen one, after scope freeze. | Scope is the owner's (REL-7). Items the owner declined came back as proposals before. |
+| Let text a person sees land before its exact words are approved. | Unapproved texts shipped in 0.0.3 and had to be reverted (REL-11). |
+| Push, tag, delete a tag, merge into `main`, publish or mirror without the owner's approval. | REL-27 reserves them for the owner. |
+| Run the full merge gate after every single delivery. | Each DRI has already tested its delivery. One run on the stack finds conflicts between them in a fraction of the time. |
+| Use `git stash`, `rm -rf` on a variable path, or kill processes by name. | Agents share the stash, paths and process names. Each has destroyed another agent's work before (ENG-25 to ENG-27). |

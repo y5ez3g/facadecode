@@ -139,8 +139,8 @@ documentation README says how its pages and rules are written: Writing these doc
 - **Facade Framework:** a branch is its base and then its commits in a straight line, one to three per item, with no
   merge commits, no work in progress and no `fixup!` left (ENG-2). Every commit builds and leaves `Cargo.lock` as it
   is (ENG-3), and ends with a `Change: FW-<n>` trailer naming its record in the
-  [change register](docs/framework/changes/README.md) (REL-13). Text a person sees enters code only after the owner
-  approves its exact words (REL-11).
+  [change register](docs/framework/changes/README.md) (REL-13). Text a person sees lands only after its exact words are
+  approved (REL-11).
 - **Facade Extension:** a branch is `main` and then one commit per island, in a straight line, with no merge commits,
   no work in progress and no `fixup!` left.
 - In both, fix a commit with `fixup! <its title>`, then squash with `git rebase --autosquash <base>`.

@@ -49,7 +49,7 @@ flowchart LR
 | [process.md](process.md) | Every rule, REL-1 onwards, by stage, with how each is checked |
 | [roles.md](roles.md) | Who does what, who decides and who is told |
 | [approvals.md](approvals.md) | What only the owner decides, how to ask, how a decision is recorded |
-| [review.md](review.md) | The seven review areas, their checklists and the finding format |
+| [review.md](review.md) | The four Reviewers, what each checks, and the finding format |
 | [tracking.md](tracking.md) | The progress tracker, estimates from recorded durations, quota planning |
 | [pitfalls.md](pitfalls.md) | What went wrong in earlier releases and the rule that now prevents it |
 | [handbooks/tpm.md](handbooks/tpm.md) | The TPM's checklist |
