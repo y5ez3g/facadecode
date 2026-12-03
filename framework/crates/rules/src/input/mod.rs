@@ -84,6 +84,8 @@ pub struct BoxReading {
     pub line: Option<InputLine>,
     /// The visible draft and its logical end were painted during this paste.
     pub paste_drawing: Option<PasteDrawing>,
+    /// A single chip in the visible draft has a complete preview box with the same number.
+    pub paste_preview: bool,
     /// A complete prompt draft has unstyled text and a visible terminal cursor.
     pub plain_draft: bool,
     /// The real caret is at the end of a complete framed draft. Zero puts it after the last
@@ -182,10 +184,15 @@ impl BoxReading {
             paste_tail: None,
             line: None,
             paste_drawing: None,
+            paste_preview: false,
             plain_draft: false,
             trailing_blank_rows: None,
             unsure: false,
         }
+    }
+
+    pub fn has_paste_preview(&self) -> bool {
+        self.paste_preview
     }
 
     /// Reads the frame's writes at the caret found by the input rule. A CLI can draw its own
@@ -286,7 +293,7 @@ impl BoxReading {
 
     /// MSG-39: a whole original draft or the marker for a single terminal paste.
     /// An exact count uses the original bytes, including padding. Other markers need an
-    /// untouched paste.
+    /// untouched paste. A chip with a separate preview needs the complete preview as well.
     pub fn matches_delivery_draft(
         &self,
         rule: &PasteRule,
@@ -296,9 +303,16 @@ impl BoxReading {
         let Some(shown) = self.visible_draft() else {
             return false;
         };
-        (!is_paste_placeholder(rule, &shown)
+        (!self.has_paste_preview()
+            && !is_paste_placeholder(rule, &shown)
             && canonical_text(&shown) == canonical_text(&visible_draft_text(text)))
-            || paste::shows_single_placeholder(rule, &shown, text, untouched_paste)
+            || paste::shows_single_placeholder(
+                rule,
+                &shown,
+                text,
+                untouched_paste,
+                self.has_paste_preview(),
+            )
     }
 
     fn visible_draft(&self) -> Option<String> {
@@ -535,6 +549,7 @@ fn read_box_in_frame(
         draft_start,
         wait_kind,
         paste_tail,
+        paste_preview,
         line,
         unsure,
         redraw_rows,
@@ -614,6 +629,7 @@ fn read_box_in_frame(
             paste_tail,
             line,
             paste_drawing,
+            paste_preview,
             plain_draft,
             trailing_blank_rows,
             unsure,
@@ -714,6 +730,7 @@ struct Reading {
     draft_start: Option<(usize, usize)>,
     wait_kind: Option<WaitKind>,
     paste_tail: Option<String>,
+    paste_preview: bool,
     line: Option<InputLine>,
     unsure: bool,
     /// The rows whose printed glyphs can prove the recognized menu or framed composer.
@@ -914,6 +931,7 @@ fn reading(state: InputState, evidence: impl Into<String>) -> Reading {
         draft_start: None,
         wait_kind: None,
         paste_tail: None,
+        paste_preview: false,
         line: None,
         unsure: false,
         redraw_rows: None,
@@ -1925,12 +1943,9 @@ impl<'a> Screen<'a> {
             _ => None,
         };
         if let Some(limit) = limit {
-            let hint = rule
-                .composer
-                .as_ref()
-                .map(|composer| composer.hint.as_str());
             if let Some(band) = &rule.band
-                && let Some(reading) = self.in_editor_band(band, cursor_visible, limit + 1, hint)
+                && let Some(reading) =
+                    self.in_editor_band(band, cursor_visible, limit + 1, rule.composer.as_deref())
             {
                 return reading;
             }
@@ -2343,7 +2358,7 @@ impl<'a> Screen<'a> {
         band: &EditorBand,
         cursor_visible: bool,
         limit: usize,
-        hint: Option<&str>,
+        composer: Option<&crate::EditorComposer>,
     ) -> Option<Reading> {
         let (column, cursor_row) = self.cursor;
         let first = (1..=cursor_row).rev().find(|&row| {
@@ -2387,9 +2402,13 @@ impl<'a> Screen<'a> {
 
         let place = format!("the editor at {}", row_span(first + 1, end));
         let mut lines: Vec<&Cells> = (first..end).map(|row| split_row(row).1).collect();
+        let editor_row = match lines.as_slice() {
+            [row] => Some(*row),
+            _ => None,
+        };
         let typed = &mut lines[cursor_row - first];
         if end == first + 1
-            && let Some(hint) = hint
+            && let Some(hint) = composer.map(|composer| composer.hint.as_str())
         {
             *typed = composer::without_hint(typed, column, start, self.cols, hint);
         }
@@ -2400,14 +2419,15 @@ impl<'a> Screen<'a> {
                 .partition_point(|cell| cell.column < column);
             return Some(self.full_editor(end, at, lines, &place));
         }
-        Some(self.editor_reading(
+        let reading = self.editor_reading(
             first,
             start,
             &lines,
             &place,
             (None, None),
             column <= start + composer::NEAR_START,
-        ))
+        );
+        Some(self.with_paste_preview(composer, editor_row, reading))
     }
 
     fn full_editor(&self, end: usize, at: usize, mut lines: Vec<&Cells>, place: &str) -> Reading {

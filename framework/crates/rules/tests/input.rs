@@ -83,6 +83,124 @@ fn claude_screens_read_as_recorded() {
 }
 
 #[test]
+fn omp_19_2_1_paste_previews_keep_the_visible_draft_and_probe_inputs() {
+    // MSG-29, MSG-39. These 120×30 terminal streams are from managed Oh My Pi. The shorter
+    // original paste is shown literally. A complete preview identifies its chip, while another
+    // chip or visible text still belongs to the editor's draft.
+    let rule = find("omp").unwrap().unwrap();
+    let read = |raw: &[u8]| {
+        let mut screen = Screen::new(120, 30, 0);
+        screen.feed(raw);
+        let reading = read_box(&rule.input, &screen.view());
+        let for_typing = read_box_for_typing(&rule.input, &screen.view(), true);
+        assert_eq!(for_typing, reading);
+        assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
+        assert!(!reading.unsure);
+        reading
+    };
+
+    let literal = read(include_bytes!("input/omp-19.2.1-literal-ten-lines.vt"));
+    let literal_text = literal.draft.as_deref().unwrap();
+    assert_eq!(literal_text.lines().count(), 10);
+    assert!(is_own_draft(&rule.paste, literal_text, literal_text, None));
+    assert!(!literal.has_paste_preview());
+
+    let eleven = (0..11)
+        .map(|row| format!("FW{row:04}qqqqqqqq"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let emoji = "🙂".repeat(500) + "q";
+    for (raw, text) in [
+        (
+            include_bytes!("input/omp-19.2.1-one-preview.vt").as_slice(),
+            eleven.as_str(),
+        ),
+        (
+            include_bytes!("input/omp-19.2.1-one-line-preview.vt").as_slice(),
+            emoji.as_str(),
+        ),
+    ] {
+        let chip = read(raw);
+        assert_eq!(chip.draft.as_deref(), Some("📄 #1"));
+        assert_eq!(chip.draft_cursor, Some(("📄 #1 ".len(), 0)));
+        assert!(chip.has_paste_preview(), "{chip:?}");
+        assert!(chip.matches_delivery_draft(&rule.paste, text, true));
+        assert!(!chip.matches_delivery_draft(&rule.paste, text, false));
+        assert!(!is_own_draft(&rule.paste, "📄 #1", text, None));
+
+        // Hide the preview by keeping only the recorded status and editor rows.
+        let mut screen = Screen::new(120, 30, 0);
+        screen.feed(raw);
+        let mut view = screen.view();
+        let first = chip.line.as_ref().unwrap().row - 1;
+        view.rows.drain(..first);
+        view.continues.drain(..first);
+        view.cursor.1 -= first;
+        let cropped = read_box(&rule.input, &view);
+        assert_eq!(cropped.draft, chip.draft);
+        assert!(!cropped.has_paste_preview());
+        assert!(!cropped.matches_delivery_draft(&rule.paste, text, true));
+    }
+
+    let mixed = read(include_bytes!("input/omp-19.2.1-two-previews-and-text.vt"));
+    let draft = mixed.draft.as_deref().unwrap();
+    assert!(draft.starts_with("PREFIX 📄 #1"), "{draft:?}");
+    assert!(draft.contains("BETWEEN 📄 #2"), "{draft:?}");
+    assert!(draft.contains("SUFFIX"), "{draft:?}");
+    assert!(!mixed.has_paste_preview());
+    assert!(!mixed.matches_delivery_draft(&rule.paste, &eleven, true));
+}
+
+#[test]
+fn omp_19_2_1_paste_previews_use_the_recorded_composer_bounds() {
+    // MSG-29, MSG-39. These managed 120×30 recordings contain the same 11-line paste.
+    // Box and Field draw a right edge. Rule and Claude draw a rule above the editor.
+    let rule = find("omp").unwrap().unwrap();
+    let body = (0..11)
+        .map(|row| format!("FW{row:04}qqqqqqqq"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut unproven = Vec::new();
+    for (layout, recording) in [
+        (
+            "Box",
+            include_bytes!("input/omp-19.2.1-box-preview.vt").as_slice(),
+        ),
+        (
+            "Field",
+            include_bytes!("input/omp-19.2.1-field-preview.vt").as_slice(),
+        ),
+        (
+            "Rule",
+            include_bytes!("input/omp-19.2.1-rule-preview.vt").as_slice(),
+        ),
+        (
+            "Claude",
+            include_bytes!("input/omp-19.2.1-claude-preview.vt").as_slice(),
+        ),
+    ] {
+        let mut screen = Screen::new(120, 30, 0);
+        screen.feed(recording);
+        let view = screen.view();
+        let reading = read_box(&rule.input, &view);
+        assert_eq!(reading.info.state, InputState::Draft, "{layout}");
+        assert!(!reading.unsure, "{layout}");
+        assert_eq!(reading.draft.as_deref(), Some("📄 #1"), "{layout}");
+        assert_eq!(read_box_for_typing(&rule.input, &view, true), reading);
+        assert!(!is_own_draft(&rule.paste, "📄 #1", &body, None), "{layout}");
+        assert!(
+            !reading.matches_delivery_draft(&rule.paste, &body, false),
+            "{layout}"
+        );
+        if !reading.has_paste_preview() || !reading.matches_delivery_draft(&rule.paste, &body, true)
+        {
+            unproven.push(layout);
+        }
+    }
+    assert!(unproven.is_empty(), "unproven OMP layouts: {unproven:?}");
+}
+
+#[test]
 fn claude_output_separators_do_not_read_as_input() {
     // TERM-56, MSG-29. Claude's consent and tool approval screens also draw horizontal rules.
     let rule = find("claude").unwrap().unwrap();

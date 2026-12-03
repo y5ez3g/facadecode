@@ -3568,6 +3568,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn omp_graphical_chip_keeps_normal_live_ownership_and_cannot_prove_recovery() {
+        // MSG-29, MSG-39. A live paste in the empty composer can use the readable draft. A
+        // recovery still has to identify the original text or a marker with an exact size.
+        let rule = facade_rules::find("omp").unwrap().unwrap();
+        let mut screen = facade_screen::Screen::new(120, 30, 0);
+        screen.feed(include_bytes!(
+            "../../../../rules/tests/input/omp-19.2.1-one-preview.vt"
+        ));
+        let reading = facade_rules::read_box(&rule.input, &screen.view());
+        assert!(reading.has_paste_preview());
+        let text = (0..11)
+            .map(|row| format!("FW{row:04}qqqqqqqq"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut draft = DraftCheck::new(text, Instant::now(), false);
+        assert!(draft.owns_draft(&rule.paste, &reading, false));
+        draft.recovered = true;
+        assert!(!draft.owns_draft(&rule.paste, &reading, false));
+        draft.recovered = false;
+        draft.edited = true;
+        assert!(!draft.owns_draft(&rule.paste, &reading, false));
+    }
+
     /// An input reading: its state and a draft's text.
     fn input(state: InputState, draft: Option<&str>) -> BoxReading {
         let mut reading = BoxReading::new(

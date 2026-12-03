@@ -190,19 +190,25 @@ pub(super) fn shows_single_placeholder(
     draft: &str,
     text: &str,
     untouched_paste: bool,
+    has_paste_preview: bool,
 ) -> bool {
     paste
         .placeholders
         .iter()
         .filter(|placeholder| {
-            !placeholder.after_first_character && (untouched_paste || placeholder.count.is_exact())
+            !placeholder.after_first_character
+                && (untouched_paste || placeholder.count.is_exact())
+                && (has_paste_preview || placeholder.count != PasteCount::Unmeasured)
         })
         .any(|placeholder| draws_placeholder(placeholder, draft, None, text, untouched_paste))
 }
 
-/// Whether this CLI draws the reading as a paste marker, independent of its number or size.
+/// Whether the draft text alone identifies a paste marker, independent of its number or size.
 pub fn is_paste_placeholder(paste: &PasteRule, draft: &str) -> bool {
     paste.placeholders.iter().any(|placeholder| {
+        if placeholder.count == PasteCount::Unmeasured {
+            return false;
+        }
         let shown = placeholder_spacing(placeholder, draft);
         let shown = if placeholder.after_first_character {
             let mut chars = shown.chars();
@@ -646,11 +652,6 @@ mod tests {
 
     #[test]
     fn a_guarded_marker_without_an_exact_size_needs_the_last_paste_write() {
-        let unmeasured: PasteRule = serde_json::from_value(serde_json::json!({
-            "bracketed": true, "enter_ms": 0,
-            "placeholders": [{"pattern": r"^\[Paste #\d+\]$", "count": "unmeasured", "spaced": true}]
-        }))
-        .unwrap();
         let megabytes: PasteRule = serde_json::from_value(serde_json::json!({
             "bracketed": true, "enter_ms": 0,
             "placeholders": [{"pattern": r"^\[Paste (\d+) MB\]$", "count": "megabytes", "spaced": true}]
@@ -659,26 +660,40 @@ mod tests {
         let single_line = "x".repeat(1234);
         let multiline = format!("Header\n{single_line}");
         let megabyte = "x".repeat(1_000_024);
-        for (paste, marker, text) in [
-            (rule("claude"), "[Pasted text #1]", single_line.as_str()),
-            (rule("claude"), "[Pasted text #1]", multiline.as_str()),
-            (rule("grok"), "[Pasted: 1 KB]", single_line.as_str()),
-            (&unmeasured, "[Paste #1]", multiline.as_str()),
-            (&megabytes, "[Paste 1 MB]", megabyte.as_str()),
+        for (paste, marker, text, preview) in [
+            (
+                rule("claude"),
+                "[Pasted text #1]",
+                single_line.as_str(),
+                false,
+            ),
+            (
+                rule("claude"),
+                "[Pasted text #1]",
+                multiline.as_str(),
+                false,
+            ),
+            (rule("grok"), "[Pasted: 1 KB]", single_line.as_str(), false),
+            (rule("omp"), "📄 #1", multiline.as_str(), true),
+            (&megabytes, "[Paste 1 MB]", megabyte.as_str(), false),
         ] {
-            assert!(shows_single_placeholder(paste, marker, text, true));
-            assert!(!shows_single_placeholder(paste, marker, text, false));
+            assert!(shows_single_placeholder(paste, marker, text, true, preview));
+            assert!(!shows_single_placeholder(
+                paste, marker, text, false, preview
+            ));
             assert!(!shows_single_placeholder(
                 paste,
                 &format!("{marker}x"),
                 text,
-                true
+                true,
+                preview,
             ));
             assert!(!shows_single_placeholder(
                 paste,
                 &format!("{marker} {marker}"),
                 text,
-                true
+                true,
+                preview,
             ));
         }
         assert!(!shows_single_placeholder(
@@ -686,13 +701,43 @@ mod tests {
             "[Pasted: 2 KB]",
             &single_line,
             true,
+            false,
         ));
         assert!(shows_single_placeholder(
             rule("claude"),
             "[Pasted text #1 +1 lines]",
             &multiline,
             false,
+            false,
         ));
+        assert!(!shows_single_placeholder(
+            rule("omp"),
+            "📄 #1",
+            &multiline,
+            true,
+            false,
+        ));
+        assert!(!is_own_draft(rule("omp"), "📄 #1", &multiline, None));
+    }
+
+    #[test]
+    fn legacy_omp_paste_labels_use_their_sizes_without_previews() {
+        // MSG-34, MSG-39. The old markers expose an exact line or character count.
+        let omp = rule("omp");
+        for (marker, text, wrong_text) in [
+            (
+                "[Paste #1, +2 lines]",
+                "header\nbody",
+                "header\nbody\nextra",
+            ),
+            ("[Paste #1, 6 chars]", "123456", "12345"),
+        ] {
+            assert!(is_own_draft(omp, marker, text, None));
+            assert!(shows_single_placeholder(omp, marker, text, false, false));
+            assert!(!shows_single_placeholder(
+                omp, marker, wrong_text, true, false
+            ));
+        }
     }
 
     #[test]
@@ -926,12 +971,13 @@ mod tests {
             "[Pasted Content 1206 chars] #3",
         ] {
             assert!(is_own_draft(codex, marker, &text, None));
-            assert!(shows_single_placeholder(codex, marker, &text, false));
+            assert!(shows_single_placeholder(codex, marker, &text, false, false));
         }
         assert!(!shows_single_placeholder(
             codex,
             "[Pasted Content 1206 chars] [Pasted Content 1206 chars] #2",
             &text,
+            false,
             false,
         ));
         assert!(!shows_single_placeholder(
@@ -939,11 +985,13 @@ mod tests {
             "[Pasted Content 1207 chars] #2",
             &text,
             false,
+            false,
         ));
         assert!(!shows_single_placeholder(
             codex,
             "[Pasted Content 1206 chars] #1",
             &text,
+            false,
             false,
         ));
     }
@@ -953,7 +1001,7 @@ mod tests {
         let grok = rule("grok");
         let fits = |marker, text| shows_paste_placeholder(grok, marker, text);
         let fits_guarded = |marker, text, untouched_paste| {
-            shows_single_placeholder(grok, marker, text, untouched_paste)
+            shows_single_placeholder(grok, marker, text, untouched_paste, false)
         };
         // Grok Build 2.0.9 painted these labels for these terminal pastes.
         let trailing_blank = "a\nb\nc\n\n";
@@ -987,11 +1035,12 @@ mod tests {
         let text = "é".repeat(2501);
         let marker = "[Pasted text #1 (5002 chars)]";
         assert!(is_own_draft(devin, marker, &text, None));
-        assert!(shows_single_placeholder(devin, marker, &text, false));
+        assert!(shows_single_placeholder(devin, marker, &text, false, false));
         assert!(!shows_single_placeholder(
             devin,
             "[Pasted text #1 (2501 chars)]",
             &text,
+            false,
             false,
         ));
     }

@@ -673,6 +673,22 @@ pub(crate) struct EditorComposer {
     /// rows with as many blank columns. The text of every layout but the framed one starts after it.
     pub(crate) prompt: String,
     pub(crate) hint: String,
+    #[serde(default)]
+    pub(crate) paste_preview: Option<ComposerPastePreview>,
+}
+
+/// A separate preview box identifies a collapsed paste in the editor.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ComposerPastePreview {
+    /// The input chip and the preview title each capture the same paste number.
+    pub(crate) chip: Pattern,
+    pub(crate) title: Pattern,
+    pub(crate) bottom: Pattern,
+    /// The status row that can stand between the preview and the input.
+    pub(crate) status: Pattern,
+    /// The preview displays at most this many content rows.
+    pub(crate) rows: usize,
 }
 
 #[derive(Debug, Deserialize)]

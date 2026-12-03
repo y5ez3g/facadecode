@@ -23,7 +23,14 @@
 			"rule": "─",
 			"sides": [{ "left": "▎" }, { "left": "▐", "edges": ["▌", "█"] }],
 			"prompt": "❯ ",
-			"hint": "⇧⇥ to change thinking effort"
+			"hint": "⇧⇥ to change thinking effort",
+			"paste_preview": {
+				"chip": "^📄 #([1-9][0-9]*)$",
+				"title": "^╭─+ 📄 #([1-9][0-9]*) ─+╮$",
+				"bottom": "^╰(?: (?:\\+[0-9]+ lines?|[0-9]+ chars?))?[ ─]*╯$",
+				"status": "^(?:)? π(?: |·)",
+				"rows": 4
+			}
 		},
 		"upper": "^(?:─{4,}|-{4,})$",
 		"lower": "^(?:─{4,}|-{4,})$",
@@ -44,7 +51,8 @@
 		"enter_ms": 0,
 		"placeholders": [
 			{ "pattern": "^\\[Paste #\\d+, \\+(\\d+) lines\\]$", "count": "lines", "spaced": true },
-			{ "pattern": "^\\[Paste #\\d+, (\\d+) chars\\]$", "count": "chars", "spaced": true }
+			{ "pattern": "^\\[Paste #\\d+, (\\d+) chars\\]$", "count": "chars", "spaced": true },
+			{ "pattern": "^📄 #[1-9][0-9]*$", "count": "unmeasured", "spaced": true }
 		]
 	},
 	"session": { "capture": "session_start", "resume": ["--session", "${session_id}"] },

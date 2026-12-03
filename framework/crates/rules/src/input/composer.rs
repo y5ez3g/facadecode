@@ -2,6 +2,7 @@
 
 use super::{Cells, Reading, Screen, all_space, draws, joined, row_span, styled_only};
 use crate::{ComposerSide, EditorComposer};
+use facade_base::model::terminal::InputState;
 
 /// How many columns past the input's start the cursor may stand and still be where an empty
 /// composer's input starts. No recording shows Oh My Pi's cursor away from the input's start in an
@@ -50,6 +51,91 @@ enum Layout<'rule> {
 }
 
 impl Screen<'_> {
+    pub(super) fn with_paste_preview(
+        &self,
+        composer: Option<&EditorComposer>,
+        editor_row: Option<&Cells>,
+        mut reading: Reading,
+    ) -> Reading {
+        reading.paste_preview = composer
+            .zip(editor_row)
+            .is_some_and(|(composer, row)| self.has_paste_preview(composer, row, &reading));
+        reading
+    }
+
+    /// The preview is outside the editor (MSG-39). Check it without changing the draft's text,
+    /// cursor offsets, or prediction handling.
+    fn has_paste_preview(
+        &self,
+        composer: &EditorComposer,
+        editor_row: &Cells,
+        reading: &Reading,
+    ) -> bool {
+        let Some(preview) = &composer.paste_preview else {
+            return false;
+        };
+        let Some(((_, first), draft)) = reading.draft_start.zip(reading.draft.as_deref()) else {
+            return false;
+        };
+        if reading.state != InputState::Draft
+            || reading.hidden.is_some()
+            || reading
+                .line
+                .as_ref()
+                .is_none_or(|line| line.cut || line.rest)
+        {
+            return false;
+        }
+        let Some(number) = preview.chip.captures(draft).and_then(|label| label.get(1)) else {
+            return false;
+        };
+        // Use the editor's existing bounds before the reader removes hints or predictions.
+        // Other visible input prevents the chip from proving a whole paste.
+        if joined(editor_row).trim_end() != draft {
+            return false;
+        }
+        let mut preceding = (0..first).rev().take(4).filter(|&row| !self.blank(row));
+        let mut bottom = preceding.next();
+        if bottom.is_some_and(|row| {
+            preview.status.is_match(&self.lines[row])
+                || composer.framed_status.is_match(&self.lines[row])
+                || self.lines[row]
+                    .trim_end()
+                    .trim_start_matches(composer.rule.as_str())
+                    .is_empty()
+        }) {
+            bottom = preceding.next();
+        }
+        let Some(bottom) =
+            bottom.filter(|&row| preview.bottom.is_match(self.lines[row].trim_end()))
+        else {
+            return false;
+        };
+        let Some(right) = self.row(bottom).iter().rfind(|cell| draws(cell)) else {
+            return false;
+        };
+        for row in (0..bottom).rev().take(preview.rows + 1) {
+            let cells = self.row(row);
+            let Some((first, last)) = cells.first().zip(cells.iter().rfind(|cell| draws(cell)))
+            else {
+                return false;
+            };
+            if first.column != 0 || last.column != right.column {
+                return false;
+            }
+            if let Some(title) = preview.title.captures(self.lines[row].trim_end()) {
+                return bottom > row + 1
+                    && title
+                        .get(1)
+                        .is_some_and(|id| id.as_str() == number.as_str());
+            }
+            if first.text() != composer.frame.side || last.text() != composer.frame.side {
+                return false;
+            }
+        }
+        false
+    }
+
     /// `prompt` is the band's: the framed layout's last row starts with it.
     pub(super) fn in_composer(
         &self,
@@ -161,17 +247,22 @@ impl Screen<'_> {
             let at = lines[cursor_row - first].partition_point(|cell| cell.column < column);
             return Some(self.full_editor(last + 1, at, lines, &place));
         }
-        if let [line] = lines.as_mut_slice() {
+        let editor_row = if let [line] = lines.as_mut_slice() {
+            let original = *line;
             *line = without_hint(line, column, start, cursor_end, &rule.hint);
-        }
-        Some(self.editor_reading(
+            Some(original)
+        } else {
+            None
+        };
+        let reading = self.editor_reading(
             first,
             start,
             &lines,
             &place,
             (None, None),
             column <= start + NEAR_START,
-        ))
+        );
+        Some(self.with_paste_preview(Some(rule), editor_row, reading))
     }
 }
 
