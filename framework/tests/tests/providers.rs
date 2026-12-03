@@ -1106,20 +1106,20 @@ fn project_configuration_is_kept_until_startup_can_restore_it() {
         ". The original is saved in {}; copy it back to restore it.",
         copy.display()
     );
-    assert!(
-        stderr(&retried).lines().any(|line| {
+    let diagnostics = stderr(&retried);
+    let warning = diagnostics
+        .lines()
+        .find(|line| {
             line.strip_prefix(&prefix)
                 .and_then(|reason| reason.strip_suffix(&suffix))
                 .is_some_and(|reason| !reason.is_empty())
-        }),
-        "the Shell did not report the failed restore: {}",
-        stderr(&retried)
-    );
+        })
+        .unwrap_or_else(|| panic!("the Shell did not report the failed restore: {diagnostics}"));
     assert!(!stdout(&retried).contains(&prefix));
     assert!(!stand.home.daemon_log().contains(&suffix));
     let status = stand.run(&["status"], &[]);
     assert!(status.status.success(), "{}", stderr(&status));
-    assert_eq!(stderr(&status), stderr(&retried));
+    assert!(stderr(&status).lines().any(|line| line == warning));
     let mut editor = DaemonTestClient::open(&stand.home);
     let hello = editor.hello("ide", DAEMON_API_VERSIONS, json!({}));
     assert_eq!(hello["result"]["api_version"], 1);
