@@ -79,6 +79,7 @@ use messages::Messages;
 use network::Network;
 use operations::{SessionKey, StartAnswer};
 use records::Records;
+use resume::SessionNameRead;
 use runs::{FoundKeeper, RunEvent, Runs};
 use store::Store;
 use windows::Windows;
@@ -697,7 +698,10 @@ async fn start_and_serve(
         tokio::spawn(delivery::deliver_results(daemon.clone(), results));
     }
     tokio::spawn(follow_runs(daemon.clone(), run_events_rx));
-    tokio::spawn(follow_turn_ends(daemon.clone(), daemon.changes.subscribe()));
+    tokio::spawn(follow_session_names(
+        daemon.clone(),
+        daemon.changes.subscribe(),
+    ));
     tokio::spawn(sweep_every_hour(daemon.clone()));
     // Clients are accepted only after recovery, so that they see every readable agent.
     let listener = server::bind()?;
@@ -776,51 +780,67 @@ async fn follow_runs(daemon: Arc<Daemon>, mut events: mpsc::UnboundedReceiver<Ru
             } => {
                 let daemon = daemon.clone();
                 tokio::spawn(async move {
-                    let saved = daemon.record_session(&id, run, session).await;
+                    let saved = daemon.record_session(&id, run, session.clone()).await;
                     let _ = committed.send(saved);
-                    if saved {
-                        daemon.learn_session_name(&id, true).await;
+                    if saved
+                        && let Some(session) = session
+                        && let Some(agent) =
+                            daemon.get_agent(&id).filter(|agent| agent.run() == run)
+                    {
+                        daemon
+                            .learn_session_name(&agent, SessionNameRead::Captured(session))
+                            .await;
                     }
                 });
             }
             RunEvent::SessionConfirmed { id, run } => {
-                if daemon
-                    .get_agent(&id)
-                    .is_some_and(|agent| agent.run() == run)
-                {
+                if let Some(agent) = daemon.get_agent(&id).filter(|agent| agent.run() == run) {
                     let daemon = daemon.clone();
-                    tokio::spawn(async move { daemon.learn_session_name(&id, false).await });
+                    tokio::spawn(async move {
+                        daemon
+                            .learn_session_name(&agent, SessionNameRead::Refresh)
+                            .await;
+                    });
                 }
             }
         }
     }
 }
 
-/// Reads a managed agent's native session name into its record at each turn end: once it was
-/// working, when it is just done or idle (DAPI-17). A missed change waits for the next turn end.
-async fn follow_turn_ends(daemon: Arc<Daemon>, mut changes: broadcast::Receiver<AgentsUpdate>) {
+/// DAPI-17: Refreshes the name at turn end and fills a missing name on the first submission or
+/// on entering Error. The name's own publication does not trigger another read.
+async fn follow_session_names(daemon: Arc<Daemon>, mut changes: broadcast::Receiver<AgentsUpdate>) {
     use facade_base::model::agent::ManagedAgentState;
 
-    let mut working = HashSet::new();
+    let mut previous = HashMap::new();
     loop {
         match changes.recv().await {
             Ok(AgentsUpdate::Updated { agent }) if !agent.guest => {
-                if agent.state == ManagedAgentState::Working {
-                    working.insert(agent.agent_id);
-                } else if working.remove(&agent.agent_id)
+                let submitted = agent.said.is_some();
+                let (state, had_submission) = previous
+                    .insert(agent.agent_id.clone(), (agent.state, submitted))
+                    .unwrap_or((ManagedAgentState::Starting, false));
+                let read = if state == ManagedAgentState::Working
                     && matches!(
                         agent.state,
                         ManagedAgentState::Idle | ManagedAgentState::JustDone
-                    )
+                    ) {
+                    SessionNameRead::Refresh
+                } else if agent.process == ProcessState::Running
+                    && ((submitted && !had_submission)
+                        || (agent.state == ManagedAgentState::Error && state != agent.state))
                 {
+                    SessionNameRead::IfMissing
+                } else {
+                    continue;
+                };
+                if let Some(agent) = daemon.get_agent(&agent.agent_id) {
                     let daemon = daemon.clone();
-                    tokio::spawn(async move {
-                        daemon.learn_session_name(&agent.agent_id, false).await;
-                    });
+                    tokio::spawn(async move { daemon.learn_session_name(&agent, read).await });
                 }
             }
             Ok(AgentsUpdate::Removed { agent_id, .. }) => {
-                working.remove(&agent_id);
+                previous.remove(&agent_id);
             }
             Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
             Err(broadcast::error::RecvError::Closed) => return,

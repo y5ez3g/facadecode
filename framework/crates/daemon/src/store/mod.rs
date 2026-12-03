@@ -771,7 +771,8 @@ impl Store {
         )
     }
 
-    /// Commits the session an agent's CLI reported; nothing once the record is deleted. Blocks.
+    /// Commits the session an agent's CLI reported. A different session needs its own name
+    /// (DAPI-17). Blocks.
     pub(crate) fn record_session(
         &self,
         agent_id: &str,
@@ -785,7 +786,9 @@ impl Store {
             || format!("save the session of {agent_id}"),
             |connection| {
                 connection.execute(
-                    "UPDATE agents SET session = ?1 WHERE agent_id = ?2",
+                    "UPDATE agents SET session = ?1, \
+                     session_name = CASE WHEN session IS NOT ?1 THEN NULL ELSE session_name END \
+                     WHERE agent_id = ?2",
                     params![session, agent_id],
                 )
             },
@@ -793,20 +796,23 @@ impl Store {
         Ok(())
     }
 
-    /// Saves the native session name Facade read for an agent, or none; true where it changed.
-    /// Nothing once the record is deleted. Blocks. (DAPI-17, DAPI-22)
+    /// Saves the native name only while the record still holds the session that was read.
+    /// Returns true where the name changed. Blocks. (DAPI-17, DAPI-22)
     pub(crate) fn record_session_name(
         &self,
         agent_id: &str,
+        session: &str,
         name: Option<&str>,
+        only_missing: bool,
     ) -> anyhow::Result<bool> {
         let changed = self.with(
             || format!("save the session name of {agent_id}"),
             |connection| {
                 connection.execute(
                     "UPDATE agents SET session_name = ?1 \
-                     WHERE agent_id = ?2 AND session_name IS NOT ?1",
-                    params![name, agent_id],
+                     WHERE agent_id = ?2 AND session = ?3 AND session_name IS NOT ?1 \
+                       AND (NOT ?4 OR session_name IS NULL)",
+                    params![name, agent_id, session, only_missing],
                 )
             },
         )?;
@@ -2018,28 +2024,38 @@ pub(crate) mod tests {
     /// and a write that changes nothing says so.
     #[test]
     fn a_session_name_is_kept_with_its_record_across_a_reopen() {
+        const SESSION: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
         let framework = framework("session-name");
         let store = Store::open(&framework, &[]).unwrap().store;
         store.insert(&record("a1")).unwrap();
+        store.record_session("a1", Some(SESSION)).unwrap();
         assert_eq!(store.launch_details("a1").unwrap().session_name, None);
         assert!(
             store
-                .record_session_name("a1", Some("Fix the login page"))
+                .record_session_name("a1", SESSION, Some("Fix the login page"), false)
                 .unwrap()
         );
         assert!(
             !store
-                .record_session_name("a1", Some("Fix the login page"))
+                .record_session_name("a1", SESSION, Some("Fix the login page"), false)
                 .unwrap()
         );
-        assert!(!store.record_session_name("a9", Some("No record")).unwrap());
+        assert!(
+            !store
+                .record_session_name("a9", SESSION, Some("No record"), false)
+                .unwrap()
+        );
         drop(store);
         let store = Store::open(&framework, &[]).unwrap().store;
         assert_eq!(
             store.launch_details("a1").unwrap().session_name.as_deref(),
             Some("Fix the login page")
         );
-        assert!(store.record_session_name("a1", None).unwrap());
+        assert!(
+            store
+                .record_session_name("a1", SESSION, None, false)
+                .unwrap()
+        );
         assert_eq!(store.launch_details("a1").unwrap().session_name, None);
     }
 }

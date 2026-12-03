@@ -1595,8 +1595,7 @@ fn resuming_a_saved_session_after_removal_creates_a_new_agent() {
     );
 }
 
-/// Facade keeps an agent's native session name in its record: it reads it when the session is
-/// captured, at each turn end and when the agent ends. `agent.inspect`, `agent.list`, the agents
+/// Facade keeps an agent's native session name in its record. `agent.inspect`, `agent.list`, the agents
 /// subscription and `agent.resume_list` give it from the record to an editor as to a Terminal,
 /// also after the daemon restarts, and `agent.resume_list` never reads the CLI's files for it.
 /// (DAPI-17, DAPI-22, STORE-3)
@@ -1753,6 +1752,88 @@ fn every_caller_reads_the_session_name_kept_in_the_agent_s_record() {
         );
         eprintln!("agent.resume_list answered in {took:?}");
     }
+}
+
+fn start_without_a_session_name(home: &TestHome) {
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({ "clis": { "claude": { "type": "claude", "program": test_binaries().fakecli } } })
+            .to_string(),
+    )
+    .unwrap();
+    let started = home
+        .command(&test_binaries().facade)
+        .env("FAKECLI_LOOK", "claude")
+        .env("FAKECLI_SESSION", FIRST)
+        .env("FAKECLI_STATUS", "1")
+        .env("FAKECLI_TURN_MS", "120000")
+        .args(["start", "-d", "--name", "worker", "claude"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{}", stderr(&started));
+    assert!(records_session(home, "worker", Some(FIRST)));
+    assert!(wait_until(LOADED_TIMEOUT, || home
+        .list_state("worker")
+        .as_deref()
+        == Some("Idle")));
+    let table = home.list_table();
+    assert_eq!(
+        table.cell(table.row("NAME", "worker").unwrap(), "SESSION"),
+        "-"
+    );
+}
+
+/// DAPI-17: The first accepted message fills the native name during a long first turn.
+#[test]
+fn the_first_accepted_message_fills_the_name_before_the_turn_ends() {
+    let home = TestHome::new("session-name-first-message");
+    start_without_a_session_name(&home);
+    let name = "📨 Message m1 from command line";
+    home.save_claude_session(FIRST, name);
+    let before = inspected_agent(&home, "worker");
+    assert!(before["session_name"].is_null(), "{before}");
+    home.run_facade_ok(&["send", "-w", "worker", "Keep the first turn open"]);
+
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        let agent = inspected_agent(&home, "worker");
+        agent["said"]["text"].is_string()
+            && agent["state"] == "working"
+            && agent["session_name"] == name
+    }));
+    let table = home.list_table();
+    assert_eq!(
+        table.cell(table.row("NAME", "worker").unwrap(), "SESSION"),
+        name
+    );
+}
+
+/// DAPI-17: An Error fills the native name even when there is no recorded submission or turn end.
+#[test]
+fn entering_error_fills_the_missing_name() {
+    let home = TestHome::new("session-name-error");
+    start_without_a_session_name(&home);
+    let name = "Native error session";
+    home.save_claude_session(FIRST, name);
+    let before = inspected_agent(&home, "worker");
+    assert!(before["session_name"].is_null(), "{before}");
+    home.run_facade_ok(&[
+        "type",
+        "worker",
+        "/fake error Request failed",
+        "-k",
+        "Enter",
+    ]);
+
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        let agent = inspected_agent(&home, "worker");
+        agent["state"] == "error" && agent["said"].is_null() && agent["session_name"] == name
+    }));
+    let table = home.list_table();
+    assert_eq!(
+        table.cell(table.row("NAME", "worker").unwrap(), "SESSION"),
+        name
+    );
 }
 
 #[test]

@@ -44,6 +44,13 @@ pub(crate) struct ResumeFilter {
 type LoginEnvironment = (BTreeMap<String, String>, String);
 type ResumeLogin = OnceCell<Result<LoginEnvironment, ErrorBody>>;
 
+pub(crate) enum SessionNameRead {
+    /// The committed session ID can reach this task before the actor applies it.
+    Captured(String),
+    Refresh,
+    IfMissing,
+}
+
 struct ResumeSelector {
     reference: String,
     machine: Option<String>,
@@ -421,49 +428,56 @@ impl Daemon {
             .map_err(Clone::clone)
     }
 
-    /// Reads the managed agent's native session name and saves it in its record, publishing the
-    /// record where the name changed. It runs when the agent's session is captured, at each turn
-    /// end and when the agent ends; a rename in the CLI shows at the next of these (DAPI-17).
-    /// A session the CLI has not saved yet keeps the name, except at its capture, which clears it.
-    pub(crate) async fn learn_session_name(self: &Arc<Self>, id: &str, captured: bool) {
-        let Some(agent) = self.get_agent(id).filter(|agent| !agent.is_guest()) else {
-            return;
-        };
+    /// Saves and publishes the CLI's native name for this session (DAPI-17).
+    pub(crate) async fn learn_session_name(
+        self: &Arc<Self>,
+        agent: &AgentHandle,
+        read: SessionNameRead,
+    ) {
         let Some(rule) = agent
             .rule()
             .and_then(|rule| facade_rules::find(rule).ok().flatten())
         else {
             return;
         };
-        let info = agent.info();
-        let options = if info.session.is_some() {
-            blocking_in_place(|| self.store.launch_details(&info.agent_id))
-                .ok()
-                .and_then(|launch| launch.options)
-        } else {
-            None
+        let only_missing = !matches!(read, SessionNameRead::Refresh);
+        let mut info = agent.info();
+        if let SessionNameRead::Captured(session) = read {
+            info.session = Some(session);
+        }
+        let Some(session) = info.session.as_deref() else {
+            return;
         };
-        let name = match self
-            .native_session(rule, &info, &ResumeLogin::new(), options.as_ref())
+        let launch =
+            blocking_in_place(|| self.store.launch_details(agent.id())).unwrap_or_default();
+        if only_missing && launch.session_name.is_some() {
+            return;
+        }
+        let Some(saved) = self
+            .native_session(rule, &info, &ResumeLogin::new(), launch.options.as_ref())
             .await
-        {
-            Some(saved) => saved.title,
-            None if captured => None,
-            None => return,
+        else {
+            return;
         };
-        let (store, saved) = (self.store.clone(), id.to_string());
-        match crate::blocking(move || store.record_session_name(&saved, name.as_deref())).await {
-            Ok(true) => {
-                let _ = self
-                    .changes
-                    .send(facade_base::model::agent::AgentsUpdate::Updated {
-                        agent: Box::new(agent.info()),
-                    });
-            }
+        let (store, id, session) = (
+            self.store.clone(),
+            agent.id().to_owned(),
+            session.to_owned(),
+        );
+        match crate::blocking(move || {
+            store.record_session_name(&id, &session, saved.title.as_deref(), only_missing)
+        })
+        .await
+        {
+            Ok(true) => self.publish(agent.info()),
             Ok(false) => {}
             Err(error) => crate::log(
                 "warn",
-                &format!("could not save the session name of {id}: {}", error.message),
+                &format!(
+                    "could not save the session name of {}: {}",
+                    agent.id(),
+                    error.message
+                ),
             ),
         }
     }

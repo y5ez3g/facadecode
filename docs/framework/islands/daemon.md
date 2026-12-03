@@ -205,6 +205,9 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   text goes to the store or actor. Inspection reads this value from the same run as its screen
   facts. Inspection gives every caller the native session name or preview the agent's record holds (DAPI-17).
   A recovered keeper run with no committed launch has no displayed command.
+- Session-name reads reuse the session capture, agent updates and exit events. The first recorded submission and
+  each transition to Error can fill a missing name. A changed session clears its previous name in the same write,
+  and a read can only update the session it read (DAPI-17).
 - A start or resume takes the private launch context off its caller's environment. Shell supplies
   the terminal colors it sampled. A managed MCP start samples the caller's terminal colors through
   actor inspection. Launch colors reach the agent's screen before it reads the run's first output.

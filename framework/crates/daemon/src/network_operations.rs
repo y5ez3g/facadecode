@@ -955,8 +955,10 @@ mod tests {
         for number in 1..=count {
             let id = format!("a{number}");
             let name = format!("Worker {number}");
+            let session = format!("test-session-{number}");
             let mut saved = crate::store::tests::record(&id);
             saved.name.clone_from(&name);
+            saved.session = Some(session.clone());
             if number == count {
                 saved.created_at = "2026-11-13T00:00:00.000Z".into();
             }
@@ -964,12 +966,17 @@ mod tests {
             if number % 2 == 1 {
                 daemon
                     .store
-                    .record_session_name(&id, Some(&format!("Conversation {number}")))
+                    .record_session_name(
+                        &id,
+                        &session,
+                        Some(&format!("Conversation {number}")),
+                        false,
+                    )
                     .unwrap();
             }
             let mut info = records::tests::agent(&id, &name, None, &id, false);
             info.cli = "claude".into();
-            info.session = Some(format!("test-session-{number}"));
+            info.session = Some(session);
             info.created_at = saved.created_at;
             let handle = AgentHandle::for_record(info, "claude".into());
             daemon.agents.lock().unwrap().insert(id, handle);

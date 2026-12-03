@@ -27,6 +27,7 @@ use crate::agent::{self, ActorStart, AgentCommand, AgentHandle, Kept, ScreenStar
 use crate::command_line::{self, Configured};
 use crate::lifecycle::Work;
 use crate::messages::{self, Due, OwedResult, PromptWatch};
+use crate::resume::SessionNameRead;
 use crate::runs::{ExitSink, FirstRead, RunExit, RunKind, RunRequest};
 use crate::store::{AgentRecord, CreationSource, InitialLaunch, RelayRunRecord, RemovalCause};
 use crate::windows::Destination;
@@ -1092,8 +1093,11 @@ impl Daemon {
             let _ = settled.wait_for(|settled| *settled).await;
             // DAPI-17: the agent's end is the last moment its session name is read.
             let reader = daemon.clone();
-            let ended = id.clone();
-            tokio::spawn(async move { reader.learn_session_name(&ended, false).await });
+            tokio::spawn(async move {
+                reader
+                    .learn_session_name(&agent, SessionNameRead::Refresh)
+                    .await
+            });
             daemon.release_ended_run(&id).await;
             drop(saving);
         });
