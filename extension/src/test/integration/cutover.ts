@@ -9,8 +9,8 @@
 //   exited       the legacy agents' processes ended before the update: the saved Pin is recovered once, by its exact session,
 //                the unpinned session is not resumed, and nothing is said
 //   live         with the supervisor's registry entry removed and a third agent whose CLI never named its session, the reload finds
-//                the released listener, stops all three, confirms their exits, resumes both sessions with the Pin kept and says once
-//                that one failed to resume
+//                the released listener, stops all three, confirms their exits, resumes both sessions with the Pin kept, starts the
+//                third again in its folder with its name and says once that all three resumed
 //   uncertain    the legacy supervisor cannot answer: Facade Framework serves the window, nothing is stopped and the Pin stays pending
 //   two-windows  as `live`, with a second candidate window of the same workspace in its own profile: still exactly one recovery
 //   prior-owner  a candidate window of the same workspace opens while the released window still shows its agents: it stops them and
@@ -372,12 +372,21 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		// Give another host or recovery round time to contend for the same Pin before reading the append-only log.
 		await pause(4_000);
 		assert.strictEqual((await holding(pinned.session)).length, 1, 'one Facade Framework agent still holds the exact session');
+		// The agent whose CLI never named its session starts again where the upgrade stopped it (WIN-28). Facade Framework names a
+		// resumed session itself, so another agent can share its name: the restarted one holds neither resumed session.
+		const again = resumedUnpinned ? workspace.sessionless : undefined;
+		const restarted = again && await until(`Facade Framework to start ${again.name} again`, async () =>
+			(await managed()).find(each => each.name === again.name && each.process === 'running'
+				&& each.session !== pinned.session && each.session !== unpinned.session), 90_000);
 		const newLaunches = launches().slice(since);
 		const snapshot = journal(facade);
-		evidence[`recovery-${win.role}`] = { agent, saved, launches: newLaunches, journal: snapshot };
+		evidence[`recovery-${win.role}`] = { agent, saved, launches: newLaunches, journal: snapshot, restarted };
 		const sessions = resumedUnpinned ? [pinned.session, unpinned.session] : [pinned.session];
-		assert.deepStrictEqual(newLaunches.map(launch => launch.args.slice(0, 2)).sort(), sessions.map(session => ['--resume', session]).sort(),
+		const resumes = newLaunches.filter(launch => launch.args[0] === '--resume');
+		assert.deepStrictEqual(resumes.map(launch => launch.args.slice(0, 2)).sort(), sessions.map(session => ['--resume', session]).sort(),
 			'one new CLI launch across the Facade home for each resumed session, each its exact session');
+		assert.deepStrictEqual(newLaunches.filter(launch => !resumes.includes(launch)).map(launch => [launch.pid, canonical(launch.cwd)]),
+			restarted ? [[restarted.pid, canonical(win.folder)]] : [], 'one fresh launch, in its folder, for the agent without a saved session alone');
 		assert.strictEqual(newLaunches.find(launch => launch.args[1] === pinned.session)?.pid, agent.pid, 'the Pin holds the launch of its session');
 		for (const launch of newLaunches) {
 			const livePids = launch.legacyPidsAlive;
@@ -425,8 +434,8 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		const snapshot = journal(facade);
 		assertStoppedRows(workspace, scoped(workspace, snapshot));
 		assertSnapshot(workspace, snapshot);
-		// The agent without a session is stopped and not resumed: the one launch per session above leaves none for it (WIN-28)
-		await said(shown, workspace.sessionless ? 'Facade Extension updated. 2 agents resumed, 1 failed to resume.' : 'Facade Extension updated. 2 agents resumed.');
+		// The agent without a session starts again and counts as resumed (WIN-28)
+		await said(shown, workspace.sessionless ? 'Facade Extension updated. 3 agents resumed.' : 'Facade Extension updated. 2 agents resumed.');
 		await verifySettings(win);
 		return recovered;
 	};

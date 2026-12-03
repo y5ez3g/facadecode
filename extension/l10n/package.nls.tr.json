@@ -35,6 +35,6 @@
 	"command.goToAgent": "Aracıya Git...",
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
-	"config.home": "Bu pencerenin ayarlar, aracı kayıtları ve eski sürümlerden geçiş için kullandığı Facade home klasörü. Buradaki yol, `FACADE_HOME` ve varsayılan `~/.facade` yolundan önceliklidir.\n\nYOLO'yu, önerilen adları ve CLI'ların başlatılma biçimini değiştirmek için [facade.json dosyasında düzenle](command:facade.openSettingsFile) seçeneğini kullanın.",
+	"config.home": "Bu pencerenin ayarlar ve aracı kayıtları için kullandığı Facade home klasörü. Buradaki yol, `FACADE_HOME` ve varsayılan `~/.facade` yolundan önceliklidir.\n\nYOLO'yu, önerilen adları ve CLI'ların başlatılma biçimini değiştirmek için [facade.json dosyasında düzenle](command:facade.openSettingsFile) seçeneğini kullanın.",
 	"config.home.pattern": "Yol, ~/ ile başlamalı veya mutlak bir yol olmalıdır"
 }

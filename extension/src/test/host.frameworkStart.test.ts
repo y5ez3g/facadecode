@@ -287,7 +287,7 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 			root: { machine_id: HERE, agent_id: 'a1' }, yolo: true, tools_state: 'available',
 			said: { from: 'a2', from_name: '', text: 'hi', at }
 		};
-		const view = { local: true, member: false, disconnected: false };
+		const view = { local: true, disconnected: false };
 		const claude = agentFacts(base, view);
 		const blankSender = agentFacts({ ...base, cli: 'codex', said: { from: 'a3', text: 'yo', at } }, view);
 		const namedSender = agentFacts({ ...base, said: { from: 'a2', from_name: 'Maker', text: 'ok', at } }, view);

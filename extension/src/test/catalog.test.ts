@@ -71,14 +71,15 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 		}
 	});
 
-	test('menus and their conditions are as specified: the title bar, the `…` menu, the card menu and the Command Palette (VIEW-2, VIEW-3, VIEW-44, CMD-2, CMD-3, CMD-4, CMD-5)', () => {
+	test('menus and their conditions are as specified: the title bar, the `…` menu, the card menu and the Command Palette (VIEW-2, VIEW-3, VIEW-44, CMD-2, CMD-3, CMD-4, CMD-5, CMD-6)', () => {
 		const card = "webviewId == 'facade.agents' && webviewSection == 'agent'";
 		const ready = 'facade.implementation == framework';
 		assert.deepStrictEqual(contributes.menus, {
 			'view/title': [
 				{ command: 'facade.filter', when: `view == facade.agents && ${ready}`, group: 'navigation@1' },
 				{ command: 'facade.resumeAgent', when: `view == facade.agents && ${ready}`, group: 'navigation@2' },
-				{ command: 'facade.newAgent', when: 'view == facade.agents', group: 'navigation@3' },
+				// All three title-bar buttons wait for Facade Framework together (CMD-2, VIEW-2)
+				{ command: 'facade.newAgent', when: `view == facade.agents && ${ready}`, group: 'navigation@3' },
 				{ command: 'facade.installCommand', when: 'view == facade.agents && facade.facadeCommandMissing', group: '1_facade@1' },
 				{ command: 'facade.manageMachines', when: `view == facade.agents && ${ready}`, group: '1_facade@2' },
 				{ command: 'facade.openSettings', when: 'view == facade.agents', group: '9_configure@1' }
@@ -90,8 +91,9 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 				// Stops at once, with no confirmation (AGENT-12)
 				{ command: 'facade.stopAgent', when: card, group: '3_stop@1' }
 			],
-			// New Agent... and Open Settings always; the rest once Facade Framework is ready or as the selected card allows
+			// Open Settings always; the rest once Facade Framework is ready or as the selected card allows (CMD-6)
 			commandPalette: [
+				{ command: 'facade.newAgent', when: ready },
 				{ command: 'facade.resumeAgent', when: ready },
 				{ command: 'facade.filter', when: ready },
 				{ command: 'facade.goToAgent', when: ready },
@@ -126,7 +128,7 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 		const usable = new RegExp(settings['facade.home'].pattern!);
 		assert.deepStrictEqual(['', '~/.facade', '/Volumes/Data/facade', 'D:\\Facade Extension', 'D:/Facade Extension', '\\\\server\\share', 'facade', './facade', '~', 'D:Facade Extension'].map(value => usable.test(value)),
 			[true, true, true, true, true, true, false, false, false, false]);
-		assert.strictEqual(english(settings['facade.home'].markdownDescription), 'The Facade home this window uses for settings, agent records, and legacy migration. '
+		assert.strictEqual(english(settings['facade.home'].markdownDescription), 'The Facade home this window uses for settings and agent records. '
 			+ 'A path here takes precedence over `FACADE_HOME` and the `~/.facade` default.\n\n'
 			+ '[Edit in facade.json](command:facade.openSettingsFile) to change YOLO, suggested names, and how CLIs start.');
 		assert.strictEqual(english('%config.home.pattern%'), 'The path must start with ~/ or be absolute');

@@ -141,7 +141,7 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		assert.deepStrictEqual([states.length - before, names(model.state()), model.state().revision > states[before - 1].revision], [1, ['Agent 1', 'Agent 2'], true]);
 	});
 
-	test('VIEW-57: reported changes publish in the same turn, while hidden and title-only changes send nothing', async () => {
+	test('VIEW-57: reported changes publish in the same turn, while hidden and session-name-only changes send nothing', async () => {
 		const model = make();
 		agents.add(run(1));
 		agents.add(run(2, { cwd: ELSEWHERE.path }));
@@ -156,7 +156,7 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		await tick();
 		const trailing = [sent() - first, model.state().cards[0].line];
 		agents.update(key(2), { said: 'Hidden' }, 'reported');
-		agents.update(key(1), { title: 'Fix login' }, 'reported');
+		agents.update(key(1), { sessionName: 'Fix login' }, 'reported');
 		await tick();
 		const quiet = [sent() - first, model.state().cards[0].session];
 		agents.update(key(1), state(1, 'error'), 'reported');
@@ -165,7 +165,7 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 			[1, [2, '🧑‍💻 Three'], [2, undefined], 3, 'error', 'Fix login']);
 	});
 
-	test('VIEW-33: a card carries all its details say, from memory - its CLI\'s name for its session, else its title, and where it works where memory knows it - so that they draw at once; only a card without a place has it read', async () => {
+	test('VIEW-33: a card carries all its details say, from memory - its CLI\'s name for its session and never its title, and where it works where memory knows it - so that they draw at once; only a card without a place has it read', async () => {
 		const model = make();
 		const worktree: DetailPlace = { icon: 'worktree', name: 'login-fix', context: 'shop' };
 		places.set(key(1), worktree);
@@ -178,29 +178,30 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		details = async run => { reads++; return { runId: run, place: { icon: 'folder', name: 'elsewhere', context: '/tmp' } }; };
 		const read = await model.details(key(2));
 		assert.deepStrictEqual([cards, read, reads], [[
-			['Agent 1', 'Login redirect loop', worktree], ['Agent 2', 'Fix login', undefined], ['Agent 3', undefined, undefined]
+			['Agent 1', 'Login redirect loop', worktree], ['Agent 2', undefined, undefined], ['Agent 3', undefined, undefined]
 		], { runId: key(2), place: { icon: 'folder', name: 'elsewhere', context: '/tmp' } }, 1]);
 	});
 
-	test('PICK-11: Auto shows ① an agent in a workspace location or a folder inside one, worktrees included, ② one this workspace\'s roster lists or its descendants, ③ a Pin; not one only opened elsewhere', async () => {
+	test('PICK-11: Auto shows ① an agent in a workspace location or a folder inside one, worktrees included, and ② a Pin; not one started from this workspace elsewhere, its descendants elsewhere, or one only opened elsewhere', async () => {
 		const model = make();
 		agents.add(run(1));
 		agents.add(run(2, { cwd: '/shop/src/api' }));
 		agents.add(run(3, { cwd: LOGIN.path }));
-		agents.add(run(4, { cwd: ELSEWHERE.path, member: true }));
+		// Started by this workspace's person, then its agents: shown only where they work in the workspace
+		agents.add(run(4, { cwd: ELSEWHERE.path }));
 		agents.add(run(5, { cwd: ELSEWHERE.path, creator: key(4), origin: 'agent' }));
-		agents.add(run(6, { cwd: ELSEWHERE.path, creator: key(5), origin: 'agent' }));
+		agents.add(run(6, { cwd: MAIN.path, creator: key(5), origin: 'agent' }));
 		agents.add(run(7, { cwd: ELSEWHERE.path, pin: 'pin-7' }));
 		agents.add(run(8, { cwd: ELSEWHERE.path }));
 		agents.add(run(9, { cwd: MAIN.path, framework: { reference: { machine_id: 'devbox', agent_id: 'a9' }, state: 'idle', local: false } }));
 		await tick();
 		const shown = names(model.state());
-		// Pins first (VIEW-41). A window without a folder keeps ② and ③
+		// Pins first (VIEW-41). A window without a folder shows its Pins alone
 		locations.workspace = [];
 		agents.update(key(1), state(1, 'idle'), 'lifecycle');
 		await tick();
 		assert.deepStrictEqual([shown, names(model.state()), model.count({ kind: 'all' }), model.count({ kind: 'workspace' })], [
-			['Agent 7', 'Agent 1', 'Agent 2', 'Agent 3', 'Agent 4', 'Agent 5', 'Agent 6'], ['Agent 7', 'Agent 4', 'Agent 5', 'Agent 6'], 9, 4
+			['Agent 7', 'Agent 1', 'Agent 2', 'Agent 3', 'Agent 6'], ['Agent 7'], 9, 1
 		]);
 	});
 
@@ -329,7 +330,7 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 	});
 
 	test('VIEW-43: a reload keeps the selected card by its agent reference, telling apart the same agent number on two machines', async () => {
-		const on = (machine: string, n: number, id: string): RunFacts => ({ ...run(n), id, member: true, framework: { reference: { machine_id: machine, agent_id: `a${n}` }, state: 'idle', local: machine === HERE } });
+		const on = (machine: string, n: number, id: string): RunFacts => ({ ...run(n), id, pin: `pin-${machine}`, framework: { reference: { machine_id: machine, agent_id: `a${n}` }, state: 'idle', local: machine === HERE } });
 		agents.add(on(HERE, 1, 'first-here'));
 		agents.add(on('gpu', 1, 'first-gpu'));
 		let model = make();

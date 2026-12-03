@@ -1078,7 +1078,7 @@ function nowOf(): number {
 	return state.clockAt === undefined ? Date.now() : state.clockAt + Math.max(0, performance.now() - stateReceivedAt);
 }
 
-/** What a screen reader is told of a card beyond its label (VIEW-39): its session's title where it has one, reference, start and path. */
+/** What a screen reader is told of a card beyond its label (VIEW-39): its session's name where it has one, reference, start and path. */
 function descriptionOf(card: Card): string {
 	return [
 		card.session ? strings.session.replace('{0}', () => card.session!) : '',

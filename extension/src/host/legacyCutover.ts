@@ -48,6 +48,8 @@ interface LegacyRunIdentity {
 	readonly builtIn?: string;
 	readonly sessionId?: string;
 	readonly pin?: string;
+	/** Its name in 0.1.5, for an agent that starts again without a saved session (WIN-28). */
+	readonly name?: string;
 }
 
 interface ObservedRun {
@@ -90,6 +92,7 @@ export interface StoppedRun {
 	readonly sessionId?: string;
 	/** The ID of the workspace's saved Pin that holds it, where one does. */
 	readonly pin?: string;
+	readonly name?: string;
 }
 
 export interface LegacyStop {
@@ -170,7 +173,7 @@ function nonempty(value: unknown): value is string {
 
 function isLegacyRunIdentity(value: unknown): value is LegacyRunIdentity {
 	return isJsonObject(value) && nonempty(value.environment) && nonempty(value.cli) && nonempty(value.cwd)
-		&& [value.builtIn, value.sessionId, value.pin].every(field => field === undefined || nonempty(field));
+		&& [value.builtIn, value.sessionId, value.pin, value.name].every(field => field === undefined || nonempty(field));
 }
 
 function validPid(value: unknown): value is number {
@@ -321,7 +324,9 @@ async function verifiedListenerLock(socket: string, pid: number): Promise<number
 function observed({ endpoint, incarnation }: Listing, { run, owner, pid, startedAt, cwd, meta, uncertain }: RunInfo): ObservedRun {
 	const { socket, protocol } = endpoint;
 	const { environment, cli, builtIn, pin, sessionId } = meta;
-	const identity = { environment, cli, cwd: nonempty(meta.cwd) ? meta.cwd : cwd, builtIn, pin, sessionId };
+	// A name 0.1.5 left empty is no reason to lose the rest of the identity
+	const name = nonempty(meta.name) ? meta.name : undefined;
+	const identity = { environment, cli, cwd: nonempty(meta.cwd) ? meta.cwd : cwd, builtIn, pin, sessionId, ...name ? { name } : {} };
 	return { socket, protocol, run, owner, pid, startedAt: pid > 0 ? startedAt : undefined, incarnation, approved: false,
 		identity: isLegacyRunIdentity(identity) ? identity : undefined, uncertain: uncertain ? true : undefined };
 }
@@ -403,10 +408,24 @@ async function reconcile(before: CutoverRecord, scan: Scan, relevant: (row: Obse
 	return { ...before, runs: [...runs.values()] };
 }
 
-/** WIN-28: a saved Pin can handle a stopped run's resume only if it has a saved session. */
+/**
+ * WIN-25: a Pin that 0.1.5 saved before its CLI named the conversation takes the session of the one agent it holds, so that
+ * the conversation comes back rather than a new one.
+ */
+function withHeldSession(pin: Pin, runs: readonly ObservedRun[]): Pin {
+	if (pin.conversation.sessionId || !isLegacySessionPin(pin)) { return pin; }
+	const sessions = new Set(runs.flatMap(({ identity }) => identity?.sessionId && identity.pin === pin.id
+		&& identity.environment === pin.conversation.environment && identity.cli === pin.conversation.cli
+		&& isSameFolder(identity.cwd, pin.cwd) ? [identity.sessionId] : []));
+	if (sessions.size !== 1) { return pin; }
+	const [sessionId] = sessions;
+	return { ...pin, conversation: { ...pin.conversation, sessionId } };
+}
+
+/** WIN-28: the saved Pin that holds a stopped run, by its ID, or else by its exact session: Pin restoration brings that run back. */
 function pinOf(pins: readonly Pin[], identity: LegacyRunIdentity | undefined): Pin | undefined {
 	if (!identity) { return undefined; }
-	return pins.find(pin => pin.conversation.sessionId && pin.id === identity.pin && pin.conversation.environment === identity.environment)
+	return pins.find(pin => pin.id === identity.pin && pin.conversation.environment === identity.environment)
 		?? (identity.sessionId ? pins.find(pin => isLegacySessionPin(pin) && sameConversation(pin, identity)) : undefined);
 }
 
@@ -460,7 +479,8 @@ export async function stopLegacyRuns(home: string, owner: string): Promise<Legac
 		}
 		if (!frozenPins(record, owner)) {
 			const source = readLegacyPins(legacyStateFile(home, owner)) ?? { pins: [], unrecognized: [] };
-			record = { ...record, snapshots: { ...record.snapshots, [owner]: source.pins },
+			const held = live.flatMap(each => each.runs);
+			record = { ...record, snapshots: { ...record.snapshots, [owner]: source.pins.map(pin => withHeldSession(pin, held)) },
 				unrecognizedPins: { ...record.unrecognizedPins, [owner]: source.unrecognized } };
 		}
 		save(home, before, record);
@@ -486,7 +506,7 @@ export async function stopLegacyRuns(home: string, owner: string): Promise<Legac
 			}
 			const identity = now.identity ?? run.identity;
 			stopped.push({ run: run.run, cli: identity?.cli ?? '', cwd: identity?.cwd ?? '', sessionId: identity?.sessionId,
-				pin: pinOf(pins, identity)?.id });
+				pin: pinOf(pins, identity)?.id, ...identity?.name ? { name: identity.name } : {} });
 		}
 		return { stopped, unconfirmed, facts };
 	}, JOURNAL_WAIT_MS);
@@ -527,13 +547,28 @@ function sameReference(expected: AgentRef, actual: AgentRef | undefined): actual
 	return actual !== undefined && expected.agent_id === actual.agent_id && expected.machine_id === actual.machine_id;
 }
 
+/**
+ * WIN-30: records the exits it can confirm of the legacy agents that may hold the Pin, and answers whether one may still
+ * hold it or a supervisor could not be read. The caller holds the journal's lock.
+ */
+async function heldAfterScan(home: string, before: CutoverRecord, pin: LegacySessionPin): Promise<{ readonly checked: CutoverRecord; readonly held: boolean }> {
+	const fresh = await scan(home, before);
+	const relevant = (row: ObservedRun) => affectsPin(pin, row);
+	const checked = await reconcile(before, fresh, relevant);
+	save(home, before, checked);
+	const live = fresh.listings.some(listing => listing.runs.some(row => !row.exited && relevant(observed(listing, row))));
+	const pending = checked.runs.some(row => row.stop !== 'confirmed' && relevant(row));
+	return { checked, held: live || pending || fresh.unavailable.length > 0 || fresh.listings.some(row => row.unavailable !== undefined) };
+}
+
 /** Shared conversion progress remains in the adapter after a workspace consumes its own Pin. */
 export function legacyPinMigration(home: string, owner: string): LegacyPinMigration {
 	const file = journal(home);
 	return {
 		snapshot: () => frozenPins(readCutover(home), owner),
+		held: pin => withLongFileLock(file, async () => (await heldAfterScan(home, readCutover(home), pin)).held, JOURNAL_WAIT_MS),
 		async recover(pin, previousAttempt, perform, reconcileAttempt, reconcilePrevious): Promise<LegacyPinOutcome> {
-			// WIN-30: a legacy Pin without a saved session cannot authorize a fresh launch.
+			// Pin restoration starts a Pin without a saved session again itself (AGENT-31): it has no session to share.
 			if (!pin.conversation.sessionId) { return { kind: 'skipped' }; }
 			const select = (record: CutoverRecord): {
 				readonly key: string;
@@ -557,16 +592,10 @@ export function legacyPinMigration(home: string, owner: string): LegacyPinMigrat
 				const existing = select(before);
 				// The workspace inspects an already confirmed reference before adoption. No legacy effect is needed.
 				if (existing?.reference) { return existing; }
-				const fresh = await scan(home, before);
-				const relevant = (row: ObservedRun) => affectsPin(pin, row);
-				const checked = await reconcile(before, fresh, relevant);
-				save(home, before, checked);
+				const { checked, held } = await heldAfterScan(home, before, pin);
 				const current = select(checked);
 				if (current?.reference) { return current; }
-				const live = fresh.listings.some(listing => listing.runs.some(row =>
-					!row.exited && relevant(observed(listing, row))));
-				const pending = checked.runs.some(row => row.stop !== 'confirmed' && relevant(row));
-				if (live || pending || fresh.unavailable.length || fresh.listings.some(row => row.unavailable)) { return; }
+				if (held) { return; }
 				return current;
 			}, JOURNAL_WAIT_MS);
 			const selection = readHistorical() ?? await observe();

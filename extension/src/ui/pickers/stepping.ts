@@ -44,6 +44,8 @@ interface TextOptions {
 	readonly valueSelection?: readonly [number, number];
 	/** What to type, the step's only words of its own: VS Code's line under the box says how to go on (EXT-7). */
 	readonly placeholder?: string;
+	/** A line under the box that stays while the person types, where the step has more to say than what to type. */
+	readonly prompt?: string;
 	readonly back?: boolean;
 	/** Whether `value` is only where typing starts, as a branch prefix: nothing is said of it until it is edited or Enter is pressed. */
 	readonly pristine?: boolean;
@@ -115,6 +117,7 @@ export class Flow {
 		input.value = options.value;
 		input.valueSelection = options.valueSelection ? [...options.valueSelection] : [0, options.value.length];
 		input.placeholder = options.placeholder;
+		input.prompt = plainOf(options.prompt);
 		input.buttons = options.back ? [vscode.QuickInputButtons.Back] : [];
 		/** The text the slower check last answered for, and whether it can be taken; a newer check supersedes an older one. */
 		let checked: { readonly value: string; readonly ok: boolean } | undefined;
@@ -148,7 +151,7 @@ export class Flow {
 				input.busy = false;
 				checked = { value, ok: !found.problem };
 				input.validationMessage = plainOf(found.problem);
-				input.prompt = plainOf(found.prompt);
+				input.prompt = plainOf(found.prompt ?? options.prompt);
 				setActions(found.problem ? [] : found.actions ?? []);
 			})();
 			pending = { value, done };
@@ -161,7 +164,7 @@ export class Flow {
 			setActions([]);
 			clearTimeout(timer);
 			input.busy = false;
-			input.prompt = undefined;
+			input.prompt = plainOf(options.prompt);
 			const problem = options.validate?.(value);
 			input.validationMessage = plainOf(problem);
 			if (problem || !options.check) {
@@ -295,6 +298,8 @@ export function pickLoaded<T extends vscode.QuickPickItem>(flow: Flow, deps: { r
 	readonly accepts?: (row: T) => boolean;
 	readonly back?: boolean;
 	readonly matchesHidden?: (row: T, query: string) => boolean;
+	/** Whether a failed load leaves the step up with the rows it has, rather than going back or ending the flow (PICK-25). */
+	readonly staysOnFailure?: boolean;
 }) {
 	return flow.pick<T>({
 		title: options.title, placeholder: options.placeholder, items: options.initial ?? [], busy: true,
@@ -319,7 +324,9 @@ export function pickLoaded<T extends vscode.QuickPickItem>(flow: Flow, deps: { r
 			const search = matchesHidden && picker.onDidChangeValue(showRows);
 			const failed = (error: unknown) => {
 				if (open) {
-					if (options.back) { goBack(); } else { flow.close(); }
+					if (options.staysOnFailure) { picker.busy = false; }
+					else if (options.back) { goBack(); }
+					else { flow.close(); }
 					deps.notifyError(error);
 				}
 			};

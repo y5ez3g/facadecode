@@ -52,6 +52,8 @@ interface LegacyPinRecovery {
 	readonly reports?: readonly LegacyPinReport[];
 	readonly commits?: readonly { readonly id: string; readonly reference: AgentRef }[];
 	readonly removed?: readonly string[];
+	/** The request ID each carried Pin without a saved session starts again with (AGENT-26, AGENT-31). */
+	readonly restarts?: readonly { readonly id: string; readonly requestId: string }[];
 }
 
 interface LegacyPinReport {
@@ -288,7 +290,9 @@ function readLegacyPinRecovery(file: string): LegacyPinRecovery | undefined {
 			isJsonObject(report) && isIdentity(report.id) && typeof report.reason === 'string'))
 		|| value.commits !== undefined && (!Array.isArray(value.commits) || !value.commits.every(commit =>
 			isJsonObject(commit) && isIdentity(commit.id) && isRef(commit.reference)))
-		|| value.removed !== undefined && (!Array.isArray(value.removed) || !value.removed.every(isIdentity))) {
+		|| value.removed !== undefined && (!Array.isArray(value.removed) || !value.removed.every(isIdentity))
+		|| value.restarts !== undefined && (!Array.isArray(value.restarts) || !value.restarts.every(restart =>
+			isJsonObject(restart) && isIdentity(restart.id) && isIdentity(restart.requestId)))) {
 		throw invalidPinRecord(file);
 	}
 	return value as unknown as LegacyPinRecovery;
@@ -482,6 +486,37 @@ export class FrameworkWorkspace implements Disposable {
 		});
 	}
 
+	/** The request ID a carried Pin without a saved session last started again with, if any (AGENT-26). */
+	legacyPinRestart(pin: LegacySessionPin): string | undefined {
+		return this.readLegacyRecovery()?.restarts?.find(restart => restart.id === pin.id)?.requestId;
+	}
+
+	/** Reserve a carried Pin's start without a session, or confirm that the same DAPI-28 request ID still belongs to it (AGENT-26). */
+	beginLegacyPinRestart(pin: LegacySessionPin, requestId: string): boolean {
+		return withWorkspaceLock(this.file, () => {
+			const roster = readRoster(this.file) ?? EMPTY;
+			const recovery = this.readLegacyRecovery();
+			if (!recovery?.pending.some(each => each.id === pin.id && sameLegacyIntent(each, pin))
+				|| recovery.removed?.includes(pin.id) || roster.pins.some(each => each.id === pin.id)) {
+				return false;
+			}
+			const saved = recovery.restarts?.find(restart => restart.id === pin.id);
+			if (saved) { return saved.requestId === requestId; }
+			this.writeLegacyRecovery({ ...recovery, restarts: [...recovery.restarts ?? [], { id: pin.id, requestId }] });
+			return true;
+		});
+	}
+
+	/** A refusal of the start itself frees the carried Pin for the next opening (AGENT-26). */
+	clearLegacyPinRestart(pin: LegacySessionPin, requestId: string): void {
+		withWorkspaceLock(this.file, () => {
+			const recovery = this.readLegacyRecovery();
+			if (recovery?.restarts?.some(restart => restart.id === pin.id && restart.requestId === requestId)) {
+				this.writeLegacyRecovery({ ...recovery, restarts: recovery.restarts.filter(restart => restart.id !== pin.id) });
+			}
+		});
+	}
+
 	clearLegacyPinAttempt(pin: LegacySessionPin): void {
 		withWorkspaceLock(this.file, () => {
 			const recovery = this.readLegacyRecovery();
@@ -654,31 +689,15 @@ export class FrameworkWorkspace implements Disposable {
 
 	reconcile(records: readonly AgentInfo[], absent: readonly AgentRef[]): void {
 		const missing = new Set(absent.map(refKey));
-		const children = new Map<string, AgentRef[]>();
 		const observed = new Map<string, AgentInfo>();
 		for (const record of records) {
 			if (record.type === 'managed' && !record.unreachable) {
 				observed.set(refKey(record.reference), record);
 			}
-			if (!record.creator) { continue; }
-			const parent = refKey(record.creator);
-			const siblings = children.get(parent) ?? [];
-			siblings.push(identityOf(record.reference));
-			children.set(parent, siblings);
 		}
+		// An agent another agent started joins no roster: only the workspace's own starts, resumes and Pins do (AGENT-2)
 		this.edit(latest => {
-			const seen = new Set([...latest.members, ...latest.hidden].map(refKey));
-			const members = [...latest.members];
-			const ancestry = [...members, ...latest.hidden];
-			for (const parent of ancestry) {
-				for (const child of children.get(refKey(parent)) ?? []) {
-					const key = refKey(child);
-					if (seen.has(key)) { continue; }
-					seen.add(key);
-					members.push(child);
-					ancestry.push(child);
-				}
-			}
+			const members = latest.members;
 			const pinned = new Set(latest.pins.map(pin => refKey(refOf(pin))));
 			const exists = (ref: AgentRef) => !latest.imported || !missing.has(refKey(ref));
 			const pins = latest.pins.map(pin => {
@@ -826,6 +845,7 @@ export class FrameworkWorkspace implements Disposable {
 				reports: recovery.reports?.filter(report => !ids.has(report.id)),
 				commits: recovery.commits?.filter(commit => !ids.has(commit.id)),
 				removed: recovery.removed?.filter(id => !ids.has(id)),
+				restarts: recovery.restarts?.filter(restart => !ids.has(restart.id)),
 			});
 		}
 	}

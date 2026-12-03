@@ -54,7 +54,7 @@ suite('Entry icons (VIEW-16)', () => {
 		const agent = {
 			id: 'here/a1', alias: 'a1', address: 'a1@here', name: 'Agent 1', cli: 'Codex · work', displayName: 'Codex · work', command: 'codex',
 			location: 'here:/shop', cwd: '/shop', environment: 'machine:here', yolo: true, createdAt: 1,
-			activity: 'working', reporting: true, root: 'here/a1', origin: 'human', tools: 'available', member: true,
+			activity: 'working', reporting: true, root: 'here/a1', origin: 'human', tools: 'available',
 			framework: { reference: { machine_id: 'here', agent_id: 'a1' }, state: 'working', local: true }
 		} satisfies RunFacts;
 		let icon = 'codex';
@@ -70,7 +70,9 @@ suite('Entry icons (VIEW-16)', () => {
 					setPinned: async () => undefined, rename: async () => undefined },
 				locations: { snapshot: () => ({ locations: [], folders: [], pending: false }), resolve: () => undefined,
 					refresh: async () => undefined, onDidChange: emitter.event,
-					workspaceLocations: () => [], placeOf: () => assert.fail(), locationAt: () => undefined, readFolder: () => assert.fail() },
+					// The agent works in the workspace's folder, so Auto shows its card (PICK-11)
+					workspaceLocations: () => [{ machine: 'here', path: '/shop', kind: 'folder', label: 'shop' }], placeOf: () => assert.fail(),
+					locationAt: () => undefined, readFolder: () => assert.fail() },
 				pickers: { hostMachineId: () => 'here', machines: () => [], icons: () => icon } as never,
 				onDidActivate: emitter.event, onDidChangeSettings: settings.event, openSettings: async () => undefined,
 				workspaceState: { get: () => undefined, update: async () => undefined },

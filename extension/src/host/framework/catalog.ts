@@ -2,6 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { DaemonOperations } from '../../base/frameworkProtocol';
@@ -27,6 +28,23 @@ interface LocationOptions {
 	readonly list: (args: LocationListArgs) => Promise<LocationListResult>;
 	readonly log: LogPort;
 	readonly hostMachineId: () => string;
+	/** Whether a workspace folder is gone from this machine - deleted since the window opened - which leaves it no locations (PICK-56). */
+	readonly gone: (folder: string) => Promise<boolean>;
+}
+
+/** Whether `folder` is a folder on this machine's disk; one that cannot be checked is not (PICK-16). */
+export async function isFolderOnDisk(folder: string): Promise<boolean> {
+	return fs.promises.stat(folder).then(info => info.isDirectory(), () => false);
+}
+
+/** Whether `folder` is gone from this machine's disk or is no folder now; one that cannot be checked is not (PICK-56). */
+export async function folderGone(folder: string): Promise<boolean> {
+	try {
+		return !(await fs.promises.stat(folder)).isDirectory();
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException | undefined)?.code;
+		return code === 'ENOENT' || code === 'ENOTDIR';
+	}
 }
 
 /** Facade Framework's locations for this workspace, associated with their source roots (PICK-54). */
@@ -217,15 +235,28 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 			const { locations } = await this.options.list({ folders: folders.map(folder => folder.path) });
 			return { rows: locations, workspaceRows: locations };
 		} catch (error) {
-			if (folders.length === 1) { throw error; }
-			const results = await Promise.allSettled(folders.map(folder => this.options.list({ folders: [folder.path] })));
+			// Each folder on its own: one gone from the disk has no locations, and one that cannot be read keeps what memory has (PICK-56)
+			const readAlone = async (folder: WorkspaceFolderInfo): Promise<LocationRows> => {
+				try {
+					// A single folder was read on its own already
+					if (folders.length === 1) { throw error; }
+					return (await this.options.list({ folders: [folder.path] })).locations;
+				} catch (failure) {
+					if (await this.options.gone(folder.path)) {
+						this.options.log.event(`Workspace folder ${folder.path} no longer exists: it has no working locations.`);
+						return [];
+					}
+					throw failure;
+				}
+			};
+			const results = await Promise.allSettled(folders.map(readAlone));
 			if (results.every(result => result.status === 'rejected')) { throw error; }
 			const rows = results.flatMap((result, index) => {
-				if (result.status === 'fulfilled') { return result.value.locations; }
+				if (result.status === 'fulfilled') { return result.value; }
 				this.options.log.event(`Could not read working locations for ${folders[index].path}: ${messageOf(result.reason)}`);
 				return [];
 			});
-			const workspaceRows = results.flatMap((result, index) => result.status === 'fulfilled' ? result.value.locations
+			const workspaceRows = results.flatMap((result, index) => result.status === 'fulfilled' ? result.value
 				: this.workspaceRows.filter(row => row.source_folder !== undefined && isEqualPath(row.source_folder, folders[index].path)));
 			return { rows, workspaceRows };
 		}

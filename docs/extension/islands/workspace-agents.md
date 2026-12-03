@@ -50,7 +50,7 @@ It never does these:
 - Call `agent.remove`, or delete a worktree, a session or a record of Facade Framework's.
 - Draw a card, a picker or a tab: the panel draws the facts it gives, the pickers send the person's choices to it,
   and Terminal view opens, marks and closes the tabs it asks for.
-- Decide which cards a filter shows: it gives each card `member` and `pin`, and the panel's model applies Auto.
+- Decide which cards a filter shows: it gives each card its folder and `pin`, and the panel's model applies Auto.
 - Read or write `facade.json`, but for the one read of an entry's `type` that a carried 0.1.5 Pin needs
   (`legacyRecovery.ts` `verifyBuiltIn`).
 - Stop 0.1.5's agents or read its supervisors: the upgrade from 0.1.5 is the migration island's.
@@ -96,7 +96,7 @@ performs it runs `restoreFrameworkPins` and then the carried Pins, and saves the
 then opens its running pinned agents' tabs, and reports the failures where it performed the round.
 
 **A record changes.** Each snapshot and change of the agents watch updates the records by machine. `reconcile`
-adds the descendants of members to the roster, drops members whose machine's complete list lost them, and saves a
+drops members whose machine's complete list lost them, and saves a
 pinned agent's name and session in its Pin; `render` makes the cards from the running managed records, closes the
 tabs of agents that ended or ran again, keeps each tab's mark in step with its Pin, and fires one change per card. A
 `crashed` end of an agent that Auto shows becomes the crash notification.
@@ -120,8 +120,8 @@ Exports other islands use, from `extension/islands.json` `interfaces`:
 | `resolveWorkspaceRecord` | `record/workspace.ts` | migration (`host/implementation.ts`) | The key a URI resolves to, without writing |
 
 Between the island's own parts: `FrameworkWorkspace` and `WorkspacePinFailure` (Roster and Pins to Agent operations);
-`restoreFrameworkPins`, `recoverLegacyPin`, `matchesLegacyPin` and `confirmsLegacyResume` (Pin recovery to Agent
-operations).
+`restoreFrameworkPins`, `recoverLegacyPin`, `matchesLegacyPin`, `confirmsLegacyResume`, `verifyLegacyRestart` and
+`LegacySessionGone` (Pin recovery to Agent operations).
 
 `FrameworkAgents` as other islands see it:
 

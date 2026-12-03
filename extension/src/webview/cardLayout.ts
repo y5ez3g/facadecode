@@ -92,8 +92,9 @@ function show(element: HTMLElement, fitted: FittedText): void {
 }
 
 /**
- * Fit one card's name from its original string, so widening or updating it never truncates an already shortened value: as much of
- * `fullName` as fits beside what else is on the line - its short ID and Pin, whole - ending in an ellipsis where it is cut (VIEW-14).
+ * Fit one card's name from its original string, so widening or updating it never truncates an already shortened value: all of
+ * `fullName` where the line holds it, else as much as fits, ending in an ellipsis. The full reference after a repeated name takes
+ * only what the name leaves, cut at its end, and is not shown where that cannot hold its first character and an ellipsis (VIEW-14).
  */
 export function fitCardTop(top: HTMLElement, name: HTMLElement, fullName: string): void {
 	// Not laid out - its view hidden - a card keeps what it shows, or its whole name, until it is
@@ -108,13 +109,21 @@ export function fitCardTop(top: HTMLElement, name: HTMLElement, fullName: string
 	const gap = parseFloat(line.columnGap) || 0;
 	// The Pin and the buttons sit over the line's end at the card's corner, out of its flow: its padding keeps their room (VIEW-14)
 	let reserved = (parseFloat(line.paddingLeft) || 0) + (parseFloat(line.paddingRight) || 0);
+	const reference = top.querySelector<HTMLElement>(':scope > .short-id');
 	for (const other of top.children) {
 		const style = getComputedStyle(other);
-		if (other !== name && style.position !== 'absolute' && other.getClientRects().length) {
-			// Its whole width, though the line may cut it: the name gives way first (VIEW-14)
+		if (other !== name && other !== reference && style.position !== 'absolute' && other.getClientRects().length) {
 			reserved += Math.max(other.getBoundingClientRect().width, other.scrollWidth) + (parseFloat(style.marginRight) || 0) + gap;
 		}
 	}
+	const room = Math.floor(top.clientWidth - reserved);
 	const shownName = fullName.replace(/\s+/g, ' ');
-	show(name, fit(shownName, Math.max(0, Math.min(measureName(shownName), Math.floor(top.clientWidth - reserved))), measureName));
+	const fitted = fit(shownName, Math.max(0, Math.min(measureName(shownName), room)), measureName);
+	show(name, fitted);
+	if (reference) {
+		// The name keeps its room; the reference has what is left, which the line cuts at its end (VIEW-14)
+		const text = reference.textContent ?? '';
+		const first = [...graphemes.segment(text)][0]?.segment ?? '';
+		reference.hidden = room - fitted.width - gap < measureIn(reference)(`${first}…`);
+	}
 }

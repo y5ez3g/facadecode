@@ -21,7 +21,7 @@ suite('Workspace locations (PICK-55)', () => {
 			file: (path: string) => ({ path })
 		}
 	};
-	const { FrameworkLocations } = withModules({ vscode })<typeof import('../host/framework/catalog')>(require.resolve('../host/framework/catalog'));
+	const { FrameworkLocations, folderGone } = withModules({ vscode })<typeof import('../host/framework/catalog')>(require.resolve('../host/framework/catalog'));
 
 	test('PICK-13, PICK-54, PICK-55: the watch learns new folders and refreshes the workspace for local arrivals outside it', async () => {
 		const worktree = '/shop.worktrees/handoff';
@@ -38,7 +38,8 @@ suite('Workspace locations (PICK-55)', () => {
 				const folder = args.folders?.[0] ?? assert.fail('expected folder');
 				return { locations: folder === SHOP.path ? rows : [{ location_id: 'other', path: folder, label: folder, kind: 'folder' }] };
 			},
-			log: { event: assert.fail }
+			log: { event: assert.fail },
+			gone: async () => false
 		});
 		try {
 			await locations.refresh();
@@ -68,7 +69,8 @@ suite('Workspace locations (PICK-55)', () => {
 			list: async args => args.scope?.kind === 'machine'
 				? { locations: [{ location_id: 'r-main', path: '/home/ada/app', label: 'app', kind: 'main' }, { location_id: 'r-wt', path: '/home/ada/app.wt/ui', label: 'ui', kind: 'worktree' }] }
 				: { locations: [main, worktree] },
-			log: { event: assert.fail }
+			log: { event: assert.fail },
+			gone: async () => false
 		});
 		try {
 			await locations.refresh();
@@ -98,7 +100,8 @@ suite('Workspace locations (PICK-55)', () => {
 				{ location_id: 'main', path: canonical, kind: 'main', label: 'main' },
 				{ location_id: 'other', path: path.join(temp.dir, 'unrelated'), kind: 'worktree', label: 'other' }
 			] }),
-			log: { event: assert.fail }
+			log: { event: assert.fail },
+			gone: async () => false
 		});
 		try {
 			const local = await locations.readFolder(HOST, alias);
@@ -125,7 +128,8 @@ suite('Workspace locations (PICK-55)', () => {
 				if (args.folders?.[0] === SHOP.path && ++reads === 1) { await first; }
 				return { locations: [main] };
 			},
-			log: { event: assert.fail }
+			log: { event: assert.fail },
+			gone: async () => false
 		});
 		try {
 			const firstRead = locations.refresh();
@@ -153,13 +157,73 @@ suite('Workspace locations (PICK-55)', () => {
 				calls.push(args);
 				throw args.folders?.length === 2 ? unavailable : new Error('folder unavailable');
 			},
-			log: { event: assert.fail }
+			log: { event: assert.fail },
+			gone: async () => false
 		});
 		try {
 			await assert.rejects(locations.refresh(), { message: unavailable.message });
 			assert.deepStrictEqual(calls, [{ folders: [SHOP.path, guide.path] }, { folders: [SHOP.path] }, { folders: [guide.path] }]);
 		} finally {
 			locations.dispose();
+		}
+	});
+
+	test('PICK-25, PICK-56: a workspace folder deleted since the window opened has no locations, alone or beside one that reads, and its read fails nothing; one that is there and cannot be read still does', async () => {
+		const guide: WorkspaceFolderInfo = { index: 1, name: 'guide', uri: 'file:///guide', path: '/guide' };
+		const main: LocationListResult['locations'][number] = { location_id: 'loc-main', path: SHOP.path, label: 'shop', kind: 'main', source_folder: SHOP.path };
+		let folders = [guide];
+		let deleted = new Set([guide.path]);
+		const logged: string[] = [];
+		const missing = (folder: string) => new Error(`the folder ${folder} does not exist`);
+		const locations = new FrameworkLocations({
+			hostMachineId: () => HOST,
+			folders: () => folders,
+			onDidChangeFolders: new TestEmitter<void>().event,
+			list: async args => {
+				const gone = (args.folders ?? []).find(folder => deleted.has(folder));
+				if (gone !== undefined) { throw missing(gone); }
+				return { locations: args.folders?.includes(SHOP.path) ? [main] : [] };
+			},
+			log: { event: line => logged.push(line) },
+			gone: async folder => deleted.has(folder)
+		});
+		try {
+			await locations.refresh();
+			const alone = [locations.workspaceLocations().length, [...logged]];
+			folders = [SHOP, guide];
+			logged.length = 0;
+			await locations.refresh();
+			const beside = [locations.workspaceLocations().map(location => location.path), [...logged]];
+			// There, but its read fails: the Location step says why (PICK-25)
+			folders = [guide];
+			deleted = new Set();
+			const unreadable = new Error('permission denied');
+			const failing = new FrameworkLocations({
+				hostMachineId: () => HOST, folders: () => folders, onDidChangeFolders: new TestEmitter<void>().event,
+				list: async () => { throw unreadable; }, log: { event: assert.fail }, gone: async () => false
+			});
+			try {
+				await assert.rejects(failing.refresh(), { message: unreadable.message });
+			} finally {
+				failing.dispose();
+			}
+			assert.deepStrictEqual({ alone, beside }, {
+				alone: [0, ['Workspace folder /guide no longer exists: it has no working locations.']],
+				beside: [[SHOP.path], ['Workspace folder /guide no longer exists: it has no working locations.']]
+			});
+		} finally {
+			locations.dispose();
+		}
+	});
+
+	test('PICK-56: a folder is gone where it is not on the disk or is no folder now; one that is there is not', async () => {
+		const { dir, remove } = tempDir('facade-gone-');
+		try {
+			const file = path.join(dir, 'file');
+			fs.writeFileSync(file, '');
+			assert.deepStrictEqual(await Promise.all([dir, file, path.join(dir, 'deleted'), path.join(file, 'below')].map(folderGone)), [false, true, true, true]);
+		} finally {
+			remove();
 		}
 	});
 });

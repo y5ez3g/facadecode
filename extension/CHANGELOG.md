@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Changed
+
+- **Auto** shows the agents working in this workspace's folders and their worktrees, and the agents pinned in it.
+  An agent you unpin leaves **Auto** unless it works in one of those folders.
+  ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+- **New Agent...** lists only the CLIs you can start. A problem in your settings file shows once in a notification
+  with **Edit in facade.json**. ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+- The panel's title bar shows **Filter Agents...**, **Resume Agent...** and **New Agent...** once Facade Code is ready.
+  ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+- An agent's details show its session name, or `-` until the CLI names the session.
+  ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+- When two agents share a name, the card keeps the name whole and shortens the agent reference after it.
+  ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+- Cards no longer show a focus frame. ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+- **Add Machine...** accepts `--bidirectional` anywhere in what you type.
+  ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+
+### Fixed
+
+- Upgrading from 0.1.5 starts an agent without a saved session again, in the same folder with the same CLI and
+  name, and keeps its Pin. ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+- **New Agent...** and its **Location** step work in a window whose workspace folder was deleted.
+  ([#132](https://github.com/y5ez3g/facadecode/pull/132))
+
 ## 0.1.6
 
 Facade Extension 0.1.6 includes Facade Framework 0.0.3.

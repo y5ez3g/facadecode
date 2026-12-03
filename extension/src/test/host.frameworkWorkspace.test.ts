@@ -195,7 +195,7 @@ suite('Facade Framework workspace roster (AGENT-1)', () => {
 				home: temp.dir, log: { event: assert.fail },
 				legacy: { pins: owner => {
 					sources.push(owner);
-					return { snapshot: () => undefined, recover: async () => ({ kind: 'deferred' }) };
+					return { snapshot: () => undefined, held: async () => true, recover: async () => ({ kind: 'deferred' }) };
 				} },
 			});
 		};
@@ -335,6 +335,43 @@ suite('Facade Framework workspace roster (AGENT-1)', () => {
 		}
 	});
 
+	test('a carried Pin without a saved session keeps one restart request ID until its conversion is saved (AGENT-26, AGENT-31, DATA-6)', async () => {
+		const temp = tempDir('fd-framework-restart-');
+		const { FrameworkWorkspace } = withModules({ vscode: { EventEmitter: TestEmitter, l10n: { t: (text: string) => text } } })
+			<typeof import('../host/framework/workspace')>(require.resolve('../host/framework/workspace'));
+		const previous = path.join(temp.dir, '0123456789abcdef');
+		fs.mkdirSync(previous);
+		const legacyFile = path.join(previous, 'workspace-state.json');
+		const carried = { id: 'legacy-pin', location: 'folder', cwd: '/work', name: 'Ion', conversation: { environment: 'local', cli: 'codex' } };
+		fs.writeFileSync(legacyFile, JSON.stringify({ 'facade.pins': [carried] }));
+		const workspace = new FrameworkWorkspace(temp.dir, { file: legacyFile }, { event: assert.fail });
+		const first = `start-${Date.now()}-${'a'.repeat(32)}`;
+		const record = () => JSON.parse(fs.readFileSync(path.join(temp.dir, 'orchestrator-legacy-pins.json'), 'utf8'));
+		try {
+			await workspace.loadLocalPins();
+			assert.deepStrictEqual(workspace.pendingLegacyPins(), [carried]);
+			assert.strictEqual(workspace.legacyPinRestart(carried), undefined);
+			assert.ok(workspace.beginLegacyPinRestart(carried, first), 'the first start reserves the Pin');
+			assert.ok(workspace.beginLegacyPinRestart(carried, first), 'the same request ID may be sent again');
+			assert.ok(!workspace.beginLegacyPinRestart(carried, `start-${Date.now()}-${'b'.repeat(32)}`), 'only one start is made');
+			assert.strictEqual(workspace.legacyPinRestart(carried), first);
+			workspace.clearLegacyPinRestart(carried, 'another-request');
+			assert.strictEqual(workspace.legacyPinRestart(carried), first, 'another request does not free it');
+			workspace.clearLegacyPinRestart(carried, first);
+			assert.strictEqual(workspace.legacyPinRestart(carried), undefined, 'a refused start frees it for the next opening');
+			assert.ok(workspace.beginLegacyPinRestart(carried, first));
+			assert.deepStrictEqual(record().restarts, [{ id: carried.id, requestId: first }]);
+			const converted = { ...carried, machine_id: local, agent: 'a7', conversation: { environment: `machine:${local}`, cli: 'codex' } };
+			assert.ok(workspace.importLegacyPin(carried, converted));
+			assert.deepStrictEqual(workspace.snapshot().pins, [converted]);
+			assert.deepStrictEqual([workspace.pendingLegacyPins(), record().restarts], [[], []], 'the conversion consumes the carried Pin and its request ID');
+			assert.ok(!workspace.beginLegacyPinRestart(carried, first), 'a converted Pin starts no more');
+		} finally {
+			workspace.dispose();
+			temp.remove();
+		}
+	});
+
 	test('an unrecognized legacy recovery file leaves ordinary Pins usable and preserves the file', async () => {
 		for (const original of ['{broken', '{"version":2,"data":"future recovery"}\n']) {
 			const temp = tempDir('fd-framework-sidecar-');
@@ -412,20 +449,21 @@ suite('Facade Framework workspace roster (AGENT-1)', () => {
 			first.show(peer);
 			assert.deepStrictEqual(first.snapshot().members, [localAgent, remote, peer]);
 
+			// The agents a member started, and theirs, join no roster (AGENT-2)
 			const known = [info(localAgent), info(peer), info(grandchild, child), info(child, remote)];
 			other.reconcile(known, []);
-			assert.deepStrictEqual(other.snapshot().members, [localAgent, remote, peer, child, grandchild]);
+			assert.deepStrictEqual(other.snapshot().members, [localAgent, remote, peer]);
 			other.reconcile(known, [remote]);
-			assert.deepStrictEqual(other.snapshot().members, [localAgent, peer, child, grandchild]);
+			assert.deepStrictEqual(other.snapshot().members, [localAgent, peer]);
 			first.forget(peer);
-			assert.deepStrictEqual(first.snapshot().members, [localAgent, child, grandchild]);
+			assert.deepStrictEqual(first.snapshot().members, [localAgent]);
 
 			const startedElsewhere = ref(gpu, 'a11');
 			first.show(startedElsewhere);
 			other.reconcile(known, []);
-			assert.deepStrictEqual(other.snapshot().members, [localAgent, child, grandchild, startedElsewhere]);
+			assert.deepStrictEqual(other.snapshot().members, [localAgent, startedElsewhere]);
 			other.reconcile([...known, info(startedElsewhere)], []);
-			assert.deepStrictEqual(other.snapshot().members, [localAgent, child, grandchild, startedElsewhere]);
+			assert.deepStrictEqual(other.snapshot().members, [localAgent, startedElsewhere]);
 
 			const pin = (target: AgentRef, id: string) => other.savePin({
 				id, machine_id: target.machine_id, agent: target.agent_id, location: 'folder', cwd: '/work', name: id,

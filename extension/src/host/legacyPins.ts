@@ -44,6 +44,8 @@ export type LegacyPinOutcome = { readonly kind: 'skipped' } | { readonly kind: '
 
 export interface LegacyPinMigration {
 	snapshot(): LegacyPinInput | undefined;
+	/** Whether a legacy agent may still hold the Pin, or a legacy supervisor could not be read: the Pin waits (WIN-30). */
+	held(pin: LegacySessionPin): Promise<boolean>;
 	recover(pin: LegacySessionPin, previousAttempt: () => { readonly attempted: boolean; readonly reference?: AgentRef },
 		perform: (reservation: SharedPinRecovery) => Promise<AgentRef>,
 		reconcile?: (attempt: LegacyResumeAttempt) => Promise<AgentRef | undefined>,

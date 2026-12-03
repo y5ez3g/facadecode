@@ -5,7 +5,6 @@
 // New Agent (PICK-15, PICK-16, PICK-24, AGENT-4, PICK-18): the usable CLIs of the location's machine, then where and as whom the agent will work; choosing a
 // CLI sends one `agent.start`.
 
-import { stat } from 'fs/promises';
 import * as os from 'os';
 import * as vscode from 'vscode';
 import { clauseOf, messageOf } from '../../base/errors';
@@ -28,6 +27,8 @@ export interface LaunchPickerDeps {
 	readonly locations: LocationCatalog;
 	/** LaunchLocationHistory's: the root's start receipt writes them (PICK-23); New Agent only reads them. */
 	readonly preferences: { preferences(): LaunchPreferences };
+	/** Whether a path is a folder on this machine's disk now (PICK-16). */
+	readonly isFolder: (folder: string) => Promise<boolean>;
 	readonly hostMachineId: () => string;
 	readonly machines: () => readonly MachineInfo[];
 	/** One per running agent. */
@@ -38,12 +39,14 @@ export interface LaunchPickerDeps {
 	/** Whether a failure is this machine's settings file's (configuration_invalid). */
 	readonly isSettingsError: (error: unknown) => boolean;
 	readonly human: Pick<HumanPort, 'error'>;
+	/** Says a problem of this machine's settings file in Facade Framework's words, with Edit in facade.json (PICK-20). */
+	readonly settingsProblem: (problem: string) => void;
 	readonly icons: (cli: string) => string;
 	readonly notifyError: (error: unknown) => void;
 	readonly select: (run: RunId) => void;
 }
 
-type CliRow = vscode.QuickPickItem & { readonly does?: 'start' | 'location' | 'name' | 'settings' | 'settingsFile'; readonly cli?: CliInfo };
+type CliRow = vscode.QuickPickItem & { readonly does?: 'start' | 'location' | 'name' | 'settings'; readonly cli?: CliInfo };
 
 /** The machine a call goes to: none for this one, else the machine's selector as Facade Framework gave it. */
 function scopeOf(deps: Pick<LaunchPickerDeps, 'hostMachineId' | 'machines'>, machine: string): CliListArgs['scope'] {
@@ -59,6 +62,8 @@ function scopeOf(deps: Pick<LaunchPickerDeps, 'hostMachineId' | 'machines'>, mac
 export class CliLists {
 	private readonly kept = new Map<string, { readonly machine: string; readonly folder: string; readonly result: CliListResult }>();
 	private readonly latest = new Map<string, number>();
+	/** The settings problems this window has said: each is said once (PICK-20). */
+	private readonly said = new Set<string>();
 	private asks = 0;
 
 	constructor(private readonly deps: Pick<LaunchPickerDeps, 'listClis' | 'hostMachineId' | 'machines'>) {}
@@ -82,6 +87,13 @@ export class CliLists {
 		}
 	}
 
+	/** The problems of `problems` this window has not said yet, now counted as said. */
+	unsaid(problems: readonly string[]): string[] {
+		const fresh = [...new Set(problems)].filter(problem => !this.said.has(problem));
+		fresh.forEach(problem => this.said.add(problem));
+		return fresh;
+	}
+
 	/** Asks again, in the background, for every list kept for `machine`. */
 	refresh(machine: string): void {
 		for (const each of [...this.kept.values()].filter(each => each.machine === machine)) {
@@ -102,8 +114,13 @@ export async function prefetchClis(deps: LaunchPickerDeps, lists: CliLists): Pro
 async function initialTarget(deps: LaunchPickerDeps): Promise<{ readonly target: LaunchTarget; readonly problem?: string }> {
 	const host = deps.hostMachineId();
 	const { localFolder } = deps.preferences.preferences();
-	const folder = localFolder && await stat(localFolder).then(info => info.isDirectory(), () => false)
-		? localFolder : deps.locations.snapshot().folders[0]?.path ?? os.homedir();
+	let folder = localFolder && await deps.isFolder(localFolder) ? localFolder : undefined;
+	// A workspace folder deleted since the window opened is passed over, as the last folder is (PICK-16)
+	for (const each of deps.locations.snapshot().folders) {
+		if (folder) { break; }
+		if (await deps.isFolder(each.path)) { folder = each.path; }
+	}
+	folder ??= os.homedir();
 	const known = deps.locations.locationAt(host, folder);
 	if (known) { return { target: { location: known } }; }
 	try {
@@ -127,7 +144,7 @@ function whereText(deps: LaunchPickerDeps, target: LaunchTarget): string {
 	return [name, context, machine].filter(Boolean).join(' · ');
 }
 
-/** The usable CLIs, local settings problems, then Options (PICK-18, PICK-20). */
+/** The usable CLIs, then Options (PICK-18, PICK-20). */
 function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, problem: string | undefined, result: CliListResult | undefined): LoadedRows<CliRow> {
 	const options: CliRow[] = [
 		{ label: vscode.l10n.t("Options"), kind: vscode.QuickPickItemKind.Separator },
@@ -146,27 +163,19 @@ function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, pro
 	if (local && !usable.length) {
 		rows.push({ label: vscode.l10n.t("No Usable CLI"), description: vscode.l10n.t("Open Settings to add a CLI"), iconPath: new vscode.ThemeIcon('gear'), does: 'settings' });
 	}
-	if (local) {
-		for (const cli of result.clis) {
-			if (!cli.available && cli.problem && !cli.not_installed) {
-				rows.push(settingsProblemRow(plainText(cli.display_name), cli.problem));
-			}
-		}
-		if (result.settings_problem) {
-			rows.push(settingsProblemRow(vscode.l10n.t("Invalid Configuration"), result.settings_problem));
-		}
-	}
 	// PICK-18: the cursor on the last CLI used; with none used yet, VS Code's first row keeps it, never a row without a CLI
 	const last = deps.preferences.preferences().cli;
 	return { items: [...rows, ...options], active: last === undefined ? undefined : rows.find(row => row.cli?.cli === last) };
 }
 
-/** Opens this host's facade.json to fix a problem with an entry or the file (PICK-18, PICK-20, SET-9). */
-function settingsProblemRow(label: string, problem: string): CliRow {
-	return {
-		label, iconPath: new vscode.ThemeIcon('warning'), does: 'settingsFile',
-		description: vscode.l10n.t("{0} · Edit in facade.json to resolve", plainText(problem))
-	};
+/**
+ * The problems of this machine's settings file a list reports: each entry's own, but a built-in's that is not installed, and the
+ * file's as a whole (PICK-20, SET-5, SET-9). Another machine's are its own file's, which Edit in facade.json cannot open (CMD-11).
+ */
+function settingsProblemsOf(deps: LaunchPickerDeps, target: LaunchTarget, result: CliListResult): string[] {
+	if (target.location.machine !== deps.hostMachineId()) { return []; }
+	const problems = result.clis.filter(cli => !cli.available && !cli.not_installed).map(cli => cli.problem ?? '');
+	return [...problems, result.settings_problem ?? ''].filter(problem => problem.trim() !== '');
 }
 
 export async function newAgent(deps: LaunchPickerDeps, flow: Flow, lists: CliLists): Promise<void> {
@@ -189,11 +198,13 @@ export async function newAgent(deps: LaunchPickerDeps, flow: Flow, lists: CliLis
 						// Draw the kept list, then ask again for the next New Agent; this picker is never redrawn.
 						clis = kept;
 						draw(cliRows(deps, target, name, problem, clis));
+						lists.unsaid(settingsProblemsOf(deps, target, clis)).forEach(deps.settingsProblem);
 						lists.ask(location.machine, location.path).catch(() => undefined);
 						return;
 					}
 					try {
 						clis = await lists.ask(location.machine, location.path);
+						lists.unsaid(settingsProblemsOf(deps, target, clis)).forEach(deps.settingsProblem);
 					} catch (error) {
 						problem = unavailable(error);
 					}
@@ -219,9 +230,9 @@ export async function newAgent(deps: LaunchPickerDeps, flow: Flow, lists: CliLis
 			}
 			return;
 		}
-		if (picked.does === 'settings' || picked.does === 'settingsFile') {
+		if (picked.does === 'settings') {
 			flow.close();
-			await vscode.commands.executeCommand(picked.does === 'settings' ? COMMANDS.openSettings : COMMANDS.openSettingsFile);
+			await vscode.commands.executeCommand(COMMANDS.openSettings);
 			return;
 		}
 		if (picked.does === 'location') {

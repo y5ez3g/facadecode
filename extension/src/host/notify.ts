@@ -19,9 +19,9 @@ export function notificationText(text: string): string {
 }
 
 /** Shows one notification with the given actions and resolves to the chosen action (EXT-10). */
-export function showNotification(kind: 'error' | 'information', text: string, ...actions: string[]): Thenable<string | undefined> {
+export function showNotification(kind: 'error' | 'warning' | 'information', text: string, ...actions: string[]): Thenable<string | undefined> {
 	const message = notificationText(text);
-	return kind === 'error'
-		? vscode.window.showErrorMessage(message, ...actions)
-		: vscode.window.showInformationMessage(message, ...actions);
+	return kind === 'error' ? vscode.window.showErrorMessage(message, ...actions)
+		: kind === 'warning' ? vscode.window.showWarningMessage(message, ...actions)
+			: vscode.window.showInformationMessage(message, ...actions);
 }

@@ -35,6 +35,6 @@
 	"command.goToAgent": "Przejdź do agenta...",
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
-	"config.home": "Katalog Facade home używany w tym oknie do przechowywania ustawień, danych agentów i migracji ze starszych wersji. Podana tutaj ścieżka ma pierwszeństwo przed `FACADE_HOME` i domyślną ścieżką `~/.facade`.\n\n[Edytuj w facade.json](command:facade.openSettingsFile), aby zmienić opcję YOLO, sugerowane nazwy i sposób uruchamiania CLI.",
+	"config.home": "Katalog Facade home używany w tym oknie do przechowywania ustawień i danych agentów. Podana tutaj ścieżka ma pierwszeństwo przed `FACADE_HOME` i domyślną ścieżką `~/.facade`.\n\n[Edytuj w facade.json](command:facade.openSettingsFile), aby zmienić opcję YOLO, sugerowane nazwy i sposób uruchamiania CLI.",
 	"config.home.pattern": "Ścieżka musi zaczynać się od ~/ lub być bezwzględna"
 }

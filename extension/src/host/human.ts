@@ -18,8 +18,17 @@ export class WindowHuman implements HumanPort, vscode.Disposable {
 	dispose(): void { }
 
 	error(text: string, options: { readonly settingsFile?: boolean } = {}): void {
+		this.say('error', text, options);
+	}
+
+	/** A problem that stops nothing, such as one of the settings file's that New Agent found (PICK-20). */
+	warning(text: string, options: { readonly settingsFile?: boolean } = {}): void {
+		this.say('warning', text, options);
+	}
+
+	private say(severity: 'error' | 'warning', text: string, options: { readonly settingsFile?: boolean }): void {
 		const edit = editSettingsFileLabel();
-		void showNotification('error', text, ...options.settingsFile ? [edit] : []).then(choice => {
+		void showNotification(severity, text, ...options.settingsFile ? [edit] : []).then(choice => {
 			// What the action opens failing to open is no unhandled failure of the window's
 			if (choice === edit) {
 				Promise.resolve(vscode.commands.executeCommand(COMMANDS.openSettingsFile)).catch(err => console.error(`Could not open facade.json: ${messageOf(err)}`));

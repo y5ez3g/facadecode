@@ -125,7 +125,7 @@ function observeInput(terminal: vscode.Terminal, run: string): () => void {
 
 /**
  * A third agent where the runner asks for one, its fake CLI told to report no session: a released build's agent whose CLI never named
- * its conversation, which the upgrade stops and cannot resume (WIN-28).
+ * its conversation, which the upgrade stops and starts again (WIN-28).
  */
 async function sessionlessAgent(home: string) {
 	const asked = `${OUT}.${ROLE}.sessionless`;

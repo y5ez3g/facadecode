@@ -14,6 +14,7 @@ import { frameworkCall, frameworkSocket, normalizeDriveLetter } from './editors'
 import { BUILT_INS } from './builtinFixtures';
 import type { Card, PanelState } from '../../webview/protocol';
 import { agentNumber, observeAcceptanceImplementation } from './acceptanceImplementation';
+import { RESUME_PICKER_STATE, type ResumePickerState } from './resumePickerFixture';
 
 const RECORD = process.env.FACADE_IT_RECORD!;
 const CLI = process.env.FACADE_IT_CLI ?? 'claude';
@@ -41,6 +42,30 @@ async function until<T>(what: string, probe: () => Promise<T | undefined> | T | 
 		}
 		await new Promise(resolve => setTimeout(resolve, 200));
 	}
+}
+
+/**
+ * Auto, the filter whose hidden count a journey reads: a journey before it in this window may have left All, which the workspace
+ * keeps (PICK-12). In Filter Agents, checking Auto checks it alone, and Enter applies the checked rows (PICK-9).
+ */
+async function filterAuto(): Promise<void> {
+	if ((await state()).filter === 'workspace') { return; }
+	const filtering = vscode.commands.executeCommand('facade.filter');
+	void filtering.then(undefined, () => undefined);
+	let picker: ResumePickerState | undefined;
+	await until('Auto active in Filter Agents', async () => {
+		picker = await vscode.commands.executeCommand<ResumePickerState>(RESUME_PICKER_STATE).then(value => value, () => undefined);
+		if (!picker || picker.title !== 'Filter Agents' || picker.busy) { return undefined; }
+		const auto = picker.labels.indexOf('Auto');
+		if (auto < 0) { return undefined; }
+		if (auto === picker.active) { return true; }
+		await vscode.commands.executeCommand(auto < picker.active ? 'workbench.action.quickOpenSelectPrevious' : 'workbench.action.quickOpenSelectNext');
+		return undefined;
+	}).catch(error => { throw new Error(`${(error as Error).message}; picker: ${JSON.stringify(picker)}`); });
+	await vscode.commands.executeCommand('workbench.action.quickPickManyToggle');
+	await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
+	await filtering;
+	await until('the Auto filter', async () => (await state()).filter === 'workspace' || undefined);
 }
 
 
@@ -616,19 +641,21 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 	});
 });
 
-(CLI === 'claude' && PEER ? suite : suite.skip)('Journey: an agent works with an agent of another window on this computer (J15, M01, M03, AGENT-2, LIFE-29)', () => {
+(CLI === 'claude' && PEER ? suite : suite.skip)('Journey: an agent works with an agent of another window on this computer (J15, M01, M03, PICK-11, LIFE-29)', () => {
 	suiteSetup(async () => {
 		await vscode.extensions.getExtension('facade.facadecode')!.activate();
 		await until('the panel state', async () => (await state())?.loading === false ? true : undefined);
 	});
 
-	test('Facade Framework starts in the other workspace folder and shows the child in its creator\'s workspace', async function () {
+	test('Facade Framework starts in the other workspace folder; its creator\'s workspace counts the child under Auto as hidden, not shown', async function () {
 
 		this.timeout(120_000);
 		const { alias, card } = await personAgent();
 		observeAcceptanceImplementation(this, card);
 		const folder = PEER_DIR;
 		assert.ok(folder && normalizeDriveLetter(folder) !== normalizeDriveLetter(vscode.workspace.workspaceFolders![0].uri.fsPath), 'the peer has a distinct folder');
+		await filterAuto();
+		const hiddenBefore = (await state()).hidden;
 		const ran = await script(alias, [
 			{ tool: 'start_agent', arguments: { name: 'Other folder helper', folder, cli: 'claude', prompt: 'Help from afar.' }, save: { child: 'data.id' } },
 			{ tool: 'read_screen', arguments: { agent: '$child' }, until: 'Try a task' },
@@ -647,7 +674,13 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		assert.deepStrictEqual(listed.filter(each => each.id === child).map(each => [each.name, normalizeDriveLetter(each.folder)]),
 			[['Other folder helper', normalizeDriveLetter(folder)]]);
 		const childId = fakeAlias(child).slice(1);
-		await until('the creator workspace to show the child card', async () => (await state()).cards.find(each => agentNumber(each) === childId));
+		// Auto shows the agents in the workspace's folders and its Pins: a child working in another folder is not one of them
+		let seen: PanelState | undefined;
+		const counted = await until('the creator workspace to count the child as hidden', async () => {
+			seen = await state();
+			return seen.hidden > hiddenBefore ? seen : undefined;
+		}).catch(error => { throw new Error(`${(error as Error).message} (${hiddenBefore} before): ${JSON.stringify(seen)}`); });
+		assert.ok(!counted.cards.some(each => agentNumber(each) === childId), 'the child in the other folder is not under Auto');
 		assert.ok(!vscode.window.terminals.some(terminal => terminal.name === 'Other folder helper'), 'the child has no terminal view before Attach');
 		const stopped = await script(alias, [{ tool: 'stop_agent', arguments: { agent: '$child' } }, { tool: 'list_agents', arguments: {} }]);
 		assert.strictEqual(stopped.content('stop_agent')?.status, 'success');

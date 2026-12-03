@@ -35,6 +35,6 @@
 	"command.goToAgent": "Go to Agent...",
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
-	"config.home": "The Facade home this window uses for settings, agent records, and legacy migration. A path here takes precedence over `FACADE_HOME` and the `~/.facade` default.\n\n[Edit in facade.json](command:facade.openSettingsFile) to change YOLO, suggested names, and how CLIs start.",
+	"config.home": "The Facade home this window uses for settings and agent records. A path here takes precedence over `FACADE_HOME` and the `~/.facade` default.\n\n[Edit in facade.json](command:facade.openSettingsFile) to change YOLO, suggested names, and how CLIs start.",
 	"config.home.pattern": "The path must start with ~/ or be absolute"
 }

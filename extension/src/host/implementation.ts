@@ -64,6 +64,10 @@ export interface LegacyResume {
 	readonly machineId: string;
 	/** Resumes a saved session through Facade Framework and shows it in this workspace. */
 	resume(candidate: ResumeCandidate): Promise<unknown>;
+	/** Whether Facade Framework answered that the saved session is gone. */
+	isMissingSession(error: unknown): boolean;
+	/** Starts the CLI again on this machine, in the folder, with the name, shows it in this workspace and answers its reference. */
+	start(again: { readonly cli: string; readonly folder: string; readonly name?: string }): Promise<string>;
 	/** Whether the saved Pin with this ID now holds a Facade Framework agent. */
 	pinned(id: string): boolean;
 }
@@ -100,28 +104,44 @@ export async function stopLegacyAgents(home: string, predecessor: LegacyPredeces
 async function resumeStopped(stop: LegacyStop, deps: LegacyResume, log: (text: string) => void): Promise<void> {
 	let resumed = 0;
 	let failed = stop.unconfirmed.length;
+	const pins = new Set<string>();
 	for (const run of stop.stopped) {
 		const { cli, cwd, sessionId } = run;
-		if (!sessionId) {
-			failed++;
-			log(`Could not resume legacy agent ${run.run}: it has no session ID.`);
-		} else if (run.pin !== undefined) {
-			// Workspace agents resume a pinned one as they restore the Pins (WIN-28).
+		if (run.pin !== undefined) {
+			// Workspace agents resume a pinned one, or start it again, as they restore the Pins (WIN-28, AGENT-31): once per Pin.
+			if (pins.has(run.pin)) { continue; }
+			pins.add(run.pin);
 			if (deps.pinned(run.pin)) { resumed++; }
 			else {
 				failed++;
 				log(`Could not resume legacy agent ${run.run}: its Pin did not restore.`);
 			}
-		} else {
+			continue;
+		}
+		if (sessionId) {
 			try {
 				await deps.resume({ target: { kind: 'session', machine_id: deps.machineId, cli, session: sessionId, folder: cwd },
 					machine_id: deps.machineId, cli, folder: cwd, session: sessionId });
 				resumed++;
 				log(`Resumed legacy session ${sessionId} of ${cli} in ${cwd}.`);
+				continue;
 			} catch (error) {
-				failed++;
-				log(`Could not resume legacy session ${sessionId} of ${cli} in ${cwd}: ${messageOf(error)}`);
+				if (!deps.isMissingSession(error)) {
+					failed++;
+					log(`Could not resume legacy session ${sessionId} of ${cli} in ${cwd}: ${messageOf(error)}`);
+					continue;
+				}
 			}
+		}
+		// WIN-28: without a saved session it starts again, with its CLI, in its folder, with its name, and counts as resumed
+		try {
+			if (!cli || !cwd) { throw new Error('its CLI or folder is unknown'); }
+			const reference = await deps.start({ cli, folder: cwd, ...run.name ? { name: run.name } : {} });
+			resumed++;
+			log(`Started legacy agent ${run.run} again as ${reference}: it had no saved session.`);
+		} catch (error) {
+			failed++;
+			log(`Could not start legacy agent ${run.run} again: ${messageOf(error)}`);
 		}
 	}
 	const text = !failed ? resumed === 1 ? vscode.l10n.t('Facade Extension updated. 1 agent resumed.')

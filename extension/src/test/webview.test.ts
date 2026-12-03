@@ -822,7 +822,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(said, ['polite', 'Agent 1: Idle. Agent 2: Error · Process exited · code 2', 'Agent 1: Idle. Agent 2: Error · Process exited · code 2']);
 	});
 
-	test('VIEW-12, VIEW-14: no card shows a location; a short name and its short ID stay together, the Pin at the line\'s right; a long name gives way first, ending between whole graphemes, and comes back whole as the panel widens', async () => {
+	test('VIEW-12, VIEW-14: no card shows a location; a name keeps its room and its reference has what is left, cut at its end or not shown, the Pin at the line\'s right; a name too long for the line ends between whole graphemes, and comes back whole as the panel widens', async () => {
 		const seen = await evaluate(`(async () => {
 			const long = 'Refactor the authentication middleware 👩🏽‍💻👩🏽‍💻👩🏽‍💻 Cafe\u0301 and everything around it';
 			agents = [
@@ -831,16 +831,17 @@ suite('The agent panel in Chromium', function () {
 				newCard(3, { name: long, repeated: true, pinned: true }),
 				newCard(4, { name: '' }),
 				newCard(5, { name: 'Ada', pinned: true }),
-				newCard(6, { name: 'Ada' })
+				newCard(6, { name: 'Ada' }),
+				newCard(7, { name: 'Ada Lovelace', repeated: true, reference: 'a7@a-machine-whose-name-is-longer-than-the-line' })
 			];
 			document.body.style.width = '260px';
 			redraw({ revision: 3 });
 			await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 			const read = () => [...document.querySelectorAll('.agent')].map(card => {
-				const top = card.querySelector('.top').getBoundingClientRect(), name = card.querySelector('.name'), id = card.querySelector('.short-id'), pin = card.querySelector('.pin');
+				const top = card.querySelector('.top').getBoundingClientRect(), name = card.querySelector('.name'), id = card.querySelector('.short-id:not([hidden])'), pin = card.querySelector('.pin');
 				const nameBox = name.getBoundingClientRect(), idBox = id?.getBoundingClientRect(), pinBox = pin?.getBoundingClientRect();
-				// The Pin's place: 7 px in from the card's right, as from its top
-				return { name: name.textContent, id: id?.textContent, idGap: idBox && idBox.left - nameBox.right, pinGap: pinBox && pinBox.left - (idBox ?? nameBox).right, pinEnd: pinBox && card.getBoundingClientRect().right - 7 - pinBox.right, end: top.right - (pinBox ?? idBox ?? nameBox).right, text: card.textContent };
+				// The Pin's place: 7 px in from the card's right, as from its top. A reference the line cuts shows its ellipsis
+				return { name: name.textContent, id: id?.textContent, idCut: !!id && id.scrollWidth > id.clientWidth, idGap: idBox && idBox.left - nameBox.right, pinGap: pinBox && pinBox.left - (idBox ?? nameBox).right, pinEnd: pinBox && card.getBoundingClientRect().right - 7 - pinBox.right, end: top.right - (idBox ?? nameBox).right, text: card.textContent };
 			});
 			const narrow = read();
 			const segment = text => [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)].map(each => each.segment);
@@ -852,17 +853,21 @@ suite('The agent panel in Chromium', function () {
 			document.body.style.width = '';
 			return { narrow, whole, hover, wide, long, errors: window.errors };
 		})()`);
-		const [cut, short, cutPinned, empty, pinned, plain] = seen.narrow;
+		const [cut, short, cutPinned, empty, pinned, plain, longReference] = seen.narrow;
 		assert.deepStrictEqual([seen.errors, seen.whole], [[], true]);
 		assert.ok(seen.narrow.every((row: { text: string }) => !row.text.includes('project') && !row.text.includes('main')), 'no card says where it works');
 		assert.ok(seen.hover.split('\n').includes('a1@devbox'), 'its details say who it is');
-		assert.ok(cut.name.endsWith('…') && cut.id === 'a1@devbox' && cut.idGap >= 3.5 && cut.end >= -1, JSON.stringify(cut));
-		assert.ok(short.name === 'Ada' && short.id === 'a2@devbox' && Math.abs(short.idGap - 4) <= 1 && short.pinGap > 40 && Math.abs(short.pinEnd) <= 1, JSON.stringify(short));
-		assert.ok(cutPinned.name.endsWith('…') && cutPinned.id === 'a3@devbox' && cutPinned.pinGap >= 3.5 && Math.abs(cutPinned.pinEnd) <= 1, JSON.stringify(cutPinned));
+		// A name too long for the line has all of it, to within a grapheme: its reference has no room and does not show
+		assert.ok(cut.name.endsWith('…') && cut.id === undefined && cut.end >= -1 && cut.end < 40, JSON.stringify(cut));
+		assert.ok(short.name === 'Ada' && short.id === 'a2@devbox' && !short.idCut && Math.abs(short.idGap - 4) <= 1 && short.pinGap > 40 && Math.abs(short.pinEnd) <= 1, JSON.stringify(short));
+		assert.ok(cutPinned.name.endsWith('…') && cutPinned.id === undefined && cutPinned.pinGap >= 3.5 && Math.abs(cutPinned.pinEnd) <= 1, JSON.stringify(cutPinned));
 		assert.deepStrictEqual([empty.name, empty.id], ['a4@devbox', undefined], 'an agent without a name shows its full reference alone, as a name');
 		assert.ok(pinned.id === undefined && Math.abs(pinned.pinEnd) <= 1, JSON.stringify(pinned));
 		assert.ok(plain.id === undefined && plain.end > 40, 'an unpinned card reserves no Pin box');
+		// A name that fits stays whole; the reference after it is what the line cuts, at its end
+		assert.ok(longReference.name === 'Ada Lovelace' && longReference.idCut && Math.abs(longReference.idGap - 4) <= 1 && Math.abs(longReference.end) <= 1, JSON.stringify(longReference));
 		assert.strictEqual(seen.wide[0].name, seen.long.replace(/\s+/g, ' '), 'widened, the original name comes back');
+		assert.deepStrictEqual([seen.wide[0].id, seen.wide[6].idCut], ['a1@devbox', false], 'widened, the reference comes back whole');
 	});
 
 	test('VIEW-58: a state the extension sends is drawn whichever of a card\'s fields it has - two cards of one name with their full references among them; none is refused', async () => {
@@ -886,27 +891,29 @@ suite('The agent panel in Chromium', function () {
 		]);
 	});
 
-	test('VIEW-13, VIEW-14: Pin and Unpin refit the same card, and a repeated name\'s ID comes and goes without losing its name', async () => {
+	test('VIEW-13, VIEW-14: Pin and Unpin refit the same card, and a repeated name\'s reference comes and goes without changing its name', async () => {
 		const seen = await evaluate(`(async () => {
 			document.body.style.width = '220px';
-			agents = [newCard(1, { name: 'A name long enough to need most of the first line of its card' })];
+			agents = [newCard(1, { name: 'A name long enough to need most of the first line of its card' }), newCard(2, { name: 'Ada' })];
 			redraw({ revision: 2 });
 			const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 			await settle();
-			const card = document.querySelector('.agent');
-			const read = () => ({ name: card.querySelector('.name').textContent, pin: !!card.querySelector('.pin'), id: card.querySelector('.short-id')?.textContent });
+			const read = () => [...document.querySelectorAll('.agent')].map(card => ({ name: card.querySelector('.name').textContent, pin: !!card.querySelector('.pin'), id: card.querySelector('.short-id:not([hidden])')?.textContent }));
 			const before = read();
-			agents[0] = { ...agents[0], pinned: true }; redraw({ revision: 3 }); await settle();
+			agents = agents.map(card => ({ ...card, pinned: true })); redraw({ revision: 3 }); await settle();
 			const pinned = read();
-			agents[0] = { ...agents[0], repeated: true }; redraw({ revision: 4 }); await settle();
+			agents = agents.map(card => ({ ...card, repeated: true })); redraw({ revision: 4 }); await settle();
 			const both = read();
-			agents[0] = { ...agents[0], pinned: false, repeated: undefined }; redraw({ revision: 5 }); await settle();
+			agents = agents.map(card => ({ ...card, pinned: false, repeated: undefined })); redraw({ revision: 5 }); await settle();
 			document.body.style.width = '';
 			return [before, pinned, both, read()];
 		})()`);
-		const [before, pinned, both, after] = seen as { name: string; pin: boolean; id?: string }[];
-		assert.deepStrictEqual([before.pin, pinned.pin, both.pin, both.id, after.pin, after.id], [false, true, true, 'a1@devbox', false, undefined]);
-		assert.ok(pinned.name.length < before.name.length && both.name.length < pinned.name.length, JSON.stringify(seen));
+		const [before, pinned, both, after] = seen as { name: string; pin: boolean; id?: string }[][];
+		// The long name leaves its reference no room; the short one leaves it its whole width
+		assert.deepStrictEqual([before, pinned, both, after].map(cards => cards.map(card => [card.pin, card.id ?? null])),
+			[[[false, null], [false, null]], [[true, null], [true, null]], [[true, null], [true, 'a2@devbox']], [[false, null], [false, null]]]);
+		assert.ok(pinned[0].name.length < before[0].name.length && pinned[1].name === 'Ada', JSON.stringify(seen));
+		assert.deepStrictEqual(both.map(card => card.name), pinned.map(card => card.name), 'a reference that comes takes no room from a name');
 		assert.deepStrictEqual(after, before, 'Unpin returns all of the space to the name');
 	});
 
@@ -948,7 +955,7 @@ suite('The agent panel in Chromium', function () {
 					const result = await evaluate(`(() => {
 						const rows = [...document.querySelectorAll('.agent')].map(card => {
 							const top = card.querySelector('.top').getBoundingClientRect(), pin = card.querySelector('.pin')?.getBoundingClientRect();
-							const flow = [card.querySelector('.name'), card.querySelector('.short-id')].filter(Boolean).map(part => part.getBoundingClientRect()), parts = pin ? [...flow, pin] : flow;
+							const flow = [card.querySelector('.name'), card.querySelector('.short-id:not([hidden])')].filter(Boolean).map(part => part.getBoundingClientRect()), parts = pin ? [...flow, pin] : flow;
 							// The Pin in its place 7 px in from the card's right; the name and ID within the line
 							return { gaps: parts.slice(1).map((part, i) => part.left - parts[i].right), over: flow[flow.length - 1].right - top.right, pinned: !!pin, pinAtEnd: pin ? Math.abs(card.getBoundingClientRect().right - 7 - pin.right) : 0 };
 						});
@@ -1558,7 +1565,7 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([inShipped, await evaluate(`window.posted.filter(each => each.type === 'probed').map(({ id, value }) => ({ id, value }))`)], [[[0, 1], false], [{ id: 5, value: ['Agent 1', 'Agent 2'] }]]);
 	});
 
-	test('VIEW-53, VIEW-54: the list is one Tab stop the keys move - arrows, Home, End and the page keys, scrolled into view as little as it takes - Enter or Space opens, F2 renames; a key with Ctrl is the editor\'s', async () => {
+	test('VIEW-53, VIEW-54, VIEW-56: the list is one Tab stop the keys move - arrows, Home, End and the page keys, scrolled into view as little as it takes, with no outline - Enter or Space opens, F2 renames; a key with Ctrl is the editor\'s', async () => {
 		/** Presses `key` as the person does, its virtual key code `vk`. */
 		const press = async (key: string, vk: number, code = key) => {
 			for (const type of ['rawKeyDown', 'keyUp']) {
@@ -1570,7 +1577,7 @@ suite('The agent panel in Chromium', function () {
 		await press('Tab', 9);
 		const tabbed = await on();
 		await press('ArrowDown', 40);
-		const down = [await on(), await evaluate(`document.activeElement.matches(':focus-visible')`)];
+		const down = [await on(), await evaluate(`getComputedStyle(document.activeElement).outlineStyle`)];
 		await press('ArrowUp', 38);
 		const up = await on();
 		await press('End', 35);
@@ -1595,13 +1602,13 @@ suite('The agent panel in Chromium', function () {
 		await press('Tab', 9);
 		const left = await evaluate(`document.activeElement?.id || document.activeElement?.closest('.agent')?.dataset.run || null`);
 		assert.deepStrictEqual({ stops, tabbed, down, up, end, home, paged, back, posted, stopsNow, editors, left }, {
-			stops: ['run-1'], tabbed: 'run-1', down: ['run-2', true], up: 'run-1', end: ['run-30', true], home: ['run-1', 0],
+			stops: ['run-1'], tabbed: 'run-1', down: ['run-2', 'none'], up: 'run-1', end: ['run-30', true], home: ['run-1', 0],
 			paged: `run-${Math.max(1, visible - 1) + 1}`, back: 'run-1',
 			posted: [['open', 'run-2'], ['open', 'run-2'], ['rename', 'run-2']], stopsNow: ['run-2'], editors: [true, true, true], left: 'after'
 		});
 	});
 
-	test('VIEW-55, VIEW-56: typing goes to the next card whose name starts with what was typed within 750 ms, wrapping; a click focuses a card without the keyboard\'s outline', async () => {
+	test('VIEW-55, VIEW-56: typing goes to the next card whose name starts with what was typed within 750 ms, wrapping; a click focuses a card without an outline', async () => {
 		await call('Emulation.setFocusEmulationEnabled', { enabled: true });
 		await evaluate(`agents[19].name = 'Zed'; agents[24].name = 'Zelda Two'; redraw()`);
 		const type = async (text: string) => {
@@ -1626,9 +1633,34 @@ suite('The agent panel in Chromium', function () {
 		for (const type of ['mousePressed', 'mouseReleased']) {
 			await call('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: 1 });
 		}
-		const clicked = [await on(), await evaluate(`document.activeElement.matches(':focus-visible')`), await evaluate(`[...document.querySelectorAll('.agent')].filter(card => card.tabIndex === 0).map(card => card.dataset.run)`)];
+		const clicked = [await on(), await evaluate(`getComputedStyle(document.activeElement).outlineStyle !== 'none'`), await evaluate(`[...document.querySelectorAll('.agent')].filter(card => card.tabIndex === 0).map(card => card.dataset.run)`)];
 		assert.deepStrictEqual({ first, longer, spaced, wrapped, clicked }, {
 			first: 'run-20', longer: 'run-25', spaced: ['run-25', 0], wrapped: 'run-20', clicked: ['run-3', false, ['run-3']]
+		});
+	});
+
+	test('VIEW-56: no card is outlined for the focus - not the keys\' card, not a clicked one, not the one the view getting the focus back gives it to - and the view focused again on no card gives the focus to the keyboard\'s card', async () => {
+		await call('Emulation.setFocusEmulationEnabled', { enabled: true });
+		const press = async (key: string, vk: number, code = key) => {
+			for (const type of ['rawKeyDown', 'keyUp']) {
+				await call('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk });
+			}
+		};
+		const read = `[document.activeElement?.closest('.agent')?.dataset.run ?? null, getComputedStyle(document.activeElement).outlineStyle]`;
+		// The view focused again, on no card, as a picker or the rename box closes: the keyboard's card has the focus
+		const untouched = await evaluate(`(() => { document.activeElement.blur(); window.dispatchEvent(new FocusEvent('focus')); return ${read}; })()`);
+		await press('ArrowDown', 40);
+		const keyed = await evaluate(read);
+		const box = await evaluate(`(() => { const box = document.activeElement.getBoundingClientRect(); return { x: box.left + 40, y: box.top + 10 }; })()`);
+		for (const type of ['mousePressed', 'mouseReleased']) {
+			await call('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: 1 });
+		}
+		const pressed = await evaluate(read);
+		const back = await evaluate(`(() => { document.activeElement.blur(); window.dispatchEvent(new FocusEvent('focus')); return ${read}; })()`);
+		await press('ArrowUp', 38);
+		const again = await evaluate(read);
+		assert.deepStrictEqual({ untouched, keyed, pressed, back, again }, {
+			untouched: ['run-1', 'none'], keyed: ['run-2', 'none'], pressed: ['run-2', 'none'], back: ['run-2', 'none'], again: ['run-1', 'none']
 		});
 	});
 

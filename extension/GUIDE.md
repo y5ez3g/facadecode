@@ -37,7 +37,7 @@ while the window is out of focus or the agent tab is in the background, Facade C
 focus its tab or a new turn starts. The card may still show the previous input. The activity bar badge counts
 visible cards with a yellow or red dot.
 
-Hover over a card for its buttons. Select ⓘ to see the session name or terminal title, the agent reference, its
+Hover over a card for its buttons. Select ⓘ to see the session name, the agent reference, its
 start time, and its location. The gear opens the card menu, and the pin button pins or unpins the agent. The menu has
 **Rename Agent...**, **Move Up**, **Move Down** and **Stop Agent**. Pinned cards come first, in their own order.
 From the keyboard, Shift+F10 opens a card's menu, F2 renames it, and **Show Agent Details** opens its details.
@@ -46,7 +46,7 @@ From the keyboard, Shift+F10 opens a card's menu, F2 renames it, and **Show Agen
 
 | Filter | Shows |
 | --- | --- |
-| Auto, the default | This workspace's agents: those working in its folders and their worktrees, those it started or resumed and the agents they started, and its pinned agents |
+| Auto, the default | This workspace's agents: those working in its folders and their worktrees, and its pinned agents |
 | All | Every running agent on every machine Facade Code can reach |
 | Locations | The agents working in the folders you check |
 
@@ -66,8 +66,8 @@ folder or, if no folder is open, your home folder. Use the controls below the li
 
 Choosing a CLI starts the agent, selects its card and opens its terminal. If the CLI asks whether to trust the
 folder, answer it in that terminal. A start that is refused says why, with **Edit in facade.json** where
-your settings file caused it. New Agent shows **No Usable CLI** where this machine has no CLI it can start,
-and **Invalid Configuration** where your settings file has a problem.
+your settings file caused it. New Agent shows **No Usable CLI** where this machine has no CLI it can start.
+A problem in your settings file shows once in a notification with **Edit in facade.json**.
 
 If the connection drops during a start, check **Go to Agent...** for the agent before starting it again.
 
@@ -145,7 +145,7 @@ To reach agents on other machines from your window, choose **Manage Machines...*
 
 | Action | What it does |
 | --- | --- |
-| **Add Machine...** | Asks for an SSH destination and runs Shell's `facade machine add` in a terminal, where you answer SSH |
+| **Add Machine...** | Asks for an SSH destination and runs Shell's `facade machine add` in a terminal, where you answer SSH. Add `--bidirectional` to let that machine connect back to this one. |
 | **Sign In...** | Runs `facade machine add` again for a machine that requires you to sign in |
 | **Open SSH Terminal** | Opens `ssh` to that machine |
 | **Rename...** | Renames the machine |
@@ -175,14 +175,14 @@ of the window's machine. See the [settings in the README](README.md#settings) fo
 
 When you first open a workspace from 0.1.5 in the updated extension, Facade Code stops that workspace's running
 legacy agents. After confirming each exit, it tries to resume the same saved session in Facade Framework. This
-includes pinned and unpinned agents. Pins with restored sessions carry over. A legacy Pin without a saved session
-is skipped. A new process resumes the conversation, so commands that were running during the upgrade may have
-been interrupted.
+includes pinned and unpinned agents. An agent without a saved session starts again in the same folder, with the same
+CLI and name. Pins carry over. A new process resumes the conversation, so commands that were running during the
+upgrade may have been interrupted.
 
-The notification reports how many agents resumed and how many failed. Check the `Facade Code` log in the Output
-panel for details, including any exit the upgrade could not confirm. If the log confirms that an agent stopped, you can look
-for its session in **Resume Agent...**. Other workspaces upgrade independently. Windows showing the same workspace
-share one migration.
+The notification reports how many agents resumed, including those started again, and how many failed. Check the
+`Facade Code` log in the Output panel for details, including any exit the upgrade could not confirm. If the log
+confirms that an agent stopped, you can look for its session in **Resume Agent...**. Other workspaces upgrade
+independently. Windows showing the same workspace share one migration.
 
 ## When something goes wrong
 

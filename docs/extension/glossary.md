@@ -35,7 +35,7 @@ names in the code that still differ; a change that touches one renames it.
 | robot | One of the 16 colored faces an icon can name, `facade-red` to `facade-graphite`; `facade-pearl` stands for a custom program. On a card its eyes follow the pointer | - |
 | dot | The mark at a card's avatar: green, yellow, red or none | light, badge (for this) |
 | second line | The line under a card's name: an error, `Reconnecting…`, what is required, `Starting…`, the last thing said, or the state | status line, subtitle |
-| details | The session name or terminal title, reference, start time and location shown when you select the card's ⓘ | tooltip, hover |
+| details | The session name, reference, start time and location shown when you select the card's ⓘ | tooltip, hover |
 | card menu | The native menu opened from a card's gear, with Shift+F10, or with the menu key | context menu (in a person's words), popover |
 | badge | A count in a round label: the activity bar's count of shown cards whose dot is yellow or red, or a picker row's number of agents | - |
 | empty state | What the panel shows while it has no card to show, with its buttons | - |
@@ -50,7 +50,7 @@ names in the code that still differ; a change that touches one renames it.
 | Attach | As [Facade Framework](../framework/glossary.md#windows-locations-and-folders); a person never sees the word | adopt, take over |
 | hide | Close an agent's tab: the agent runs on and its card stays | close (for the agent), detach |
 | name | An agent's label, which may repeat; Facade Framework names an agent that has none ([LIFE-9](../framework/spec/lifecycle.md)) | title (for this) |
-| title | The terminal title the agent's CLI set, which the pickers show, and the details where Facade Framework gives no session name | session name |
+| title | The terminal title the agent's CLI set, which the pickers show; the details never show it | session name |
 | reference | An agent's copyable address, such as `a3@devbox`: Facade Framework's [agent reference](../framework/glossary.md#agent-and-message-addresses) | ID, handle |
 | state | As [Facade Framework](../framework/glossary.md#states). A card says Starting, Working, Attention required, Error, Done, Idle, Unknown or Reconnecting… | status |
 | Done | A card's word for an agent whose turn ended while the person did not see it: Facade Framework's just done (`just_done`), or its tab not in front | finished |
@@ -72,7 +72,7 @@ names in the code that still differ; a change that touches one renames it.
 | picker | A native Quick Pick the extension opens: Filter Agents, New Agent, Resume Agent, Go to Agent and Manage Machines | menu, dialog |
 | filter | What the panel shows: All, Auto, or the checked locations | view, scope |
 | All | The filter that shows every running agent on every reachable machine | All Agents |
-| Auto | The default filter: the agents in the workspace's folders, those the workspace started or resumed and their descendants, and its pinned agents | This Workspace |
+| Auto | The default filter: the agents in the workspace's folders and their worktrees, and its pinned agents | This Workspace |
 | location | As [Facade Framework](../framework/glossary.md#windows-locations-and-folders): a machine and folder, here a repository, a worktree or a folder | place, directory |
 | repository | A location that is a Git repository's main folder (`main` on the wire) | main checkout, repo |
 | worktree, folder, home folder | As Facade Framework; pickers write the home folder `~` | directory, dir |
@@ -83,7 +83,7 @@ names in the code that still differ; a change that touches one renames it.
 | Use | Means | Not these |
 | --- | --- | --- |
 | window | As [Facade Framework](../framework/glossary.md#windows-locations-and-folders): a VS Code window | - |
-| workspace | The VS Code context whose windows share its agents and Pins. It remembers the agents started or resumed there, their descendants and its Pins; opening an agent adds nothing ([AGENT-2](spec/workspace-agents.md)), where Facade Framework's [workspace](../framework/glossary.md#windows-locations-and-folders) says opened or started | logical window, member window |
+| workspace | The VS Code context whose windows share its agents and Pins. It remembers the agents started or resumed there and its Pins; opening an agent adds nothing ([AGENT-2](spec/workspace-agents.md)), where Facade Framework's [workspace](../framework/glossary.md#windows-locations-and-folders) says opened or started | logical window, member window |
 | Facade home, home folder | As [Facade Framework](../framework/glossary.md#settings) | root, base (for this) |
 | `Facade Code: Home` | The setting `facade.home`: a window's Facade home, over `FACADE_HOME` and `~/.facade` | Home (alone) |
 | extension folder | `extension/` in the Facade home: the extension's own files | - |

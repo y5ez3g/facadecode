@@ -35,6 +35,6 @@
 	"command.goToAgent": "에이전트로 이동...",
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
-	"config.home": "이 창에서 설정, 에이전트 기록 및 이전 버전 마이그레이션에 사용하는 Facade 홈입니다. 여기에 경로를 지정하면 `FACADE_HOME` 및 기본값인 `~/.facade`보다 우선 적용됩니다.\n\nYOLO, 추천 이름 및 CLI 시작 방식을 변경하려면 [facade.json에서 편집](command:facade.openSettingsFile)을 선택하세요.",
+	"config.home": "이 창에서 설정 및 에이전트 기록에 사용하는 Facade 홈입니다. 여기에 경로를 지정하면 `FACADE_HOME` 및 기본값인 `~/.facade`보다 우선 적용됩니다.\n\nYOLO, 추천 이름 및 CLI 시작 방식을 변경하려면 [facade.json에서 편집](command:facade.openSettingsFile)을 선택하세요.",
 	"config.home.pattern": "경로는 ~/로 시작하거나 절대 경로여야 합니다"
 }

@@ -31,14 +31,14 @@ flowchart LR
    category `Facade Code`, and the same words wherever it appears: the palette, a menu, a button, a picker row or
    the Settings page.
 2. **CMD-2** The view's title bar shows Filter Agents..., Resume Agent... and New Agent..., in that order, as icons.
-   New Agent... is always there; the other two once Facade Framework is ready.
+   All three appear together once Facade Framework is ready; while the window starts, none of them shows.
 3. **CMD-3** The view's `…` menu holds Install 'facade' Command in PATH while it is offered, then Manage Machines...
    once Facade Framework is ready, then, after a line, Open Settings, always.
 4. **CMD-4** A card's menu holds Rename Agent..., then Move Up and Move Down where the card can move that way, then
    Stop Agent, each in a group of its own. It acts on the card it was opened on.
 5. **CMD-5** The Command Palette offers each command under the condition the table below gives. It never offers
    Edit in facade.json.
-6. **CMD-6** Until Facade Framework is ready, only New Agent... and Open Settings are offered. In a window whose
+6. **CMD-6** Until Facade Framework is ready, only Open Settings is offered. In a window whose
    Facade Framework could not start, every command says why again, as the startup failure's notification does
    ([WIN-18](../window.md)).
 
@@ -80,7 +80,7 @@ flowchart LR
 
 | Title | ID | Title bar | `…` menu | Card | Command Palette | Behavior |
 | --- | --- | --- | --- | --- | --- | --- |
-| New Agent... | `facade.newAgent` | Always, icon `$(facade-new-agent)` | - | - | Always | [PICK-15](../pickers.md) |
+| New Agent... | `facade.newAgent` | Ready, icon `$(facade-new-agent)` | - | - | Ready | [PICK-15](../pickers.md) |
 | Resume Agent... | `facade.resumeAgent` | Ready, icon `$(history)` | - | - | Ready | [PICK-30](../pickers.md) |
 | Filter Agents... | `facade.filter` | Ready, icon `$(list-filter)` | - | - | Ready | [PICK-1](../pickers.md) |
 | Go to Agent... | `facade.goToAgent` | - | - | - | Ready | [PICK-41](../pickers.md) |
@@ -106,7 +106,7 @@ The same actions have other ways in, which do not run these commands but do what
 | Pin Agent, Unpin Agent | The card's Pin button ([VIEW-12](../panel.md)) |
 | Show Agent Details | The card's ⓘ ([VIEW-32](../panel.md)) |
 | Open Settings | New Agent's `No Usable CLI` row ([PICK-20](../pickers.md)); the notification of an unusable `facade.home` opens the same tab at that setting ([WIN-6](../window.md)) |
-| Edit in facade.json | The link in `facade.home`'s description; an error notification the settings file caused ([EXT-11](../overview.md)); New Agent's `Invalid Configuration` row ([PICK-20](../pickers.md)) |
+| Edit in facade.json | The link in `facade.home`'s description; an error notification the settings file caused ([EXT-11](../overview.md)); the warning New Agent shows for a problem of the settings file ([PICK-20](../pickers.md)) |
 
 Each menu groups its items as the editor draws groups, with a line between groups:
 
@@ -173,7 +173,7 @@ The Settings page has one section, `Facade Code`, holding one setting:
 | Shown when unset | `~/.facade`, which does not override `FACADE_HOME` ([WIN-4](../window.md)) |
 | Accepted | Empty; a path starting with `~/` or `~\`, or `/`; a drive such as `C:\` or `C:/`; a share such as `\\server\share` |
 | Problem under the box | `The path must start with ~/ or be absolute` |
-| Description | ``The Facade home this window uses for settings, agent records, and legacy migration. A path here takes precedence over `FACADE_HOME` and the `~/.facade` default.``, then a paragraph: `[Edit in facade.json](command:facade.openSettingsFile) to change YOLO, suggested names, and how CLIs start.` |
+| Description | ``The Facade home this window uses for settings and agent records. A path here takes precedence over `FACADE_HOME` and the `~/.facade` default.``, then a paragraph: `[Edit in facade.json](command:facade.openSettingsFile) to change YOLO, suggested names, and how CLIs start.` |
 
 What a value does, and what an unusable one does, is [WIN-4 to WIN-8](../window.md)'s. Everything else is in
 `facade.json`, which Facade Framework reads ([settings](../../../framework/spec/interfaces/settings.md)): YOLO, the
@@ -218,8 +218,8 @@ alone does; the page's probe is compiled out of the shipped page too.
 
 ### Scenarios
 
-- You open the panel before Facade Framework is ready. The title bar shows New Agent... alone, and the Command
-  Palette offers New Agent... and Open Settings; the rest appear as soon as it is ready.
+- You open the panel before Facade Framework is ready. The title bar shows no button, and the Command Palette offers
+  Open Settings alone; the rest appear as soon as it is ready.
 - You select a card and press Shift+F10, or click its gear. The menu shows Rename Agent..., Move Up or Move Down
   when the card can move in that direction, and Stop Agent. Stop Agent stops that card's agent immediately.
 - You select a card, then run Pin Agent from the Command Palette while your focus is in a terminal. The selected
@@ -239,8 +239,8 @@ alone does; the page's probe is compiled out of the shipped page too.
   in a key binding's list ([EXT-12](../overview.md)).
 - **The palette acts on the selected card** because the focus is often in a terminal when a command is run; a card's
   menu identifies its own card so that each menu action targets that agent.
-- **Only New Agent... and Open Settings before Facade Framework is ready**: the others need its agents, and these two
-  are what a person needs to start or to fix a setting.
+- **Only Open Settings before Facade Framework is ready**: the others need Facade Framework, and a New Agent...
+  offered before it is ready could only wait for it or fail; Open Settings is what a person needs to fix a setting.
 - **No key bindings**: any key the extension took could take a key the person or another extension uses; VS Code's
   Keyboard Shortcuts lets each person choose.
 - **One setting.** CLIs, YOLO and names live in `facade.json`, which Shell and the MCP entry point read too; a second
@@ -262,11 +262,11 @@ alone does; the page's probe is compiled out of the shipped page too.
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | CMD-1 | THE manifest MUST contribute exactly the fifteen commands of the commands table, each with one `facade.` ID, its title and the category `Facade Code`, AND every surface that names a command MUST use its title. | `extension/package.json` `contributes.commands`; `extension/l10n/package.nls.json`; `extension/src/ui/catalog.ts` `COMMANDS`; `extension/src/ui/presentation.ts` `openSettingsLabel`, `editSettingsFileLabel` | `extension/src/test/catalog.test.ts` `every command has one catalog ID and its title in the Facade Code category…`, `the Facade Framework panel registers exactly its UI commands from the manifest…`; `extension/src/test/l10n.test.ts` `a command's title is the same words in the palette, its pickers, buttons and the settings that name it…` | implemented |
-| CMD-2 | THE view's title bar MUST show Filter Agents..., Resume Agent... and New Agent... in that order, New Agent... always AND the other two WHILE Facade Framework is ready. | `extension/package.json` `menus.view/title` | `extension/src/test/catalog.test.ts` `menus and their conditions are…` | implemented |
+| CMD-2 | THE view's title bar MUST show Filter Agents..., Resume Agent... and New Agent... in that order, all three only WHILE Facade Framework is ready. | `extension/package.json` `menus.view/title` | `extension/src/test/catalog.test.ts` `menus and their conditions are…` | implemented |
 | CMD-3 | THE view's `…` menu MUST hold Install 'facade' Command in PATH WHILE `facade.facadeCommandMissing` is true, Manage Machines... WHILE Facade Framework is ready, AND after a separator Open Settings always. | `extension/package.json` `menus.view/title` | `extension/src/test/catalog.test.ts` `…menu is Install 'facade' Command in PATH while offered…`, `menus and their conditions are…` | implemented |
 | CMD-4 | WHEN the person opens a card's menu, THE menu MUST hold Rename Agent..., then Move Up WHERE the card can move up and Move Down WHERE it can move down, then Stop Agent, each group separated, AND each MUST act on that card. | `extension/package.json` `menus.webview/context`; `extension/src/webview/panel.ts` `contextOf` | `extension/src/test/catalog.test.ts` `menus and their conditions are…`; `extension/src/test/commands.test.ts` `…a card's menu names its exact run…` | implemented |
 | CMD-5 | THE Command Palette MUST offer each command under its condition in the commands table, AND MUST NOT offer Edit in facade.json. | `extension/package.json` `menus.commandPalette` | `extension/src/test/catalog.test.ts` `menus and their conditions are…` | implemented |
-| CMD-6 | WHILE Facade Framework is not ready for the window, THE extension MUST offer only New Agent... and Open Settings, AND MUST set `facade.implementation` to `framework` once it is; IF its start failed, THEN every command MUST show the startup failure's notification again (WIN-18). | `extension/src/host/service.ts` `activateFacade`, `sayActivationFailed` | `extension/src/test/host.activation.test.ts` `a window whose Facade Extension could not start: each of its commands says why…` | implemented |
+| CMD-6 | WHILE Facade Framework is not ready for the window, THE extension MUST offer only Open Settings, AND MUST set `facade.implementation` to `framework` once it is; IF its start failed, THEN every command MUST show the startup failure's notification again (WIN-18). | `extension/src/host/service.ts` `activateFacade`, `sayActivationFailed` | `extension/src/test/host.activation.test.ts` `a window whose Facade Extension could not start: each of its commands says why…` | implemented |
 | CMD-7 | WHEN a command on one agent runs, THE extension MUST act on the card that `{ "run_id" }` names, ELSE on the selected card; IF that card is no longer there, THEN it MUST do nothing; IF the argument is not `{ "run_id": <string> }`, THEN it MUST refuse it with `invalid_argument`; it MUST NOT act on another card. | `extension/src/ui/commands/agent.ts` `targetOf`; `extension/src/ui/commands/panel.ts` `registerPanelUi` | `extension/src/test/commands.test.ts` `…a card's menu names its exact run, including same-numbered agents on two machines…` | implemented |
 | CMD-8 | THE manifest MUST NOT contribute key bindings. | `extension/package.json` `contributes` | `extension/src/test/catalog.test.ts` `one view container and webview, startup activation, native New Agent and CLI icons…` | implemented |
 | CMD-9 | WHEN the panel's state changes, THE extension MUST set each context key of the context keys table that changed, AND only those. | `extension/src/ui/panel.ts` `PanelView.sayContext`; `extension/src/host/framework/environment.ts` `FacadeCommand`; `extension/src/ui/catalog.ts` `CONTEXT` | `extension/src/test/panel.view.test.ts` `…the badge counts the shown cards whose dot is yellow or red…` | implemented |
@@ -302,8 +302,9 @@ Run the npm and `scripts` commands from `extension/`.
 
 ### Pitfalls
 
-- `facade.newAgent` and `facade.openSettings` have no `commandPalette` entry: that is what makes them always there.
-  Adding one with a `when` hides them until it holds.
+- `facade.openSettings` has no `commandPalette` entry: that is what keeps it in the Command Palette while the window
+  starts (CMD-6). Adding one with a `when` hides it there until it holds. New Agent... waits for Facade Framework in
+  the title bar and the Command Palette, like Resume Agent... and Filter Agents... (CMD-2, CMD-6).
 - A command contributed but registered nowhere makes the editor say it has no such command. The startup failure
   registers every `COMMANDS` ID itself for that reason (`extension/src/host/service.ts` `sayActivationFailed`).
 - Edit in facade.json and Install 'facade' Command in PATH are registered by the host, not the panel

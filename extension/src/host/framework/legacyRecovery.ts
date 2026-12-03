@@ -30,12 +30,25 @@ const LEGACY_RESUME_REFUSALS = new Set([
 // these IDs to the same built-in and refuses settings that attempt to change its type.
 const LEGACY_BUILT_INS = new Set(['agy', 'claude', 'codex', 'muse', 'opencode', 'pi']);
 
-/** Recover a TypeScript Pin in its exact local environment (AGENT-31). */
-export async function recoverLegacyPin(pin: LegacySessionPin, recovery: LegacyRecovery): Promise<AgentInfo> {
-	const { cli, sessionId: session } = pin.conversation;
+/** The carried Pin's saved session is not among its folder's saved sessions: the Pin starts again instead (AGENT-31). */
+export class LegacySessionGone extends Error {}
+
+function assertLocalPin(pin: LegacySessionPin): void {
 	if (!isFullyQualified(pin.cwd) || pin.conversation.environment !== editorEnvironment()) {
 		throw new Error(`The working location ${pin.cwd} is not available in this window.`);
 	}
+}
+
+/** A carried Pin starts again only in a window of the environment it was saved in, as the CLI type it recorded (AGENT-31, AGENT-32). */
+export async function verifyLegacyRestart(pin: LegacySessionPin, link: FrameworkLink): Promise<void> {
+	assertLocalPin(pin);
+	await verifyBuiltIn(pin, link);
+}
+
+/** Recover a TypeScript Pin in its exact local environment (AGENT-31). */
+export async function recoverLegacyPin(pin: LegacySessionPin, recovery: LegacyRecovery): Promise<AgentInfo> {
+	const { cli, sessionId: session } = pin.conversation;
+	assertLocalPin(pin);
 	const { link, inspect, resume } = recovery;
 	if (!session) { throw new Error('The legacy Pin has no saved session.'); }
 	const builtIn = await verifyBuiltIn(pin, link);
@@ -64,7 +77,7 @@ export async function recoverLegacyPin(pin: LegacySessionPin, recovery: LegacyRe
 	if (candidates.length > 1) { throw ambiguous(session); }
 	const target = candidates[0]?.target;
 	if (!target) {
-		throw new Error(`The saved legacy session ${session} is unavailable in ${pin.cwd}.`);
+		throw new LegacySessionGone(`The saved legacy session ${session} is unavailable in ${pin.cwd}.`);
 	}
 	let previous: LegacyResumeTarget | undefined;
 	if (target.kind === 'agent') {

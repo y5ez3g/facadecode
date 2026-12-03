@@ -111,7 +111,7 @@ export async function chooseLocation(deps: LaunchLocationDeps, flow: Flow, curre
 		};
 		const picked = await pickLoaded<LocationRow>(flow, { notifyError }, {
 			title: vscode.l10n.t("New Agent · Location"), placeholder: vscode.l10n.t("Select a location to start the agent in, type to filter"),
-			back: true, accepts: row => row.location !== undefined || row.does !== undefined,
+			back: true, accepts: row => row.location !== undefined || row.does !== undefined, staysOnFailure: true,
 			initial: picker => {
 				badges = nativeLook(picker);
 				deps.locations.workspaceLocations().forEach(add);
@@ -128,8 +128,12 @@ export async function chooseLocation(deps: LaunchLocationDeps, flow: Flow, curre
 					addRepositories();
 					if (places.length > before) { draw({ items: ordered() }); }
 				};
+				// A failed read of the workspace's folders leaves the step up and is read again the next time it opens (PICK-25)
 				await Promise.all([
-					(workspaceRead ??= deps.locations.refresh()).then(() => addBatch(deps.locations.workspaceLocations())),
+					(workspaceRead ??= deps.locations.refresh().catch((error: unknown) => {
+						workspaceRead = undefined;
+						throw error;
+					})).then(() => addBatch(deps.locations.workspaceLocations())),
 					(peerRead ??= readPeers()).then(addBatch)
 				]);
 			}
