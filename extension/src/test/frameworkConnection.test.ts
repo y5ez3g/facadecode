@@ -97,6 +97,44 @@ const welcome = {
 };
 
 suite('Facade Framework connection (WIN-10)', () => {
+	test('CALL-15, START-63 notifies only the pending call named by the daemon', async () => {
+		const replies = new Map<string, { id: number; send: (...messages: object[]) => void }>();
+		await withDaemon((request, send) => {
+			if (request.method === 'hello') {
+				send({ id: request.id, result: { ...welcome, ops: ['agent.start', 'agent.resume'] } });
+			} else if (request.method === 'call' && request.id !== undefined) {
+				replies.set((request.params as { op: string }).op, { id: request.id, send });
+			}
+		}, async connect => {
+			const link = await connect();
+			const progress: Array<[string, number]> = [];
+			try {
+				const size = { cols: 80, rows: 24 };
+				const start = link.call('agent.start', { cli: 'codex', size }, limit => progress.push(['start', limit]));
+				const resume = link.call('agent.resume', { target: { kind: 'selector', selector: 'a1' }, size },
+					limit => progress.push(['resume', limit]));
+				await waitFor(() => replies.size === 2);
+				const first = replies.get('agent.start')!;
+				const second = replies.get('agent.resume')!;
+				const queued = (id: number, limit: number) => ({ method: 'start_queued', params: { id, limit } });
+				first.send(
+					queued(first.id + second.id, 50),
+					queued(first.id, 0),
+					queued(first.id, 32),
+					queued(first.id, 50),
+					{ id: first.id, result: { agent: { name: 'started' } } },
+					queued(first.id, 50),
+					{ id: second.id, result: { agent: { name: 'resumed' } } }
+				);
+				assert.equal((await start).agent.name, 'started');
+				assert.equal((await resume).agent.name, 'resumed');
+				assert.deepStrictEqual(progress, [['start', 32]]);
+			} finally {
+				link.dispose();
+			}
+		});
+	});
+
 	test('DAPI-38, NET-4: a refusal that gives the command to repair it says that command, quoted where a word needs it; others say Facade Framework\'s message alone', () => {
 		const { errorOf } = withModules({ vscode })<typeof import('../host/framework/rpc')>(require.resolve('../host/framework/rpc'));
 		const signIn = errorOf({ code: -32000, message: 'SSH needs interaction.', data: { reason: 'ssh_interaction_required', details: {

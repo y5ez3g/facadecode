@@ -19,6 +19,7 @@ export type RawInputArgs = DaemonOperations['agent.type']['args'] & {
 };
 
 export type ResizeAttach = (args: Omit<DaemonOperations['attach.resize']['args'], 'watch'>) => void;
+export type StartupNotice = (limit: number) => void;
 
 export interface AttachListener extends Omit<WatchListener<DaemonTopics['attach']['snapshot'], DaemonTopics['attach']['change']>, 'snapshot'> {
 	/** The resize function belongs to this snapshot's live watch. */
@@ -31,7 +32,7 @@ export interface FrameworkLink extends Disposable {
 	readonly connected: boolean;
 	/** Fires after installing a connection and before asking for watch snapshots. */
 	readonly onDidConnect: Event<string>;
-	call<Op extends keyof EditorCalls>(op: Op, args: EditorCalls[Op]['args']): Promise<EditorCalls[Op]['result']>;
+	call<Op extends keyof EditorCalls>(op: Op, args: EditorCalls[Op]['args'], queued?: StartupNotice): Promise<EditorCalls[Op]['result']>;
 	/** True once handed to the current usable connection. */
 	notify(op: 'agent.type', args: RawInputArgs): boolean;
 	watch<Topic extends EditorTopic>(topic: Topic, args: DaemonTopics[Topic]['args'],

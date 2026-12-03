@@ -5,6 +5,7 @@
 	"the agent is no longer running": "エージェントはもう実行されていません",
 	"Could not open {0}: {1}.": "{0} を開けませんでした: {1}。",
 	"Could not rename {0}: {1}.": "{0} の名前を変更できませんでした: {1}。",
+	"Waiting to start: this machine is already starting {0} agents.": "起動待ち: このマシンではすでに {0} 個のエージェントが起動中です。",
 	"Facade Code did not confirm the agent stopped": "Facade Code がエージェントの停止を確認できませんでした",
 	"Could not pin {0}: {1}.": "{0} を Pin できませんでした: {1}。",
 	"Could not unpin {0}: {1}.": "{0} を Unpin できませんでした: {1}。",

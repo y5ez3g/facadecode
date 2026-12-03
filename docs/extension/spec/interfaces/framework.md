@@ -23,7 +23,7 @@ flowchart LR
   S["Edit in facade.json"] --> L
   U["The upgrade from 0.1.5"] --> L
   L["Facade Framework connection, one per window"] -->|"hello kind ide, call, watch, unwatch"| D[("Daemon of the window's Facade home")]
-  D -->|"responses, changed, watch_ended, closing"| L
+  D -->|"responses, changed, watch_ended, start_queued, closing"| L
 ```
 
 ### Rules
@@ -91,6 +91,9 @@ flowchart LR
     ([DAPI-40](../../../framework/spec/interfaces/daemon-api.md)) may have run. A caller that would repeat it checks
     first what happened ([AGENT-25](../workspace-agents.md)), or repeats a start with its `request_id` (CALL-8); any
     other failure did not run.
+15. **CALL-15** A `start_queued` notification applies to the matching foreground start or resume
+    that is still pending on this connection. The operation shows the destination limit and
+    closes its progress when the call finishes. The roster follows the ordinary agents watch.
 
 ### Hello
 
@@ -215,6 +218,7 @@ For example, a rename while Facade Framework restarts says
 | CALL-12 | WHILE the connection is away, a call MUST wait up to 30 s for it, then fail with `Facade Code did not respond in 30 seconds`; IF the connection comes back with another `machine_id`, THEN the call MUST fail with `Facade Code restarted. Try again`; WHEN a connection closes, every call waiting on it MUST fail with `the connection to Facade Code closed`. | `extension/src/host/framework/connection.ts` `Link.call`, `Link.until`, `RECONNECT_WAIT_MS`; `extension/src/host/framework/rpc.ts` `Connection`, `connectionClosed`, `responseTimeout` | none | implemented |
 | CALL-13 | WHEN a call fails, THE extension MUST give the reason of the failure table where it applies, ELSE Facade Framework's message as given, followed by `Run '{0}'.` with the command where the refusal's `details.command` gives one, each word that holds a space or a quote written as a JSON string, and MUST put it at the end of the operation's sentence in the editor's language. | `extension/src/host/framework/rpc.ts` `errorOf`, `responseTimeout`, `connectionClosed`; `extension/src/host/framework/connection.ts` `unsupported`; `extension/src/host/framework/agents.ts` `FrameworkAgents.stopReference`; `extension/src/host/framework/workspace.ts` `withWorkspaceLock`; `extension/src/host/framework/terminals.ts` `FrameworkTerminals.unreachable`; `extension/src/host/framework/daemonTypes.ts` `DaemonError` | `extension/src/test/frameworkConnection.test.ts` `carries typed startup refusal and planned restart details through the editor adapter`, `…a refusal that gives the command to repair it says that command, quoted where a word needs it; others say Facade Framework's message alone` | implemented |
 | CALL-14 | THE extension MUST treat a call that failed in its connection, or that Facade Framework answered `unavailable` with `details.execution` `outcome_unknown`, as one that may have run, and every other failed call as one that did not. | `extension/src/host/framework/agents.ts` `mayHaveRun`; `extension/src/host/framework/rpc.ts` `isConnectionError` | none | implemented |
+| CALL-15 | WHEN the current connection tells a pending foreground start or resume that its destination had no slot, THE extension MUST show `Waiting to start: this machine is already starting {0} agents.` in that operation's progress until the call resolves or fails. The notification MUST apply only to the matching request ID. | `extension/src/host/framework/rpc.ts` `Connection`, `extension/src/host/framework/agents.ts` `waitingToStart()` | `extension/src/test/frameworkConnection.test.ts` `CALL-15, START-63 notifies only the pending call named by the daemon`, `extension/src/test/host.frameworkStart.test.ts` `CALL-15: the launch progress lasts until its original start succeeds` | implemented |
 
 ### Invariants
 

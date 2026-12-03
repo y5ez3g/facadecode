@@ -5,6 +5,7 @@
 	"the agent is no longer running": "에이전트가 더 이상 실행 중이 아닙니다",
 	"Could not open {0}: {1}.": "{0}을(를) 열 수 없습니다: {1}.",
 	"Could not rename {0}: {1}.": "{0}의 이름을 바꿀 수 없습니다: {1}.",
+	"Waiting to start: this machine is already starting {0} agents.": "시작 대기 중: 이 컴퓨터에서는 이미 에이전트 {0}개가 시작 중입니다.",
 	"Facade Code did not confirm the agent stopped": "Facade Code가 에이전트 중지를 확인하지 않았습니다",
 	"Could not pin {0}: {1}.": "{0}을(를) Pin할 수 없습니다: {1}.",
 	"Could not unpin {0}: {1}.": "{0}을(를) Unpin할 수 없습니다: {1}.",

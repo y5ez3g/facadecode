@@ -5,6 +5,7 @@
 	"the agent is no longer running": "agent nie jest już uruchomiony",
 	"Could not open {0}: {1}.": "Nie można otworzyć {0}: {1}.",
 	"Could not rename {0}: {1}.": "Nie można zmienić nazwy {0}: {1}.",
+	"Waiting to start: this machine is already starting {0} agents.": "Oczekiwanie na uruchomienie: na tej maszynie trwa już uruchamianie agentów ({0}).",
 	"Facade Code did not confirm the agent stopped": "Facade Code nie potwierdził zatrzymania agenta",
 	"Could not pin {0}: {1}.": "Nie można wykonać Pin dla {0}: {1}.",
 	"Could not unpin {0}: {1}.": "Nie można wykonać Unpin dla {0}: {1}.",

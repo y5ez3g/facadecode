@@ -7,6 +7,7 @@ import { messageOf } from '../base/errors';
 import type { AgentInfo, AgentsChange, AgentsSnapshot, ResumeArgs, StartArgs } from '../base/frameworkProtocol';
 import type { PairFacts } from '../core/ports';
 import type { FrameworkUiDeps } from '../ui/commands/index';
+import { waitFor } from './util';
 import { TestEmitter, withModules } from './withModules';
 
 const HERE = '00000000-0000-4000-8000-000000000001';
@@ -24,6 +25,7 @@ class Memento {
 suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', () => {
 	async function launchHarness(remoteName?: string) {
 		const disposal = () => ({ dispose: () => undefined });
+		const progress: Array<{ title: string; ended: boolean }> = [];
 		const vscode = {
 			EventEmitter: TestEmitter,
 			RelativePattern: class { },
@@ -32,11 +34,21 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 				createFileSystemWatcher: () => ({ onDidChange: disposal, onDidCreate: disposal, onDidDelete: disposal, dispose: () => undefined }) },
 			Uri: { joinPath: (base: { path: string }, ...parts: string[]) => ({ path: [base.path, ...parts].join('/') }), file: (path: string) => ({ path, toString: () => path }) },
 			commands: { registerCommand: disposal },
-			window: { showErrorMessage: async () => undefined },
+			window: {
+				showErrorMessage: async () => undefined,
+				withProgress: async ({ title }: { title: string }, run: () => Promise<void>) => {
+					const shown = { title, ended: false };
+					progress.push(shown);
+					await run();
+					shown.ended = true;
+				}
+			},
+			ProgressLocation: { Notification: 15 },
 			l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d+)\}/g, (_, n: string) => String(args[Number(n)])) }
 		};
 		// What Facade Framework answers the next `agent.start`: its agent, or its refusal
 		let answer: () => AgentInfo = () => assert.fail('no start expected');
+		let queuedStart: ((queued: (limit: number) => void) => Promise<AgentInfo>) | undefined;
 		let tabProblem: Error | undefined;
 		const sent: StartArgs[] = [];
 		const resumes: ResumeArgs[] = [];
@@ -51,14 +63,14 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 				if (topic === 'agents') { watch = listener; }
 				return disposal();
 			},
-			call: async (operation: string, args: StartArgs | ResumeArgs) => {
+			call: async (operation: string, args: StartArgs | ResumeArgs, queued?: (limit: number) => void) => {
 				if (operation === 'location.list') { return { locations: [] }; }
 				if (operation === 'agent.resume') { resumes.push(args as ResumeArgs); }
 				else {
 					assert.strictEqual(operation, 'agent.start');
 					sent.push(args as StartArgs);
 				}
-				return { agent: answer() };
+				return { agent: queued && queuedStart ? await queuedStart(queued) : answer() };
 			}
 		};
 		let panel!: FrameworkUiDeps;
@@ -133,10 +145,37 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 		const refusal = (message: string, reason: string) => new DaemonError(message, reason, { reason });
 		return {
 			pickers, state, sent, resumes, opened, shown, errors, notifications, record, refused, refusal, stop, watch, agents: panel.agents,
+			progress, queueNext: (handle: typeof queuedStart) => { queuedStart = handle; },
 			answerNext: (agent: AgentInfo) => { answer = () => agent; },
 			failTab: (error: Error) => { tabProblem = error; }
 		};
 	}
+
+	test('CALL-15: the launch progress lasts until its original start succeeds', async () => {
+		const { pickers, progress, queueNext, record, stop } = await launchHarness();
+		try {
+			let notify!: (limit: number) => void;
+			let finish!: (agent: AgentInfo) => void;
+			const reply = new Promise<AgentInfo>(resolve => { finish = resolve; });
+			queueNext(queued => {
+				notify = queued;
+				return reply;
+			});
+			const result = pickers.start({ cli: 'codex', size: { cols: 80, rows: 24 }, folder: '/work' });
+			await waitFor(() => notify !== undefined);
+			assert.strictEqual(progress.length, 0);
+			notify(32);
+			assert.deepStrictEqual(progress, [{
+				title: 'Waiting to start: this machine is already starting 32 agents.',
+				ended: false
+			}]);
+			finish(record(HERE, '/work', 'a1'));
+			await result;
+			await waitFor(() => progress[0]?.ended === true);
+		} finally {
+			await stop();
+		}
+	});
 
 	test('PICK-23, AGENT-4: only an accepted start updates the last CLI and, for a local start, the last folder', async () => {
 		const { pickers, state, sent, record, refused, refusal, stop, answerNext } = await launchHarness();

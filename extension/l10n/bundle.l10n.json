@@ -4,6 +4,7 @@
 	"the agent is no longer running": "the agent is no longer running",
 	"Could not open {0}: {1}.": "Could not open {0}: {1}.",
 	"Could not rename {0}: {1}.": "Could not rename {0}: {1}.",
+	"Waiting to start: this machine is already starting {0} agents.": "Waiting to start: this machine is already starting {0} agents.",
 	"Facade Code did not confirm the agent stopped": "Facade Code did not confirm the agent stopped",
 	"Could not pin {0}: {1}.": "Could not pin {0}: {1}.",
 	"Could not unpin {0}: {1}.": "Could not unpin {0}: {1}.",

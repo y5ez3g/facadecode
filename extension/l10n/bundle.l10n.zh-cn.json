@@ -5,6 +5,7 @@
 	"the agent is no longer running": "Agent 已不再运行",
 	"Could not open {0}: {1}.": "无法打开 {0}：{1}。",
 	"Could not rename {0}: {1}.": "无法重命名 {0}：{1}。",
+	"Waiting to start: this machine is already starting {0} agents.": "等待启动：此机器上已有 {0} 个 Agent 正在启动。",
 	"Facade Code did not confirm the agent stopped": "Facade Code 未确认 Agent 已停止",
 	"Could not pin {0}: {1}.": "无法 Pin {0}：{1}。",
 	"Could not unpin {0}: {1}.": "无法 Unpin {0}：{1}。",

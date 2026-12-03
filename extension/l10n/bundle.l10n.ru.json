@@ -5,6 +5,7 @@
 	"the agent is no longer running": "агент больше не работает",
 	"Could not open {0}: {1}.": "Не удалось открыть {0}: {1}.",
 	"Could not rename {0}: {1}.": "Не удалось переименовать {0}: {1}.",
+	"Waiting to start: this machine is already starting {0} agents.": "Ожидание запуска: на этой машине уже идёт запуск агентов ({0}).",
 	"Facade Code did not confirm the agent stopped": "Facade Code не подтвердил остановку агента",
 	"Could not pin {0}: {1}.": "Не удалось выполнить Pin для {0}: {1}.",
 	"Could not unpin {0}: {1}.": "Не удалось выполнить Unpin для {0}: {1}.",

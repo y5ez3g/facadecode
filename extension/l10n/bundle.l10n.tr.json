@@ -5,6 +5,7 @@
 	"the agent is no longer running": "aracı artık çalışmıyor",
 	"Could not open {0}: {1}.": "{0} açılamadı: {1}.",
 	"Could not rename {0}: {1}.": "{0} yeniden adlandırılamadı: {1}.",
+	"Waiting to start: this machine is already starting {0} agents.": "Başlatma bekleniyor: bu makine zaten {0} aracıyı başlatıyor.",
 	"Facade Code did not confirm the agent stopped": "Facade Code, aracının durduğunu doğrulamadı",
 	"Could not pin {0}: {1}.": "{0} için Pin yapılamadı: {1}.",
 	"Could not unpin {0}: {1}.": "{0} için Unpin yapılamadı: {1}.",
