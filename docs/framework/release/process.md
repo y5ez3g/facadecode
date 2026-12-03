@@ -86,8 +86,9 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 18. **REL-18** The RM makes the Pre-release only when every record in scope, that is every record of the version
     that is not Rejected or Deferred, is Verified, every check of the release pull
     request has passed on the exact head, and the owner has approved the tag. It tags `framework/<version>` at the
-    release branch head and runs the release workflow's prepare. Prepare builds and signs the assets, then attaches
-    them to a GitHub Pre-release.
+    release branch head and runs the release workflow's prepare. Prepare checks the tag's commit against GitHub's
+    `release/framework-<version>` branch head before the build and again when preparing the candidate. It builds and
+    signs the assets, then attaches them to a GitHub Pre-release.
 19. **REL-19** Nothing is mirrored or published before the owner accepts the Pre-release.
 20. **REL-20** When the owner rejects a Pre-release, and only on the owner's word, the RM deletes the Pre-release and its
     tag. The fixes go through REL-13 and REL-14, and the fixed head is tagged again under REL-18. The version file
@@ -99,9 +100,9 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 
 22. **REL-22** The owner accepts the Pre-release after trying it and, when the scope includes a stress test, reading its
     results.
-23. **REL-23** The owner merges the release pull request into `main`. Publish runs only when the tagged commit is
-    reachable from `main`, and it promotes the accepted Pre-release's assets unchanged; nothing is rebuilt. The mirror
-    runs after the owner approves it.
+23. **REL-23** The owner merges the release pull request into `main`. Publish checks that the tagged commit is
+    reachable from GitHub's `main` before mirroring as part of publish and before promotion. It promotes the accepted
+    Pre-release's assets unchanged. The mirror runs after the owner approves it.
 24. **REL-24** After publish, the RM sets every record to Released and writes the release line in the version file.
     It records every item's actual duration in the tracker. It deletes finished work branches and worktrees by their
     literal paths. The TPM then opens the next release branch (REL-1).
@@ -163,12 +164,12 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 | REL-15 | AFTER code freeze, THE release branch MUST take only verified review fixes and acceptance fixes. | review | none | implemented |
 | REL-16 | AFTER code freeze, THE four Reviewers MUST review the frozen head AND findings MUST be verified before they are fixed. | [the RM handbook](handbooks/rm.md#review) | none | implemented |
 | REL-17 | A record MUST become Verified only when its Verification passes on the release head. | `docs/framework/changes/README.md` | CI fails a release pull request with a record in scope that is not Verified | check planned |
-| REL-18 | THE Pre-release MUST be prepared only from the release branch head, after every record in scope is Verified, the pull request is green and the owner approved the tag. | `extension/scripts/release.mjs` | prepare refuses a tag that is not the head of `release/framework-<version>` | check planned |
+| REL-18 | THE Pre-release MUST be prepared only from the release branch head, after every record in scope is Verified, the pull request is green and the owner approved the tag. | `extension/scripts/release.mjs` | `release.test.mjs` checks prepare against `release/framework-<version>` | implemented |
 | REL-19 | BEFORE the owner accepts, THE release MUST NOT be mirrored or published. | `.github/workflows/extension-release.yml` modes | none | implemented |
 | REL-20 | WHEN a Pre-release is rejected, IT MUST be deleted and tagged again only on the owner's word, AND every attempt MUST be recorded. | process | none | implemented |
 | REL-21 | THE release notes MUST be drafted from the version's records. | [release notes rules](../../process/release.md) | none | implemented |
 | REL-22 | THE owner MUST accept the Pre-release before publish. | process | none | implemented |
-| REL-23 | Publish MUST run only when the tagged commit is reachable from `main` AND MUST promote the accepted assets unchanged. | `extension/scripts/release.mjs` | publish refuses a tag whose commit is not reachable from `main` | check planned |
+| REL-23 | Publish MUST run only when the tagged commit is reachable from `main` AND MUST promote the accepted assets unchanged. | `extension/scripts/release.mjs` | `release.test.mjs` checks publish ancestry and unchanged assets | implemented |
 | REL-24 | AFTER publish, THE RM MUST close the records, record durations and remove finished branches and worktrees. | process | none | implemented |
 | REL-25 | EVERY estimate MUST cite a recorded comparable duration or say that none exists. | [TPM handbook](handbooks/tpm.md#estimates) | none | implemented |
 | REL-26 | THE scope MUST name each role's and item's model and effort, AND sessions MUST be restarted after an account switch. | `changes/<version>.md` | none | implemented |
@@ -232,9 +233,6 @@ Review enforces the rules marked "check planned" until their checks land. The pl
   (REL-10); a commit that changes a file on the [user-facing list](#user-facing-files)
   names a record that quotes an owner approval (REL-11); a release pull request has every record of its version that is not Rejected or
   Deferred Verified (REL-17), and its branch version equals `framework/Cargo.toml` (REL-1).
-- **Release tool checks** in `extension/scripts/release.mjs`: prepare accepts a Facade Framework tag only at the head of
-  `release/framework-<version>` (REL-18); publish accepts it only when the tagged commit is reachable from `main`
-  (REL-23).
 
 The 0.0.4 branch predates REL-1. Before prepare, the RM also pushes the release head as `release/framework-0.0.4`,
 with the owner's approval.
