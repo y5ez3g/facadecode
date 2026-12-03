@@ -570,17 +570,18 @@ legacy `facade-<16 hex>` session can resume with the shared agent (START-60). A 
 chosen by the person keeps its own configuration and tools.
 
 `mod.rs` selects the wiring for each CLI. `servers` and `run_tools` build the run's server entry
-and tool configuration; `servers` also builds, on every system, the launcher of a server entry that
-holds no run's identity, which takes the run's credential from `FACADE_RUN_TOKEN` in the CLI's
-environment and, where the credential is required, starts no relay without one of the run's form:
-Antigravity's plugin, which each run loads from its own private folder, and the project entry the
-runs in a folder share. `project_entry` defines the JSON and TOML merge formats, Kiro's whole JSON
-file, the common server (`shared_server`) and the project's file check as a launch is composed
-(`ProjectEntry::checked_in`). `conflicts` checks for the
-person's own `facade` server. `settings` merges the person's Antigravity `--settings` and Muse
-Code `-c hooks=` with the run's settings. `session_report` builds session-reporting hooks,
-`plugin` builds the Antigravity run's plugin, `devin` and `grok` those CLIs' settings, project
-entries and import checks, and `config_files` locates a CLI's settings. `hook` defines the inputs and outputs of hooks.
+and tool configuration. A server entry with no run identity gets its credential through
+`FACADE_RUN_TOKEN` (SEC-21, SEC-42, SEC-43). `servers` builds the shell launcher for
+Antigravity's private plugin and for Unix shared entries. `ProjectEntry::shared` points Windows
+shared entries for Devin, Grok Build and Kiro directly at the relay. It also recognizes their
+0.0.3 PowerShell form from this Facade home.
+`project_entry` defines the JSON and TOML merge formats, Kiro's whole JSON file and the project's
+file check as a launch is composed (`ProjectEntry::checked_in`). `conflicts` checks for the person's
+own `facade` server. `settings` merges the person's Antigravity `--settings` and Muse Code
+`-c hooks=` with the run's settings. `session_report` builds session-reporting hooks, `plugin`
+builds the Antigravity run's plugin, `devin` and `grok` those CLIs' settings, project entries and
+import checks, and `config_files` locates a CLI's settings. `hook` defines the inputs and outputs
+of hooks.
 
 ### Change guide
 

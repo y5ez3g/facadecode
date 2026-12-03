@@ -41,6 +41,27 @@ const INPUT_KEY: usize = 1;
 const STARTUP_KEY: usize = usize::MAX;
 const READ_BYTES: usize = 64 * 1024;
 
+/// Converts the shared entry's environment token to the relay hello's credential argument.
+pub(crate) fn launch_arguments(args: Vec<String>) -> Option<Vec<String>> {
+    if args.iter().any(|arg| arg == "--run-credential-from-env") {
+        const VARIABLE: &str = "FACADE_RUN_TOKEN";
+        let token = std::env::var(VARIABLE).ok();
+        // SEC-21, SEC-22: clear the token before building the hello or starting a child.
+        // SAFETY: Windows makes this operation thread-safe, and main calls this before starting
+        // any relay thread or child process.
+        unsafe { std::env::remove_var(VARIABLE) };
+        let token = token.filter(|token| {
+            args.len() == 1
+                && token.len() == 64
+                && token
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })?;
+        return Some(vec!["--run-credential".into(), token]);
+    }
+    Some(args)
+}
+
 /// The local daemon's monotonic clock, in nanoseconds on the same QPC time base.
 pub(crate) fn monotonic_now() -> u64 {
     let (mut count, mut frequency) = (0, 0);

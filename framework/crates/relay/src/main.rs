@@ -31,6 +31,14 @@ use std::process::ExitCode;
 use crate::daemon::RelayHelloParams;
 
 fn main() -> ExitCode {
+    let args = std::env::args_os()
+        .skip(1)
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect();
+    #[cfg(windows)]
+    let Some(args) = windows::launch_arguments(args) else {
+        return ExitCode::FAILURE;
+    };
     let destination = match socket::daemon_socket() {
         Ok(socket) => socket,
         Err(why) => {
@@ -42,10 +50,7 @@ fn main() -> ExitCode {
         }
     };
     let hello = RelayHelloParams {
-        args: std::env::args_os()
-            .skip(1)
-            .map(|word| word.to_string_lossy().into_owned())
-            .collect(),
+        args,
         env: std::env::vars_os()
             .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
             .collect(),
