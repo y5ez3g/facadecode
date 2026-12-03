@@ -1,6 +1,6 @@
 //! Verify live routes and ask each machine on a saved path to open its own connection.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use facade_base::api_v1::daemon::{
@@ -13,7 +13,7 @@ use serde_json::json;
 use super::routes::is_uuid_v4;
 use super::session::Reply;
 use super::topology::{LinkRecheck, Topology};
-use super::{Network, SessionId, wire};
+use super::{Network, QueryRoute, SessionId, wire};
 
 /// Ordered by how far an attempt may go, so a stronger waiter can retry a weaker failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -141,8 +141,15 @@ impl Network {
             .await
     }
 
-    pub(crate) fn query_machines(&self) -> Vec<String> {
+    pub(crate) fn query_machines(&self) -> BTreeMap<String, QueryRoute> {
         self.0.state.lock().unwrap().query_machines()
+    }
+
+    pub(crate) fn remembered_query_retired(&self, machine_id: &str) -> bool {
+        let state = self.0.state.lock().unwrap();
+        !state.remembered_routes.contains_key(machine_id)
+            && state.route(machine_id).is_none()
+            && state.advertised_wake_path(machine_id).is_none()
     }
 
     async fn open_route(
@@ -151,46 +158,54 @@ impl Network {
         caller: &Caller,
         attempt: RouteAttempt,
     ) -> Result<(), ErrorBody> {
-        let (route, identity) = {
-            let state = self.0.state.lock().unwrap();
-            // An open route serves as it is, except to upgrade an older machine an agent will run
-            // on: that reopens its saved connection through the install path.
-            let upgrade = attempt == RouteAttempt::Wake && state.runs_older(machine_id);
-            if machine_id == state.local.machine_id
-                || (state.route(machine_id).is_some() && !upgrade)
-            {
+        let (peer, route, identity) = loop {
+            let (route, remembered, identity) = {
+                let state = self.0.state.lock().unwrap();
+                // An open route serves as it is, except to upgrade an older machine an agent will
+                // run on: that reopens its saved connection through the install path.
+                let upgrade = attempt == RouteAttempt::Wake && state.runs_older(machine_id);
+                if machine_id == state.local.machine_id
+                    || (state.route(machine_id).is_some() && !upgrade)
+                {
+                    return Ok(());
+                }
+                let identity = state.identity(machine_id);
+                match state.wake_path(machine_id) {
+                    Some(route) => {
+                        let remembered = state.remembered_routes.get(machine_id) == Some(&route);
+                        (route, remembered, identity)
+                    }
+                    None => {
+                        drop(state);
+                        return Err(no_saved_connection(self.named(identity)));
+                    }
+                }
+            };
+            let identity = self.named(identity);
+            let first = &route[0];
+            let first_attempt = if route.len() == 1 {
+                attempt
+            } else {
+                attempt.passing_through()
+            };
+            if let Err(error) = self.open_saved_hop(first, first_attempt, caller).await {
+                return Err(if route.len() > 1 {
+                    through_saved_hop(identity, first, error)
+                } else {
+                    error
+                });
+            }
+            if route.len() == 1 {
                 return Ok(());
             }
-            let identity = state.identity(machine_id);
-            match state.wake_path(machine_id) {
-                Some(route) => (route, identity),
-                None => {
-                    drop(state);
-                    return Err(no_saved_connection(self.named(identity)));
-                }
-            }
-        };
-        let identity = self.named(identity);
-        let first = &route[0];
-        let first_attempt = if route.len() == 1 {
-            attempt
-        } else {
-            attempt.passing_through()
-        };
-        if let Err(error) = self.open_saved_hop(first, first_attempt, caller).await {
-            return Err(if route.len() > 1 {
-                through_saved_hop(identity, first, error)
-            } else {
-                error
-            });
-        }
-        if route.len() == 1 {
-            return Ok(());
-        }
-        let peer = {
             let state = self.0.state.lock().unwrap();
             if attempt == RouteAttempt::Passive && state.route(machine_id).is_some() {
                 return Ok(());
+            }
+            // NET-4. Opening the first hop can retire this path or reveal a replacement for it.
+            // Select again so a wake uses the updated path or reports the usual missing route.
+            if remembered && state.remembered_routes.get(machine_id) != Some(&route) {
+                continue;
             }
             let link = state.direct_link(first).ok_or_else(|| {
                 wire::unavailable(
@@ -199,7 +214,7 @@ impl Network {
                     "The first machine on the saved route disconnected.",
                 )
             })?;
-            link.peer.clone()
+            break (link.peer.clone(), route, identity);
         };
         let forward = attempt.request(route, caller.clone());
         match peer

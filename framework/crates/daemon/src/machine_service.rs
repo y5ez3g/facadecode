@@ -80,6 +80,7 @@ pub(crate) async fn follow_network(
             Event::RoutesChanged {
                 machines,
                 remembered_routes,
+                retired_routes,
             } => {
                 let observations = machines
                     .iter()
@@ -89,9 +90,11 @@ pub(crate) async fn follow_network(
                         name: &row.name,
                         remembered_route: remembered_routes.get(&row.machine_id).map(Vec::as_slice),
                     });
-                if let Err(error) =
-                    blocking_in_place(|| daemon.store.remember_topology(observations))
-                {
+                if let Err(error) = blocking_in_place(|| {
+                    daemon
+                        .store
+                        .remember_topology(observations, &retired_routes)
+                }) {
                     crate::log(
                         "warn",
                         &format!("could not save the machine topology: {error:#}"),

@@ -26,7 +26,7 @@ use tokio::time::Instant;
 
 use crate::api;
 use crate::machine_service::{offline_machine, project_machine_query};
-use crate::network::{RequestFailure, START_RECEIPT_WAIT, TargetReply, TargetRequest};
+use crate::network::{QueryRoute, RequestFailure, START_RECEIPT_WAIT, TargetReply, TargetRequest};
 use crate::records::{self, LookupCandidate, OperationTarget, Reach};
 use crate::server::{Watch, WatchChange, WhenFull};
 use crate::{Cancel, Daemon};
@@ -291,13 +291,13 @@ impl Daemon {
         wake: bool,
         until: Option<Instant>,
     ) -> Result<Vec<MachineQueryResult>, ErrorBody> {
-        let candidates: Vec<_> = machine
-            .map_or_else(|| self.network.query_machines(), |id| vec![id.to_owned()])
-            .into_iter()
-            .filter(|id| *id != self.machine_id)
-            .collect();
+        let mut candidates = machine.map_or_else(
+            || self.network.query_machines(),
+            |id| BTreeMap::from([(id.to_owned(), QueryRoute::Current)]),
+        );
+        candidates.remove(&self.machine_id);
         let mut jobs = JoinSet::new();
-        for id in candidates.iter().cloned() {
+        for id in candidates.keys().cloned() {
             let network = self.network.clone();
             let caller = caller.clone();
             jobs.spawn(async move {
@@ -325,8 +325,17 @@ impl Daemon {
         }
         // Dropping the set abandons the unfinished attempts' waits; the attempts end on their own.
         drop(jobs);
+        // NET-4. A query across machines may discover a broken hop while opening its first session.
+        candidates.retain(|id, route| {
+            let retired =
+                *route == QueryRoute::Remembered && self.network.remembered_query_retired(id);
+            if retired {
+                probes.remove(id);
+            }
+            !retired
+        });
         let late: Vec<_> = candidates
-            .into_iter()
+            .into_keys()
             .filter(|id| !probes.contains_key(id))
             .collect();
         for id in &late {

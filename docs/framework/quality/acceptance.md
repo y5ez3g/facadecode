@@ -222,7 +222,16 @@ output and the daemon log (SEC-13).
 
 For a topology publication, check the names and remembered paths from the same snapshot, the last contact
 of each online peer and the number of store transactions. Interrupt a write in an isolated home, restart the
-daemon and verify it recovers a complete version of the topology (NET-4, STORE-2).
+daemon and verify it recovers a complete version of the topology, including any path retirements (NET-4,
+STORE-2).
+
+Start with a Framework 0.0.3 home that remembers one path to an old machine ID and another through that ID
+to a third machine. Give the replacement home the same name and keep a saved wake path to it. Compare three
+`facade list` calls and one `facade status` call with `facade machine list` after the old hop is removed.
+After upgrading, verify that opening the first hop retires both obsolete paths, that the queries omit
+their warnings, and that the current ID can still be reached after the machines sleep. Repeat with the old
+ID's saved connection still present and verify that it stays available for an explicit wake. Check that
+incomplete machine tables leave saved wake paths intact (NET-4, NET-35).
 
 With an agents watch open, add a peer that shares a machine name, then rename one of the peers. Verify
 that the existing watch and a new watch show the current addresses for the same agent references. Check

@@ -208,20 +208,24 @@ impl Topology {
         self.links.get(&selected.via?)
     }
 
-    pub(super) fn query_machines(&self) -> Vec<String> {
-        let mut ids: BTreeSet<_> = self
+    pub(super) fn query_machines(&self) -> BTreeMap<String, super::QueryRoute> {
+        use super::QueryRoute;
+
+        let mut ids: BTreeMap<_, _> = self
             .selected
             .values()
             .filter(|entry| {
-                entry.row.route.is_some() || self.wake_path(&entry.row.machine_id).is_some()
+                entry.row.route.is_some()
+                    || self.advertised_wake_path(&entry.row.machine_id).is_some()
             })
-            .map(|entry| entry.row.machine_id.clone())
+            .map(|entry| (entry.row.machine_id.clone(), QueryRoute::Current))
             .collect();
-        ids.extend(self.remembered_routes.iter().filter_map(|(id, route)| {
-            let first = route.first()?;
-            (self.saved.contains_key(first) || self.direct(first).is_some()).then(|| id.clone())
-        }));
-        ids.into_iter().collect()
+        for (id, route) in &self.remembered_routes {
+            if self.can_open_first_hop(route) {
+                ids.entry(id.clone()).or_insert(QueryRoute::Remembered);
+            }
+        }
+        ids
     }
 
     pub(super) fn observe_sleeping(&mut self, session: SessionId) {
@@ -248,7 +252,7 @@ impl Topology {
     }
 
     /// A local saved connection or a saved destination announced by an online machine.
-    pub(super) fn wake_path(&self, machine: &str) -> Option<Vec<String>> {
+    pub(super) fn advertised_wake_path(&self, machine: &str) -> Option<Vec<String>> {
         if self.saved.contains_key(machine) {
             return Some(vec![machine.to_owned()]);
         }
@@ -264,12 +268,49 @@ impl Topology {
                 })
             })
             .min_by(|a, b| (a.len(), a).cmp(&(b.len(), b)))
-            .or_else(|| {
-                let route = self.remembered_routes.get(machine)?;
-                let first = route.first()?;
-                (self.saved.contains_key(first) || self.direct(first).is_some())
-                    .then(|| route.clone())
-            })
+    }
+
+    pub(super) fn wake_path(&self, machine: &str) -> Option<Vec<String>> {
+        self.advertised_wake_path(machine).or_else(|| {
+            self.remembered_routes
+                .get(machine)
+                .filter(|route| self.can_open_first_hop(route))
+                .cloned()
+        })
+    }
+
+    fn can_open_first_hop(&self, route: &[String]) -> bool {
+        route
+            .first()
+            .is_some_and(|first| self.saved.contains_key(first) || self.direct(first).is_some())
+    }
+
+    /// NET-4. Only an authenticated direct hop's complete table can disprove its own edge.
+    fn has_broken_hop(&self, route: &[String]) -> bool {
+        route.windows(2).any(|edge| {
+            let (owner, next) = (&edge[0], &edge[1]);
+            let Some(direct) = self.direct_link(owner) else {
+                return false;
+            };
+            let lacks_hop = |link: &Link| {
+                let Some(row) = link.table.get(owner) else {
+                    return false;
+                };
+                let has_connection = row.connections.iter().any(|edge| edge.machine_id == *next);
+                let has_live_hop = link
+                    .table
+                    .get(next)
+                    .and_then(|row| row.route.as_deref())
+                    .is_some_and(|path| path.len() == 2 && path[0] == *owner);
+                !has_connection && !has_live_hop
+            };
+            // A second live session to the same peer can still carry evidence for the edge.
+            lacks_hop(direct)
+                && self
+                    .routable_links()
+                    .filter(|(_, link)| link.remote.machine_id == *owner)
+                    .all(|(_, link)| lacks_hop(link))
+        })
     }
 
     pub(super) fn identity(&self, machine_id: &str) -> MachineIdentity {
@@ -471,7 +512,16 @@ impl Topology {
                 saved.then(|| (entry.row.machine_id.clone(), route.clone()))
             }));
         self.selected = selected;
-        if !changed && !switched && joined.is_none() {
+        let retired_routes: Vec<_> = self
+            .remembered_routes
+            .iter()
+            .filter(|(_, route)| self.has_broken_hop(route))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &retired_routes {
+            self.remembered_routes.remove(id);
+        }
+        if !changed && !switched && joined.is_none() && retired_routes.is_empty() {
             return;
         }
         if changed || joined.is_some() {
@@ -484,7 +534,7 @@ impl Topology {
                 }
             }
         }
-        if changed || switched {
+        if changed || switched || !retired_routes.is_empty() {
             let machines = self.machines();
             // NET-4. Capture these paths with the machine rows that produced them.
             let remembered_routes = machines
@@ -498,6 +548,7 @@ impl Topology {
             let _ = events.send(Event::RoutesChanged {
                 machines,
                 remembered_routes,
+                retired_routes,
             });
         }
     }

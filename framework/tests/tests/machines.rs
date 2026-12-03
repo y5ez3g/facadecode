@@ -6370,6 +6370,349 @@ fn ensure_route_reopens_the_intermediates_saved_hop() {
     );
 }
 
+fn remembered_paths(home: &TestHome) -> std::collections::BTreeMap<String, Vec<String>> {
+    use rusqlite::{Connection, OpenFlags};
+    let db = home.path.join("framework/facade.db");
+    Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .unwrap()
+        .prepare("SELECT machine_id, route FROM remembered_routes")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .unwrap()
+        .map(|row| {
+            let (id, path) = row.unwrap();
+            (id, serde_json::from_str::<Vec<String>>(&path).unwrap())
+        })
+        .collect()
+}
+
+/// NET-4. A peer that no longer knows a hop invalidates the remembered paths that need it.
+#[test]
+fn a_replaced_home_retires_only_its_broken_remembered_paths() {
+    let origin = TestHome::new("stale-origin");
+    let middle = TestHome::new("stale-middle");
+    let previous = TestHome::new("stale-previous");
+    let current = TestHome::new("stale-current");
+    let behind = TestHome::new("stale-behind");
+    install_machine_ssh(
+        &[
+            ("origin", &origin),
+            ("middle", &middle),
+            ("previous", &previous),
+            ("current", &current),
+            ("behind", &behind),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let middle_id = name_machine(&middle, "middle");
+    let previous_id = name_machine(&previous, "workbench");
+    let current_id = name_machine(&current, "workbench");
+    let behind_id = name_machine(&behind, "behind");
+    assert_ne!(previous_id, current_id);
+    let worker = current.start_fake("current-worker");
+    add_saved(&previous, "behind", &behind);
+    add_saved(&middle, "previous", &previous);
+    add_saved(&middle, "current", &current);
+    let bridge = ObservedMachineLink::handoff(
+        &origin,
+        &middle,
+        json!({
+            "kind": "saved",
+            "transport": { "kind": "ssh", "ssh_destination": "middle", "remote_home": middle.path },
+            "expected_machine_id": middle_id,
+        }),
+        None,
+        None,
+        None,
+    );
+    wait_for_route(&origin, &behind_id, &[&middle_id, &previous_id, &behind_id]);
+    wait_for_route(&origin, &current_id, &[&middle_id, &current_id]);
+    let routes = || remembered_paths(&origin);
+    let original_paths = std::collections::BTreeMap::from([
+        (
+            previous_id.clone(),
+            vec![middle_id.clone(), previous_id.clone()],
+        ),
+        (
+            behind_id.clone(),
+            vec![middle_id.clone(), previous_id.clone(), behind_id.clone()],
+        ),
+        (
+            current_id.clone(),
+            vec![middle_id.clone(), current_id.clone()],
+        ),
+    ]);
+    assert!(wait_until(LOADED_TIMEOUT, || routes() == original_paths));
+
+    let previous_selector = previous_id.replace('-', "");
+    previous.kill_home_processes();
+    assert!(previous.hello_result().is_none());
+    assert!(wait_until(LOADED_TIMEOUT, || machine_json(
+        &origin,
+        &previous_id
+    )
+    .is_some_and(|row| row.get("route").is_none())));
+    let slept = origin.run_facade(&["list"]);
+    assert!(slept.status.success(), "{}", stderr(&slept));
+    assert!(
+        !stderr(&slept).contains("has no saved connection"),
+        "{}",
+        stderr(&slept)
+    );
+    assert!(previous.hello_result().is_none());
+    assert_eq!(routes(), original_paths);
+    origin.run_facade_ok(&["list", "--machine", &previous_selector]);
+    assert!(previous.hello_result().is_some());
+    wait_for_route(&origin, &previous_id, &[&middle_id, &previous_id]);
+    println!("same-name sleeping peer was probed without starting and then woke by its saved path");
+
+    middle.run_facade_ok(&["machine", "remove", &previous_selector]);
+    previous.kill_home_processes();
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        let roster = machines_json(&origin);
+        machine_in(&roster, &previous_id).is_none() && machine_in(&roster, &behind_id).is_none()
+    }));
+    let roster = Table::parse(&origin.run_facade_ok(&["machine", "list"]));
+    let current_row = roster
+        .row("NAME", "workbench")
+        .expect("the replacement machine");
+    assert_eq!(roster.cell(current_row, "ID"), &current_id[..8]);
+    assert!(roster.row("NAME", "behind").is_none());
+    while bridge.from_front.try_recv().is_ok() {}
+    let mut warnings = Vec::new();
+    for operation in ["list", "list", "list", "status"] {
+        let output = origin.run_facade(&[operation]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        if operation == "list" {
+            assert!(
+                stdout(&output).contains("current-worker"),
+                "{}",
+                stdout(&output)
+            );
+        } else {
+            assert!(stdout(&output).contains("workbench"), "{}", stdout(&output));
+        }
+        let report = format!("{}\n{}", stdout(&output), stderr(&output));
+        warnings.push(
+            report
+                .lines()
+                .filter(|line| {
+                    line.contains("Could not query machine") || line.contains("could not be listed")
+                })
+                .count(),
+        );
+    }
+    let mut probes = [0, 0];
+    for ObservedFrame { body: frame, .. } in bridge.from_front.try_iter() {
+        if forwards_call(&frame, "internal.ensure_route") {
+            let target = frame["params"]["route"]
+                .as_array()
+                .and_then(|route| route.last());
+            for (index, id) in [&previous_id, &behind_id].into_iter().enumerate() {
+                if target.is_some_and(|target| target == id) {
+                    probes[index] += 1;
+                }
+            }
+        }
+    }
+    println!("obsolete-target probes {probes:?}, machine warnings by query {warnings:?}");
+    assert_eq!(probes, [0, 0]);
+    assert_eq!(warnings, [0, 0, 0, 0]);
+    let live_path = std::collections::BTreeMap::from([(
+        current_id.clone(),
+        vec![middle_id.clone(), current_id.clone()],
+    )]);
+    assert!(wait_until(LOADED_TIMEOUT, || routes() == live_path));
+    let inspected = connect(&origin).call_ok(
+        "agent.inspect",
+        json!({ "target": format!("{}@workbench", worker.id) }),
+    );
+    assert_eq!(inspected["agent"]["reference"]["machine_id"], current_id);
+
+    // With the first hop and target both asleep, the remaining remembered path is the way in.
+    drop(bridge);
+    origin.kill_home_processes();
+    middle.kill_home_processes();
+    current.kill_home_processes();
+    assert_eq!(routes(), live_path);
+    assert!(middle.hello_result().is_none() && current.hello_result().is_none());
+    origin.run_facade_ok(&["list", "--machine", &current_id.replace('-', "")]);
+    wait_for_route(&origin, &current_id, &[&middle_id, &current_id]);
+    assert!(middle.hello_result().is_some() && current.hello_result().is_some());
+    assert_eq!(routes(), live_path);
+}
+
+/// NET-4, STORE-2. A real older writer keeps both paths until the upgraded reader sees the proof.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+#[ignore = "requires the released 0.0.3 Facade programs beside FACADE_TEST_RELEASE_003"]
+fn an_upgraded_home_retires_a_replaced_hop_from_a_released_store() {
+    let release = std::path::PathBuf::from(
+        std::env::var_os("FACADE_TEST_RELEASE_003").expect("the released Framework CLI"),
+    );
+    assert!(release.is_absolute() && release.is_file(), "{release:?}");
+    let source = TestHome::new("upgrade-stale-source");
+    let upgraded = TestHome::new("upgrade-stale-current");
+    let middle = TestHome::new("upgrade-stale-middle");
+    let previous = TestHome::new("upgrade-stale-previous");
+    let current = TestHome::new("upgrade-stale-workbench");
+    let behind = TestHome::new("upgrade-stale-behind");
+    let peers: [(&str, &TestHome, &Path); 4] = [
+        ("middle", &middle, &release),
+        ("previous", &previous, &release),
+        ("current", &current, &release),
+        ("behind", &behind, &release),
+    ];
+    let mut writer = peers.to_vec();
+    writer.push(("origin", &source, &release));
+    install_machine_ssh_with_programs(&writer);
+    let rename = |home: &TestHome, name: &str| {
+        run_using_ok(home, &release, &["machine", "list"]);
+        let hello = home.hello_result().unwrap();
+        let id = hello["machine_id"].as_str().unwrap().to_owned();
+        run_using_ok(
+            home,
+            &release,
+            &["machine", "rename", &id.replace('-', ""), name],
+        );
+        id
+    };
+    let source_id = rename(&source, "origin");
+    let middle_id = rename(&middle, "middle");
+    let previous_id = rename(&previous, "workbench");
+    let current_id = rename(&current, "workbench");
+    let behind_id = rename(&behind, "behind");
+    let add = |from: &TestHome, destination: &str, to: &TestHome| {
+        run_using_ok(
+            from,
+            &release,
+            &[
+                "machine",
+                "add",
+                "--home",
+                to.path.to_str().unwrap(),
+                destination,
+            ],
+        );
+    };
+    let kept = vec![middle_id.clone(), current_id.clone()];
+    let before = std::collections::BTreeMap::from([
+        (
+            previous_id.clone(),
+            vec![middle_id.clone(), previous_id.clone()],
+        ),
+        (
+            behind_id.clone(),
+            vec![middle_id.clone(), previous_id.clone(), behind_id.clone()],
+        ),
+        (current_id.clone(), kept.clone()),
+    ]);
+    add(&previous, "behind", &behind);
+    add(&middle, "previous", &previous);
+    add(&middle, "current", &current);
+    add(&source, "middle", &middle);
+    assert!(wait_until(LOADED_TIMEOUT, || remembered_paths(&source) == before));
+    let release_build = source.hello_result().unwrap()["build"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(release_build.starts_with("0.0.3+framework.") && !release_build.ends_with(".dev"));
+
+    run_using_ok(
+        &middle,
+        &release,
+        &["machine", "remove", &previous_id.replace('-', "")],
+    );
+    previous.kill_home_processes();
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        let roster = run_using_ok(&source, &release, &["machine", "list"]);
+        !roster.contains(&previous_id[..8]) && !roster.contains(&behind_id[..8])
+    }));
+    let mut before_warnings = Vec::new();
+    for operation in ["list", "list", "list", "status"] {
+        let report = run_using(&source, &release, &[operation]);
+        assert!(report.status.success(), "{}", stderr(&report));
+        let output = format!("{}\n{}", stdout(&report), stderr(&report));
+        let warnings: Vec<_> = output
+            .lines()
+            .filter(|line| {
+                line.contains("Could not query machine") || line.contains("could not be listed")
+            })
+            .collect();
+        assert_eq!(warnings.len(), 2, "{output}");
+        assert!(
+            warnings
+                .iter()
+                .all(|line| line.contains("no saved connection")),
+            "{warnings:?}"
+        );
+        before_warnings.push(warnings.len());
+    }
+    println!("released missing-connection warnings by query {before_warnings:?}");
+    assert_eq!(before_warnings, [2, 2, 2, 2]);
+    assert_eq!(remembered_paths(&source), before);
+    for home in [&source, &middle, &current, &behind] {
+        home.kill_home_processes();
+    }
+    let built = test_binaries();
+    let folder = upgraded.folder().join("candidate-build");
+    std::fs::create_dir(&folder).unwrap();
+    let rebuilt = folder.join("facade");
+    copy_executable(&built.facade, &rebuilt);
+    install_program(&folder, "facade-mcp", &built.mcp);
+    // The workspace keeps the released version until packaging. Use a newer build ID so the
+    // upgraded reader can wake an older installed peer.
+    let candidate_build = "0.0.4+framework.1.feed";
+    std::fs::write(
+        folder.join(format!("facade{}", facade_base::TEST_BUILD_SUFFIX)),
+        candidate_build,
+    )
+    .unwrap();
+    let mut reader = peers.to_vec();
+    reader.push(("origin", &upgraded, &rebuilt));
+    install_machine_ssh_with_programs(&reader);
+    let from = source.path.join("framework");
+    let to = upgraded.path.join("framework");
+    std::fs::create_dir_all(&to).unwrap();
+    for file in ["facade.db", "facade.db-wal"] {
+        if from.join(file).is_file() {
+            std::fs::copy(from.join(file), to.join(file)).unwrap();
+        }
+    }
+    // The reader starts with the real released database and a cold first hop.
+    assert_eq!(remembered_paths(&upgraded), before);
+    run_using_ok(&upgraded, &rebuilt, &["machine", "list"]);
+    assert_eq!(remembered_paths(&upgraded), before);
+    assert!(middle.hello_result().is_none() && current.hello_result().is_none());
+    let status = run_using(&upgraded, &rebuilt, &["status"]);
+    let output = format!("{}\n{}", stdout(&status), stderr(&status));
+    assert!(
+        status.status.success() && output.contains("workbench"),
+        "{output}"
+    );
+    assert!(!output.contains("could not be listed"), "{output}");
+    let hello = upgraded.hello_result().unwrap();
+    assert_eq!(hello["machine_id"], source_id);
+    assert_eq!(hello["build"], candidate_build);
+    let remaining = std::collections::BTreeMap::from([(current_id.clone(), kept)]);
+    assert!(wait_until(LOADED_TIMEOUT, || remembered_paths(&upgraded) == remaining));
+    wait_for_route(&upgraded, &current_id, &[&middle_id, &current_id]);
+    assert!(middle.hello_result().is_some() && current.hello_result().is_some());
+    let roster = machines_json(&upgraded);
+    assert!(
+        machine_in(&roster, &previous_id).is_none() && machine_in(&roster, &behind_id).is_none()
+    );
+    run_using_ok(
+        &upgraded,
+        &rebuilt,
+        &["list", "--machine", &current_id.replace('-', "")],
+    );
+    println!("store from {release_build}: two obsolete paths retired, one cold wake retained");
+}
+
 #[test]
 fn shell_receives_a_linked_reply_from_a_managed_agent_across_machines() {
     let origin = TestHome::new("shell-send-origin");

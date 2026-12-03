@@ -85,6 +85,7 @@ async fn a_route_event_keeps_its_own_names_and_remembered_paths() {
             let Event::RoutesChanged {
                 machines,
                 remembered_routes,
+                ..
             } = event
             else {
                 return None;
@@ -97,6 +98,92 @@ async fn a_route_event_keeps_its_own_names_and_remembered_paths() {
         versions,
         [("old-name".into(), old_path), ("new-name".into(), new_path)]
     );
+}
+
+/// NET-4. Only a complete table from the edge's owner can retire a remembered path.
+#[tokio::test]
+async fn a_partial_machine_table_cannot_retire_remembered_paths() {
+    let (local, mut events) = machine("local", 1);
+    let (middle, _) = machine("middle", 2);
+    let (previous, _) = machine("previous", 3);
+    let (behind, _) = machine("behind", 4);
+    let (unseen, _) = machine("unseen", 5);
+    let middle_id = middle.local_hello().machine_id;
+    let previous_id = previous.local_hello().machine_id;
+    let behind_id = behind.local_hello().machine_id;
+    let unseen_id = unseen.local_hello().machine_id;
+    let paths = BTreeMap::from([
+        (
+            previous_id.clone(),
+            vec![middle_id.clone(), previous_id.clone()],
+        ),
+        (
+            behind_id.clone(),
+            vec![middle_id.clone(), previous_id.clone(), behind_id.clone()],
+        ),
+        (
+            unseen_id.clone(),
+            vec![middle_id.clone(), unseen_id.clone()],
+        ),
+    ]);
+    for (id, path) in &paths {
+        local.remember_route(id.clone(), path.clone());
+    }
+    // Before the first hop is authenticated, nothing can disprove even the unseen edge.
+    local.rename_local("renamed".into());
+    assert_eq!(local.0.state.lock().unwrap().remembered_routes, paths);
+
+    for (id, name) in [(&previous_id, "previous"), (&unseen_id, "unseen")] {
+        middle.restore_saved_ssh(
+            SavedSsh {
+                config: crate::SavedConnection {
+                    machine_id: id.clone(),
+                    ssh_destination: name.into(),
+                    remote_home: None,
+                },
+                argv: vec![name.into()],
+                reader: None,
+            },
+            Some(name.into()),
+        );
+    }
+    let (link, _output) = activate(&local, &middle, Origin::Incoming);
+    let (other_link, _other_output) = activate(&local, &middle, foreground("middle"));
+    assert_eq!(local.0.state.lock().unwrap().remembered_routes, paths);
+    assert!(middle.remove_saved(&previous_id));
+
+    let full = serde_json::to_value(advertise::encode(middle.machines())).unwrap();
+    let mut missing_field = full.clone();
+    let owner = missing_field["machines"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["machine_id"] == middle_id)
+        .unwrap();
+    owner.as_object_mut().unwrap().remove("connections");
+    let mut missing_owner = full.clone();
+    missing_owner["machines"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["machine_id"] != middle_id);
+    for partial in [missing_field, missing_owner] {
+        assert!(local.replace_table(link.id, partial).is_err());
+        assert_eq!(local.0.state.lock().unwrap().remembered_routes, paths);
+    }
+
+    local.replace_table(link.id, full.clone()).unwrap();
+    assert_eq!(local.0.state.lock().unwrap().remembered_routes, paths);
+    local.replace_table(other_link.id, full).unwrap();
+    let remaining = BTreeMap::from([(unseen_id.clone(), paths[&unseen_id].clone())]);
+    assert_eq!(local.0.state.lock().unwrap().remembered_routes, remaining);
+    let retired: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            Event::RoutesChanged { retired_routes, .. } => Some(retired_routes),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(retired, [previous_id, behind_id]);
 }
 
 /// NET-55: the cold send's reply crosses the link before the initial agents watch is sent.

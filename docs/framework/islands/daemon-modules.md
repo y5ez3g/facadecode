@@ -351,9 +351,11 @@ the local machine and observes the table from each authenticated session. At sta
 saved connections and remembered routes. An operation dials on demand and concurrent requests for
 the same saved connection share its attempt slot. A passive probe uses `--no-start` at each hop.
 
-Each route publication includes the online peer rows and remembered paths from the same topology.
-The daemon refreshes their saved names and contact times with those paths in one Store transaction.
-(NET-4, STORE-2)
+Each route publication includes the online peer rows, remembered paths and any retirements from the same
+topology. A peer's validated, complete table can disprove an exact edge from that peer when it is directly
+authenticated and has neither a live direct session nor a saved connection to the next machine ID. Missing
+or incomplete tables leave the cached path available. The daemon refreshes remembered paths, names and
+contact times and applies retirements in one Store transaction (NET-4, STORE-2).
 
 A saved Unix command login can carry the bootstrap and the first v1 frames together. Both peers still
 reserve the identities and confirm their initial tables before activating the link. After a verified

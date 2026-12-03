@@ -172,10 +172,11 @@ impl Store {
         Ok(())
     }
 
-    /// NET-4, STORE-2. Persist one observation of the reachable machines and their saved paths.
+    /// NET-4, STORE-2. Persist reachable machines and path changes from one publication.
     pub(crate) fn remember_topology<'a>(
         &self,
         machines: impl Iterator<Item = MachineObservation<'a>>,
+        retired_routes: &[String],
     ) -> anyhow::Result<()> {
         let mut observed = Vec::new();
         for machine in machines {
@@ -185,10 +186,16 @@ impl Store {
                 .transpose()?;
             observed.push((machine, route));
         }
-        if observed.is_empty() {
+        if observed.is_empty() && retired_routes.is_empty() {
             return Ok(());
         }
         self.transaction(|| "remember the machine topology".into(), |transaction| {
+            if !retired_routes.is_empty() {
+                let mut retire = transaction.prepare_cached("DELETE FROM remembered_routes WHERE machine_id = ?1")?;
+                for id in retired_routes {
+                    retire.execute([id])?;
+                }
+            }
             let mut contact = transaction.prepare_cached(
                 "INSERT INTO known_machines (machine_id, name, last_seen) VALUES (?1, ?2, ?3)
                  ON CONFLICT(machine_id) DO UPDATE SET name = excluded.name, last_seen = excluded.last_seen",
@@ -311,13 +318,14 @@ mod tests {
     use super::*;
     use crate::test_folder::TestFolder;
 
-    /// NET-4, STORE-2. A rejected route must roll back the contact rows already written in the batch.
+    /// NET-4, STORE-2. A rejected route rolls back the contact rows and any retirement in the batch.
     #[test]
     fn a_topology_batch_reopens_as_one_complete_version() {
         let framework = TestFolder::new("machine-topology");
         let open = || Store::open(&framework, &[]).unwrap().store;
         let old_path = ["old-hop".into(), "leaf".into()];
         let new_path = ["new-hop".into(), "leaf".into()];
+        let retired_path = ["old-hop".into(), "former".into()];
         let store = open();
         store.remember_machine("offline", "offline").unwrap();
         store
@@ -333,8 +341,14 @@ mod tests {
                         name: "old-leaf",
                         remembered_route: Some(&old_path),
                     },
+                    MachineObservation {
+                        machine_id: "former",
+                        name: "former-peer",
+                        remembered_route: Some(&retired_path),
+                    },
                 ]
                 .into_iter(),
+                &[],
             )
             .unwrap();
         let old_contact = "2000-01-01T00:00:00.000Z";
@@ -365,6 +379,7 @@ mod tests {
                     },
                 ]
                 .into_iter(),
+                &["former".into()],
             )
         };
 
@@ -378,10 +393,10 @@ mod tests {
         let names = store.known_machine_names().unwrap();
         assert_eq!(names["direct"], "old-direct");
         assert_eq!(names["leaf"], "old-leaf");
-        assert_eq!(
-            store.remembered_routes().unwrap(),
-            [("leaf".into(), old_path.to_vec())]
-        );
+        let saved: HashMap<_, _> = store.remembered_routes().unwrap().into_iter().collect();
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved["leaf"], old_path);
+        assert_eq!(saved["former"], retired_path);
         for contact in store.machine_last_seen().unwrap().values() {
             assert_eq!(contact, old_contact);
         }
@@ -399,6 +414,7 @@ mod tests {
         assert_eq!(names["direct"], "new-direct");
         assert_eq!(names["leaf"], "new-leaf");
         assert_eq!(names["offline"], "offline");
+        assert_eq!(names["former"], "former-peer");
         assert_eq!(
             store.remembered_routes().unwrap(),
             [("leaf".into(), new_path.to_vec())]

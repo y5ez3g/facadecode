@@ -154,7 +154,15 @@ pub(crate) enum Event {
     RoutesChanged {
         machines: Vec<MachineInfo>,
         remembered_routes: BTreeMap<String, Vec<String>>,
+        retired_routes: Vec<String>,
     },
+}
+
+/// Whether a query across machines selected this one solely from a remembered path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QueryRoute {
+    Current,
+    Remembered,
 }
 
 pub(crate) struct TargetRequest {
