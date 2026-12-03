@@ -49,7 +49,7 @@
 	"Facade Extension updated. 1 agent resumed, {0} failed to resume.": "Facade Extension이 업데이트되었습니다. 에이전트 1개를 Resume했고 {0}개는 Resume하지 못했습니다.",
 	"Facade Extension updated. {0} agents resumed, {1} failed to resume.": "Facade Extension이 업데이트되었습니다. 에이전트 {0}개를 Resume했고 {1}개는 Resume하지 못했습니다.",
 	"Learn More": "자세히 알아보기",
-	"Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings.": "Windows 보안에서 Facade Framework를 차단했습니다. [자세히 알아보기]를 클릭하여 보안 설정에서 허용하는 방법을 확인하세요.",
+	"Windows blocked Facade Framework. Select Learn More to check Protection History.": "Windows가 Facade Framework를 차단했습니다. 보호 기록을 확인하려면 [자세히 알아보기]를 선택하세요.",
 	"Facade Framework on this machine is a different version. Update Facade Extension, then reload the window.": "이 머신의 Facade Framework 버전이 다릅니다. Facade Extension을 업데이트한 다음 창을 다시 로드하세요.",
 	"Facade Framework is missing from this extension. Reinstall Facade Extension.": "이 확장에 Facade Framework가 없습니다. Facade Extension을 다시 설치하세요.",
 	"Facade Code will not connect: {0} belongs to another user.": "Facade Code가 연결하지 않습니다: {0}은(는) 다른 사용자 소유입니다.",

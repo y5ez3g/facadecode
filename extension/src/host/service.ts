@@ -18,8 +18,8 @@ import { showNotification } from './notify';
 
 export { ActivationError };
 
-/** The page Windows Security's Learn More opens (WIN-17); a placeholder until it exists. */
-export const WINDOWS_SECURITY_PAGE = 'https://facadecode.com/windows-security';
+/** Microsoft's Protection History guide (WIN-17). */
+export const WINDOWS_SECURITY_PAGE = 'https://support.microsoft.com/en-us/windows/security/windows-security/protection-history-in-the-windows-security-app';
 
 /** The `Facade Extension` log: the whole chain of a failed start goes there, and Show Log opens it (WIN-36). */
 export interface StartupLog {
@@ -44,7 +44,7 @@ function wordsOf(err: unknown): StartupWords {
 	const failure = startupFailureOf(err);
 	switch (failure.kind) {
 		case 'windowsSecurity':
-			return { text: vscode.l10n.t("Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings."), actions: ['learnMore'] };
+			return { text: vscode.l10n.t("Windows blocked Facade Framework. Select Learn More to check Protection History."), actions: ['learnMore'] };
 		case 'version':
 			return { text: vscode.l10n.t("Facade Framework on this machine is a different version. Update Facade Extension, then reload the window."), actions: [] };
 		case 'missing':

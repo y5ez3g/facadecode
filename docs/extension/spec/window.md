@@ -140,11 +140,11 @@ stateDiagram-v2
     time or the connection closed. The log keeps the whole chain (WIN-36).
 16. **WIN-16** A failure that [When Facade Framework cannot start](#when-facade-framework-cannot-start) names has its
     own words, which replace that sentence, with only the action its row gives.
-17. **WIN-17** On Windows, where Facade Framework's program cannot be found, as Windows Security's quarantine leaves
-    it, or its start is refused with access denied or a virus code, the panel and the notification say
-    `Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings.`,
-    with Learn More, which opens `https://facadecode.com/windows-security`, a placeholder until that page exists.
-    They offer no Reload Window: a reload changes nothing until the person changes their security settings.
+17. **WIN-17** On Windows, a start of the Facade Framework program that returns native error 225 or 226 uses the
+    message `Windows blocked Facade Framework. Select Learn More to check Protection History.` in the panel and
+    the notification.
+    Learn More opens [Microsoft's Protection History guide](https://support.microsoft.com/en-us/windows/security/windows-security/protection-history-in-the-windows-security-app).
+    A missing program or an ordinary access-denied error uses its own startup diagnosis (WIN-15, WIN-16).
 18. **WIN-18** After a failed start, each of the extension's commands shows the same notification again, never that the
     editor has no such command, and the Command Palette offers New Agent... and Open Settings alone
     ([CMD-6](interfaces/commands.md)).
@@ -294,19 +294,19 @@ The home is shared with Facade Framework, whose files there are its own
 | Failure | Words | Action |
 | --- | --- | --- |
 | The hello selects a version the window did not offer, or is refused as a different version ([CALL-3](interfaces/framework.md)) | `Facade Framework on this machine is a different version. Update Facade Extension, then reload the window.` | None |
-| On macOS and Linux, a Facade Framework program cannot be found | `Facade Framework is missing from this extension. Reinstall Facade Extension.` | None |
+| A Facade Framework program cannot be found | `Facade Framework is missing from this extension. Reinstall Facade Extension.` | None |
 | `FACADE_HOME` is not absolute (WIN-6) | `FACADE_HOME must be an absolute path: {0}.` | None |
 | On macOS and Linux, the socket's folder is not this user's own ([CALL-1](interfaces/framework.md)) | `Facade Code will not connect: {0} belongs to another user.`, `{0}` that folder | None |
 | `facade.home` is not usable (WIN-5) | `Home path "{0}" must start with ~/ or be absolute. No agents can start until it is resolved.`, `{0}` the value as typed, or its JSON | Open Settings |
 | The workspace's roster cannot be read ([DATA-4](interfaces/storage.md)) | `Could not read workspace agents: {0} is corrupted.`, `{0}` its file | None |
 | The workspace's Pin restoration record cannot be read ([DATA-5](interfaces/storage.md)) | `Could not read workspace Pins: {0} is corrupted.`, `{0}` its file | None |
-| On Windows, a program cannot be found, or its start is refused with `EACCES`, `EPERM`, 5, 225 or 226 (WIN-17) | `Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings.` | Learn More |
+| On Windows, the program's startup returns native error 225 or 226 (WIN-17) | `Windows blocked Facade Framework. Select Learn More to check Protection History.` | Learn More |
 | Facade Framework's program could not be run otherwise | `Could not start Facade Framework: {0}.`, the innermost reason | Show Log |
 | Anything else: the terminals, a connection that closed or did not answer in time, Facade Framework exiting with an error or refusing | `Could not start Facade Code: {0}.`, the innermost reason | Show Log; Reload Window where Facade Framework did not answer in time or the connection closed |
 
-225 and 226 are Windows' codes for a file that holds a virus and one deleted as a virus. Node passes most other virus
-refusals on as an unknown error, which stays the generic sentence. The panel's page shows the same words, and Learn
-More as a button where the notification has it.
+225 and 226 are Windows' codes for blocking or removing a file flagged by security software. Windows or Node
+errors without either code use the other rows in the table. The panel shows the same words and offers Learn More
+where the notification has it.
 
 ### The upgrade from 0.1.5
 
@@ -388,9 +388,9 @@ sees `Could not start Facade Code: The terminals did not start.`
 - You type `facade` as `facade.home`. The panel and a notification say `Home path "facade" must start with ~/ or be
   absolute. No agents can start until it is resolved.`; Open Settings takes you to the setting, and fixing it offers
   the reload.
-- Windows Security quarantined `facade.exe`. You see
-  `Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings.`;
-  Learn More opens the page, and no Reload Window is offered.
+- A Windows startup error with code `225` gives the message
+  `Windows blocked Facade Framework. Select Learn More to check Protection History.` in the panel and notification.
+  Learn More opens Microsoft's Protection History guide.
 - Facade Framework's daemon crashes while a tab shows an agent. The card says `Reconnecting…` and the tab says it lost
   the connection; once Facade Framework is back ([LIFE-41](../../framework/spec/lifecycle.md)), the window connects
   again and the tab redraws.
@@ -458,7 +458,7 @@ sees `Could not start Facade Code: The terminals did not start.`
 | WIN-14 | WHEN Facade Framework sends `closing`, THE extension MUST acknowledge it as CALL-10 says, log `A newer Facade Framework is taking over.` and reconnect as WIN-12 says, keeping its cards and tabs; a call refused as `upgrading` MUST be sent again on the new connection. | `extension/src/host/framework/connection.ts` `Link.closing`, `Link.call` | `extension/src/test/frameworkConnection.test.ts` `reconnects Attach when the new daemon reuses a watch ID`; `extension/src/test/integration/frameworkMultiWindow.ts` `sharedAttachJourney` (`shared-attach`) | implemented |
 | WIN-15 | IF the window cannot start, connect or set itself up, THEN THE extension MUST show in the panel and in an error notification `Could not start Facade Framework: {0}.` WHERE Facade Framework's program itself could not be run, ELSE `Could not start Facade Code: {0}.`, with the innermost reason alone, MUST offer Show Log, and MUST offer Reload Window only where the innermost failure is a connection that closed or did not answer in time. | `extension/src/host/service.ts` `sayActivationFailed`, `wordsOf`, `failurePage`; `extension/src/host/framework/rpc.ts` `startupFailureOf` | `extension/src/test/host.activation.test.ts` `a window whose Facade Extension could not start: each of its commands says why…`; `extension/src/test/integration/frameworkMultiWindow.ts` `activationFailure` (`activation-failure`) | implemented |
 | WIN-16 | IF the start fails as a row of the failure table says, THEN THE extension MUST say that row's words instead, with that row's action alone. | `extension/src/host/service.ts` `wordsOf`; `extension/src/host/framework/rpc.ts` `startupFailureOf`; `extension/src/host/framework/connection.ts` `verifyHello`; `extension/src/host/framework/workspace.ts` `readRoster`, `readRound` | `extension/src/test/frameworkConnection.test.ts` `carries typed startup refusal and planned restart details through the editor adapter`; `extension/src/test/windowsSecurity.test.ts` `off Windows, a missing program is the missing program…`; `extension/src/test/integration/frameworkMultiWindow.ts` `incompatibleActivation` (`incompatible-activation`) | implemented |
-| WIN-17 | WHERE the window runs on Windows, IF a Facade Framework program cannot be found or its start is refused with `EACCES`, `EPERM`, 5, 225 or 226, THEN THE extension MUST say `Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings.` with Learn More, opening `https://facadecode.com/windows-security`, and MUST NOT offer Reload Window. | `extension/src/host/framework/rpc.ts` `startupFailureOf`; `extension/src/host/service.ts` `wordsOf`, `WINDOWS_SECURITY_PAGE` | `extension/src/test/windowsSecurity.test.ts` `on Windows, … reads as Windows Security's block` (four cases); `extension/src/test/host.activation.test.ts` `a window whose Facade Framework Windows Security blocked says so and names the Learn More button it offers…`; `extension/src/test/integration/frameworkMultiWindow.ts` `activationFailure` | implemented |
+| WIN-17 | WHERE the window runs on Windows, IF starting Facade Framework returns native error 225 or 226, THEN THE extension MUST say `Windows blocked Facade Framework. Select Learn More to check Protection History.` with Learn More as its sole action, opening Microsoft's Protection History guide. Otherwise it MUST use the applicable startup failure row. | `extension/src/host/framework/rpc.ts` `startupFailureOf`; `extension/src/host/service.ts` `wordsOf`, `WINDOWS_SECURITY_PAGE` | `extension/src/test/windowsSecurity.test.ts`; `extension/src/test/host.activation.test.ts` `a Windows block points Learn More to Microsoft's Protection History…`; `extension/src/test/integration/frameworkMultiWindow.ts` `activationFailure` | implemented |
 | WIN-18 | WHILE the start has failed, each of THE extension's commands MUST show the failure's notification again. | `extension/src/host/service.ts` `sayActivationFailed`; `extension/package.json` `menus.commandPalette` | `extension/src/test/host.activation.test.ts` `a window whose Facade Extension could not start: each of its commands says why…` | implemented |
 | WIN-19 | WHEN an operation the person started in a window fails, THE extension MUST tell it in that window alone as one error notification, offering Edit in facade.json only where this machine's settings file caused it (`configuration_invalid`), and MUST NOT notify the person of an agent's own failures. | `extension/src/host/framework/index.ts` `activateFramework` (`withSettingsError`, `notifyError`); `extension/src/host/human.ts` `WindowHuman.error` | `extension/src/test/host.human.test.ts` `…an error is one line with no Show, and Edit in facade.json only where the settings file caused it` | implemented |
 | WIN-20 | WHEN Facade Framework ends or refuses the agents watch, THE extension MUST show `Facade Code stopped receiving agent updates: {0}.` with no action, log the reason in English, and MUST NOT ask for the watch again before the window reloads. | `extension/src/host/framework/index.ts` `activateFramework` (`updatesLost`); `extension/src/host/framework/agents.ts` `FrameworkAgents` (`ended`); `extension/src/host/framework/connection.ts` `Link.watchRefused`, `Link.watchEnded` | `extension/src/test/host.frameworkStart.test.ts` `…losing the agents watch before its first snapshot reports the failure once` | implemented |
@@ -516,7 +516,7 @@ Run the commands from `extension/`. A change to a rule's behavior renames the te
 - The `component` version in the identity reply is read by nothing yet; it stays, as part of the interface between
   two extensions installed and updated apart.
 - `startupFailureOf` walks the error's `cause` chain. A startup error wrapped without its `cause` loses its kind and
-  reads as the generic sentence; on Windows a missing program reads as Windows Security's block, by design.
+  uses the generic sentence. Windows or Node can also report a block as an ordinary startup error (WIN-17).
 - `Link.reach` without a limit retries for as long as something holds the socket; only a startup it ran has a
   deadline.
 - `useFacadeHome` writes `process.env.FACADE_HOME`, which `facadeRoot` then reads: the home must be decided before

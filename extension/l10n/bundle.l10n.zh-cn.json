@@ -49,7 +49,7 @@
 	"Facade Extension updated. 1 agent resumed, {0} failed to resume.": "Facade Extension 已更新。已 Resume 1 个 Agent，{0} 个 Resume 失败。",
 	"Facade Extension updated. {0} agents resumed, {1} failed to resume.": "Facade Extension 已更新。已 Resume {0} 个 Agent，{1} 个 Resume 失败。",
 	"Learn More": "了解详细信息",
-	"Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings.": "Windows 安全中心阻止了 Facade Framework。点击“了解详细信息”，查看如何在安全设置中允许它。",
+	"Windows blocked Facade Framework. Select Learn More to check Protection History.": "Windows 阻止了 Facade Framework 启动。点击“了解详细信息”，查看如何打开“保护历史记录”。",
 	"Facade Framework on this machine is a different version. Update Facade Extension, then reload the window.": "此机器上的 Facade Framework 版本不同。请更新 Facade Extension，然后重新加载窗口。",
 	"Facade Framework is missing from this extension. Reinstall Facade Extension.": "此扩展中缺少 Facade Framework。请重新安装 Facade Extension。",
 	"Facade Code will not connect: {0} belongs to another user.": "Facade Code 不会连接：{0} 属于其他用户。",

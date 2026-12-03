@@ -164,7 +164,7 @@ suite('Facade Framework connection (WIN-10)', () => {
 					assert.ok(error instanceof Error && !(error instanceof DaemonError));
 					assert.ok(error.message.includes(detail), error.message);
 					assert.deepStrictEqual(startupFailureOf(error), event === 'error'
-						? { kind: process.platform === 'win32' ? 'windowsSecurity' : 'missing' }
+						? { kind: 'missing' }
 						: { kind: 'other', reason: detail, reloadHelps: false, program: false });
 					return true;
 				});

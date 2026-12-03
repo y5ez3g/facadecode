@@ -49,7 +49,7 @@
 	"Facade Extension updated. 1 agent resumed, {0} failed to resume.": "Facade Extension が更新されました。1 個のエージェントを Resume し、{0} 個の Resume に失敗しました。",
 	"Facade Extension updated. {0} agents resumed, {1} failed to resume.": "Facade Extension が更新されました。{0} 個のエージェントを Resume し、{1} 個の Resume に失敗しました。",
 	"Learn More": "詳細情報",
-	"Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings.": "Windows セキュリティが Facade Framework をブロックしました。[詳細情報] をクリックして、セキュリティ設定で許可する方法を確認してください。",
+	"Windows blocked Facade Framework. Select Learn More to check Protection History.": "Windows が Facade Framework をブロックしました。[詳細情報] を選択して、保護の履歴の確認方法をご覧ください。",
 	"Facade Framework on this machine is a different version. Update Facade Extension, then reload the window.": "このマシンの Facade Framework はバージョンが異なります。Facade Extension を更新してから、ウィンドウを再読み込みしてください。",
 	"Facade Framework is missing from this extension. Reinstall Facade Extension.": "この拡張機能に Facade Framework がありません。Facade Extension を再インストールしてください。",
 	"Facade Code will not connect: {0} belongs to another user.": "Facade Code は接続しません: {0} は別のユーザーが所有しています。",

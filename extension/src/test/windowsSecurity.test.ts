@@ -46,16 +46,29 @@ const refusal = (code: string, errno: number, message: string): NodeJS.ErrnoExce
 
 suite('Windows Security blocking Facade Framework (WIN-17)', () => {
 	const blocked: readonly (readonly [string, NodeJS.ErrnoException])[] = [
-		['its program missing, as after a quarantine', refusal('ENOENT', -4058, 'spawn facade.exe ENOENT')],
 		['a start refused because the file holds a virus', refusal('UNKNOWN', 225, 'spawn UNKNOWN')],
 		['a start refused because the file was deleted as a virus', refusal('UNKNOWN', 226, 'spawn UNKNOWN')],
-		['a start refused with access denied', refusal('EACCES', 5, 'spawn EACCES')],
 	];
 	for (const [what, error] of blocked) {
 		test(`on Windows, ${what} reads as Windows Security's block`, async () => {
 			assert.deepStrictEqual(await asPlatform('win32', () => failedStart(error)), { kind: 'windowsSecurity' });
 		});
 	}
+
+	test('on Windows, a missing program uses the missing-program diagnosis', async () => {
+		assert.deepStrictEqual(await asPlatform('win32', () => failedStart(refusal('ENOENT', -4058, 'spawn facade.exe ENOENT'))),
+			{ kind: 'missing' });
+	});
+
+	test('on Windows, ordinary access errors retain their own reason', async () => {
+		await asPlatform('win32', async () => {
+			for (const [code, errno] of [['EACCES', -4092], ['EPERM', -4048], ['UNKNOWN', 5]] as const) {
+				const reason = `spawn ${code}`;
+				assert.deepStrictEqual(await failedStart(refusal(code, errno, reason)),
+					{ kind: 'other', reason, program: true, reloadHelps: false });
+			}
+		});
+	});
 
 	test('off Windows, a missing program is the missing program, and a refused start an ordinary failure of Facade Framework\'s program, which the window names (WIN-15, EXT-12)', async () => {
 		assert.deepStrictEqual(await asPlatform('linux', () => failedStart(refusal('ENOENT', -2, 'spawn facade ENOENT'))), { kind: 'missing' });

@@ -239,15 +239,16 @@ export async function activationFailure(open: OpenWindow, folder: string, env: N
 	const workbench = await window.workbench();
 	try {
 		await window.act({ kind: 'show-notifications' });
-		// WIN-17: a program that cannot start is Windows Security's block on Windows, with Learn More and no Reload Window;
-		// elsewhere the generic sentence with its innermost reason, the failed step in the log alone
+		// WIN-17: the fixture's program path points to a folder. Depending on the OS, the spawn can report
+		// a missing executable or an ordinary program failure.
+		const missing = 'Facade Framework is missing from this extension. Reinstall Facade Extension.';
 		const notice = await until('the startup failure notification', async () => workbench.cdp.evaluate<{ message: string; buttons: string[] } | undefined>(
 			`Array.from(document.querySelectorAll('.notification-list-item')).map(item => ({
 				message: (item.querySelector('.notification-list-item-message')?.textContent ?? '').trim(),
 				buttons: Array.from(item.querySelectorAll('.monaco-button')).map(button => (button.textContent ?? '').trim()).filter(Boolean)
-			})).find(each => /Windows Security blocked Facade Framework|Could not start Facade Framework/.test(each.message))`));
-		if (process.platform === 'win32') {
-			assert.deepStrictEqual(notice, { message: 'Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings.', buttons: ['Learn More'] });
+			})).find(each => each.message === ${JSON.stringify(missing)} || each.message.startsWith('Could not start Facade Framework: '))`));
+		if (notice.message === missing) {
+			assert.deepStrictEqual(notice.buttons, []);
 		} else {
 			assert.match(notice.message, /^Could not start Facade Framework: .+[^.]\.$/u);
 			assert.ok(!notice.message.includes('Could not run'), `the failed step stays in the log: ${notice.message}`);

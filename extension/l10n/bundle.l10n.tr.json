@@ -49,7 +49,7 @@
 	"Facade Extension updated. 1 agent resumed, {0} failed to resume.": "Facade Extension güncellendi. 1 aracı için Resume yapıldı, {0} aracı için Resume başarısız oldu.",
 	"Facade Extension updated. {0} agents resumed, {1} failed to resume.": "Facade Extension güncellendi. {0} aracı için Resume yapıldı, {1} aracı için Resume başarısız oldu.",
 	"Learn More": "Daha Fazla Bilgi",
-	"Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings.": "Windows Güvenliği Facade Framework'ü engelledi. Güvenlik ayarlarınızda buna nasıl izin vereceğinizi görmek için Daha Fazla Bilgi'ye tıklayın.",
+	"Windows blocked Facade Framework. Select Learn More to check Protection History.": "Windows, Facade Framework'ü engelledi. Koruma geçmişini nasıl açacağınızı öğrenmek için \"Daha Fazla Bilgi\"yi seçin.",
 	"Facade Framework on this machine is a different version. Update Facade Extension, then reload the window.": "Bu makinedeki Facade Framework farklı bir sürümde. Facade Extension'ı güncelleyin, ardından pencereyi yeniden yükleyin.",
 	"Facade Framework is missing from this extension. Reinstall Facade Extension.": "Bu uzantıda Facade Framework eksik. Facade Extension'ı yeniden yükleyin.",
 	"Facade Code will not connect: {0} belongs to another user.": "Facade Code bağlanmayacak: {0} başka bir kullanıcıya ait.",

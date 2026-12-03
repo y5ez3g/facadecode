@@ -69,6 +69,8 @@ folder, answer it in that terminal. A start that is refused says why, with **Edi
 your settings file caused it. New Agent shows **No Usable CLI** where this machine has no CLI it can start,
 and **Invalid Configuration** where your settings file has a problem.
 
+If the connection drops during a start, check **Go to Agent...** for the agent before starting it again.
+
 An agent another agent starts gets a card, but no tab and no focus: open it when you want.
 
 ## Open, hide or stop
@@ -88,6 +90,9 @@ folder.
 | **Stop Agent** | The agent stops immediately and its Pin is removed. Its folder and worktree remain. If the CLI saved a session, you can continue it with **Resume Agent...**. |
 | Reload or close the window | No agent stops. The next window shows them, and reopens the pinned agents' tabs. |
 
+**Stop Agent** from a card targets that card. From the Command Palette, it targets the last selected agent in this
+window, even if a filter now hides its card.
+
 If an agent of this workspace crashes, a notification says so, with **Resume** where it has a session and
 **View Output** for its last screen. Nothing is notified when an agent finishes its turn, goes idle or ends by itself.
 
@@ -99,8 +104,9 @@ Selecting a saved CLI session starts a new agent in that session.
 
 A Pin keeps an agent on the workspace's list. When you reopen the workspace, a pinned agent that is still running
 gets its tab back. If it ended and has a saved session, Facade Code tries to resume it. A Pin for an agent without
-a saved session can start a new agent using the current CLI entry. Pin an agent with **Pin Agent**, the card's pin
-button, or the tab's own pin. The tab's pin and the agent's Pin follow each other.
+a saved session can start a new agent using the current CLI entry. If you change that entry to use a different CLI,
+the new agent uses the updated entry. Pin an agent with **Pin Agent**, the card's pin button, or the tab's own pin.
+The tab's pin and the agent's Pin follow each other.
 
 | Removes a Pin | Keeps a Pin |
 | --- | --- |
@@ -159,6 +165,7 @@ of the window's machine. See the [settings in the README](README.md#settings) fo
 - Each start and resume reads the settings file of the machine it runs on; a running agent keeps what it read.
 - `yolo`, on by default, runs agents without approval prompts where the CLI allows it, and lets agents reach every
   agent. With it off, an agent uses its CLI's own approvals and sandbox and reaches only its own creation tree.
+  Run `facade status <reference>` to see the YOLO setting the running agent uses.
 - An entry of your own, such as Codex with a separate profile, or a `custom` program, appears in New Agent after the
   built-in CLIs.
 - A start from your window on this machine takes the environment the editor's terminals have, including
@@ -172,22 +179,22 @@ includes pinned and unpinned agents. Pins with restored sessions carry over. A l
 is skipped. A new process resumes the conversation, so commands that were running during the upgrade may have
 been interrupted.
 
-The notification reports how many agents resumed and how many failed. Check the **Facade Code** output log for
-details, including any exit the upgrade could not confirm. If the log confirms that an agent stopped, you can look
+The notification reports how many agents resumed and how many failed. Check the `Facade Code` log in the Output
+panel for details, including any exit the upgrade could not confirm. If the log confirms that an agent stopped, you can look
 for its session in **Resume Agent...**. Other workspaces upgrade independently. Windows showing the same workspace
 share one migration.
 
 ## When something goes wrong
 
-- If Facade Code cannot start in a window, the panel and a notification say why, with **Show Log** for the details and
-  **Reload Window** where a reload can help. On Windows, a program Windows Security blocked says so, with
-  **Learn More**.
+- If Facade Code cannot start in a window, the panel and a notification give the startup error and available actions.
+  When Windows reports a protection block, **Learn More** opens Microsoft's Protection History guide.
 - The `Facade Code` log in the Output panel records connections, the upgrade from 0.1.5 and failed starts.
 - If an action fails, the notification explains what failed and why. If your settings caused the failure, select
   **Edit in facade.json**.
 - When a window loses its connection to the agents, cards say `Reconnecting…` and open terminals show a message on
   the last line. The window tries to reconnect automatically. Anything you type in an agent terminal before it
-  reconnects is discarded. If the connection stays down, run **Reload Window** to retry.
+  reconnects is discarded. If automatic reconnection ends or the agent updates stop, the panel can keep showing
+  its last state. Run **Reload Window** to reconnect and fetch the current state.
 
 ## Status and Known Limitations
 

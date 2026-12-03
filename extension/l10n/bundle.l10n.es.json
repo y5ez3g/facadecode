@@ -49,7 +49,7 @@
 	"Facade Extension updated. 1 agent resumed, {0} failed to resume.": "Facade Extension se actualizó. Se hizo Resume de 1 agente; falló el Resume de {0}.",
 	"Facade Extension updated. {0} agents resumed, {1} failed to resume.": "Facade Extension se actualizó. Se hizo Resume de {0} agentes; falló el Resume de {1}.",
 	"Learn More": "Más información",
-	"Windows Security blocked Facade Framework. Click Learn More to see how to allow it in your security settings.": "Seguridad de Windows bloqueó Facade Framework. Haga clic en Más información para ver cómo permitirlo en la configuración de seguridad.",
+	"Windows blocked Facade Framework. Select Learn More to check Protection History.": "Windows bloqueó Facade Framework. Seleccione «Más información» para saber cómo consultar el historial de protección.",
 	"Facade Framework on this machine is a different version. Update Facade Extension, then reload the window.": "Facade Framework en esta máquina es de otra versión. Actualice Facade Extension y vuelva a cargar la ventana.",
 	"Facade Framework is missing from this extension. Reinstall Facade Extension.": "Falta Facade Framework en esta extensión. Vuelva a instalar Facade Extension.",
 	"Facade Code will not connect: {0} belongs to another user.": "Facade Code no se conectará: {0} pertenece a otro usuario.",
