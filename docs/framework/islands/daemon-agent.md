@@ -406,6 +406,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     The probe keeps a matching first reading and its time across the echo deadline, and schedules
     its second read at the original 100 ms interval.
     Automatic delivery waits while restoration is pending, even if an earlier message expires.
+    A recognized draft in a complete frame still gives an expiring message its draft reason.
     Backspace requires evidence of the space while the probe is active. A Space that shows only
     after its budget, as a CLI busy
     with startup hooks draws it, resumes the probe when a complete frame shows it at the original

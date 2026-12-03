@@ -96,6 +96,8 @@ flowchart TD
     the first read after the key. A complete reading that contradicts a hint discards that verdict
     for this probe. A blank paint with the caret still one cell past the probe's starting caret
     cannot establish a usable input while that Space is outstanding.
+    If a complete frame still shows a draft when delivery expires, the receipt gives the draft
+    as the reason while Backspace remains unconfirmed.
 32. **MSG-32** A probe space that the CLI draws late (after 2 seconds) where the input started is still taken back.
     A complete redraw after a late Backspace can restore the verdict if no other input went in. Ordinary
     output needs two matching readings of the restored input. A synchronized update after the Backspace
