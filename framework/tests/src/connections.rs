@@ -150,6 +150,16 @@ impl DaemonTestClient {
             .map(|n| n["params"].clone())
             .collect()
     }
+
+    pub fn start_notices(&self) -> Vec<Value> {
+        self.notifications
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|notice| notice["method"] == "start_queued")
+            .map(|notice| notice["params"].clone())
+            .collect()
+    }
 }
 
 impl Drop for DaemonTestClient {

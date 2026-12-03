@@ -18,6 +18,207 @@ fn boss(home: &TestHome) -> (McpTestClient, String) {
     (McpTestClient::open(home, "a1"), cwd)
 }
 
+/// START-63: fill the target's slots, keep a person queued without a row, and refuse the
+/// model before it can create a worktree or reserve an agent.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "uses a smaller startup limit in the test daemon"
+)]
+fn a_full_start_queue_only_notifies_the_shell_request_and_refuses_mcp() {
+    let home = TestHome::new("startup-slots");
+    let git = |args: &[&str]| {
+        home.command("git")
+            .current_dir(&home.project)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let init = git(&["init", "--quiet"]);
+    assert!(init.status.success(), "{}", stderr(&init));
+    let commit = git(&[
+        "-c",
+        "user.name=Startup Test",
+        "-c",
+        "user.email=startup@example.invalid",
+        "commit",
+        "--allow-empty",
+        "--quiet",
+        "-m",
+        "Initial commit",
+    ]);
+    assert!(commit.status.success(), "{}", stderr(&commit));
+    home.start_facade_with(&[("FACADE_TEST_START_LIMIT", "2")]);
+    let caller = home.start_named_fake("boss", &[("FAKECLI_STATUS", "1")]);
+    let folder = home.project.to_str().unwrap();
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            home.agent_from_watch("boss").is_some_and(|agent| {
+                agent["state"] == "idle" && agent["tools_state"] == "available"
+            })
+        }),
+        "the caller is ready and has released its startup slot: {:?}",
+        home.agent_from_watch("boss")
+    );
+    let mut boss = McpTestClient::open(&home, &caller.id);
+    let mut shell = connect(&home);
+    let mut other = connect(&home);
+    let args = |name: &str| {
+        json!({
+            "cli": "fake", "name": name, "folder": folder, "size": { "cols": 80, "rows": 24 },
+            "env": { "FAKECLI_MCP_DELAY_MS": "120000" },
+        })
+    };
+    let started: Vec<_> = (0..2)
+        .map(|slot| {
+            shell.send(
+                "call",
+                json!({ "op": "agent.start", "args": args(&format!("using-slot-{slot}")) }),
+            )
+        })
+        .collect();
+    let mut holder = String::new();
+    for id in started {
+        let result = shell.wait_for_response(id, LOADED_TIMEOUT).unwrap();
+        let agent = result["result"]["agent"]["reference"]["agent_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a slot should start: {result}"));
+        if holder.is_empty() {
+            holder = agent.to_owned();
+        }
+    }
+    let request = shell.send(
+        "call",
+        json!({
+            "op": "agent.start", "args": args("queued-person")
+        }),
+    );
+    let another_request = shell.send("call", json!({ "op": "agent.list", "args": {} }));
+    assert!(
+        wait_until(secs(5), || shell.start_notices()
+            == [json!({ "id": request, "limit": 2 })]),
+        "the connection's launch is told it is queued: {:?}",
+        shell.start_notices()
+    );
+    let listed = shell
+        .wait_for_response(another_request, LOADED_TIMEOUT)
+        .unwrap();
+    assert_eq!(listed["result"]["agents"].as_array().unwrap().len(), 3);
+    assert!(other.call_ok("agent.list", json!({})).is_object());
+    assert!(other.start_notices().is_empty());
+    let refused = boss.call(
+        "start_agent",
+        json!({
+            "cli": "fake", "name": "refused-model", "folder": folder, "worktree": "refused-start"
+        }),
+    );
+    assert_eq!(refused["status"], "failure");
+    assert_eq!(refused["reason"], "unavailable");
+    assert_eq!(
+        refused["message"],
+        "This machine is already starting 2 agents. No agent was started; try again when one of them has started.",
+        "{refused}"
+    );
+    assert!(home.listed_agent("refused-model").is_none());
+    assert!(
+        !git(&[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            "refs/heads/refused-start"
+        ])
+        .status
+        .success()
+    );
+    assert!(home.listed_agent("queued-person").is_none());
+    home.run_facade_ok(&["stop", &holder]);
+    let final_reply = shell.wait_for_response(request, LOADED_TIMEOUT).unwrap();
+    assert_eq!(final_reply["result"]["agent"]["name"], "queued-person");
+    assert_eq!(
+        shell.start_notices(),
+        [json!({ "id": request, "limit": 2 })]
+    );
+}
+
+/// START-63 and ENG-9: an old Shell can complete its pending call on a daemon with the queue.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires the 0.0.3 facade program in FACADE_TEST_RELEASE_003"]
+fn an_old_shell_finishes_a_start_queued_by_the_current_daemon() {
+    let old = std::env::var_os("FACADE_TEST_RELEASE_003").expect("FACADE_TEST_RELEASE_003");
+    let home = TestHome::new("startup-old-shell");
+    let programs = test_binaries();
+    let candidate = home.folder().join("candidate");
+    std::fs::create_dir_all(&candidate).unwrap();
+    let facade = candidate.join("facade");
+    copy_executable(&programs.facade, &facade);
+    install_program(&candidate, "facade-mcp", &programs.mcp);
+    // A published build otherwise ranks ahead of a debug build with no source date.
+    let build = "0.0.3+framework.2000000000.a6a6a6a6";
+    std::fs::write(candidate.join("facade.test-build"), format!("{build}\n")).unwrap();
+    let daemon = home
+        .command(facade)
+        .env("FACADE_TEST_START_LIMIT", "1")
+        .args(["daemon", "--detach"])
+        .output()
+        .unwrap();
+    assert!(daemon.status.success(), "{}", stderr(&daemon));
+    assert_eq!(home.hello_result().unwrap()["build"], build);
+    let holder = home.start_named_fake("holder", &[("FAKECLI_MCP_DELAY_MS", "120000")]);
+    let mut shell = home
+        .command(old)
+        .args(["start", "-d", "-n", "older-shell", "fake"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(shell.try_wait().unwrap().is_none());
+    assert!(home.listed_agent("older-shell").is_none());
+    home.run_facade_ok(&["stop", &holder.id]);
+    let answer = shell.wait_with_output().unwrap();
+    assert!(answer.status.success(), "{}", stderr(&answer));
+    assert!(stdout(&answer).starts_with("Started older-shell "));
+    assert!(!stderr(&answer).contains("Waiting to start:"));
+    assert_eq!(home.hello_result().unwrap()["build"], build);
+}
+
+/// START-63 and ENG-9: the current Shell honors an older daemon's ordinary start reply.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires the 0.0.3 facade program in FACADE_TEST_RELEASE_003"]
+fn a_current_starting_client_works_when_the_daemon_has_no_progress_method() {
+    use facade_base::api_v1::daemon::AgentStart;
+    use facade_base::api_v1::daemon_client::DaemonClient;
+
+    let old = std::env::var_os("FACADE_TEST_RELEASE_003").expect("FACADE_TEST_RELEASE_003");
+    let home = TestHome::new("startup-old-daemon");
+    home.add_custom_cli("fixture", &shell());
+    let daemon = home
+        .command(old)
+        .args(["daemon", "--detach"])
+        .output()
+        .unwrap();
+    assert!(daemon.status.success(), "{}", stderr(&daemon));
+    let mut client = DaemonClient::connect(
+        &home.daemon_socket(),
+        std::time::Instant::now() + LOADED_TIMEOUT,
+        &mut |_| true,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(client.hello_result.build.contains("05c12ec94"));
+    let args = facade_scenarios::serde_json::from_value(json!({
+        "cli": "fixture", "folder": home.project, "name": "new-client", "size": { "cols": 80, "rows": 24 },
+        "args": ["-c", "read line"], "request_id": "current-client-without-start-queued"
+    }))
+    .unwrap();
+    let started = client
+        .call_reporting_start::<AgentStart>(args, |_| panic!("the prior daemon has no queue"))
+        .unwrap();
+    assert_eq!(started.agent.name, "new-client");
+}
+
 /// The machine part of the addresses Facade Framework gives in this test's home.
 fn host(home: &TestHome) -> String {
     let listed = home.agent_list();

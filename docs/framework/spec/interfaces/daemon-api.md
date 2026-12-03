@@ -43,6 +43,14 @@ the agent checks permissions and runs it.
    oversized request gets `capacity_exceeded` with a null ID, and the connection closes.
 6. **DAPI-6** Outstanding requests have distinct IDs from 0 to the largest unsigned 64-bit integer. Each response
    echoes its ID and has `result` or `error`. Notifications have no ID and get no reply.
+   For a Shell or editor `agent.start` or `agent.resume` that waits for a startup slot (START-63),
+   the daemon sends one `start_queued` notification to the requesting connection. Its params carry
+   the original call's `id` and the destination's simultaneous startup `limit`. The final reply is
+   the ordinary call response. An older daemon can finish the call without a progress notification.
+   Between machines, each hop sends the same progress as a `start_queued` request with a separate
+   RPC ID. The next hop acknowledges it with an empty result and relays it only for the named
+   outstanding call. A hop that answers `method_not_found` can still finish the original start.
+
 7. **DAPI-7** `hello` comes first. The daemon picks the highest version in the client's `api_versions` that it
    supports. A malformed offer gets `-32602 invalid_argument`; an offer with nothing in common gets `-32000
    protocol_incompatible` with `details.supported_api_versions`. The selected version holds for the connection.
@@ -554,6 +562,7 @@ Each detail below belongs to the rule named at its end.
 | `unwatch` | Release a watch and acknowledge the request. |
 | `cancel` | Request cancellation of an agent.send before the paste starts. |
 | `changed` | Deliver a change to a watch. |
+| `start_queued` | Report that a pending start or resume is waiting for a slot. |
 | `watch_ended` | Report that a watch lost its subscription. |
 | `closing` | Announce a replacement build, or acknowledge the announcement with empty params. |
 | `advertise` | Exchange machine routing information on an authenticated peer connection. |

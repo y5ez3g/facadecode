@@ -73,6 +73,16 @@ impl Lifecycle {
         self.draining.load(Ordering::SeqCst).then(upgrading)
     }
 
+    pub(crate) async fn wait_until_draining(&self) -> ErrorBody {
+        loop {
+            let changed = self.changed.notified();
+            if let Some(error) = self.draining() {
+                return error;
+            }
+            changed.await;
+        }
+    }
+
     /// Hands the running Facade Framework over to the build `args` names. Answers once the handover is under
     /// way; a second request meanwhile gets the first one's answer.
     pub(crate) async fn take_over(
@@ -88,6 +98,7 @@ impl Lifecycle {
         *under_way = Some(answer.clone());
         // Draining from before the answer: a client's hello after it meets no daemon serving on.
         self.draining.store(true, Ordering::SeqCst);
+        self.note_change();
         tokio::spawn(self.clone().hand_over(args.build, activity, relays));
         Ok(answer)
     }

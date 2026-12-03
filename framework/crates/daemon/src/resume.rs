@@ -534,6 +534,7 @@ impl Daemon {
         caller: &Caller,
         mut args: wire::ResumeArgs,
         forwarded: bool,
+        wait: crate::startup_slots::StartupWait,
     ) -> Result<wire::ResumeResult, ErrorBody> {
         require_person(caller)?;
         check_size(args.size.cols, args.size.rows)?;
@@ -565,8 +566,8 @@ impl Daemon {
                     caller,
                     args.target,
                     args.size,
-                    colors.as_ref(),
-                    unattended,
+                    launch_environment(colors.as_ref(), unattended),
+                    wait,
                 )
                 .await;
         }
@@ -639,6 +640,7 @@ impl Daemon {
             },
             forwarded,
             exact_session,
+            wait,
         )
         .await
     }
@@ -649,6 +651,7 @@ impl Daemon {
         args: ResumeRequest,
         forwarded: bool,
         exact_session: Option<(String, String)>,
+        wait: crate::startup_slots::StartupWait,
     ) -> Result<wire::ResumeResult, ErrorBody> {
         let size = Size {
             cols: args.cols,
@@ -671,8 +674,8 @@ impl Daemon {
                     caller,
                     target,
                     size,
-                    args.colors.as_ref(),
-                    args.unattended,
+                    launch_environment(args.colors.as_ref(), args.unattended),
+                    wait,
                 )
                 .await;
         }
@@ -809,6 +812,7 @@ impl Daemon {
                     sender: sender_from(caller, None),
                     launch: LaunchOrigin::Person,
                     unattended: args.unattended,
+                    wait,
                 };
                 let started = self
                     .start_saved_session(
@@ -864,8 +868,8 @@ impl Daemon {
                     caller,
                     target,
                     size,
-                    args.colors.as_ref(),
-                    args.unattended,
+                    launch_environment(args.colors.as_ref(), args.unattended),
+                    wait,
                 )
                 .await;
         }
@@ -883,6 +887,7 @@ impl Daemon {
                     cols: args.cols,
                     rows: args.rows,
                     colors: args.colors.map(crate::presence::launch_colors),
+                    wait,
                 },
             )
             .await
@@ -1028,8 +1033,8 @@ impl Daemon {
         caller: &Caller,
         target: wire::ResumeTarget,
         size: Size,
-        colors: Option<&LaunchColors>,
-        unattended: bool,
+        env: Option<wire::Environment>,
+        mut wait: crate::startup_slots::StartupWait,
     ) -> Result<wire::ResumeResult, ErrorBody> {
         self.ensure_route_to_run(id, caller).await?;
         let expected_agent = match &target {
@@ -1041,17 +1046,20 @@ impl Daemon {
             caller: caller.clone(),
             request: wire::ForwardRequest::Call(wire::CallParams {
                 op: wire::AgentResume::NAME.into(),
-                args: value_of(wire::ResumeArgs {
-                    target,
-                    size,
-                    env: launch_environment(colors, unattended),
-                }),
+                args: value_of(wire::ResumeArgs { target, size, env }),
             }),
             time_left_ms: None,
             from_name: None,
             start_result: None,
         };
-        let reply = self.call_peer(id, request, None).await?;
+        let forwarding = self.call_peer_reporting(id, request, None, wait.queued.take());
+        let reply = tokio::select! {
+            biased;
+            () = wait.cancel.requested() => {
+                return Err(ErrorBody::new(Reason::Cancelled, "the resume call was cancelled"));
+            }
+            result = forwarding => result?,
+        };
         let mut result: wire::ResumeResult = decode_arguments(reply)?;
         if result.agent.reference.machine_id != id
             || expected_agent.is_some_and(|agent_id| result.agent.reference.agent_id != agent_id)

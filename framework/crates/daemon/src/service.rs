@@ -47,7 +47,8 @@ use crate::network_operations::{
 };
 use crate::operations::StartOrigin;
 use crate::records::{self, LookupCandidate, OperationTarget, Reach};
-use crate::server::{self, Client, WhenFull};
+use crate::server::{self, CallStatus, Client, WhenFull};
+use crate::startup_slots::{StartupNotice, StartupWait};
 use crate::store::{CreationSource, LaunchDetails};
 use crate::{Cancel, Daemon, Sender, blocking_in_place, effect_time_left};
 
@@ -90,6 +91,17 @@ pub(crate) struct Forwarded {
     pub(crate) remaining: Option<Duration>,
     pub(crate) arrived: tokio::time::Instant,
     pub(crate) deadline: Option<tokio::time::Instant>,
+}
+
+struct CallRoute {
+    incoming: Option<Forwarded>,
+    deadline: Option<Instant>,
+    startup_queued: Option<StartupNotice>,
+}
+
+struct CallControl {
+    send: SendControl,
+    startup_queued: Option<StartupNotice>,
 }
 
 enum StopRoute {
@@ -227,10 +239,10 @@ impl server::Service for Daemon {
         call: wire::DaemonCall,
         when_full: WhenFull,
         cancel: Cancel,
-        send_arrived: Option<Instant>,
+        status: CallStatus,
     ) -> Result<Value, api_v1::ErrorBody> {
         let caller = self.local_caller(client).map_err(api::project_error)?;
-        self.run_api_call(&caller, call, when_full, cancel, None, send_arrived)
+        self.run_api_call(&caller, call, when_full, cancel, None, status)
             .await
     }
 
@@ -313,17 +325,20 @@ impl Daemon {
         when_full: WhenFull,
         cancel: Cancel,
         incoming: Option<Forwarded>,
-        send_arrived: Option<Instant>,
+        status: CallStatus,
     ) -> Result<Value, api_v1::ErrorBody> {
-        self.call_with_result(
+        self.call_reporting(
             caller,
             call,
             when_full,
             cancel,
             incoming,
-            SendControl {
-                arrived: send_arrived,
-                ..SendControl::default()
+            CallControl {
+                send: SendControl {
+                    arrived: status.send_arrived,
+                    ..SendControl::default()
+                },
+                startup_queued: status.startup_queued,
             },
         )
         .await
@@ -340,6 +355,33 @@ impl Daemon {
         send: SendControl,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<CallResult, api_v1::ErrorBody>> + Send + 'a>>
     {
+        self.call_reporting(
+            caller,
+            call,
+            when_full,
+            cancel,
+            incoming,
+            CallControl {
+                send,
+                startup_queued: None,
+            },
+        )
+    }
+
+    fn call_reporting<'a>(
+        self: &'a Arc<Self>,
+        caller: &'a Caller,
+        call: wire::DaemonCall,
+        when_full: WhenFull,
+        cancel: Cancel,
+        incoming: Option<Forwarded>,
+        control: CallControl,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<CallResult, api_v1::ErrorBody>> + Send + 'a>>
+    {
+        let CallControl {
+            send,
+            startup_queued,
+        } = control;
         if let wire::DaemonCall::AgentSend(args) = call {
             return Box::pin(async move {
                 let Some(_active) = self.lifecycle.begin(Work::Send) else {
@@ -374,7 +416,12 @@ impl Daemon {
                     .and_then(|forward| forward.remaining)
                     .map(|left| Instant::now() + left)
             });
-            self.dispatch_api_call(caller, call, when_full, cancel, incoming, deadline)
+            let route = CallRoute {
+                incoming,
+                deadline,
+                startup_queued,
+            };
+            self.dispatch_api_call(caller, call, when_full, cancel, route)
                 .await
                 .map_err(api::project_error)
         })
@@ -386,10 +433,14 @@ impl Daemon {
         call: wire::DaemonCall,
         when_full: WhenFull,
         cancel: Cancel,
-        incoming: Option<Forwarded>,
-        deadline: Option<Instant>,
+        route: CallRoute,
     ) -> Result<CallResult, ErrorBody> {
         use wire::DaemonCall::*;
+        let CallRoute {
+            incoming,
+            deadline,
+            startup_queued,
+        } = route;
         let forwarded = incoming.is_some();
         match call {
             AgentList(args) => {
@@ -414,7 +465,15 @@ impl Daemon {
                 .await
                 .map(CallResult::serialized),
             AgentResume(args) => self
-                .api_resume(caller, args, forwarded)
+                .api_resume(
+                    caller,
+                    args,
+                    forwarded,
+                    StartupWait {
+                        cancel,
+                        queued: startup_queued,
+                    },
+                )
                 .await
                 .map(CallResult::serialized),
             AgentStart(args) => {
@@ -424,9 +483,18 @@ impl Daemon {
                         "a forwarded start needs local scope",
                     ));
                 }
-                self.start_request(caller, args, incoming, cancel, deadline)
-                    .await
-                    .map(|result| CallResult::Started(Box::new(result)))
+                self.start_request(
+                    caller,
+                    args,
+                    incoming,
+                    StartupWait {
+                        cancel,
+                        queued: startup_queued,
+                    },
+                    deadline,
+                )
+                .await
+                .map(|result| CallResult::Started(Box::new(result)))
             }
             AgentSend(_) => unreachable!("sends own their wait before general dispatch"),
             AgentInspect(args) => {
@@ -801,7 +869,7 @@ impl Daemon {
         caller: &Caller,
         mut args: wire::StartArgs,
         incoming: Option<Forwarded>,
-        cancel: Cancel,
+        mut wait: StartupWait,
         deadline: Option<Instant>,
     ) -> Result<wire::StartResult, ErrorBody> {
         let by_model = matches!(caller, Caller::Agent { .. });
@@ -852,15 +920,27 @@ impl Daemon {
             let owed = start_result.clone();
             let result = match effect_time_left(deadline) {
                 Ok(_) => {
-                    self.forward_call(
-                        &machine,
-                        caller,
-                        call,
-                        name,
+                    let request = wire::ForwardParams {
+                        route: Vec::new(),
+                        caller: caller.clone(),
+                        request: wire::ForwardRequest::Call(call),
+                        time_left_ms: None,
+                        from_name: name,
                         start_result,
+                    };
+                    let forwarding = self.call_peer_reporting(
+                        &machine,
+                        request,
                         deadline.map(tokio::time::Instant::from_std),
-                    )
-                    .await?
+                        wait.queued.take(),
+                    );
+                    tokio::select! {
+                        biased;
+                        () = wait.cancel.requested() => {
+                            return Err(ErrorBody::new(Reason::Cancelled, "the start call was cancelled"));
+                        }
+                        result = forwarding => result?,
+                    }
                 }
                 Err(_) if has_key => self.forward_start_receipt(&machine, caller, call).await?,
                 Err(error) => return Err(error),
@@ -919,6 +999,7 @@ impl Daemon {
             } else {
                 LaunchOrigin::Person
             },
+            wait,
         };
         if effect_time_left(deadline).is_err() {
             // A keyed retry after its deadline can read a receipt without preparing a launch.
@@ -947,7 +1028,7 @@ impl Daemon {
         args.env = env;
 
         // Once a start has a run, let it install even if its call is cancelled.
-        if cancel.is_requested() {
+        if origin.wait.cancel.is_requested() {
             return Err(ErrorBody::new(
                 Reason::Cancelled,
                 "the start was cancelled before it ran",

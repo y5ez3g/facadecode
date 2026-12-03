@@ -26,6 +26,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::Cancel;
 use crate::lifecycle::RelayLink;
+use crate::startup_slots::StartupNotice;
 
 pub(crate) use outbox::{MAX_OUTBOX_BYTES, Outbox, OutboxRoom};
 
@@ -72,6 +73,12 @@ pub(crate) enum WhenFull {
     /// It waits for room until its [`Cancel`], which the server triggers once the client closes: a
     /// call without a request ID, such as an attached terminal's keys.
     Wait,
+}
+
+#[derive(Default)]
+pub(crate) struct CallStatus {
+    pub(crate) send_arrived: Option<std::time::Instant>,
+    pub(crate) startup_queued: Option<StartupNotice>,
 }
 
 /// What the server asks of the daemon. The daemon's own layer implements it.
@@ -122,7 +129,7 @@ pub(crate) trait Service: Send + Sync + 'static {
         call: DaemonCall,
         when_full: WhenFull,
         cancel: Cancel,
-        send_arrived: Option<std::time::Instant>,
+        status: CallStatus,
     ) -> impl Future<Output = Result<Value, ErrorBody>> + Send;
 
     /// Starts watching `topic` for `client`. `viewer` is unique to this watch in this daemon.

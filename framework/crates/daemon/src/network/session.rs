@@ -18,13 +18,15 @@ use facade_base::api_v1::daemon::{
 };
 use facade_base::api_v1::{
     CallParams, EmptyResult, ErrorBody, MAX_LINE_BYTES, MachineMessage, MalformedRequest,
-    Notification, Operation, Response, ResponseBody, decode_arguments,
+    Notification, Operation, Request, Response, ResponseBody, decode_arguments,
 };
 use facade_base::model::machine::{ExecutionOutcome, MachineIdentity};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
+
+use crate::startup_slots::StartupNotice;
 
 use super::activity::{Activity, SessionActivity};
 use super::ssh::project_route_failure;
@@ -49,6 +51,11 @@ pub(crate) struct ReceivedChange {
 
 type WatchUpdate = Result<ReceivedChange, RequestFailure>;
 
+pub(super) enum RequestRoute<'a> {
+    Ordinary(Option<StartupNotice>),
+    Resize(Option<&'a WatchRoute>),
+}
+
 fn change_result(update: WatchUpdate) -> Change {
     update.map(|change| change.value).map_err(Into::into)
 }
@@ -65,7 +72,7 @@ pub(super) trait SessionHandler: Clone + Send + Sync + 'static {
         arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
-        resize_route: Option<&WatchRoute>,
+        route: RequestRoute<'_>,
     ) -> impl Future<Output = Result<Delivery, ErrorBody>> + Send;
 }
 
@@ -142,6 +149,7 @@ impl WatchRoute {
             deadline,
             self.machine.clone(),
             Some(self.request),
+            None,
             None,
         )?;
         let response = pending.answer(deadline).await?;
@@ -354,6 +362,7 @@ enum Outgoing {
         reply: oneshot::Sender<Answer>,
         activity: Option<SessionActivity>,
         observer: Option<WatchObserver>,
+        startup_queued: Option<StartupNotice>,
         _in_flight: Option<InFlight>,
     },
     Watching {
@@ -372,6 +381,7 @@ pub(super) enum Output {
         forward: ForwardParams,
         deadline: Deadline,
     },
+    Request(Request),
     Response(Response),
     Notification(Notification, Option<oneshot::Sender<()>>),
 }
@@ -512,6 +522,16 @@ impl Peer {
         self.request_with_observer(forward, deadline, machine, None)
     }
 
+    pub(super) fn request_reporting(
+        self: &Arc<Self>,
+        forward: ForwardParams,
+        deadline: Deadline,
+        machine: MachineIdentity,
+        startup_queued: Option<StartupNotice>,
+    ) -> Result<Pending, ErrorBody> {
+        self.start_request(forward, deadline, machine, None, None, startup_queued)
+    }
+
     pub(super) fn request_with_observer(
         self: &Arc<Self>,
         forward: ForwardParams,
@@ -519,7 +539,7 @@ impl Peer {
         machine: MachineIdentity,
         observer: Option<WatchObserver>,
     ) -> Result<Pending, ErrorBody> {
-        self.start_request(forward, deadline, machine, None, observer)
+        self.start_request(forward, deadline, machine, None, observer, None)
     }
 
     fn start_request(
@@ -529,6 +549,7 @@ impl Peer {
         machine: MachineIdentity,
         resize_watch: Option<u64>,
         observer: Option<WatchObserver>,
+        startup_queued: Option<StartupNotice>,
     ) -> Result<Pending, ErrorBody> {
         let unavailable = || {
             wire::unavailable(
@@ -590,6 +611,7 @@ impl Peer {
                 reply,
                 activity,
                 observer,
+                startup_queued,
                 _in_flight: in_flight,
             },
         );
@@ -793,6 +815,36 @@ impl Peer {
         drop(ended);
     }
 
+    fn notify_start_queued(&self, queued: facade_base::api_v1::daemon::StartQueuedParams) {
+        let mut state = self.state.lock().unwrap();
+        let id = state.next + u64::from(state.next == queued.id);
+        state.next = id + 1;
+        // An older hop returns method_not_found. The pending launch has its own request ID.
+        let request = Request::new(Some(id), methods::START_QUEUED, queued);
+        let _ = self.outbox.send(Output::Request(request));
+    }
+
+    fn start_queued(&self, params: Value) -> Result<Value, ErrorBody> {
+        let queued: facade_base::api_v1::daemon::StartQueuedParams = decode_arguments(params)?;
+        if queued.limit == 0 {
+            return Err(ErrorBody::invalid_argument(
+                "A startup limit must be positive.",
+            ));
+        }
+        let notice = match self.state.lock().unwrap().outgoing.get_mut(&queued.id) {
+            Some(Outgoing::Waiting {
+                sent: true,
+                startup_queued,
+                ..
+            }) => startup_queued.take(),
+            _ => None,
+        };
+        if let Some(notice) = notice {
+            notice(queued.limit);
+        }
+        Ok(json!(EmptyResult {}))
+    }
+
     fn watch_ended(&self, WatchEndedParams { watch, error }: WatchEndedParams) {
         let received_at = SystemTime::now();
         let mut state = self.state.lock().unwrap();
@@ -910,6 +962,13 @@ impl Peer {
                     (methods::WATCH_ENDED, None) => {
                         self.watch_ended(decode_arguments(request.params)?);
                     }
+                    (methods::START_QUEUED, Some(id)) => {
+                        let response = match self.start_queued(request.params) {
+                            Ok(result) => Response::ok(id, result),
+                            Err(error) => Response::failed(Some(id), error),
+                        };
+                        self.reply(response, false);
+                    }
                     (_, Some(id)) => self.reply(
                         Response::failed(
                             Some(id),
@@ -984,6 +1043,7 @@ impl Peer {
                 } => {
                     self.write_forward(writer, id, forward, deadline).await?;
                 }
+                Output::Request(request) => wire::send(writer, &request).await?,
                 Output::Response(response) => wire::send(writer, &response).await?,
                 Output::Notification(notification, flushed) => {
                     wire::send(writer, &notification).await?;
@@ -1167,7 +1227,7 @@ impl Resize {
         let result = tokio::select! {
             biased;
             _ = cancelled.wait_for(|cancelled| *cancelled) => return,
-            result = handler.receive(self.forward, self.incoming.arrived, self.deadline, self.incoming.cancelled.clone(), route) => result,
+            result = handler.receive(self.forward, self.incoming.arrived, self.deadline, self.incoming.cancelled.clone(), RequestRoute::Resize(route)) => result,
         };
         let result = match result {
             Err(error) => Err(error),
@@ -1213,10 +1273,29 @@ impl Incoming {
             route: forward.route.clone(),
         };
         let mut cancelled = self.cancelled.clone();
+        let startup_queued = if let ForwardRequest::Call(call) = &forward.request
+            && ["agent.start", "agent.resume"].contains(&call.op.as_str())
+            && matches!(
+                forward.caller,
+                facade_base::api_v1::daemon::Caller::Terminal { .. }
+                    | facade_base::api_v1::daemon::Caller::Ide { .. }
+            ) {
+            let peer = self.peer.clone();
+            let id = self.id;
+            let notice: StartupNotice = Box::new(move |limit| {
+                peer.notify_start_queued(facade_base::api_v1::daemon::StartQueuedParams {
+                    id,
+                    limit,
+                });
+            });
+            Some(notice)
+        } else {
+            None
+        };
         let result = tokio::select! {
             biased;
             _ = cancelled.wait_for(|cancelled| *cancelled) => return,
-            result = handler.receive(forward, self.arrived, deadline, self.cancelled.clone(), None) => result,
+            result = handler.receive(forward, self.arrived, deadline, self.cancelled.clone(), RequestRoute::Ordinary(startup_queued)) => result,
         };
         let result = match result {
             Err(error) => Err(error),

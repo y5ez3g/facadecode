@@ -234,8 +234,15 @@ The terminal, as a `PtyIo`, and the input waiting for it.
     delivery. When that redrawn row shows only a hint, the probe may prove it empty, as after a
     menu closes, including a menu opened during the recovery. A draft or a menu on the row keeps
     delivery waiting without a probe.
-  - A start and the tools' connection get 30 seconds each. Time spent in an input interaction or
-    a recognized sign-in screen does not count.
+  - Native readiness and the tools' connection each get 30 seconds. The actor checks the
+    identified process's CPU time and live terminal bytes in the five seconds before expiry
+    (START-44, START-46). Startup progress can add five seconds at a time. The first verified
+    relay of that run can allow another 120 seconds from that connection. Both allowances end
+    by the 150-second cap. A recognized startup question pauses the timers. An answer starts
+    a new window (START-45).
+  - The actor returns its daemon's startup slot when the run reaches readiness, needs the
+    person, errors or ends (START-63). Readiness can include an authenticated initializer of a
+    CLI that defers listing its tools.
   - On Linux, when the start deadline passes before the CLI has shown native readiness, the actor
     publishes the startup Error and the tool state at the deadline (START-44, START-46). It checks
     inotify capacity in the background and adds the result to the existing detail text while the

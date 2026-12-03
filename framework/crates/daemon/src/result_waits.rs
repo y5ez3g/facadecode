@@ -18,7 +18,7 @@ use crate::network::RouteHold;
 /// to connect as a start may take, and the first message then a send's whole time to arrive. The
 /// hold ends as soon as the result is handed over.
 pub(crate) const START_RESULT_WAIT: Duration =
-    crate::agent::START_TIMEOUT.saturating_add(crate::messages::SEND_TIME);
+    crate::agent::MAX_START_TIME.saturating_add(crate::messages::SEND_TIME);
 
 #[derive(Default)]
 pub(crate) struct ResultWaits(Mutex<HashMap<String, oneshot::Sender<()>>>);
@@ -66,9 +66,9 @@ pub(crate) fn start_key(machine_id: &str, message_id: &str) -> String {
 mod tests {
     use super::*;
 
-    /// The tools' 30 seconds and the first message's 30 seconds, as before they were derived.
+    /// NET-17: the longest startup plus the first message's usual time.
     #[test]
     fn a_start_result_is_waited_for_a_start_and_a_send() {
-        assert_eq!(START_RESULT_WAIT, Duration::from_secs(60));
+        assert_eq!(START_RESULT_WAIT, Duration::from_secs(180));
     }
 }

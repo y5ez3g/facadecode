@@ -1698,6 +1698,19 @@
       }
     },
     {
+      "id": "framework/daemon/daemon-notification/start_queued",
+      "assertion": "Fill the startup slots and observe one id-less progress notification naming the queued launch and limit on its owning connection. Verify no progress for other requests or connections, no queued agent in the roster, and the original success reply after admission.",
+      "stage": "pr",
+      "existing_tests": [
+        "framework/tests/tests/prompts.rs"
+      ],
+      "test": {
+        "runner": "framework-scenario",
+        "target": "prompts",
+        "name": "a_full_start_queue_only_notifies_the_shell_request_and_refuses_mcp"
+      }
+    },
+    {
       "id": "framework/daemon/daemon-notification/watch_ended",
       "assertion": "Lose a live forwarded subscription and observe the daemon's watch_ended carrying the former local watch ID and reason, then establish a fresh watch.",
       "stage": "pr",
@@ -1922,6 +1935,19 @@
         "runner": "framework-scenario",
         "target": "machines",
         "name": "a_forwarded_attach_maps_live_peer_changes_and_watch_end"
+      }
+    },
+    {
+      "id": "framework/daemon/machine-request/start_queued",
+      "assertion": "Send progress through the launch's machine route using a separate request ID and the ID of the forwarded launch. Observe the correlated acknowledgement, the notification on the originating connection, and the original launch response.",
+      "stage": "pr",
+      "existing_tests": [
+        "framework/tests/tests/machines.rs"
+      ],
+      "test": {
+        "runner": "framework-scenario",
+        "target": "machines",
+        "name": "queued_start_progress_reaches_its_caller_through_a_machine"
       }
     },
     {

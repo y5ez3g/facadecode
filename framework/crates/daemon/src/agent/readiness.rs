@@ -373,10 +373,7 @@ impl ToolStart {
         }
         let failure = match input {
             InputState::Unknown => {
-                format!(
-                    "its input showed nothing it could read within {} seconds of its start",
-                    START_TIMEOUT.as_secs()
-                )
+                "its input showed nothing it could read before its startup deadline".into()
             }
             InputState::Usable if view.works => {
                 "it was working when its input first showed empty".into()

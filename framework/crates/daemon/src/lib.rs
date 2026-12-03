@@ -50,6 +50,7 @@ mod remote_agents;
 mod result_waits;
 mod resume;
 mod service;
+mod startup_slots;
 mod store;
 #[cfg(test)]
 mod testing;
@@ -322,6 +323,7 @@ pub(crate) struct Daemon {
     /// The starts under way with a request ID: a second call with the same ID waits for the
     /// first one's answer.
     starting: Mutex<HashMap<StartKey, watch::Receiver<StartAnswer>>>,
+    startup_slots: Arc<startup_slots::StartupSlots>,
     claimed_sessions: Mutex<HashMap<SessionKey, String>>,
     screens: Screens,
     messages: Arc<Messages>,
@@ -841,6 +843,7 @@ impl Daemon {
             changes: broadcast::channel(MAX_QUEUED_AGENT_CHANGES).0,
             lifecycle: Lifecycle::new(),
             starting: Mutex::default(),
+            startup_slots: startup_slots::StartupSlots::for_machine(),
             claimed_sessions: Mutex::default(),
             screens: Screens::new(framework.join("screens")),
             windows: Windows::default(),

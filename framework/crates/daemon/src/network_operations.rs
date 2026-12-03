@@ -616,10 +616,21 @@ impl Daemon {
         request: wire::ForwardParams,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Value, ErrorBody> {
+        self.call_peer_reporting(target, request, deadline, None)
+            .await
+    }
+
+    pub(crate) async fn call_peer_reporting(
+        &self,
+        target: &str,
+        request: wire::ForwardParams,
+        deadline: Option<tokio::time::Instant>,
+        startup_queued: Option<crate::startup_slots::StartupNotice>,
+    ) -> Result<Value, ErrorBody> {
         facade_base::perf_mark!("c6.request.sent", target);
         let answer = self
             .network
-            .call_with_receipt(target, request, deadline)
+            .call_reporting(target, request, deadline, startup_queued)
             .await;
         facade_base::perf_mark!("c6.request.answer", target);
         answer.map(|(value, _)| value).map_err(|failure| {
@@ -638,6 +649,7 @@ impl Daemon {
             arrived,
             deadline,
             cancelled,
+            startup_queued,
             reply,
         } = request;
         let mut cancel = Cancel::of(cancelled);
@@ -710,7 +722,10 @@ impl Daemon {
                                 arrived,
                                 deadline,
                             }),
-                            None,
+                            crate::server::CallStatus {
+                                send_arrived: None,
+                                startup_queued,
+                            },
                         )
                         .await
                     }

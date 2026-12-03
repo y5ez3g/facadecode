@@ -471,15 +471,31 @@ impl Daemon {
         })
         .await?;
         kept.stopped |= run.is_some_and(|run| run.stopping);
-        let started = run
-            .and_then(|_| facade_base::time::parse_iso_time(&info.created_at))
+        let process = run.map(|run| facade_base::process::ProcessIdentity {
+            pid: run.pid,
+            birth: run.birth.clone(),
+        });
+        let started = process
+            .as_ref()
+            .and_then(|process| {
+                facade_base::unix_process::started_at(process)
+                    .ok()
+                    .flatten()
+            })
+            .or_else(|| run.and_then(|_| facade_base::time::parse_iso_time(&info.created_at)))
             .map_or_else(Instant::now, agent::instant_of);
+        let start_slot = (info.process == ProcessState::Running
+            && kept.awaiting_startup()
+            && started.elapsed() < agent::MAX_START_TIME)
+            .then(|| self.startup_slots.restore());
         Ok(StateStart {
             trust_note: None,
             tools_config: None,
             file,
             kept,
             started,
+            process,
+            start_slot,
         })
     }
 
