@@ -270,6 +270,14 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
   first (SEC-40), so that machine gives the child its own YOLO setting alone. A start over a direct connection upgrades
   it first, and SEC-9 then applies.
 
+### Known issues
+
+- **Windows revocation with a standalone 0.0.3 Shell.** A 0.0.3 Shell can use the same Facade home as a 0.0.4
+  daemon. When the daemon needs elevation to revoke an SSH key, the old Shell exits with status 1 before it
+  can revoke the key, even in an Administrator terminal. Upgrade the Shell, confirm `facade --version` reports
+  0.0.4, then retry the removal with the same full machine ID from the Administrator terminal. The TPM chose to
+  keep this case from precedent for 0.0.4, pending owner confirmation.
+
 ## Reference
 
 ### Rules
