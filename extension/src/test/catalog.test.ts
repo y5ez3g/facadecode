@@ -128,10 +128,10 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 		const usable = new RegExp(settings['facade.home'].pattern!);
 		assert.deepStrictEqual(['', '~/.facade', '/Volumes/Data/facade', 'D:\\Facade Extension', 'D:/Facade Extension', '\\\\server\\share', 'facade', './facade', '~', 'D:Facade Extension'].map(value => usable.test(value)),
 			[true, true, true, true, true, true, false, false, false, false]);
-		assert.strictEqual(english(settings['facade.home'].markdownDescription), 'The Facade home this window uses for settings and agent records. '
-			+ 'A path here takes precedence over `FACADE_HOME` and the `~/.facade` default.\n\n'
-			+ '[Edit in facade.json](command:facade.openSettingsFile) to change YOLO, suggested names, and how CLIs start.');
-		assert.strictEqual(english('%config.home.pattern%'), 'The path must start with ~/ or be absolute');
+		assert.strictEqual(english(settings['facade.home'].markdownDescription), 'Facade Code stores its settings and agent data in this folder. '
+			+ 'Leave blank to use `FACADE_HOME`, or `~/.facade` if `FACADE_HOME` is not set.\n\n'
+			+ '[Edit in facade.json](command:facade.openSettingsFile) to configure YOLO mode, default agent names, and CLI launch options.');
+		assert.strictEqual(english('%config.home.pattern%'), 'Enter an absolute path or a path starting with ~/.');
 		assert.deepStrictEqual(Object.keys(settings), ['facade.home', 'facade.stopAgentsOnWindowClose']);
 		const stop = contributes.configuration[0].properties['facade.stopAgentsOnWindowClose'];
 		assert.deepStrictEqual([stop.scope, stop.default, stop.order], ['window', 'workspaceanddescendants', 1]);
