@@ -312,12 +312,12 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       Grok Build's configured 1000 ms gives a margin over its slowest macOS clear of 73.6 ms.
     - `PasteRule::retry_submit_time() -> Option<Duration>` gives the wait before checking a retained
       draft for another submission. Enable it where a submission key on an empty input is harmless.
-      Built-in rules that configure both timings use the same interval for both. Qoder configures
-      a 1000 ms retry interval on its own. Both Qoder and Grok Build settle for 80 ms before the first Enter.
-    - `PasteRule::trusts_undrawn_input() -> bool` (`paste.retry_undrawn`) lets the retry, and the
-      deadline cleanup of MSG-37, treat an input the CLI has not drawn since the submission key as
-      still showing the same draft when the typist can prove ownership. It is set for Grok Build
-      and Qoder. Retries still require an unedited draft and permission to write (MSG-36).
+      Built-in rules that configure both timings use the same interval for both. Qoder and Grok Build
+      settle for 80 ms before their first Enter.
+    - `PasteRule::trusts_undrawn_input() -> bool` (`paste.retry_undrawn`) lets retry or deadline
+      cleanup use the last unchanged draft when the typist can prove ownership. Grok Build's
+      retry interval enables that retry. Qoder uses the setting for deadline cleanup (MSG-37).
+      Retries still require an unedited draft and permission to write (MSG-36).
     - `is_same_draft(draft, seen, text, hidden) -> bool` compares the observed drafts, including the placeholder's paste number.
     - `is_paste_placeholder(&PasteRule, draft)` identifies any configured paste marker.
       `shows_paste_placeholder(&PasteRule, draft, text)` additionally checks its size against the paste.

@@ -5513,6 +5513,70 @@ mod tests {
         assert_eq!(became(&post, number), TYPED);
     }
 
+    fn qoder_after_first_enter(
+        terminal: &mut Terminal,
+        post: &Arc<Messages>,
+    ) -> (Typist, u64, Instant, Instant) {
+        let mut typist = typist_for("qoder", post);
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(30);
+        let text = "hello @file";
+        let (typing, number) = message(post, text, deadline);
+        typist.deliver(typing);
+        terminal.reading = input(InputState::Usable, None);
+        terminal.step(&mut typist, start, ANY);
+        assert!(terminal.write_all().starts_with(b"\x1b[200~"));
+        terminal.step(&mut typist, start, ANY);
+        terminal.reading = input(InputState::Draft, Some(text));
+        let first = terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
+        terminal.step(&mut typist, first, ANY);
+        (typist, number, first, deadline)
+    }
+
+    #[test]
+    fn qoder_msg_36_submits_once_and_msg_37_still_clears_a_proved_draft() {
+        for fresh in [true, false] {
+            let post = test_messages();
+            let mut terminal = Terminal::default();
+            let (mut typist, number, first, deadline) =
+                qoder_after_first_enter(&mut terminal, &post);
+            terminal.after_write = fresh;
+            terminal.undrawn = !fresh;
+            terminal.step(&mut typist, first + Duration::from_secs(2), ANY);
+            assert!(terminal.write_all().is_empty(), "fresh frame: {fresh}");
+            assert_eq!(became(&post, number), PENDING);
+            terminal.step(&mut typist, deadline, ANY);
+            let erase = terminal.write_all();
+            assert!(!erase.is_empty() && erase.iter().all(|key| *key == 0x7f));
+            terminal.after_write = true;
+            terminal.undrawn = false;
+            terminal.reading = input(InputState::Usable, None);
+            terminal.step(&mut typist, deadline + Duration::from_millis(20), ANY);
+            reported_unconfirmed(&post, number);
+        }
+    }
+
+    #[test]
+    fn qoder_msg_39_leaves_the_persons_draft_after_a_written_enter() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let (mut typist, number, first, deadline) = qoder_after_first_enter(&mut terminal, &post);
+        typist.guard_waiting_deliveries();
+        typist.input_edited();
+        terminal.after_write = false;
+        terminal.original_frame = false;
+        terminal.undrawn = true;
+        terminal.step(&mut typist, first + Duration::from_secs(2), ANY);
+        assert!(terminal.write_all().is_empty());
+        terminal.after_write = true;
+        terminal.undrawn = false;
+        terminal.original_frame = true;
+        terminal.reading = input(InputState::Draft, Some("xhello @file"));
+        terminal.step(&mut typist, deadline, ANY);
+        assert!(terminal.write_all().is_empty());
+        reported_unconfirmed(&post, number);
+    }
+
     /// After a key changes the draft, erase the complete changed text and wait for a fresh empty
     /// frame before restoring the original paste. The sender is still waiting for submission.
     #[test]
