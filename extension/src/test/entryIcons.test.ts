@@ -71,7 +71,7 @@ suite('Entry icons (VIEW-16)', () => {
 				locations: { snapshot: () => ({ locations: [], folders: [], pending: false }), resolve: () => undefined,
 					refresh: async () => undefined, onDidChange: emitter.event,
 					// The agent works in the workspace's folder, so Auto shows its card (PICK-11)
-					workspaceLocations: () => [{ machine: 'here', path: '/shop', kind: 'folder', label: 'shop' }], placeOf: () => assert.fail(),
+					workspaceLocations: () => [{ machine: 'here', path: '/shop', kind: 'folder', label: 'shop' }], placeOf: (machine, path) => ({ machine, path, kind: 'folder', label: 'shop' }),
 					locationAt: () => undefined, readFolder: () => assert.fail() },
 				pickers: { hostMachineId: () => 'here', machines: () => [], icons: () => icon } as never,
 				onDidActivate: emitter.event, onDidChangeSettings: settings.event, openSettings: async () => undefined,

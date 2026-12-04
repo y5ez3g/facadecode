@@ -56,9 +56,9 @@ suite('The agent panel in Chromium', function () {
 	let tested: string;
 	let css: string;
 	/** The page's words: each its own key, the templates as the extension gives them. */
-	const words = { noRunningAgents: 'No agents are running. Select New Agent to start one or Resume Agent to continue a previous session.', otherAgents: 'No agents match the current filter, but {0} agents are running elsewhere. Click Show All Agents to view them, or New Agent to start one.', otherAgent: 'No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one.', started: 'Started {0}',
+	const words = { noRunningAgents: 'No agents are running. Start a new agent or resume a previous session.', otherAgents: 'Your current filter hides all {0} running agents. Select Show All Agents to see them.', otherAgent: 'Your current filter hides the only running agent. Select Show All Agents to see it.', started: 'Started {0}',
 		session: 'Session: {0}', reference: 'Agent reference: {0}', startTime: 'Start time: {0}', location: 'Location: {0}', path: 'Path: {0}',
-		ago: { now: 'just now', secs: '{0} secs ago', min: '{0} min ago', mins: '{0} mins ago', hr: '{0} hr ago', hrs: '{0} hrs ago', day: '{0} day ago', days: '{0} days ago', wk: '{0} wk ago', wks: '{0} wks ago', mo: '{0} mo ago', mos: '{0} mos ago', yr: '{0} yr ago', yrs: '{0} yrs ago' } };
+		ago: { now: 'just now', secs: '{0} seconds ago', min: '{0} minute ago', mins: '{0} minutes ago', hr: '{0} hour ago', hrs: '{0} hours ago', day: '{0} day ago', days: '{0} days ago', wk: '{0} week ago', wks: '{0} weeks ago', mo: '{0} month ago', mos: '{0} months ago', yr: '{0} year ago', yrs: '{0} years ago' } };
 	/** Loads a new page of the panel, as the view does each time it shows. */
 	const load = async (bundle = shipped, saved?: unknown) => {
 		await call('Page.navigate', { url: 'about:blank' });
@@ -205,13 +205,13 @@ suite('The agent panel in Chromium', function () {
 		}))()`);
 		await evaluate(`document.documentElement.style.cssText = ''`);
 		assert.deepStrictEqual(seen.map((each: { before: string[] | string; seen: boolean; lines: string[] }) => [each.before, each.seen, each.lines]), [
-			[['Fix the login', 'a1@devbox', 'Started 5 mins ago', 'rrr shop'], true, ['Fix the login', 'a1@devbox', 'Started 5 mins ago', 'rrr shop']],
+			[['Fix the login', 'a1@devbox', 'Started 5 minutes ago', 'rrr shop'], true, ['Fix the login', 'a1@devbox', 'Started 5 minutes ago', 'rrr shop']],
 			[['-', 'a2@devbox', 'Started just now', 'main ~/Code · devbox'], true, ['-', 'a2@devbox', 'Started just now', 'main ~/Code · devbox']],
 			['unseen', true, ['-', 'a3@devbox', 'Started just now', 'shop']]
 		]);
 		const posted = await evaluate(`window.posted.filter(message => message.type === 'inspect').map(message => message.run)`);
 		assert.deepStrictEqual([posted, seen[0].heard, seen.every((each: { named: boolean }) => each.named)],
-			[['run-3'], ['Session: ', 'Agent reference: ', 'Start time: ', 'Location: '], true]);
+			[['run-1', 'run-2', 'run-3'], ['Session: ', 'Agent reference: ', 'Start time: ', 'Location: '], true]);
 		const [placeText, context, placeIcon] = seen[0].colors;
 		assert.deepStrictEqual([placeText !== context, context === placeIcon], [true, true]);
 		// The title's, who's, the start's and where's icons: four; a worktree's, a main checkout's and a folder's are three
@@ -253,10 +253,10 @@ suite('The agent panel in Chromium', function () {
 		const startOf = `(card => { card.querySelector('.details-button').click(); const start = document.querySelectorAll('.details .details-fact')[2].querySelector('span:not(.visually-hidden)').textContent; card.querySelector('.details-button').click(); return start; })`;
 		const seen = await evaluate(`[...document.querySelectorAll('.agent')].map(${startOf})`);
 		assert.deepStrictEqual(seen.map((start: string) => start.replace(/\u00a0/g, ' ')), [
-			'Started just now', 'Started 45 secs ago', 'Started 1 min ago', 'Started 40 mins ago', 'Started 2 hrs ago', 'Started 3 days ago'
+			'Started just now', 'Started 45 seconds ago', 'Started 1 minute ago', 'Started 40 minutes ago', 'Started 2 hours ago', 'Started 3 days ago'
 		]);
 		// One unit: no line breaks inside "Started 40 mins ago"
-		assert.strictEqual(seen[3], 'Started\u00a040\u00a0mins\u00a0ago');
+		assert.strictEqual(seen[3], 'Started\u00a040\u00a0minutes\u00a0ago');
 		// A language whose word for it begins a list's line in upper case says it in lower case within the sentence
 		await evaluate(`window.FACADE_STRINGS.ago.mins = 'Vor {0} Minuten'`);
 		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { startedAt: ${sourceNow} - 5 * 60_000 })], { revision: 2, clockAt: ${sourceNow} })`) });
@@ -272,7 +272,7 @@ suite('The agent panel in Chromium', function () {
 		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { startedAt: ${sourceNow} + 60_000 }), newCard(2, { startedAt: ${sourceNow} - 5 * 60_000 })], { clockAt: ${sourceNow} })`) });
 		const [future, past] = await evaluate(`[...document.querySelectorAll('.agent')].map(card => detailsOf(card)[2])`);
 		const absolute = await evaluate(`new Intl.DateTimeFormat(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'medium' }).format(${sourceNow} + 60_000)`);
-		assert.deepStrictEqual([future, past.replace(/\u00a0/g, ' ')], [`Started ${absolute}`, 'Started 5 mins ago']);
+		assert.deepStrictEqual([future, past.replace(/\u00a0/g, ' ')], [`Started ${absolute}`, 'Started 5 minutes ago']);
 		assert.ok(/[A-Z]/.test(absolute), absolute);
 	});
 
@@ -305,13 +305,13 @@ suite('The agent panel in Chromium', function () {
 			return steps;
 		};
 		try {
-			assert.deepStrictEqual(await opened(10_000, 3), [['Started just now', 19_500], ['Started 30 secs ago', 1_000], ['Started 31 secs ago', 1_000], ['Started 32 secs ago', 1_000]]);
+			assert.deepStrictEqual(await opened(10_000, 3), [['Started just now', 19_500], ['Started 30 seconds ago', 1_000], ['Started 31 seconds ago', 1_000], ['Started 32 seconds ago', 1_000]]);
 			// The last second, then the minutes as they round up: 59.5 s, 89.5 s, 149.5 s
-			assert.deepStrictEqual(await opened(58_000, 4), [['Started 58 secs ago', 500], ['Started 59 secs ago', 1_000], ['Started 1 min ago', 30_000], ['Started 2 mins ago', 60_000], ['Started 3 mins ago', 60_000]]);
+			assert.deepStrictEqual(await opened(58_000, 4), [['Started 58 seconds ago', 500], ['Started 59 seconds ago', 1_000], ['Started 1 minute ago', 30_000], ['Started 2 minutes ago', 60_000], ['Started 3 minutes ago', 60_000]]);
 			// Opened within a minute's words: to where they next change, not a minute on
-			assert.deepStrictEqual(await opened(75_000, 1), [['Started 1 min ago', 14_500], ['Started 2 mins ago', 60_000]]);
+			assert.deepStrictEqual(await opened(75_000, 1), [['Started 1 minute ago', 14_500], ['Started 2 minutes ago', 60_000]]);
 			// The last of the minutes gives way to the hour; past it, a look each minute
-			assert.deepStrictEqual(await opened(3_569_000, 2), [['Started 59 mins ago', 500], ['Started 60 mins ago', 30_000], ['Started 1 hr ago', 60_000]]);
+			assert.deepStrictEqual(await opened(3_569_000, 2), [['Started 59 minutes ago', 500], ['Started 60 minutes ago', 30_000], ['Started 1 hour ago', 60_000]]);
 			// Ahead of the clock by 5 s: its date and time for those 5 s, then how long ago; far ahead, looked at again within a minute
 			const ahead = await opened(-5_000, 1);
 			assert.deepStrictEqual([/2020/.test(ahead[0][0]), ahead[0][1], ahead[1]], [true, 5_000, ['Started just now', 29_500]]);
@@ -319,7 +319,7 @@ suite('The agent panel in Chromium', function () {
 			// Its card's start changing while they are open: from the new start at once
 			const moved = await evaluate(`(() => { clockSteps(0); return timers.at(-1).wait; })()`);
 			await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { startedAt: ${sourceNow} - 75_000 })], { revision: ${++revision}, clockAt: ${sourceNow} })`) });
-			assert.deepStrictEqual([moved, await evaluate(`[startNow(), timers.at(-1).wait]`)], [60_000, ['Started 1 min ago', 14_500]]);
+			assert.deepStrictEqual([moved, await evaluate(`[startNow(), timers.at(-1).wait]`)], [60_000, ['Started 1 minute ago', 14_500]]);
 			await evaluate(`document.querySelector('.agent .details-button').click()`);
 		} finally {
 			await evaluate(`window.setTimeout = window.realSetTimeout; delete performance.now;`);
@@ -1546,10 +1546,10 @@ suite('The agent panel in Chromium', function () {
 	test('VIEW-6, J13: the empty panel says why - none running anywhere, or the filter hides those that run - each with its own native, keyboard-reachable buttons; nothing while loading', async () => {
 		const empty = (state: object) => evaluate(`(() => { panel.render(stateOf([], ${JSON.stringify(state)})); const empty = document.getElementById('empty'); return [empty.hidden, [...empty.children].map(each => { const button = each.querySelector('button'); return button ? (button.classList.contains('secondary') ? 'secondary:' : 'button:') + button.textContent : each.textContent; })]; })()`);
 		// No agent running anywhere: New Agent, no ellipsis (VIEW-6), with Resume Agent secondary
-		assert.deepStrictEqual(await empty({ empty: 'noAgents' }), [false, ['No agents are running. Select New Agent to start one or Resume Agent to continue a previous session.', 'button:newAgent', 'secondary:resumeAgent']]);
+		assert.deepStrictEqual(await empty({ empty: 'noAgents' }), [false, ['No agents are running. Start a new agent or resume a previous session.', 'button:newAgent', 'secondary:resumeAgent']]);
 		// The filter shows none: how many it hides, Show All Agents first and New Agent secondary
-		assert.deepStrictEqual(await empty({ empty: 'noMatch', cardCount: 3, hidden: 3 }), [false, ['No agents match the current filter, but 3 agents are running elsewhere. Click Show All Agents to view them, or New Agent to start one.', 'button:showAllAgents', 'secondary:newAgent']]);
-		assert.deepStrictEqual((await empty({ empty: 'noMatch', cardCount: 1, hidden: 1 }))[1][0], 'No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one.');
+		assert.deepStrictEqual(await empty({ empty: 'noMatch', cardCount: 3, hidden: 3 }), [false, ['Your current filter hides all 3 running agents. Select Show All Agents to see them.', 'button:showAllAgents', 'secondary:newAgent']]);
+		assert.deepStrictEqual((await empty({ empty: 'noMatch', cardCount: 1, hidden: 1 }))[1][0], 'Your current filter hides the only running agent. Select Show All Agents to see it.');
 		assert.deepStrictEqual((await empty({ loading: true }))[0], true);
 		const acted = await evaluate(`(() => { window.posted = []; const render = () => panel.render(stateOf([], { revision: 8, empty: 'noMatch', hidden: 2 })); render(); const buttons = [...document.querySelectorAll('#empty button')]; buttons[0].focus(); render(); const kept = document.activeElement === buttons[0]; buttons.forEach(button => button.click()); panel.render(stateOf([], { revision: 9, empty: 'noAgents' })); document.querySelector('#empty .secondary').click(); return [buttons.every(button => button.type === 'button' && button.tabIndex === 0), kept, window.posted.map(({ type, what, revision, target }) => ({ type, what, revision, target }))]; })()`);
 		assert.deepStrictEqual(acted, [true, true, [{ type: 'act', what: 'showAll' }, { type: 'act', what: 'new' }, { type: 'act', what: 'resume' }]]);

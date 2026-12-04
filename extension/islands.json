@@ -308,7 +308,8 @@
 		},
 		"ui/failures.ts": {
 			"Agent operations": ["failureText", "nextStepOf", "withNextStep"],
-			"Agent pickers": ["failureText", "nextStepOf"]
+			"Agent pickers": ["failureText", "nextStepOf"],
+			"New Agent flow": ["failureText", "nextStepOf", "withNextStep"]
 		},
 		"ui/presentation.ts": {
 			"Agent operations": ["agentTarget"],

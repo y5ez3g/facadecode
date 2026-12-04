@@ -278,7 +278,7 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		agents.update(key(2), state(2, 'working'), 'reported');
 		await tick();
 		assert.deepStrictEqual([ended, fronted, unfocused, regained, done()], [
-			['Done', 'Idle'], ['Idle', 'Idle'], ['Done', 'Done'], ['Idle', 'Done'], ['Idle', 'Working']
+			['New response', 'Idle'], ['Idle', 'Idle'], ['New response', 'New response'], ['Idle', 'New response'], ['Idle', 'Working']
 		]);
 	});
 

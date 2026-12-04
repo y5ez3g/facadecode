@@ -106,15 +106,15 @@ export function ago(time: number, now: number, language: string): string {
 		return vscode.l10n.t("just now");
 	}
 	if (seconds < 60) {
-		return vscode.l10n.t("{0} secs ago", seconds);
+		return vscode.l10n.t("{0} seconds ago", seconds);
 	}
 	if (seconds < 3_600) {
 		const minutes = Math.round(seconds / 60);
-		return minutes === 1 ? vscode.l10n.t("{0} min ago", minutes) : vscode.l10n.t("{0} mins ago", minutes);
+		return minutes === 1 ? vscode.l10n.t("{0} minute ago", minutes) : vscode.l10n.t("{0} minutes ago", minutes);
 	}
 	if (seconds < 86_400) {
 		const hours = Math.round(seconds / 3_600);
-		return hours === 1 ? vscode.l10n.t("{0} hr ago", hours) : vscode.l10n.t("{0} hrs ago", hours);
+		return hours === 1 ? vscode.l10n.t("{0} hour ago", hours) : vscode.l10n.t("{0} hours ago", hours);
 	}
 	if (seconds < 604_800) {
 		const days = Math.round(seconds / 86_400);
@@ -122,12 +122,12 @@ export function ago(time: number, now: number, language: string): string {
 	}
 	if (seconds < 2_592_000) {
 		const weeks = Math.round(seconds / 604_800);
-		return weeks === 1 ? vscode.l10n.t("{0} wk ago", weeks) : vscode.l10n.t("{0} wks ago", weeks);
+		return weeks === 1 ? vscode.l10n.t("{0} week ago", weeks) : vscode.l10n.t("{0} weeks ago", weeks);
 	}
 	if (seconds < 31_536_000) {
 		const months = Math.round(seconds / 2_592_000);
-		return months === 1 ? vscode.l10n.t("{0} mo ago", months) : vscode.l10n.t("{0} mos ago", months);
+		return months === 1 ? vscode.l10n.t("{0} month ago", months) : vscode.l10n.t("{0} months ago", months);
 	}
 	const years = Math.round(seconds / 31_536_000);
-	return years === 1 ? vscode.l10n.t("{0} yr ago", years) : vscode.l10n.t("{0} yrs ago", years);
+	return years === 1 ? vscode.l10n.t("{0} year ago", years) : vscode.l10n.t("{0} years ago", years);
 }

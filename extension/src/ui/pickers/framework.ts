@@ -3,6 +3,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as vscode from 'vscode';
+import { failureText } from '../failures';
 import { clauseOf, messageOf } from '../../base/errors';
 import type { DaemonOperations, MachineInfo, MachineState } from '../../base/frameworkProtocol';
 import type { Agents, FacadeShell, HumanPort, LocationCatalog, RunFacts, RunId } from '../../core/ports';
@@ -39,6 +40,7 @@ export interface AgentPickerDeps {
 	readonly media: vscode.Uri;
 	/** The one way the UI notifies (EXT-10). */
 	readonly notifyError: HumanPort['error'];
+	readonly log: (message: string) => void;
 }
 
 export interface AgentPickers {
@@ -128,16 +130,16 @@ function agoText(time: number | undefined): string | undefined {
 	return time !== undefined && Number.isFinite(time) ? ago(time, Date.now(), vscode.env.language) : undefined;
 }
 
-/** A row's `{folder} · {context}`, from the location Facade Framework reported at that path (PICK-5). */
-function placeParts(deps: Pick<AgentPickerDeps, 'locations' | 'hostMachineId'>, machine: string, folder: string): [string, string] {
-	const { name, context } = placeTextOf(deps.locations.placeOf(machine, folder), deps.hostMachineId());
-	return [name, context];
+/** Put the trusted location icon beside the folder. Names, titles and paths are plain text. */
+function agentDescription(deps: Pick<AgentPickerDeps, 'locations' | 'hostMachineId'>, machine: string, folder: string, at: number | undefined, title?: string): string {
+	const place = placeTextOf(deps.locations.placeOf(machine, folder), deps.hostMachineId());
+	return [agoText(at), `$(${place.icon}) ${rowText(place.name)}`, rowText(place.context), rowText(title)].filter(Boolean).join(' · ');
 }
 
-/** Reads again the folders the rows name, so that each shows its repository; a folder that cannot be read keeps its own name. */
-async function refreshPlaces(deps: Pick<AgentPickerDeps, 'locations'>, places: readonly { readonly machine: string; readonly folder: string }[]): Promise<void> {
-	const unique = new Map(places.map(place => [JSON.stringify([place.machine, place.folder]), place]));
-	await deps.locations.refresh([...unique.values()]).catch(() => undefined);
+async function refreshPlaces(deps: Pick<AgentPickerDeps, 'locations' | 'log'>, places: readonly { readonly machine: string; readonly folder: string }[]): Promise<void> {
+	if (places.length) {
+		await deps.locations.refresh(places).catch(error => deps.log(`Could not refresh locations: ${messageOf(error)}`));
+	}
 }
 
 /** Rows grouped by machine: this machine first as `{0} · Local`, the others by name; the newest first within each (PICK-42, PICK-33). */
@@ -216,18 +218,9 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 	const nameOf = (machine: string) => machineNames.get(machine) ?? machineNameOf(deps, machine);
 	const seen = new Set<string>();
 
-	// PICK-32: wait for unknown folders before drawing. Failed reads leave the plain folder that placeOf supplies.
-	const readPlaces = async (candidates: readonly ResumeCandidate[]): Promise<void> => {
-		const folders = new Map(candidates.filter(candidate => !seen.has(keyOf(candidate)))
-			.map(candidate => [JSON.stringify([candidate.machine_id, candidate.folder]), candidate]));
-		await Promise.allSettled([...folders.values()].filter(({ machine_id, folder }) => !deps.locations.locationAt(machine_id, folder))
-			.map(({ machine_id, folder }) => deps.locations.readFolder(machine_id, folder)));
-	};
-
 	const endedRows = async (args: ResumeListArgs): Promise<ResumeRow[]> => {
 		const { items, machines } = await deps.listResumes(args);
 		const ended = items.flatMap(candidate => candidate.target.kind === 'agent' ? [{ candidate, ref: candidate.target.reference }] : []);
-		await readPlaces(ended.map(({ candidate }) => candidate));
 		const nameKey = (candidate: ResumeCandidate) => JSON.stringify([candidate.machine_id, candidate.name?.trim()]);
 		const names = new Map<string, number>();
 		for (const { candidate } of ended) {
@@ -245,10 +238,9 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 			const selector = info?.selector ?? deps.machines().find(each => each.machine_id === machine)?.selector ?? nameOf(machine);
 			const reference = `${ref.agent_id}@${selector}`;
 			const repeated = (names.get(nameKey(candidate)) ?? 0) > 1;
-			const [folder, context] = placeParts(deps, machine, candidate.folder);
 			return {
 				label: rowText(name ? (repeated ? `${name} · ${ref.agent_id}` : name) : session ? sessionText(session) : '-'),
-				description: rowText(agoText(timeOf(candidate)), folder, context, session && sessionText(session)),
+				get description() { return agentDescription(deps, machine, candidate.folder, timeOf(candidate), session && sessionText(session)); },
 				iconPath: icon(candidate.cli),
 				cli: candidate.cli,
 				searchText: [candidate.folder, reference, candidate.session, candidate.session_name, candidate.title, nameOf(machine)].join(' '),
@@ -265,14 +257,12 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 		const results = await eightAtATime(queries, query => deps.listResumes({ ...query, scope: { kind: 'local' }, folder_scope: 'cwd' }));
 		const sessions = answered(results).flatMap(result => result.items)
 			.filter(candidate => candidate.target.kind === 'session');
-		await readPlaces(sessions);
 		return sessions.sort((a, b) => timeOf(b) - timeOf(a)).map(candidate => {
 			// PICK-35: the native session name where Framework gives it; Framework 0.0.2 puts it in title for an IDE caller (DAPI-22).
 			const title = candidate.session_name?.trim() || candidate.title?.trim();
-			const [folder, context] = placeParts(deps, candidate.machine_id, candidate.folder);
 			return {
 				label: rowText(title ? sessionText(title) : '-'),
-				description: rowText(agoText(timeOf(candidate)), folder, context),
+				get description() { return agentDescription(deps, candidate.machine_id, candidate.folder, timeOf(candidate)); },
 				iconPath: icon(candidate.cli),
 				cli: candidate.cli,
 				searchText: [candidate.folder, candidate.session, candidate.session_name, candidate.title, nameOf(candidate.machine_id)].join(' '),
@@ -284,12 +274,17 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 
 	const picked = await pickLoaded<ResumeRow | vscode.QuickPickItem>(flow, notifier(deps), {
 		title: vscode.l10n.t("Resume Agent"),
-		placeholder: vscode.l10n.t("Select an agent or session to resume, type to filter"),
+		placeholder: vscode.l10n.t("Select an agent or saved session to resume"),
+		key: row => 'candidate' in row ? keyOf(row.candidate as ResumeCandidate) : undefined,
 		accepts: row => 'candidate' in row,
 		matchesHidden: (row, query) => 'candidate' in row && matchesAgentRow(row as ResumeRow, query),
 		load: async draw => {
 			const ended: ResumeRow[] = [];
 			const saved: ResumeRow[] = [];
+			const show = () => {
+				const groups = byMachineNewest(ended.map(row => ({ machine: row.candidate.machine_id, at: timeOf(row.candidate), row: { ...row } })), host, nameOf);
+				draw({ items: [...groups, ...saved.length ? [{ kind: vscode.QuickPickItemKind.Separator, label: vscode.l10n.t("Saved CLI Sessions") }, ...saved.map(row => ({ ...row }))] : []] });
+			};
 			const add = (group: ResumeRow[]) => (rows: ResumeRow[]) => {
 				const count = group.length;
 				for (const row of rows) {
@@ -300,12 +295,7 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 					}
 				}
 				if (group.length === count) { return; }
-				const groups = byMachineNewest(ended.map(row => ({
-					machine: row.candidate.machine_id, at: timeOf(row.candidate), row
-				})), host, nameOf);
-				draw({ items: [...groups, ...saved.length ? [
-					{ kind: vscode.QuickPickItemKind.Separator, label: vscode.l10n.t("Saved CLI Sessions") }, ...saved
-				] : []] });
+				show();
 			};
 			// A named machine with no folder lists records alone, even when the selector is this machine's ID.
 			const records = (machine: string) => endedRows({ scope: { kind: 'machine', machine } });
@@ -319,11 +309,13 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 			const [local, reachable, sessions] = await Promise.allSettled([localRows, peerRows, savedRows]);
 			// PICK-38: a batch with no peer to ask supplied no successful answer.
 			if (local.status === 'rejected' && (!peers.length || reachable.status === 'rejected') && sessions.status === 'rejected') {
-				throw new Error(vscode.l10n.t("Could not list agents to resume: {0}.", clauseOf(messageOf(local.reason))));
+				throw new Error(vscode.l10n.t("Facade Code could not load agents or saved sessions: {0}. Use Resume Agent to try again.", clauseOf(messageOf(local.reason))));
 			}
 			if (!seen.size) {
-				return { items: [], placeholder: vscode.l10n.t("No agents or saved sessions available to resume") };
+				return { items: [], placeholder: vscode.l10n.t("No agents or saved sessions are available to resume. Start a new agent.") };
 			}
+			await refreshPlaces(deps, [...ended, ...saved].map(({ candidate }) => ({ machine: candidate.machine_id, folder: candidate.folder })));
+			show();
 			return undefined;
 		}
 	});
@@ -334,7 +326,8 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 			const run = await deps.resume(row.candidate);
 			if (run !== undefined) { deps.select(run); }
 		} catch (error) {
-			deps.notifyError(vscode.l10n.t("Could not resume {0}: {1}.", row.target, clauseOf(messageOf(error))), { settingsFile: settingsFileCaused(error) });
+			const settingsFile = settingsFileCaused(error);
+			deps.notifyError(failureText('resume', row.target, error, settingsFile), { settingsFile });
 		}
 	}
 }
@@ -350,27 +343,26 @@ interface RunningRow extends AgentRow {
 async function goToAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 	const picked = await pickLoaded<RunningRow | vscode.QuickPickItem>(flow, notifier(deps), {
 		title: vscode.l10n.t("Go to Agent"),
-		placeholder: vscode.l10n.t("Select a running agent to open, type to filter"),
+		placeholder: vscode.l10n.t("Select a running agent to open its terminal"),
 		matchesHidden: (row, query) => 'run' in row && matchesAgentRow(row as RunningRow, query),
-		load: async () => {
+		key: row => 'run' in row ? String(row.run) : undefined,
+		load: async draw => {
 			try {
 				await deps.ready;
 			} catch (error) {
-				throw new Error(vscode.l10n.t("Could not list running agents: {0}.", clauseOf(messageOf(error))));
+				throw new Error(vscode.l10n.t("Facade Code could not load running agents: {0}. Reload the window and try again.", clauseOf(messageOf(error))));
 			}
 			const running = deps.agents.list().filter((facts): facts is RunFacts & Required<Pick<RunFacts, 'framework'>> =>
 				facts.framework !== undefined);
-			await refreshPlaces(deps, running.map(facts => ({ machine: facts.framework.reference.machine_id, folder: facts.cwd })));
 			const nameOf = (machine: string) => machineNameOf(deps, machine);
-			const items = byMachineNewest(running.map(facts => {
+			const rows = () => byMachineNewest(running.map(facts => {
 				const machine = facts.framework.reference.machine_id;
 				const name = facts.name.trim();
 				const title = facts.title?.trim();
 				const reference = facts.address ?? '';
-				const [folder, context] = placeParts(deps, machine, facts.cwd);
 				const row: RunningRow = {
 					label: rowText(name ? (deps.repeated(facts.id) ? `${name} · ${facts.framework.reference.agent_id}` : name) : title || '-'),
-					description: rowText(agoText(facts.startedAt), folder, context, title),
+					description: agentDescription(deps, machine, facts.cwd, facts.startedAt, title),
 					iconPath: cliIcon(deps.media, deps.icons(facts.cli)),
 					cli: facts.cli,
 					searchText: [facts.cwd, reference, title, nameOf(machine)].join(' '),
@@ -378,7 +370,10 @@ async function goToAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 				};
 				return { machine, at: facts.startedAt ?? -Infinity, row };
 			}), deps.hostMachineId(), nameOf);
-			return { items, placeholder: items.length ? undefined : vscode.l10n.t("No running agents available to open") };
+			if (!running.length) { return { items: [], placeholder: vscode.l10n.t("No agents are running. Start a new agent or resume a previous session.") }; }
+			draw({ items: rows() });
+			await refreshPlaces(deps, running.map(facts => ({ machine: facts.framework.reference.machine_id, folder: facts.cwd })));
+			return { items: rows() };
 		}
 	});
 	if (picked && picked !== BACK && 'run' in picked.item) {
@@ -396,7 +391,7 @@ async function goToAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 function machineStateText(state: MachineState): string {
 	switch (state) {
 		case 'online': return vscode.l10n.t("Online");
-		case 'connecting': return vscode.l10n.t("Connecting");
+		case 'connecting': return vscode.l10n.t("Connecting…");
 		case 'disconnected': return vscode.l10n.t("Disconnected");
 		case 'sleeping': return vscode.l10n.t("Sleeping");
 		case 'unreachable': return vscode.l10n.t("Unavailable");
@@ -434,7 +429,7 @@ async function manageMachines(deps: AgentPickerDeps, flow: Flow): Promise<void> 
 		const add: MachineRow = { label: vscode.l10n.t("Add Machine..."), add: true };
 		const items: (MachineRow | vscode.QuickPickItem)[] = [...rows, { kind: vscode.QuickPickItemKind.Separator, label: vscode.l10n.t("Options") }, add];
 		const picked = await flow.pick<MachineRow | vscode.QuickPickItem>({
-			title, placeholder: vscode.l10n.t("Select a machine to manage, type to filter"), items,
+			title, placeholder: vscode.l10n.t("Select a machine to manage"), items,
 			active: rows.find(row => 'machine' in row && row.machine.machine_id === last) ?? rows[0]
 		});
 		if (!picked || picked === BACK) { return; }
@@ -442,8 +437,7 @@ async function manageMachines(deps: AgentPickerDeps, flow: Flow): Promise<void> 
 		if ('add' in row) {
 			const typed = await flow.text({
 				title: vscode.l10n.t("Manage Machines · Add"), value: '', back: true,
-				placeholder: vscode.l10n.t("Enter SSH target and options, e.g. user@host -p 22"),
-				prompt: vscode.l10n.t("Add --bidirectional to let that machine connect back to this one"),
+				placeholder: vscode.l10n.t("Enter an SSH destination, e.g. user@host. Add --bidirectional to let that machine connect back."),
 				validate: value => value.trim() ? undefined : vscode.l10n.t("Enter an SSH destination")
 			});
 			if (typed === undefined) { return; }
@@ -481,7 +475,7 @@ async function manageMachine(deps: AgentPickerDeps, flow: Flow, machine: Machine
 			title: local
 				? vscode.l10n.t("Manage Machines · {0} (Local)", displayName)
 				: vscode.l10n.t("Manage Machines · {0} ({1})", plainText(name), machineStateText(machine.state)),
-			placeholder: local || !machine.ssh_error ? vscode.l10n.t("Select an action to run, type to filter") : machine.ssh_error,
+			placeholder: local || !machine.ssh_error ? vscode.l10n.t("Select an action") : machine.ssh_error,
 			items: actions,
 			back: true
 		});
@@ -503,17 +497,14 @@ async function manageMachine(deps: AgentPickerDeps, flow: Flow, machine: Machine
 			case 'rename': {
 				const typed = await flow.text({
 					title: vscode.l10n.t("Manage Machines · Rename"), value: name, back: true,
-					placeholder: name.trim()
-						// {0} is the machine's current name, as agent addresses such as a3@{0} use it
-						? vscode.l10n.t("New machine name, used in addresses like a3@{0}", name.trim())
-						: vscode.l10n.t("New machine name, used after @ in addresses")
+					placeholder: vscode.l10n.t("Enter a new machine name, used after @ in agent addresses")
 				});
 				if (typed === undefined) { return true; }
 				if (typed === BACK) { continue; }
 				const renamed = typed.trim();
 				if (renamed !== name) {
 					// Facade Framework's `machine.rename`, which refuses a name SHELL-20 does not allow and says why (rule 1)
-					await step(deps, flow, () => deps.renameMachine(machine.selector, renamed), reason => vscode.l10n.t("Could not rename {0}: {1}.", name, reason));
+					await step(deps, flow, () => deps.renameMachine(machine.selector, renamed), error => failureText('rename', name, error));
 				}
 				return false;
 			}
@@ -521,11 +512,11 @@ async function manageMachine(deps: AgentPickerDeps, flow: Flow, machine: Machine
 				const remove = vscode.l10n.t("Remove");
 				const chosen = await flow.aside(() => vscode.window.showWarningMessage(vscode.l10n.t("Remove the connection to {0}?", name), {
 					modal: true,
-					detail: vscode.l10n.t("This machine will disconnect from {0} and revoke its SSH access here. Active agents on {0} will continue running.", name)
+					detail: vscode.l10n.t("This will remove the saved connection to {0} and the SSH access Facade Code granted it on this machine. Agents on {0} will continue running.", name)
 				}, remove));
 				if (chosen === remove) {
 					// Facade Framework's `machine.remove`, which also revokes its key lines here (SEC-36)
-					await step(deps, flow, () => deps.removeMachine(machine.selector), reason => vscode.l10n.t("Could not remove {0}: {1}.", name, reason));
+					await step(deps, flow, () => deps.removeMachine(machine.selector), error => failureText('removeMachine', name, error));
 				}
 				return false;
 			}
@@ -534,9 +525,9 @@ async function manageMachine(deps: AgentPickerDeps, flow: Flow, machine: Machine
 }
 
 /** Changes a machine through Facade Framework with the step up busy; its failure says Facade Framework's own message (T234, T235). */
-async function step(deps: AgentPickerDeps, flow: Flow, change: () => Promise<unknown>, words: (reason: string) => string): Promise<void> {
+async function step(deps: AgentPickerDeps, flow: Flow, change: () => Promise<unknown>, words: (error: unknown) => string): Promise<void> {
 	const failed = await flow.checking(() => change().then(() => undefined, (error: unknown) => error));
 	if (failed !== undefined) {
-		deps.notifyError(words(clauseOf(messageOf(failed))));
+		deps.notifyError(words(failed));
 	}
 }

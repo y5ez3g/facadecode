@@ -194,9 +194,10 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 				void showNotification('error', vscode.l10n.t("Facade Code stopped receiving agent updates: {0}. Open Output and select Facade Code for details.", clauseOf(messageOf(error))));
 			}
 		});
+		const logLocationError = (error: unknown) => log.event(`Could not refresh the working locations: ${messageOf(error)}`);
 		disposables.push(human, agents, agents.onDidChange(change => {
 			const facts = change.kind === 'added' ? agents.get(change.run) : undefined;
-			if (facts?.framework) { void locations.agentAt(facts.framework.reference.machine_id, facts.cwd).catch(notifyError); }
+			if (facts?.framework) { void locations.agentAt(facts.framework.reference.machine_id, facts.cwd).catch(logLocationError); }
 		}));
 		stopAgents = async () => {
 			const setting = vscode.workspace.getConfiguration('facade').get('stopAgentsOnWindowClose', 'workspaceanddescendants');
@@ -204,7 +205,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			await agents.pendingPinRecovery()?.catch(error => log.event(messageOf(error)));
 			await agents.stopOnClose(setting);
 		};
-		void locations.refresh().catch(notifyError);
+		void locations.refresh().catch(logLocationError);
 		const ready = agents.loadWorkspace();
 		void ready.then(async imported => {
 			// Capture the registered predecessor keys before Pin recovery can replace an expired Agent.

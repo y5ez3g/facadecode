@@ -10,6 +10,7 @@ import { isEqualPath } from '../../base/files';
 import type { MachineInfo } from '../../base/frameworkProtocol';
 import { leadingRepository } from '../../core/names';
 import type { FolderRead, HumanPort, LocationCatalog, MachineLocation } from '../../core/ports';
+import { nextStepOf, withNextStep } from '../failures';
 import { plainText } from '../presentation';
 import { byMachine, locationItem, nativeLook } from './location';
 import { BACK, Flow, pickLoaded } from './stepping';
@@ -27,6 +28,7 @@ export interface LaunchLocationDeps {
 	readonly hostMachineId: () => string;
 	readonly machines: () => readonly MachineInfo[];
 	readonly agentFolders: () => readonly { readonly machine: string; readonly folder: string }[];
+	readonly log: (message: string) => void;
 	readonly human: Pick<HumanPort, 'error'>;
 }
 
@@ -39,7 +41,7 @@ export function machineNameOf(deps: Pick<LaunchLocationDeps, 'hostMachineId' | '
 function stateText(state: MachineInfo['state']): string {
 	switch (state) {
 		case 'online': return vscode.l10n.t("Online");
-		case 'connecting': return vscode.l10n.t("Connecting");
+		case 'connecting': return vscode.l10n.t("Connecting…");
 		case 'disconnected': return vscode.l10n.t("Disconnected");
 		case 'unreachable': return vscode.l10n.t("Unavailable");
 		case 'ssh_interaction_required': return vscode.l10n.t("Sign-in required");
@@ -63,11 +65,9 @@ export async function chooseLocation(deps: LaunchLocationDeps, flow: Flow, curre
 	const host = deps.hostMachineId();
 	const same = (a: MachineLocation, machine: string, folder: string) =>
 		a.machine === machine && (machine === host ? isEqualPath(a.path, folder) : a.path === folder);
-	const notifyError = (error: unknown) => deps.human.error(vscode.l10n.t("Could not read locations: {0}.", clauseOf(messageOf(error))), {});
+	const notifyError = (error: unknown) => deps.log(`Could not refresh locations: ${messageOf(error)}`);
 	const drafts: Drafts = { paths: new Map(), branches: new Map() };
 	let atNewLocation = false;
-	let workspaceRead: Promise<void> | undefined;
-	let peerRead: Promise<MachineLocation[]> | undefined;
 	for (;;) {
 		const agents = deps.agentFolders();
 		const machines = deps.machines();
@@ -93,49 +93,27 @@ export async function chooseLocation(deps: LaunchLocationDeps, flow: Flow, curre
 		const ordered = (): LocationRow[] => [
 			...byMachine(places, host, machine => machines.find(each => each.machine_id === machine)?.name, separators), ...options
 		];
-		const readPeers = async (): Promise<MachineLocation[]> => {
-			const folders = new Map(agents.filter(agent => agent.machine !== host)
-				.map(agent => [JSON.stringify([agent.machine, agent.folder]), agent]));
-			const remote = await Promise.all([...folders.values()].map(async ({ machine, folder }) => {
-				const known = deps.locations.locationAt(machine, folder);
-				if (known) { return known; }
-				try {
-					await deps.locations.readFolder(machine, folder);
-				} catch {
-					// A peer folder that cannot be read can still be selected by its path.
-				}
-				return deps.locations.placeOf(machine, folder);
-			}));
-			if (current.location.machine !== host) { remote.push(current.location); }
-			return remote;
+		const fill = () => {
+			places.length = 0;
+			deps.locations.workspaceLocations().forEach(add);
+			agents.forEach(({ machine, folder }) => add(deps.locations.placeOf(machine, folder)));
+			add(deps.locations.locationAt(current.location.machine, current.location.path) ?? current.location);
+			addRepositories();
 		};
 		const picked = await pickLoaded<LocationRow>(flow, { notifyError }, {
-			title: vscode.l10n.t("New Agent · Location"), placeholder: vscode.l10n.t("Select a location to start the agent in, type to filter"),
+			title: vscode.l10n.t("New Agent · Location"), placeholder: vscode.l10n.t("Select where the agent will run"),
 			back: true, accepts: row => row.location !== undefined || row.does !== undefined, staysOnFailure: true,
 			initial: picker => {
 				badges = nativeLook(picker);
-				deps.locations.workspaceLocations().forEach(add);
-				agents.filter(agent => agent.machine === host).forEach(({ machine, folder }) => add(deps.locations.placeOf(machine, folder)));
-				if (current.location.machine === host) { add(current.location); }
-				addRepositories();
+				fill();
 				const active = atNewLocation ? options[1] : places.find(row => same(row.location, current.location.machine, current.location.path));
 				return { items: ordered(), active };
 			},
-			load: async draw => {
-				const addBatch = (locations: readonly MachineLocation[]) => {
-					const before = places.length;
-					locations.forEach(add);
-					addRepositories();
-					if (places.length > before) { draw({ items: ordered() }); }
-				};
-				// A failed read of the workspace's folders leaves the step up and is read again the next time it opens (PICK-25)
-				await Promise.all([
-					(workspaceRead ??= deps.locations.refresh().catch((error: unknown) => {
-						workspaceRead = undefined;
-						throw error;
-					})).then(() => addBatch(deps.locations.workspaceLocations())),
-					(peerRead ??= readPeers()).then(addBatch)
-				]);
+			key: row => row.location ? JSON.stringify([row.location.machine, row.location.path]) : row.does,
+			load: async () => {
+				await deps.locations.refresh(places.map(({ location }) => ({ machine: location.machine, folder: location.path }))).catch(notifyError);
+				fill();
+				return { items: ordered() };
 			}
 		});
 		if (!picked || picked === BACK) { return picked; }
@@ -177,7 +155,7 @@ function pickMachine(deps: LaunchLocationDeps, flow: Flow, remotes: readonly Mac
 		}))
 	];
 	return flow.pick({
-		title: vscode.l10n.t("New Location · Machine"), placeholder: vscode.l10n.t("Select a machine to choose a folder on, type to filter"), items,
+		title: vscode.l10n.t("New Location · Machine"), placeholder: vscode.l10n.t("Select the machine where the agent will run"), items,
 		active: items.find(item => item.machine === at), back: true, matchOnDescription: true
 	}).then(picked => picked && picked !== BACK ? picked.item.machine : picked);
 }
@@ -191,13 +169,18 @@ async function folderOn(deps: LaunchLocationDeps, flow: Flow, machine: string, c
 		const key = JSON.stringify([machine, read.location.path]);
 		const branch = await flow.text({
 			title: vscode.l10n.t("New Location · Worktree"), value: drafts.branches.get(key) ?? '', back: true,
-			placeholder: vscode.l10n.t("Leave blank to use {0} directly, or enter a branch", read.repository),
+			placeholder: vscode.l10n.t("Leave blank to use {0}, or enter a branch name for a new worktree", read.repository),
 			validate: value => { drafts.branches.set(key, value); return undefined; }
 		});
 		if (branch === undefined) { return undefined; }
 		if (branch === BACK) { continue; }
 		return branch.trim() ? { location: read.location, branch: branch.trim(), repository: read.repository } : { location: read.location };
 	}
+}
+
+function folderFailure(error: unknown): string {
+	return withNextStep(vscode.l10n.t('Facade Code could not read the selected folder: {0}.', clauseOf(messageOf(error))),
+		nextStepOf(error, vscode.l10n.t('Check that the folder exists and that you have access to it.')));
 }
 
 /** This machine's folder dialog, at the current location's folder; the picker hidden while it shows. Cancel goes back. */
@@ -213,7 +196,7 @@ async function localFolder(deps: LaunchLocationDeps, flow: Flow, current: Launch
 	try {
 		return await deps.locations.readFolder(host, folder);
 	} catch (error) {
-		deps.human.error(vscode.l10n.t("Could not read locations: {0}.", clauseOf(messageOf(error))), {});
+		deps.human.error(folderFailure(error), {});
 		return BACK;
 	}
 }
@@ -228,12 +211,16 @@ async function remoteFolder(deps: LaunchLocationDeps, flow: Flow, machine: strin
 		back: true, pristine: true,
 		validate: value => {
 			drafts.paths.set(machine, value);
-			if (!value.trim()) { return vscode.l10n.t("Enter a path"); }
-			return value.startsWith('/') || /^[a-z]:[\\/]|^[\\/]{2}[^\\/]+[\\/][^\\/]/i.test(value) ? undefined : vscode.l10n.t("Enter an absolute path");
+			if (!value.trim()) { return vscode.l10n.t("Enter a folder path"); }
+			return value.startsWith('/') || /^[a-z]:[\\/]|^[\\/]{2}[^\\/]+[\\/][^\\/]/i.test(value) ? undefined : vscode.l10n.t("Enter an absolute folder path");
 		},
 		// A read that fails says Facade Framework's reason in the box: the folder it cannot read, or the machine it cannot reach
 		check: async value => {
-			reads.set(value, await deps.locations.readFolder(machine, value));
+			try {
+				reads.set(value, await deps.locations.readFolder(machine, value));
+			} catch (error) {
+				throw new Error(folderFailure(error));
+			}
 			return {};
 		}
 	});

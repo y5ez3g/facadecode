@@ -7,7 +7,8 @@
 
 import * as os from 'os';
 import * as vscode from 'vscode';
-import { clauseOf, messageOf } from '../../base/errors';
+import { failureText } from '../failures';
+import { messageOf } from '../../base/errors';
 import type { DaemonOperations, MachineInfo } from '../../base/frameworkProtocol';
 import { normalizeName } from '../../core/names';
 import type { HumanPort, LaunchPreferences, LocationCatalog, RunId } from '../../core/ports';
@@ -33,6 +34,7 @@ export interface LaunchPickerDeps {
 	readonly machines: () => readonly MachineInfo[];
 	/** One per running agent. */
 	readonly agentFolders: () => readonly { readonly machine: string; readonly folder: string }[];
+	readonly log: (message: string) => void;
 	readonly listClis: (args: CliListArgs) => Promise<CliListResult>;
 	/** The run whose tab opened, or undefined after reporting an open failure for an accepted start. */
 	readonly start: (args: StartArgs) => Promise<RunId | undefined>;
@@ -104,14 +106,14 @@ export class CliLists {
 
 /** PICK-18: once, at a window's start, keep the CLI list of the folder New Agent would open at, so its first opening is drawn at once. */
 export async function prefetchClis(deps: LaunchPickerDeps, lists: CliLists): Promise<void> {
-	const { target, problem } = await initialTarget(deps);
-	if (problem === undefined && !lists.get(target.location.machine, target.location.path)) {
+	const { target, failed } = await initialTarget(deps);
+	if (!failed && !lists.get(target.location.machine, target.location.path)) {
 		await lists.ask(target.location.machine, target.location.path).catch(() => undefined);
 	}
 }
 
 /** PICK-16, PICK-17: choose a local folder on disk, then read its kind if memory cannot answer. */
-async function initialTarget(deps: LaunchPickerDeps): Promise<{ readonly target: LaunchTarget; readonly problem?: string }> {
+async function initialTarget(deps: LaunchPickerDeps): Promise<{ readonly target: LaunchTarget; readonly failed?: boolean; readonly cached?: boolean }> {
 	const host = deps.hostMachineId();
 	const { localFolder } = deps.preferences.preferences();
 	let folder = localFolder && await deps.isFolder(localFolder) ? localFolder : undefined;
@@ -122,47 +124,43 @@ async function initialTarget(deps: LaunchPickerDeps): Promise<{ readonly target:
 	}
 	folder ??= os.homedir();
 	const known = deps.locations.locationAt(host, folder);
-	if (known) { return { target: { location: known } }; }
+	if (known) { return { target: { location: known }, cached: true }; }
 	try {
 		return { target: { location: (await deps.locations.readFolder(host, folder)).location } };
 	} catch (error) {
-		return { target: { location: deps.locations.placeOf(host, folder) }, problem: unavailable(error) };
+		deps.log(`Could not read folder ${folder}: ${messageOf(error)}`);
+		return { target: { location: deps.locations.placeOf(host, folder) }, failed: true };
 	}
-}
-
-function unavailable(error: unknown): string {
-	return vscode.l10n.t("Unavailable: {0}", clauseOf(messageOf(error)));
 }
 
 /** `{0} · {1} · {2}`: the folder's name, its context and the machine's name; or the worktree to make (PICK-19). */
 function whereText(deps: LaunchPickerDeps, target: LaunchTarget): string {
 	const machine = machineNameOf(deps, target.location.machine);
 	if (target.branch !== undefined) {
-		return [target.branch, vscode.l10n.t("New worktree from {0}", target.repository ?? target.location.label), machine].join(' · ');
+		const folder = target.branch.split('/').at(-1) || target.branch;
+		return [folder, vscode.l10n.t("New worktree from {0}", target.repository ?? target.location.label), machine].join(' · ');
 	}
 	const { name, context } = placeTextOf(target.location, deps.hostMachineId());
 	return [name, context, machine].filter(Boolean).join(' · ');
 }
 
 /** The usable CLIs, then Options (PICK-18, PICK-20). */
-function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, problem: string | undefined, result: CliListResult | undefined): LoadedRows<CliRow> {
+function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, result: CliListResult | undefined): LoadedRows<CliRow> {
 	const options: CliRow[] = [
 		{ label: vscode.l10n.t("Options"), kind: vscode.QuickPickItemKind.Separator },
-		{ label: vscode.l10n.t("Location"), description: plainText(whereText(deps, target)), iconPath: new vscode.ThemeIcon('folder'), alwaysShow: true, does: 'location' },
+		{ label: vscode.l10n.t("Location"), description: plainText(whereText(deps, target)), iconPath: new vscode.ThemeIcon(target.branch ? 'worktree' : placeTextOf(target.location, deps.hostMachineId()).icon), alwaysShow: true, does: 'location' },
 		{ label: vscode.l10n.t("Name"), description: name ? plainText(name) : vscode.l10n.t("Auto-assign"), iconPath: new vscode.ThemeIcon('edit'), alwaysShow: true, does: 'name' }
 	];
-	if (problem !== undefined || !result) {
-		return { items: options, placeholder: problem };
-	}
 	const local = target.location.machine === deps.hostMachineId();
-	const usable = result.clis.filter(cli => cli.available);
-	if (!local && !usable.length) {
-		return { items: options, placeholder: vscode.l10n.t("No CLI is available on {0}. Install or configure one on that machine.", machineNameOf(deps, target.location.machine)) };
+	const usable = result?.clis.filter(cli => cli.available) ?? [];
+	if (!usable.length) {
+		if (!local) {
+			return { items: options, placeholder: vscode.l10n.t("No CLI is available on {0}. Install or configure one on that machine.", machineNameOf(deps, target.location.machine)) };
+		}
+		const settings: CliRow = { label: vscode.l10n.t("Open Settings"), iconPath: new vscode.ThemeIcon('gear'), does: 'settings' };
+		return { items: [settings, ...options], placeholder: vscode.l10n.t("No CLI is available on this machine. Install or configure one to start an agent.") };
 	}
 	const rows: CliRow[] = usable.map(cli => ({ label: plainText(cli.display_name), iconPath: cliIcon(deps.media, deps.icons(cli.cli)), does: 'start', cli }));
-	if (local && !usable.length) {
-		rows.push({ label: vscode.l10n.t("No Usable CLI"), description: vscode.l10n.t("Open Settings to add a CLI"), iconPath: new vscode.ThemeIcon('gear'), does: 'settings' });
-	}
 	// PICK-18: the cursor on the last CLI used; with none used yet, VS Code's first row keeps it, never a row without a CLI
 	const last = deps.preferences.preferences().cli;
 	return { items: [...rows, ...options], active: last === undefined ? undefined : rows.find(row => row.cli?.cli === last) };
@@ -180,36 +178,49 @@ function settingsProblemsOf(deps: LaunchPickerDeps, target: LaunchTarget, result
 
 export async function newAgent(deps: LaunchPickerDeps, flow: Flow, lists: CliLists): Promise<void> {
 	let target: LaunchTarget | undefined;
-	let problem: string | undefined;
+	let failed: boolean | undefined;
 	let name = '';
 	let clis: CliListResult | undefined;
 	for (;;) {
 		const choice = await pickLoaded<CliRow>(flow, deps, {
-			title: vscode.l10n.t("New Agent"), placeholder: vscode.l10n.t("Select a CLI to start a new agent, type to filter"), accepts: row => row.does !== undefined,
+			title: vscode.l10n.t("New Agent"), placeholder: vscode.l10n.t("Select a CLI to start an agent"), accepts: row => row.does !== undefined,
+			key: row => row.cli?.cli ?? row.does,
 			load: async draw => {
+				let cached = false;
 				if (!target) {
-					({ target, problem } = await initialTarget(deps));
+					const initial = await initialTarget(deps);
+					target = initial.target;
+					failed = initial.failed;
+					cached = initial.cached === true;
 				}
-				const { location } = target;
-				// PICK-18: keep the current step's answer while the person edits the name or goes back.
-				if (problem === undefined && !clis) {
-					const kept = lists.get(location.machine, location.path);
-					if (kept) {
-						// Draw the kept list, then ask again for the next New Agent; this picker is never redrawn.
-						clis = kept;
-						draw(cliRows(deps, target, name, problem, clis));
-						lists.unsaid(settingsProblemsOf(deps, target, clis)).forEach(deps.settingsProblem);
-						lists.ask(location.machine, location.path).catch(() => undefined);
-						return;
-					}
-					try {
-						clis = await lists.ask(location.machine, location.path);
-						lists.unsaid(settingsProblemsOf(deps, target, clis)).forEach(deps.settingsProblem);
-					} catch (error) {
-						problem = unavailable(error);
+				const opened = target;
+				const { machine, path } = opened.location;
+				const render = () => cliRows(deps, target ?? opened, name, clis);
+				if (failed) { return render(); }
+				const kept = !clis && lists.get(machine, path);
+				if (kept) {
+					clis = kept;
+					draw(render());
+					void lists.ask(machine, path).catch(error => deps.log(`Could not refresh CLI list: ${messageOf(error)}`));
+				}
+				if (cached) {
+					void deps.locations.readFolder(machine, path).then(({ location }) => {
+						if (target !== opened) { return; }
+						if (location.kind !== opened.location.kind || location.repository !== opened.location.repository) {
+							target = { location };
+							if (clis) { draw(render()); }
+						}
+					}).catch(error => deps.log(`Could not refresh folder ${path}: ${messageOf(error)}`));
+				}
+				if (!clis) {
+					try { clis = await lists.ask(machine, path); }
+					catch (error) {
+						failed = true;
+						deps.log(`Could not read CLI list: ${messageOf(error)}`);
 					}
 				}
-				return cliRows(deps, target, name, problem, clis);
+				if (clis) { lists.unsaid(settingsProblemsOf(deps, opened, clis)).forEach(deps.settingsProblem); }
+				return kept ? undefined : render();
 			}
 		});
 		if (!choice || choice === BACK || !target) { return; }
@@ -226,7 +237,8 @@ export async function newAgent(deps: LaunchPickerDeps, flow: Flow, lists: CliLis
 				});
 				if (run !== undefined) { deps.select(run); }
 			} catch (error) {
-				deps.human.error(vscode.l10n.t("Could not start {0}: {1}.", cli.display_name, clauseOf(messageOf(error))), { settingsFile: deps.isSettingsError(error) });
+				const settingsFile = deps.isSettingsError(error);
+				deps.human.error(failureText('start', cli.display_name, error, settingsFile), { settingsFile });
 			}
 			return;
 		}
@@ -240,7 +252,7 @@ export async function newAgent(deps: LaunchPickerDeps, flow: Flow, lists: CliLis
 			if (chosen === undefined) { return; }
 			if (chosen !== BACK) {
 				target = chosen;
-				problem = undefined;
+				failed = undefined;
 				clis = undefined;
 			}
 		} else if (picked.does === 'name') {

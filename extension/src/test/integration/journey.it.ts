@@ -619,7 +619,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			const filtered = await until('the filtered empty panel', async () => { const now = await state(); return now.empty === 'noMatch' ? now : undefined; });
 			assert.deepStrictEqual([filtered.cards.length, filtered.hidden], [0, 1]);
 			const saidFiltered = await until('the page to say so', async () => { const text = await page(); return text.length ? text.join('\n') : undefined; });
-			assert.ok(saidFiltered.includes('No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one.'), saidFiltered);
+			assert.ok(saidFiltered.includes('Your current filter hides the only running agent. Select Show All Agents to see it.'), saidFiltered);
 			// Show All Agents, the primary button, sets All
 			assert.strictEqual(await vscode.commands.executeCommand('facade.probe', { op: 'click', selector: '#empty button', index: 0 }), true);
 			const all = await until('All', async () => { const now = await state(); return now.cards.some(each => each.reference === outside) ? now : undefined; });

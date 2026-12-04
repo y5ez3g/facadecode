@@ -20,7 +20,7 @@ declare const FACADE_TEST_MODE: boolean;
 
 export interface FrameworkUiDeps {
 	readonly agents: Pick<Agents, 'list' | 'get' | 'onDidChange' | 'pins' | 'reorderPins'> & FrameworkCardActions;
-	readonly pickers: Omit<FrameworkPickerDeps, 'select' | 'locations' | 'media'>;
+	readonly pickers: Omit<FrameworkPickerDeps, 'select' | 'locations' | 'media' | 'log'>;
 	readonly locations: LocationCatalog;
 	readonly workspaceState: ConstructorParameters<typeof PanelPrefs>[0];
 	readonly onDidActivate: Event<RunId | undefined>;
@@ -53,14 +53,14 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 		prefs: new PanelPrefs(deps.workspaceState, deps.log),
 		words: cardWords(),
 		ready: deps.ready,
-		place: run => placeOfRun(deps, run, false),
+		place: run => placeOfRun(deps, run),
 		details: run => detailsOf(deps, run),
 		focused: () => vscode.window.state.focused,
 		icons: () => deps.pickers.icons
 	});
 	const media = vscode.Uri.joinPath(deps.extensionUri, 'media');
 	// New Agent stays Launch's flow; the agent pickers and the commands on one agent are createAgentPickers' (VIEW-44)
-	const launch = createFrameworkPickers({ ...deps.pickers, locations, media, select: run => model.select(run) });
+	const launch = createFrameworkPickers({ ...deps.pickers, locations, media, log: line => deps.log.event(line), select: run => model.select(run) });
 	// PICK-18: once the workspace is loaded, keep the CLI list the first New Agent opens with.
 	void deps.ready.then(() => launch.prefetch(), () => undefined);
 	const pickers = createAgentPickers({
@@ -78,6 +78,7 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 		repeated: run => model.repeated(run),
 		icons: deps.pickers.icons,
 		media,
+		log: line => deps.log.event(line),
 		notifyError: deps.notifyError
 	});
 	/** A palette command on one agent: the run its card's menu names, else the selected card's; never another (CMD-7). */
@@ -131,7 +132,7 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 			vscode.commands.registerCommand(COMMANDS.resumeAgent, () => pickers.resumeAgent()),
 			vscode.commands.registerCommand(COMMANDS.goToAgent, () => pickers.goToAgent()),
 			vscode.commands.registerCommand(COMMANDS.manageMachines, () => pickers.manageMachines()),
-			vscode.commands.registerCommand(COMMANDS.filter, () => pickFilter(model, { hostMachineId, machineName })),
+			vscode.commands.registerCommand(COMMANDS.filter, () => pickFilter(model, { hostMachineId, machineName, refresh: places => locations.refresh(places).catch(error => deps.log.event(`Could not refresh filter locations: ${String(error)}`)) })),
 			onAgent(COMMANDS.showAgentDetails, run => view.showDetails(run)),
 			onAgent(COMMANDS.renameAgent, run => pickers.renameAgent(run)),
 			onAgent(COMMANDS.stopAgent, run => pickers.stopAgent(run)),
@@ -147,35 +148,30 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 
 /**
  * Where a card's agent works, as its details say it (VIEW-33): its folder's location as `location.list` reported it on its machine,
- * from memory, named as VIEW-33 names a location for the details - ` · {machine}` after the context for an agent on another
- * machine. None where memory has no report for the folder, unless `orFolder`: then the folder itself.
+ * from memory, with the folder itself as a fallback. Another machine follows the context.
  */
-function placeOfRun(deps: FrameworkUiDeps, run: RunId, orFolder: boolean): DetailPlace | undefined {
+function placeOfRun(deps: FrameworkUiDeps, run: RunId): DetailPlace | undefined {
 	const facts = deps.agents.get(run);
 	const framework = facts?.framework;
 	if (!facts || !framework || !facts.cwd) { return undefined; }
 	const machine = framework.reference.machine_id;
-	const location = deps.locations.locationAt(machine, facts.cwd) ?? (orFolder ? deps.locations.placeOf(machine, facts.cwd) : undefined);
-	if (!location) { return undefined; }
+	const location = deps.locations.placeOf(machine, facts.cwd);
 	const place = placeTextOf(location, deps.pickers.hostMachineId());
 	const elsewhere = framework.local === false ? framework.machine ?? machine : '';
-	return { icon: place.icon, name: place.detailName, context: [place.context, elsewhere].filter(Boolean).join(' · ') };
+	return { icon: place.icon, name: place.name, context: [place.context, elsewhere].filter(Boolean).join(' · ') };
 }
 
 /**
- * Where a card's agent works, for details that wait for it (VIEW-33): memory had no report for its folder, so it is read on its
- * machine first; where that read fails, the details name the folder itself, so that they still show.
+ * Refresh the location each time the details open. The card already carries a location for the first draw (VIEW-33).
  */
 async function detailsOf(deps: FrameworkUiDeps, run: RunId): Promise<DetailFacts | undefined> {
 	const facts = deps.agents.get(run);
 	const machine = facts?.framework?.reference.machine_id;
 	if (!facts || machine === undefined) { return undefined; }
-	if (!placeOfRun(deps, run, false)) {
-		await deps.locations.refresh([{ machine, folder: facts.cwd }]).catch((error: unknown) => {
-			deps.log.event(`Could not read the location of ${facts.address ?? run}: ${error instanceof Error ? error.message : String(error)}`);
-		});
-	}
-	const place = placeOfRun(deps, run, true);
+	await deps.locations.refresh([{ machine, folder: facts.cwd }]).catch((error: unknown) => {
+		deps.log.event(`Could not read the location of ${facts.address ?? run}: ${error instanceof Error ? error.message : String(error)}`);
+	});
+	const place = placeOfRun(deps, run);
 	return { runId: run, ...place ? { place } : {} };
 }
 

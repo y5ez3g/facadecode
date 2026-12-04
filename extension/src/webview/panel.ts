@@ -918,8 +918,8 @@ function openDetails(entry: Drawn, keyboard: boolean): void {
 		detailsScroll.scrollTop = 0;
 		detailsByKeyboard = keyboard;
 		detailsWaiting = !placeOfCard(entry.card);
+		post({ type: 'inspect', run: entry.card.runId });
 		if (detailsWaiting) {
-			post({ type: 'inspect', run: entry.card.runId });
 			return;
 		}
 		revealDetails(entry);

@@ -170,7 +170,7 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 				await this.refreshAfterPending();
 			}
 		} finally {
-			// PICK-13: learn unknown running folders from the watch, so opening a picker needs no read.
+			// PICK-13: learn unknown running folders from the watch, so a picker can draw before its fresh read.
 			if (!this.locationAt(machine, folder) && !this.folderReports.has(this.folderKey(machine, folder))) {
 				await this.readForCatalog(machine, folder);
 			}
@@ -193,6 +193,9 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 			return workspace;
 		}
 		const distinct = new Map(requested.map(entry => [this.folderKey(entry.machine, entry.folder), entry]));
+		for (const folder of this.options.folders()) {
+			distinct.delete(this.folderKey(this.options.hostMachineId(), folder.path));
+		}
 		return Promise.all([workspace, ...[...distinct.values()].map(({ machine, folder }) => this.readForCatalog(machine, folder))])
 			.then(() => undefined);
 	}

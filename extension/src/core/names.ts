@@ -49,7 +49,6 @@ export function leadingRepository<T extends PlaceFacts & { readonly machine: str
 export interface PlaceText {
 	readonly icon: 'repo' | 'worktree' | 'folder';
 	readonly name: string;
-	readonly detailName: string;
 	readonly context: string;
 }
 
@@ -57,15 +56,14 @@ export interface PlaceText {
 export function placeText(place: PlaceFacts, home: string, windows: boolean): PlaceText {
 	const paths = windows ? path.win32 : path.posix;
 	const parent = paths.dirname(place.path);
-	const isHome = !!home && place.kind === 'folder' && paths.relative(home, place.path) === '';
+	const isHome = !windows && !!home && place.kind === 'folder' && paths.relative(home, place.path) === '';
 	// The home folder is `~`, as a shell prompt says it (PICK-5)
 	const name = isHome ? '~' : parent === place.path ? place.path : paths.basename(place.path) || place.path;
 	const icon = place.kind === 'main' ? 'repo' : place.kind;
-	const detailName = place.kind === 'folder' ? name : place.label || name;
 	let context = parent;
 	if (place.kind === 'worktree') {
 		context = place.repository ?? '';
-	} else if (home && paths.relative(home, place.path) === '') {
+	} else if (!windows && home && paths.relative(home, place.path) === '') {
 		context = '';
 	} else if (home && !windows) {
 		const relative = paths.relative(home, parent);
@@ -75,5 +73,5 @@ export function placeText(place: PlaceFacts, home: string, windows: boolean): Pl
 			context = `~/${relative}`;
 		}
 	}
-	return { icon, name, detailName, context };
+	return { icon, name, context };
 }
