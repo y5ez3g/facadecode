@@ -16,6 +16,16 @@ export function clauseOf(sentence: string): string {
 	return sentence.replace(/[.。]\s*$/, '');
 }
 
+/** A user-visible reason with a more specific recovery step than the operation's default. */
+export class GuidedError extends Error {
+	constructor(message: string, readonly nextStep?: string, options?: ErrorOptions) {
+		super(message, options);
+	}
+}
+
+/** A stop reply did not establish whether the agent is still running. */
+export class StopUnconfirmed extends Error {}
+
 /** The code Node gives an error, such as `ENOENT`. */
 export function codeOf(err: unknown): string | undefined {
 	const code: unknown = err instanceof Error ? Reflect.get(err, 'code') : undefined;

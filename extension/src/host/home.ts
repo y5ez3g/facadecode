@@ -206,7 +206,7 @@ export function useRememberedHome(context: vscode.ExtensionContext, reloadText: 
 
 /** Facade Extension: Home changed: the window keeps the Facade home it started with until it reloads (WIN-8). */
 export function homeReloadText(): string {
-	return vscode.l10n.t("The new Facade home applies only after the window reloads.");
+	return vscode.l10n.t("The \"facade.home\" setting has changed. Select Reload Window to apply it.");
 }
 
 /**
@@ -214,5 +214,5 @@ export function homeReloadText(): string {
  * {0} is the value as the person typed it.
  */
 export function unusableHomeText(value: string): string {
-	return vscode.l10n.t("Home path \"{0}\" must start with ~/ or be absolute. No agents can start until it is resolved.", value);
+	return vscode.l10n.t("The \"facade.home\" setting has an invalid path: \"{0}\". Open Settings and enter an absolute path or a path starting with ~/.", value);
 }

@@ -3,7 +3,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as vscode from 'vscode';
-import { clauseOf, messageOf } from '../../base/errors';
+import { failureText } from '../failures';
 import { invalid } from '../../core/errors';
 import { normalizeName } from '../../core/names';
 import type { Agents, HumanPort, RunFacts, RunId } from '../../core/ports';
@@ -50,12 +50,12 @@ export interface AgentActions {
 /** Rename, Stop, Pin and Unpin of the agent a command names: a failure says `Could not {action} {target}: {reason}.` (EXT-12). */
 export function agentActions(deps: AgentActionDeps): AgentActions {
 	const { agents } = deps;
-	const failing = async (facts: RunFacts, words: (target: string, reason: string) => string, does: () => Promise<unknown>) => {
+	const failing = async (facts: RunFacts, action: 'rename' | 'stop' | 'pin' | 'unpin', does: () => Promise<unknown>) => {
 		try {
 			await does();
 		} catch (error) {
 			const target = agentTarget({ name: facts.name, cli: facts.cli, reference: facts.address ?? '', repeated: deps.repeated(facts.id) });
-			deps.notifyError(words(target, clauseOf(messageOf(error))));
+			deps.notifyError(failureText(action, target, error));
 		}
 	};
 	return {
@@ -72,19 +72,18 @@ export function agentActions(deps: AgentActionDeps): AgentActions {
 			flow.close();
 			const name = typed === undefined || typed === BACK ? undefined : normalizeName(typed);
 			if (name === undefined || name === facts.name || !agents.get(run)) { return; }
-			await failing(facts, (target, reason) => vscode.l10n.t("Could not rename {0}: {1}.", target, reason), () => agents.rename(run, name));
+			await failing(facts, 'rename', () => agents.rename(run, name));
 		},
 		async stopAgent(run) {
 			const facts = agents.get(run);
 			if (facts) {
-				await failing(facts, (target, reason) => vscode.l10n.t("Could not stop {0}: {1}.", target, reason), () => agents.stop(run));
+				await failing(facts, 'stop', () => agents.stop(run));
 			}
 		},
 		async setPinned(run, pinned) {
 			const facts = agents.get(run);
 			if (!facts || (pinned ? !facts.pinnable || facts.pin : !facts.pin)) { return; }
-			await failing(facts, (target, reason) => pinned ? vscode.l10n.t("Could not pin {0}: {1}.", target, reason)
-				: vscode.l10n.t("Could not unpin {0}: {1}.", target, reason), () => agents.setPinned(run, pinned));
+			await failing(facts, pinned ? 'pin' : 'unpin', () => agents.setPinned(run, pinned));
 		}
 	};
 }

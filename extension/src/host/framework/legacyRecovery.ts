@@ -2,6 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as vscode from 'vscode';
 import { readFile } from 'fs/promises';
 import { isSameFolder } from '../../base/files';
 import type { AgentInfo, ResumeCandidateTarget } from '../../base/frameworkProtocol';
@@ -35,7 +36,7 @@ export class LegacySessionGone extends Error {}
 
 function assertLocalPin(pin: LegacySessionPin): void {
 	if (!isFullyQualified(pin.cwd) || pin.conversation.environment !== editorEnvironment()) {
-		throw new Error(`The working location ${pin.cwd} is not available in this window.`);
+		throw new Error(vscode.l10n.t('the folder "{0}" is unavailable in this window', pin.cwd));
 	}
 }
 
@@ -50,7 +51,7 @@ export async function recoverLegacyPin(pin: LegacySessionPin, recovery: LegacyRe
 	const { cli, sessionId: session } = pin.conversation;
 	assertLocalPin(pin);
 	const { link, inspect, resume } = recovery;
-	if (!session) { throw new Error('The legacy Pin has no saved session.'); }
+	if (!session) { throw new Error(vscode.l10n.t('no saved session was found')); }
 	const builtIn = await verifyBuiltIn(pin, link);
 	const alias = builtIn !== cli;
 	const machine = link.machineId;
@@ -93,7 +94,7 @@ export async function recoverLegacyPin(pin: LegacySessionPin, recovery: LegacyRe
 	}
 	if (alias) { await verifyBuiltIn(pin, link); }
 	if (!await recovery.begin(previous)) {
-		throw new Error(`Could not confirm the previous recovery of legacy session ${session}.`);
+		throw new Error(vscode.l10n.t('the previous attempt to resume session {0} could not be confirmed', session));
 	}
 	try {
 		const record = await resume(machine, target, pin.cwd);
@@ -148,13 +149,13 @@ function onlyMember(node: JsonNode | undefined, key: string): JsonNode | undefin
 }
 
 function unverifiedCli(cli: string, builtIn: string | undefined): Error {
-	return new Error(`Could not verify the saved CLI type ${builtIn ?? '-'} for legacy entry ${cli}.`);
+	return new Error(vscode.l10n.t('the saved CLI type {0} could not be verified for {1}', builtIn ?? '-', cli));
 }
 
 function ambiguous(session: string): Error {
-	return new Error(`Several Facade Framework records match legacy session ${session}.`);
+	return new Error(vscode.l10n.t('more than one record matches saved session {0}', session));
 }
 
 function mismatched(session: string): Error {
-	return new Error(`Facade Framework did not confirm the exact legacy session ${session}.`);
+	return new Error(vscode.l10n.t('the returned record could not be verified for saved session {0}', session));
 }

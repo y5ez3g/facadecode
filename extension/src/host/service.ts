@@ -6,6 +6,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { messageOf } from '../base/errors';
 import { facadeRoot, RelativeFacadeHome } from '../record/paths';
+import { WorkspaceUriError } from '../record/workspace';
 import { COMMANDS, PANEL_VIEW } from '../ui/catalog';
 import { openSettingsLabel } from '../ui/presentation';
 import { ActivationError, activateFramework } from './framework/index';
@@ -18,8 +19,8 @@ import { showNotification } from './notify';
 
 export { ActivationError };
 
-/** Microsoft's Protection History guide (WIN-17). */
-export const WINDOWS_SECURITY_PAGE = 'https://support.microsoft.com/en-us/windows/security/windows-security/protection-history-in-the-windows-security-app';
+/** The Facade Code troubleshooting guide explains the block and links to Protection History (WIN-17). */
+export const WINDOWS_SECURITY_PAGE = 'https://github.com/y5ez3g/facadecode/blob/main/extension/GUIDE.md#windows-security';
 
 /** The `Facade Extension` log: the whole chain of a failed start goes there, and Show Log opens it (WIN-36). */
 export interface StartupLog {
@@ -38,26 +39,34 @@ interface StartupWords {
 }
 
 function wordsOf(err: unknown): StartupWords {
+	for (let cause = err; cause instanceof Error; cause = cause.cause) {
+		if (cause instanceof WorkspaceUriError) {
+			const reason = cause.changed ? vscode.l10n.t('the saved workspace information changed while Facade Code was opening this workspace')
+				: vscode.l10n.t('the saved workspace information is invalid');
+			return { text: vscode.l10n.t('Facade Code could not start: {0}. Open the Facade Code log for details.', reason), actions: ['showLog'] };
+		}
+	}
 	if (err instanceof ActivationError) {
 		return err.opensSetting !== undefined ? { text: err.message, actions: ['openSetting'], setting: err.opensSetting } : { text: err.message, actions: [] };
 	}
 	const failure = startupFailureOf(err);
 	switch (failure.kind) {
 		case 'windowsSecurity':
-			return { text: vscode.l10n.t("Windows blocked Facade Framework. Select Learn More to check Protection History."), actions: ['learnMore'] };
+			return { text: vscode.l10n.t("Windows Security blocked Facade Code from starting. Select Learn More to see why this can happen and how to resolve it."), actions: ['learnMore'] };
 		case 'version':
-			return { text: vscode.l10n.t("Facade Framework on this machine is a different version. Update Facade Extension, then reload the window."), actions: [] };
+			return { text: vscode.l10n.t("Facade Code cannot connect to its background service because their versions are incompatible. Please update the Facade Code extension, then reload the window."), actions: [] };
 		case 'missing':
-			return { text: vscode.l10n.t("Facade Framework is missing from this extension. Reinstall Facade Extension."), actions: [] };
+			return { text: vscode.l10n.t("Facade Code is missing a required program. Please reinstall the Facade Code extension."), actions: [] };
+		case 'notFolder':
+			return { text: vscode.l10n.t('Facade Code cannot start because "{0}" is not a folder. Please move the item at this path to another location, then reload the window.', failure.folder), actions: [] };
+		case 'symbolicLink':
+			return { text: vscode.l10n.t('Facade Code cannot start because "{0}" is a symbolic link. Please move the link to another location, then reload the window.', failure.folder), actions: [] };
 		case 'otherUser':
-			// {0} is the Facade home's folder
-			return { text: vscode.l10n.t("Facade Code will not connect: {0} belongs to another user.", failure.folder), actions: [] };
+			return { text: vscode.l10n.t("Facade Code cannot start because the temporary folder \"{0}\" belongs to another user account. Please change the folder’s owner to the account you use to run VS Code, then reload the window.", failure.folder), actions: [] };
 		case 'other':
 			// {0} is the innermost reason, without the step that failed. Facade Framework's program itself not run: its name (EXT-12)
 			return {
-				text: failure.program
-					? vscode.l10n.t("Could not start Facade Framework: {0}.", failure.reason)
-					: vscode.l10n.t("Could not start Facade Code: {0}.", failure.reason),
+				text: vscode.l10n.t("Facade Code could not start: {0}. Open the Facade Code log for details.", failure.reason),
 				actions: failure.reloadHelps ? ['reload', 'showLog'] : ['showLog']
 			};
 	}
@@ -153,7 +162,7 @@ export async function activateFacade(context: vscode.ExtensionContext, output: v
 			throw new ActivationError(unusableHomeText(error.value), 'facade.home');
 		}
 		if (error instanceof RelativeFacadeHome) {
-			throw new ActivationError(vscode.l10n.t("FACADE_HOME must be an absolute path: {0}.", error.value));
+			throw new ActivationError(vscode.l10n.t("FACADE_HOME is set to a relative path: \"{0}\". Set it to an absolute path.", error.value));
 		}
 		throw error;
 	}

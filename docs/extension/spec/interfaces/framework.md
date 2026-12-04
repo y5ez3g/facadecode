@@ -31,7 +31,7 @@ flowchart LR
 1. **CALL-1** The window connects to the daemon socket that
    [DAPI-1](../../../framework/spec/interfaces/daemon-api.md) and
    [DAPI-2](../../../framework/spec/interfaces/daemon-api.md) name for its Facade home. On macOS and Linux it first
-   refuses a socket folder that is not this user's own ([SEC-14](../../../framework/spec/security.md)); on Windows it
+   checks that the socket folder is a directory owned by this user and is not a symbolic link ([SEC-14](../../../framework/spec/security.md)); on Windows it
    relies on the pipe's access list ([DAPI-3](../../../framework/spec/interfaces/daemon-api.md)). Each attempt to open
    the socket waits up to 2 seconds.
 2. **CALL-2** Its first request is `hello` with `api_versions` `[1]`, `build` the extension's `facadeFrameworkVersion`
@@ -43,7 +43,7 @@ flowchart LR
    ([WIN-16](../window.md)). A hello refused as `unavailable` or `upgrading` is tried again within the wait.
 4. **CALL-4** The window calls an operation only where its connection's hello lists it, and watches a topic only where
    the hello lists the topic; `attach` also needs the operation `attach.resize`. Otherwise the call or watch fails
-   with `not supported by this version of Facade Framework. Update Facade Extension`, a refused watch also goes to the
+   with `this action is not supported by the installed version of Facade Framework`, a refused watch also goes to the
    log, and keys typed in an agent tab are not sent ([TAB-20](../terminals.md)).
 5. **CALL-5** The window calls the operations of the operations table below, each for the callers it names, and no
    other: never `agent.send`, `agent.remove`, `machine.connect`, `daemon.log` or `daemon.upgrade`. A machine is added
@@ -76,14 +76,14 @@ flowchart LR
     sends it again once it is connected to the new build.
 12. **CALL-12** A call made while the connection is away waits up to 30 seconds for it to come back. Where it comes
     back to a daemon with another `machine_id` than when the call was made, the call fails with
-    `Facade Code restarted. Try again`. A call then waits for the answer Facade Framework gives it
+    `Facade Code restarted. Try again.`. A call then waits for the answer Facade Framework gives it
     ([DAPI-6](../../../framework/spec/interfaces/daemon-api.md)) as long as its connection lasts; when the connection
     closes, every call waiting on it fails with `the connection to Facade Code closed`.
 13. **CALL-13** A failed call becomes one plain reason, which ends the sentence of the operation that failed:
-    `Could not {action} {target}: {reason}.` ([EXT-13](../overview.md)). The extension words the reasons of the table
+    `Facade Code could not {action} {target}: {reason}.` ([EXT-13](../overview.md)). The extension words the reasons of the table
     below. Any other reason is Facade Framework's own message, as it gave it
     ([DAPI-39](../../../framework/spec/interfaces/daemon-api.md)). Where Facade Framework also gives the command that
-    repairs it, as for a sign-in ([DAPI-38](../../../framework/spec/interfaces/daemon-api.md)), `Run '{0}'.` follows
+    repairs it, as for a sign-in ([DAPI-38](../../../framework/spec/interfaces/daemon-api.md)), `Run '{0}' in a terminal.` follows
     with that command; a word with a space or a quote in it is written in double quotes, as JSON writes a string. The
     person reads the reasons in the editor's language; the log's language is [WIN-36](../window.md)'s.
 14. **CALL-14** A call that failed in its connection - closed, or no answer in time - or that Facade Framework answered
@@ -115,7 +115,7 @@ The window sends its manifest's `facadeFrameworkVersion` as `build` in the hello
 | `agent.start` | New Agent ([PICK-21](../pickers.md)); Pin restoration ([AGENT-24](../workspace-agents.md)) | `cli`, `folder`, `scope` for another machine, `worktree` for one to make, `name` where one was given, `args`, `model` and `effort` of a Pin, `size`, `env` on this machine, `request_id` (CALL-8) | `agent`, for its card and tab ([AGENT-4](../workspace-agents.md)) |
 | `agent.resume` | Resume Agent ([PICK-39](../pickers.md)); an ended agent's Resume ([AGENT-16](../workspace-agents.md)); Pin restoration ([AGENT-24](../workspace-agents.md)); the upgrade from 0.1.5 ([WIN-28](../window.md)) | `target`, `size`, `env` on this machine | `agent` |
 | `agent.resume_list` | Resume Agent ([PICK-31](../pickers.md)); a 0.1.5 Pin's saved session ([AGENT-31](../workspace-agents.md)) | `scope`, `folder_scope`, `folder` | `items`: ended agents and saved sessions |
-| `agent.stop` | Stop Agent ([AGENT-12](../workspace-agents.md)) | `selection` of `kind` `targets` with one target | The item's `status`: `stopped`, or `failed` with `ended`, which counts as stopped |
+| `agent.stop` | Stop Agent ([AGENT-12](../workspace-agents.md)) and window close ([WIN-21](../window.md)) | `selection` of `kind` `targets` with one target for Stop Agent or the selected window-close batch | The item's `status`: `stopped`, or `failed` with `ended`, which counts as stopped |
 | `agent.rename` | Rename Agent ([AGENT-10](../workspace-agents.md)); a 0.1.5 Pin's name ([AGENT-31](../workspace-agents.md)) | `target`, `name` | `agent` |
 | `agent.inspect` | Opening an agent, from its card or Go to Agent ([TAB-20](../terminals.md), [PICK-45](../pickers.md)); Pin restoration ([AGENT-24](../workspace-agents.md)) | `target` | `agent` |
 | `agent.list` | A 0.1.5 Pin's running agent ([AGENT-31](../workspace-agents.md)) | `scope` `local` | `agents` |
@@ -140,19 +140,19 @@ The window sends its manifest's `facadeFrameworkVersion` as `build` in the hello
 
 | Failure | Reason | Where it comes from |
 | --- | --- | --- |
-| No answer in time: a startup that did not finish, or a connection not back within 30 seconds | `Facade Code did not respond in {0} seconds` | The connection (CALL-12) |
+| No answer in time: a startup that did not finish, or a connection not back within 30 seconds | `Facade Code did not respond within {0} seconds` | The connection (CALL-12) |
 | The connection closed while the call waited | `the connection to Facade Code closed` | The connection (CALL-12) |
-| The connection came back to another machine ID | `Facade Code restarted. Try again` | The connection (CALL-12) |
-| The operation or topic is not in the hello | `not supported by this version of Facade Framework. Update Facade Extension` | CALL-4 |
-| An error without a message | `Facade Code returned an error` | Any call |
-| A stop answered neither `stopped` nor `failed` | `Facade Code did not confirm the agent stopped` | `agent.stop` ([AGENT-13](../workspace-agents.md)) |
-| Another window holds the workspace's roster lock past its wait | `another window is updating this workspace. Try again` | The roster ([DATA-4](storage.md)) |
+| The connection came back to another machine ID | `Facade Code restarted. Try again.` | The connection (CALL-12) |
+| The operation or topic is not in the hello | `this action is not supported by the installed version of Facade Framework` | CALL-4 |
+| An error without a message | `no error details were provided` | Any call |
+| A stop answered neither `stopped` nor `failed` | `Facade Code could not confirm whether {0} stopped. Check whether the agent is still running before trying again.` | `agent.stop` ([AGENT-13](../workspace-agents.md)) |
+| Another window holds the workspace's roster lock past its wait | `another window is updating this workspace. Try again in a moment.` | The roster ([DATA-4](storage.md)) |
 | An agent tab's machine cannot be reached | `unable to reach {0}`, the machine's name | `attach` ([TAB-20](../terminals.md)) |
-| A refusal that gives the command to repair it (`details.command`), such as a sign-in ([DAPI-38](../../../framework/spec/interfaces/daemon-api.md)) | Facade Framework's message, then `Run '{0}'.` with the command | Any call |
+| A refusal that gives the command to repair it (`details.command`), such as a sign-in ([DAPI-38](../../../framework/spec/interfaces/daemon-api.md)) | Facade Framework's message, then `Run '{0}' in a terminal.` with the command | Any call |
 | Anything else | Facade Framework's message, as it gave it | Any call |
 
 For example, a rename while Facade Framework restarts says
-`Could not rename Ada: the connection to Facade Code closed.`
+`Facade Code could not rename Ada: the connection to Facade Code closed. Please resolve the issue and try again.`
 
 ### Scenarios
 
@@ -201,10 +201,10 @@ For example, a rename while Facade Framework restarts says
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
-| CALL-1 | WHEN the window connects, THE extension MUST connect to the socket that DAPI-1 and DAPI-2 name for the home, MUST first refuse on macOS and Linux a socket folder that is not this user's own (SEC-14), and MUST wait up to 2 s for each attempt. | `extension/src/host/framework/rpc.ts` `daemonSocketPath`, `connectDaemonSocket`, `socketFolderIsOurs`; `extension/src/base/connect.ts` `connectWithin`; `extension/src/host/framework/connection.ts` `CONNECT_WAIT_MS` | `extension/src/test/frameworkConnection.test.ts` `uses the exact daemon socket name` | implemented |
+| CALL-1 | WHEN the window connects, THE extension MUST connect to the socket that DAPI-1 and DAPI-2 name for the home, MUST on macOS and Linux verify that the socket folder is a directory owned by this user and is not a symbolic link (SEC-14), and MUST wait up to 2 s for each attempt. | `extension/src/host/framework/rpc.ts` `daemonSocketPath`, `connectDaemonSocket`, `socketFolderIsOurs`; `extension/src/base/connect.ts` `connectWithin`; `extension/src/host/framework/connection.ts` `CONNECT_WAIT_MS` | `extension/src/test/frameworkConnection.test.ts` `uses the exact daemon socket name` | implemented |
 | CALL-2 | WHEN a socket is open, THE extension MUST send `hello` with `api_versions` `[1]`, `build` set to `facadeFrameworkVersion` and `kind` `ide` before any other request, and MUST close the connection where no answer comes within 10 s or the startup's remaining time. | `extension/src/host/framework/connection.ts` `Link.attempt`, `HELLO_WAIT_MS`; `extension/src/base/frameworkProtocol.ts` `DAEMON_API_VERSIONS` | `extension/src/test/frameworkConnection.test.ts` `uses the same monotonic deadline for editor hello across wall-clock changes` | implemented |
 | CALL-3 | WHEN the hello is answered, THE extension MUST require that it selects an offered `api_version` and MUST check no other field, and IF it does not or the hello is refused as `protocol_incompatible` or `invalid_argument` with code -32602, THEN MUST fail as a different version; IF it is refused as `unavailable` or `upgrading`, THEN it MUST try again. | `extension/src/host/framework/connection.ts` `verifyHello`, `Link.attempt` | `extension/src/test/frameworkConnection.test.ts` `accepts the offered API independently of the software build and tolerates future catalog entries`, `rejects a daemon selecting an API the editor never offered`, `retains the incompatible hello refusal and sends no legacy takeover request` | implemented |
-| CALL-4 | IF the connection's hello does not list an operation, THEN THE extension MUST fail its call with `not supported by this version of Facade Framework. Update Facade Extension` and MUST NOT send raw input; IF it does not list a topic, or `attach.resize` for `attach`, THEN it MUST end that watch with the same reason and log the refusal. | `extension/src/host/framework/connection.ts` `Link.call`, `Link.notify`, `Link.startWatch`, `Link.watchRefused`, `unsupported` | none | implemented |
+| CALL-4 | IF the connection's hello does not list an operation, THEN THE extension MUST fail its call with `this action is not supported by the installed version of Facade Framework` and MUST NOT send raw input; IF it does not list a topic, or `attach.resize` for `attach`, THEN it MUST end that watch with the same reason and log the refusal. | `extension/src/host/framework/connection.ts` `Link.call`, `Link.notify`, `Link.startWatch`, `Link.watchRefused`, `unsupported` | none | implemented |
 | CALL-5 | THE extension MUST call only `agent.start`, `agent.resume`, `agent.resume_list`, `agent.stop`, `agent.rename`, `agent.inspect`, `agent.list`, `agent.screen`, `location.list`, `cli.list`, `daemon.status`, `machine.rename` and `machine.remove`, and send only `agent.type` and `attach.resize` as notifications. | `extension/src/host/framework/types.ts` `EditorCalls`, `EditorTopic`, `FrameworkLink` | none | implemented |
 | CALL-6 | THE extension MUST hold one `agents` and one `machines` watch per window and one `attach` watch per open agent tab, MUST ask for each held watch again on every new connection, MUST `unwatch` a released one, and MUST act only on responses, changes and endings of the current connection for a watch it holds under that ID. | `extension/src/host/framework/connection.ts` `Link.addWatch`, `Link.startWatch`, `Link.currentWatch`, `Link.changed`, `Link.watchEnded` | `extension/src/test/frameworkConnection.test.ts` `reconnects Attach when the new daemon reuses a watch ID` | implemented |
 | CALL-7 | WHEN the extension calls about one agent, IT MUST name it by its exact `{machine_id, agent_id}`, and WHEN it resumes a listed item, IT MUST send that item's `target` unchanged. | `extension/src/host/framework/agents.ts` `FrameworkAgents.stopReference`, `FrameworkAgents.rename`, `FrameworkAgents.inspect`, `FrameworkAgents.requestResume`; `extension/src/host/framework/terminals.ts` `FrameworkTerminals.watchAttach`; `extension/src/base/frameworkProtocol.ts` `AgentRef` | `extension/src/test/pickers.test.ts` `…named ended-record reads precede the saved scan and batches preserve rows and cursor` | implemented |
@@ -212,8 +212,8 @@ For example, a rename while Facade Framework restarts says
 | CALL-9 | WHEN the extension reads a line, IT MUST log and skip one that is not JSON or not JSON-RPC 2.0, MUST close the connection for one longer than DAPI-5's frame limit, and MUST settle a response's request before it reads the next line. | `extension/src/host/framework/rpc.ts` `Connection`; `extension/src/base/lines.ts` `lineReader`, `MAX_JSON_LINE_BYTES` | none | implemented |
 | CALL-10 | WHEN the installed connection receives `closing`, THE extension MUST acknowledge it as DAPI-42 asks, close that connection and send nothing more on it. | `extension/src/host/framework/connection.ts` `Link.closing` | `extension/src/test/frameworkConnection.test.ts` `reconnects Attach when the new daemon reuses a watch ID` | implemented |
 | CALL-11 | IF a call is refused as `upgrading`, THEN THE extension MUST send it again on a later connection. | `extension/src/host/framework/connection.ts` `Link.call` | none | implemented |
-| CALL-12 | WHILE the connection is away, a call MUST wait up to 30 s for it, then fail with `Facade Code did not respond in 30 seconds`; IF the connection comes back with another `machine_id`, THEN the call MUST fail with `Facade Code restarted. Try again`; WHEN a connection closes, every call waiting on it MUST fail with `the connection to Facade Code closed`. | `extension/src/host/framework/connection.ts` `Link.call`, `Link.until`, `RECONNECT_WAIT_MS`; `extension/src/host/framework/rpc.ts` `Connection`, `connectionClosed`, `responseTimeout` | none | implemented |
-| CALL-13 | WHEN a call fails, THE extension MUST give the reason of the failure table where it applies, ELSE Facade Framework's message as given, followed by `Run '{0}'.` with the command where the refusal's `details.command` gives one, each word that holds a space or a quote written as a JSON string, and MUST put it at the end of the operation's sentence in the editor's language. | `extension/src/host/framework/rpc.ts` `errorOf`, `responseTimeout`, `connectionClosed`; `extension/src/host/framework/connection.ts` `unsupported`; `extension/src/host/framework/agents.ts` `FrameworkAgents.stopReference`; `extension/src/host/framework/workspace.ts` `withWorkspaceLock`; `extension/src/host/framework/terminals.ts` `FrameworkTerminals.unreachable`; `extension/src/host/framework/daemonTypes.ts` `DaemonError` | `extension/src/test/frameworkConnection.test.ts` `carries typed startup refusal and planned restart details through the editor adapter`, `…a refusal that gives the command to repair it says that command, quoted where a word needs it; others say Facade Framework's message alone` | implemented |
+| CALL-12 | WHILE the connection is away, a call MUST wait up to 30 s for it, then fail with `Facade Code did not respond within 30 seconds`; IF the connection comes back with another `machine_id`, THEN the call MUST fail with `Facade Code restarted. Try again.`; WHEN a connection closes, every call waiting on it MUST fail with `the connection to Facade Code closed`. | `extension/src/host/framework/connection.ts` `Link.call`, `Link.until`, `RECONNECT_WAIT_MS`; `extension/src/host/framework/rpc.ts` `Connection`, `connectionClosed`, `responseTimeout` | none | implemented |
+| CALL-13 | WHEN a call fails, THE extension MUST give the reason of the failure table where it applies, ELSE Facade Framework's message as given, followed by `Run '{0}' in a terminal.` with the command where the refusal's `details.command` gives one, each word that holds a space or a quote written as a JSON string, and MUST put it in the localized operation failure, with any recovery instruction as its second sentence. | `extension/src/host/framework/rpc.ts` `errorOf`, `responseTimeout`, `connectionClosed`; `extension/src/host/framework/connection.ts` `unsupported`; `extension/src/host/framework/agents.ts` `FrameworkAgents.stopReference`; `extension/src/host/framework/workspace.ts` `withWorkspaceLock`; `extension/src/host/framework/terminals.ts` `FrameworkTerminals.unreachable`; `extension/src/host/framework/daemonTypes.ts` `DaemonError` | `extension/src/test/frameworkConnection.test.ts` `carries typed startup refusal and planned restart details through the editor adapter`, `…a refusal that gives the command to repair it says that command, quoted where a word needs it; others say Facade Framework's message alone` | implemented |
 | CALL-14 | THE extension MUST treat a call that failed in its connection, or that Facade Framework answered `unavailable` with `details.execution` `outcome_unknown`, as one that may have run, and every other failed call as one that did not. | `extension/src/host/framework/agents.ts` `mayHaveRun`; `extension/src/host/framework/rpc.ts` `isConnectionError` | none | implemented |
 
 ### Invariants

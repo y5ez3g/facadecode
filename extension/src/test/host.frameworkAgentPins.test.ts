@@ -222,7 +222,7 @@ suite('Facade Framework agents: Pins and native tab pins (AGENT-17)', () => {
 			nativePins.fire({ run: RUN, pinned: true });
 			assert.ok(!pinned());
 			assert.deepStrictEqual(effects.splice(0), [['mark', RUN, false]]);
-			assert.deepStrictEqual(errors.splice(0), ['Could not pin Fixture: the disk is full.']);
+			assert.deepStrictEqual(errors.splice(0), ['Facade Code could not pin Fixture: the disk is full. Please resolve the issue and try again.']);
 
 			// An Unpin that cannot be saved keeps the Pin - by the tab's native unpin, its mark put back; by a close of the tab showing
 			// its mark, the tab opened again pinned - and the person is told
@@ -236,7 +236,7 @@ suite('Facade Framework agents: Pins and native tab pins (AGENT-17)', () => {
 			markedCloses.fire(RUN);
 			assert.ok(pinned());
 			assert.deepStrictEqual(effects.splice(0), [['mark', RUN, true], ['reveal', RUN]]);
-			assert.deepStrictEqual(errors, ['Could not unpin Fixture: the disk is full.', 'Could not unpin Fixture: the disk is full.']);
+			assert.deepStrictEqual(errors, ['Facade Code could not unpin Fixture: the disk is full. Please resolve the issue and try again.', 'Facade Code could not unpin Fixture: the disk is full. Please resolve the issue and try again.']);
 		} finally {
 			agents.dispose();
 		}

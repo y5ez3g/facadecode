@@ -241,7 +241,7 @@ suite('A window whose Facade Extension cannot start says what helps (WIN-32, WIN
 		try {
 			assert.ok(isWindowIdentity(await window.command(WINDOW_IDENTITY_COMMAND, session), session));
 			assert.strictEqual(process.env.FACADE_HOME, local);
-			assert.deepStrictEqual(informed, [{ text: 'The new Facade home applies only after the window reloads.', items: ['Reload Window'] }]);
+			assert.deepStrictEqual(informed, [{ text: 'The "facade.home" setting has changed. Select Reload Window to apply it.', items: ['Reload Window'] }]);
 			notify();
 			assert.strictEqual(informed.length, 1);
 			watcher.emit('error', new Error('Watch closed'));
@@ -277,11 +277,11 @@ suite('A window whose Facade Extension cannot start says what helps (WIN-32, WIN
 		await vscode.commands.executeCommand('facade.newAgent');
 		await vscode.commands.executeCommand('facade.resumeAgent');
 		// The innermost reason alone, and the whole chain in the log (WIN-15)
-		assert.deepStrictEqual(shown, Array(3).fill({ text: 'Could not start Facade Code: The terminals did not start.', items: ['Show Log'] }));
+		assert.deepStrictEqual(shown, Array(3).fill({ text: 'Facade Code could not start: The terminals did not start. Open the Facade Code log for details.', items: ['Show Log'] }));
 		assert.deepStrictEqual(logged, ['Facade Extension could not start: Could not set up the terminals. <- The terminals did not start.']);
 	});
 
-	test("a Windows block points Learn More to Microsoft's Protection History (WIN-17)", async () => {
+	test("a Windows block points Learn More to the Facade Code Windows Security instructions (WIN-17)", async () => {
 		const editor = api();
 		const opened: string[] = [];
 		const vscode = { ...editor,
@@ -292,8 +292,8 @@ suite('A window whose Facade Extension cannot start says what helps (WIN-32, WIN
 		choose = 'Learn More';
 		service.sayActivationFailed({ subscriptions: [] } as never, new Error('spawn facade.exe UNKNOWN'), log);
 		await new Promise(resolve => setImmediate(resolve));
-		assert.deepStrictEqual(shown, [{ text: 'Windows blocked Facade Framework. Select Learn More to check Protection History.', items: ['Learn More'] }]);
-		assert.deepStrictEqual(opened, ['https://support.microsoft.com/en-us/windows/security/windows-security/protection-history-in-the-windows-security-app']);
+		assert.deepStrictEqual(shown, [{ text: 'Windows Security blocked Facade Code from starting. Select Learn More to see why this can happen and how to resolve it.', items: ['Learn More'] }]);
+		assert.deepStrictEqual(opened, ['https://github.com/y5ez3g/facadecode/blob/main/extension/GUIDE.md#windows-security']);
 	});
 
 	test('Facade Extension: Home that the person set is this window\'s Facade home before anything reads it: FACADE_HOME for what the window starts, and for its terminals; never set, FACADE_HOME is left as it is (WIN-4, WIN-7)', async () => {
@@ -349,14 +349,14 @@ suite('A window whose Facade Extension cannot start says what helps (WIN-32, WIN
 		const failure = await service.activateFacade(context() as never, log as never).then(() => assert.fail('Facade Extension started'), (err: unknown) => err);
 		assert.ok(failure instanceof service.ActivationError);
 		assert.deepStrictEqual([failure.message, failure.opensSetting, process.env.FACADE_HOME],
-			['Home path "facade" must start with ~/ or be absolute. No agents can start until it is resolved.', 'facade.home', before]);
+			['The "facade.home" setting has an invalid path: "facade". Open Settings and enter an absolute path or a path starting with ~/.', 'facade.home', before]);
 		service.sayActivationFailed({ subscriptions: [] } as never, failure, log);
 		assert.deepStrictEqual(shown, [{ text: failure.message, items: ['Open Settings'] }]);
 		// One of another JSON type is set all the same, and no path: never read as unset, which would use another home
 		home = 42;
 		const typed = await withModules({ vscode: api() })<typeof import('../host/service')>(require.resolve('../host/service')).activateFacade(context() as never, log as never)
 			.then(() => assert.fail('Facade Extension started'), (err: unknown) => err as Error);
-		assert.deepStrictEqual([typed.message, process.env.FACADE_HOME], ['Home path "42" must start with ~/ or be absolute. No agents can start until it is resolved.', before]);
+		assert.deepStrictEqual([typed.message, process.env.FACADE_HOME], ['The "facade.home" setting has an invalid path: "42". Open Settings and enter an absolute path or a path starting with ~/.', before]);
 	});
 
 	test('fixing an unusable Facade Extension: Home offers the reload that uses it, as any other change does; a change elsewhere offers nothing (WIN-8)', async () => {
@@ -368,7 +368,7 @@ suite('A window whose Facade Extension cannot start says what helps (WIN-32, WIN
 		home = '~/facade';
 		change('facade.home');
 		await new Promise(resolve => setImmediate(resolve));
-		assert.deepStrictEqual(informed, [{ text: 'The new Facade home applies only after the window reloads.', items: ['Reload Window'] }]);
+		assert.deepStrictEqual(informed, [{ text: 'The "facade.home" setting has changed. Select Reload Window to apply it.', items: ['Reload Window'] }]);
 	});
 
 	test('in a remote window, Open Settings opens the Remote tab of the editor\'s Settings, where Facade Extension\'s machine settings are; in a local window, the User tab (WIN-6)', async () => {

@@ -2,16 +2,17 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { GuidedError } from '../../base/errors';
 import type { ErrorData } from '../../base/frameworkProtocol';
 
 /** Facade Framework's `facade` program in this extension's package, relative to its folder (WIN-2). */
 export const FACADE_PROGRAM = process.platform === 'win32' ? 'bin/facade.exe' : 'bin/facade';
 
 /** A failed call. The message is for the editor, and `english` is for the log. */
-export class DaemonError extends Error {
+export class DaemonError extends GuidedError {
 	constructor(message: string, readonly reason: string, readonly data: ErrorData, readonly code?: number,
-		options?: ErrorOptions, readonly english = message) {
-		super(message, options);
+		options?: ErrorOptions, readonly english = message, nextStep?: string) {
+		super(message, nextStep, options);
 	}
 }
 

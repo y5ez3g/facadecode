@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { codeOf, messageOf } from '../../base/errors';
+import { clauseOf, codeOf, GuidedError, messageOf } from '../../base/errors';
 import { isSameFolder, replaceFile } from '../../base/files';
 import { isJsonObject } from '../../base/json';
 import { LockTimeout, withFileLock, withLongFileLock } from '../../base/lock';
@@ -29,6 +29,7 @@ export interface WorkspacePinFailure {
 	readonly id: string;
 	readonly reference: AgentRef;
 	readonly reason: string;
+	readonly nextStep?: string;
 }
 
 interface PinRestoreResult {
@@ -239,24 +240,28 @@ function withWorkspaceLock<T>(file: string, edit: () => T): T {
 		return withFileLock(file, edit, { keepLive: true });
 	} catch (error) {
 		if (error instanceof LockTimeout) {
-			throw new Error(vscode.l10n.t('another window is updating this workspace. Try again'), { cause: error });
+			throw new GuidedError(vscode.l10n.t('another window is updating this workspace'), vscode.l10n.t('Try again in a moment.'), { cause: error });
 		}
 		throw error;
 	}
 }
 
-function readJson(file: string, invalid?: (cause: SyntaxError) => Error): unknown {
+function readJson(file: string, invalid?: (cause: unknown) => Error): unknown {
 	try {
 		return JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
 	} catch (error) {
 		if (codeOf(error) === 'ENOENT') { return undefined; }
-		if (invalid && error instanceof SyntaxError) { throw invalid(error); }
+		if (invalid) { throw invalid(error); }
 		throw error;
 	}
 }
 
+function recordReason(cause?: unknown): string {
+	return cause === undefined || cause instanceof SyntaxError ? vscode.l10n.t('the file has an invalid format') : clauseOf(messageOf(cause));
+}
+
 function readRoster(file: string): SavedRoster | undefined {
-	const invalid = (cause?: unknown) => new Error(vscode.l10n.t('Could not read workspace agents: {0} is corrupted.', file), { cause });
+	const invalid = (cause?: unknown) => new Error(vscode.l10n.t('Facade Code could not read workspace agent records from "{0}": {1}. Please resolve the issue and reload the window.', file, recordReason(cause)), { cause });
 	const value = readJson(file, invalid);
 	if (value === undefined) { return undefined; }
 	if (!isJsonObject(value) || value.version !== 1 || typeof value.imported !== 'boolean' || typeof value.importedPins !== 'boolean'
@@ -273,7 +278,7 @@ function readRoster(file: string): SavedRoster | undefined {
 }
 
 function invalidPinRecord(file: string, cause?: unknown): Error {
-	return new Error(vscode.l10n.t('Could not read workspace Pins: {0} is corrupted.', file), { cause });
+	return new Error(vscode.l10n.t('Facade Code could not read pinned agent records from "{0}": {1}. Please resolve the issue and reload the window.', file, recordReason(cause)), { cause });
 }
 
 function readLegacyPinRecovery(file: string): LegacyPinRecovery | undefined {
@@ -317,7 +322,8 @@ function readRound(file: string): RestoreRound | undefined {
 		|| !value.activations.every(activation => isJsonObject(activation) && isIdentity(activation.id)
 			&& Number.isSafeInteger(activation.pid) && Number.isFinite(activation.start))
 		|| (value.failures !== undefined && (!Array.isArray(value.failures) || !value.failures.every(failure =>
-			isJsonObject(failure) && isIdentity(failure.id) && isRef(failure.reference) && typeof failure.reason === 'string')))) {
+			isJsonObject(failure) && isIdentity(failure.id) && isRef(failure.reference) && typeof failure.reason === 'string'
+			&& (failure.nextStep === undefined || typeof failure.nextStep === 'string'))))) {
 		throw invalidPinRecord(file);
 	}
 	return value as unknown as RestoreRound;

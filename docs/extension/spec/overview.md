@@ -69,14 +69,13 @@ flowchart LR
 9. **EXT-9** Every machine, one place to work. The agents and locations of every machine Facade Framework reaches
    come through the same panel, pickers and agent tabs as this machine's, with no view or window per machine.
 10. **EXT-10** One notification presentation. Every notification is one line of at most 300 characters, cut with
-    `…`, in which no link or command can act.
+    `…`. A long reason leaves room for the final instruction. Links and commands in the text are inert.
 11. **EXT-11** A notification offers only the actions that resolve what it reports, and dismissing it changes
     nothing.
 12. **EXT-12** The words a person sees call the product `Facade Code`, and name Facade Framework or Facade Extension
     only where the person needs to know which part, as for a version, an update, a reinstall or a failed start of Facade
     Framework's program. Commands, titles and buttons are in Title Case, with `...` where another choice follows.
-13. **EXT-13** A failure is one sentence: `Could not {action} {target}: {reason}.` Its reason reads as part of that
-    sentence.
+13. **EXT-13** An operation failure identifies the action, target and reason in its first sentence. Its second sentence gives the next step. A specific remedy supplied by the failure takes precedence.
 14. **EXT-14** Words a person sees never name internal parts, and product and CLI names are never translated. A
     translation follows its own language's grammar and says what the English says, placeholders and outcome alike.
 
@@ -160,14 +159,15 @@ These are all the notifications the extension shows:
 
 | Notification | Kind | Actions | Owner |
 | --- | --- | --- | --- |
-| A person's action failed: `Could not {action} {target}: {reason}.` | Error | `Edit in facade.json` where the settings file caused it | [WIN-19](window.md) |
-| An agent ended unexpectedly: `{0} ended unexpectedly: {1}.` | Error | `Resume` where it has a session, `View Output` | [AGENT-15](workspace-agents.md) |
-| A Pin could not be resumed: `Could not resume pinned agent {0}: {1}.` | Error | `Unpin` | [AGENT-28](workspace-agents.md) |
-| A Pin's saved session is gone: `Removed Pin for {0} because its saved session is no longer available.` | Information | - | [AGENT-29](workspace-agents.md) |
+| An action failed. The notification names the action, target, reason and next step (EXT-13). | Error | `Edit in facade.json` where the settings file caused it | [WIN-19](window.md) |
+| An agent ended unexpectedly. The notification gives the available reason and names the applicable buttons. | Error | `Resume` where it has a session, `View Output` | [AGENT-15](workspace-agents.md) |
+| A pinned agent could not be resumed. The notification gives its name, the reason and the next step. | Error | `Unpin` | [AGENT-28](workspace-agents.md) |
+| A Pin's saved session is gone: `Facade Code unpinned {0} because its saved session is no longer available. Start a new agent.` | Information | - | [AGENT-29](workspace-agents.md) |
 | Facade Framework could not start, or the Windows Security block | Error | `Reload Window` where a reload helps, `Show Log`, `Open Settings`, `Learn More`, as the failure needs | [WIN-15 to WIN-17](window.md) |
-| Agent updates stopped: `Facade Code stopped receiving agent updates: {0}.` | Error | - | [WIN-20](window.md) |
-| The Facade home changed: `The new Facade home applies only after the window reloads.` | Information | `Reload Window` | [WIN-8](window.md) |
-| The upgrade from 0.1.5: `Facade Extension updated. {0} agents resumed.` | Information | `Learn More` | [WIN-29](window.md) |
+| Agent updates stopped: `Facade Code stopped receiving agent updates: {0}. Open Output and select Facade Code for details.` | Error | - | [WIN-20](window.md) |
+| The Facade home changed: `The "facade.home" setting has changed. Select Reload Window to apply it.` | Information | `Reload Window` | [WIN-8](window.md) |
+| The first incompatible upgrade from 0.1.5 introduces the Rust engine once per Facade home. | Information | `Learn More` | [WIN-29](window.md) |
+| A workspace could not restore all its agents during the upgrade. The notification reports the resumed and failed counts. | Information | - | [WIN-29](window.md) |
 | Install 'facade' Command in PATH failed | Error | - | [TAB-42](terminals.md) |
 
 ### Notifications
@@ -205,21 +205,20 @@ Sentences, states and placeholders are in sentence case. Sentences in notificati
 and input problems do not. One item takes the singular.
 
 The words are neutral and never personified (EXT-22). A state or need says `required`: `Attention required`,
-`Permission required`, `Input required`, `Sign-in required`, `Action required`. So Facade Framework's
+`Approval required`, `Input required`, `Sign-in required`, `Action required`. So Facade Framework's
 `waiting_for_you` is `Attention required` on a card, the badge's tooltip says `1 agent requires attention`, and
 nothing says "Waiting for you" or "needs you". A 🔔 result's summary says a state or a completed event, such as
 `{0} requires permission` or `{0} stopped`, never what an agent "waits for". The words claim only what is known:
 input that was sent is never "read", a CLI that has only gone quiet is never "done" (Done is a turn's end,
-[VIEW-24](panel.md)), and a lost connection never "exited". A file that cannot be read is `corrupted`, and a
-problem is resolved, never fixed. The shortest words that say it win.
+[VIEW-24](panel.md)), and a lost connection never "exited". An unreadable file shows the underlying reason. A file with invalid contents is described as having an invalid format. The shortest words that say it win.
 
 The English uses the serial comma (a, b, and c) and gives its hints as direct imperatives. A Quick Pick's placeholder
-says what choosing does, as in `Select a CLI to start a new agent, type to filter`, or why there is nothing to
+says what choosing does, as in `Select a CLI to start an agent`, or why there is nothing to
 choose. An Input Box has no prompt: its words are its placeholder, which shows while the box is empty. A short
-status may drop its article, as in `State unavailable: check terminal`. No text says I or we, and none uses a
+status may drop its article, as in `Status unavailable: check terminal`. No text says I or we, and none uses a
 contraction.
 
-A failure is one sentence, `Could not {action} {target}: {reason}.`:
+An operation failure starts with `Facade Code could not {action} {target}: {reason}.` A second sentence tells the person how to continue.
 
 | Part | Written |
 | --- | --- |
@@ -379,7 +378,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 - You close a window after starting two agents. By default, the window stops both agents and their descendants. With Keep all agents running selected, both continue.
 - You open a Remote-SSH window on `devbox`. The panel shows `devbox`'s agents, and New Agent starts its CLIs there.
 - An agent finishes its turn while you look at another tab. No notification appears: its card says Done.
-- You pin an agent and the disk is full. You see `Could not pin Ada: the disk is full.`, and no Retry.
+- You pin an agent and the disk is full. You see `Facade Code could not pin Ada: the disk is full. Please resolve the issue and try again.`, and no Retry.
 - You stop an agent that worked in a worktree. The worktree and its branch stay; remove them with Git when you are
   done.
 - You add `Claude · work` with another provider's address. New Agent lists `Claude · work` beside `Claude Code`, and
@@ -433,10 +432,10 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 | EXT-7 | THE extension MUST use VS Code's Quick Pick for choices, Input Box for typed text, editor terminals for the CLIs and the editor's own menus, view progress, notifications and dialogs, AND its panel page MUST hold only the cards, their details and the empty and failure pages; THE extension MUST NOT use an internal editor API but PICK-8's Quick Pick update. | `extension/src/ui/pickers/stepping.ts` `Flow`; `extension/src/ui/panel.ts` `PanelView`; `extension/package.json` `menus` | `extension/src/test/catalog.test.ts` `menus and their conditions are…` | implemented |
 | EXT-8 | THE extension MUST NOT notify a turn's end, an idle agent, a helper's end, a sign-in or permission question, progress, success or a copy, AND MUST NOT keep an attention queue or offer a command to the next agent needing attention. | `extension/src/host/notify.ts` `showNotification` and its callers | `extension/src/test/catalog.test.ts` `every command has one catalog ID and its title in the Facade Code category…` (no `facade.nextAgent`) | implemented |
 | EXT-9 | WHERE Facade Framework reaches another machine, THE extension MUST offer that machine's agents and locations through the same panel, pickers and agent tabs as this machine's, AND MUST NOT open a view or window per machine. | `extension/src/host/framework/agents.ts` `FrameworkAgents`; `extension/src/ui/pickers/location.ts` `byMachine` | `extension/src/test/commands.test.ts` `…a card's menu names its exact run, including same-numbered agents on two machines…` | implemented |
-| EXT-10 | WHEN the extension shows a notification, THE text MUST be one line, with line breaks and runs of white space made one space, of at most 300 code points, a longer one cut to 299 and `…`, AND every Markdown link and `command:`, `vscode:` or `vscode-insiders:` URI in it MUST be broken so that it cannot act; THE notification MUST be an error or informational notification. | `extension/src/host/notify.ts` `notificationText`, `NOTIFICATION_LIMIT`, `showNotification` | `extension/src/test/host.human.test.ts` `…an error is one line with no Show, and Edit in facade.json only where the settings file caused it`; the limit and the broken links: none | implemented |
+| EXT-10 | WHEN the extension shows a notification, THE text MUST be one line, with line breaks and runs of white space made one space, of at most 300 code points, a longer reason shortened with `…` while keeping the final instruction visible, AND every Markdown link and `command:`, `vscode:` or `vscode-insiders:` URI in it MUST be broken so that it cannot act; THE notification MUST use the severity of the notification table. | `extension/src/host/notify.ts` `notificationText`, `NOTIFICATION_LIMIT`, `showNotification` | `extension/src/test/host.human.test.ts` `…an error is one line with no Show, and Edit in facade.json only where the settings file caused it`; `…shortening a long reason preserves the final instruction and neutralizes links` | implemented |
 | EXT-11 | WHEN the extension shows a notification, IT MUST offer only the actions that resolve what it reports, as the table under Notifications lists them, AND MUST NOT offer Retry or Show; WHEN the person dismisses it, THE extension MUST NOT change any agent or operation. | `extension/src/host/human.ts` `WindowHuman.error`; `extension/src/host/service.ts` `wordsOf`, `sayActivationFailed`; `extension/src/host/framework/agents.ts` `FrameworkAgents.reportCrash`, `FrameworkAgents.reportPinFailure` | `extension/src/test/host.human.test.ts` `…an error is one line with no Show, and Edit in facade.json only where the settings file caused it`; `extension/src/test/host.activation.test.ts` `a Facade Extension: Home that is no path starts nothing in this window…` | implemented |
 | EXT-12 | THE words a person sees MUST call the product `Facade Code` - the display name `Facade Code: Run AI Coding Agents Together`, and the activity-bar container, view, Output log, command category and settings section `Facade Code` - AND MUST name Facade Framework or Facade Extension only where the person needs to know which part, as for a version, an update, a reinstall or a failed start of Facade Framework's program; its commands, titles and buttons MUST be in Title Case, ending with `...` where another choice follows. | `extension/l10n/package.nls.json` `displayName`, `view.container`, `command.category`, `config.title`, `windowDisplayName`, `windowDescription`; `extension/src/extension.ts` `activate` | `extension/src/test/catalog.test.ts` `one view container and webview, startup activation, native New Agent and CLI icons…`, `every command has one catalog ID and its title in the Facade Code category…` | implemented |
-| EXT-13 | WHEN an action of the person fails, THE extension MUST say `Could not {action} {target}: {reason}.`, the target being the agent's name, `{name} · {reference}` where the name repeats, or its CLI's name where it has none, AND the reason Facade Framework's English without its closing period, or the extension's own words in the person's language and in lower case, reading as part of the sentence. | `extension/src/ui/presentation.ts` `agentTarget`, `cliDisplayName`; `extension/src/base/errors.ts` `clauseOf`; `extension/src/ui/commands/agent.ts` `agentActions` | `extension/src/test/commands.test.ts` `…a Pin or Unpin from a card that fails says Could not pin {0}: {1}. or Could not unpin {0}: {1}.` | implemented |
+| EXT-13 | WHEN an action of the person fails, THE extension MUST identify the action, target and reason in the first sentence and give the next step in a second sentence, preferring the failure’s specific remedy when available, the target being the agent's name, `{name} · {reference}` where the name repeats, or its CLI's name where it has none, AND the reason Facade Framework's English without its closing period, or the extension's own words in the person's language and in lower case, reading as part of the sentence. | `extension/src/ui/presentation.ts` `agentTarget`, `cliDisplayName`; `extension/src/base/errors.ts` `clauseOf`; `extension/src/ui/commands/agent.ts` `agentActions` | `extension/src/test/commands.test.ts` `…a Pin or Unpin from a card that fails says Could not pin {0}: {1}. or Could not unpin {0}: {1}.` | implemented |
 | EXT-14 | THE words a person sees MUST NOT name internal parts (daemon, socket, PID, session ID, run, Attach, an operation's name), AND Facade Framework, Facade Extension, Facade Code, CLI, YOLO, each CLI's name, Pin, Unpin and Resume MUST stay as they are in every language; a translation MUST follow its language's grammar, keep the English's placeholders AND say the same outcome, known or uncertain. | `extension/l10n/` bundles; `extension/scripts/l10n.mjs` `check` | `extension/src/test/l10n.test.ts` `the product names, CLI, YOLO and the CLIs' names stay as they are in every language`, `…keys, placeholders and manifest strings complete in all languages`; the grammar and the outcome: none | implemented |
 | EXT-15 | THE extension and the Window Component MUST declare VS Code 1.105 as their minimum (`engines.vscode` `^1.105.0`), AND support SHOULD be claimed only for an editor and platform that acceptance has verified. | `extension/package.json` `engines`; `extension/window/package.json` `engines` | none | implemented |
 | EXT-16 | THE extension and the Window Component MUST declare no support for untrusted or virtual workspaces AND MUST have no `browser` entry point, so that neither runs in a browser-only editor such as vscode.dev; THE extension MUST NOT add approvals, a sandbox or prompts of its own to an agent's work. | `extension/package.json` `capabilities`, `main` and no `browser`; `extension/window/package.json` `capabilities`, `main` and no `browser` | none | implemented |
@@ -445,7 +444,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 | EXT-19 | THE extension MUST NOT serve MCP tools, AND MUST NOT send or show messages between agents. | `extension/src/host/framework/connection.ts` `connectFramework`: a Daemon API client alone | `extension/scripts/package.test.mjs` `the workspace host, UI host and page bundle no retired execution engine` | implemented |
 | EXT-20 | THE extension MUST NOT contribute a setting for a CLI, model, provider or key, add an argument to a CLI or write into a CLI's configuration. | `extension/package.json` `contributes.configuration` | `extension/src/test/catalog.test.ts` `settings retain Facade Home, link to facade.json, and keep its schema…` | implemented |
 | EXT-21 | THE extension MUST NOT send data off the machine but through Facade Framework, AND MUST NOT collect telemetry; IT MAY open a Learn More page in the browser WHEN the person chooses it. | `extension/src/host/service.ts` `WINDOWS_SECURITY_PAGE`; `extension/src/host/implementation.ts` `UPGRADE_PAGE` | none | implemented |
-| EXT-22 | THE words a person sees MUST be neutral AND MUST NOT personify an agent or the product: a state or need MUST say `required` (`Attention required`, `Permission required`, `Input required`, `Sign-in required`, `Action required`), never "Waiting for you" or "needs you", AND a 🔔 result's summary MUST say a state or a completed event (`{0} requires permission`, `{0} stopped`), never what an agent "waits for"; THE words MUST NOT call input that was sent "read", a CLI that is only quiet "done" or a lost connection "exited", AND MUST call a file that cannot be read `corrupted` and a problem resolved, never fixed; THE English MUST use the serial comma and direct imperative hints, MAY drop a short status's article, MUST NOT use the first person or a contraction, AND SHOULD use the shortest words that say it. | `extension/l10n/bundle.l10n.json`; `extension/l10n/package.nls.json`; `extension/src/ui/cardView.ts` `cardWords` | `extension/src/test/cardView.test.ts` `…what it requires the person for, with its CLI's words after a colon…`, `…a Facade result is worded from what Facade Framework's record says it reports, never from its text…`; the rest: none | implemented |
+| EXT-22 | THE words a person sees MUST be neutral AND MUST NOT personify an agent or the product: a state or need MUST say `required` (`Attention required`, `Approval required`, `Input required`, `Sign-in required`, `Action required`), never "Waiting for you" or "needs you", AND a 🔔 result's summary MUST say a state or a completed event (`{0} requires permission`, `{0} stopped`), never what an agent "waits for"; THE words MUST NOT call input that was sent "read", a CLI that is only quiet "done" or a lost connection "exited", AND MUST distinguish invalid file contents from a file system error; THE English MUST use the serial comma and direct imperative hints, MAY drop a short status's article, MUST NOT use the first person or a contraction, AND SHOULD use the shortest words that say it. | `extension/l10n/bundle.l10n.json`; `extension/l10n/package.nls.json`; `extension/src/ui/cardView.ts` `cardWords` | `extension/src/test/cardView.test.ts` `…what it requires the person for, with its CLI's words after a colon…`, `…a Facade result is worded from what Facade Framework's record says it reports, never from its text…`; the rest: none | implemented |
 
 ### Invariants
 
@@ -484,7 +483,7 @@ Run the commands from `extension/`.
 ### Inconsistencies and open questions
 
 1. **Rules without a test.** EXT-4, EXT-15, EXT-16 and EXT-21 have none; EXT-6 only the remote integration runner.
-   Parts without a test: EXT-10's 300-code-point limit and its broken links; EXT-14's grammar and outcome of a
+   Parts without a test: EXT-14's grammar and outcome of a
    translation; EXT-22's words beyond a card's states and summaries, and its English form. Options: a unit test of
    `notificationText`; accept the gap for rules that state an absence or a style.
 2. **The words test covers fewer names than EXT-14.** `extension/src/test/l10n.test.ts` `NAMES` lists Facade
@@ -497,7 +496,7 @@ Run the commands from `extension/`.
    two of them are in its template. Options: keep them here, where the extension's README links them; move them to
    Facade Framework's [settings](../../framework/spec/interfaces/settings.md).
 5. **A failure inside a failure.** A Pin or Unpin made while the workspace's roster has become unreadable says
-   `Could not pin {0}: Could not read workspace agents: {1} is corrupted.`, a reason that is no clause (EXT-13):
+   `Facade Code could not pin {0}: Facade Code could not read workspace agent records …`, a reason that is no clause (EXT-13):
    `extension/src/host/framework/workspace.ts` `FrameworkWorkspace.edit` throws the roster's own sentence, and the
    Pin's failure wraps it. Only a roster damaged while the window runs gets there; one damaged before stops the window
-   ([WIN-16](window.md)). Options: keep, as rare; make the roster's failure a clause such as `{0} is corrupted`.
+   ([WIN-16](window.md)). Options: keep, as rare; make the roster's failure a clause that gives the file's own reason.

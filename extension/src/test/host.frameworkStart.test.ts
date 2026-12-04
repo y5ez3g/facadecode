@@ -192,7 +192,7 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 			assert.strictEqual(selected, undefined);
 			assert.deepStrictEqual(shown, [agent.reference]);
 			assert.ok(agents.get(`${HERE}/a4`));
-			assert.deepStrictEqual(errors, [['Could not open Ada: the terminal did not open in time.', { settingsFile: false }]]);
+			assert.deepStrictEqual(errors, [['Facade Code could not open Ada: the terminal did not open in time. Please resolve the issue and try again.', { settingsFile: false }]]);
 		} finally {
 			await stop();
 		}
@@ -239,7 +239,7 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 		try {
 			watch.ended(new Error('agent updates unavailable.'));
 			await new Promise(resolve => setImmediate(resolve));
-			assert.deepStrictEqual(notifications, [['error', 'Facade Code stopped receiving agent updates: agent updates unavailable.']]);
+			assert.deepStrictEqual(notifications, [['error', 'Facade Code stopped receiving agent updates: agent updates unavailable. Open Output and select Facade Code for details.']]);
 			assert.deepStrictEqual(errors, []);
 		} finally {
 			await stop();
@@ -271,7 +271,7 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 			assert.strictEqual(selected, undefined);
 			assert.deepStrictEqual(shown, [agent.reference]);
 			assert.deepStrictEqual(pickers.preferences.preferences(), { cli: 'codex', localFolder: '/shop' });
-			assert.deepStrictEqual(errors, [['Could not open Ada: the terminal did not open in time.', { settingsFile: false }]]);
+			assert.deepStrictEqual(errors, [['Facade Code could not open Ada: the terminal did not open in time. Please resolve the issue and try again.', { settingsFile: false }]]);
 		} finally {
 			await stop();
 		}

@@ -5,7 +5,7 @@
 Facade Extension's commands are how a person acts on agents from VS Code: its view's title bar, its `…` menu, a
 card's menu and buttons, the Command Palette and the Settings page all run them. This document is their contract:
 every command the extension contributes, its ID and title, where it is offered and when, what it acts on, the
-context keys behind those conditions, the one setting `facade.home`, the schema it gives `facade.json`, the commands
+context keys behind those conditions, the window settings `facade.home` and `facade.stopAgentsOnWindowClose`, the schema it gives `facade.json`, the commands
 its two parts call between them, and the commands only the integration build has. What each command does is the rule
 its row names. People bind keys to these IDs and call them from their own settings, so an ID, a title or an argument
 here changes only as a published contract does ([DEV-9](../../islands/engineering.md)).
@@ -60,7 +60,7 @@ flowchart LR
     tab of its own.
 12. **CMD-12** Where that file is still missing, Edit in facade.json first asks Facade Framework for this machine's
     CLIs, so that Facade Framework writes its commented template, and then opens the file. The extension writes no
-    file itself, and each failure is one sentence.
+    file itself. Each failure gives its reason and a next step.
 13. **CMD-13** `facade.home` is a machine setting holding a path, shown as
     `~/.facade` when unset. The next setting, `facade.stopAgentsOnWindowClose`, has window scope and offers `workspaceanddescendants` (default), `workspace`, `auto`, and `none` in that order (WIN-21). There is no setting for CLIs, models, waits, tools or worktrees.
 14. **CMD-14** The extension gives every file named `facade.json` the schema `media/settings.schema.json`, which
@@ -105,7 +105,7 @@ The same actions have other ways in, which do not run these commands but do what
 | Rename Agent... | F2 on the panel's card ([VIEW-54](../panel.md)) |
 | Pin Agent, Unpin Agent | The card's Pin button ([VIEW-12](../panel.md)) |
 | Show Agent Details | The card's ⓘ ([VIEW-32](../panel.md)) |
-| Open Settings | New Agent's `No Usable CLI` row ([PICK-20](../pickers.md)); the notification of an unusable `facade.home` opens the same tab at that setting ([WIN-6](../window.md)) |
+| Open Settings | New Agent's `Open Settings` row ([PICK-20](../pickers.md)); the notification of an unusable `facade.home` opens the same tab at that setting ([WIN-6](../window.md)) |
 | Edit in facade.json | The link in `facade.home`'s description; an error notification the settings file caused ([EXT-11](../overview.md)); the warning New Agent shows for a problem of the settings file ([PICK-20](../pickers.md)) |
 
 Each menu groups its items as the editor draws groups, with a line between groups:
@@ -158,9 +158,9 @@ file of its own, not even an empty `{}`. The file opens as a kept tab, not a pre
 
 | Failure | Sentence |
 | --- | --- |
-| Facade Framework cannot be asked | `Could not open facade.json: {0}.` |
-| Its status names no absolute path | `Could not open facade.json: Facade Code did not provide its path.` |
-| Its list of CLIs fails, or the editor cannot open the file | `Could not open {0}: {1}.`, the file written from `~` where it is in the home folder |
+| Facade Framework cannot be asked | `Facade Code could not open facade.json: {0}. Please resolve the issue and try again.` A more specific recovery instruction from Framework takes precedence. |
+| Its status names no absolute path | `Facade Code could not find the path to facade.json. Open the file manually from your Facade Code data folder.` |
+| Its list of CLIs fails, or the editor cannot open the file | `Facade Code could not open "{0}": {1}. Please resolve the issue and try again.` The path is relative to `~` inside the home folder. A more specific recovery instruction takes precedence. |
 
 ### Settings
 
