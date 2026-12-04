@@ -116,6 +116,33 @@ fn agent_label(
 }
 
 #[test]
+fn shell_14_pending_stop_requires_a_resolved_number() {
+    let agent = agent_label("a3", "laptop", "Painter", "idle", true);
+    let busy = "agent a3 is running or already resuming";
+    let render = |input: &str, pending: Option<bool>| {
+        let mut details = json!({ "agents": [agent] });
+        if let Some(pending) = pending {
+            details["stop_pending"] = json!(pending);
+        }
+        words(&agent_failed(
+            AgentCommand::Resume,
+            input,
+            refusal("unavailable", busy, details).into(),
+        ))
+    };
+    let stopping = "error: Painter (a3@laptop) is stopping. Try again after the CLI exits.";
+    for number in ["a3@laptop", "a3", "#a3"] {
+        assert_eq!(render(number, Some(true)), stopping);
+    }
+    let running =
+        "error: Painter (a3@laptop) is already running.\nOpen it with 'facade attach a3@laptop'.";
+    assert_eq!(render("a3", None), running);
+    assert_eq!(render("a3", Some(false)), running);
+    assert_eq!(render("Painter", Some(true)), running);
+    assert_eq!(render("a7", Some(true)), running);
+}
+
+#[test]
 fn a_start_without_a_cli_says_why_a_machine_s_clis_could_not_be_listed() {
     let missing = refused(
         "not_found",

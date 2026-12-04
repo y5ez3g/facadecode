@@ -600,6 +600,11 @@ impl AgentHandle {
         self.shared.record.lock().unwrap().stop_pending(run)
     }
 
+    pub(crate) fn pending_stop_record(&self, run: u64) -> Option<ManagedAgent> {
+        let record = self.shared.record.lock().unwrap();
+        record.stop_pending(run).then(|| record.info.clone())
+    }
+
     pub(crate) fn stop_projection(&self) -> (ManagedAgent, bool) {
         let record = self.shared.record.lock().unwrap();
         (

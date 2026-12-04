@@ -692,7 +692,9 @@ const DAEMON_REASONS: &[(&str, &str)] = &[
         "The operation or route is unavailable. Details can describe the execution state and affected targets, \
          and `unreached` says why a machine that is not connected could not be reached: \
          `no_saved_connection` or `saved_hop`. \
-         The optional `agents: AgentLabel[]` lists only agents already resolved and authorized.",
+         The optional `agents: AgentLabel[]` lists only agents already resolved and authorized. \
+         An authorized Terminal resume of a resolved agent number may carry `stop_pending: true` and that \
+         agent's label when its holder confirms an accepted stop for the same live run (SHELL-14).",
     ),
     (
         "protocol_incompatible",

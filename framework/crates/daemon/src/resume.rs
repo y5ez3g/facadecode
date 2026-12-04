@@ -698,11 +698,12 @@ impl Daemon {
             .target
             .reference
             .trim_matches(facade_base::settings::is_space);
-        let agent = if exact_session.is_some() {
-            Err(ErrorBody::new(Reason::NotFound, "expected a saved session"))
-        } else {
-            let syntax = parse_agent_address(input)
-                .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
+        let syntax = exact_session
+            .is_none()
+            .then(|| parse_agent_address(input))
+            .transpose()
+            .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
+        let agent = if let Some(syntax) = syntax {
             match syntax {
                 AgentAddress::Local(AgentKey::Number(number)) if selected.is_some() => {
                     Ok(AgentRef {
@@ -729,6 +730,8 @@ impl Daemon {
                     .await
                 }
             }
+        } else {
+            Err(ErrorBody::new(Reason::NotFound, "expected a saved session"))
         };
         let session_selector = exact_session
             .as_ref()
@@ -896,6 +899,17 @@ impl Daemon {
                 &handle,
                 RestartRequest {
                     env,
+                    report_pending_stop: matches!(caller, Caller::Terminal { .. })
+                        && matches!(
+                            syntax,
+                            Some(
+                                AgentAddress::Local(AgentKey::Number(_))
+                                    | AgentAddress::Qualified {
+                                        agent: AgentKey::Number(_),
+                                        ..
+                                    }
+                            )
+                        ),
                     from_login_shell,
                     unattended: args.unattended,
                     cols: args.cols,

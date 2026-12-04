@@ -30,6 +30,57 @@ fn inspected_agent(home: &TestHome, agent: &str) -> Value {
     home.inspect_agent(agent)["agent"].clone()
 }
 
+/// SHELL-14: A confirmed stop explains why this exact live run cannot resume yet.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
+fn shell_14_a_numeric_resume_explains_a_pending_stop() {
+    let home = TestHome::new("resume-pending-stop");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
+    let worker = home.start_fake_with("painter", &[("FAKECLI_SESSION", FIRST)]);
+    assert!(records_session(&home, "painter", Some(FIRST)));
+    let original = inspected_agent(&home, &worker.address);
+    let running = home.run_facade(&["resume", "-d", &worker.address]);
+    assert_eq!(running.status.code(), Some(1));
+    assert_eq!(
+        stderr(&running),
+        format!(
+            "error: painter ({address}) is already running.\nOpen it with 'facade attach {address}'.\n",
+            address = worker.address
+        )
+    );
+
+    let accepted = home.run_facade_ok(&["stop", &worker.address]);
+    assert!(accepted.starts_with("Stopping painter ("), "{accepted}");
+    home.wait_for_gate("before-keeper-stop");
+    let exact = home.run_facade(&["resume", "-d", &worker.address]);
+    let numbered = home.run_facade(&["resume", "-d", &worker.id]);
+    let by_name = home.run_facade(&["resume", "-d", "painter"]);
+    let pending = inspected_agent(&home, &worker.address);
+    home.release_gate("before-keeper-stop");
+    home.wait_for_agent_end("painter");
+
+    assert_eq!(pending["process"], "running", "{pending}");
+    assert_eq!(pending["pid"], original["pid"], "{pending}");
+    assert_eq!(pending["started_at"], original["started_at"], "{pending}");
+    let diagnostic = format!(
+        "error: painter ({}) is stopping. Try again after the CLI exits.\n",
+        worker.address
+    );
+    for result in [exact, numbered] {
+        assert_eq!(result.status.code(), Some(1));
+        assert_eq!(stderr(&result), diagnostic);
+    }
+    assert_eq!(by_name.status.code(), Some(1));
+    assert!(stderr(&by_name).starts_with("error: No agent or guest matches \"painter\"."));
+    let ended = inspected_agent(&home, &worker.address);
+    assert_eq!(ended["process"], "ended", "{ended}");
+    let resumed = home.run_facade_ok(&["resume", "-d", &worker.address]);
+    let next = home.started_agent(&resumed);
+    assert_eq!(next.id, worker.id, "{resumed}");
+    assert_ne!(next.pid, worker.pid, "{resumed}");
+    assert!(records_session(&home, "painter", Some(FIRST)));
+}
+
 /// Codex runs its SessionStart command through its session's PowerShell shell on Windows.
 /// The command supplied by Facade Framework must report the session at both start and resume.
 #[cfg(windows)]

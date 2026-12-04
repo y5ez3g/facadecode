@@ -8,7 +8,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use facade_base::address::selector::format_message_address;
+use facade_base::address::selector::{
+    AgentAddress, AgentKey, format_message_address, parse_agent_address,
+};
 use facade_base::address::{default_machine_name, short_machine_id};
 use facade_base::api_v1::ErrorBody;
 use facade_base::api_v1::daemon::{
@@ -653,6 +655,26 @@ fn agent_failure(
         .into();
     }
     if let [agent] = agents {
+        if matches!(command, AgentCommand::Resume)
+            && reason == "unavailable"
+            && agent.kind == AgentKind::Managed
+            && agent.state != AgentState::Ended
+            && detail::<bool>(body, "stop_pending") == Some(true)
+            && let Ok(
+                AgentAddress::Local(AgentKey::Number(number))
+                | AgentAddress::Qualified {
+                    agent: AgentKey::Number(number),
+                    ..
+                },
+            ) = parse_agent_address(input)
+            && number == agent.reference.agent_id
+        {
+            return Problem::Operation(format!(
+                "{} is stopping. Try again after the CLI exits.",
+                label(agent)
+            ))
+            .into();
+        }
         if matches!(command, AgentCommand::Stop)
             && detail(body, "execution") == Some(ExecutionOutcome::OutcomeUnknown)
         {

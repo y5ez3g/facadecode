@@ -691,7 +691,7 @@ Operations available to `call`. Set `op` to the name and `args` to its arguments
 | `ambiguous_reference` | Several objects match. Details may include candidates, agents, machines or sessions. |
 | `ended` | The agent ended. Details may include agents. |
 | `partial_input` | Some terminal input was written. Details give text_written and optional enter_written, or keys_sent. |
-| `unavailable` | The operation or route is unavailable. Details can describe the execution state and affected targets, and `unreached` says why a machine that is not connected could not be reached: `no_saved_connection` or `saved_hop`. The optional `agents: AgentLabel[]` lists only agents already resolved and authorized. |
+| `unavailable` | The operation or route is unavailable. Details can describe the execution state and affected targets, and `unreached` says why a machine that is not connected could not be reached: `no_saved_connection` or `saved_hop`. The optional `agents: AgentLabel[]` lists only agents already resolved and authorized. An authorized Terminal resume of a resolved agent number may carry `stop_pending: true` and that agent's label when its holder confirms an accepted stop for the same live run (SHELL-14). |
 | `protocol_incompatible` | No usable API version. Details include supported_api_versions and may include offered_api_versions and agents. |
 | `machine_id_conflict` | The same machine ID is in use at different paths. Details give machine_id and paths. |
 | `machine_id_mismatch` | The authenticated machine ID differs from the expected one. Details give both IDs. |

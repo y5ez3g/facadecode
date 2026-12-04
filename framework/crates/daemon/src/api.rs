@@ -72,6 +72,7 @@ pub(crate) fn project_error(error: ErrorBody) -> api_v1::ErrorBody {
         "partial_input" => &["text_written", "enter_written", "keys_sent", "agents"],
         "unavailable" => &[
             "agents",
+            "stop_pending",
             "execution",
             "machine",
             "unanswered",
@@ -104,6 +105,7 @@ pub(crate) fn project_error(error: ErrorBody) -> api_v1::ErrorBody {
     // These reasons may report one already-authorized target. A reach refusal has no label.
     if matches!(reason, "unavailable" | "refused") && error.data.agents.len() != 1 {
         fields.remove("agents");
+        fields.remove("stop_pending");
     }
     if let Some(Value::Array(agents)) = fields.get_mut("agents") {
         for agent in agents {
