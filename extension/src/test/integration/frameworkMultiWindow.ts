@@ -418,6 +418,8 @@ export async function shellHandoff(open: OpenWindow, folder: string, facade: str
 	const priorStarts = launchPids.length;
 	// The fresh profile has never had this run's native tab.
 	const pinWindow = await open(folder, 'sh2');
+	// WIN-21: Shell owns the next stop while the pinned agent is shared by two windows.
+	assert.strictEqual(await pinWindow.act({ kind: 'close-policy', value: 'none' }), 'none');
 	const peerWindow = await open(folder, 'sh');
 	const cardIn = async (window: DrivenWindow) =>
 		(await window.act<WindowView>({ kind: 'snapshot' })).cards.find(card => card.name === name);
@@ -430,6 +432,8 @@ export async function shellHandoff(open: OpenWindow, folder: string, facade: str
 	// Pin recovery groups live extension hosts. Let both hosts exit before the next opening.
 	await until('both closed windows to release their extension hosts', () =>
 		[pinWindow, peerWindow].every(window => !isProcessRunning(window.ready.hostPid)) || undefined);
+	const livePin = await inspect();
+	assert.deepStrictEqual([livePin.process, livePin.pid], ['running', before.pid], 'the pinned shell process survives both closed windows');
 	run('stop', address);
 	await until('the pinned agent to stop', async () => (await inspect()).process === 'ended' || undefined);
 	const [restoredWindow, restoredPeer] = await Promise.all([open(folder, 'sh'), open(folder, 'sh2')]);

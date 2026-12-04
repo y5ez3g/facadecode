@@ -211,6 +211,8 @@ async function main(): Promise<void> {
 		'extensions.autoUpdate': false,
 		'extensions.autoCheckUpdates': false
 	};
+	// WIN-21: these profiles measure the same live process across reload, reopen or workspace conversion.
+	const keepAgentsRunning = { ...settings, 'facade.stopAgentsOnWindowClose': 'none' };
 	/**
 	 * Facade Extension's settings file in the Facade Extension root `facade` (WIN-4): the fakes' built-ins each run a fake and
 	 * every other CLI Facade Framework knows is turned off - the suite never starts a person's real CLI - each entry of `clis` over its
@@ -324,7 +326,7 @@ async function main(): Promise<void> {
 		// The fake runtime registry keys leases by PID. A different journey's fixture must not reuse a stale lease.
 		const more = nativeLifecycle ? terminalEnv(realEnv)
 			: {};
-		fs.writeFileSync(path.join(user, 'User', 'settings.json'), JSON.stringify({ ...settings, ...more }));
+		fs.writeFileSync(path.join(user, 'User', 'settings.json'), JSON.stringify({ ...keepAgentsRunning, ...more }));
 		facadeSettings(facade, { ...alone(cli.id), ...nativeLifecycle ? { [cli.id]: { command: realPath, args: realArgs } } : {} }, nativeLifecycle ? false : undefined);
 		fs.writeFileSync(path.join(driver, 'package.json'), JSON.stringify({ name: 'conversion-driver', publisher: 'facade-it', version: '0.0.0', engines: { vscode: '^1.105.0' }, activationEvents: ['onStartupFinished'], main: './extension.js' }));
 		fs.copyFileSync(path.join(__dirname, 'conversionDriver.js'), path.join(driver, 'extension.js'));
@@ -441,7 +443,7 @@ async function main(): Promise<void> {
 		for (const dir of [folder, path.join(user, 'User'), facade, driver]) {
 			fs.mkdirSync(dir, { recursive: true });
 		}
-		fs.writeFileSync(path.join(user, 'User', 'settings.json'), JSON.stringify(settings));
+		fs.writeFileSync(path.join(user, 'User', 'settings.json'), JSON.stringify(keepAgentsRunning));
 		facadeSettings(facade, alone(cli.id));
 		// Activated at once: after a reload it watches the tabs open from before Facade Extension's restoration begins
 		fs.writeFileSync(path.join(driver, 'package.json'), JSON.stringify({ name: 'pins-driver', publisher: 'facade-it', version: '0.0.0', engines: { vscode: '^1.105.0' }, activationEvents: ['*'], main: './extension.js' }));
@@ -892,7 +894,7 @@ async function main(): Promise<void> {
 		}
 		// Asked for alone: evidence of keys typed while a mark borrows the focus, and of covered fronts (TAB-16)
 		if (only === 'probe') {
-			await focusProbe({ executable, root, home, extension, windowComponent, record, claudeConfig, fake, env: probeEnv, settings, endMatching,
+			await focusProbe({ executable, root, home, extension, windowComponent, record, claudeConfig, fake, env: probeEnv, settings: keepAgentsRunning, endMatching,
 				facadeSettings: facade => facadeSettings(facade, alone('claude')) });
 		}
 		// The released legacy pair to the candidate across the cutover (WIN-22)
