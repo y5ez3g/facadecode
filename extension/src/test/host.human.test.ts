@@ -20,17 +20,26 @@ suite('Host: the person in this window (WIN-19, EXT-11)', () => {
 		return { human: new WindowHuman(), shown, executed, choose: (action: string | undefined) => { choose = action; } };
 	}
 
+	test('EXT-10: shortening a long reason preserves the final instruction and neutralizes links', () => {
+		const { human: person, shown } = human();
+		person.error('Facade Code could not open [agent](command:example): ' + '🚀'.repeat(350) + '. Try again.');
+		const { text } = shown[0];
+		assert.strictEqual([...text].length, 300);
+		assert.ok(text.endsWith('… Try again.'));
+		assert.ok(!text.includes('](') && !text.includes('command:'));
+	});
+
 	test('EXT-10, EXT-11: an error is one line with no Show, and Edit in facade.json only where the settings file caused it', async () => {
 		const { human: person, shown, executed, choose } = human();
-		person.error('Could not pin Ada: disk full.');
-		person.error('Could not stop Ada:\nunable to reach devbox.', {});
+		person.error('Facade Code could not pin Ada: disk full. Please resolve the issue and try again.');
+		person.error('Facade Code could not stop Ada:\nunable to reach devbox. Please resolve the issue and try again.', {});
 		choose('Edit in facade.json');
-		person.error('Could not resume Ada: facade.json line 3: unexpected token.', { settingsFile: true });
+		person.error('Facade Code could not resume Ada: facade.json line 3: unexpected token. Select Edit in facade.json to correct the configuration.', { settingsFile: true });
 		await new Promise(resolve => setImmediate(resolve));
 		assert.deepStrictEqual(shown, [
-			{ text: 'Could not pin Ada: disk full.', actions: [] },
-			{ text: 'Could not stop Ada: unable to reach devbox.', actions: [] },
-			{ text: 'Could not resume Ada: facade.json line 3: unexpected token.', actions: ['Edit in facade.json'] }
+			{ text: 'Facade Code could not pin Ada: disk full. Please resolve the issue and try again.', actions: [] },
+			{ text: 'Facade Code could not stop Ada: unable to reach devbox. Please resolve the issue and try again.', actions: [] },
+			{ text: 'Facade Code could not resume Ada: facade.json line 3: unexpected token. Select Edit in facade.json to correct the configuration.', actions: ['Edit in facade.json'] }
 		]);
 		assert.deepStrictEqual(executed, ['facade.openSettingsFile']);
 	});

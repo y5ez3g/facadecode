@@ -13,7 +13,7 @@ import * as vscode from 'vscode';
 import type { HelloResult, StartArgs } from '../../base/frameworkProtocol';
 import type { FrameworkPin } from '../../core/ports';
 import { agentNumber, frameworkCall, helloInFramework, normalizeDriveLetter, until } from './editors';
-import { agentTab, facade, hasAgentTab, inspect, keepConversation, newCard, pin, resumeCard, running, state } from './frameworkWindowDriver';
+import { agentTab, facade, hasAgentTab, inspect, keepConversation, newCard, pin, resumeCard, running, startForTerminal, state } from './frameworkWindowDriver';
 import type { WindowTerminalIdentity } from '../../base/windowIdentity';
 
 type Action =
@@ -25,6 +25,8 @@ type Action =
 	| { readonly kind: 'settings-path'; readonly file: string }
 	| { readonly kind: 'shell-pin'; readonly name: string; readonly set?: boolean; readonly verifyOpen?: string }
 	| { readonly kind: 'close-shell-view'; readonly name: string }
+	| { readonly kind: 'close-policy'; readonly value?: 'workspace' | 'auto' | 'none' }
+	| { readonly kind: 'start-for-terminal'; readonly folder: string; readonly name: string }
 	| { readonly kind: 'start'; readonly screen?: string; readonly secondGroup?: boolean }
 	| { readonly kind: 'adopt' | 'resume' | 'pin' | 'unpin' | 'stop' | 'shell-stop' | 'inspect' | 'saved-pin'; readonly agent: string }
 	| { readonly kind: 'remote-card'; readonly agent: string }
@@ -313,6 +315,16 @@ async function perform(action: Action): Promise<unknown> {
 			assert.ok(tab);
 			assert.strictEqual(await vscode.window.tabGroups.close(tab, true), true);
 			return true;
+		}
+		case 'close-policy': {
+			const setting = vscode.workspace.getConfiguration('facade');
+			await setting.update('stopAgentsOnWindowClose', action.value, vscode.ConfigurationTarget.Workspace);
+			return vscode.workspace.getConfiguration('facade').get('stopAgentsOnWindowClose');
+		}
+		case 'start-for-terminal': {
+			const address = await startForTerminal(action.folder, action.name);
+			await until('the agent to appear in the watch', async () => (await state()).cards.some(card => card.reference === address) || (await state()).hidden > 0 || undefined);
+			return address;
 		}
 		case 'start': {
 			if (action.secondGroup) { await openSecondGroup(); }

@@ -217,7 +217,7 @@ the Facade home of a remote window.
   card order stay each window's own.
 - You pin an agent in one window. The roster is saved under its lock, and the other window shows the Pin.
 - You reload a window that has no folder. It finds its key in its workspace state, and with it its roster.
-- A disk error damaged the roster. The window does not start and says that the roster file is corrupted, naming it;
+- A disk error prevents the roster from being read. The window reports the file and the operating system’s reason;
   the file stays as it was.
 - You upgrade from 0.1.5. The upgrade reads each workspace's `workspace-state.json`, and the roster takes its Pins as
   carried Pins until their agents are back.

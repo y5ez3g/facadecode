@@ -7,7 +7,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { messageOf } from '../base/errors';
-import type { ResumeCandidate } from '../base/frameworkProtocol';
+import type { AgentRef, ResumeCandidate } from '../base/frameworkProtocol';
 import { isJsonObject } from '../base/json';
 import { isWindowIdentity, WINDOW_IDENTITY_COMMAND } from '../base/windowIdentity';
 import { resolveWorkspaceRecord } from '../record/workspace';
@@ -63,7 +63,8 @@ function folderlessOwner(home: string, token: string, uri: string): string | und
 export interface LegacyResume {
 	readonly machineId: string;
 	/** Resumes a saved session through Facade Framework and shows it in this workspace. */
-	resume(candidate: ResumeCandidate): Promise<unknown>;
+	resume(candidate: ResumeCandidate): Promise<{ readonly reference: AgentRef; readonly name: string }>;
+	restoreName(agent: { readonly reference: AgentRef; readonly name: string }, name: string): Promise<unknown>;
 	/** Whether Facade Framework answered that the saved session is gone. */
 	isMissingSession(error: unknown): boolean;
 	/** Starts the CLI again on this machine, in the folder, with the name, shows it in this workspace and answers its reference. */
@@ -86,12 +87,20 @@ export async function stopLegacyAgents(home: string, predecessor: LegacyPredeces
 	if (!predecessor) { return undefined; }
 	let result: LegacyStop;
 	try {
-		result = await stopLegacyRuns(home, predecessor.owner);
+		// WIN-29: a verified predecessor with a Framework roster already uses the compatible engine.
+		const roster = path.join(home, 'workspaces', predecessor.owner, 'orchestrator-workspace.json');
+		result = await stopLegacyRuns(home, predecessor.owner, !fs.existsSync(roster));
 	} catch (error) {
 		log(`Could not stop the legacy agents of workspace ${predecessor.owner}: ${messageOf(error)}`);
 		return undefined;
 	}
 	for (const fact of result.facts) { log(fact); }
+	if (result.announce) {
+		const learnMore = vscode.l10n.t('Learn More');
+		void showNotification('information', vscode.l10n.t('Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.'), learnMore).then(chosen => {
+			if (chosen === learnMore) { void vscode.env.openExternal(vscode.Uri.parse(UPGRADE_PAGE)); }
+		});
+	}
 	if (!result.stopped.length && !result.unconfirmed.length) { return undefined; }
 	log(`Stopped ${result.stopped.length} legacy agents of workspace ${predecessor.owner}: ${result.stopped.map(run => run.run).join(', ')}.`);
 	for (const run of result.unconfirmed) {
@@ -120,8 +129,9 @@ async function resumeStopped(stop: LegacyStop, deps: LegacyResume, log: (text: s
 		}
 		if (sessionId) {
 			try {
-				await deps.resume({ target: { kind: 'session', machine_id: deps.machineId, cli, session: sessionId, folder: cwd },
+				const agent = await deps.resume({ target: { kind: 'session', machine_id: deps.machineId, cli, session: sessionId, folder: cwd },
 					machine_id: deps.machineId, cli, folder: cwd, session: sessionId });
+				if (run.name) { await deps.restoreName(agent, run.name); }
 				resumed++;
 				log(`Resumed legacy session ${sessionId} of ${cli} in ${cwd}.`);
 				continue;
@@ -144,12 +154,10 @@ async function resumeStopped(stop: LegacyStop, deps: LegacyResume, log: (text: s
 			log(`Could not start legacy agent ${run.run} again: ${messageOf(error)}`);
 		}
 	}
-	const text = !failed ? resumed === 1 ? vscode.l10n.t('Facade Extension updated. 1 agent resumed.')
-		: vscode.l10n.t('Facade Extension updated. {0} agents resumed.', resumed)
-		: resumed === 1 ? vscode.l10n.t('Facade Extension updated. 1 agent resumed, {0} failed to resume.', failed)
-			: vscode.l10n.t('Facade Extension updated. {0} agents resumed, {1} failed to resume.', resumed, failed);
-	const learnMore = vscode.l10n.t('Learn More');
-	void showNotification('information', text, learnMore).then(chosen => {
-		if (chosen === learnMore) { void vscode.env.openExternal(vscode.Uri.parse(UPGRADE_PAGE)); }
-	});
+	if (failed) {
+		const text = resumed === 1
+			? vscode.l10n.t('After the update, 1 agent was resumed and {0} could not be resumed. Open Output and select Facade Code for details.', failed)
+			: vscode.l10n.t('After the update, {0} agents were resumed and {1} could not be resumed. Open Output and select Facade Code for details.', resumed, failed);
+		void showNotification('information', text);
+	}
 }

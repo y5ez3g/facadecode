@@ -44,9 +44,9 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 			line(inState('starting')), line(inState('working')), line(inState('waiting_for_you')), line(inState('error')),
 			line(inState('just_done')), line(inState('idle')), line(inState('unknown')), line(inState('idle', { disconnected: true }))
 		], [
-			['working', 'Starting', 'Starting Claude Code…'], ['working', 'Working', 'Working on a task'], ['attention', 'Attention required', 'Action required'],
-			['error', 'Error', 'Error: check terminal'], ['none', 'Done', 'New response'], ['none', 'Idle', 'Ready for input'],
-			['none', 'Unknown', 'State unavailable: check terminal'], ['none', 'Reconnecting…', 'Reconnecting…']
+			['working', 'Starting', 'Starting Claude Code…'], ['working', 'Working', 'Working…'], ['attention', 'Attention required', 'Action required'],
+			['error', 'Error', 'Error: check terminal'], ['none', 'New response', 'New response'], ['none', 'Idle', 'Ready for input'],
+			['none', 'Unknown', 'Status unavailable: check terminal'], ['none', 'Reconnecting…', 'Reconnecting…']
 		]);
 	});
 
@@ -64,7 +64,7 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 	test('VIEW-10: an unreachable machine says Reconnecting… over what it requires and what was sent; once reachable, its latest content', () => {
 		const waiting = inState('waiting_for_you', { blocker: { kind: 'permission' }, said: 'Go', saidSource: { kind: 'person' } });
 		assert.deepStrictEqual([line({ ...waiting, disconnected: true }), line(waiting)],
-			[['none', 'Reconnecting…', 'Reconnecting…'], ['attention', 'Attention required', 'Permission required']]);
+			[['none', 'Reconnecting…', 'Reconnecting…'], ['attention', 'Attention required', 'Approval required']]);
 	});
 
 	test('VIEW-27: what it requires the person for, with its CLI\'s words after a colon - a leading approve or answer of theirs removed - over what was sent', () => {
@@ -74,7 +74,7 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 			wait('permission'), wait('permission', 'Approve: run npm test'), wait('question'), wait('question', 'answer Which branch?'),
 			wait('auth', 'Sign in at example.com'), wait('unknown'), wait('unknown', 'Pick a model')
 		], [
-			'Permission required', 'Permission required: run npm test', 'Input required', 'Input required: Which branch?',
+			'Approval required', 'Approval required: run npm test', 'Input required', 'Input required: Which branch?',
 			'Sign-in required', 'Action required', 'Action required: Pick a model'
 		]);
 	});
@@ -92,7 +92,7 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 			['📨 Maker: 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from agent Maker: 📨 Check the build'],
 			['📨 a2: 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from agent a2: 📨 Check the build'],
 			['📨 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from the command line: 📨 Check the build'],
-			['🔔 Maker requires permission', 'Ada, a1@devbox, Claude Code, Idle, Facade Code result: Maker requires permission']
+			['🔔 Maker requires approval', 'Ada, a1@devbox, Claude Code, Idle, Facade Code notification: Maker requires approval']
 		]);
 	});
 
@@ -106,7 +106,7 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 		];
 		assert.deepStrictEqual([...results.map(result => line(inState('idle', { said: 'Maker waits', saidSource: { kind: 'facade', result } }))[2]),
 			line(inState('idle', { said: 'x', saidSource: { kind: 'facade' } }))[2]], [
-			'🔔 Maker requires permission', '🔔 Maker requires input', '🔔 Maker requires sign-in', '🔔 Maker requires attention',
+			'🔔 Maker requires approval', '🔔 Maker requires input', '🔔 Maker requires sign-in', '🔔 Maker requires attention',
 			'🔔 Maker: Facade tools unavailable', '🔔 Maker encountered an error', '🔔 Maker stopped', '🔔 Maker crashed', '🔔 Maker ended',
 			'🔔 Maker started', '🔔 Message to a7@devbox failed', '🔔 Agent update', '🔔 Agent update'
 		]);
@@ -114,7 +114,7 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 
 	test('VIEW-24, VIEW-31: Done by either decider - Facade Framework\'s, or the editor\'s layer the model passes - with no dot, New response before anything was sent', () => {
 		assert.deepStrictEqual([line(inState('just_done')), line(inState('idle'), true), line(inState('working'), true)],
-			[['none', 'Done', 'New response'], ['none', 'Done', 'New response'], ['working', 'Working', 'Working on a task']]);
+			[['none', 'New response', 'New response'], ['none', 'New response', 'New response'], ['working', 'Working', 'Working…']]);
 	});
 
 	test('VIEW-12, VIEW-38, VIEW-39: a card is its name and full reference, the reference alone in the name\'s style without one; the label says name, reference, Pinned, CLI, state and second line, never a location; the description\'s facts come with it', () => {
@@ -122,8 +122,8 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 		const unnamed = cardOf(inState('idle', { name: '  ' }), { ...input, repeated: true });
 		assert.deepStrictEqual(card, {
 			runId: 'devbox/a1', selected: true, name: 'Ada', reference: 'a1@devbox', repeated: true, pinned: true,
-			avatar: { file: 'avatar-claude.png' }, dot: 'working', stateText: 'Working', line: 'Working on a task',
-			label: 'Ada, a1@devbox, Pinned, Claude Code, Working, Working on a task', session: 'Fix login', path: '/app', startedAt: 2000, menu
+			avatar: { file: 'avatar-claude.png' }, dot: 'working', stateText: 'Working', line: 'Working…',
+			label: 'Ada, a1@devbox, Pinned, Claude Code, Working, Working…', session: 'Fix login', path: '/app', startedAt: 2000, menu
 		});
 		assert.deepStrictEqual([unnamed.name, unnamed.repeated, unnamed.pinnable, unnamed.session, unnamed.label],
 			['', undefined, true, undefined, 'a1@devbox, Claude Code, Idle, Ready for input']);

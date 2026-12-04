@@ -2,7 +2,19 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- Stop workspace agents and their child agents across machines by default when closing or reloading a window.
+  Select **Keep all agents running** to disable this. ([#134](https://github.com/y5ez3g/facadecode/pull/134))
+
+### Added
+
+- Offer **Open Settings** in **New Agent...** when no CLI is available on this machine. ([#134](https://github.com/y5ez3g/facadecode/pull/134))
+- Show a one-time introduction to the Rust engine after an incompatible upgrade. ([#134](https://github.com/y5ez3g/facadecode/pull/134))
+
 ### Changed
+
+- Show what went wrong and what to do next in error messages. ([#134](https://github.com/y5ez3g/facadecode/pull/134))
 
 - **Auto** shows the agents working in this workspace's folders and their worktrees, and the agents pinned in it.
   An agent you unpin leaves **Auto** unless it works in one of those folders.
@@ -21,6 +33,9 @@
 
 ### Fixed
 
+- Show current folder names and matching folder, repository, or worktree icons in agent pickers and card details.
+  ([#134](https://github.com/y5ez3g/facadecode/pull/134))
+- Preserve the names of pinned and unpinned agents when upgrading from 0.1.5. ([#134](https://github.com/y5ez3g/facadecode/pull/134))
 - Upgrading from 0.1.5 starts an agent without a saved session again, in the same folder with the same CLI and
   name, and keeps its Pin. ([#132](https://github.com/y5ez3g/facadecode/pull/132))
 - **New Agent...** and its **Location** step work in a window whose workspace folder was deleted.

@@ -58,7 +58,7 @@ export function cardWords(): CardWords {
 			working: vscode.l10n.t("Working"),
 			attention: vscode.l10n.t("Attention required"),
 			error: vscode.l10n.t("Error"),
-			done: vscode.l10n.t("Done"),
+			done: vscode.l10n.t("New response"),
 			idle: vscode.l10n.t("Idle"),
 			unknown: vscode.l10n.t("Unknown"),
 			reconnecting: vscode.l10n.t("Reconnecting…")
@@ -69,9 +69,9 @@ export function cardWords(): CardWords {
 		toolsDisconnected: vscode.l10n.t("Facade tools disconnected"),
 		toolsUnavailable: vscode.l10n.t("Facade tools unavailable"),
 		noInitialState: vscode.l10n.t("Startup timed out: check terminal"),
-		permission: vscode.l10n.t("Permission required"),
+		permission: vscode.l10n.t("Approval required"),
 		// {0} is what its CLI asks permission for, in its own words
-		permissionWorded: words => vscode.l10n.t("Permission required: {0}", words),
+		permissionWorded: words => vscode.l10n.t("Approval required: {0}", words),
 		input: vscode.l10n.t("Input required"),
 		// {0} is its CLI's question, in its own words
 		inputWorded: words => vscode.l10n.t("Input required: {0}", words),
@@ -82,13 +82,13 @@ export function cardWords(): CardWords {
 		// {0} is the CLI's name, such as Claude Code
 		startingCli: cli => vscode.l10n.t("Starting {0}…", cli),
 		readyForInput: vscode.l10n.t("Ready for input"),
-		working: vscode.l10n.t("Working on a task"),
+		working: vscode.l10n.t("Working…"),
 		newResponse: vscode.l10n.t("New response"),
-		stateUnavailable: vscode.l10n.t("State unavailable: check terminal"),
+		stateUnavailable: vscode.l10n.t("Status unavailable: check terminal"),
 		results: {
 			// {0} is the other agent's name
 			requires: {
-				permission: agent => vscode.l10n.t("{0} requires permission", agent),
+				permission: agent => vscode.l10n.t("{0} requires approval", agent),
 				input: agent => vscode.l10n.t("{0} requires input", agent),
 				'sign-in': agent => vscode.l10n.t("{0} requires sign-in", agent),
 				attention: agent => vscode.l10n.t("{0} requires attention", agent)
@@ -110,7 +110,7 @@ export function cardWords(): CardWords {
 		// {0} is the agent that sent it; {1} its text
 		lastFromAgent: (sender, text) => vscode.l10n.t("Last message from agent {0}: {1}", sender, text),
 		lastFromCommandLine: text => vscode.l10n.t("Last message from the command line: {0}", text),
-		facadeResult: summary => vscode.l10n.t("Facade Code result: {0}", summary)
+		facadeResult: summary => vscode.l10n.t("Facade Code notification: {0}", summary)
 	};
 }
 

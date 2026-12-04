@@ -34,7 +34,7 @@ sequenceDiagram
     Note over A: the roster opens; Pin restoration asks legacyPinMigration for the carried Pins
     R->>M: resume
     M->>A: resume each stopped session
-    M-->>R: one notification
+    M-->>R: engine announcement and any recovery failures
 ```
 
 ### What it owns
@@ -46,7 +46,7 @@ sequenceDiagram
 - The client of the legacy supervisor's protocol, versions 8 to 17 (`PtydClient`), and the discovery of its
   listeners (`releasedPtydSockets`, the registry under `ptyd/sockets/`).
 - The reading of 0.1.5's saved Pins, `facade.pins` in `workspaces/<key>/workspace-state.json` (`readLegacyPins`).
-- The upgrade's one notification.
+- The home-wide engine announcement and each workspace's failed recovery counts.
 
 ### Boundaries
 
@@ -109,7 +109,7 @@ its workspace key, process, folder and session.
 **The resume** (`resumeStopped`), once the workspace's Pins are restored: a pinned agent counts as resumed, once for
 its Pin, where its Pin now holds an agent; any other is resumed as a saved session of this machine; one without a
 session, or whose session Facade Framework answers is gone, starts again with its CLI, in its folder, with its name.
-The extension then shows one informational notification with the results.
+A resumed session gets the name it had in 0.1.5. The first migrating window claims the Rust engine announcement in the cutover journal, even with no live agents. A workspace with failed recoveries also shows its counts.
 
 **A carried Pin** (`legacyPinMigration`). Pin restoration asks `recover` for each 0.1.5 Pin with a saved session; for
 one without, it asks `held` and starts the Pin again itself once no legacy agent may hold it. The key includes the environment, CLI, built-in type, folder and session. Where the record already

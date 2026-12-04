@@ -1,7 +1,6 @@
 # Facade Code guide
 
-Facade Code lets you start and resume coding agents from VS Code and open their terminals in editor tabs. Agents
-keep running when you reload or close the window. You can also work with agents through the `facade` command and
+Facade Code lets you start and resume coding agents from VS Code and open their terminals in editor tabs. Choose which agents stop on close or reload under **Facade Code → Stop Agents On Window Close**. You can also work with agents through the `facade` command and
 MCP. See the [product documentation](../docs/product.md) for those entry points.
 
 ## Install for your workspace host
@@ -88,7 +87,7 @@ folder.
 | Close the tab | The tab hides. The agent keeps running, and its card opens the tab again. Closing a tab that shows its pin also unpins the agent. |
 | Rename the tab, or choose **Rename Agent...** | The agent is renamed. Names may repeat; the reference stays. |
 | **Stop Agent** | The agent stops immediately and its Pin is removed. Its folder and worktree remain. If the CLI saved a session, you can continue it with **Resume Agent...**. |
-| Reload or close the window | No agent stops. The next window shows them, and reopens the pinned agents' tabs. |
+| Reload or close the window | By default, agents started, resumed or pinned in this workspace stop, along with their child agents on any machine. Select **Keep all agents running** to continue working with them after closing the window. |
 
 **Stop Agent** from a card targets that card. From the Command Palette, it targets the last selected agent in this
 window, even if a filter now hides its card.
@@ -179,7 +178,7 @@ includes pinned and unpinned agents. An agent without a saved session starts aga
 CLI and name. Pins carry over. A new process resumes the conversation, so commands that were running during the
 upgrade may have been interrupted.
 
-The notification reports how many agents resumed, including those started again, and how many failed. Check the
+The update introduces Facade Framework, the new Rust engine. Recovered agents keep their names. If any agent could not be restored, a separate notification reports the workspace's recovery counts. Check the
 `Facade Code` log in the Output panel for details, including any exit the upgrade could not confirm. If the log
 confirms that an agent stopped, you can look for its session in **Resume Agent...**. Other workspaces upgrade
 independently. Windows showing the same workspace share one migration.
@@ -187,7 +186,7 @@ independently. Windows showing the same workspace share one migration.
 ## When something goes wrong
 
 - If Facade Code cannot start in a window, the panel and a notification give the startup error and available actions.
-  When Windows reports a protection block, **Learn More** opens Microsoft's Protection History guide.
+  When Windows reports a protection block, **Learn More** opens the [Windows Security instructions](#windows-security).
 - The `Facade Code` log in the Output panel records connections, the upgrade from 0.1.5 and failed starts.
 - If an action fails, the notification explains what failed and why. If your settings caused the failure, select
   **Edit in facade.json**.
@@ -200,3 +199,7 @@ independently. Windows showing the same workspace share one migration.
 
 [Acceptance](../docs/extension/quality/acceptance.md) lists the test scenarios, supported platforms, and requirements
 for recording results. Each recorded result applies to the build, editor version, and platform it names.
+
+### Windows Security
+
+Windows Security can quarantine the background program that Facade Code needs to start. Open **Windows Security → Virus & threat protection → Protection history** and check whether the entry names the Facade Code extension. Update your security intelligence and reinstall the extension from its official distribution. If the block persists on a managed machine, share the detection name with your administrator. [Microsoft’s Protection History guide](https://support.microsoft.com/en-us/windows/security/windows-security/protection-history-in-the-windows-security-app)

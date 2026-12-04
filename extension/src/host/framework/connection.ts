@@ -45,9 +45,9 @@ function verifyHello(result: unknown, offered: readonly number[]): DaemonHelloRe
 }
 
 function unsupported(): DaemonError {
-	return new DaemonError(vscode.l10n.t('not supported by this version of Facade Framework. Update Facade Extension'),
+	return new DaemonError(vscode.l10n.t('this action is not supported by the installed version of Facade Framework'),
 		'unsupported', { reason: 'unsupported' }, undefined, undefined,
-		'not supported by this version of Facade Framework. Update Facade Extension');
+		'this action is not supported by the installed version of Facade Framework', vscode.l10n.t('Please update the Facade Code extension, then reload the window.'));
 }
 
 type Attempt =
@@ -124,8 +124,8 @@ class Link implements FrameworkLink {
 		for (; ;) {
 			await this.until(() => this.connected && this.generation > afterGeneration);
 			if (this.machine !== machine) {
-				throw new DaemonError(vscode.l10n.t('Facade Code restarted. Try again'),
-					'unavailable', { reason: 'unavailable' }, undefined, undefined, 'Facade Code restarted. Try again');
+				throw new DaemonError(vscode.l10n.t('Facade Code restarted'),
+					'unavailable', { reason: 'unavailable' }, undefined, undefined, 'Facade Code restarted', vscode.l10n.t('Try again.'));
 			}
 			const connection = this.connection;
 			if (!connection?.active) {
@@ -148,6 +148,23 @@ class Link implements FrameworkLink {
 	notify(op: 'agent.type', args: RawInputArgs): boolean {
 		if (!this.hello?.ops.includes(op)) { return false; }
 		return this.connection?.notify('call', { op, args }) ?? false;
+	}
+
+	/** WIN-21: dispatch one request on the current connection before closing its socket. */
+	async stopOnClose(args: EditorCalls['agent.stop']['args']): Promise<void> {
+		const connection = this.connection;
+		if (!connection?.active) { throw connectionClosed(); }
+		if (!this.hello?.ops.includes('agent.stop')) { throw unsupported(); }
+		await new Promise<void>((resolve, reject) => connection.send('call', { op: 'agent.stop', args }, outcome => {
+			if (outcome.error) {
+				if (!this.stop.signal.aborted) { this.options.log(outcome.error.english); }
+				return;
+			}
+			const { items } = outcome.result as EditorCalls['agent.stop']['result'];
+			for (const item of items) {
+				if (item.status === 'failed') { this.options.log(item.error.message); }
+			}
+		}, error => error ? reject(error) : resolve()));
 	}
 
 	watch<Topic extends EditorTopic>(topic: Topic, args: DaemonTopics[Topic]['args'],
@@ -327,7 +344,7 @@ class Link implements FrameworkLink {
 			}
 			const result = outcome.result as WatchResult | undefined;
 			if (!result || !Number.isSafeInteger(result.watch) || result.watch < 0 || this.byNumber.has(result.watch)) {
-				this.watchRefused(watching, request.topic, incompatible('Facade Framework returned an invalid watch ID.'));
+				this.watchRefused(watching, request.topic, new DaemonError(vscode.l10n.t('the background service returned an invalid response'), 'internal', { reason: 'internal' }, undefined, undefined, 'Facade Framework returned an invalid watch ID.'));
 				return;
 			}
 			const { watch, snapshot } = result;

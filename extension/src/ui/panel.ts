@@ -340,10 +340,10 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 			resumeAgent: vscode.l10n.t("Resume Agent"),
 			showAllAgents: vscode.l10n.t("Show All Agents"),
 			// The empty panel, for why it is empty (VIEW-6)
-			noRunningAgents: vscode.l10n.t("No agents are running. Select New Agent to start one or Resume Agent to continue a previous session."),
-			otherAgent: vscode.l10n.t("No agents match the current filter, but 1 agent is running elsewhere. Click Show All Agents to view it, or New Agent to start one."),
+			noRunningAgents: vscode.l10n.t("No agents are running. Start a new agent or resume a previous session."),
+			otherAgent: vscode.l10n.t("Your current filter hides the only running agent. Select Show All Agents to see it."),
 			// {0} is how many running agents the filter hides, 2 or more
-			otherAgents: vscode.l10n.t("No agents match the current filter, but {0} agents are running elsewhere. Click Show All Agents to view them, or New Agent to start one."),
+			otherAgents: vscode.l10n.t("Your current filter hides all {0} running agents. Select Show All Agents to see them."),
 			// When an agent started, in its details (VIEW-36). {0} is how long ago: just now, 5 mins ago, 2 hrs ago
 			started: vscode.l10n.t("Started {0}"),
 			// What a screen reader hears before each line of a card's details and in its description (VIEW-37, VIEW-39)
@@ -355,19 +355,19 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 			// The short ages shown in the panel (VIEW-36); {0} is the number of units
 			ago: {
 				now: vscode.l10n.t("just now"),
-				secs: vscode.l10n.t("{0} secs ago"),
-				min: vscode.l10n.t("{0} min ago"),
-				mins: vscode.l10n.t("{0} mins ago"),
-				hr: vscode.l10n.t("{0} hr ago"),
-				hrs: vscode.l10n.t("{0} hrs ago"),
+				secs: vscode.l10n.t("{0} seconds ago"),
+				min: vscode.l10n.t("{0} minute ago"),
+				mins: vscode.l10n.t("{0} minutes ago"),
+				hr: vscode.l10n.t("{0} hour ago"),
+				hrs: vscode.l10n.t("{0} hours ago"),
 				day: vscode.l10n.t("{0} day ago"),
 				days: vscode.l10n.t("{0} days ago"),
-				wk: vscode.l10n.t("{0} wk ago"),
-				wks: vscode.l10n.t("{0} wks ago"),
-				mo: vscode.l10n.t("{0} mo ago"),
-				mos: vscode.l10n.t("{0} mos ago"),
-				yr: vscode.l10n.t("{0} yr ago"),
-				yrs: vscode.l10n.t("{0} yrs ago")
+				wk: vscode.l10n.t("{0} week ago"),
+				wks: vscode.l10n.t("{0} weeks ago"),
+				mo: vscode.l10n.t("{0} month ago"),
+				mos: vscode.l10n.t("{0} months ago"),
+				yr: vscode.l10n.t("{0} year ago"),
+				yrs: vscode.l10n.t("{0} years ago")
 			}
 		};
 		return `<!DOCTYPE html>

@@ -23,7 +23,7 @@ const machine = '00000000-0000-4000-8000-000000000001';
 const vscode = {
 	l10n: {
 		t: (text: string, ...args: unknown[]) => {
-			const translated = text === 'Facade Code did not respond in {0} seconds' ? 'No response in {0} seconds (localized)' : text;
+			const translated = text === 'Facade Code did not respond within {0} seconds' ? 'No response in {0} seconds (localized)' : text;
 			return translated.replace(/\{(\d+)\}/g, (_, index: string) => String(args[Number(index)]));
 		},
 	},
@@ -103,10 +103,10 @@ suite('Facade Framework connection (WIN-10)', () => {
 			message: 'Host key verification failed.', command: ['facade', 'machine', 'add', '--home', '/srv/my facade', 'me@lab']
 		} } });
 		const unreached = errorOf({ code: -32000, message: 'lab is not reachable.', data: { reason: 'unavailable', details: { unreached: ['lab-id'] } } });
-		assert.deepStrictEqual([signIn.message, signIn.english, signIn.reason], [
-			'SSH needs interaction. Run \'facade machine add --home "/srv/my facade" me@lab\'.',
-			'SSH needs interaction. Run \'facade machine add --home "/srv/my facade" me@lab\'.', 'ssh_interaction_required'
+		assert.deepStrictEqual([signIn.message, signIn.nextStep, signIn.reason], [
+			'SSH needs interaction.', `Run 'facade machine add --home "/srv/my facade" me@lab' in a terminal.`, 'ssh_interaction_required'
 		]);
+		assert.strictEqual(signIn.english, signIn.message + ' ' + signIn.nextStep);
 		assert.deepStrictEqual([unreached.message, unreached.reason], ['lab is not reachable.', 'unavailable']);
 	});
 
@@ -297,7 +297,7 @@ suite('Facade Framework connection (WIN-10)', () => {
 				} else {
 					await assert.rejects(connection, {
 						message: 'No response in 1 seconds (localized)',
-						english: 'Facade Code did not respond in 1 seconds',
+						english: 'Facade Code did not respond within 1 seconds',
 					});
 				}
 			} finally {
@@ -447,7 +447,7 @@ suite('Facade Framework connection (WIN-10)', () => {
 				settingsPath = 'relative/facade.json';
 				await edit();
 				assert.strictEqual(opened.length, 2);
-				assert.deepStrictEqual(errors, ['Could not open facade.json: Facade Code did not provide its path.']);
+				assert.deepStrictEqual(errors, ['Facade Code could not find the path to facade.json. Open the file manually from your Facade Code data folder.']);
 			} finally {
 				registration.dispose();
 				link.dispose();

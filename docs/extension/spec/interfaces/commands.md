@@ -5,7 +5,7 @@
 Facade Extension's commands are how a person acts on agents from VS Code: its view's title bar, its `…` menu, a
 card's menu and buttons, the Command Palette and the Settings page all run them. This document is their contract:
 every command the extension contributes, its ID and title, where it is offered and when, what it acts on, the
-context keys behind those conditions, the one setting `facade.home`, the schema it gives `facade.json`, the commands
+context keys behind those conditions, the window settings `facade.home` and `facade.stopAgentsOnWindowClose`, the schema it gives `facade.json`, the commands
 its two parts call between them, and the commands only the integration build has. What each command does is the rule
 its row names. People bind keys to these IDs and call them from their own settings, so an ID, a title or an argument
 here changes only as a published contract does ([DEV-9](../../islands/engineering.md)).
@@ -60,9 +60,9 @@ flowchart LR
     tab of its own.
 12. **CMD-12** Where that file is still missing, Edit in facade.json first asks Facade Framework for this machine's
     CLIs, so that Facade Framework writes its commented template, and then opens the file. The extension writes no
-    file itself, and each failure is one sentence.
-13. **CMD-13** `facade.home` is Facade Extension's only setting: a machine setting holding a path, shown as
-    `~/.facade` when unset. There is no setting for CLIs, models, waits, tools or worktrees.
+    file itself. Each failure gives its reason and a next step.
+13. **CMD-13** `facade.home` is a machine setting holding a path, shown as
+    `~/.facade` when unset. The next setting, `facade.stopAgentsOnWindowClose`, has window scope and offers `workspaceanddescendants` (default), `workspace`, `auto`, and `none` in that order (WIN-21). There is no setting for CLIs, models, waits, tools or worktrees.
 14. **CMD-14** The extension gives every file named `facade.json` the schema `media/settings.schema.json`, which
     checks the file as Facade Framework reads it ([settings](../../../framework/spec/interfaces/settings.md)) while
     it is typed: VS Code's editing help, aligned with Facade Framework's rules, which alone decide.
@@ -105,7 +105,7 @@ The same actions have other ways in, which do not run these commands but do what
 | Rename Agent... | F2 on the panel's card ([VIEW-54](../panel.md)) |
 | Pin Agent, Unpin Agent | The card's Pin button ([VIEW-12](../panel.md)) |
 | Show Agent Details | The card's ⓘ ([VIEW-32](../panel.md)) |
-| Open Settings | New Agent's `No Usable CLI` row ([PICK-20](../pickers.md)); the notification of an unusable `facade.home` opens the same tab at that setting ([WIN-6](../window.md)) |
+| Open Settings | New Agent's `Open Settings` row ([PICK-20](../pickers.md)); the notification of an unusable `facade.home` opens the same tab at that setting ([WIN-6](../window.md)) |
 | Edit in facade.json | The link in `facade.home`'s description; an error notification the settings file caused ([EXT-11](../overview.md)); the warning New Agent shows for a problem of the settings file ([PICK-20](../pickers.md)) |
 
 Each menu groups its items as the editor draws groups, with a line between groups:
@@ -158,9 +158,9 @@ file of its own, not even an empty `{}`. The file opens as a kept tab, not a pre
 
 | Failure | Sentence |
 | --- | --- |
-| Facade Framework cannot be asked | `Could not open facade.json: {0}.` |
-| Its status names no absolute path | `Could not open facade.json: Facade Code did not provide its path.` |
-| Its list of CLIs fails, or the editor cannot open the file | `Could not open {0}: {1}.`, the file written from `~` where it is in the home folder |
+| Facade Framework cannot be asked | `Facade Code could not open facade.json: {0}. Please resolve the issue and try again.` A more specific recovery instruction from Framework takes precedence. |
+| Its status names no absolute path | `Facade Code could not find the path to facade.json. Open the file manually from your Facade Code data folder.` |
+| Its list of CLIs fails, or the editor cannot open the file | `Facade Code could not open "{0}": {1}. Please resolve the issue and try again.` The path is relative to `~` inside the home folder. A more specific recovery instruction takes precedence. |
 
 ### Settings
 
@@ -273,7 +273,7 @@ alone does; the page's probe is compiled out of the shipped page too.
 | CMD-10 | WHEN the person runs Open Settings, THE extension MUST open VS Code's Settings at its section with `workbench.action.openSettings2` in a local window AND `workbench.action.openRemoteSettings` in a remote one; WHERE the window is remote AND `workbench.settings.editor` is `json`, IT MUST run Edit in facade.json instead. | `extension/src/host/framework/settings.ts` `openSettingsOf`, `openFacadeSettings` | `extension/src/test/host.activation.test.ts` `Open Settings opens Facade Extension's section on the User tab, or the Remote tab in a remote window…`, `in a remote window, Open Settings opens the Remote tab of the editor's Settings…` | implemented |
 | CMD-11 | WHEN the person runs Edit in facade.json, THE extension MUST ask Facade Framework's `daemon.status` for `settings_file` AND open that file in an editor tab that is not a preview. | `extension/src/host/framework/settings.ts` `frameworkSettings` | `extension/src/test/frameworkConnection.test.ts` `…Edit in facade.json uses the live status path and asks Framework to create only a missing file`; `extension/src/test/configuration.test.ts` `…editing a missing settings file uses Framework’s commented template and preserves saved edits` | implemented |
 | CMD-12 | IF the file `daemon.status` names is missing, THEN Edit in facade.json MUST first call Facade Framework's `cli.list` for this machine, so that Facade Framework writes its template (SET-2), AND then open the file; THE extension MUST NOT write the file itself; IF a step fails, THEN IT MUST show the failure's sentence of the failures table AND open nothing. | `extension/src/host/framework/settings.ts` `frameworkSettings`; `extension/src/host/framework/index.ts` `activateFramework` (`listClis`) | `extension/src/test/configuration.test.ts` `…editing a missing settings file uses Framework’s commented template and preserves saved edits`, `…a failed Framework read reports the error without creating an empty settings file`; `extension/src/test/frameworkConnection.test.ts` `…Edit in facade.json uses the live status path and asks Framework to create only a missing file` | implemented |
-| CMD-13 | THE manifest MUST contribute `facade.home` as its only setting: a `machine` string, shown `~/.facade`, accepting an empty value, `~/`, `~\`, `/`, a drive or a share, with its problem and description as the settings table gives them. | `extension/package.json` `contributes.configuration`; `extension/l10n/package.nls.json` `config.home`, `config.home.pattern` | `extension/src/test/catalog.test.ts` `settings retain Facade Home, link to facade.json, and keep its schema…` | implemented |
+| CMD-13 | THE manifest MUST contribute `facade.home` as a `machine` string, shown `~/.facade`, accepting an empty value, `~/`, `~\`, `/`, a drive or a share, with its problem and description as the settings table gives them. | `extension/package.json` `contributes.configuration`; `extension/l10n/package.nls.json` `config.home`, `config.home.pattern` | `extension/src/test/catalog.test.ts` `settings retain Facade Home, link to facade.json, and keep its schema…` | implemented |
 | CMD-14 | THE manifest MUST associate `**/facade.json` with `media/settings.schema.json`, AND the schema MUST accept what Facade Framework's reader accepts and refuse what it refuses: its top-level settings, entry fields, types, icons and the names of added CLIs (SET-4, SET-7, SET-8). | `extension/package.json` `contributes.jsonValidation`; `extension/media/settings.schema.json` `properties.clis.propertyNames`, `definitions`; `ci/inventory_extension.py` `_settings` checks the settings and fields | `extension/src/test/catalog.test.ts` `settings retain Facade Home, link to facade.json, and keep its schema…`, `…the settings schema reserves Grok Build’s ID and name and accepts agent as an added CLI` | implemented |
 | CMD-15 | THE Window Component MUST register `facade.window.identity`, `facade.window.terminalOwner`, `facade.window.legacyInstance` and `facade.window.terminals` without contributing them, AND each MUST answer nothing for a session ID other than its own editor session's. | `extension/src/base/windowIdentity.ts` `WINDOW_IDENTITY_COMMAND`, `WINDOW_TERMINAL_OWNER_COMMAND`, `WINDOW_LEGACY_INSTANCE_COMMAND`, `WINDOW_TERMINALS_COMMAND`; `extension/src/host/window.ts` `activate`; `extension/src/host/windowTerminals.ts` `WindowTerminals.request` | `extension/src/test/host.activation.test.ts` `the identity command answers the current session with the persisted window token and component version, refuses stale sessions…` | implemented |
 | CMD-16 | WHERE the build defines `FACADE_TEST_MODE` as true, THE extension MUST register `facade.state`, `facade.selectRow`, `facade.openAgent` and `facade.probe`; THE shipped build AND every manifest MUST hold none of them. | `extension/src/ui/catalog.ts` `TEST_COMMANDS`; `extension/src/ui/commands/panel.ts` `registerTestUi`; `extension/scripts/build-it.mjs` | `extension/src/test/catalog.test.ts` `the integration build adds only state, selectRow, openAgent and probe, which no manifest lists…`; `extension/scripts/package.test.mjs` `production manifest and executable bundles include Stop and exclude integration commands and the CLI fixture…` | implemented |
@@ -284,7 +284,7 @@ alone does; the page's probe is compiled out of the shipped page too.
   register are the same fifteen.
 - Every command title has one English text in `extension/l10n/package.nls.json` and one in each language.
 - A command on one agent never acts on a card other than the one its argument or the selection names.
-- `facade.home` is the only setting; `facade.json` holds everything else.
+- The settings are `facade.home` and `facade.stopAgentsOnWindowClose`. `facade.json` configures Framework.
 - No test command reaches a shipped package.
 
 ### Change guide

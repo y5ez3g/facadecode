@@ -15,7 +15,18 @@ export function notificationText(text: string): string {
 	const line = text.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
 	const neutral = line.replace(/\]\(/g, ']​(').replace(/\b(command|vscode|vscode-insiders):/gi, '$1​:');
 	const points = [...neutral];
-	return points.length <= NOTIFICATION_LIMIT ? neutral : `${points.slice(0, NOTIFICATION_LIMIT - 1).join('')}…`;
+	if (points.length <= NOTIFICATION_LIMIT) { return neutral; }
+	// Keep the final instruction visible when a name, file path or external error consumes the first sentence.
+	const sentences = [...new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(neutral)];
+	const last = sentences.at(-1);
+	if (last && last.index > 0) {
+		const separator = neutral.slice(0, last.index).match(/\s+$/u)?.[0] ?? '';
+		const tail = [...last.segment];
+		const keep = Math.min(tail.length, NOTIFICATION_LIMIT - 40);
+		const ending = keep === tail.length ? last.segment : tail.slice(0, keep - 1).join('') + '…';
+		return points.slice(0, NOTIFICATION_LIMIT - keep - separator.length - 1).join('') + '…' + separator + ending;
+	}
+	return points.slice(0, NOTIFICATION_LIMIT - 1).join('') + '…';
 }
 
 /** Shows one notification with the given actions and resolves to the chosen action (EXT-10). */

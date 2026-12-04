@@ -125,7 +125,7 @@ function inPickerOrder<T extends { readonly location: Placed }>(rows: readonly T
 	})));
 	groups.sort(byName);
 	const rest = named.filter(each => !led.has(each) && each.row.location.kind !== 'worktree');
-	const home = rest.filter(each => each.name === '~' && each.row.location.kind === 'folder');
+	const home = rest.filter(each => each.row.location.kind === 'folder' && each.row.location.machine === hostMachineId && isEqualPath(each.path, os.homedir()));
 	const folders = rest.filter(each => !home.includes(each)).sort(byName);
 	return [...groups.flatMap(group => group.rows), ...folders, ...home].map(each => each.row);
 }

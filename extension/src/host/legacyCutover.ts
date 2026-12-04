@@ -71,6 +71,7 @@ interface ObservedRun {
 
 interface CutoverRecord {
 	readonly version: 1;
+	readonly announcedRustEngine?: true;
 	readonly runs: readonly ObservedRun[];
 	readonly snapshots: Readonly<Record<string, readonly Pin[]>>;
 	readonly recoveries?: Readonly<Record<string, RecoveryRecord>>;
@@ -96,6 +97,8 @@ export interface StoppedRun {
 }
 
 export interface LegacyStop {
+	/** WIN-29: this window claimed the home-wide announcement for the engine upgrade. */
+	readonly announce?: true;
 	/** Each run whose exit is confirmed. */
 	readonly stopped: readonly StoppedRun[];
 	/** Each run asked to stop whose exit the supervisor could not confirm: its session stays fenced. */
@@ -462,20 +465,22 @@ async function stopAt(home: string, owner: string, listing: Listing, runs: reado
  * WIN-26: stops this workspace's legacy agents, and no other workspace's, and confirms each exit. The workspace's
  * saved Pins are frozen first, because a released window of the same workspace that is still open can drop a Pin as its agent ends.
  */
-export async function stopLegacyRuns(home: string, owner: string): Promise<LegacyStop> {
+export async function stopLegacyRuns(home: string, owner: string, upgrading = false): Promise<LegacyStop> {
 	return withLongFileLock(journal(home), async () => {
 		const before = readCutover(home);
+		const announce = upgrading && !before.announcedRustEngine;
+		const notice = announce ? { announce: true as const } : {};
 		const ours = (row: ObservedRun) => row.owner === owner;
 		const fresh = await scan(home, before);
 		const facts = [...fresh.unavailable, ...fresh.listings.flatMap(listing => listing.unavailable ? [listing.unavailable] : [])];
-		let record = await reconcile(before, fresh, ours);
+		let record = await reconcile(announce ? { ...before, announcedRustEngine: true } : before, fresh, ours);
 		const reconciled = record;
 		const live = fresh.listings.map(listing => ({ listing, runs: listing.runs.filter(row => row.owner === owner && !row.exited)
 			.map(row => reconciled.runs.find(each => runKey(each) === runKey(observed(listing, row))))
 			.filter((run): run is ObservedRun => run !== undefined && run.stop !== 'confirmed') })).filter(each => each.runs.length);
 		if (!live.length) {
 			save(home, before, record);
-			return { stopped: [], unconfirmed: [], facts };
+			return { stopped: [], unconfirmed: [], facts, ...notice };
 		}
 		if (!frozenPins(record, owner)) {
 			const source = readLegacyPins(legacyStateFile(home, owner)) ?? { pins: [], unrecognized: [] };
@@ -508,7 +513,7 @@ export async function stopLegacyRuns(home: string, owner: string): Promise<Legac
 			stopped.push({ run: run.run, cli: identity?.cli ?? '', cwd: identity?.cwd ?? '', sessionId: identity?.sessionId,
 				pin: pinOf(pins, identity)?.id, ...identity?.name ? { name: identity.name } : {} });
 		}
-		return { stopped, unconfirmed, facts };
+		return { stopped, unconfirmed, facts, ...notice };
 	}, JOURNAL_WAIT_MS);
 }
 

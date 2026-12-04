@@ -217,8 +217,8 @@ async function restored(before: RunningAgent): Promise<RunningAgent> {
 }
 
 /** An agent Facade Framework starts for a terminal in `folder`, not for this window: its full reference. */
-async function startForTerminal(folder: string, name: string): Promise<string> {
-	const user = path.join(path.dirname(OUT), 'terminal-agent-home');
+export async function startForTerminal(folder: string, name: string): Promise<string> {
+	const user = path.join(path.dirname(process.env.FACADE_IT_RECORD!), 'terminal-agent-home');
 	fs.mkdirSync(user, { recursive: true });
 	// The Windows Node fixture needs SystemRoot to initialize its random number generator
 	const systemRoot = process.platform === 'win32' ? process.env.SystemRoot : undefined;
@@ -264,6 +264,8 @@ export async function activate(): Promise<void> {
 		const steps: Step[] = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8').trim().split('\n').map(line => JSON.parse(line) as Step) : [];
 		const began = steps.find(step => step.phase === 'started');
 		if (!began) {
+			// WIN-21: this journey exercises the window-independent session using the explicit keep-running option.
+			await vscode.workspace.getConfiguration('facade').update('stopAgentsOnWindowClose', 'none', vscode.ConfigurationTarget.Workspace);
 			const card = await newCard();
 			const agent = await running(aliasOf(card).slice(1));
 			await pin(card);

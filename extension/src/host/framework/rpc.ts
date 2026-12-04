@@ -25,11 +25,11 @@ export interface DaemonOptions {
 
 /** How a window's start failed (WIN-15 to WIN-17). `program`: Facade Framework's program itself could not be run. */
 export type StartupFailure = { kind: 'windowsSecurity' } | { kind: 'version' }
-	| { kind: 'missing' } | { kind: 'otherUser'; folder: string } | { kind: 'other'; reason: string; reloadHelps: boolean; program: boolean };
+	| { kind: 'missing' } | { kind: 'otherUser' | 'notFolder' | 'symbolicLink'; folder: string } | { kind: 'other'; reason: string; reloadHelps: boolean; program: boolean };
 
-class SocketFolderOwnerError extends Error {
-	constructor(readonly folder: string) {
-		super(`Facade Framework will not connect: ${folder} is not a folder of this user.`);
+class SocketFolderError extends Error {
+	constructor(readonly kind: 'otherUser' | 'notFolder' | 'symbolicLink', readonly folder: string) {
+		super(`Facade Framework refused the socket folder ${folder}: ${kind}.`);
 	}
 }
 
@@ -49,8 +49,8 @@ class ConnectionError extends DaemonError {
 export function startupFailureOf(error: unknown): StartupFailure {
 	let program = false;
 	while (error instanceof Error) {
-		if (error instanceof SocketFolderOwnerError) {
-			return { kind: 'otherUser', folder: error.folder };
+		if (error instanceof SocketFolderError) {
+			return { kind: error.kind, folder: error.folder };
 		}
 		if (error instanceof DaemonError && error.reason === 'protocol_incompatible') { return { kind: 'version' }; }
 		if (error instanceof ProgramStartError) {
@@ -93,8 +93,10 @@ function socketFolderIsOurs(dir: string): boolean {
 		}
 		throw err;
 	}
-	if (!stat.isDirectory() || stat.uid !== (process.getuid?.() ?? os.userInfo().uid)) {
-		throw new SocketFolderOwnerError(dir);
+	if (stat.isSymbolicLink()) { throw new SocketFolderError('symbolicLink', dir); }
+	if (!stat.isDirectory()) { throw new SocketFolderError('notFolder', dir); }
+	if (stat.uid !== (process.getuid?.() ?? os.userInfo().uid)) {
+		throw new SocketFolderError('otherUser', dir);
 	}
 	return true;
 }
@@ -125,8 +127,8 @@ export function isConnectionError(error: unknown): boolean {
 
 export function responseTimeout(ms: number, reloadHelps = true): DaemonError {
 	const seconds = Math.max(1, Math.ceil(ms / 1_000));
-	return new ConnectionError(vscode.l10n.t('Facade Code did not respond in {0} seconds', seconds),
-		`Facade Code did not respond in ${seconds} seconds`, reloadHelps);
+	return new ConnectionError(vscode.l10n.t('Facade Code did not respond within {0} seconds', seconds),
+		`Facade Code did not respond within ${seconds} seconds`, reloadHelps);
 }
 
 /**
@@ -135,18 +137,13 @@ export function responseTimeout(ms: number, reloadHelps = true): DaemonError {
  */
 export function errorOf(body: ErrorBody | undefined): DaemonError {
 	const data = body?.data && typeof body.data.reason === 'string' ? body.data : { reason: 'internal' as const };
-	const message = body?.message;
-	if (typeof message !== 'string' || !message.trim()) {
-		return new DaemonError(vscode.l10n.t('Facade Code returned an error'), data.reason, data, body?.code,
-			undefined, 'Facade Code returned an error');
-	}
+	const message = body?.message?.trim();
 	const command = data.details?.command;
-	if (!Array.isArray(command) || !command.length || !command.every(word => typeof word === 'string')) {
-		return new DaemonError(message, data.reason, data, body?.code);
-	}
-	const shown = command.map(word => /[\s'"]/u.test(word) ? JSON.stringify(word) : word).join(' ');
-	return new DaemonError(`${message.trim()} ${vscode.l10n.t("Run '{0}'.", shown)}`, data.reason, data, body?.code,
-		undefined, `${message.trim()} Run '${shown}'.`);
+	const shown = Array.isArray(command) && command.length && command.every(word => typeof word === 'string')
+		? command.map(word => /[\s'"]/u.test(word) ? JSON.stringify(word) : word).join(' ') : undefined;
+	const next = shown ? vscode.l10n.t("Run '{0}' in a terminal.", shown) : !message ? vscode.l10n.t('Try again.') : undefined;
+	return new DaemonError(message || vscode.l10n.t('no error details were provided'), data.reason, data, body?.code,
+		undefined, [message || 'no error details were provided', shown && `Run '${shown}' in a terminal.`].filter(Boolean).join(' '), next);
 }
 
 function startupRefusal(stdout: string): DaemonError | undefined {
@@ -305,14 +302,15 @@ export class Connection {
 	}
 
 	/** Sends a request and answers with its response: `settle` runs as the response is read, before any later line is. */
-	send(method: string, params: object, settle: (outcome: Outcome) => void): void {
+	send(method: string, params: object, settle: (outcome: Outcome) => void, written?: (error?: Error | null) => void): void {
 		if (!this.active) {
+			written?.(connectionClosed());
 			settle({ error: connectionClosed() });
 			return;
 		}
 		const id = this.nextId++;
 		this.pending.set(id, settle);
-		this.write({ jsonrpc: '2.0', id, method, params });
+		this.write({ jsonrpc: '2.0', id, method, params }, written);
 	}
 
 	ask(method: string, params: object, waitMs?: number): Promise<unknown> {
@@ -337,8 +335,8 @@ export class Connection {
 		this.socket.destroy();
 	}
 
-	private write(message: object): void {
-		this.socket.write(JSON.stringify(message) + '\n');
+	private write(message: object, written?: (error?: Error | null) => void): void {
+		this.socket.write(JSON.stringify(message) + '\n', written);
 	}
 
 	private line(line: string): void {

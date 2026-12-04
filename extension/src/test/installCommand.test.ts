@@ -95,7 +95,7 @@ suite("Install 'facade' Command in PATH (TAB-42)", () => {
 				await first.command.installFacadeCommand();
 				assert.deepStrictEqual(first.modals, [{
 					message: "Install the 'facade' command in PATH?",
-					detail: "Add /opt/facade home/framework/bin to PATH in ~/.profile, ~/.bashrc. Open a new terminal to use 'facade'.",
+					detail: "This will add /opt/facade home/framework/bin to PATH in ~/.profile, ~/.bashrc. Open a new terminal to use 'facade'.",
 					buttons: ['Install']
 				}]);
 				assert.ok(!fs.existsSync(path.join(temp.dir, '.profile')) && first.command.facadeCommandMissing(), 'a dismissed modal changes nothing');
@@ -144,7 +144,7 @@ suite("Install 'facade' Command in PATH (TAB-42)", () => {
 			await waitFor(() => contexts.length > 0);
 			assert.strictEqual(command.facadeCommandMissing(), true);
 			await command.installFacadeCommand();
-			assert.deepStrictEqual(modals.map(each => each.detail), [`Add ${WINDOWS_FOLDER} to your user PATH. Restart VS Code to use 'facade'.`]);
+			assert.deepStrictEqual(modals.map(each => each.detail), [`This will add ${WINDOWS_FOLDER} to your user PATH. Restart VS Code to use 'facade'.`]);
 			assert.strictEqual(writes.length, 1);
 			const [write] = writes;
 			assert.deepStrictEqual([write.file, write.args.slice(0, 3)], ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command']]);
@@ -161,7 +161,7 @@ suite("Install 'facade' Command in PATH (TAB-42)", () => {
 			const { command, contexts, notices } = installCommand(world, WINDOWS_FOLDER);
 			await waitFor(() => contexts.length > 0);
 			await command.installFacadeCommand();
-			assert.deepStrictEqual(notices, ["Could not install the 'facade' command in PATH: Access to the registry key is denied."]);
+			assert.deepStrictEqual(notices, ["Facade Code could not install the 'facade' command in PATH: Access to the registry key is denied. Please resolve the issue and try again."]);
 			assert.strictEqual(command.facadeCommandMissing(), true);
 		});
 	});

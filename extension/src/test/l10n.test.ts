@@ -65,8 +65,8 @@ suite('Localization: every text in every language (DEV-18)', () => {
 
 	test('VIEW-25: the card\'s renamed words are in every bundle under their new English texts, and no bundle keeps an old one', () => {
 		const renamed: readonly (readonly [old: string, now: string])[] = [
-			['Needs permission', 'Permission required'],
-			['Permission needed', 'Permission required'],
+			['Needs permission', 'Approval required'],
+			['Permission needed', 'Approval required'],
 			['Needs sign-in', 'Sign-in required'],
 			['Sign-in needed', 'Sign-in required'],
 			['Needs an answer', 'Input required'],
@@ -79,8 +79,8 @@ suite('Localization: every text in every language (DEV-18)', () => {
 			['Process exited · code {0}', 'exit code {0}'],
 			['Terminated by signal {0}', 'stopped by {0}'],
 			['Process terminated · {0}', 'stopped by {0}'],
-			['Could not confirm that it stopped', 'Facade Code did not confirm the agent stopped'],
-			['Stop unconfirmed · check process', 'Facade Code did not confirm the agent stopped'],
+			['Could not confirm that it stopped', 'Facade Code could not confirm whether {0} stopped. Check whether the agent is still running before trying again.'],
+			['Stop unconfirmed · check process', 'Facade Code could not confirm whether {0} stopped. Check whether the agent is still running before trying again.'],
 			['Collaboration off · replace .cmd with CLI in facade.json', 'Facade tools unavailable'],
 			['Facade Framework tools unavailable · replace .cmd with CLI in facade.json', 'Facade tools unavailable'],
 			['Collaboration stopped · end and resume', 'Facade tools disconnected'],
@@ -92,8 +92,8 @@ suite('Localization: every text in every language (DEV-18)', () => {
 			['Collaboration off · file creation failed', 'Facade tools unavailable'],
 			['Facade Framework tools unavailable · file creation failed', 'Facade tools unavailable'],
 			['Your last input: {0}', 'Last input: {0}'],
-			['Status unavailable · check terminal', 'State unavailable: check terminal'],
-			['State unavailable · check terminal', 'State unavailable: check terminal'],
+			['Status unavailable · check terminal', 'Status unavailable: check terminal'],
+			['State unavailable · check terminal', 'Status unavailable: check terminal'],
 			['No initial status · check terminal', 'Startup timed out: check terminal'],
 			['No initial state · check terminal', 'Startup timed out: check terminal'],
 			['Error · {0}', 'Error: {0}']
@@ -121,9 +121,9 @@ suite('Localization: every text in every language (DEV-18)', () => {
 		};
 		const ids = new Set([
 			'Saved CLI Sessions',
-			'No agents or saved sessions available to resume',
+			'No agents or saved sessions are available to resume. Start a new agent.',
 			'no saved session was found',
-			'Removed Pin for {0} because its saved session is no longer available.',
+			'Facade Code unpinned {0} because its saved session is no longer available. Start a new agent.',
 		]);
 		for (const locale of LOCALES) {
 			const texts = textsOf(locale).filter(each => ids.has(each.id));

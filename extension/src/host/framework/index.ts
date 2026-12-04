@@ -80,7 +80,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 	try {
 		const build: unknown = context.extension.packageJSON.facadeFrameworkVersion;
 		if (typeof build !== 'string' || !/^\d+\.\d+\.\d+$/.test(build)) {
-			throw new Error('The extension manifest has no valid facadeFrameworkVersion.');
+			throw new ActivationError(vscode.l10n.t('Facade Code could not start because its version information is invalid. Please reinstall the Facade Code extension.'), undefined, { cause: new Error('The extension manifest has no valid facadeFrameworkVersion.') });
 		}
 		await startDaemon({
 			home: deps.root,
@@ -191,18 +191,21 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			updatesLost: error => {
 				reportedWatchError = error;
 				log.event(`Facade Code stopped receiving agent updates: ${error instanceof DaemonError ? error.english : messageOf(error)}`);
-				void showNotification('error', vscode.l10n.t("Facade Code stopped receiving agent updates: {0}.", clauseOf(messageOf(error))));
+				void showNotification('error', vscode.l10n.t("Facade Code stopped receiving agent updates: {0}. Open Output and select Facade Code for details.", clauseOf(messageOf(error))));
 			}
 		});
+		const logLocationError = (error: unknown) => log.event(`Could not refresh the working locations: ${messageOf(error)}`);
 		disposables.push(human, agents, agents.onDidChange(change => {
 			const facts = change.kind === 'added' ? agents.get(change.run) : undefined;
-			if (facts?.framework) { void locations.agentAt(facts.framework.reference.machine_id, facts.cwd).catch(notifyError); }
+			if (facts?.framework) { void locations.agentAt(facts.framework.reference.machine_id, facts.cwd).catch(logLocationError); }
 		}));
-		stopAgents = () => {
+		stopAgents = async () => {
+			const setting = vscode.workspace.getConfiguration('facade').get('stopAgentsOnWindowClose', 'workspaceanddescendants');
 			agents.dispose();
-			return agents.pendingPinRecovery();
+			await agents.pendingPinRecovery()?.catch(error => log.event(messageOf(error)));
+			await agents.stopOnClose(setting);
 		};
-		void locations.refresh().catch(notifyError);
+		void locations.refresh().catch(logLocationError);
 		const ready = agents.loadWorkspace();
 		void ready.then(async imported => {
 			// Capture the registered predecessor keys before Pin recovery can replace an expired Agent.
@@ -212,7 +215,8 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			if (imported || pins.length || workspace.pendingLegacyPins().length) { await agents.restorePins(); }
 			await legacyUpgrade?.resume({
 				machineId: link.machineId,
-				resume: candidate => agents.resume(candidate),
+				resume: candidate => agents.resumeLegacy(candidate),
+				restoreName: (agent, name) => agents.restoreLegacyName(agent, name),
 				isMissingSession: error => error instanceof DaemonError && error.reason === 'session_not_found',
 				start: async ({ cli, folder, name }) => {
 					let address = '';

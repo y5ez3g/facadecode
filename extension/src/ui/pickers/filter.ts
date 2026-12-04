@@ -16,6 +16,7 @@ type Model = Pick<PanelModel, 'count' | 'currentFilter' | 'filterRows' | 'setFil
 type Item = vscode.QuickPickItem & { readonly does?: 'workspace' | 'all' | FilterPlace; readonly machineName?: string };
 
 export interface FilterDeps {
+	readonly refresh: (places: readonly FilterPlace[]) => Promise<void>;
 	readonly hostMachineId: () => string;
 	/** A machine's name by its ID, for its separator and for searching its locations. */
 	readonly machineName: (machine: string) => string | undefined;
@@ -32,23 +33,23 @@ function counted(words: string, count: number, badges: boolean): Pick<Item, 'des
 }
 
 /** The rows of Filter Agents (PICK-2), with their numbers as the picker opens. */
-function itemsOf(model: Model, deps: FilterDeps, badges: boolean): Item[] {
-	const host = deps.hostMachineId();
-	const first: Item[] = [
+function countItems(model: Model, badges: boolean): Item[] {
+	return [
 		{ label: vscode.l10n.t("All"), ...counted(vscode.l10n.t("Agents on all reachable machines"), model.count({ kind: 'all' }), badges), does: 'all' },
-		{ label: vscode.l10n.t("Auto"), ...counted(vscode.l10n.t("Agents in this workspace or pinned in it"), model.count({ kind: 'workspace' }), badges), does: 'workspace' }
+		{ label: vscode.l10n.t("Auto"), ...counted(vscode.l10n.t("Agents in this workspace or pinned here"), model.count({ kind: 'workspace' }), badges), does: 'workspace' }
 	];
-	const rows = byMachine<FilterRow>(model.filterRows(), host, deps.machineName);
-	const locations = rows.map((row): Item => {
+}
+
+function locationItems(rows: readonly FilterRow[], host: string, nameOf: FilterDeps['machineName'], badges: boolean): Item[] {
+	return byMachine(rows, host, nameOf).map((row): Item => {
 		if (!('location' in row)) { return row; }
 		const location: MachineLocation = row.location;
 		return {
 			...locationItem(location, row.count, host, badges),
 			does: { machine: location.machine, folder: location.path },
-			machineName: deps.machineName(location.machine) || (location.machine === host ? vscode.l10n.t("This machine") : location.machine)
+			machineName: nameOf(location.machine) || (location.machine === host ? vscode.l10n.t("This machine") : location.machine)
 		};
 	});
-	return [...first, ...locations];
 }
 
 function keyOf(does: Item['does']): string {
@@ -82,7 +83,7 @@ export async function pickFilter(model: Model, deps: FilterDeps): Promise<void> 
 	const picker = vscode.window.createQuickPick<Item>();
 	const badges = nativeLook(picker);
 	picker.title = vscode.l10n.t("Filter Agents");
-	picker.placeholder = vscode.l10n.t("Select locations to show in the panel, type to filter");
+	picker.placeholder = vscode.l10n.t("Select which agents to show in the panel");
 	picker.canSelectMany = true;
 	picker.matchOnDescription = true;
 	let items: Item[] = [];
@@ -94,10 +95,14 @@ export async function pickFilter(model: Model, deps: FilterDeps): Promise<void> 
 		picker.selectedItems = next;
 		setting = false;
 	};
-	const fill = () => {
-		items = itemsOf(model, deps, badges);
+	const fill = (next: Item[], selectedFilter: PanelFilterSetting) => {
+		const active = picker.activeItems[0]?.does;
+		items = next;
 		picker.items = items;
-		select(checkedOf(items, model.currentFilter(), deps.hostMachineId()));
+		select(checkedOf(items, selectedFilter, deps.hostMachineId()));
+		search(picker.value ?? '');
+		const restored = active && items.find(item => keyOf(item.does) === keyOf(active));
+		if (restored) { picker.activeItems = [restored]; }
 		picker.busy = false;
 	};
 	/** The rows of machines whose names the search matches are kept whatever it says of them. */
@@ -128,6 +133,37 @@ export async function pickFilter(model: Model, deps: FilterDeps): Promise<void> 
 		}
 		select(next);
 	};
+	let open = true;
+	const load = () => {
+		const host = deps.hostMachineId();
+		const opening = model.filterRows().map(row => ({ ...row }));
+		const names = new Map(opening.map(({ location }) => [location.machine, deps.machineName(location.machine)]));
+		const counts = countItems(model, badges);
+		const show = (rows: readonly FilterRow[], filter: PanelFilterSetting) => fill([...counts, ...locationItems(rows, host, machine => names.get(machine), badges)], filter);
+		show(opening, model.currentFilter());
+		const places = opening.map(({ location }) => ({ machine: location.machine, folder: location.path }));
+		void deps.refresh(places).then(() => {
+			if (!open) { return; }
+			const key = (machine: string, path: string) => keyOf({ machine, folder: path });
+			const fresh = new Map(model.filterRows().map(({ location }) => [key(location.machine, location.path), location]));
+			const updated = opening.map(row => {
+				const old = row.location;
+				const next = fresh.get(key(old.machine, old.path));
+				return next && (next.kind !== old.kind || next.repository !== old.repository || next.mainPath !== old.mainPath)
+					? { ...row, location: next } : row;
+			});
+			if (updated.every((row, index) => row === opening[index])) { return; }
+			const visible = new Set(updated.map(({ location }) => key(location.machine, location.path)));
+			for (const { location } of [...updated]) {
+				const main = location.kind === 'worktree' && location.mainPath && fresh.get(key(location.machine, location.mainPath));
+				if (main && !visible.has(key(main.machine, main.path))) {
+					updated.push({ location: main, count: 0 });
+					visible.add(key(main.machine, main.path));
+				}
+			}
+			show(updated, filterOf(checked));
+		});
+	};
 	const listeners: vscode.Disposable[] = [];
 	try {
 		await new Promise<void>(resolve => {
@@ -149,16 +185,17 @@ export async function pickFilter(model: Model, deps: FilterDeps): Promise<void> 
 				const loaded = model.onDidChange(state => {
 					if (!state.loading) {
 						loaded.dispose();
-						fill();
+						load();
 					}
 				});
 				listeners.push(loaded);
 			} else {
-				fill();
+				load();
 			}
 			picker.show();
 		});
 	} finally {
+		open = false;
 		listeners.forEach(listener => listener.dispose());
 		picker.dispose();
 	}

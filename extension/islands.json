@@ -1,7 +1,7 @@
 {
 	"root": ["extension.ts", "host/framework/index.ts", "host/service.ts", "ui/commands/index.ts"],
 	"migration": ["base/ptydRegistry.ts", "host/implementation.ts", "host/legacyCutover.ts", "host/legacyPins.ts", "host/migration/supervisor.ts", "host/pins.ts"],
-	"shared": ["base/async.ts", "base/connect.ts", "base/errors.ts", "base/files.ts", "base/json.ts", "base/jsonc.ts", "base/lifecycle.ts", "base/lines.ts", "base/lock.ts", "base/ownership.ts", "base/robot.ts", "base/system.ts", "base/tabSpinner.ts", "core/errors.ts", "core/names.ts", "core/ports.ts", "host/notify.ts", "record/paths.ts", "ui/catalog.ts", "ui/pickers/search.ts", "ui/pickers/stepping.ts", "ui/presentation.ts"],
+	"shared": ["base/async.ts", "base/connect.ts", "base/errors.ts", "base/files.ts", "base/json.ts", "base/jsonc.ts", "base/lifecycle.ts", "base/lines.ts", "base/lock.ts", "base/ownership.ts", "base/robot.ts", "base/system.ts", "base/tabSpinner.ts", "core/errors.ts", "core/names.ts", "core/ports.ts", "host/notify.ts", "record/paths.ts", "ui/catalog.ts", "ui/failures.ts", "ui/pickers/search.ts", "ui/pickers/stepping.ts", "ui/presentation.ts"],
 	"islands": {
 		"Facade Framework connection": {
 			"Connection and reconnect": ["host/framework/connection.ts", "host/framework/daemonTypes.ts", "host/framework/rpc.ts"],
@@ -41,16 +41,16 @@
 			"Legacy migration": ["connectWithin"]
 		},
 		"base/errors.ts": {
-			"Agent operations": ["clauseOf", "messageOf"],
+			"Agent operations": ["GuidedError", "StopUnconfirmed", "messageOf"],
 			"Agent pickers": ["clauseOf", "messageOf"],
 			"Card model and filtering": ["messageOf"],
-			"Connection and reconnect": ["clauseOf", "messageOf"],
+			"Connection and reconnect": ["GuidedError", "clauseOf", "messageOf"],
 			"Directory catalog and history": ["messageOf"],
 			"Editor tabs": ["messageOf"],
 			"Legacy migration": ["codeOf", "messageOf"],
 			"New Agent flow": ["clauseOf", "messageOf"],
 			"Root": ["clauseOf", "messageOf"],
-			"Roster and Pins": ["codeOf", "messageOf"],
+			"Roster and Pins": ["GuidedError", "clauseOf", "codeOf", "messageOf"],
 			"Stale tab cleanup": ["messageOf"],
 			"Window identity": ["messageOf"]
 		},
@@ -259,7 +259,8 @@
 			"Legacy migration": ["nextOwnerClaim"]
 		},
 		"record/workspace.ts": {
-			"Legacy migration": ["resolveWorkspaceRecord"]
+			"Legacy migration": ["resolveWorkspaceRecord"],
+			"Root": ["WorkspaceUriError"]
 		},
 		"ui/cardView.ts": {
 			"Webview": ["cardWords"]
@@ -304,6 +305,11 @@
 		"ui/pickers/stepping.ts": {
 			"Agent pickers": ["BACK", "Flow", "pickLoaded"],
 			"New Agent flow": ["BACK", "Flow", "LoadedRows", "pickLoaded"]
+		},
+		"ui/failures.ts": {
+			"Agent operations": ["failureText", "nextStepOf", "withNextStep"],
+			"Agent pickers": ["failureText", "nextStepOf"],
+			"New Agent flow": ["failureText", "nextStepOf", "withNextStep"]
 		},
 		"ui/presentation.ts": {
 			"Agent operations": ["agentTarget"],

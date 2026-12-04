@@ -49,6 +49,10 @@ function uriFile(home: string): string {
 	return path.join(home, 'workspace-uris.json');
 }
 
+export class WorkspaceUriError extends Error {
+	constructor(readonly changed: boolean, message: string, options?: ErrorOptions) { super(message, options); }
+}
+
 function readUris(home: string): WorkspaceUris {
 	let value: unknown;
 	try {
@@ -57,13 +61,14 @@ function readUris(home: string): WorkspaceUris {
 		if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
 			return { version: 1, bindings: {}, owners: {} };
 		}
+		if (error instanceof SyntaxError) { throw new WorkspaceUriError(false, 'Invalid workspace URI ownership record.', { cause: error }); }
 		throw error;
 	}
 	if (!isJsonObject(value) || value.version !== 1 || !isJsonObject(value.bindings) || !isJsonObject(value.owners)
 		|| Object.entries(value.owners).some(([key, uri]) => !WORKSPACE_KEY.test(key) || typeof uri !== 'string' || !uri || normalizedUri(uri) !== uri)
 		|| Object.entries(value.bindings).some(([uri, key]) => !uri || normalizedUri(uri) !== uri || typeof key !== 'string'
 			|| !WORKSPACE_KEY.test(key) || (value.owners as Record<string, unknown>)[key] !== uri)) {
-		throw new Error('Invalid workspace URI ownership record.');
+		throw new WorkspaceUriError(false, 'Invalid workspace URI ownership record.');
 	}
 	return value as unknown as WorkspaceUris;
 }
@@ -118,7 +123,7 @@ export function workspaceRecord(workspaceUri: string, home: string = facadeHome(
 export function keepWorkspaceUri(workspaceUri: string, record: WorkspaceRecord, home: string = facadeHome()): void {
 	const uri = normalizedUri(workspaceUri);
 	if (record.binding.uri !== uri || !validKey(record.key)) {
-		throw new Error('Workspace URI registration does not match its resolved identity.');
+		throw new WorkspaceUriError(false, 'Workspace URI registration does not match its resolved identity.');
 	}
 	if (record.folderless) {
 		return;
@@ -130,7 +135,7 @@ export function keepWorkspaceUri(workspaceUri: string, record: WorkspaceRecord, 
 			return;
 		}
 		if (state.bindings[uri] !== record.binding.key || state.owners[record.key] !== record.binding.previousUri) {
-			throw new Error('Workspace URI ownership changed before this window could register it.');
+			throw new WorkspaceUriError(true, 'Workspace URI ownership changed before this window could register it.');
 		}
 		const previous = state.owners[record.key];
 		if (previous !== undefined && state.bindings[previous] === record.key) {

@@ -9,6 +9,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { clauseOf, messageOf } from '../../base/errors';
 import { COMMANDS } from '../../ui/catalog';
+import { failureText, nextStepOf } from '../../ui/failures';
 import { showNotification } from '../notify';
 
 /** `file` as the person reads it: from their home folder as `~` where it is there. */
@@ -55,7 +56,7 @@ export async function openSettingsOf(extensionId: string): Promise<void> {
 }
 
 /**
- * Open the execution host's actual settings file on demand (CMD-11). A failure is one sentence (EXT-12):
+ * Open the execution host's actual settings file on demand (CMD-11). An error describes the failure and its next step (EXT-13):
  * `open` rejects with it and the command shows it.
  */
 export function frameworkSettings(options: { readonly status: () => Promise<{ readonly settings_file: string }>; readonly listClis: () => Promise<unknown> }): {
@@ -67,10 +68,11 @@ export function frameworkSettings(options: { readonly status: () => Promise<{ re
 		try {
 			({ settings_file: file } = await options.status());
 		} catch (error) {
-			throw new Error(vscode.l10n.t("Could not open facade.json: {0}.", clauseOf(messageOf(error))));
+			throw new Error(nextStepOf(error) ? failureText('open', 'facade.json', error)
+				: vscode.l10n.t("Facade Code could not open facade.json: {0}. Please resolve the issue and try again.", clauseOf(messageOf(error))), { cause: error });
 		}
 		if (!path.isAbsolute(file)) {
-			throw new Error(vscode.l10n.t("Could not open facade.json: Facade Code did not provide its path."));
+			throw new Error(vscode.l10n.t("Facade Code could not find the path to facade.json. Open the file manually from your Facade Code data folder."));
 		}
 		const shown = shownFile(file);
 		try {
@@ -78,7 +80,8 @@ export function frameworkSettings(options: { readonly status: () => Promise<{ re
 			if (!fs.existsSync(file)) { await options.listClis(); }
 			await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
 		} catch (error) {
-			throw new Error(vscode.l10n.t("Could not open {0}: {1}.", shown, clauseOf(messageOf(error))));
+			throw new Error(nextStepOf(error) ? failureText('open', shown, error)
+				: vscode.l10n.t('Facade Code could not open "{0}": {1}. Please resolve the issue and try again.', shown, clauseOf(messageOf(error))), { cause: error });
 		}
 	};
 	return {

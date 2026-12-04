@@ -21,7 +21,8 @@ suite('Facade Framework agents: a reload brings the pinned tabs back (TAB-36)', 
 		const fresh = pin('a1', requestId);
 		const expired = pin('a2', expiredId);
 		const undated = pin('a3', 'start-legacy');
-		let pins = [fresh, expired, undated];
+		const blocked = pin('a5', requestId);
+		let pins = [fresh, expired, undated, blocked];
 		const record = (agent: string, running = false): AgentInfo => {
 			const reference = { machine_id: MACHINE, agent_id: agent };
 			const at = new Date(now).toISOString();
@@ -36,7 +37,9 @@ suite('Facade Framework agents: a reload brings the pinned tabs back (TAB-36)', 
 			l10n: { t: (message: string, ...args: unknown[]) => message.replace(/\{(\d+)\}/g, (_, at: string) => String(args[Number(at)])) },
 			window: { showErrorMessage: async (message: string) => { notified.push(message); } }
 		};
-		const { FrameworkAgents } = withModules({ vscode })<typeof import('../host/framework/agents')>(require.resolve('../host/framework/agents'));
+		const load = withModules({ vscode });
+		const { FrameworkAgents } = load<typeof import('../host/framework/agents')>(require.resolve('../host/framework/agents'));
+		const { GuidedError } = load<typeof import('../base/errors')>(require.resolve('../base/errors'));
 		const disposal = () => ({ dispose: () => undefined });
 		const workspace = {
 			onDidChange: disposal,
@@ -59,7 +62,10 @@ suite('Facade Framework agents: a reload brings the pinned tabs back (TAB-36)', 
 			link: {
 				machineId: MACHINE, onDidConnect: disposal, watch: disposal,
 				call: async (operation: string, args: StartArgs & { target: { agent_id: string } }) => {
-					if (operation === 'agent.inspect') { return { agent: record(args.target.agent_id) }; }
+					if (operation === 'agent.inspect') {
+						if (args.target.agent_id === blocked.agent) { throw new GuidedError('sign-in required', "Run 'facade machine add devbox' in a terminal."); }
+						return { agent: record(args.target.agent_id) };
+					}
 					assert.strictEqual(operation, 'agent.start');
 					sent.push(args);
 					return { agent: record('a4', true) };
@@ -72,9 +78,10 @@ suite('Facade Framework agents: a reload brings the pinned tabs back (TAB-36)', 
 		try {
 			await agents.restorePins();
 			assert.deepStrictEqual(sent.map(args => [args.request_id, args.cli, args.folder, args.args]), [[requestId, 'codex', '/work', ['--flag']]]);
-			assert.deepStrictEqual(pins.map(each => [each.agent, each.restartAttempt]), [['a4', undefined], ['a2', expiredId], ['a3', undated.restartAttempt]]);
-			assert.match(notified[0], /one-hour window .* expired/u);
-			assert.match(notified[1], /previous start did not complete/u);
+			assert.deepStrictEqual(pins.map(each => [each.agent, each.restartAttempt]), [['a4', undefined], ['a2', expiredId], ['a3', undated.restartAttempt], ['a5', requestId]]);
+			assert.match(notified[0], /previous start could not be confirmed within one hour/u);
+			assert.match(notified[1], /previous start could not be confirmed/u);
+			assert.strictEqual(notified[2], "Facade Code could not resume pinned agent a5: sign-in required. Run 'facade machine add devbox' in a terminal.");
 		} finally {
 			agents.dispose();
 		}

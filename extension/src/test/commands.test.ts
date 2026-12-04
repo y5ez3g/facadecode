@@ -78,6 +78,6 @@ suite('Facade Framework agent command targets (CMD-7, VIEW-44)', () => {
 		});
 		await actions.setPinned(unpinned.id, true);
 		await actions.setPinned(pinned.id, false);
-		assert.deepStrictEqual(said, ['Could not pin Ada Lovelace: the disk is full.', 'Could not unpin Ada Lovelace: the disk is full.']);
+		assert.deepStrictEqual(said, ['Facade Code could not pin Ada Lovelace: the disk is full. Please resolve the issue and try again.', 'Facade Code could not unpin Ada Lovelace: the disk is full. Please resolve the issue and try again.']);
 	});
 });

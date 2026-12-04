@@ -15,6 +15,8 @@ import { keepWorkspaceUri, resolveWorkspaceRecord, workspaceRecord } from '../re
 import { tempDir, writeWindowRecord } from './util';
 import { TestEmitter, withModules } from './withModules';
 
+const l10n = { t: (text: string, ...args: string[]) => text.replace(/\{(\d+)\}/g, (_, index) => args[Number(index)]) };
+
 const local = '00000000-0000-4000-8000-000000000001';
 const gpu = '00000000-0000-4000-8000-000000000002';
 const server = '00000000-0000-4000-8000-000000000003';
@@ -116,7 +118,7 @@ suite('Facade Framework workspace roster (AGENT-1)', () => {
 			const watcher = Object.assign(new EventEmitter(), { close: () => { closes++; } });
 			const handle = { unref: () => undefined };
 			const { FrameworkWorkspace } = withModules({
-				vscode: { EventEmitter: TestEmitter },
+				vscode: { EventEmitter: TestEmitter, l10n },
 				fs: {
 					...fs,
 					watch: () => {
@@ -160,7 +162,7 @@ suite('Facade Framework workspace roster (AGENT-1)', () => {
 				assert.deepStrictEqual(workspace.snapshot().members, [next]);
 				assert.deepStrictEqual(messages, [
 					'Could not watch the Facade Framework workspace: Too many open files',
-					'Could not read the Facade Framework workspace: Transient read error',
+					`Could not read the Facade Framework workspace: Facade Code could not read workspace agent records from "${file}": Transient read error. Please resolve the issue and reload the window.`,
 				]);
 			} finally {
 				workspace.dispose();
@@ -378,7 +380,7 @@ suite('Facade Framework workspace roster (AGENT-1)', () => {
 			const messages: string[] = [];
 			const { FrameworkWorkspace } = withModules({ vscode: {
 				EventEmitter: TestEmitter,
-				l10n: { t: (text: string, file: string) => text.replace('{0}', file) },
+				l10n,
 				window: { showWarningMessage: assert.fail }
 			} })<typeof import('../host/framework/workspace')>(require.resolve('../host/framework/workspace'));
 			const previous = path.join(temp.dir, '0123456789abcdef');
@@ -405,7 +407,7 @@ suite('Facade Framework workspace roster (AGENT-1)', () => {
 				assert.deepStrictEqual(workspace.snapshot().pins, []);
 				assert.strictEqual(fs.readFileSync(file, 'utf8'), original);
 				assert.strictEqual(fs.readFileSync(legacyFile, 'utf8'), legacyState);
-				assert.deepStrictEqual(messages, [`Could not read workspace Pins: ${file} is corrupted.`]);
+				assert.deepStrictEqual(messages, [`Facade Code could not read pinned agent records from "${file}": the file has an invalid format. Please resolve the issue and reload the window.`]);
 			} finally {
 				workspace.dispose();
 				temp.remove();

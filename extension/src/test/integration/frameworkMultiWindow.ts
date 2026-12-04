@@ -203,7 +203,7 @@ export async function missingSessionUnpin(open: OpenWindow, folder: string, env:
 	const removed = await callInFramework(home, 'agent.inspect', { target: { machine_id: pin.machine_id, agent_id: missing.id } });
 	assert.ok('error' in removed, JSON.stringify(removed));
 	assert.deepStrictEqual([removed.error.data.reason, removed.error.data.details?.record_removal], ['not_found', 'expired']);
-	const notice = `Removed Pin for ${pin.name} because its saved session is no longer available.`;
+	const notice = `Facade Code unpinned ${pin.name} because its saved session is no longer available. Start a new agent.`;
 	const workbench = await reopened.workbench();
 	try {
 		await reopened.act({ kind: 'show-notifications' });
@@ -241,16 +241,16 @@ export async function activationFailure(open: OpenWindow, folder: string, env: N
 		await window.act({ kind: 'show-notifications' });
 		// WIN-17: the fixture's program path points to a folder. Depending on the OS, the spawn can report
 		// a missing executable or an ordinary program failure.
-		const missing = 'Facade Framework is missing from this extension. Reinstall Facade Extension.';
+		const missing = 'Facade Code is missing a required program. Please reinstall the Facade Code extension.';
 		const notice = await until('the startup failure notification', async () => workbench.cdp.evaluate<{ message: string; buttons: string[] } | undefined>(
 			`Array.from(document.querySelectorAll('.notification-list-item')).map(item => ({
 				message: (item.querySelector('.notification-list-item-message')?.textContent ?? '').trim(),
 				buttons: Array.from(item.querySelectorAll('.monaco-button')).map(button => (button.textContent ?? '').trim()).filter(Boolean)
-			})).find(each => each.message === ${JSON.stringify(missing)} || each.message.startsWith('Could not start Facade Framework: '))`));
+			})).find(each => each.message === ${JSON.stringify(missing)} || each.message.startsWith('Facade Code could not start: '))`));
 		if (notice.message === missing) {
 			assert.deepStrictEqual(notice.buttons, []);
 		} else {
-			assert.match(notice.message, /^Could not start Facade Framework: .+[^.]\.$/u);
+			assert.match(notice.message, /^Facade Code could not start: .+\. Open the Facade Code log for details\.$/u);
 			assert.ok(!notice.message.includes('Could not run'), `the failed step stays in the log: ${notice.message}`);
 			assert.ok(notice.buttons.includes('Show Log'), JSON.stringify(notice));
 		}
@@ -302,7 +302,7 @@ export async function incompatibleActivation(open: OpenWindow, folder: string, e
 	);
 	process.once('SIGTERM', terminate);
 	// WIN-16: Facade Framework of another version has its own words and no action
-	const reason = 'Facade Framework on this machine is a different version. Update Facade Extension, then reload the window.';
+	const reason = 'Facade Code cannot connect to its background service because their versions are incompatible. Please update the Facade Code extension, then reload the window.';
 	try {
 		await new Promise<void>((resolve, reject) => {
 			server.once('error', reject);
@@ -418,6 +418,8 @@ export async function shellHandoff(open: OpenWindow, folder: string, facade: str
 	const priorStarts = launchPids.length;
 	// The fresh profile has never had this run's native tab.
 	const pinWindow = await open(folder, 'sh2');
+	// WIN-21: Shell owns the next stop while the pinned agent is shared by two windows.
+	assert.strictEqual(await pinWindow.act({ kind: 'close-policy', value: 'none' }), 'none');
 	const peerWindow = await open(folder, 'sh');
 	const cardIn = async (window: DrivenWindow) =>
 		(await window.act<WindowView>({ kind: 'snapshot' })).cards.find(card => card.name === name);
@@ -430,6 +432,8 @@ export async function shellHandoff(open: OpenWindow, folder: string, facade: str
 	// Pin recovery groups live extension hosts. Let both hosts exit before the next opening.
 	await until('both closed windows to release their extension hosts', () =>
 		[pinWindow, peerWindow].every(window => !isProcessRunning(window.ready.hostPid)) || undefined);
+	const livePin = await inspect();
+	assert.deepStrictEqual([livePin.process, livePin.pid], ['running', before.pid], 'the pinned shell process survives both closed windows');
 	run('stop', address);
 	await until('the pinned agent to stop', async () => (await inspect()).process === 'ended' || undefined);
 	const [restoredWindow, restoredPeer] = await Promise.all([open(folder, 'sh'), open(folder, 'sh2')]);
@@ -610,6 +614,7 @@ export async function frameworkMultiWindow(open: OpenWindow, journey: WindowJour
 	let machineId: string | undefined;
 	const start = async (place: string, profile: string) => {
 		const window = await open(place, profile);
+		await window.act({ kind: 'close-policy', value: 'none' });
 		assert.ok(window.ready.machineId);
 		machineId ??= window.ready.machineId;
 		assert.deepStrictEqual({
@@ -673,9 +678,34 @@ export async function frameworkMultiWindow(open: OpenWindow, journey: WindowJour
 	await worktreeLifetime(restored[0], restored[1]);
 	await Promise.all(restored.map(window => window.close()));
 	await sameWorkspace(start, journey);
+	if (remote === null) { await checkClosePolicies(open, journey); }
 }
 
-/** The person's Stop Agent ends a pinned agent at once: its card and tabs leave every window, and its workspace's Pin goes (AGENT-13). */
+/** Close a separate editor for each policy and inspect the resulting processes through the daemon (WIN-21). */
+async function checkClosePolicies(open: OpenWindow, journey: WindowJourney): Promise<void> {
+	const policies = [undefined, 'workspace', 'auto', 'none'] as const;
+	for (const [index, policy] of policies.entries()) {
+		const scope = policy ?? 'workspaceanddescendants';
+		const folder = path.join(journey.folder, 'close-' + scope);
+		fs.mkdirSync(folder, { recursive: true });
+		// VS Code puts its IPC socket under the profile directory, which has little room on macOS.
+		const window = await open(folder, `p${index}`);
+		assert.strictEqual(await window.act({ kind: 'close-policy', value: policy }), scope);
+		const member = await window.act<RunningAgent>({ kind: 'start' });
+		const local = await window.act<string>({ kind: 'start-for-terminal', folder, name: 'Shell in workspace' });
+		const outside = await window.act<string>({ kind: 'start-for-terminal', folder: journey.peer, name: 'Shell outside workspace' });
+		await window.close();
+		const targets = [member.id, local, outside];
+		const expected = [scope === 'none' ? 'running' : 'ended', scope === 'auto' ? 'ended' : 'running', 'running'];
+		await until(`the window close policy ${scope} to stop its selected set`, async () => {
+			const records = await Promise.all(targets.map(target => frameworkCall(journey.home, 'agent.inspect', { target })));
+			return isDeepStrictEqual(records.map(result => result.agent.process), expected) || undefined;
+		});
+		await frameworkCall(journey.home, 'agent.stop', { selection: { kind: 'targets', targets: targets.filter((_, i) => expected[i] === 'running') } });
+	}
+}
+
+/** Stop Agent ends a pinned agent and removes its Pin from the workspace (AGENT-13). */
 async function personStop(windows: readonly DrivenWindow[], home: string, live: RunningAgent): Promise<void> {
 	const source = windows[0];
 	const machine = source.ready.machineId;

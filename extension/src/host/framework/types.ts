@@ -31,6 +31,8 @@ export interface FrameworkLink extends Disposable {
 	readonly connected: boolean;
 	/** Fires after installing a connection and before asking for watch snapshots. */
 	readonly onDidConnect: Event<string>;
+	/** WIN-21: resolves when the stop request has been written, before the agents finish exiting. */
+	stopOnClose(args: EditorCalls['agent.stop']['args']): Promise<void>;
 	call<Op extends keyof EditorCalls>(op: Op, args: EditorCalls[Op]['args']): Promise<EditorCalls[Op]['result']>;
 	/** True once handed to the current usable connection. */
 	notify(op: 'agent.type', args: RawInputArgs): boolean;

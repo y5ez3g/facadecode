@@ -294,6 +294,7 @@ export function pickLoaded<T extends vscode.QuickPickItem>(flow: Flow, deps: { r
 	readonly title: string;
 	readonly placeholder: string;
 	readonly initial?: PickOptions<T>['items'];
+	readonly key?: (row: T) => string | undefined;
 	readonly load: (draw: (found: LoadedRows<T>) => void) => Promise<LoadedRows<T> | void>;
 	readonly accepts?: (row: T) => boolean;
 	readonly back?: boolean;
@@ -339,8 +340,10 @@ export function pickLoaded<T extends vscode.QuickPickItem>(flow: Flow, deps: { r
 				if (rows.length || picker.items.length) {
 					showRows(picker.value);
 				}
-				if (on && picker.items.includes(on)) {
-					picker.activeItems = [on];
+				const key = on && options.key?.(on);
+				const active = on && picker.items.includes(on) ? on : key === undefined ? undefined : picker.items.find(row => options.key?.(row) === key);
+				if (active) {
+					picker.activeItems = [active];
 				} else if (found.active) {
 					picker.activeItems = [shown.get(found.active) ?? found.active];
 				}

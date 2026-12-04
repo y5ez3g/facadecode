@@ -90,14 +90,25 @@ suite('Opening the execution host settings (CMD-11)', () => {
 		}
 	});
 
+	test('CMD-11, CALL-13: opening settings shows the repair command supplied by the service', async () => {
+		const load = withModules({ vscode: { l10n } });
+		const { GuidedError } = load<typeof import('../base/errors')>(require.resolve('../base/errors'));
+		const { frameworkSettings } = load<typeof import('../host/framework/settings')>(require.resolve('../host/framework/settings'));
+		const settings = frameworkSettings({
+			status: async () => { throw new GuidedError('sign-in required', "Run 'facade machine add devbox' in a terminal."); },
+			listClis: () => assert.fail('a status failure has no settings path')
+		});
+		await assert.rejects(settings.open(), { message: "Facade Code could not open facade.json: sign-in required. Run 'facade machine add devbox' in a terminal." });
+	});
+
 	test('SET-2: a failed Framework read reports the error without creating an empty settings file', async () => {
 		const denied = async () => { throw new Error('Login environment unavailable'); };
 		const result = settingsFor(denied);
 		const command = result.settings.register();
 		try {
-			await assert.rejects(result.settings.open(), /Could not open .*facade\.json: Login environment unavailable\.$/);
+			await assert.rejects(result.settings.open(), /Facade Code could not open ".*facade\.json": Login environment unavailable\. Please resolve the issue and try again\.$/);
 			await result.edit();
-			assert.deepStrictEqual(result.errors, ['Could not open ' + displayed(file) + ': Login environment unavailable.']);
+			assert.deepStrictEqual(result.errors, [`Facade Code could not open "${displayed(file)}": Login environment unavailable. Please resolve the issue and try again.`]);
 			assert.strictEqual(fs.existsSync(file), false);
 			assert.deepStrictEqual(result.opened, []);
 		} finally {
