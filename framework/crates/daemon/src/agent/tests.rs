@@ -210,6 +210,7 @@ impl Harness {
             tools_config: None,
             file: super::state::state_file(&dir),
             kept,
+            keeper_stopping: false,
             started,
             process: None,
             start_slot: None,
@@ -1625,6 +1626,7 @@ async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_avai
         tools_config: None,
         file: super::state::state_file(&dir),
         kept: Kept::new_run(ToolsGiven::Injected),
+        keeper_stopping: false,
         started: Instant::now(),
         process: None,
         start_slot: None,
@@ -1898,6 +1900,7 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
         tools_config: None,
         file: super::state::state_file(&dir),
         kept: Kept::new_run(ToolsGiven::Injected),
+        keeper_stopping: false,
         started: Instant::now(),
         process: None,
         start_slot: None,
@@ -2028,19 +2031,50 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
 #[tokio::test]
 async fn a_recovered_run_waits_for_its_server_from_the_recovery() {
     let home = home("toolsrecovered");
-    // The CLI's side stays open until the test ends.
-    let (master, _cli) = test_terminal(80, 24).unwrap();
-    let dir = home.join("screens").join("a1");
-    let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
     let long_ago = Instant::now()
         .checked_sub(START_TIMEOUT * 2)
         .expect("a clock that has run two minutes");
+    let (handle, _cli) =
+        recovered_tools_run(&home, Kept::new_run(ToolsGiven::Injected), false, long_ago);
+    assert_eq!(handle.info().tools_state, ToolsState::Connecting);
+    remove_actor(&handle).await;
+}
+
+/// START-46: A recovered relay's last reading is held only when the keeper started the stop.
+#[tokio::test]
+async fn start_46_a_recovered_run_uses_the_keepers_stop_evidence() {
+    for keeper_stopping in [false, true] {
+        let home = home("recovered-stop-tools");
+        let mut kept = Kept::new_run(ToolsGiven::Injected);
+        kept.stopped = true;
+        let (handle, _cli) = recovered_tools_run(&home, kept, keeper_stopping, Instant::now());
+        assert_eq!(handle.info().tools_state, ToolsState::Connecting);
+        let relay = handle.tools_connected();
+        drop(relay);
+        assert_eq!(
+            handle.tools.borrow().held_during_stop.is_some(),
+            keeper_stopping
+        );
+        remove_actor(&handle).await;
+    }
+}
+
+fn recovered_tools_run(
+    home: &Path,
+    kept: Kept,
+    keeper_stopping: bool,
+    started: Instant,
+) -> (AgentHandle, TestCli) {
+    let (master, cli) = test_terminal(80, 24).unwrap();
+    let dir = home.join("screens").join("a1");
+    let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
     let state = StateStart {
         trust_note: None,
         tools_config: None,
         file: super::state::state_file(&dir),
-        kept: Kept::new_run(ToolsGiven::Injected),
-        started: long_ago,
+        kept,
+        keeper_stopping,
+        started,
         process: None,
         start_slot: None,
     };
@@ -2064,11 +2098,10 @@ async fn a_recovered_run_waits_for_its_server_from_the_recovery() {
         deliveries: messages.delivery_handle(),
         state,
     };
-    let handle = spawn(start, rx, tx, broadcast::channel(16).0).unwrap();
-    assert_eq!(
-        handle.info().tools_state,
-        facade_base::model::agent::ToolsState::Connecting
-    );
+    (spawn(start, rx, tx, broadcast::channel(16).0).unwrap(), cli)
+}
+
+async fn remove_actor(handle: &AgentHandle) {
     let (reply, removed) = oneshot::channel();
     handle
         .mailbox()
@@ -2076,7 +2109,6 @@ async fn a_recovered_run_waits_for_its_server_from_the_recovery() {
         .await
         .unwrap();
     removed.await.unwrap();
-    std::fs::remove_dir_all(&home).unwrap();
 }
 /// An Antigravity run given Facade Framework's tools, at 80 by 24, whose CLI has drawn nothing yet.
 fn antigravity(home: &Path) -> Harness {
@@ -4298,6 +4330,7 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
             tools_config: None,
             file: super::state::state_file(&dir),
             kept: Kept::default(),
+            keeper_stopping: false,
             started: Instant::now(),
             process: None,
             start_slot: None,

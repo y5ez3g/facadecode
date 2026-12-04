@@ -350,6 +350,8 @@ pub(crate) struct StateStart {
     pub(crate) file: PathBuf,
     /// What an earlier daemon kept there.
     pub(crate) kept: Kept,
+    /// The keeper reported that it had begun stopping this recovered run.
+    pub(crate) keeper_stopping: bool,
     /// When the run's process started.
     pub(crate) started: Instant,
     /// The launch's process identity for CPU samples.
@@ -401,7 +403,10 @@ pub(crate) fn spawn_with_trust(
     let (output_tx, output) = watch::channel(());
     // Followed from before the agent can be found, so no connection of its tools is missed.
     let running = start.info.process == ProcessState::Running && start.info.exit.is_none();
-    let (tools_tx, tools_rx) = watch::channel(ToolsConnections::new(FIRST_RUN, running));
+    let mut connections = ToolsConnections::new(FIRST_RUN, running);
+    // START-46: Carry the keeper's confirmed stop into the recovered run's relay reading.
+    connections.stopping = running && start.state.keeper_stopping;
+    let (tools_tx, tools_rx) = watch::channel(connections);
     let tools = Arc::new(tools_tx);
     let handle = AgentHandle {
         id: start.info.agent_id.clone(),

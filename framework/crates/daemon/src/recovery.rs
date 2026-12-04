@@ -480,7 +480,8 @@ impl Daemon {
             move || agent::read_kept(&file)
         })
         .await?;
-        kept.stopped |= run.is_some_and(|run| run.stopping);
+        let keeper_stopping = run.is_some_and(|run| run.stopping);
+        kept.stopped |= keeper_stopping;
         let process = run.map(|run| facade_base::process::ProcessIdentity {
             pid: run.pid,
             birth: run.birth.clone(),
@@ -503,6 +504,7 @@ impl Daemon {
             tools_config: None,
             file,
             kept,
+            keeper_stopping,
             started,
             process,
             start_slot,

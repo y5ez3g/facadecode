@@ -822,6 +822,7 @@ impl Daemon {
                 tools_config: prepared.tools_config.take(),
                 file: agent::state_file(&screen),
                 kept: Kept::new_run(prepared.tools),
+                keeper_stopping: false,
                 started: process_start_instant(&started.process),
                 process: Some(started.process),
                 start_slot: Some(slot),
