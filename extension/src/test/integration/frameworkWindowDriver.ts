@@ -217,8 +217,8 @@ async function restored(before: RunningAgent): Promise<RunningAgent> {
 }
 
 /** An agent Facade Framework starts for a terminal in `folder`, not for this window: its full reference. */
-async function startForTerminal(folder: string, name: string): Promise<string> {
-	const user = path.join(path.dirname(OUT), 'terminal-agent-home');
+export async function startForTerminal(folder: string, name: string): Promise<string> {
+	const user = path.join(path.dirname(process.env.FACADE_IT_RECORD!), 'terminal-agent-home');
 	fs.mkdirSync(user, { recursive: true });
 	// The Windows Node fixture needs SystemRoot to initialize its random number generator
 	const systemRoot = process.platform === 'win32' ? process.env.SystemRoot : undefined;

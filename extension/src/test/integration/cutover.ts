@@ -397,8 +397,8 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		}
 		const others = await holding(unpinned.session);
 		if (resumedUnpinned) {
-			assert.deepStrictEqual(others.map(each => [each.process, canonical(each.cwd)]), [['running', canonical(win.folder)]],
-				'one Facade Framework agent resumed the unpinned session in its folder');
+			assert.deepStrictEqual(others.map(each => [each.process, canonical(each.cwd), each.name]), [['running', canonical(win.folder), unpinned.name]],
+				'one Facade Framework agent resumed the unpinned session under its original name and in its folder');
 			evidence[`unpinned-${win.role}`] = others[0];
 		} else {
 			assert.deepStrictEqual(others, [], 'the unpinned session stayed out of Facade Framework');
