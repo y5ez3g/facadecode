@@ -19,6 +19,7 @@ export type RawInputArgs = DaemonOperations['agent.type']['args'] & {
 };
 
 export type ResizeAttach = (args: Omit<DaemonOperations['attach.resize']['args'], 'watch'>) => void;
+export type WindowStopArgs = { readonly selection: { readonly kind: 'targets'; readonly targets: AgentRef[] } };
 export type StartupNotice = (limit: number) => void;
 
 export interface AttachListener extends Omit<WatchListener<DaemonTopics['attach']['snapshot'], DaemonTopics['attach']['change']>, 'snapshot'> {
@@ -32,8 +33,8 @@ export interface FrameworkLink extends Disposable {
 	readonly connected: boolean;
 	/** Fires after installing a connection and before asking for watch snapshots. */
 	readonly onDidConnect: Event<string>;
-	/** WIN-21: resolves when the stop request has been written, before the agents finish exiting. */
-	stopOnClose(args: EditorCalls['agent.stop']['args']): Promise<void>;
+	/** WIN-21: one batch on this connection, until complete admission or the final reply. */
+	stopOnClose(args: WindowStopArgs): Promise<void>;
 	call<Op extends keyof EditorCalls>(op: Op, args: EditorCalls[Op]['args'], queued?: StartupNotice): Promise<EditorCalls[Op]['result']>;
 	/** True once handed to the current usable connection. */
 	notify(op: 'agent.type', args: RawInputArgs): boolean;

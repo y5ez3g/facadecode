@@ -256,7 +256,8 @@ Each detail below belongs to the rule named at its end.
   can name a surviving branch or path in `details.kept`. (DAPI-20)
 - A scoped stop also reports each machine's outcome. A new Shell can return on `stop_accepted`. Older Shells
   and the editor's explicit Stop Agent command wait for the final response. On window close, Facade Extension
-  waits for its stop request to be written to the socket ([WIN-21](../../../extension/spec/window.md#rules)). (DAPI-21)
+  waits on that connection for the complete admission result of its one request or its final response, within the
+  host’s deactivation deadline ([WIN-21](../../../extension/spec/window.md#rules)). (DAPI-21)
 - A keyed start repeated after its deadline only reads the original start's receipt: it wakes the machine and
   installs nothing. (DAPI-15, DAPI-28)
 - `folder_scope` chooses the current folder or all managed record folders; it does not widen the CLI's saved-session

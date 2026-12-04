@@ -33,8 +33,8 @@ type TestRequest = { readonly id?: number; readonly method: string; readonly par
 
 /** Drive the actual editor connection over private sockets, numbering each connection in arrival order. */
 async function withDaemon(
-	receive: (request: TestRequest, send: (...messages: object[]) => void, connection: number) => void,
-	check: (connect: () => ReturnType<Connect>, home: string) => Promise<void>,
+	receive: (request: TestRequest, send: (...messages: object[]) => void, connection: number, disconnect: () => void) => void,
+	check: (connect: (log?: (line: string) => void) => ReturnType<Connect>, home: string) => Promise<void>,
 	localSocket = false
 ): Promise<void> {
 	const home = tempDir('facade-daemon-fixture-');
@@ -50,7 +50,7 @@ async function withDaemon(
 			const request: TestRequest = JSON.parse(line);
 			receive(request, (...messages) => {
 				socket.write(messages.map(message => JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n').join(''));
-			}, connection);
+			}, connection, () => socket.destroy());
 		}, assert.fail));
 	});
 	try {
@@ -71,7 +71,7 @@ async function withDaemon(
 			startDaemon: () => assert.fail('The isolated hello fixture already answers.'),
 		};
 		const { connectFramework } = load<typeof import('../host/framework/connection')>(require.resolve('../host/framework/connection'));
-		await check(() => connectFramework({ home: home.dir, program: path.join(home.dir, FACADE_PROGRAM), build, log: () => {} }), home.dir);
+		await check((log = () => {}) => connectFramework({ home: home.dir, program: path.join(home.dir, FACADE_PROGRAM), build, log }), home.dir);
 	} finally {
 		for (const socket of sockets) { socket.destroy(); }
 		await new Promise<void>(resolve => server.close(() => resolve()));
@@ -97,6 +97,128 @@ const welcome = {
 };
 
 suite('Facade Framework connection (WIN-10)', () => {
+	test('WIN-21, DAPI-21: a window waits for every exact target on its own stop request and connection', async () => {
+		const targets = ['a1', 'a2', 'a3', 'a4'].map(agent_id => ({ machine_id: machine, agent_id }));
+		const args = { selection: { kind: 'targets' as const, targets } };
+		const requests: Array<{ id: number; send: (...messages: object[]) => void }> = [];
+		const logs: string[] = [];
+		await withDaemon((request, send) => {
+			if (request.method === 'hello') {
+				send({ id: request.id, result: { ...welcome, ops: ['agent.stop', 'daemon.status'] } });
+			} else if ((request.params as { op: string }).op === 'agent.stop') {
+				assert.deepStrictEqual(request.params, { op: 'agent.stop', args });
+				requests.push({ id: request.id!, send });
+			} else {
+				send({ id: request.id, result: {} });
+			}
+		}, async connect => {
+			const left = await connect(line => logs.push(line));
+			const right = await connect();
+			try {
+				let leftDone = false;
+				const leftStop = left.stopOnClose(args).then(() => { leftDone = true; });
+				await waitFor(() => requests.length === 1);
+				const rightStop = right.stopOnClose(args);
+				await waitFor(() => requests.length === 2);
+				const [first, second] = requests;
+				assert.equal(first.id, second.id);
+				const exit = { at: '2026-12-04T17:00:00Z', code: -1073741510 };
+				const refusal = { code: -32000, message: 'lab is unavailable', data: { reason: 'unavailable' } };
+				const items = [{ target: targets[0], status: 'accepted' }, { target: targets[1], status: 'ended', exit },
+					{ target: targets[2], status: 'failed', error: refusal }, { target: targets[3], status: 'skipped' }];
+				const admission = (id: number, values: unknown[]) => ({ method: 'stop_accepted', params: { id, result: { items: values } } });
+				first.send(admission(first.id + 10, items), admission(first.id, items.slice(0, 3)),
+					admission(first.id, [items[0], items[0], ...items.slice(2)]),
+					admission(first.id, [items[0], { target: targets[1], status: 'ended' }, ...items.slice(2)]),
+					{ id: first.id, result: { items: [] } }, { id: 5, ...admission(first.id, items) });
+				const ended = (fields: object) => admission(first.id, [items[0], { ...items[1], exit: { ...exit, ...fields } }, ...items.slice(2)]);
+				first.send(ended({ code: '129' }), ended({ code: 2_147_483_648 }), ended({ code: 0.5 }),
+					ended({ signal: 9 }), ended({ reason: {} }),
+					{ ...admission(first.id, items), result: {} }, { ...admission(first.id, items), error: refusal });
+				second.send(admission(second.id, items));
+				await rightStop;
+				await left.call('daemon.status', {}); // All earlier lines on the left connection have been read.
+				assert.equal(leftDone, false);
+				first.send(admission(first.id, items));
+				await leftStop;
+				first.send(admission(first.id, items), { id: first.id, result: { items } });
+				await left.call('daemon.status', {});
+				assert.equal(logs.filter(line => line === refusal.message).length, 1);
+				assert.equal(requests.length, 2);
+			} finally {
+				left.dispose();
+				right.dispose();
+			}
+		});
+	});
+
+	test('WIN-21, DAPI-21: final-only stops, a whole-batch refusal, and loss before admission settle once', async () => {
+		const target = { machine_id: machine, agent_id: 'a1' };
+		const args = { selection: { kind: 'targets' as const, targets: [target] } };
+		const requests: Array<{ id: number; send: (...messages: object[]) => void; disconnect: () => void }> = [];
+		await withDaemon((request, send, _connection, disconnect) => {
+			if (request.method === 'hello') {
+				send({ id: request.id, result: { ...welcome, ops: ['agent.stop', 'daemon.status'] } });
+			} else if ((request.params as { op: string }).op === 'agent.stop') {
+				requests.push({ id: request.id!, send, disconnect });
+			} else {
+				send({ id: request.id, result: {} });
+			}
+		}, async connect => {
+			const link = await connect();
+			try {
+				const result = { items: [{ target, status: 'stopped', exit: { code: 0, at: '2026-12-04T17:00:00Z' } }] };
+				let oldDone = false;
+				const old = link.stopOnClose(args).then(() => { oldDone = true; });
+				await waitFor(() => requests.length === 1);
+				const first = requests[0];
+				const final = (exit: object) => ({ id: first.id, result: { items: [{ target, status: 'stopped', exit }] } });
+				const at = '2026-12-04T17:00:00Z';
+				first.send(final({ at, code: '129' }), final({ at, code: -2_147_483_649 }), final({ at, signal: false }),
+					{ ...final({ at }), params: { id: first.id } });
+				await link.call('daemon.status', {});
+				assert.equal(oldDone, false);
+				first.send(final({ at }));
+				await old;
+				const refused = link.stopOnClose(args);
+				await waitFor(() => requests.length === 2);
+				requests[1].send({ id: requests[1].id, error: { code: -32000, message: 'The daemon is upgrading.', data: { reason: 'upgrading' } } });
+				await assert.rejects(refused, /The daemon is upgrading/);
+
+				let explicitDone = false;
+				const explicit = link.call('agent.stop', args).then(value => { explicitDone = true; return value; });
+				await waitFor(() => requests.length === 3);
+				const cmd = requests[2];
+				cmd.send({ method: 'stop_accepted', params: { id: cmd.id, result: { items: [{ target, status: 'accepted' }] } } });
+				await link.call('daemon.status', {});
+				assert.equal(explicitDone, false);
+				cmd.send({ id: cmd.id, result });
+				assert.deepStrictEqual(await explicit, result);
+
+				const lost = link.stopOnClose(args);
+				await waitFor(() => requests.length === 4);
+				requests[3].disconnect();
+				await assert.rejects(lost, /connection to Facade Code closed/);
+				assert.equal(requests.length, 4);
+			} finally { link.dispose(); }
+		});
+	});
+
+	test('WIN-21: the shutdown deadline bounds Pin recovery and the pending receipt together', async () => {
+		const { stopWithinDeactivation } = withModules({ vscode })<typeof import('../host/framework/index')>(require.resolve('../host/framework/index'));
+		const pin = Promise.withResolvers<void>();
+		let writes = 0;
+		await assert.rejects(stopWithinDeactivation(performance.now() + 25, pin.promise, async () => { writes++; }), /5 seconds/);
+		pin.resolve();
+		await Promise.resolve();
+		assert.equal(writes, 0);
+
+		const receipt = Promise.withResolvers<void>();
+		await assert.rejects(stopWithinDeactivation(performance.now() + 25, undefined, () => { writes++; return receipt.promise; }), /5 seconds/);
+		receipt.resolve();
+		assert.equal(writes, 1);
+	});
+
 	test('CALL-15, START-63 notifies only the pending call named by the daemon', async () => {
 		const replies = new Map<string, { id: number; send: (...messages: object[]) => void }>();
 		await withDaemon((request, send) => {

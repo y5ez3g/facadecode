@@ -16,7 +16,7 @@ import {
 } from './rpc';
 import {
 	DaemonError, type AttachListener, type AttachWatchArgs, type EditorCalls, type EditorTopic,
-	type FrameworkLink, type RawInputArgs, type ResizeAttach, type StartupNotice, type WatchListener
+	type FrameworkLink, type RawInputArgs, type ResizeAttach, type StartupNotice, type WatchListener, type WindowStopArgs
 } from './types';
 
 /** How long one connection to the socket may take. */
@@ -150,21 +150,12 @@ class Link implements FrameworkLink {
 		return this.connection?.notify('call', { op, args }) ?? false;
 	}
 
-	/** WIN-21: dispatch one request on the current connection before closing its socket. */
-	async stopOnClose(args: EditorCalls['agent.stop']['args']): Promise<void> {
+	/** WIN-21: use the current connection once, including when a peer explicitly refuses the stop. */
+	async stopOnClose(args: WindowStopArgs): Promise<void> {
 		const connection = this.connection;
 		if (!connection?.active) { throw connectionClosed(); }
 		if (!this.hello?.ops.includes('agent.stop')) { throw unsupported(); }
-		await new Promise<void>((resolve, reject) => connection.send('call', { op: 'agent.stop', args }, outcome => {
-			if (outcome.error) {
-				if (!this.stop.signal.aborted) { this.options.log(outcome.error.english); }
-				return;
-			}
-			const { items } = outcome.result as EditorCalls['agent.stop']['result'];
-			for (const item of items) {
-				if (item.status === 'failed') { this.options.log(item.error.message); }
-			}
-		}, error => error ? reject(error) : resolve()));
+		await connection.stopOnClose(args);
 	}
 
 	watch<Topic extends EditorTopic>(topic: Topic, args: DaemonTopics[Topic]['args'],
