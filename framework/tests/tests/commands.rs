@@ -173,6 +173,7 @@ fn start_and_resume_answer_the_first_cli_color_queries() {
             home.inspect_agent(name)["agent"]["session"]
         );
         home.run_facade_ok(&["stop", name]);
+        home.wait_for_agent_end(name);
         let input = std::fs::read(&keys).unwrap();
         assert_eq!(String::from_utf8_lossy(&input), expected);
     }

@@ -594,6 +594,7 @@ fn shell_start_and_resume_from_a_managed_run_keep_only_explicit_updater_values()
                 || record(&home, &person)["session"] == SESSION
             ));
             home.run_facade_ok(&["stop", &person]);
+            home.wait_for_agent_end(&person);
         }
 
         if name == "matching" {

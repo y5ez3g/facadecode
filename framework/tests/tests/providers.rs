@@ -725,6 +725,7 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
 
     let pid = stand.row("ada")["pid"].clone();
     stand.facade(&["stop", "ada"], &[]);
+    stand.home.wait_for_agent_end("ada");
     keeps_no_file(&stand, &before);
     if provider.native == Native::Grok {
         let folder = grok_session(&stand.place.user, &session);
@@ -762,6 +763,7 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     stand.reads("ada", "session", &session);
     stand.send("ada", ANY_WRITING);
     stand.facade(&["stop", "ada"], &[]);
+    stand.home.wait_for_agent_end("ada");
     keeps_no_file(&stand, &before);
     for (file, text) in provider.own_settings {
         let file = stand.own_settings_file(file);

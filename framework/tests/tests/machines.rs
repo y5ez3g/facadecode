@@ -3687,6 +3687,7 @@ fn stop_progress_through(prior: Option<(&Path, &str)>) {
     }
 }
 
+#[cfg(unix)]
 fn legacy_local_stops(prior: &Path, revision: &str) {
     use facade_base::api_v1::{daemon as wire, daemon_client::DaemonClient};
     use facade_base::time::iso_now;
@@ -5446,6 +5447,7 @@ fn peers_keep_the_wait_and_start_result_notice_shapes() {
         .expect("the reserved notice number");
     peer.wait_for_gate("before-prompt-delivery");
     peer.run_facade_ok(&["stop", first_prompt]);
+    peer.wait_for_agent_end("first-prompt");
     peer.release_gate("before-prompt-delivery");
 
     let result = observed_frame(&bridge.from_peer, "the forwarded start failure", |frame| {

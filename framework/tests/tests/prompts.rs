@@ -439,6 +439,7 @@ fn a_prompt_whose_agent_ends_first_gets_a_result_saying_so() {
     start_child(&mut boss, &here, "fix the bug");
     home.wait_for_gate("before-prompt-delivery");
     home.run_facade_ok(&["stop", "child"]);
+    home.wait_for_agent_end("child");
     home.release_gate("before-prompt-delivery");
     assert!(
         wait_for_ended_result(&home, &host),
@@ -681,6 +682,7 @@ fn a_failure_result_read_before_it_is_typed_is_never_typed() {
     start_child(&mut boss, &here, "fix the bug");
     home.wait_for_gate("before-prompt-delivery");
     home.run_facade_ok(&["stop", "child"]);
+    home.wait_for_agent_end("child");
     home.release_gate("before-prompt-delivery");
     home.wait_for_gate("before-result-delivery");
     let read = boss.call("read_messages", json!({}));
@@ -750,6 +752,7 @@ fn a_failure_result_its_daemon_did_not_type_is_typed_once_by_the_next() {
     start_child(&mut boss, &here, "fix the bug");
     home.wait_for_gate("before-prompt-delivery");
     home.run_facade_ok(&["stop", "child"]);
+    home.wait_for_agent_end("child");
     home.release_gate("before-prompt-delivery");
     home.wait_for_gate("before-result-delivery");
     assert!(home.submitted_messages().is_empty());

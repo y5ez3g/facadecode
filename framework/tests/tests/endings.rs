@@ -22,6 +22,7 @@ fn stop(home: &TestHome, agents: &[String]) {
     for agent in agents {
         home.run_facade_ok(&["stop", agent]);
     }
+    wait_for_ends(home, agents);
 }
 
 /// Has each CLI end by itself, as Ctrl+D ends it, and waits until each agent ended.
@@ -30,6 +31,10 @@ fn exit(home: &TestHome, agents: &[String]) {
     for agent in agents {
         type_raw(&mut wire, agent, "\x04");
     }
+    wait_for_ends(home, agents);
+}
+
+fn wait_for_ends(home: &TestHome, agents: &[String]) {
     let ended = |agent: &String| {
         home.agent_record(agent)
             .is_some_and(|record| record["process"] == "ended")

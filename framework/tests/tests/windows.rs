@@ -648,6 +648,7 @@ fn an_editors_colors_survive_editor_and_detached_resumes() {
     ));
     let stop = || {
         home.run_facade_ok(&["stop", &worker.id]);
+        home.wait_for_agent_end("painter");
         std::fs::remove_file(&keys).unwrap();
     };
     stop();
