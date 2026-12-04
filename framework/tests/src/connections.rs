@@ -3,10 +3,10 @@
 use facade_base::paths::ClientSocket;
 use facade_base::terminal::PtyMaster;
 use facade_base::terminal_lines::{LineReceiver, LineSender};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -15,10 +15,17 @@ use crate::*;
 /// The normal scenario client's daemon API offer.
 pub const DAEMON_API_VERSIONS: &[u32] = &[1];
 
+#[derive(Clone)]
+struct ReceivedResponse {
+    message: Value,
+    received_at: Instant,
+    start_was_queued: bool,
+}
+
 /// A raw daemon protocol connection to the test's Facade home.
 pub struct DaemonTestClient {
     stream: ClientSocket,
-    responses: Arc<Mutex<HashMap<u64, Value>>>,
+    responses: Arc<Mutex<HashMap<u64, ReceivedResponse>>>,
     notifications: Arc<Mutex<Vec<Value>>>,
     next: u64,
     /// Keeps the agents this client starts inside the test.
@@ -35,20 +42,34 @@ impl DaemonTestClient {
     pub fn try_open(home: &TestHome) -> Option<DaemonTestClient> {
         let stream = ClientSocket::connect(home.daemon_socket()).ok()?;
         let reader = stream.try_clone().expect("could not clone the test socket");
-        let responses: Arc<Mutex<HashMap<u64, Value>>> = Arc::default();
+        let responses: Arc<Mutex<HashMap<u64, ReceivedResponse>>> = Arc::default();
         let notifications: Arc<Mutex<Vec<Value>>> = Arc::default();
         let (answers_in, notifications_in) = (responses.clone(), notifications.clone());
         std::thread::spawn(move || {
+            let mut queued_starts = HashSet::new();
             for line in BufReader::new(reader).lines() {
                 let Ok(line) = line else { break };
+                let received_at = Instant::now();
                 let Ok(message) = serde_json::from_str::<Value>(&line) else {
                     continue;
                 };
                 match message["id"].as_u64() {
                     Some(id) if message.get("method").is_none() => {
-                        drop(answers_in.lock().unwrap().insert(id, message))
+                        let response = ReceivedResponse {
+                            message,
+                            received_at,
+                            start_was_queued: queued_starts.remove(&id),
+                        };
+                        drop(answers_in.lock().unwrap().insert(id, response));
                     }
-                    _ => notifications_in.lock().unwrap().push(message),
+                    _ => {
+                        if message["method"] == "start_queued"
+                            && let Some(id) = message["params"]["id"].as_u64()
+                        {
+                            queued_starts.insert(id);
+                        }
+                        notifications_in.lock().unwrap().push(message);
+                    }
                 }
             }
         });
@@ -92,6 +113,22 @@ impl DaemonTestClient {
     }
 
     pub fn wait_for_response(&self, id: u64, timeout: Duration) -> Option<Value> {
+        self.wait_for_reply(id, timeout).map(|reply| reply.message)
+    }
+
+    /// Checks arrival against the caller's deadline and reports whether the matching
+    /// start_queued notice arrived before the reply on this connection.
+    pub fn wait_for_start_response_until(
+        &self,
+        id: u64,
+        deadline: Instant,
+    ) -> Option<(Value, bool)> {
+        self.wait_for_reply(id, deadline.saturating_duration_since(Instant::now()))
+            .filter(|reply| reply.received_at <= deadline)
+            .map(|reply| (reply.message, reply.start_was_queued))
+    }
+
+    fn wait_for_reply(&self, id: u64, timeout: Duration) -> Option<ReceivedResponse> {
         let mut response = None;
         wait_until(timeout, || {
             response = self.responses.lock().unwrap().get(&id).cloned();
