@@ -1724,9 +1724,9 @@ fn oh_my_pi_s_extension_reports_its_turns_and_its_session() {
     assert_eq!(std::fs::read_to_string(&report).unwrap(), "");
 }
 
-/// START-33: one delayed retry for the run's server, while the original status stays visible.
+/// START-33: a second retry requires proof that the first call itself hit the database lock.
 #[test]
-fn oh_my_pi_retries_its_managed_server_once_after_a_database_lock() {
+fn oh_my_pi_retries_only_its_managed_server_after_a_database_lock() {
     let stand = Stand::new(&OMP, "lock_retry");
     stand.start(None, None, (120, 30));
     let args = stand.arguments();
@@ -1740,10 +1740,20 @@ fn oh_my_pi_retries_its_managed_server_once_after_a_database_lock() {
         const server = 'facade-managed:facade';
         const failure = Object.freeze({ type: 'failed', serverName: server, error: 'database is locked' });
         const timers = [];
-        globalThis.setTimeout = (run, delay) => {
-            assert.equal(delay, 500);
-            return { unref: () => timers.push(run) };
-        };
+        globalThis.setTimeout = (run, delay) => ({ unref: () => timers.push({ run, delay }) });
+        let runDelay;
+        function takeTimer(attempt) {
+            const timer = timers.shift();
+            assert.ok(timer, `Missing timer for attempt ${attempt}`);
+            if (attempt === 1) {
+                assert.equal(timer.delay, 500);
+            } else {
+                assert.ok(timer.delay >= 5000 && timer.delay <= 7000, String(timer.delay));
+                runDelay ??= timer.delay;
+                assert.equal(timer.delay, runDelay);
+            }
+            return timer.run;
+        }
         function listen() {
             let listener;
             load({ on() {}, events: { on(name, handle) {
@@ -1754,10 +1764,12 @@ fn oh_my_pi_retries_its_managed_server_once_after_a_database_lock() {
         }
 
         const calls = [];
-        const config = join(dirname(extension), 'omp-facade', '.mcp.json');
-        let source = config;
+        const configPath = join(dirname(extension), 'omp-facade', '.mcp.json');
+        const projectPath = join(dirname(extension), '.claude', '.mcp.json');
+        let source = configPath;
         let state = 'disconnected';
-        globalThis.testManager = {
+        let outcome = async () => null;
+        const manager = {
             getConnectionStatus(name) {
                 assert.equal(name, server);
                 return state;
@@ -1768,43 +1780,128 @@ fn oh_my_pi_retries_its_managed_server_once_after_a_database_lock() {
             },
             async reconnectServer(name) {
                 calls.push(name);
-                return null;
+                return outcome();
             },
         };
+        globalThis.testManager = manager;
 
         const receive = listen();
         receive({ ...failure, serverName: 'project:other' });
         receive({ ...failure, error: 'could not start server' });
+        receive({ ...failure, sourcePath: projectPath });
         assert.equal(timers.length, 0);
 
         receive(failure);
         receive(failure);
         assert.equal(timers.length, 1);
         assert.equal(globalThis.testManagerImported, undefined);
-        await timers.shift()();
+        await takeTimer(1)();
         assert.deepEqual(calls, mock === 'present' ? [server] : []);
         receive(failure);
         assert.equal(timers.length, 0);
 
         if (mock === 'present') {
-            listen()(failure);
-            state = 'connected';
-            await timers.shift()();
-            assert.deepEqual(calls, [server]);
-
+            for (const status of ['connected', 'connecting']) {
+                listen()(failure);
+                state = status;
+                await takeTimer(1)();
+                assert.deepEqual(calls, [server]);
+            }
             state = 'disconnected';
-            for (const other of [join(dirname(config), '.claude', '.mcp.json'), undefined]) {
+            for (const other of [projectPath, undefined]) {
                 listen()(failure);
                 source = other;
-                await timers.shift()();
+                await takeTimer(1)();
                 assert.deepEqual(calls, [server]);
             }
 
-            source = config;
-            delete globalThis.testManager.reconnectServer;
+            source = configPath;
+            globalThis.testManager = { ...manager, reconnectServer: undefined };
             listen()(failure);
-            await timers.shift()();
+            await takeTimer(1)();
             assert.deepEqual(calls, [server]);
+            globalThis.testManager = manager;
+
+            const listeners = new Set();
+            let config = {};
+            manager.getServerConfig = name => {
+                assert.equal(name, server);
+                return config;
+            };
+            manager.addConnectionStatusListener = listener => {
+                listeners.add(listener);
+                return () => listeners.delete(listener);
+            };
+            const notify = status => listeners.forEach(listener => listener(status));
+            async function complete(events, result = null) {
+                await Promise.resolve();
+                for (const status of events) notify(status);
+                return result;
+            }
+
+            for (const [events, result] of [
+                [[], null],
+                [[{ ...failure, error: 'could not start server' }], null],
+                [[{ ...failure, serverName: 'project:other' }], null],
+                [[failure, failure], null],
+                [[failure], {}],
+            ]) {
+                const before = calls.length;
+                outcome = () => complete(events, result);
+                listen()(failure);
+                await takeTimer(1)();
+                assert.equal(calls.length, before + 1);
+                assert.equal(timers.length, 0);
+                assert.equal(listeners.size, 0);
+            }
+
+            let started;
+            let finish;
+            const entered = new Promise(resolve => { started = resolve; });
+            outcome = () => new Promise(resolve => {
+                finish = resolve;
+                started();
+            });
+            const during = listen();
+            during(failure);
+            const pending = takeTimer(1)();
+            await entered;
+            during(failure);
+            notify(failure);
+            finish(null);
+            await pending;
+            assert.equal(timers.length, 0);
+            assert.equal(listeners.size, 0);
+
+            outcome = () => complete([failure]);
+            const before = calls.length;
+            const eligible = listen();
+            eligible(failure);
+            await takeTimer(1)();
+            await takeTimer(2)();
+            eligible(failure);
+            assert.deepEqual(calls.slice(before), [server, server]);
+            assert.equal(timers.length, 0);
+            assert.equal(listeners.size, 0);
+
+            for (const change of [
+                () => { state = 'connected'; },
+                () => { state = 'connecting'; },
+                () => { source = projectPath; },
+                () => { config = {}; },
+                () => { globalThis.testManager = { ...manager }; },
+            ]) {
+                state = 'disconnected';
+                source = configPath;
+                globalThis.testManager = manager;
+                const before = calls.length;
+                listen()(failure);
+                await takeTimer(1)();
+                change();
+                await takeTimer(2)();
+                assert.equal(calls.length, before + 1);
+                assert.equal(timers.length, 0);
+            }
         }
     "#;
     let run = |mock: &str| {

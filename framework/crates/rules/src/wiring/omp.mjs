@@ -1,4 +1,5 @@
 // Facade Framework: report the active session and its turn state from Oh My Pi's extension events.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -30,12 +31,61 @@ function quiet(status) {
 	}
 }
 
+function isRunSource(source) {
+	if (!source) return false;
+	if (source === managedConfig) return true;
+	try {
+		return source === fs.realpathSync(managedConfig);
+	} catch {
+		return false;
+	}
+}
+
+function canReconnect(manager) {
+	return typeof manager?.reconnectServer === 'function' &&
+		manager.getConnectionStatus?.(server) === 'disconnected' &&
+		isRunSource(manager.getSource?.(server)?.path);
+}
+
+// OMP calls its status listeners synchronously inside the failing invocation.
+// An empty result can also mean the configuration changed.
+async function reconnect(manager, context) {
+	const attempt = {};
+	let failures = 0;
+	let locked = false;
+	let config;
+	let unsubscribe;
+	try {
+		if (typeof context?.run === 'function' && typeof context.getStore === 'function') {
+			config = manager.getServerConfig?.(server);
+			if (config) unsubscribe = manager.addConnectionStatusListener?.(status => {
+				if (context.getStore() !== attempt || status?.type !== 'failed' || status.serverName !== server) return;
+				failures += 1;
+				locked = status.error === 'database is locked';
+			});
+		}
+	} catch {
+		// Older hosts can still make the first call.
+	}
+	if (typeof unsubscribe !== 'function') {
+		await manager.reconnectServer(server);
+		return;
+	}
+	try {
+		const connection = await context.run(attempt, () => manager.reconnectServer(server));
+		if (connection === null && failures === 1 && locked) return config;
+	} finally {
+		unsubscribe();
+	}
+}
+
 export default function (omp) {
 	let retried = false;
 	omp.events?.on?.('mcp:connection-status', status => {
 		quiet(status);
 		if (retried || status?.type !== 'failed' || status.serverName !== server ||
-			status.error !== 'database is locked') return;
+			status.error !== 'database is locked' ||
+			(status.sourcePath && !isRunSource(status.sourcePath))) return;
 
 		// START-33: give the shared cache writer time to finish before reconnecting this server.
 		retried = true;
@@ -46,13 +96,30 @@ export default function (omp) {
 				const module = import.meta.resolve(bundled);
 				if (module !== bundled) return;
 				const { MCPManager } = await import(module);
-				const manager = MCPManager?.instance?.();
-				const source = manager?.getSource?.(server)?.path;
-				if (typeof manager?.reconnectServer === 'function' &&
-					manager.getConnectionStatus?.(server) === 'disconnected' && source &&
-					(source === managedConfig || source === fs.realpathSync(managedConfig))) {
-					await manager.reconnectServer(server);
+				let context;
+				try {
+					const { AsyncLocalStorage } = await import('node:async_hooks');
+					context = new AsyncLocalStorage();
+				} catch {
+					// Older hosts can still make the first call.
 				}
+
+				const manager = MCPManager?.instance?.();
+				if (!canReconnect(manager)) return;
+				const config = await reconnect(manager, context);
+				const sameDisconnectedServer = () => MCPManager.instance() === manager &&
+					canReconnect(manager) && manager.getServerConfig?.(server) === config;
+				if (!config || !sameDisconnectedServer()) return;
+
+				const runHash = createHash('sha256').update(managedConfig).digest();
+				const delay = 5000 + runHash.readUInt32BE(0) % 2001;
+				setTimeout(async () => {
+					try {
+						if (sameDisconnectedServer()) await manager.reconnectServer(server);
+					} catch {
+						// OMP owns the result of the last call.
+					}
+				}, delay).unref();
 			} catch {
 				// The original failure remains visible, including on versions without this API.
 			}
