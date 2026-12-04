@@ -272,6 +272,14 @@ impl RunRegistry {
         }
     }
 
+    pub fn stop_in_progress(&self, id: &str, number: u64) -> bool {
+        self.runs
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|run| run.number == number && !matches!(run.stop, StopState::None))
+    }
+
     pub fn confirm_stop(&self, stop: StopAccepted) {
         if let Some(run) = self.runs.lock().unwrap().get_mut(&stop.id)
             && run.number == stop.run

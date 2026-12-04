@@ -293,6 +293,10 @@ impl KeeperLink {
         Ok(true)
     }
 
+    pub(crate) fn stop_in_progress(&self, id: &str, run: u64) -> bool {
+        self.runs.stop_in_progress(id, run)
+    }
+
     pub(crate) fn confirm_stop(&self, stop: StopAccepted) {
         self.runs.confirm_stop(stop);
     }

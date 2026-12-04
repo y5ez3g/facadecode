@@ -596,6 +596,18 @@ impl AgentHandle {
         self.commands.clone()
     }
 
+    /// START-46: A refused stop restores the actual relay reading of this run.
+    pub(crate) fn clear_tools_stop(&self, run: u64) {
+        self.tools.send_if_modified(|tools| {
+            if tools.run != run || !tools.accepting || !tools.stopping {
+                return false;
+            }
+            tools.stopping = false;
+            tools.held_during_stop = None;
+            true
+        });
+    }
+
     /// Counts one verified connection to the installed run until the guard is dropped.
     pub(crate) fn hold_tools_connection(
         &self,
@@ -704,6 +716,9 @@ struct ToolsConnections {
     listed: usize,
     /// Keeps proof of a connection even if it closed before the actor read the watch.
     verified: bool,
+    stopping: bool,
+    /// The last verified relay's stage when it disconnected during a stop.
+    held_during_stop: Option<ToolsStage>,
     catalog_reload: CatalogReload,
     /// When this run's first Facade Framework relay connected to the daemon.
     connected_at: Option<Instant>,
@@ -719,6 +734,8 @@ impl ToolsConnections {
             initialized: 0,
             listed: 0,
             verified: false,
+            stopping: false,
+            held_during_stop: None,
             catalog_reload: CatalogReload::Spent,
             connected_at: None,
             listed_at: None,
@@ -744,11 +761,13 @@ impl ToolsConnections {
 
     fn disconnect(&mut self, stage: ToolsStage, now: Instant) {
         *self.count(stage) -= 1;
-        if self.accepting
-            && self.listed == 0
-            && self.initialized == 0
-            && matches!(self.catalog_reload, CatalogReload::Listed)
-        {
+        if !self.accepting || self.listed != 0 || self.initialized != 0 {
+            return;
+        }
+        if self.stopping {
+            self.held_during_stop.get_or_insert(stage);
+        }
+        if matches!(self.catalog_reload, CatalogReload::Listed) {
             self.catalog_reload = CatalogReload::GraceUntil(now + CATALOG_RELOAD_GRACE);
         }
     }

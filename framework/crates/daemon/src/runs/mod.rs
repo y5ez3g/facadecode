@@ -352,6 +352,11 @@ impl Runs {
         self.link.stop(id, run, caller, by_creator).await
     }
 
+    /// Whether the keeper could still be stopping this generation, including after a lost reply.
+    pub(crate) fn stop_in_progress(&self, id: &str, run: u64) -> bool {
+        self.link.stop_in_progress(id, run)
+    }
+
     pub(crate) fn confirm_stop(&self, stop: StopAccepted) {
         self.link.confirm_stop(stop);
     }

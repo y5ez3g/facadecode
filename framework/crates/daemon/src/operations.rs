@@ -1029,7 +1029,16 @@ impl Daemon {
         }
         let (run, info) = agent.installed_record();
         let by_creator = stopped_by.is_some() && stopped_by == info.creator_ref();
-        let running = self.runs.stop(&id, run, stopped_by, by_creator).await?;
+        let running = self
+            .runs
+            .stop(&id, run, stopped_by, by_creator)
+            .await
+            .inspect_err(|_| {
+                // START-46: An unconfirmed or earlier stop still owns this run in the registry.
+                if !self.runs.stop_in_progress(&id, run) {
+                    agent.clear_tools_stop(run);
+                }
+            })?;
         match tokio::time::timeout(STOP_TIMEOUT, exit.wait_for(Option::is_some)).await {
             Ok(Ok(exit)) => Ok(StopResult {
                 exit: exit.clone().expect("a recorded exit"),

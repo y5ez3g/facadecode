@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::watch, time::Instant};
 
 use super::startup_window::{StartupOutput, StartupWindow};
-use super::{CatalogReload, Submission, ToolsConnections};
+use super::{CatalogReload, Submission, ToolsConnections, ToolsStage};
 use crate::ToolsGiven;
 
 const WORK_HOLD: Duration = Duration::from_secs(1);
@@ -543,19 +543,24 @@ impl StateTracker {
                 since(at)
             ));
         }
-        self.saved.tools_listed |= connections.listed > 0;
-        self.connection =
-            if connections.listed > 0 || (connections.initialized > 0 && self.saved.tools_listed) {
-                Connection::Listed
-            } else if connections.initialized > 0 {
-                Connection::Initialized
-            } else if let CatalogReload::GraceUntil(until) = connections.catalog_reload {
-                Connection::Reconnecting(until)
-            } else if connections.verified {
-                Connection::Lost
-            } else {
-                Connection::Pending
-            };
+        // START-46: Project the last relay's presence until the stopping run ends.
+        let (initialized, listed) = match connections.held_during_stop {
+            Some(ToolsStage::Initialized) => (1, 0),
+            Some(ToolsStage::Listed | ToolsStage::AssumedListed) => (0, 1),
+            None => (connections.initialized, connections.listed),
+        };
+        self.saved.tools_listed |= listed > 0;
+        self.connection = if listed > 0 || (initialized > 0 && self.saved.tools_listed) {
+            Connection::Listed
+        } else if initialized > 0 {
+            Connection::Initialized
+        } else if let CatalogReload::GraceUntil(until) = connections.catalog_reload {
+            Connection::Reconnecting(until)
+        } else if connections.verified {
+            Connection::Lost
+        } else {
+            Connection::Pending
+        };
         lines
     }
 
@@ -1675,6 +1680,37 @@ mod tests {
                 Some("its Facade tools did not connect within 150 seconds of its start")
             );
         }
+    }
+
+    /// START-46: A relay that had initialized keeps that reading even if a later relay lists tools.
+    #[test]
+    fn start_46_a_stopping_run_keeps_an_initialized_relay_reading() {
+        let now = Instant::now();
+        let mut agent = tracker(Some("codex"), now);
+        agent.restarted(now, ToolsGiven::Injected);
+        agent.take(vec![report("state=idle")]);
+        let mut connections = ToolsConnections::new(FIRST_RUN, true);
+        connections.connect(ToolsStage::Initialized);
+        agent.tools_connections(connections);
+        assert_eq!(
+            agent.read(now, Viewing::Unwatched).tools,
+            ToolsState::Connecting
+        );
+
+        connections.stopping = true;
+        connections.disconnect(ToolsStage::Initialized, now);
+        agent.tools_connections(connections);
+        assert_eq!(
+            agent.read(now, Viewing::Unwatched).tools,
+            ToolsState::Connecting
+        );
+
+        connections.connect(ToolsStage::Listed);
+        agent.tools_connections(connections);
+        assert_eq!(
+            agent.read(now, Viewing::Unwatched).tools,
+            ToolsState::Connecting
+        );
     }
 
     /// A run given Facade Framework's tools starts until its CLI shows what it does and its server connects.

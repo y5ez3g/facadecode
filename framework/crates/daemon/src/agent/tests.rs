@@ -1660,6 +1660,128 @@ async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_avai
     removed.await.unwrap();
     std::fs::remove_dir_all(&home).unwrap();
 }
+
+async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool) {
+    use facade_base::api_v1::daemon::{Caller, ConnectedMachine};
+    use facade_base::api_v1::{encode_line, keeper};
+    use facade_base::programs::Held;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+    let home = home("keeper-stop-and-relay-loss");
+    let harness = Harness::start_kept(
+        &home,
+        record(ProcessState::Running, None, 80, 24),
+        plain_claude_frame("", "").as_bytes(),
+        Some("claude"),
+        (Kept::new_run(ToolsGiven::Injected), Instant::now()),
+        false,
+        ScreenStart::New,
+    );
+    let agent = harness.handle.clone();
+    let mut relay = Some(agent.tools_connected());
+    let wait_for_tools = |state| {
+        let agent = &agent;
+        async move {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while agent.info().tools_state != state {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the actor publishes the tools reading");
+        }
+    };
+    wait_for_tools(ToolsState::Available).await;
+
+    let program = home.join("facade-fixture");
+    std::fs::write(&program, []).unwrap();
+    let held = Arc::new(Held::open(&program, "fixture").unwrap());
+    let runs = crate::runs::Runs::new(&home, held, mpsc::unbounded_channel().0);
+    let (master, _cli) = test_terminal(80, 24).unwrap();
+    let mut keeper = runs
+        .test_stop_connection(agent.id(), agent.run(), master)
+        .await;
+    let machine = ConnectedMachine {
+        machine_id: "e0dc2812-46d1-4cf2-82d2-e4940b1ef844".into(),
+        boot_id: facade_base::model::machine::new_boot_id(),
+        name: "keeper-fixture".into(),
+        build: facade_base::build_id(),
+        ssh_cleans_processes: None,
+    };
+    let machine_id = machine.machine_id.clone();
+    let network = crate::network::Network::new(machine, None, mpsc::unbounded_channel().0);
+    let daemon = Arc::new(crate::Daemon::new(
+        &home,
+        crate::store::Store::in_memory(),
+        machine_id.clone(),
+        network,
+        runs,
+    ));
+    let stopped = tokio::spawn({
+        let agent = agent.clone();
+        async move {
+            daemon
+                .stop(&agent, &Caller::Terminal { machine_id }, None)
+                .await
+        }
+    });
+    let mut request = String::new();
+    tokio::time::timeout(Duration::from_secs(5), keeper.read_line(&mut request))
+        .await
+        .expect("the keeper receives the stop")
+        .unwrap();
+    let request: serde_json::Value = serde_json::from_str(&request).unwrap();
+    assert_eq!(request["method"], keeper::methods::CALL);
+    assert_eq!(request["params"]["op"], "agent.stop");
+    if disconnect_before_reply {
+        drop(relay.take());
+        assert!(agent.tools.borrow().held_during_stop.is_some());
+    }
+    let _refusing_peer = if refused {
+        let error = crate::api::project_error(ErrorBody::refused("the keeper refused the stop"));
+        let reply = serde_json::json!({"jsonrpc": "2.0", "id": request["id"], "error": error});
+        keeper
+            .get_mut()
+            .write_all(&encode_line(&reply))
+            .await
+            .unwrap();
+        Some(keeper)
+    } else {
+        drop(keeper);
+        None
+    };
+    let error = stopped.await.unwrap().err().expect("the stop failed");
+    drop(relay);
+    if refused {
+        assert_eq!(error.data.reason, Reason::Refused);
+        wait_for_tools(ToolsState::Unavailable).await;
+        let info = agent.info();
+        assert_eq!(info.state, ManagedAgentState::Error);
+        assert_eq!(
+            info.tools_reason,
+            Some(facade_base::model::agent::ToolsReason::Disconnected)
+        );
+    } else {
+        assert_eq!(error.data.reason, Reason::Unavailable);
+        assert!(agent.tools.borrow().held_during_stop.is_some());
+        assert_eq!(agent.info().tools_state, ToolsState::Available);
+    }
+    harness.stop().await;
+}
+
+/// START-46: Confirmed refusal restores the actual reading on either side of a relay disconnect.
+#[tokio::test]
+async fn start_46_a_keeper_refusal_releases_the_previous_tools_reading() {
+    keeper_stop_and_relay_loss(true, false).await;
+    keeper_stop_and_relay_loss(true, true).await;
+}
+
+/// START-46: The keeper may already be ending the CLI when its connection drops.
+#[tokio::test]
+async fn start_46_an_unconfirmed_stop_keeps_the_previous_tools_reading() {
+    keeper_stop_and_relay_loss(false, false).await;
+}
+
 /// A run's start prompt waits for its start to settle, the CLI's tools connected, and a message
 /// sent meanwhile waits behind it as behind a draft. Once the prompt comes, it goes first, then
 /// the message.

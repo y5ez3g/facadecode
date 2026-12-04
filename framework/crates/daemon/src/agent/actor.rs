@@ -1301,6 +1301,8 @@ impl Actor {
                 self.confirm_input_drained();
             }
             AgentCommand::LetGoBeforeStop { reply } => {
+                // START-46: Mark the stop before releasing the signal pipe.
+                self.links.tools.send_modify(|tools| tools.stopping = true);
                 self.terminal.let_go_before_stop();
                 let _ = reply.send(());
             }
@@ -4399,7 +4401,7 @@ mod tests {
 
     use super::*;
     use crate::agent::tests::{claude_trust_frame, plain_claude_frame, record};
-    use crate::agent::{MessageTyping, StateStart};
+    use crate::agent::{MessageTyping, StateStart, ToolsConnection, ToolsStage};
     use crate::messages::tests::{message, messages, post_new};
     use crate::messages::{Messages, Recipient, TakeUp, decide};
 
@@ -4770,6 +4772,107 @@ mod tests {
             ManagedAgentState::Idle,
         );
         assert!(actor.screen_status_at.is_none());
+    }
+
+    async fn actor_with_listed_tools(folder: &Path) -> (Actor, TestCli, ToolsConnection) {
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor(folder, &messages).await;
+        actor
+            .state
+            .restarted(Instant::now(), crate::ToolsGiven::Injected);
+        read_output(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
+        actor
+            .links
+            .tools
+            .send_modify(|tools| tools.connect(ToolsStage::Listed));
+        let relay = ToolsConnection {
+            tools: actor.links.tools.clone(),
+            run: actor.run,
+            stage: ToolsStage::Listed,
+        };
+        actor.publish_state();
+        assert_eq!(
+            actor.links.shared.record.lock().unwrap().info.tools_state,
+            ToolsState::Available
+        );
+        (actor, cli, relay)
+    }
+
+    /// START-46: The relay can close before the keeper reports the exit from a stop.
+    #[tokio::test]
+    async fn start_46_a_stopping_run_keeps_its_tools_until_ended() {
+        use facade_base::model::agent::HowEnded;
+
+        let home = crate::test_folder::TestFolder::new("stopping-run-tools");
+        let (mut actor, _cli, relay) = actor_with_listed_tools(&home).await;
+        let before = actor.links.shared.record.lock().unwrap().info.state;
+        assert_ne!(before, ManagedAgentState::Error);
+        let mut changes = actor.links.changes.subscribe();
+        let (reply, released) = oneshot::channel();
+        assert!(
+            actor
+                .take_command(AgentCommand::LetGoBeforeStop { reply })
+                .await
+        );
+        released.await.unwrap();
+
+        drop(relay);
+        actor.publish_state();
+        {
+            let record = actor.links.shared.record.lock().unwrap();
+            assert_eq!(record.info.state, before);
+            assert_eq!(record.info.tools_state, ToolsState::Available);
+            assert_eq!(record.info.tools_reason, None);
+        }
+        assert!(matches!(
+            changes.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+
+        assert!(
+            actor
+                .take_command(AgentCommand::ProcessExited {
+                    run: actor.run,
+                    exit: ProcessExit {
+                        code: Some(0),
+                        signal: None,
+                        reason: None,
+                        at: "2026-11-10T00:00:00.000Z".into(),
+                    },
+                    stopped: true,
+                    stopped_by: None,
+                })
+                .await
+        );
+        let AgentsUpdate::Updated { agent } =
+            changes.try_recv().expect("the stopped agent is published")
+        else {
+            panic!("expected the agent update");
+        };
+        assert_eq!(agent.state, ManagedAgentState::Ended);
+        assert_eq!(
+            agent.state_detail.and_then(|detail| detail.how),
+            Some(HowEnded::Stopped)
+        );
+        assert_eq!(agent.tools_reason, Some(ToolsReason::Ended));
+    }
+
+    /// START-46: Losing a verified relay while the CLI runs reports Error.
+    #[tokio::test]
+    async fn start_46_a_disconnect_without_a_stop_reports_error() {
+        let home = crate::test_folder::TestFolder::new("live-run-tools-lost");
+        let (mut actor, _cli, relay) = actor_with_listed_tools(&home).await;
+        let mut changes = actor.links.changes.subscribe();
+        drop(relay);
+        actor.publish_state();
+
+        let AgentsUpdate::Updated { agent } = changes.try_recv().expect("the error is published")
+        else {
+            panic!("expected the agent update");
+        };
+        assert_eq!(agent.state, ManagedAgentState::Error);
+        assert_eq!(agent.tools_state, ToolsState::Unavailable);
+        assert_eq!(agent.tools_reason, Some(ToolsReason::Disconnected));
     }
 
     #[tokio::test]
