@@ -683,11 +683,13 @@ export async function frameworkMultiWindow(open: OpenWindow, journey: WindowJour
 
 /** Close a separate editor for each policy and inspect the resulting processes through the daemon (WIN-21). */
 async function checkClosePolicies(open: OpenWindow, journey: WindowJourney): Promise<void> {
-	for (const policy of [undefined, 'workspace', 'auto', 'none'] as const) {
+	const policies = [undefined, 'workspace', 'auto', 'none'] as const;
+	for (const [index, policy] of policies.entries()) {
 		const scope = policy ?? 'workspaceanddescendants';
 		const folder = path.join(journey.folder, 'close-' + scope);
 		fs.mkdirSync(folder, { recursive: true });
-		const window = await open(folder, 'close-' + scope);
+		// VS Code puts its IPC socket under the profile directory, which has little room on macOS.
+		const window = await open(folder, `p${index}`);
 		assert.strictEqual(await window.act({ kind: 'close-policy', value: policy }), scope);
 		const member = await window.act<RunningAgent>({ kind: 'start' });
 		const local = await window.act<string>({ kind: 'start-for-terminal', folder, name: 'Shell in workspace' });
