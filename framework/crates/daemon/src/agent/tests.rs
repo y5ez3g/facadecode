@@ -3957,7 +3957,6 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
         old.note_erasure_write(written);
         old.step(now, written, written, modes, BoxWrites::Allowed, &|| {
             InputObservation {
-                edit_waiting_for_write: false,
                 original_frame: false,
                 untouched_paste: false,
                 current: facade_rules::read_box(&rule.input, &screen.view()),

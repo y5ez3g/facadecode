@@ -2951,10 +2951,6 @@ impl Actor {
             InputObservation {
                 after_write: !waits_for_frame
                     && self.delivery_frames.drawn.as_ref() == Some(&current),
-                edit_waiting_for_write: self
-                    .composer_edit
-                    .as_ref()
-                    .is_some_and(|edit| written < edit.through && edit.through <= queued),
                 original_frame: !waits_for_frame
                     && self
                         .delivery_frames
@@ -11383,6 +11379,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_usable_box_times_out_when_the_pty_accepts_an_edit_the_cli_never_reads() {
+        let home = crate::test_folder::TestFolder::new("actor-unread-person-key");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor(&home, &messages).await;
+        let empty = plain_claude_frame("", "");
+        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+
+        let before = actor.terminal.written();
+        actor.take_keys(Instant::now(), b"x".to_vec(), false);
+        write_input(&mut actor).await;
+        actor.take_terminal(TerminalEvent::Wrote);
+        assert_eq!(actor.terminal.written(), before + 1);
+        assert_eq!(actor.terminal.queued(), 0);
+        assert!(actor.composer_edit.is_some());
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let settled = receive_delivery(&mut actor, &messages, deadline, "a message");
+        reach_receipt_deadline(&mut actor, deadline).await;
+        let receipt = settled.borrow();
+        let Some(Settled::Withdrawn(message)) = receipt.as_ref() else {
+            panic!("a paste that never starts is withdrawn");
+        };
+        assert_eq!(message.delivery.reason, Some(DeliveryFailure::Timeout));
+        assert_eq!(message.delivery.text_written, TextWritten::None);
+        assert_eq!(message.delivery.enter_written, Some(false));
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        assert!(actor.pending_delivery.is_none());
+        assert_eq!(actor.terminal.written(), before + 1);
+        assert_eq!(actor.terminal.queued(), 0);
+        expect_cli_input(&mut cli, b"x");
+    }
+
+    #[tokio::test]
+    async fn an_untouched_paste_submits_with_whitespace_left_by_the_person() {
+        let home = crate::test_folder::TestFolder::new("actor-whitespace-before-paste");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor(&home, &messages).await;
+        let empty = plain_claude_frame("", "");
+        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+        write_person_bytes(&mut actor, &mut cli, b"x  ").await;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let settled = receive_delivery(&mut actor, &messages, deadline, "a message");
+        let human = plain_claude_frame("x  ", "");
+        read_output(&mut actor, &mut cli, human.as_bytes()).await;
+        assert!(actor.pending_delivery.is_none());
+        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+        assert!(actor.typist.guards_current_delivery());
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+
+        let frame = plain_claude_frame("  a message ", "");
+        read_output(&mut actor, &mut cli, frame.as_bytes()).await;
+        let reading = actor.read_screen_input();
+        assert_eq!(reading.draft.as_deref(), Some("  a message"));
+        assert!(!reading.matches_literal_draft("a message "));
+        assert!(actor.terminal.paste_is_last_composer_write());
+        let before = actor.terminal.written();
+        write_automatic_submission(&mut actor, &mut cli).await;
+        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+        assert!(was_delivered(&settled));
+        assert_eq!(actor.terminal.written(), before + 1);
+    }
+
+    #[tokio::test]
     async fn a_guarded_paste_leaves_mixed_text_without_enter_or_cleanup() {
         for source in [DraftInput::Raw, DraftInput::Typed] {
             let home = crate::test_folder::TestFolder::new("actor-guarded-mixed-paste");
@@ -11394,12 +11455,15 @@ mod tests {
             let mixed = plain_claude_frame("xa message ", "");
             read_output(&mut actor, &mut cli, mixed.as_bytes()).await;
             let reading = actor.read_screen_input();
+            assert!(actor.terminal.paste_is_last_composer_write());
+            assert!(!actor.typist.awaiting_submission_confirmation());
             assert!(
                 actor
                     .delivery_frames
                     .original_is_current(&actor.terminal, &reading)
             );
             assert_eq!(reading.draft.as_deref(), Some("xa message"));
+            assert!(!actor.typist.can_submit_original(&reading, true, true));
             assert!(messages.paste_messages(number).unwrap().draft.is_none());
             assert!(actor.pending_delivery.is_none());
             reach_receipt_deadline(&mut actor, deadline).await;
@@ -12158,6 +12222,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_guarded_wrapped_draft_only_authorizes_the_first_automatic_enter() {
+        let home = crate::test_folder::TestFolder::new("actor-wrapped-guarded-retry");
+        let (messages, _) = messages();
+        let prefix = "a".repeat(79);
+        let suffix = "message";
+        let text = format!("{prefix}{suffix}");
+        let (mut actor, mut cli, settled, deadline) =
+            paste_after_an_apparent_clear_with_text(&home, &messages, "pi", DraftInput::Raw, &text)
+                .await;
+        let frame = pi_multiline_composer(&prefix, suffix);
+        read_output(&mut actor, &mut cli, frame.as_bytes()).await;
+        let reading = actor.read_screen_input();
+        assert!(!reading.matches_literal_draft(&text));
+        assert!(actor.terminal.paste_is_last_composer_write());
+        write_automatic_submission(&mut actor, &mut cli).await;
+
+        let before = actor.terminal.written();
+        read_output(&mut actor, &mut cli, frame.as_bytes()).await;
+        let reading = actor.read_screen_input();
+        assert!(
+            actor
+                .delivery_frames
+                .original_is_current(&actor.terminal, &reading)
+        );
+        assert!(!actor.terminal.paste_is_last_composer_write());
+        let retry = actor
+            .typist
+            .paste_rule()
+            .unwrap()
+            .retry_submit_time()
+            .unwrap();
+        tokio::time::pause();
+        tokio::time::advance(retry + Duration::from_millis(10)).await;
+        actor.type_next();
+        tokio::time::resume();
+        assert!(actor.pending_delivery.is_none());
+        reach_receipt_deadline(&mut actor, deadline).await;
+        assert_unconfirmed_paste(&settled, true);
+        assert!(actor.pending_delivery.is_none());
+        assert_eq!(actor.terminal.written(), before);
+        assert_eq!(actor.terminal.queued(), 0);
+        assert_eq!(actor.read_screen_input().draft, reading.draft);
+    }
+
+    #[tokio::test]
     async fn an_ordinary_paste_still_submits_once_without_an_external_edit() {
         let home = crate::test_folder::TestFolder::new("actor-unguarded-paste");
         let (messages, _) = messages();
@@ -12745,6 +12854,7 @@ mod tests {
             let settled = queue_a_message(&mut actor, &messages, deadline);
             let empty = plain_claude_frame("", "");
             read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+            assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
             assert!(settled.borrow().is_none());
             assert!(actor.pending_delivery.is_none());
 
@@ -12756,10 +12866,7 @@ mod tests {
             let Some(Settled::Withdrawn(message)) = state.as_ref() else {
                 panic!("the waiting message is withdrawn at its original deadline");
             };
-            assert!(matches!(
-                message.delivery.reason,
-                Some(DeliveryFailure::InputDraft | DeliveryFailure::InputUnknown)
-            ));
+            assert_eq!(message.delivery.reason, Some(DeliveryFailure::Timeout));
             assert_eq!(
                 message.delivery.text_written,
                 facade_base::model::message::TextWritten::None

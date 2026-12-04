@@ -75,8 +75,6 @@ pub(crate) struct InputObservation<'a> {
     pub(crate) draft_after_menu: bool,
     /// The current frame includes output read after the terminal acknowledged its last write.
     pub(crate) after_write: bool,
-    /// An earlier composer edit still has bytes queued for the terminal.
-    pub(crate) edit_waiting_for_write: bool,
     /// A complete current composer frame drawn after the last input byte was written.
     pub(super) original_frame: bool,
     /// The whole paste reached the terminal and still ends its composer input.
@@ -914,6 +912,10 @@ impl Batch {
                     && reading.matches_literal_draft(&self.draft.paste.text)
             } else {
                 reading.matches_delivery_draft(rule, &self.draft.paste.text, untouched_paste)
+                    || (self.submissions == 0
+                        && !self.draft.recovered
+                        && untouched_paste
+                        && reading.matches_draft_ignoring_whitespace(rule, &self.draft.paste.text))
             }
     }
 
@@ -2414,7 +2416,7 @@ impl Typist {
         let seen = observe();
         let reading = seen.current.clone();
         let info = self.recall(reading.clone()).info;
-        self.expire_inbox(now, self.unpasted_reason(&seen, may_write));
+        self.expire_inbox(now, self.unpasted_reason(&seen));
         if self.inbox.is_empty() {
             return Step::wait(follows);
         }
@@ -2496,7 +2498,7 @@ impl Typist {
         self.deliveries.settle(&expired, Outcome::untyped(reason));
     }
 
-    fn unpasted_reason(&self, seen: &InputObservation<'_>, may_write: bool) -> DeliveryFailure {
+    fn unpasted_reason(&self, seen: &InputObservation<'_>) -> DeliveryFailure {
         let info = self.recall(seen.current.clone()).info;
         match (seen.native_wait, info.state) {
             (Some(_), _) | (_, InputState::Interaction) => DeliveryFailure::InputInteraction,
@@ -2506,10 +2508,8 @@ impl Typist {
             (_, InputState::Usable) if self.watches_late_probe_restore() => {
                 DeliveryFailure::InputUnknown
             }
-            (_, InputState::Usable) if may_write || seen.edit_waiting_for_write => {
-                DeliveryFailure::Timeout
-            }
-            (_, InputState::Usable | InputState::Draft) => DeliveryFailure::InputDraft,
+            (_, InputState::Usable) => DeliveryFailure::Timeout,
+            (_, InputState::Draft) => DeliveryFailure::InputDraft,
             _ => DeliveryFailure::InputUnknown,
         }
     }
@@ -2526,7 +2526,7 @@ impl Typist {
         let may_write = writes == BoxWrites::Allowed;
         let deadline = batch.deadline().expect("reserved paste");
         if now >= deadline {
-            let reason = self.unpasted_reason(&seen, may_write);
+            let reason = self.unpasted_reason(&seen);
             return self.expire_reserved_paste(batch, now, reason);
         }
         // MSG-29, MSG-31. The output checked before a paste can change an empty editor to an
@@ -3682,7 +3682,6 @@ mod tests {
                 modes,
                 writes,
                 &|| InputObservation {
-                    edit_waiting_for_write: false,
                     original_frame: self.original_frame,
                     untouched_paste: false,
                     current: reading.clone(),
@@ -6688,7 +6687,7 @@ mod tests {
     }
 
     /// While someone else's keys go first, a message neither goes into the input nor is submitted or
-    /// erased there. One that waits until its deadline says that they held the input.
+    /// erased there. With a usable box, it times out at its deadline.
     #[test]
     fn a_message_waits_while_somebody_else_s_keys_go_first() {
         let start = Instant::now();
@@ -6707,7 +6706,7 @@ mod tests {
         assert!(terminal.write_all().is_empty());
         assert_eq!(
             withdrawn(&post, number, &told),
-            failed(DeliveryFailure::InputDraft, TextWritten::None, false)
+            failed(DeliveryFailure::Timeout, TextWritten::None, false)
         );
 
         let times = (start, start + Duration::from_secs(30));
@@ -7416,7 +7415,6 @@ mod tests {
         let read_by_the_agent = || {
             post.read("a1", &Default::default()).unwrap();
             InputObservation {
-                edit_waiting_for_write: false,
                 original_frame: false,
                 untouched_paste: false,
                 current: input(InputState::Usable, None),

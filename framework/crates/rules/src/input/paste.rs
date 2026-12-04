@@ -205,22 +205,33 @@ pub(super) fn shows_single_placeholder(
 
 /// Whether the draft text alone identifies a paste marker, independent of its number or size.
 pub fn is_paste_placeholder(paste: &PasteRule, draft: &str) -> bool {
-    paste.placeholders.iter().any(|placeholder| {
-        if placeholder.count == PasteCount::Unmeasured {
+    paste
+        .placeholders
+        .iter()
+        .filter(|placeholder| placeholder.count != PasteCount::Unmeasured)
+        .any(|placeholder| matches_placeholder_pattern(placeholder, draft))
+}
+
+/// MSG-39: a chip that needs separate evidence still cannot prove a literal paste.
+pub(super) fn is_paste_placeholder_shape(paste: &PasteRule, draft: &str) -> bool {
+    paste
+        .placeholders
+        .iter()
+        .any(|placeholder| matches_placeholder_pattern(placeholder, draft))
+}
+
+fn matches_placeholder_pattern(placeholder: &PastePlaceholder, draft: &str) -> bool {
+    let shown = placeholder_spacing(placeholder, draft);
+    let shown = if placeholder.after_first_character {
+        let mut chars = shown.chars();
+        if chars.next().is_none_or(|first| first.is_ascii()) {
             return false;
         }
-        let shown = placeholder_spacing(placeholder, draft);
-        let shown = if placeholder.after_first_character {
-            let mut chars = shown.chars();
-            if chars.next().is_none_or(|first| first.is_ascii()) {
-                return false;
-            }
-            chars.as_str()
-        } else {
-            shown.as_str()
-        };
-        placeholder.pattern.is_match(shown)
-    })
+        chars.as_str()
+    } else {
+        shown.as_str()
+    };
+    placeholder.pattern.is_match(shown)
 }
 
 /// Whether the complete painted input locates the end of a paste the CLI draws as it types.

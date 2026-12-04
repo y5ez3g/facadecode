@@ -315,6 +315,15 @@ impl BoxReading {
             )
     }
 
+    /// MSG-39: compares the complete visible text of a paste whose first Enter is pending.
+    pub fn matches_draft_ignoring_whitespace(&self, rule: &PasteRule, text: &str) -> bool {
+        !self.has_paste_preview()
+            && self.draft.as_deref().is_some_and(|shown| {
+                !paste::is_paste_placeholder_shape(rule, shown)
+                    && paste::is_full_draft(shown, text, self.draft_hidden())
+            })
+    }
+
     fn visible_draft(&self) -> Option<String> {
         let shown = self.draft.as_deref()?;
         let joined = if self.draft_continuations.is_empty() {

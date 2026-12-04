@@ -1252,8 +1252,8 @@ fn a_result_wait_that_times_out_after_delivery_reports_both_facts() {
     assert_eq!(home.submitted_messages().len(), 1);
 }
 
-/// A delivery to a CLI that never reads its input fails by its deadline without Enter. Saturated
-/// Unix input leaves the first paste unissued, while ConPTY accepts it into the host. The second
+/// A delivery to a CLI that never reads its input fails by its deadline without Enter. Earlier
+/// keys must show their effect before a paste can begin, even if ConPTY accepts the keys. The second
 /// message withdraws without typing. If the CLI starts reading again, the next message goes in
 /// only after any paste that reached the terminal is erased.
 #[test]
@@ -1308,10 +1308,7 @@ fn a_message_to_a_cli_that_reads_no_input_fails_within_30_seconds_and_is_never_s
         ),
         "m1 delivery: {delivery}, m2 receipt: {behind}"
     );
-    #[cfg(unix)]
     let first = (json!(true), json!("timeout"), json!("none"));
-    #[cfg(windows)]
-    let first = (Value::Null, json!("submission_unconfirmed"), json!("full"));
     assert_eq!(
         (
             &sent["withdrawn"],
